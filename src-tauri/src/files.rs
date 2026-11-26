@@ -79,7 +79,7 @@ fn percent_decode(s: &str) -> String {
     while i < b.len() {
         if b[i] == b'%'
             && i + 2 < b.len()
-            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            && let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok())
         {
             out.push(v);
             i += 3;
@@ -114,6 +114,15 @@ mod tests {
         let d = std::env::temp_dir().join(format!("rinee-files-{name}-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn percent_decoding() {
+        assert_eq!(percent_decode("a%20b%2Fc"), "a b/c");
+        assert_eq!(percent_decode("%E4%B8%96"), "世");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%世界"), "%世界");
+        assert_eq!(percent_decode("%zz"), "%zz");
     }
 
     #[test]
