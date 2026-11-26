@@ -70,9 +70,9 @@ pub enum Format {
     Link,
 }
 
-/// A rendered piece is reusable while its kind, text and relation to the
-/// selection stay the same.
-type PieceKey = (u8, String, Option<(usize, usize)>);
+/// A rendered piece is reusable while its kind, text, relation to the
+/// selection and block numbers stay the same.
+type PieceKey = (u8, String, Option<(usize, usize)>, Vec<String>);
 
 pub struct Editor {
     root: HtmlElement,
@@ -85,8 +85,8 @@ pub struct Editor {
     images: HashMap<String, Res>,
     /// Rendered pieces by (kind, source text, selection key).
     piece_cache: HashMap<PieceKey, String>,
-    /// What references point to, for showing them.
-    targets: HashMap<String, refs::Target>,
+    /// Block numbers and what references point to, for showing them.
+    numbering: refs::Numbering,
     doc_path: Option<String>,
     saved_text: String,
     /// The selection when an IME composition started.
@@ -123,7 +123,7 @@ impl Editor {
                 math: HashMap::new(),
                 images: HashMap::new(),
                 piece_cache: HashMap::new(),
-                targets: HashMap::new(),
+                numbering: refs::Numbering::default(),
                 doc_path: None,
                 saved_text: String::new(),
                 composing: None,
@@ -412,12 +412,13 @@ impl Editor {
         if self.parsed_rev != Some(self.buf.revision()) {
             self.doc = rinee_core::parse(self.buf.text());
             self.parsed_rev = Some(self.buf.revision());
-            let targets = refs::targets(&self.doc);
-            // Numbers shown in references anywhere may have changed.
-            if targets != self.targets {
-                self.targets = targets;
+            let numbering = refs::numbering(&self.doc);
+            // What references read as may have changed anywhere. (Block
+            // numbers are part of each piece's cache key.)
+            if numbering.targets != self.numbering.targets {
                 self.piece_cache.clear();
             }
+            self.numbering = numbering;
         }
     }
 
@@ -428,7 +429,7 @@ impl Editor {
         let lookup = Lookup {
             math: &self.math,
             images: &self.images,
-            targets: &self.targets,
+            numbering: &self.numbering,
             missing_math: Default::default(),
             missing_images: Default::default(),
         };
@@ -445,7 +446,8 @@ impl Editor {
                 html::PieceKind::Block(_) => 1,
                 html::PieceKind::Blank => 2,
             };
-            let key = (kind, text[piece.span.clone()].to_owned(), html::selection_key(piece, &sel));
+            let numbers: Vec<String> = self.numbering.blocks.range(piece.span.clone()).map(|(_, n)| n.clone()).collect();
+            let key = (kind, text[piece.span.clone()].to_owned(), html::selection_key(piece, &sel), numbers);
             let html = match self.piece_cache.remove(&key) {
                 Some(h) => h,
                 None => html::render_piece(text, &self.doc, piece, sel.clone(), &lookup),
@@ -930,14 +932,18 @@ impl Editor {
 struct Lookup<'a> {
     math: &'a HashMap<(String, bool), Res>,
     images: &'a HashMap<String, Res>,
-    targets: &'a HashMap<String, refs::Target>,
+    numbering: &'a refs::Numbering,
     missing_math: RefCell<Vec<(String, bool)>>,
     missing_images: RefCell<Vec<String>>,
 }
 
 impl Resources for Lookup<'_> {
+    fn number(&self, start: usize) -> Option<String> {
+        self.numbering.blocks.get(&start).cloned()
+    }
+
     fn reference(&self, label: &str) -> RefTarget {
-        match self.targets.get(label) {
+        match self.numbering.targets.get(label) {
             Some(t) => RefTarget::Text(t.text.clone()),
             None => RefTarget::Missing,
         }

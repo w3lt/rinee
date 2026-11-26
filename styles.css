@@ -120,6 +120,32 @@ body {
 .h5 { font-size: 1em; }
 .h6 { font-size: 0.95em; color: var(--muted); }
 
+/* Numbers, as in the PDF (shown away from the caret) */
+.h[data-num]:not(.on)::before {
+  content: attr(data-num);
+  margin-right: 0.55em;
+}
+.b.figure[data-cap]:not(.on)::after {
+  content: attr(data-cap);
+  display: block;
+  font-size: 0.9em;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.w.table .caption[data-num]::before {
+  content: attr(data-num) ": ";
+}
+.b.mathblock[data-num]:not(.on) {
+  position: relative;
+}
+.b.mathblock[data-num]:not(.on)::after {
+  content: attr(data-num);
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
 /* Inline formatting */
 .i.link {
   color: var(--accent);
