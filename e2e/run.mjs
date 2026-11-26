@@ -291,6 +291,15 @@ try {
     await expectEq("document.querySelectorAll('.outline').length", 0);
   }, "# X|A\n\ntext\n\n## B\n\nmore");
 
+  await test("counts the selected words", "one |two three four", async () => {
+    for (let i = 0; i < 7; i++) await key("ArrowRight", { shift: true });
+    await sleep(30);
+    await expectEq("document.querySelector('.status-count').textContent", "2 of 4 words · 18 characters");
+    await key("ArrowRight");
+    await sleep(30);
+    await expectEq("document.querySelector('.status-count').textContent", "4 words · 18 characters");
+  }, "one two thr|ee four");
+
   console.log("zoom");
   await test("zooms the text in and back", "Text|", async () => {
     const size = "getComputedStyle(document.querySelector('.editor')).fontSize";
