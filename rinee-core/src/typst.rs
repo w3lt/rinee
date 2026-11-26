@@ -5,11 +5,12 @@
 //! shorthands, and every embedded expression ends with `;` so following text
 //! can never be parsed as part of it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use crate::ast::*;
 use crate::color::Color;
+use crate::refs::{self, Target};
 
 /// Converts a parsed document to a complete Typst source file.
 pub fn to_typst(doc: &Document) -> String {
@@ -74,10 +75,8 @@ struct Writer<'a> {
     out: String,
     settings: Settings,
     footnotes: HashMap<&'a str, &'a [Block]>,
-    labels: HashSet<&'a str>,
-    /// Headings can only be referenced when numbered; otherwise refs to them
-    /// become links showing the heading text.
-    heading_titles: HashMap<&'a str, String>,
+    /// What references can point to.
+    targets: HashMap<String, Target>,
 }
 
 impl<'a> Writer<'a> {
@@ -86,39 +85,17 @@ impl<'a> Writer<'a> {
             out: String::new(),
             settings: Settings::from(doc.front_matter.as_ref()),
             footnotes: HashMap::new(),
-            labels: HashSet::new(),
-            heading_titles: HashMap::new(),
+            targets: refs::targets(doc),
         };
         w.collect(&doc.blocks);
         w
     }
 
+    /// Gathers footnote definitions, wherever they are.
     fn collect(&mut self, blocks: &'a [Block]) {
         for b in blocks {
             match &b.kind {
-                BlockKind::Heading { label: Some(l), content, .. } => {
-                    self.labels.insert(l);
-                    self.heading_titles.insert(l, plain_text(content));
-                }
-                BlockKind::Figure { label: Some(l), .. } | BlockKind::MathBlock { label: Some(l), .. } => {
-                    self.labels.insert(l);
-                }
-                BlockKind::Table(t) => {
-                    if let Some(l) = &t.label {
-                        self.labels.insert(l);
-                    }
-                }
-                BlockKind::Container { kind, label, blocks, .. } => {
-                    // Only numbered environments can be referenced.
-                    if let Some(l) = label
-                        && !kind.is_callout()
-                        && *kind != ContainerKind::Proof
-                    {
-                        self.labels.insert(l);
-                    }
-                    self.collect(blocks);
-                }
-                BlockKind::Quote(bs) => self.collect(bs),
+                BlockKind::Container { blocks, .. } | BlockKind::Quote(blocks) => self.collect(blocks),
                 BlockKind::List(l) => {
                     for it in &l.items {
                         self.collect(&it.blocks);
@@ -450,13 +427,18 @@ impl<'a> Writer<'a> {
     }
 
     fn reference(&mut self, label: &str) {
-        if !self.labels.contains(label) {
+        match self.targets.get(label) {
             // A dangling reference would fail the whole build; show it instead.
-            let _ = write!(self.out, "#text(fill: red)[\\@{}];", escape_text(label, false));
-        } else if !self.settings.numbered && let Some(title) = self.heading_titles.get(label) {
-            let _ = write!(self.out, "#link(<{label}>)[{}];", escape_text(title, false));
-        } else {
-            let _ = write!(self.out, "#ref(<{label}>);");
+            None => {
+                let _ = write!(self.out, "#text(fill: red)[\\@{}];", escape_text(label, false));
+            }
+            // Unnumbered headings can't be referenced: link to them by title.
+            Some(t) if t.heading && !self.settings.numbered => {
+                let _ = write!(self.out, "#link(<{label}>)[{}];", escape_text(&t.text, false));
+            }
+            Some(_) => {
+                let _ = write!(self.out, "#ref(<{label}>);");
+            }
         }
     }
 
