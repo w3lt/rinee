@@ -81,6 +81,13 @@ body {
   caret-color: var(--accent);
 }
 
+.editor[data-empty]::before {
+  content: "Start writing…";
+  position: absolute;
+  color: var(--muted);
+  pointer-events: none;
+}
+
 .editor ::selection {
   background: var(--sel);
 }

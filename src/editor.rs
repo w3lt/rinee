@@ -111,6 +111,9 @@ impl Editor {
         root.set_attribute("spellcheck", "false").ok();
         root.set_attribute("autocapitalize", "off").ok();
         root.set_attribute("translate", "no").ok();
+        root.set_attribute("role", "textbox").ok();
+        root.set_attribute("aria-multiline", "true").ok();
+        root.set_attribute("aria-label", "Document").ok();
         root.set_inner_html("");
         let ed = Rc::new_cyclic(|me| {
             RefCell::new(Editor {
@@ -513,6 +516,8 @@ impl Editor {
         }
         let changed = replaced;
         self.view = new_view;
+        // An empty document shows a placeholder.
+        let _ = self.root.toggle_attribute_with_force("data-empty", self.buf.text().is_empty());
         self.fetch(missing_math, missing_images);
         self.paint_search();
         changed
