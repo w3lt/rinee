@@ -913,7 +913,10 @@ pub fn App() -> impl IntoView {
                 <span class="status-count">
                     {move || {
                         let s = ui.status.get();
-                        format!("{} words · {} characters", s.words, s.chars)
+                        match s.selected_words {
+                            0 => format!("{} words · {} characters", s.words, s.chars),
+                            n => format!("{n} of {} words · {} characters", s.words, s.chars),
+                        }
                     }}
                 </span>
             </footer>
