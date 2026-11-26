@@ -62,6 +62,9 @@ pub fn newline(buf: &mut Buffer, doc: &Document, soft: bool) {
 /// Tab (`outdent == false`) or Shift+Tab. Returns false if Tab has no
 /// meaning here, so the caller can leave the key alone.
 pub fn indent(buf: &mut Buffer, doc: &Document, outdent: bool) -> bool {
+    if table_tab(buf, doc, outdent) {
+        return true;
+    }
     let sel = buf.selection();
     let range = sel.range();
     let src = buf.text().to_owned();
@@ -373,6 +376,42 @@ fn quote_prefix(line: &str) -> Option<String> {
     Some(prefix)
 }
 
+/// Tab in a table: selects the next cell's text (the previous one with
+/// `back`); past the last cell, adds a row. False outside tables.
+fn table_tab(buf: &mut Buffer, doc: &Document, back: bool) -> bool {
+    let caret = buf.selection().head;
+    let Some(t) = doc.blocks.iter().find_map(|b| match &b.kind {
+        BlockKind::Table(t) if b.span.start <= caret && caret <= b.span.end => Some(t),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let cells: Vec<&Cell> = t.header.iter().chain(t.rows.iter().flatten()).collect();
+    // The cell the caret is in: the last one starting at or before it.
+    let current = cells.iter().rposition(|c| c.span.start <= caret).unwrap_or(0);
+    let target = if back { current.checked_sub(1) } else { Some(current + 1) };
+    match target.map(|i| cells.get(i)) {
+        Some(Some(c)) if c.span.is_empty() => {
+            // An empty cell: one space after its opening pipe.
+            let src = buf.text().as_bytes();
+            let p = c.span.start;
+            let spaces = src[..p].iter().rev().take_while(|&&b| b == b' ').count();
+            buf.set_selection(Selection::caret(p - spaces.saturating_sub(1)));
+        }
+        Some(Some(c)) => buf.set_selection(Selection::new(c.span.start, c.span.end)),
+        // Past the last cell: a new row.
+        Some(None) => {
+            let src = buf.text();
+            let end = line_end(src, cells[cells.len() - 1].span.end);
+            let row = format!("\n| {} |", vec![""; t.aligns.len()].join(" | "));
+            buf.replace_with_selection(end..end, &row, Selection::caret(end + 3), EditKind::Other);
+        }
+        // Before the first cell: stay.
+        None => {}
+    }
+    true
+}
+
 /// Adds a footnote: a `[^n]` marker after the selection, with `n` the next
 /// unused number, and its `[^n]: ` definition at the end of the document,
 /// where the caret goes. One undo step.
@@ -658,6 +697,27 @@ mod tests {
     #[test]
     fn paste_normalizes_newlines() {
         assert_eq!(run("a|", |b, _| paste(b, "x\r\ny")), "ax\ny|");
+    }
+
+    #[test]
+    fn tab_walks_table_cells() {
+        let tab = |b: &mut Buffer, d: &Document| assert!(indent(b, d, false));
+        let back = |b: &mut Buffer, d: &Document| assert!(indent(b, d, true));
+        let t = "| a‸ | bb |\n|---|---|\n| 1 |  |";
+        assert_eq!(run(t, tab), "| a | [bb] |\n|---|---|\n| 1 |  |");
+        assert_eq!(run("| a | b‸b |\n|---|---|\n| 1 |  |", tab), "| a | bb |\n|---|---|\n| [1] |  |");
+        assert_eq!(run("| a | bb |\n|---|---|\n| 1‸ |  |", tab), "| a | bb |\n|---|---|\n| 1 | | |");
+        assert_eq!(run("| a | bb |\n|---|---|\n| 1 | b‸ |", back), "| a | bb |\n|---|---|\n| [1] | b |");
+        assert_eq!(run("| a‸ | b |\n|---|---|", back), "| a| | b |\n|---|---|");
+    }
+
+    #[test]
+    fn tab_past_the_last_cell_adds_a_row() {
+        let tab = |b: &mut Buffer, d: &Document| assert!(indent(b, d, false));
+        assert_eq!(
+            run("| a | b |\n|---|---|\n| 1 | 2‸ |\n: Cap", tab),
+            "| a | b |\n|---|---|\n| 1 | 2 |\n| | |  |\n: Cap"
+        );
     }
 
     #[test]
