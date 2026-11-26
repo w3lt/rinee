@@ -1,7 +1,117 @@
-# Tauri + Leptos
+# rinee
 
-This template should help get you started developing with Tauri and Leptos.
+A lightweight, open-source Markdown editor with live, in-place rendering:
+you write in one surface, and syntax appears only around the caret. Documents
+export to PDF typeset by [Typst](https://typst.app), so reports, proposals and
+math notes come out print-ready.
 
-## Recommended IDE Setup
+rinee is built for documents meant to be read: benchmarks, tool comparisons,
+proposals, mathematical notes. It extends Markdown with what those need:
+color, numbered math, theorem environments, captioned figures and tables,
+cross-references and callouts. The files stay plain text.
 
-[VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer).
+## The dialect
+
+CommonMark-style Markdown, plus:
+
+| Feature | Syntax |
+|---|---|
+| Front matter | `---` / `key: value` lines / `---` (see below) |
+| Color | `{red}text{/}`, `{#e33}…{/}`, `{#e03e3e}…{/}`, `{rgb(224,62,62)}…{/}` |
+| Background | `{bg:yellow}text{/}` (same color forms) |
+| Highlight, strike | `==text==`, `~~text~~` |
+| Math | `$x^2$` inline; `$$ … $$` blocks, numbered with `{#eq-label}` (Typst math syntax) |
+| Labels and references | `{#label}` after a heading, caption or `$$` block; `@label` to refer to it |
+| Tables | pipe tables with `:--`, `:-:`, `--:` alignment; `<` merges a cell into its left neighbor, `^` into the one above; `: Caption {#tbl-x}` on the line after |
+| Figures | `![Caption](image.png){width=60%}` alone in a paragraph, optional `{#fig-x}` |
+| Callouts | `::: note`, `tip`, `warning`, `important`, with an optional title: `::: tip Recommendation` … `:::` |
+| Environments | `::: theorem`, `lemma`, `definition`, `proof`, `example`, numbered and referenceable |
+| Footnotes | `[^id]` in text, `[^id]: …` anywhere |
+| Task lists | `- [ ] todo`, `- [x] done` |
+| Code | fenced blocks with a language |
+
+Text that isn't a color (`{hello}`) stays literal, and `\{` escapes a brace.
+Nothing inside code is interpreted.
+
+Front matter keys: `title`, `subtitle`, `author`, `date`, `toc` (`true` for a
+table of contents), `numbering` (`false` to leave headings unnumbered),
+`paper` (`a4`, `letter`, …), `lang`, `font`, `fontsize` (e.g. `11pt`).
+
+```markdown
+---
+title: Add-in benchmark
+author: Research team
+toc: true
+---
+
+# Summary {#sec-summary}
+
+Our add-in was {green}**fastest**{/} on 4 of 5 tasks (@tbl-speed).
+
+| Tool  | Word  | Excel |
+|:------|------:|------:|
+| Ours  | {bg:#d4f7d4}1.2s{/} | 0.9s |
+| Other | 2.8s  | 1.4s  |
+: Task time in seconds {#tbl-speed}
+
+::: theorem Convergence {#thm-conv}
+If $|r| < 1$ then
+$$ sum_(n=0)^oo r^n = 1 / (1 - r) $$ {#eq-geom}
+:::
+
+By @thm-conv and @eq-geom, the series converges.
+```
+
+## Using the editor
+
+- Markers hide when the caret moves away; click or arrow into formatted text to edit its syntax.
+- **Enter** continues lists, quotes and table rows; on an empty item it ends the list. **Shift+Enter** inserts a line break.
+- **Tab** / **Shift+Tab** indent and outdent list items.
+- **⌘B / ⌘I / ⌘E / ⌘M / ⌘K** toggle bold, italic, code, math and links; **⌘⇧X** and **⌘⇧H** strike through and highlight. **⌘⇧C** colors the selection. **⌘1–6** set a heading level and **⌘0** clears it.
+- **⌘-click** opens a link; clicking a checkbox toggles the task.
+- **⌘⇧E** exports to PDF.
+
+## Building
+
+Requirements: Rust (stable), the `wasm32-unknown-unknown` target, and
+[Trunk](https://trunkrs.dev).
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install trunk tauri-cli
+
+cargo tauri dev        # run the app
+cargo tauri build      # build an installable bundle
+```
+
+Without the Tauri CLI, run `trunk serve` in one terminal and
+`cargo run -p rinee` in another.
+
+Export from the command line:
+
+```sh
+cargo run --release -p rinee-pdf --example export -- report.md report.pdf
+```
+
+## Layout
+
+| Crate | Role |
+|---|---|
+| `rinee-core` | Parser, editing operations, live-view renderer, Typst export. Pure Rust, no I/O. |
+| `rinee-pdf` | Compiles to PDF and renders formulas to SVG with Typst; fonts are embedded. |
+| `rinee-ui` (root) | The editing surface: a Leptos app compiled to WebAssembly. |
+| `src-tauri` | The desktop app: files, menus, dialogs, export. |
+
+## Tests
+
+```sh
+cargo test --workspace --exclude rinee-ui   # parser, renderer, export, IPC
+trunk serve & node e2e/run.mjs              # the editor in headless Chrome
+```
+
+The end-to-end tests need Node 22+ and Chrome; set `CHROME` to its path if it
+isn't in the default location.
+
+## License
+
+MIT or Apache-2.0, at your option.
