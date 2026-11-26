@@ -432,3 +432,82 @@ code.i {
   padding: 3px 8px;
   cursor: pointer;
 }
+
+/* ---- find and replace ---- */
+
+::highlight(find) {
+  background-color: color-mix(in srgb, #f5b800 30%, transparent);
+}
+::highlight(find-current) {
+  background-color: #f5b800;
+  color: #1c1e21;
+}
+
+.findbar {
+  position: fixed;
+  top: 12px;
+  right: 18px;
+  width: 400px;
+  max-width: calc(100vw - 36px);
+  background: var(--bg);
+  border: 1px solid var(--faint);
+  border-radius: 10px;
+  box-shadow: 0 8px 30px rgb(0 0 0 / 0.15);
+  padding: 8px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  z-index: 10;
+}
+.find-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.find-row + .find-row {
+  margin-top: 6px;
+}
+.find-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 4px 7px;
+  border: 1px solid var(--faint);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  outline: none;
+}
+.find-input:focus {
+  border-color: var(--accent);
+}
+.find-count {
+  min-width: 64px;
+  text-align: right;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.find-btn,
+.find-opt {
+  font: inherit;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  cursor: pointer;
+}
+.find-btn:hover,
+.find-opt:hover {
+  background: var(--code-bg);
+}
+.find-btn.wide {
+  border-color: var(--faint);
+}
+.find-opt.active {
+  background: color-mix(in srgb, var(--accent) 15%, var(--bg));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--bg));
+  color: var(--accent);
+}

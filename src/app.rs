@@ -7,6 +7,7 @@ use std::rc::Rc;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rinee_core::Color;
+use rinee_core::find::FindOptions;
 use serde::Serialize;
 
 use crate::editor::{Editor, Format, Handle, Status};
@@ -40,6 +41,69 @@ struct Ui {
     message: RwSignal<Option<String>>,
     picker: RwSignal<bool>,
     busy: RwSignal<bool>,
+    find: Find,
+}
+
+/// The find bar's state.
+#[derive(Clone, Copy)]
+struct Find {
+    open: RwSignal<bool>,
+    query: RwSignal<String>,
+    replacement: RwSignal<String>,
+    case_sensitive: RwSignal<bool>,
+    whole_word: RwSignal<bool>,
+    query_input: NodeRef<leptos::html::Input>,
+    replace_input: NodeRef<leptos::html::Input>,
+}
+
+impl Find {
+    fn options(self) -> FindOptions {
+        FindOptions { case_sensitive: self.case_sensitive.get_untracked(), whole_word: self.whole_word.get_untracked() }
+    }
+
+    /// Runs the search for the current query.
+    fn run(self) {
+        if let Some(ed) = editor() {
+            ed.borrow_mut().find(&self.query.get_untracked(), self.options());
+        }
+    }
+
+    /// Opens the bar (seeded with the selected text) and focuses a field.
+    fn show(self, replace: bool) {
+        if let Some(ed) = editor() {
+            let selected = ed.borrow_mut().selected_text();
+            if !selected.is_empty() && !selected.contains('\n') {
+                self.query.set(selected);
+            }
+        }
+        self.open.set(true);
+        self.run();
+        request_animation_frame(move || {
+            let input = if replace { self.replace_input.get_untracked() } else { self.query_input.get_untracked() };
+            if let Some(input) = input {
+                let _ = input.focus();
+                input.select();
+            }
+        });
+    }
+
+    fn step(self, backwards: bool) {
+        if !self.open.get_untracked() || self.query.get_untracked().is_empty() {
+            return self.show(false);
+        }
+        if let Some(ed) = editor() {
+            ed.borrow_mut().find_step(backwards);
+        }
+    }
+
+    fn close(self) {
+        if self.open.get_untracked() {
+            self.open.set(false);
+            if let Some(ed) = editor() {
+                ed.borrow_mut().close_find();
+            }
+        }
+    }
 }
 
 fn file_name(path: Option<&str>) -> String {
@@ -193,7 +257,7 @@ fn on_menu(ui: Ui, id: &str) {
             {
                 ed.borrow_mut().load("", None);
                 ed.borrow().focus();
-                }
+            }
         }),
         "open" => spawn_local(async move {
             if confirm_discard().await
@@ -219,6 +283,10 @@ fn on_menu(ui: Ui, id: &str) {
         "math" => fmt(Format::Math),
         "link" => fmt(Format::Link),
         "color" => ui.picker.set(true),
+        "find" => ui.find.show(false),
+        "replace" => ui.find.show(true),
+        "find_next" => ui.find.step(false),
+        "find_previous" => ui.find.step(true),
         h if h.starts_with("heading_") => {
             if let Ok(level) = h["heading_".len()..].parse() {
                 ed.borrow_mut().heading(level);
@@ -236,7 +304,36 @@ pub fn App() -> impl IntoView {
         message: RwSignal::new(None),
         picker: RwSignal::new(false),
         busy: RwSignal::new(false),
+        find: Find {
+            open: RwSignal::new(false),
+            query: RwSignal::new(String::new()),
+            replacement: RwSignal::new(String::new()),
+            case_sensitive: RwSignal::new(false),
+            whole_word: RwSignal::new(false),
+            query_input: NodeRef::new(),
+            replace_input: NodeRef::new(),
+        },
     };
+    let find = ui.find;
+
+    // Outside the app (in a browser) no native menu provides these.
+    let _keys = window_event_listener(leptos::ev::keydown, move |e| {
+        let cmd = e.meta_key() || e.ctrl_key();
+        let id = match (e.key().to_lowercase().as_str(), cmd, e.shift_key(), e.alt_key()) {
+            ("escape", false, false, false) if find.open.get_untracked() => {
+                find.close();
+                return e.prevent_default();
+            }
+            _ if tauri::available() => return,
+            ("f", true, false, false) => "find",
+            ("f", true, false, true) | ("ƒ", true, false, true) => "replace",
+            ("g", true, false, _) => "find_next",
+            ("g", true, true, _) => "find_previous",
+            _ => return,
+        };
+        e.prevent_default();
+        on_menu(ui, id);
+    });
     let surface = NodeRef::<leptos::html::Div>::new();
 
     Effect::new(move |_| {
@@ -347,6 +444,64 @@ pub fn App() -> impl IntoView {
                             ui.picker.set(false);
                             if let Some(ed) = editor() { ed.borrow().focus(); }
                         }>"Close"</button>
+                    </div>
+                </div>
+            </Show>
+            <Show when=move || find.open.get()>
+                <div class="findbar">
+                    <div class="find-row">
+                        <input class="find-input" placeholder="Find" node_ref=find.query_input
+                            prop:value=move || find.query.get()
+                            on:input=move |e| { find.query.set(event_target_value(&e)); find.run(); }
+                            on:keydown=move |e: web_sys::KeyboardEvent| {
+                                if e.key() == "Enter" { e.prevent_default(); find.step(e.shift_key()); }
+                            }/>
+                        <span class="find-count">
+                            {move || {
+                                let s = ui.status.get().find;
+                                match (s.current, s.total) {
+                                    _ if find.query.get().is_empty() => String::new(),
+                                    (_, 0) => "No results".to_owned(),
+                                    (Some(i), n) => format!("{} of {n}", i + 1),
+                                    (None, n) => format!("{n} found"),
+                                }
+                            }}
+                        </span>
+                        <button class="find-opt" title="Match case" class:active=move || find.case_sensitive.get()
+                            on:click=move |_| { find.case_sensitive.update(|v| *v = !*v); find.run(); }>"Aa"</button>
+                        <button class="find-opt" title="Whole word" class:active=move || find.whole_word.get()
+                            on:click=move |_| { find.whole_word.update(|v| *v = !*v); find.run(); }>"W"</button>
+                        <button class="find-btn" title="Previous (⇧⏎)" on:click=move |_| find.step(true)>"↑"</button>
+                        <button class="find-btn" title="Next (⏎)" on:click=move |_| find.step(false)>"↓"</button>
+                        <button class="find-btn" title="Close (Esc)" on:click=move |_| find.close()>"×"</button>
+                    </div>
+                    <div class="find-row">
+                        <input class="find-input" placeholder="Replace" node_ref=find.replace_input
+                            prop:value=move || find.replacement.get()
+                            on:input=move |e| find.replacement.set(event_target_value(&e))
+                            on:keydown=move |e: web_sys::KeyboardEvent| {
+                                if e.key() == "Enter" {
+                                    e.prevent_default();
+                                    if let Some(ed) = editor() {
+                                        let text = find.replacement.get_untracked();
+                                        if e.meta_key() || e.ctrl_key() || e.alt_key() {
+                                            let n = ed.borrow_mut().replace_all(&text);
+                                            flash(ui, format!("Replaced {n}"));
+                                        } else {
+                                            ed.borrow_mut().replace_match(&text);
+                                        }
+                                    }
+                                }
+                            }/>
+                        <button class="find-btn wide" on:click=move |_| {
+                            if let Some(ed) = editor() { ed.borrow_mut().replace_match(&find.replacement.get_untracked()); }
+                        }>"Replace"</button>
+                        <button class="find-btn wide" title="Replace all (⌘⏎)" on:click=move |_| {
+                            if let Some(ed) = editor() {
+                                let n = ed.borrow_mut().replace_all(&find.replacement.get_untracked());
+                                flash(ui, format!("Replaced {n}"));
+                            }
+                        }>"All"</button>
                     </div>
                 </div>
             </Show>
