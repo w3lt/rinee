@@ -1,0 +1,830 @@
+//! The editing surface: a contenteditable element whose content is always
+//! rendered from the source buffer. Every input is intercepted and applied
+//! to the buffer, then the view is re-rendered and the caret restored.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+
+use rinee_core::ast::Document;
+use rinee_core::html::{self, Resources, ViewBlock};
+use rinee_core::{edit, Buffer, Color, EditKind, Selection};
+use serde::Serialize;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
+use web_sys::{
+    ClipboardEvent, CompositionEvent, Element, Event, EventTarget, HtmlElement, HtmlTemplateElement, InputEvent,
+    KeyboardEvent, MouseEvent, Node, StaticRange,
+};
+
+use crate::{dom, tauri};
+
+/// What the status bar shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    pub words: usize,
+    pub chars: usize,
+    pub dirty: bool,
+    pub path: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Res {
+    Pending,
+    Ready(String),
+    Failed,
+}
+
+/// Formatting commands from the menu or shortcuts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Bold,
+    Italic,
+    Strike,
+    Highlight,
+    Code,
+    Math,
+    Link,
+}
+
+pub struct Editor {
+    root: HtmlElement,
+    buf: Buffer,
+    doc: Document,
+    parsed_rev: Option<u64>,
+    view: Vec<ViewBlock>,
+    elems: Vec<Element>,
+    math: HashMap<(String, bool), Res>,
+    images: HashMap<String, Res>,
+    doc_path: Option<String>,
+    saved_text: String,
+    /// The selection when an IME composition started.
+    composing: Option<Selection>,
+    pointer_down: bool,
+    /// The last selection sync moved a position across hidden syntax, so
+    /// the DOM caret must be put back where the buffer says.
+    selection_resolved: bool,
+    on_status: Option<Rc<dyn Fn(Status)>>,
+    me: Weak<RefCell<Editor>>,
+}
+
+pub type Handle = Rc<RefCell<Editor>>;
+
+impl Editor {
+    /// Takes over `root` as the editing surface.
+    pub fn attach(root: HtmlElement) -> Handle {
+        root.set_attribute("contenteditable", "true").ok();
+        root.set_attribute("spellcheck", "false").ok();
+        root.set_attribute("autocapitalize", "off").ok();
+        root.set_attribute("translate", "no").ok();
+        root.set_inner_html("");
+        let ed = Rc::new_cyclic(|me| {
+            RefCell::new(Editor {
+                root: root.clone(),
+                buf: Buffer::new(""),
+                doc: Document::default(),
+                parsed_rev: None,
+                view: Vec::new(),
+                elems: Vec::new(),
+                math: HashMap::new(),
+                images: HashMap::new(),
+                doc_path: None,
+                saved_text: String::new(),
+                composing: None,
+                pointer_down: false,
+                selection_resolved: false,
+                on_status: None,
+                me: me.clone(),
+            })
+        });
+        install_listeners(&ed);
+        ed.borrow_mut().render();
+        ed
+    }
+
+    pub fn set_status_listener(&mut self, f: Rc<dyn Fn(Status)>) {
+        self.on_status = Some(f);
+        self.notify();
+    }
+
+    /// Replaces the document (new file or opened file).
+    pub fn load(&mut self, text: &str, path: Option<String>) {
+        self.buf = Buffer::new(text);
+        // A new buffer restarts its revision count: the parse is stale.
+        self.parsed_rev = None;
+        self.saved_text = text.to_owned();
+        if self.doc_path != path {
+            self.images.clear();
+        }
+        self.doc_path = path;
+        self.render();
+        self.root.set_scroll_top(0);
+        if let Some(p) = self.root.parent_element() {
+            p.set_scroll_top(0);
+        }
+        self.apply_selection();
+        self.notify();
+    }
+
+    pub fn text(&self) -> &str {
+        self.buf.text()
+    }
+
+    pub fn path(&self) -> Option<&str> {
+        self.doc_path.as_deref()
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.buf.text() != self.saved_text
+    }
+
+    /// Records that `text` (a snapshot of the buffer) was saved to `path`.
+    pub fn mark_saved(&mut self, text: String, path: String) {
+        if self.doc_path.as_deref() != Some(&path) {
+            self.images.clear();
+        }
+        self.saved_text = text;
+        self.doc_path = Some(path);
+        self.render();
+        self.notify();
+    }
+
+    pub fn selection_range(&self) -> (usize, usize) {
+        let s = self.buf.selection();
+        (s.anchor, s.head)
+    }
+
+    /// Selects a source range and shows it.
+    pub fn select(&mut self, anchor: usize, head: usize) {
+        self.buf.set_selection(Selection::new(anchor, head));
+        self.render();
+        self.apply_selection();
+    }
+
+    pub fn focus(&self) {
+        let _ = self.root.focus();
+        self.apply_selection();
+    }
+
+    pub fn undo(&mut self) {
+        if self.buf.undo() {
+            self.after_edit();
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if self.buf.redo() {
+            self.after_edit();
+        }
+    }
+
+    pub fn format(&mut self, f: Format) {
+        self.sync_selection();
+        match f {
+            Format::Bold => edit::toggle_wrap(&mut self.buf, "**", "**"),
+            Format::Italic => edit::toggle_wrap(&mut self.buf, "*", "*"),
+            Format::Strike => edit::toggle_wrap(&mut self.buf, "~~", "~~"),
+            Format::Highlight => edit::toggle_wrap(&mut self.buf, "==", "=="),
+            Format::Code => edit::toggle_wrap(&mut self.buf, "`", "`"),
+            Format::Math => edit::toggle_wrap(&mut self.buf, "$", "$"),
+            Format::Link => edit::link(&mut self.buf),
+        }
+        self.after_edit();
+    }
+
+    pub fn color(&mut self, color: Color, background: bool) {
+        self.sync_selection();
+        edit::color(&mut self.buf, color, background);
+        self.after_edit();
+    }
+
+    pub fn heading(&mut self, level: u8) {
+        self.sync_selection();
+        edit::set_heading(&mut self.buf, level);
+        self.after_edit();
+    }
+
+    fn notify(&self) {
+        if let Some(f) = &self.on_status {
+            let text = self.buf.text();
+            f(Status {
+                words: text.split_whitespace().count(),
+                chars: text.chars().count(),
+                dirty: self.is_dirty(),
+                path: self.doc_path.clone(),
+            });
+        }
+    }
+
+    // ---- rendering ----
+
+    fn parse(&mut self) {
+        if self.parsed_rev != Some(self.buf.revision()) {
+            self.doc = rinee_core::parse(self.buf.text());
+            self.parsed_rev = Some(self.buf.revision());
+        }
+    }
+
+    /// Re-renders the view; returns whether DOM nodes were replaced (which
+    /// invalidates the DOM selection).
+    fn render(&mut self) -> bool {
+        self.parse();
+        let lookup = Lookup { math: &self.math, images: &self.images, missing_math: Default::default(), missing_images: Default::default() };
+        let new_view = html::render(self.buf.text(), &self.doc, self.buf.selection().range(), &lookup);
+        let missing_math = lookup.missing_math.into_inner();
+        let missing_images = lookup.missing_images.into_inner();
+
+        let old = &self.view;
+        let mut prefix = 0;
+        while prefix < old.len() && prefix < new_view.len() && old[prefix].html == new_view[prefix].html {
+            prefix += 1;
+        }
+        let mut suffix = 0;
+        while suffix < old.len() - prefix
+            && suffix < new_view.len() - prefix
+            && old[old.len() - 1 - suffix].html == new_view[new_view.len() - 1 - suffix].html
+        {
+            suffix += 1;
+        }
+        let old_mid = prefix..old.len() - suffix;
+        let new_mid = prefix..new_view.len() - suffix;
+        let mut replaced = false;
+        if old_mid.len() == new_mid.len() {
+            // Same blocks: patch those that only changed which nodes are
+            // active, so the DOM selection (and its goal column) survives.
+            for k in 0..old_mid.len() {
+                let (o, n) = (&old[old_mid.start + k], &new_view[new_mid.start + k]);
+                if o.html == n.html {
+                    continue;
+                }
+                if strip_active(&o.html) == strip_active(&n.html) {
+                    patch_classes(&self.elems[old_mid.start + k], &n.html);
+                } else {
+                    let el = create_blocks(&n.html).into_iter().next();
+                    if let Some(el) = el {
+                        let _ = self.elems[old_mid.start + k].replace_with_with_node_1(&el);
+                        self.elems[old_mid.start + k] = el;
+                    }
+                    replaced = true;
+                }
+            }
+        } else {
+            for el in self.elems.drain(old_mid.clone()) {
+                el.remove();
+            }
+            let html: String = new_view[new_mid.clone()].iter().map(|b| b.html.as_str()).collect();
+            let created = create_blocks(&html);
+            let reference: Option<Node> = self.elems.get(prefix).map(|e| e.clone().into());
+            for el in &created {
+                let _ = self.root.insert_before(el, reference.as_ref());
+            }
+            self.elems.splice(prefix..prefix, created);
+            replaced = true;
+        }
+        let changed = replaced;
+        // Absolute offsets shift after the first change.
+        let first_moved = if changed { prefix } else { new_view.len() };
+        for (i, b) in new_view.iter().enumerate() {
+            let moved = i >= first_moved || self.view.get(i).is_none_or(|o| o.span != b.span);
+            if moved && let Some(el) = self.elems.get(i) {
+                let _ = el.set_attribute("data-s", &b.span.start.to_string());
+            }
+        }
+        self.view = new_view;
+        self.fetch(missing_math, missing_images);
+        changed
+    }
+
+    /// Requests formulas and images the view is waiting for.
+    fn fetch(&mut self, math: Vec<(String, bool)>, images: Vec<String>) {
+        if !tauri::available() {
+            return;
+        }
+        for key in math {
+            if self.math.contains_key(&key) {
+                continue;
+            }
+            self.math.insert(key.clone(), Res::Pending);
+            let me = self.me.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                #[derive(Serialize)]
+                struct Args<'a> {
+                    math: &'a str,
+                    display: bool,
+                }
+                let r: Result<String, String> =
+                    tauri::invoke("render_math", &Args { math: &key.0, display: key.1 }).await;
+                if let Some(ed) = me.upgrade() {
+                    let mut ed = ed.borrow_mut();
+                    ed.math.insert(key, r.map_or(Res::Failed, Res::Ready));
+                    ed.refresh();
+                }
+            });
+        }
+        for url in images {
+            if self.images.contains_key(&url) {
+                continue;
+            }
+            self.images.insert(url.clone(), Res::Pending);
+            let me = self.me.clone();
+            let doc_path = self.doc_path.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Args<'a> {
+                    doc_path: Option<&'a str>,
+                    url: &'a str,
+                }
+                let r: Result<String, String> =
+                    tauri::invoke("image_src", &Args { doc_path: doc_path.as_deref(), url: &url }).await;
+                if let Some(ed) = me.upgrade() {
+                    let mut ed = ed.borrow_mut();
+                    ed.images.insert(url, r.map_or(Res::Failed, Res::Ready));
+                    ed.refresh();
+                }
+            });
+        }
+    }
+
+    /// Re-renders after a resource arrived, keeping the caret.
+    fn refresh(&mut self) {
+        if self.composing.is_some() {
+            return;
+        }
+        if self.render() && self.has_focus() {
+            self.apply_selection();
+        }
+    }
+
+    fn has_focus(&self) -> bool {
+        let doc = web_sys::window().unwrap().document().unwrap();
+        let root: &Element = self.root.as_ref();
+        doc.active_element().is_some_and(|a| &a == root)
+    }
+
+    // ---- selection ----
+
+    /// Reads the DOM selection into the buffer; false if it is elsewhere.
+    fn sync_selection(&mut self) -> bool {
+        let Some(sel) = web_sys::window().unwrap().get_selection().ok().flatten() else { return false };
+        if sel.range_count() == 0 {
+            return false;
+        }
+        let (Some(an), Some(fo)) = (sel.anchor_node(), sel.focus_node()) else { return false };
+        let root: &Element = self.root.as_ref();
+        let (Some(a), Some(h)) =
+            (dom::to_source(root, &an, sel.anchor_offset()), dom::to_source(root, &fo, sel.focus_offset()))
+        else {
+            return false;
+        };
+        // Next to hidden syntax, one DOM position stands for several source
+        // positions: keep the one on the side the caret came from.
+        let prev = self.buf.selection();
+        let resolve = |node: &Node, pos: usize, prev: usize| {
+            let (lo, hi) = dom::hidden_extent(node, pos);
+            if prev >= hi {
+                hi
+            } else if prev <= lo {
+                lo
+            } else {
+                pos
+            }
+        };
+        let rh = resolve(&fo, h, prev.head);
+        // A collapsed caret must stay collapsed whatever each end resolves to.
+        let ra = if sel.is_collapsed() { rh } else { resolve(&an, a, prev.anchor) };
+        self.selection_resolved = (ra, rh) != (a, h);
+        self.buf.set_selection(Selection::new(ra, rh));
+        true
+    }
+
+    fn dom_point(&self, pos: usize) -> Option<(Node, u32)> {
+        let i = self.view.partition_point(|b| b.span.start <= pos).checked_sub(1).unwrap_or(0);
+        let block = self.elems.get(i)?;
+        let start = self.view.get(i)?.span.start;
+        let point = dom::to_dom(block, start, pos.max(start)).or_else(|| dom::to_dom(block, start, start))?;
+        Some(match point {
+            dom::Point::In(node, off) => (node, off),
+            dom::Point::Before(el) => {
+                let parent = el.parent_node()?;
+                (parent.clone(), index_in_parent(&parent, el.as_ref()))
+            }
+            dom::Point::After(el) => {
+                let parent = el.parent_node()?;
+                (parent.clone(), index_in_parent(&parent, el.as_ref()) + 1)
+            }
+        })
+    }
+
+    /// Puts the DOM selection where the buffer selection is.
+    fn apply_selection(&self) {
+        let sel = self.buf.selection();
+        let (Some(a), Some(h)) = (self.dom_point(sel.anchor), self.dom_point(sel.head)) else { return };
+        if let Some(s) = web_sys::window().unwrap().get_selection().ok().flatten() {
+            let _ = s.set_base_and_extent(&a.0, a.1, &h.0, h.1);
+        }
+    }
+
+    fn scroll_to_caret(&self) {
+        let Some(s) = web_sys::window().unwrap().get_selection().ok().flatten() else { return };
+        let Ok(range) = s.get_range_at(0) else { return };
+        let mut rect = range.get_bounding_client_rect();
+        if rect.height() == 0.0
+            && let Some(node) = s.focus_node()
+        {
+            let el = node.dyn_ref::<Element>().cloned().or_else(|| node.parent_element());
+            if let Some(el) = el {
+                rect = el.get_bounding_client_rect();
+            }
+        }
+        let Some(scroller) = self.root.parent_element() else { return };
+        let view = scroller.get_bounding_client_rect();
+        let margin = 48.0;
+        if rect.bottom() > view.bottom() - margin {
+            scroller.set_scroll_top(scroller.scroll_top() + (rect.bottom() - view.bottom() + margin) as i32);
+        } else if rect.top() < view.top() + margin {
+            scroller.set_scroll_top(scroller.scroll_top() - (view.top() + margin - rect.top()) as i32);
+        }
+    }
+
+    fn after_edit(&mut self) {
+        self.render();
+        self.apply_selection();
+        self.scroll_to_caret();
+        self.notify();
+    }
+
+    // ---- input ----
+
+    fn on_before_input(&mut self, e: &InputEvent) {
+        let kind = e.input_type();
+        if matches!(kind.as_str(), "insertCompositionText" | "deleteCompositionText") {
+            return; // Composition text is committed on compositionend.
+        }
+        e.prevent_default();
+        if kind == "insertFromComposition" {
+            if let Some(data) = e.data() {
+                self.commit_composition(&data);
+            }
+            return;
+        }
+        if kind == "deleteByComposition" {
+            return;
+        }
+        self.sync_selection();
+        let target = target_range(e, self.root.as_ref());
+        match kind.as_str() {
+            "insertText" | "insertReplacementText" => {
+                let data = e.data().or_else(|| e.data_transfer().and_then(|d| d.get_data("text/plain").ok()));
+                let Some(data) = data else { return };
+                match target.filter(|_| kind == "insertReplacementText") {
+                    Some(r) => self.buf.replace(r, &data, EditKind::Other),
+                    None => self.buf.insert(&data),
+                }
+            }
+            "insertParagraph" | "insertLineBreak" => {
+                self.parse();
+                edit::newline(&mut self.buf, &self.doc, kind == "insertLineBreak");
+            }
+            "deleteContentBackward" => self.buf.delete_backward(),
+            "deleteContentForward" => self.buf.delete_forward(),
+            k if k.starts_with("delete") => match target {
+                Some(r) if !r.is_empty() => {
+                    let start = r.start;
+                    self.buf.replace_with_selection(r, "", Selection::caret(start), EditKind::Other);
+                }
+                _ if k.contains("Backward") => self.buf.delete_backward(),
+                _ => self.buf.delete_forward(),
+            },
+            "insertFromDrop" => {
+                if let Some(text) = e.data_transfer().and_then(|d| d.get_data("text/plain").ok()) {
+                    edit::paste(&mut self.buf, &text);
+                }
+            }
+            "historyUndo" => {
+                self.buf.undo();
+            }
+            "historyRedo" => {
+                self.buf.redo();
+            }
+            "formatBold" => edit::toggle_wrap(&mut self.buf, "**", "**"),
+            "formatItalic" => edit::toggle_wrap(&mut self.buf, "*", "*"),
+            "formatStrikeThrough" => edit::toggle_wrap(&mut self.buf, "~~", "~~"),
+            _ => return,
+        }
+        self.after_edit();
+    }
+
+    fn on_composition_start(&mut self) {
+        self.sync_selection();
+        self.composing = Some(self.buf.selection());
+    }
+
+    fn commit_composition(&mut self, data: &str) {
+        let Some(sel) = self.composing.take() else { return };
+        // The browser edited the DOM during composition: rebuild what it touched.
+        self.invalidate(sel.range().start, sel.range().end);
+        self.buf.set_selection(sel);
+        if !data.is_empty() || !sel.is_empty() {
+            self.buf.replace(sel.range(), data, EditKind::Other);
+        }
+        self.after_edit();
+    }
+
+    /// Forces the blocks covering `start..end` to be rebuilt on next render.
+    fn invalidate(&mut self, start: usize, end: usize) {
+        for b in &mut self.view {
+            if b.span.start <= end && start <= b.span.end {
+                b.html.clear();
+            }
+        }
+    }
+
+    fn on_keydown(&mut self, e: &KeyboardEvent) {
+        if e.is_composing() {
+            return;
+        }
+        let key = e.key();
+        let cmd = e.meta_key() || e.ctrl_key();
+        if key == "Tab" && !cmd && !e.alt_key() {
+            e.prevent_default();
+            self.sync_selection();
+            self.parse();
+            if edit::indent(&mut self.buf, &self.doc, e.shift_key()) {
+                self.after_edit();
+            }
+            return;
+        }
+        // Inside the app the native menu owns these shortcuts.
+        if !cmd || tauri::available() {
+            return;
+        }
+        let handled = match (key.to_lowercase().as_str(), e.shift_key()) {
+            ("z", false) => {
+                self.undo();
+                true
+            }
+            ("z", true) | ("y", false) => {
+                self.redo();
+                true
+            }
+            ("b", false) => {
+                self.format(Format::Bold);
+                true
+            }
+            ("i", false) => {
+                self.format(Format::Italic);
+                true
+            }
+            ("e", false) => {
+                self.format(Format::Code);
+                true
+            }
+            ("k", false) => {
+                self.format(Format::Link);
+                true
+            }
+            (d, false) if d.len() == 1 && ('0'..='6').contains(&d.chars().next().unwrap()) => {
+                self.heading(d.parse().unwrap());
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            e.prevent_default();
+        }
+    }
+
+    fn on_selection_change(&mut self) {
+        if self.composing.is_some() || !self.has_focus() {
+            return;
+        }
+        if !self.sync_selection() {
+            return;
+        }
+        // While dragging, wait for the mouse to settle before re-rendering.
+        if self.pointer_down {
+            return;
+        }
+        let replaced = self.render();
+        if replaced || self.selection_resolved {
+            self.apply_selection();
+        }
+    }
+
+    fn on_pointer_up(&mut self) {
+        self.pointer_down = false;
+        if self.sync_selection() && (self.render() || self.selection_resolved) {
+            self.apply_selection();
+        }
+    }
+
+    fn on_click(&mut self, e: &MouseEvent) {
+        let Some(target) = e.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
+        // Cmd/Ctrl+click follows links.
+        if (e.meta_key() || e.ctrl_key())
+            && let Some(link) = target.closest("[data-href]").ok().flatten()
+            && let Some(url) = link.get_attribute("data-href")
+        {
+            e.prevent_default();
+            wasm_bindgen_futures::spawn_local(async move { tauri::open_url(&url).await });
+            return;
+        }
+        // Clicking a task box toggles it.
+        if target.class_list().contains("task")
+            && let Some(o) = target.get_attribute("data-o").and_then(|v| v.parse::<usize>().ok())
+            && let Some(base) = target
+                .closest(".b")
+                .ok()
+                .flatten()
+                .and_then(|b| b.get_attribute("data-s"))
+                .and_then(|v| v.parse::<usize>().ok())
+        {
+            let start = base + o;
+            let marker = target.text_content().unwrap_or_default();
+            if let Some(p) = marker.find('[') {
+                let at = start + p + 1;
+                let done = marker[p + 1..].starts_with(['x', 'X']);
+                let keep = self.buf.selection();
+                self.buf.replace_with_selection(at..at + 1, if done { " " } else { "x" }, keep, EditKind::Other);
+                self.after_edit();
+            }
+        }
+    }
+
+    fn selected_text(&mut self) -> String {
+        self.sync_selection();
+        self.buf.text()[self.buf.selection().range()].to_owned()
+    }
+
+    fn on_copy(&mut self, e: &ClipboardEvent, cut: bool) {
+        let text = self.selected_text();
+        if text.is_empty() {
+            return;
+        }
+        e.prevent_default();
+        if let Some(dt) = e.clipboard_data() {
+            let _ = dt.set_data("text/plain", &text);
+        }
+        if cut {
+            let r = self.buf.selection().range();
+            let start = r.start;
+            self.buf.replace_with_selection(r, "", Selection::caret(start), EditKind::Other);
+            self.after_edit();
+        }
+    }
+
+    fn on_paste(&mut self, e: &ClipboardEvent) {
+        e.prevent_default();
+        let Some(text) = e.clipboard_data().and_then(|d| d.get_data("text/plain").ok()) else { return };
+        self.sync_selection();
+        edit::paste(&mut self.buf, &text);
+        self.after_edit();
+    }
+}
+
+/// Looks up rendered resources, noting which are missing.
+struct Lookup<'a> {
+    math: &'a HashMap<(String, bool), Res>,
+    images: &'a HashMap<String, Res>,
+    missing_math: RefCell<Vec<(String, bool)>>,
+    missing_images: RefCell<Vec<String>>,
+}
+
+impl Resources for Lookup<'_> {
+    fn math_svg(&self, math: &str, display: bool) -> Option<String> {
+        let key = (math.to_owned(), display);
+        match self.math.get(&key) {
+            Some(Res::Ready(svg)) => Some(svg.clone()),
+            Some(_) => None,
+            None => {
+                self.missing_math.borrow_mut().push(key);
+                None
+            }
+        }
+    }
+
+    fn image_src(&self, url: &str) -> Option<String> {
+        match self.images.get(url) {
+            Some(Res::Ready(src)) => Some(src.clone()),
+            Some(_) => None,
+            None => {
+                self.missing_images.borrow_mut().push(url.to_owned());
+                None
+            }
+        }
+    }
+}
+
+/// HTML with the active markers removed: equal results mean two renderings
+/// differ only in which nodes are active. (` on"` cannot occur in escaped text.)
+fn strip_active(html: &str) -> String {
+    html.replace(" on\"", "\"")
+}
+
+fn create_blocks(html: &str) -> Vec<Element> {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let template: HtmlTemplateElement = doc.create_element("template").unwrap().unchecked_into();
+    template.set_inner_html(html);
+    let children = template.content().children();
+    (0..children.length()).filter_map(|i| children.item(i)).collect()
+}
+
+/// Copies class attributes from a rendering with identical structure.
+fn patch_classes(el: &Element, html: &str) {
+    let Some(new) = create_blocks(html).into_iter().next() else { return };
+    fn walk(old: &Element, new: &Element) {
+        let (oc, nc) = (old.get_attribute("class"), new.get_attribute("class"));
+        if oc != nc {
+            match nc {
+                Some(c) => {
+                    let _ = old.set_attribute("class", &c);
+                }
+                None => {
+                    let _ = old.remove_attribute("class");
+                }
+            }
+        }
+        let (ok, nk) = (old.children(), new.children());
+        for i in 0..ok.length().min(nk.length()) {
+            if let (Some(a), Some(b)) = (ok.item(i), nk.item(i)) {
+                walk(&a, &b);
+            }
+        }
+    }
+    walk(el, &new);
+}
+
+fn index_in_parent(parent: &Node, child: &Node) -> u32 {
+    let nodes = parent.child_nodes();
+    (0..nodes.length()).find(|&i| nodes.get(i).is_some_and(|n| n == *child)).unwrap_or(0)
+}
+
+/// The source range an input event targets, if the browser says.
+fn target_range(e: &InputEvent, root: &Element) -> Option<std::ops::Range<usize>> {
+    let ranges = e.get_target_ranges();
+    let r: StaticRange = ranges.get(0).dyn_into().ok()?;
+    let a = dom::to_source(root, &r.start_container(), r.start_offset())?;
+    let b = dom::to_source(root, &r.end_container(), r.end_offset())?;
+    Some(a.min(b)..a.max(b))
+}
+
+fn listen<E: JsCast + 'static>(target: &EventTarget, name: &str, mut f: impl FnMut(E) + 'static) {
+    let closure = Closure::<dyn FnMut(Event)>::new(move |e: Event| f(e.unchecked_into::<E>()));
+    let _ = target.add_event_listener_with_callback(name, closure.as_ref().unchecked_ref());
+    closure.forget();
+}
+
+/// Runs `f` on the editor unless it is already busy (re-entrant events).
+fn with(ed: &Weak<RefCell<Editor>>, f: impl FnOnce(&mut Editor)) {
+    if let Some(ed) = ed.upgrade()
+        && let Ok(mut ed) = ed.try_borrow_mut()
+    {
+        f(&mut ed);
+    }
+}
+
+fn install_listeners(ed: &Handle) {
+    let root: EventTarget = ed.borrow().root.clone().into();
+    let doc: EventTarget = web_sys::window().unwrap().document().unwrap().into();
+    let w = Rc::downgrade(ed);
+
+    let me = w.clone();
+    listen(&root, "beforeinput", move |e: InputEvent| with(&me, |ed| ed.on_before_input(&e)));
+    let me = w.clone();
+    listen(&root, "compositionstart", move |_: CompositionEvent| with(&me, |ed| ed.on_composition_start()));
+    let me = w.clone();
+    listen(&root, "compositionend", move |e: CompositionEvent| {
+        let data = e.data().unwrap_or_default();
+        with(&me, |ed| ed.commit_composition(&data));
+    });
+    let me = w.clone();
+    listen(&root, "keydown", move |e: KeyboardEvent| with(&me, |ed| ed.on_keydown(&e)));
+    let me = w.clone();
+    listen(&root, "mousedown", move |_: MouseEvent| with(&me, |ed| ed.pointer_down = true));
+    let me = w.clone();
+    listen(&doc, "mouseup", move |_: MouseEvent| with(&me, |ed| ed.on_pointer_up()));
+    let me = w.clone();
+    listen(&root, "click", move |e: MouseEvent| with(&me, |ed| ed.on_click(&e)));
+    let me = w.clone();
+    listen(&doc, "selectionchange", move |_: Event| with(&me, |ed| ed.on_selection_change()));
+    let me = w.clone();
+    listen(&root, "copy", move |e: ClipboardEvent| with(&me, |ed| ed.on_copy(&e, false)));
+    let me = w.clone();
+    listen(&root, "cut", move |e: ClipboardEvent| with(&me, |ed| ed.on_copy(&e, true)));
+    let me = w.clone();
+    listen(&root, "paste", move |e: ClipboardEvent| with(&me, |ed| ed.on_paste(&e)));
+    listen(&root, "dragover", move |e: Event| e.prevent_default());
+    let me = w;
+    listen(&root, "drop", move |e: web_sys::DragEvent| {
+        e.prevent_default();
+        let text = e.data_transfer().and_then(|d| d.get_data("text/plain").ok()).unwrap_or_default();
+        if !text.is_empty() {
+            with(&me, |ed| {
+                ed.sync_selection();
+                edit::paste(&mut ed.buf, &text);
+                ed.after_edit();
+            });
+        }
+    });
+}
