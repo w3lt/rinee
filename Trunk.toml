@@ -2,7 +2,7 @@
 target = "./index.html"
 
 [watch]
-ignore = ["./src-tauri", "./e2e", "./docs"]
+ignore = ["src-tauri/**", "e2e/**", "docs/**"]
 
 [serve]
 port = 1420
