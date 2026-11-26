@@ -28,6 +28,22 @@ pub trait Resources {
     fn image_src(&self, _url: &str) -> Option<String> {
         None
     }
+
+    /// What `@label` refers to.
+    fn reference(&self, _label: &str) -> RefTarget {
+        RefTarget::Unknown
+    }
+}
+
+/// What a reference points to, as far as the host knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefTarget {
+    /// References are not resolved: show them as written.
+    Unknown,
+    /// Nothing has that label.
+    Missing,
+    /// How the reference reads, e.g. "Table 2".
+    Text(String),
 }
 
 /// Renders everything from source, with no widgets for math or images.
@@ -466,7 +482,20 @@ impl Renderer<'_> {
                     self.out.push_str("</span>");
                 }
             }
-            InlineKind::Ref(_) => self.run(span, "ref"),
+            InlineKind::Ref(label) => match self.res.reference(label) {
+                RefTarget::Unknown => self.run(span, "ref"),
+                RefTarget::Missing => {
+                    let _ = write!(self.out, "<span class=\"i ref missing{}\" title=\"No such label\">", self.on(&span));
+                    self.run(span, "");
+                    self.out.push_str("</span>");
+                }
+                // Away from the caret the source hides and the text shows.
+                RefTarget::Text(text) => {
+                    let _ = write!(self.out, "<span class=\"i ref{}\" data-ref=\"{}\">", self.on(&span), escape(&text));
+                    self.run(span, "mk");
+                    self.out.push_str("</span>");
+                }
+            },
             InlineKind::FootnoteRef(_) => self.run(span, "fnref"),
         }
     }
@@ -605,6 +634,27 @@ mod tests {
         fn image_src(&self, url: &str) -> Option<String> {
             Some(format!("asset://{url}"))
         }
+        fn reference(&self, label: &str) -> RefTarget {
+            match label {
+                "h" => RefTarget::Text("Section 1".into()),
+                l if l.starts_with("tbl") => RefTarget::Text(format!("Table <{l}>")),
+                _ => RefTarget::Missing,
+            }
+        }
+    }
+
+    #[test]
+    fn references_show_what_they_point_to() {
+        let src = "see @tbl-a and @nope.";
+        let away = render(src, &parse(src), src.len()..src.len(), &All);
+        assert!(away[0].html.contains(
+            "<span class=\"i ref\" data-ref=\"Table &lt;tbl-a&gt;\"><span class=\"mk\" data-o=\"4\">@tbl-a</span></span>"
+        ));
+        assert!(away[0].html.contains("<span class=\"i ref missing\" title=\"No such label\"><span data-o=\"15\">@nope</span></span>"));
+        let near = render(src, &parse(src), 5..5, &All);
+        assert!(near[0].html.contains("<span class=\"i ref on\" data-ref="));
+        let unresolved = render(src, &parse(src), 0..0, &NoResources);
+        assert!(unresolved[0].html.contains("<span class=\"ref\" data-o=\"4\">@tbl-a</span>"));
     }
 
     #[test]
