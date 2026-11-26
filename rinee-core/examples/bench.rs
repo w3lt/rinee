@@ -5,7 +5,9 @@ use std::time::Instant;
 
 fn main() {
     let section = |i: usize| {
-        format!("## Section {i}\n\nSome *text* with **bold**, `code`, $x_{i}$ and {{red}}color{{/}} [link](https://e.x).\n\n- item one\n- item two\n\n| a | b |\n|---|---|\n| {i} | 2 |\n\n")
+        format!(
+            "## Section {i}\n\nSome *text* with **bold**, `code`, $x_{i}$ and {{red}}color{{/}} [link](https://e.x).\n\n- item one\n- item two\n\n| a | b |\n|---|---|\n| {i} | 2 |\n\n"
+        )
     };
     let doc: String = (0..800).map(section).collect();
     let n = 50;

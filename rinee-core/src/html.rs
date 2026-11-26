@@ -124,7 +124,10 @@ pub fn render_piece(src: &str, doc: &Document, piece: &Piece, sel: Range<usize>,
 pub fn selection_key(piece: &Piece, sel: &Range<usize>) -> Option<(usize, usize)> {
     let span = &piece.span;
     (sel.start <= span.end && sel.end >= span.start).then(|| {
-        (sel.start.saturating_sub(span.start).min(span.len() + 1), sel.end.saturating_sub(span.start).min(span.len() + 1))
+        (
+            sel.start.saturating_sub(span.start).min(span.len() + 1),
+            sel.end.saturating_sub(span.start).min(span.len() + 1),
+        )
     })
 }
 
@@ -258,7 +261,9 @@ impl Renderer<'_> {
         };
         let num = self.res.number(b.span.start);
         let extra = match (&b.kind, &num) {
-            (BlockKind::Heading { .. } | BlockKind::MathBlock { .. }, Some(n)) => format!(" data-num=\"{}\"", escape(n)),
+            (BlockKind::Heading { .. } | BlockKind::MathBlock { .. }, Some(n)) => {
+                format!(" data-num=\"{}\"", escape(n))
+            }
             (BlockKind::Figure { image, .. }, Some(n)) => match &image.kind {
                 InlineKind::Image { alt, .. } if !alt.trim().is_empty() => {
                     format!(" data-cap=\"{}: {}\"", escape(n), escape(alt.trim()))
@@ -509,7 +514,8 @@ impl Renderer<'_> {
             InlineKind::Ref(label) => match self.res.reference(label) {
                 RefTarget::Unknown => self.run(span, "ref"),
                 RefTarget::Missing => {
-                    let _ = write!(self.out, "<span class=\"i ref missing{}\" title=\"No such label\">", self.on(&span));
+                    let _ =
+                        write!(self.out, "<span class=\"i ref missing{}\" title=\"No such label\">", self.on(&span));
                     self.run(span, "");
                     self.out.push_str("</span>");
                 }
@@ -689,7 +695,11 @@ mod tests {
         assert!(away[0].html.contains(
             "<span class=\"i ref\" data-ref=\"Table &lt;tbl-a&gt;\"><span class=\"mk\" data-o=\"4\">@tbl-a</span></span>"
         ));
-        assert!(away[0].html.contains("<span class=\"i ref missing\" title=\"No such label\"><span data-o=\"15\">@nope</span></span>"));
+        assert!(
+            away[0].html.contains(
+                "<span class=\"i ref missing\" title=\"No such label\"><span data-o=\"15\">@nope</span></span>"
+            )
+        );
         let near = render(src, &parse(src), 5..5, &All);
         assert!(near[0].html.contains("<span class=\"i ref on\" data-ref="));
         let unresolved = render(src, &parse(src), 0..0, &NoResources);
@@ -729,7 +739,22 @@ mod tests {
 
     #[test]
     fn tiles_odd_documents() {
-        for src in ["", "\n", "\n\n", "a", "a\n", "\na", "# ", "- ", "> ", "```", "$$\n", "::: note", "|a|\n|-|", "a\n\n\n\nb\n\n"] {
+        for src in [
+            "",
+            "\n",
+            "\n\n",
+            "a",
+            "a\n",
+            "\na",
+            "# ",
+            "- ",
+            "> ",
+            "```",
+            "$$\n",
+            "::: note",
+            "|a|\n|-|",
+            "a\n\n\n\nb\n\n",
+        ] {
             assert_tiles(src, 0..0, &All);
             assert_tiles(src, src.len()..src.len(), &All);
         }

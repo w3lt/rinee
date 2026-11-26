@@ -695,7 +695,10 @@ mod tests {
 
     #[test]
     fn colors_and_inline_formatting() {
-        assert_eq!(body("{red}hot{/} {bg:#ff0}warm{/}"), "#text(fill: rgb(\"#ff0000\"))[hot]; #highlight(fill: rgb(\"#ffff00\"), extent: 1pt)[warm];");
+        assert_eq!(
+            body("{red}hot{/} {bg:#ff0}warm{/}"),
+            "#text(fill: rgb(\"#ff0000\"))[hot]; #highlight(fill: rgb(\"#ffff00\"), extent: 1pt)[warm];"
+        );
         assert_eq!(body("`a\"b` and $x^2$"), "#raw(\"a\\\"b\");and $x^2$".replace(";and", "; and"));
     }
 

@@ -78,10 +78,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .item(&headings)
         .build()?;
 
-    let window = SubmenuBuilder::new(app, "Window")
-        .minimize()
-        .item(&PredefinedMenuItem::fullscreen(app, None)?)
-        .build()?;
+    let window =
+        SubmenuBuilder::new(app, "Window").minimize().item(&PredefinedMenuItem::fullscreen(app, None)?).build()?;
 
     Menu::with_items(app, &[&app_menu, &file, &edit, &format, &window])
 }

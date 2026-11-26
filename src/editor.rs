@@ -7,13 +7,13 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use rinee_core::ast::Document;
+use rinee_core::find::{self, FindOptions};
 use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
 use rinee_core::refs;
-use rinee_core::find::{self, FindOptions};
-use rinee_core::{edit, Buffer, Color, EditKind, Selection};
+use rinee_core::{Buffer, Color, EditKind, Selection, edit};
 use serde::Serialize;
-use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
 use web_sys::{
     ClipboardEvent, CompositionEvent, Element, Event, EventTarget, HtmlElement, HtmlTemplateElement, InputEvent,
     KeyboardEvent, MouseEvent, Node, StaticRange,
@@ -373,7 +373,11 @@ impl Editor {
             let lo = near.saturating_sub(MAX_PAINTED_MATCHES / 2);
             for (i, m) in s.matches.iter().enumerate().skip(lo).take(MAX_PAINTED_MATCHES) {
                 if let Some(r) = self.dom_range(m.clone()) {
-                    if Some(i) == s.current { current.push(&r) } else { all.push(&r) };
+                    if Some(i) == s.current {
+                        current.push(&r)
+                    } else {
+                        all.push(&r)
+                    };
                 }
             }
         }
@@ -398,10 +402,10 @@ impl Editor {
                 chars: text.chars().count(),
                 dirty: self.is_dirty(),
                 path: self.doc_path.clone(),
-                find: self.search.as_ref().map_or_else(FindStatus::default, |s| FindStatus {
-                    current: s.current,
-                    total: s.matches.len(),
-                }),
+                find: self
+                    .search
+                    .as_ref()
+                    .map_or_else(FindStatus::default, |s| FindStatus { current: s.current, total: s.matches.len() }),
             });
         }
     }
@@ -446,7 +450,8 @@ impl Editor {
                 html::PieceKind::Block(_) => 1,
                 html::PieceKind::Blank => 2,
             };
-            let numbers: Vec<String> = self.numbering.blocks.range(piece.span.clone()).map(|(_, n)| n.clone()).collect();
+            let numbers: Vec<String> =
+                self.numbering.blocks.range(piece.span.clone()).map(|(_, n)| n.clone()).collect();
             let key = (kind, text[piece.span.clone()].to_owned(), html::selection_key(piece, &sel), numbers);
             let html = match self.piece_cache.remove(&key) {
                 Some(h) => h,

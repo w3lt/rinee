@@ -147,10 +147,7 @@ impl<'a> Parser<'a> {
                 b'<' => self.autolink(i),
                 b'@' => self.reference(i),
                 _ => {
-                    let end = b[i + 1..]
-                        .iter()
-                        .position(|c| SPECIAL.contains(c))
-                        .map_or(b.len(), |p| i + 1 + p);
+                    let end = b[i + 1..].iter().position(|c| SPECIAL.contains(c)).map_or(b.len(), |p| i + 1 + p);
                     self.text(i..end);
                     end
                 }
@@ -381,13 +378,11 @@ impl<'a> Parser<'a> {
         let rest = &self.v[i + 1..];
         if let Some(p) = rest.find(['>', '<', ' ', '\n']).filter(|&p| rest.as_bytes()[p] == b'>') {
             let inner = &rest[..p];
-            let is_uri = inner
-                .split_once(':')
-                .is_some_and(|(scheme, _)| {
-                    (2..=32).contains(&scheme.len())
-                        && scheme.as_bytes()[0].is_ascii_alphabetic()
-                        && scheme.bytes().all(|c| c.is_ascii_alphanumeric() || b"+.-".contains(&c))
-                });
+            let is_uri = inner.split_once(':').is_some_and(|(scheme, _)| {
+                (2..=32).contains(&scheme.len())
+                    && scheme.as_bytes()[0].is_ascii_alphabetic()
+                    && scheme.bytes().all(|c| c.is_ascii_alphanumeric() || b"+.-".contains(&c))
+            });
             let is_email = !is_uri && inner.contains('@') && !inner.starts_with('@') && !inner.ends_with('@');
             if is_uri || is_email {
                 let content = i + 1..i + 1 + p;
@@ -558,9 +553,8 @@ fn process_emphasis(toks: &mut Vec<Tok>, bottom: usize, v: &str) {
                 if matches!(ch, b'~' | b'=') {
                     return d.len == 2 && c_len == 2;
                 }
-                let odd_match = (d.can_close || c_can_open)
-                    && (d.orig + c_orig) % 3 == 0
-                    && !(d.orig % 3 == 0 && c_orig % 3 == 0);
+                let odd_match =
+                    (d.can_close || c_can_open) && (d.orig + c_orig) % 3 == 0 && !(d.orig % 3 == 0 && c_orig % 3 == 0);
                 !odd_match
             }
             _ => false,
@@ -712,10 +706,7 @@ mod tests {
         assert_eq!(show(&parse("{#e33}a{/}")), "<fg #ee3333 a>");
         assert_eq!(show(&parse("{bg:yellow}a{/}")), "<bg #ffff00 a>");
         assert_eq!(show(&parse("{rgb(1, 2, 3)}a{/}")), "<fg #010203 a>");
-        assert_eq!(
-            show(&parse("{blue}out {red}in{/} out{/}")),
-            "<fg #0000ff out <fg #ff0000 in> out>"
-        );
+        assert_eq!(show(&parse("{blue}out {red}in{/} out{/}")), "<fg #0000ff out <fg #ff0000 in> out>");
         assert_eq!(show(&parse("{red}**b**{/}")), "<fg #ff0000 <strong b>>");
     }
 

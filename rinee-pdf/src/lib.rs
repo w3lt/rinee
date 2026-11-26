@@ -84,7 +84,8 @@ impl Compiler {
         let warned = typst::compile::<PagedDocument>(&world);
         let warnings = convert(&world, &warned.warnings);
         let document = warned.output.map_err(|errs| convert(&world, errs.as_slice()))?;
-        let bytes = typst_pdf::pdf(&document, &PdfOptions::default()).map_err(|errs| convert(&world, errs.as_slice()))?;
+        let bytes =
+            typst_pdf::pdf(&document, &PdfOptions::default()).map_err(|errs| convert(&world, errs.as_slice()))?;
         Ok(Pdf { bytes, warnings })
     }
 

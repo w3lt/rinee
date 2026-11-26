@@ -450,10 +450,8 @@ impl<'a> BlockParser<'a> {
         if !head.text.contains('|') {
             return None;
         }
-        let aligns: Vec<Align> = split_cells(delim)
-            .iter()
-            .map(|c| delim_align(&self.src[c.clone()]))
-            .collect::<Option<_>>()?;
+        let aligns: Vec<Align> =
+            split_cells(delim).iter().map(|c| delim_align(&self.src[c.clone()])).collect::<Option<_>>()?;
         let header_cells = split_cells(head);
         if aligns.is_empty() || header_cells.len() != aligns.len() {
             return None;
@@ -551,7 +549,8 @@ impl<'a> BlockParser<'a> {
         let t = l.text;
         fence(t).is_some()
             || t.starts_with("$$")
-            || (t.starts_with(":::") && t.trim_start_matches(':').trim_start().starts_with(|c: char| c.is_ascii_alphabetic()))
+            || (t.starts_with(":::")
+                && t.trim_start_matches(':').trim_start().starts_with(|c: char| c.is_ascii_alphabetic()))
             || self.heading(line).is_some()
             || thematic_break(line).is_some()
             || t.starts_with('>')
@@ -657,7 +656,13 @@ fn split_cells(line: Line) -> Vec<Span> {
             b'\\' => i += 1,
             b'`' => {
                 let n = b[i..].iter().take_while(|&&c| c == b'`').count();
-                in_code = if in_code == 0 { n } else if in_code == n { 0 } else { in_code };
+                in_code = if in_code == 0 {
+                    n
+                } else if in_code == n {
+                    0
+                } else {
+                    in_code
+                };
                 i += n - 1;
             }
             b'|' if in_code == 0 => {
@@ -912,7 +917,10 @@ mod tests {
 
     #[test]
     fn never_panics_on_odd_input() {
-        for s in ["", "\n", "|", "| a |\n", "- ", "1.", "```", "$$", ":::", ":::note", "> ", "[^", "#", "---", "---\n", "* * *", "- [ ]"] {
+        for s in [
+            "", "\n", "|", "| a |\n", "- ", "1.", "```", "$$", ":::", ":::note", "> ", "[^", "#", "---", "---\n",
+            "* * *", "- [ ]",
+        ] {
             let _ = parse(s);
         }
     }

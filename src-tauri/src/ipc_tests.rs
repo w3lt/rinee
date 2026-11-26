@@ -88,12 +88,9 @@ fn export_pdf_writes_a_file() {
     let (_app, w) = app();
     let dir = temp_dir("pdf");
     let out = dir.join("out.pdf").to_string_lossy().into_owned();
-    let warnings = call(
-        &w,
-        "export_pdf",
-        json!({ "markdown": "# Title\n\nHello $x$.", "docPath": null, "outPath": out }),
-    )
-    .unwrap();
+    let warnings =
+        call(&w, "export_pdf", json!({ "markdown": "# Title\n\nHello $x$.", "docPath": null, "outPath": out }))
+            .unwrap();
     assert_eq!(warnings, json!([]));
     assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF"));
     let errors = call(&w, "export_pdf", json!({ "markdown": "![](missing.png)", "docPath": null, "outPath": out }));

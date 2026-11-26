@@ -137,10 +137,7 @@ fn unique_path(dir: &Path, name: &str) -> PathBuf {
     let p = Path::new(name);
     let stem = p.file_stem().unwrap_or_default().to_string_lossy();
     let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    (1..)
-        .map(|n| dir.join(format!("{stem}-{n}{ext}")))
-        .find(|p| !p.exists())
-        .expect("some name is free")
+    (1..).map(|n| dir.join(format!("{stem}-{n}{ext}"))).find(|p| !p.exists()).expect("some name is free")
 }
 
 /// A relative path written with `/`, as Markdown links use.

@@ -203,11 +203,8 @@ pub fn insert_block(buf: &mut Buffer, doc: &Document, text: &str) {
         (ls, le)
     } else {
         let after_front_matter = doc.front_matter.as_ref().map_or(0, |f| f.span.end);
-        let block_end = doc
-            .blocks
-            .iter()
-            .find(|b| b.span.start <= caret && caret <= b.span.end)
-            .map_or(le, |b| b.span.end);
+        let block_end =
+            doc.blocks.iter().find(|b| b.span.start <= caret && caret <= b.span.end).map_or(le, |b| b.span.end);
         let p = if caret < after_front_matter { after_front_matter } else { block_end };
         (p, p)
     };
@@ -227,7 +224,12 @@ pub fn insert_block(buf: &mut Buffer, doc: &Document, text: &str) {
         "\n\n"
     };
     let caret = start + prefix.len() + text.len();
-    buf.replace_with_selection(start..end, &format!("{prefix}{text}{suffix}"), Selection::caret(caret), EditKind::Other);
+    buf.replace_with_selection(
+        start..end,
+        &format!("{prefix}{text}{suffix}"),
+        Selection::caret(caret),
+        EditKind::Other,
+    );
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

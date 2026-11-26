@@ -394,8 +394,7 @@ fn on_drop(ui: Ui, payload: JsValue) {
         let ext = p.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
         matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp")
     };
-    let images: Vec<ImageSource> =
-        drop.paths.iter().filter(|p| is_image(p)).cloned().map(ImageSource::Path).collect();
+    let images: Vec<ImageSource> = drop.paths.iter().filter(|p| is_image(p)).cloned().map(ImageSource::Path).collect();
     if images.is_empty() {
         if let Some(doc) = drop.paths.into_iter().find(|p| !is_image(p)) {
             spawn_local(async move {
@@ -582,17 +581,15 @@ pub fn App() -> impl IntoView {
 
     let hex = RwSignal::new(String::new());
     let background = RwSignal::new(false);
-    let apply_color = move |value: String| {
-        match Color::parse(&value) {
-            Some(c) => {
-                if let Some(ed) = editor() {
-                    ed.borrow_mut().color(c, background.get_untracked());
-                    ed.borrow().focus();
-                }
-                ui.picker.set(false);
+    let apply_color = move |value: String| match Color::parse(&value) {
+        Some(c) => {
+            if let Some(ed) = editor() {
+                ed.borrow_mut().color(c, background.get_untracked());
+                ed.borrow().focus();
             }
-            None => flash(ui, format!("“{value}” is not a color")),
+            ui.picker.set(false);
         }
+        None => flash(ui, format!("“{value}” is not a color")),
     };
 
     view! {

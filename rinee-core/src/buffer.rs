@@ -99,13 +99,7 @@ impl Buffer {
     }
 
     /// Replaces `range` with `text` and sets an explicit selection afterwards.
-    pub fn replace_with_selection(
-        &mut self,
-        range: Range<usize>,
-        text: &str,
-        sel_after: Selection,
-        kind: EditKind,
-    ) {
+    pub fn replace_with_selection(&mut self, range: Range<usize>, text: &str, sel_after: Selection, kind: EditKind) {
         let start = self.clamp(range.start);
         let end = self.clamp(range.end.max(start));
         self.apply(start..end, text, sel_after, kind);
@@ -119,11 +113,8 @@ impl Buffer {
 
     /// Deletes the selection, or the char before the caret.
     pub fn delete_backward(&mut self) {
-        let range = if self.sel.is_empty() {
-            self.prev_boundary(self.sel.head)..self.sel.head
-        } else {
-            self.sel.range()
-        };
+        let range =
+            if self.sel.is_empty() { self.prev_boundary(self.sel.head)..self.sel.head } else { self.sel.range() };
         if !range.is_empty() {
             self.replace(range, "", EditKind::Deleting);
         }
@@ -131,11 +122,8 @@ impl Buffer {
 
     /// Deletes the selection, or the char after the caret.
     pub fn delete_forward(&mut self) {
-        let range = if self.sel.is_empty() {
-            self.sel.head..self.next_boundary(self.sel.head)
-        } else {
-            self.sel.range()
-        };
+        let range =
+            if self.sel.is_empty() { self.sel.head..self.next_boundary(self.sel.head) } else { self.sel.range() };
         if !range.is_empty() {
             let start = range.start;
             self.replace_with_selection(range, "", Selection::caret(start), EditKind::Other);

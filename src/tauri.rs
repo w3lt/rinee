@@ -90,7 +90,11 @@ struct FileDialogOptions {
 pub const MARKDOWN: (&str, &[&str]) = ("Markdown", &["md", "markdown", "txt"]);
 pub const PDF: (&str, &[&str]) = ("PDF", &["pdf"]);
 
-fn options(filter: (&'static str, &'static [&'static str]), default_path: Option<String>, title: Option<&'static str>) -> JsValue {
+fn options(
+    filter: (&'static str, &'static [&'static str]),
+    default_path: Option<String>,
+    title: Option<&'static str>,
+) -> JsValue {
     let o = FileDialogOptions { filters: vec![Filter { name: filter.0, extensions: filter.1 }], default_path, title };
     serde_wasm_bindgen::to_value(&o).unwrap_or(JsValue::UNDEFINED)
 }

@@ -1,8 +1,8 @@
 mod files;
-mod menu;
-mod recovery;
 #[cfg(test)]
 mod ipc_tests;
+mod menu;
+mod recovery;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

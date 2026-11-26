@@ -33,9 +33,9 @@ impl Compiler {
              #set text(size: {SIZE_PT}pt, top-edge: \"bounds\", bottom-edge: \"bounds\")\n\
              {equation}\n"
         );
-        let doc = self.compile_paged(&source, std::path::Path::new("/")).map_err(|errs| {
-            errs.into_iter().filter(|e| e.error).map(|e| e.message).collect::<Vec<_>>().join("; ")
-        })?;
+        let doc = self
+            .compile_paged(&source, std::path::Path::new("/"))
+            .map_err(|errs| errs.into_iter().filter(|e| e.error).map(|e| e.message).collect::<Vec<_>>().join("; "))?;
         let page = doc.pages().first().ok_or("no output")?;
         let size = page.frame.size();
         let height = size.y.to_pt();
@@ -44,9 +44,8 @@ impl Compiler {
         let height_em = height / SIZE_PT;
         let descent_em = ((height - baseline) / SIZE_PT).max(0.0);
         let raw = typst_svg::svg(page, &typst_svg::SvgOptions::default());
-        let style = format!(
-            " style=\"width:{width_em:.3}em;height:{height_em:.3}em;vertical-align:-{descent_em:.3}em\""
-        );
+        let style =
+            format!(" style=\"width:{width_em:.3}em;height:{height_em:.3}em;vertical-align:-{descent_em:.3}em\"");
         let svg = raw
             .replacen("<svg", &format!("<svg{style}"), 1)
             .replace("fill=\"#000000\"", "fill=\"currentColor\"")
