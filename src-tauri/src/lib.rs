@@ -10,7 +10,7 @@ use std::sync::{LazyLock, Mutex};
 
 use rinee_pdf::Compiler;
 use serde::Serialize;
-use tauri::{Emitter, Manager, RunEvent, Runtime, State, WindowEvent};
+use tauri::{Emitter, Manager, Runtime, State, WindowEvent};
 
 /// Loaded once: scanning system fonts takes a moment, so it starts at launch.
 static COMPILER: LazyLock<Compiler> = LazyLock::new(Compiler::new);
@@ -231,7 +231,7 @@ pub fn run() {
     app.run(|app, event| {
         // macOS delivers "Open With" and double-clicked files here.
         #[cfg(any(target_os = "macos", target_os = "ios"))]
-        if let RunEvent::Opened { urls } = &event {
+        if let tauri::RunEvent::Opened { urls } = &event {
             for url in urls {
                 if let Ok(path) = url.to_file_path() {
                     let path = path.to_string_lossy().into_owned();
