@@ -206,6 +206,8 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        // Reopen the window where and as large as it was.
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(state)
         .setup(|app| {
             std::thread::spawn(|| LazyLock::force(&COMPILER));
