@@ -276,35 +276,47 @@ try {
     await expectEq("document.querySelector('.status-msg').textContent", "Images can be added in the rinee app");
   }, "a |b| c");
 
-  // The rest runs against a stand-in for the Tauri backend.
+  // The rest runs against a stand-in for the Tauri backend. Session
+  // storage presets what a test needs: a recovery copy, a dialog answer.
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
     window.__calls = [];
+    window.__args = {};
     window.__listeners = {};
+    const preset = (k, d) => JSON.parse(sessionStorage.getItem(k) ?? JSON.stringify(d));
     window.__TAURI__ = {
       core: { invoke: async (cmd, args) => {
         __calls.push(cmd);
+        __args[cmd] = args;
         if (cmd === "save_image") return "assets/" + args.name;
         if (cmd === "import_image") return args.path.split("/").pop();
+        if (cmd === "take_recovery") return preset("recovery", null);
+        if (cmd === "read_file") return { path: args.path, text: preset("disk", "") };
         if (cmd === "render_math" || cmd === "image_src") throw "unavailable";
         return null;
       } },
       event: { listen: async (name, cb) => { (__listeners[name] ??= []).push(cb); return () => {}; } },
-      dialog: { save: async () => "/docs/report.md", open: async () => null, message: async () => "Ok" },
+      dialog: { save: async () => "/docs/report.md", open: async () => null, message: async () => preset("answer", "Ok") },
       opener: { openUrl: async () => {} },
     };` });
-  await send("Page.reload");
-  for (let i = 0; i < 100; i++) {
-    const ready = await evaluate("typeof wasmBindings !== 'undefined' && !!document.querySelector('.editor .b') && !!window.__listeners['tauri://drag-drop']").catch(() => false);
-    if (ready) break;
+  async function reloadApp(presets = {}) {
+    await evaluate(`sessionStorage.clear(); Object.entries(${JSON.stringify(presets)}).forEach(([k, v]) => sessionStorage.setItem(k, JSON.stringify(v)))`);
+    await send("Page.reload");
+    for (let i = 0; i < 100; i++) {
+      const ready = await evaluate("typeof wasmBindings !== 'undefined' && !!document.querySelector('.editor .b') && !!window.__listeners?.['tauri://drag-drop']").catch(() => false);
+      if (ready) break;
+      await sleep(100);
+    }
     await sleep(100);
+    await evaluate("document.querySelector('.editor').focus()");
   }
-  await evaluate("document.querySelector('.editor').focus()");
+  const calls = (...names) => `__calls.filter(c => ${JSON.stringify(names)}.includes(c)).join()`;
+  await reloadApp();
 
   console.log("images (in the app)");
   await test("a pasted image is saved, then linked after the paragraph", "one tw|o\n\nthree", async () => {
     await pasteImage("shot 1.png");
     await sleep(100);
-    await expectEq("__calls.filter(c => c !== 'set_dirty' && c !== 'set_title').join()", "take_pending_open,write_file,save_image");
+    await expectEq(calls("write_file", "save_image"), "write_file,save_image");
   }, "one two\n\n![](<assets/shot 1.png>)|\n\nthree");
   await test("a dropped image is linked where it lands", "first\n\nsecond", async () => {
     await evaluate(`(() => {
@@ -316,6 +328,28 @@ try {
     })()`);
     await sleep(100);
   }, "first\n\n![](chart.png)|\n\nsecond");
+
+  console.log("recovery");
+  await test("unsaved work is copied for recovery after a pause", "draft|", async () => {
+    await type("s");
+    await sleep(2300);
+    await expectEq("JSON.stringify(__args.save_recovery)", JSON.stringify({ text: "drafts" }));
+  }, "drafts|");
+  {
+    await reloadApp({ recovery: { path: "/docs/a.md", text: "saved plus more" }, disk: "saved" });
+    const ok = (await evaluate("wasmBindings.rinee_text()")) === "saved plus more"
+      && (await evaluate("document.querySelector('.status-file').textContent")).includes("edited")
+      && !(await evaluate("__calls.includes('clear_recovery')"));
+    await evaluate("document.execCommand('undo')");
+    results.push(ok);
+    console.log(ok ? "  ok  restores unsaved work at launch, as unsaved changes" : "FAIL  restores unsaved work at launch");
+  }
+  {
+    await reloadApp({ recovery: { path: null, text: "lost" }, answer: "Discard" });
+    const ok = (await evaluate("wasmBindings.rinee_text()")) === "" && (await evaluate("__calls.includes('clear_recovery')"));
+    results.push(ok);
+    console.log(ok ? "  ok  declining a restore discards the copy" : "FAIL  declining a restore discards the copy");
+  }
 
   if (process.env.SCREENSHOT) {
     const sample = `---\ntitle: Benchmark\n---\n# Summary\n\nOur add-in was {green}**fastest**{/} on 4 of 5 tasks (see @tbl-speed), with ==no corruption==.\n\n::: tip Recommendation\nShip it to the pilot group.\n:::\n\n| Tool | Word | Excel |\n|:--|--:|--:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | 1.4s |\n: Task time {#tbl-speed}\n\nInline $x^2$ and code \`fn()\`, a [link](https://x.y).\n\n- [x] Word\n- [ ] Excel\n\n1. one\n2. two\n\n> A quote.\n\n\`\`\`rust\nfn main() {}\n\`\`\`\n\n---\n\nEnd.`;
