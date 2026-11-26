@@ -1,0 +1,361 @@
+//! Light syntax highlighting for code blocks in the editor: keywords,
+//! strings, comments and numbers for common languages. (The PDF uses
+//! Typst's own highlighting.)
+
+use std::ops::Range;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Token {
+    Keyword,
+    String,
+    Comment,
+    Number,
+}
+
+impl Token {
+    /// The CSS class the view uses.
+    pub fn class(self) -> &'static str {
+        match self {
+            Token::Keyword => "tk-kw",
+            Token::String => "tk-str",
+            Token::Comment => "tk-com",
+            Token::Number => "tk-num",
+        }
+    }
+}
+
+struct Lang {
+    line_comments: &'static [&'static str],
+    block_comment: Option<(&'static str, &'static str)>,
+    /// Quotes that open strings; strings in backquotes and triple quotes may
+    /// span lines, others end at the line.
+    quotes: &'static [&'static str],
+    keywords: &'static [&'static str],
+    case_insensitive: bool,
+}
+
+const C_LIKE: &[&str] = &[
+    "abstract",
+    "auto",
+    "bool",
+    "break",
+    "case",
+    "catch",
+    "char",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "defer",
+    "delete",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extends",
+    "extern",
+    "false",
+    "final",
+    "finally",
+    "float",
+    "for",
+    "func",
+    "go",
+    "goto",
+    "if",
+    "implements",
+    "import",
+    "inline",
+    "int",
+    "interface",
+    "long",
+    "namespace",
+    "new",
+    "null",
+    "nullptr",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "struct",
+    "super",
+    "switch",
+    "template",
+    "this",
+    "throw",
+    "throws",
+    "true",
+    "try",
+    "typedef",
+    "typename",
+    "union",
+    "unsigned",
+    "using",
+    "var",
+    "virtual",
+    "void",
+    "volatile",
+    "while",
+    "chan",
+    "map",
+    "range",
+    "select",
+    "type",
+    "fun",
+    "val",
+    "when",
+    "is",
+    "in",
+    "let",
+    "guard",
+    "override",
+    "self",
+    "nil",
+];
+const RUST: &[&str] = &[
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn",
+    "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self",
+    "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while",
+];
+const PYTHON: &[&str] = &[
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",
+    "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal",
+    "not", "or", "pass", "raise", "return", "self", "try", "while", "with", "yield",
+];
+const JS: &[&str] = &[
+    "as",
+    "async",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "enum",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "from",
+    "function",
+    "if",
+    "implements",
+    "import",
+    "in",
+    "instanceof",
+    "interface",
+    "let",
+    "new",
+    "null",
+    "of",
+    "private",
+    "public",
+    "readonly",
+    "return",
+    "static",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "type",
+    "typeof",
+    "undefined",
+    "var",
+    "void",
+    "while",
+    "yield",
+];
+const SHELL: &[&str] = &[
+    "case", "do", "done", "elif", "else", "esac", "export", "fi", "for", "function", "if", "in", "local", "return",
+    "then", "until", "while",
+];
+const SQL: &[&str] = &[
+    "and", "as", "asc", "by", "case", "create", "delete", "desc", "distinct", "drop", "else", "end", "exists", "from",
+    "group", "having", "in", "index", "insert", "into", "is", "join", "left", "like", "limit", "not", "null", "on",
+    "or", "order", "outer", "right", "select", "set", "table", "then", "union", "update", "values", "when", "where",
+    "with",
+];
+const LITERALS: &[&str] = &["true", "false", "null"];
+
+fn lang(name: &str) -> Option<Lang> {
+    let l = |line: &'static [&'static str], block, quotes, keywords| Lang {
+        line_comments: line,
+        block_comment: block,
+        quotes,
+        keywords,
+        case_insensitive: false,
+    };
+    Some(match name.to_ascii_lowercase().as_str() {
+        "rust" | "rs" => l(&["//"], Some(("/*", "*/")), &["\""], RUST),
+        "python" | "py" => l(&["#"], None, &["\"\"\"", "'''", "\"", "'"], PYTHON),
+        "javascript" | "js" | "jsx" | "typescript" | "ts" | "tsx" | "mjs" => {
+            l(&["//"], Some(("/*", "*/")), &["`", "\"", "'"], JS)
+        }
+        "c" | "h" | "cpp" | "c++" | "cc" | "hpp" | "java" | "go" | "cs" | "csharp" | "kotlin" | "kt" | "swift" => {
+            l(&["//"], Some(("/*", "*/")), &["\"", "'"], C_LIKE)
+        }
+        "bash" | "sh" | "shell" | "zsh" | "console" => l(&["#"], None, &["\"", "'"], SHELL),
+        "sql" => Lang { case_insensitive: true, ..l(&["--"], Some(("/*", "*/")), &["'", "\""], SQL) },
+        "json" | "jsonc" => l(&["//"], None, &["\""], LITERALS),
+        "yaml" | "yml" | "toml" | "ini" => l(&["#"], None, &["\"", "'"], LITERALS),
+        _ => return None,
+    })
+}
+
+/// The highlighted ranges of `code` (byte offsets), in order; text between
+/// them is plain. Unknown languages get none.
+pub fn highlight(lang_name: &str, code: &str) -> Vec<(Range<usize>, Token)> {
+    let Some(lang) = lang(lang_name) else { return Vec::new() };
+    let b = code.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let rest = &code[i..];
+        if let Some(c) = lang.line_comments.iter().find(|c| rest.starts_with(**c)) {
+            // `#` starts a comment only at a word boundary (`a#b` in shell).
+            if *c != "#" || i == 0 || !is_ident(b[i - 1]) {
+                let end = rest.find('\n').map_or(b.len(), |p| i + p);
+                out.push((i..end, Token::Comment));
+                i = end;
+                continue;
+            }
+        }
+        if let Some((open, close)) = lang.block_comment
+            && rest.starts_with(open)
+        {
+            let end = rest[open.len()..].find(close).map_or(b.len(), |p| i + open.len() + p + close.len());
+            out.push((i..end, Token::Comment));
+            i = end;
+            continue;
+        }
+        if let Some(q) = lang.quotes.iter().find(|q| rest.starts_with(**q)) {
+            let multiline = q.len() == 3 || *q == "`";
+            let end = string_end(code, i + q.len(), q, multiline);
+            out.push((i..end, Token::String));
+            i = end;
+            continue;
+        }
+        let c = b[i];
+        if c.is_ascii_digit() && (i == 0 || !is_ident(b[i - 1])) {
+            let end = i + rest.bytes().take_while(|&c| is_ident(c) || c == b'.').count();
+            out.push((i..end, Token::Number));
+            i = end;
+            continue;
+        }
+        if is_ident(c) {
+            let end = i + rest.bytes().take_while(|&c| is_ident(c)).count();
+            let word = &code[i..end];
+            let keyword = if lang.case_insensitive {
+                lang.keywords.iter().any(|k| k.eq_ignore_ascii_case(word))
+            } else {
+                lang.keywords.contains(&word)
+            };
+            if keyword {
+                out.push((i..end, Token::Keyword));
+            }
+            i = end;
+            continue;
+        }
+        i += rest.chars().next().map_or(1, char::len_utf8);
+    }
+    out
+}
+
+fn is_ident(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// Where a string whose body starts at `from` ends (after its closing quote).
+fn string_end(code: &str, from: usize, quote: &str, multiline: bool) -> usize {
+    let b = code.as_bytes();
+    let mut i = from;
+    while i < b.len() {
+        if b[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if b[i] == b'\n' && !multiline {
+            return i;
+        }
+        // Bytes, not `&code[i..]`: `i` may be inside a multibyte character.
+        if b[i..].starts_with(quote.as_bytes()) {
+            return i + quote.len();
+        }
+        i += 1;
+    }
+    b.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn show(lang: &str, code: &str) -> Vec<(&'static str, String)> {
+        highlight(lang, code).into_iter().map(|(r, t)| (t.class(), code[r].to_owned())).collect()
+    }
+
+    #[test]
+    fn rust() {
+        let got = show("rust", "fn main() { let s = \"hi \\\" there\"; // done\n  1_000 }");
+        assert_eq!(
+            got,
+            [
+                ("tk-kw", "fn".into()),
+                ("tk-kw", "let".into()),
+                ("tk-str", "\"hi \\\" there\"".into()),
+                ("tk-com", "// done".into()),
+                ("tk-num", "1_000".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn python_triple_quotes_span_lines() {
+        let got = show("py", "def f():\n    \"\"\"Doc\n    more\"\"\"\n    return x1 # note");
+        assert_eq!(got[0], ("tk-kw", "def".into()));
+        assert_eq!(got[1], ("tk-str", "\"\"\"Doc\n    more\"\"\"".into()));
+        assert_eq!(got[2], ("tk-kw", "return".into()));
+        assert_eq!(got[3], ("tk-com", "# note".into()));
+        assert_eq!(got.len(), 4, "x1 is no number");
+    }
+
+    #[test]
+    fn unclosed_strings_end_at_the_line() {
+        assert_eq!(
+            show("js", "const a = 'oops\nlet b"),
+            [("tk-kw", "const".into()), ("tk-str", "'oops".into()), ("tk-kw", "let".into())]
+        );
+    }
+
+    #[test]
+    fn sql_keywords_ignore_case() {
+        assert_eq!(
+            show("sql", "SELECT a FROM t -- all"),
+            [("tk-kw", "SELECT".into()), ("tk-kw", "FROM".into()), ("tk-com", "-- all".into())]
+        );
+    }
+
+    #[test]
+    fn shell_hash_inside_words_is_no_comment() {
+        assert_eq!(show("sh", "echo a#b # c"), [("tk-com", "# c".into())]);
+    }
+
+    #[test]
+    fn unknown_languages_and_unicode() {
+        assert!(highlight("klingon", "fn x").is_empty());
+        assert_eq!(show("rust", "let é = \"世界\";"), [("tk-kw", "let".into()), ("tk-str", "\"世界\"".into())]);
+    }
+}
