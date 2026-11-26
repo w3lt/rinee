@@ -69,7 +69,10 @@ By @thm-conv and @eq-geom, the series converges.
 - **Tab** / **Shift+Tab** indent and outdent list items.
 - **⌘B / ⌘I / ⌘E / ⌘M / ⌘K** toggle bold, italic, code, math and links; **⌘⇧X** and **⌘⇧H** strike through and highlight. **⌘⇧C** colors the selection. **⌘1–6** set a heading level and **⌘0** clears it.
 - **⌘-click** opens a link; clicking a checkbox toggles the task.
+- **⌘F** finds, **⌘⌥F** replaces, **⌘G** / **⌘⇧G** step through matches.
+- Paste a screenshot or drop image files to add figures. They are stored in an `assets` folder next to the document (files already beside it are linked in place). Dropping a Markdown file opens it.
 - **⌘⇧E** exports to PDF.
+- Unsaved work is kept aside as you type. If rinee closes without saving, it offers to restore that work at the next launch.
 
 ## Building
 
