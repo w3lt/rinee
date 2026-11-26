@@ -5,7 +5,9 @@ pub mod block;
 pub mod buffer;
 pub mod color;
 pub mod inline;
+pub mod typst;
 
 pub use block::parse;
 pub use buffer::{Buffer, EditKind, Selection};
 pub use color::Color;
+pub use typst::to_typst;
