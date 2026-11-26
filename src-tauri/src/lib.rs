@@ -1,5 +1,7 @@
 mod files;
 mod menu;
+#[cfg(test)]
+mod ipc_tests;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -7,7 +9,7 @@ use std::sync::{LazyLock, Mutex};
 
 use rinee_pdf::Compiler;
 use serde::Serialize;
-use tauri::{Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri::{Emitter, Manager, RunEvent, Runtime, State, WindowEvent};
 
 /// Loaded once: scanning system fonts takes a moment, so it starts at launch.
 static COMPILER: LazyLock<Compiler> = LazyLock::new(Compiler::new);
@@ -86,13 +88,13 @@ fn set_dirty(state: State<'_, AppState>, dirty: bool) {
 }
 
 #[tauri::command]
-fn set_title(window: tauri::Window, title: String) -> Result<(), String> {
+fn set_title<R: Runtime>(window: tauri::Window<R>, title: String) -> Result<(), String> {
     window.set_title(&title).map_err(|e| e.to_string())
 }
 
 /// Closes the window, assuming the frontend already resolved unsaved changes.
 #[tauri::command]
-fn close_window(state: State<'_, AppState>, window: tauri::Window) -> Result<(), String> {
+fn close_window<R: Runtime>(state: State<'_, AppState>, window: tauri::Window<R>) -> Result<(), String> {
     *state.dirty.lock().unwrap() = false;
     window.close().map_err(|e| e.to_string())
 }
@@ -101,6 +103,21 @@ fn close_window(state: State<'_, AppState>, window: tauri::Window) -> Result<(),
 #[tauri::command]
 fn take_pending_open(state: State<'_, AppState>) -> Option<String> {
     state.pending_open.lock().unwrap().take()
+}
+
+/// The commands the frontend can call.
+fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        read_file,
+        write_file,
+        export_pdf,
+        render_math,
+        image_src,
+        set_dirty,
+        set_title,
+        close_window,
+        take_pending_open,
+    ]
 }
 
 fn launch_file() -> Option<String> {
@@ -137,17 +154,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![
-            read_file,
-            write_file,
-            export_pdf,
-            render_math,
-            image_src,
-            set_dirty,
-            set_title,
-            close_window,
-            take_pending_open,
-        ])
+        .invoke_handler(handlers())
         .build(tauri::generate_context!())
         .expect("error while building rinee");
 
