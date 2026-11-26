@@ -8,6 +8,7 @@ pub mod edit;
 pub mod find;
 pub mod html;
 pub mod inline;
+pub mod refs;
 pub mod typst;
 
 pub use block::parse;

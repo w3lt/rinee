@@ -1,0 +1,158 @@
+//! Reference targets: what `@label` points to and how it reads, numbered
+//! the way the PDF numbers it.
+
+use std::collections::HashMap;
+
+use crate::ast::{Block, BlockKind, ContainerKind, Document, plain_text};
+
+/// Something `@label` can refer to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    /// How a reference to it reads, e.g. "Table 2" or "Section 1.3".
+    pub text: String,
+    /// For a heading in a document without heading numbers, `text` is its
+    /// title (such references link to the heading instead of numbering it).
+    pub heading: bool,
+}
+
+/// All reference targets by label. Headings are numbered unless the front
+/// matter says `numbering: false`.
+pub fn targets(doc: &Document) -> HashMap<String, Target> {
+    let numbered = doc
+        .front_matter
+        .as_ref()
+        .and_then(|f| f.get("numbering"))
+        .is_none_or(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1" | ""));
+    let mut c = Counters { numbered, ..Counters::default() };
+    c.walk(&doc.blocks);
+    c.out
+}
+
+#[derive(Default)]
+struct Counters {
+    numbered: bool,
+    headings: Vec<u32>,
+    figures: u32,
+    tables: u32,
+    equations: u32,
+    environments: HashMap<ContainerKind, u32>,
+    out: HashMap<String, Target>,
+}
+
+impl Counters {
+    fn walk(&mut self, blocks: &[Block]) {
+        for b in blocks {
+            match &b.kind {
+                BlockKind::Heading { level, content, label } => {
+                    let level = usize::from(*level).max(1);
+                    self.headings.resize(level, 0);
+                    self.headings[level - 1] += 1;
+                    let text = if self.numbered {
+                        let n: Vec<String> = self.headings.iter().map(u32::to_string).collect();
+                        format!("Section {}", n.join("."))
+                    } else {
+                        plain_text(content)
+                    };
+                    self.add(label, text, true);
+                }
+                BlockKind::Figure { label, .. } => {
+                    self.figures += 1;
+                    let text = format!("Figure {}", self.figures);
+                    self.add(label, text, false);
+                }
+                // Only captioned or labeled tables are numbered figures.
+                BlockKind::Table(t) if t.caption.is_some() || t.label.is_some() => {
+                    self.tables += 1;
+                    let text = format!("Table {}", self.tables);
+                    self.add(&t.label, text, false);
+                }
+                // Only labeled equations are numbered.
+                BlockKind::MathBlock { label: label @ Some(_), .. } => {
+                    self.equations += 1;
+                    let text = format!("Equation {}", self.equations);
+                    self.add(label, text, false);
+                }
+                BlockKind::Container { kind, label, blocks, .. } => {
+                    // Callouts and proofs are not numbered.
+                    if !kind.is_callout() && *kind != ContainerKind::Proof {
+                        let n = self.environments.entry(*kind).or_default();
+                        *n += 1;
+                        let text = format!("{} {n}", kind.display_name());
+                        self.add(label, text, false);
+                    }
+                    self.walk(blocks);
+                }
+                BlockKind::Quote(blocks) => self.walk(blocks),
+                BlockKind::List(l) => {
+                    for item in &l.items {
+                        self.walk(&item.blocks);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn add(&mut self, label: &Option<String>, text: String, heading: bool) {
+        if let Some(l) = label {
+            self.out.entry(l.clone()).or_insert(Target { text, heading });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse;
+
+    fn text(src: &str, label: &str) -> Option<String> {
+        targets(&parse(src)).get(label).map(|t| t.text.clone())
+    }
+
+    const DOC: &str = "# Intro {#sec-intro}\n\n## Sub {#sec-sub}\n\n# Next {#sec-next}\n\n\
+        | a |\n|---|\n| 1 |\n\n| b |\n|---|\n| 2 |\n: T {#tbl-a}\n\n\
+        ![Cap](x.png){#fig-a}\n\n$$ x $$ {#eq-a}\n\n$$ y $$\n\n$$ z $$ {#eq-b}\n\n\
+        ::: theorem {#thm-a}\nT.\n:::\n\n::: lemma {#lem-a}\nL.\n:::\n\n\
+        ::: theorem {#thm-b}\n$$ w $$ {#eq-c}\n:::\n\n::: note {#n}\nx\n:::\n\n::: proof {#p}\ny\n:::\n\n\
+        - ![In a list](y.png){#fig-b}\n";
+
+    #[test]
+    fn numbers_like_the_pdf() {
+        assert_eq!(text(DOC, "sec-intro").as_deref(), Some("Section 1"));
+        assert_eq!(text(DOC, "sec-sub").as_deref(), Some("Section 1.1"));
+        assert_eq!(text(DOC, "sec-next").as_deref(), Some("Section 2"));
+        // The first table has neither caption nor label: not numbered.
+        assert_eq!(text(DOC, "tbl-a").as_deref(), Some("Table 1"));
+        assert_eq!(text(DOC, "fig-a").as_deref(), Some("Figure 1"));
+        assert_eq!(text(DOC, "fig-b").as_deref(), Some("Figure 2"));
+        assert_eq!(text(DOC, "eq-a").as_deref(), Some("Equation 1"));
+        assert_eq!(text(DOC, "eq-b").as_deref(), Some("Equation 2"));
+        assert_eq!(text(DOC, "eq-c").as_deref(), Some("Equation 3"));
+        assert_eq!(text(DOC, "thm-a").as_deref(), Some("Theorem 1"));
+        assert_eq!(text(DOC, "lem-a").as_deref(), Some("Lemma 1"));
+        assert_eq!(text(DOC, "thm-b").as_deref(), Some("Theorem 2"));
+    }
+
+    #[test]
+    fn callouts_and_proofs_are_not_targets() {
+        assert_eq!(text(DOC, "n"), None);
+        assert_eq!(text(DOC, "p"), None);
+        assert_eq!(text(DOC, "nope"), None);
+    }
+
+    #[test]
+    fn unnumbered_headings_read_as_their_title() {
+        let t = targets(&parse("---\nnumbering: false\n---\n# The *Intro* {#i}\n"));
+        assert_eq!(t["i"], Target { text: "The Intro".into(), heading: true });
+    }
+
+    #[test]
+    fn skipped_heading_levels_count_from_zero() {
+        assert_eq!(text("## Deep {#d}", "d").as_deref(), Some("Section 0.1"));
+    }
+
+    #[test]
+    fn the_first_definition_of_a_label_wins() {
+        assert_eq!(text("# A {#x}\n\n# B {#x}", "x").as_deref(), Some("Section 1"));
+    }
+}
