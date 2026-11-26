@@ -1,0 +1,919 @@
+//! Block parsing: front matter, headings, paragraphs, figures, code and math
+//! blocks, quotes, lists, tables, containers, footnote definitions and
+//! thematic breaks.
+//!
+//! The parser works on lines. Container blocks (quotes, list items) strip
+//! their prefixes and parse the remaining lines recursively; every line keeps
+//! the source offset of its first byte so spans always point into the
+//! original text.
+
+use crate::ast::*;
+use crate::inline::{is_label_byte, parse_attrs, parse_inlines};
+
+/// Parses a whole document. Line endings must be `\n`.
+pub fn parse(src: &str) -> Document {
+    let lines = split_lines(src);
+    let (front_matter, first) = front_matter(src, &lines);
+    let blocks = BlockParser { src }.blocks(&lines[first..]);
+    Document { front_matter, blocks }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Line<'a> {
+    /// Source offset of `text`.
+    start: usize,
+    text: &'a str,
+}
+
+impl<'a> Line<'a> {
+    fn end(&self) -> usize {
+        self.start + self.text.len()
+    }
+
+    fn is_blank(&self) -> bool {
+        self.text.trim().is_empty()
+    }
+
+    /// Indentation in columns (tabs count as 4).
+    fn indent(&self) -> usize {
+        let mut col = 0;
+        for c in self.text.chars() {
+            match c {
+                ' ' => col += 1,
+                '\t' => col += 4 - col % 4,
+                _ => break,
+            }
+        }
+        col
+    }
+
+    /// Drops up to `cols` columns of indentation.
+    fn dedent(&self, cols: usize) -> Line<'a> {
+        let mut col = 0;
+        let mut bytes = 0;
+        for c in self.text.chars() {
+            if col >= cols {
+                break;
+            }
+            match c {
+                ' ' => col += 1,
+                '\t' => col += 4 - col % 4,
+                _ => break,
+            }
+            bytes += 1;
+        }
+        self.skip(bytes)
+    }
+
+    fn skip(&self, bytes: usize) -> Line<'a> {
+        Line { start: self.start + bytes, text: &self.text[bytes..] }
+    }
+
+    /// The line without leading whitespace, if indented at most 3 columns.
+    fn block_start(&self) -> Option<Line<'a>> {
+        (self.indent() <= 3).then(|| self.dedent(3))
+    }
+
+    /// The span of the text with surrounding whitespace removed.
+    fn trimmed_span(&self) -> Span {
+        let lead = self.text.len() - self.text.trim_start().len();
+        let trail = self.text.len() - self.text.trim_end().len();
+        let start = self.start + lead;
+        start..(self.end() - trail).max(start)
+    }
+}
+
+fn split_lines(src: &str) -> Vec<Line<'_>> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for text in src.split('\n') {
+        lines.push(Line { start, text });
+        start += text.len() + 1;
+    }
+    lines
+}
+
+fn front_matter(src: &str, lines: &[Line]) -> (Option<FrontMatter>, usize) {
+    if lines.first().is_none_or(|l| l.text.trim_end() != "---") {
+        return (None, 0);
+    }
+    let Some(close) = lines.iter().skip(1).position(|l| matches!(l.text.trim_end(), "---" | "...")) else {
+        return (None, 0);
+    };
+    let close = close + 1;
+    let mut entries = Vec::new();
+    for l in &lines[1..close] {
+        if let Some((k, v)) = l.text.split_once(':') {
+            let key = k.trim();
+            if !key.is_empty() && !key.starts_with('#') {
+                let v = v.trim();
+                let v = v
+                    .strip_prefix('"')
+                    .and_then(|v| v.strip_suffix('"'))
+                    .or_else(|| v.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+                    .unwrap_or(v);
+                entries.push((key.to_owned(), v.to_owned()));
+            }
+        }
+    }
+    let span = 0..lines[close].end().min(src.len());
+    (Some(FrontMatter { span, entries }), close + 1)
+}
+
+struct BlockParser<'a> {
+    src: &'a str,
+}
+
+impl<'a> BlockParser<'a> {
+    fn blocks(&self, lines: &[Line<'a>]) -> Vec<Block> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < lines.len() {
+            if lines[i].is_blank() {
+                i += 1;
+                continue;
+            }
+            let (block, next) = self.block(lines, i);
+            out.push(block);
+            i = next.max(i + 1);
+        }
+        out
+    }
+
+    fn block(&self, lines: &[Line<'a>], i: usize) -> (Block, usize) {
+        self.fenced_code(lines, i)
+            .or_else(|| self.math_block(lines, i))
+            .or_else(|| self.container(lines, i))
+            .or_else(|| self.heading(lines[i]).map(|b| (b, i + 1)))
+            .or_else(|| thematic_break(lines[i]).map(|b| (b, i + 1)))
+            .or_else(|| self.quote(lines, i))
+            .or_else(|| self.list(lines, i))
+            .or_else(|| self.footnote_def(lines, i))
+            .or_else(|| self.table(lines, i))
+            .unwrap_or_else(|| self.paragraph(lines, i))
+    }
+
+    fn inlines(&self, segments: &[Span]) -> Vec<Inline> {
+        parse_inlines(self.src, segments)
+    }
+
+    fn fenced_code(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let open = lines[i];
+        let indent = open.indent();
+        let l = open.block_start()?;
+        let (ch, n) = fence(l.text)?;
+        let info = l.text[n..].trim();
+        if ch == '`' && info.contains('`') {
+            return None;
+        }
+        let lang = info.split_whitespace().next().unwrap_or("").to_owned();
+        let mut j = i + 1;
+        let mut end = open.end();
+        let mut code_lines = Vec::new();
+        while j < lines.len() {
+            let line = lines[j];
+            if let Some(c) = line.block_start()
+                && let Some((cch, cn)) = fence(c.text)
+                && cch == ch
+                && cn >= n
+                && c.text[cn..].trim().is_empty()
+            {
+                end = line.end();
+                j += 1;
+                break;
+            }
+            code_lines.push(line.dedent(indent));
+            end = line.end();
+            j += 1;
+        }
+        let code = code_lines.iter().map(|l| l.text).collect::<Vec<_>>().join("\n");
+        let code_span = match (code_lines.first(), code_lines.last()) {
+            (Some(f), Some(l)) => f.start..l.end(),
+            _ => open.end()..open.end(),
+        };
+        let kind = BlockKind::CodeBlock { lang, code, code_span };
+        Some((Block { kind, span: open.start..end }, j))
+    }
+
+    fn math_block(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let open = lines[i];
+        let l = open.block_start()?;
+        let rest = l.text.strip_prefix("$$")?;
+        // Single line: `$$ math $$ {#label}`.
+        if let Some(close) = rest.find("$$") {
+            let math = rest[..close].trim().to_owned();
+            let after = &rest[close + 2..];
+            let label = trailing_label_all(after)?;
+            let kind = BlockKind::MathBlock { math, label };
+            return Some((Block { kind, span: open.start..open.end() }, i + 1));
+        }
+        if !rest.trim().is_empty() {
+            return None;
+        }
+        let mut body = Vec::new();
+        for (j, line) in lines.iter().enumerate().skip(i + 1) {
+            let t = line.text.trim();
+            if let Some(after) = t.strip_prefix("$$") {
+                let label = trailing_label_all(after)?;
+                let kind = BlockKind::MathBlock { math: body.join("\n"), label };
+                return Some((Block { kind, span: open.start..line.end() }, j + 1));
+            }
+            if let Some(before) = t.strip_suffix("$$") {
+                body.push(before.trim_end());
+                let kind = BlockKind::MathBlock { math: body.join("\n"), label: None };
+                return Some((Block { kind, span: open.start..line.end() }, j + 1));
+            }
+            body.push(line.text);
+        }
+        None
+    }
+
+    fn container(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let open = lines[i];
+        let l = open.block_start()?;
+        let colons = l.text.bytes().take_while(|&c| c == b':').count();
+        if colons < 3 {
+            return None;
+        }
+        let rest = l.skip(colons);
+        let after_ws = rest.text.trim_start();
+        let name_len = after_ws.bytes().take_while(|c| c.is_ascii_alphabetic()).count();
+        let kind = ContainerKind::from_name(&after_ws[..name_len])?;
+        let title_line = rest.skip(rest.text.len() - after_ws.len() + name_len);
+        let (title_span, label) = split_label(title_line.trimmed_span(), self.src);
+        let title = if title_span.is_empty() { Vec::new() } else { self.inlines(&[title_span]) };
+
+        let mut depth = 0usize;
+        let mut close = None;
+        for (j, line) in lines.iter().enumerate().skip(i + 1) {
+            let t = line.text.trim();
+            let c = t.bytes().take_while(|&c| c == b':').count();
+            if c >= 3 && line.indent() <= 3 {
+                if t[c..].trim().is_empty() {
+                    if depth == 0 {
+                        close = Some(j);
+                        break;
+                    }
+                    depth -= 1;
+                } else {
+                    depth += 1;
+                }
+            }
+        }
+        let (inner_end, next, end) = match close {
+            Some(j) => (j, j + 1, lines[j].end()),
+            None => (lines.len(), lines.len(), lines.last().map_or(open.end(), |l| l.end())),
+        };
+        let blocks = self.blocks(&lines[i + 1..inner_end]);
+        let kind = BlockKind::Container { kind, title, label, blocks };
+        Some((Block { kind, span: open.start..end }, next))
+    }
+
+    fn heading(&self, line: Line<'a>) -> Option<Block> {
+        let l = line.block_start()?;
+        let level = l.text.bytes().take_while(|&c| c == b'#').count();
+        if !(1..=6).contains(&level) {
+            return None;
+        }
+        let rest = l.skip(level);
+        if !(rest.text.is_empty() || rest.text.starts_with([' ', '\t'])) {
+            return None;
+        }
+        let mut span = rest.trimmed_span();
+        // Optional closing sequence: ` ###`.
+        let t = &self.src[span.clone()];
+        let without = t.trim_end_matches('#');
+        if without.len() < t.len() && (without.is_empty() || without.ends_with([' ', '\t'])) {
+            span.end = span.start + without.trim_end().len();
+        }
+        let (span, label) = split_label(span, self.src);
+        let content = if span.is_empty() { Vec::new() } else { self.inlines(&[span]) };
+        let kind = BlockKind::Heading { level: level as u8, content, label };
+        Some(Block { kind, span: line.start..line.end() })
+    }
+
+    fn quote(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let strip = |line: &Line<'a>| -> Option<Line<'a>> {
+            let l = line.block_start()?;
+            let r = l.text.strip_prefix('>')?;
+            let skip = 1 + usize::from(r.starts_with(' '));
+            Some(l.skip(skip))
+        };
+        strip(&lines[i])?;
+        let mut inner = Vec::new();
+        let mut j = i;
+        let mut last_blank = false;
+        while j < lines.len() {
+            if let Some(l) = strip(&lines[j]) {
+                last_blank = l.is_blank();
+                inner.push(l);
+            } else if !lines[j].is_blank() && !last_blank && !self.interrupts(lines[j]) {
+                // Lazy paragraph continuation.
+                inner.push(lines[j]);
+            } else {
+                break;
+            }
+            j += 1;
+        }
+        let blocks = self.blocks(&inner);
+        let span = lines[i].start..lines[j - 1].end();
+        Some((Block { kind: BlockKind::Quote(blocks), span }, j))
+    }
+
+    fn list(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let first = list_marker(lines[i])?;
+        let mut items = Vec::new();
+        let mut j = i;
+        let mut tight = true;
+        let mut prev_ended_blank = false;
+        while j < lines.len() {
+            let Some(m) = list_marker(lines[j]) else { break };
+            if !m.same_list(&first) {
+                break;
+            }
+            if prev_ended_blank {
+                tight = false;
+            }
+            let (item, next, inner_blank, ended_blank) = self.list_item(lines, j, &m);
+            if inner_blank {
+                tight = false;
+            }
+            items.push(item);
+            prev_ended_blank = ended_blank;
+            j = next;
+            // Skip blank lines between items.
+            let mut k = j;
+            while k < lines.len() && lines[k].is_blank() {
+                k += 1;
+            }
+            if k < lines.len() && k > j && list_marker(lines[k]).is_some_and(|n| n.same_list(&first)) {
+                prev_ended_blank = true;
+                j = k;
+            }
+        }
+        let span = lines[i].start..items.last().map_or(lines[i].end(), |it: &ListItem| it.span.end);
+        let list = List { ordered: first.ordered, start: first.number, tight, items };
+        Some((Block { kind: BlockKind::List(list), span }, j))
+    }
+
+    /// Returns the item, the next line index, whether blank lines separate
+    /// blocks inside the item, and whether the item was followed by a blank.
+    fn list_item(&self, lines: &[Line<'a>], i: usize, m: &Marker) -> (ListItem, usize, bool, bool) {
+        let line = lines[i];
+        let mut first = line.skip(m.content_offset);
+        let mut marker = line.start + m.marker_start..line.start + m.marker_end;
+        let mut task = None;
+        for (pat, done) in [("[ ] ", false), ("[x] ", true), ("[X] ", true)] {
+            if first.text.starts_with(pat) || first.text == pat.trim_end() {
+                task = Some(done);
+                let n = pat.len().min(first.text.len());
+                marker.end = first.start + 3;
+                first = first.skip(n);
+                break;
+            }
+        }
+        let mut inner = vec![first];
+        let mut j = i + 1;
+        let mut last_blank = first.is_blank();
+        let mut saw_inner_blank = false;
+        while j < lines.len() {
+            let l = lines[j];
+            if l.is_blank() {
+                inner.push(l.dedent(m.width));
+                last_blank = true;
+            } else if l.indent() >= m.width {
+                if last_blank && inner.iter().any(|x| !x.is_blank()) {
+                    saw_inner_blank = true;
+                }
+                inner.push(l.dedent(m.width));
+                last_blank = false;
+            } else if !last_blank && !self.interrupts(l) && list_marker(l).is_none() {
+                inner.push(l);
+            } else {
+                break;
+            }
+            j += 1;
+        }
+        // Trailing blank lines belong to the list, not the item.
+        let mut ended_blank = false;
+        while inner.len() > 1 && inner.last().is_some_and(|l| l.is_blank()) {
+            inner.pop();
+            j -= 1;
+            ended_blank = true;
+        }
+        let end = inner.last().map_or(line.end(), |l| l.end()).max(marker.end);
+        let blocks = self.blocks(&inner);
+        let item = ListItem { span: line.start..end, marker, task, blocks };
+        (item, j, saw_inner_blank, ended_blank)
+    }
+
+    fn footnote_def(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let l = lines[i].block_start()?;
+        let r = l.text.strip_prefix("[^")?;
+        let id_len = r.bytes().take_while(|c| is_label_byte(*c)).count();
+        if id_len == 0 || !r[id_len..].starts_with("]:") {
+            return None;
+        }
+        let id = r[..id_len].to_owned();
+        let first = l.skip(2 + id_len + 2);
+        let first = first.skip(first.text.len() - first.text.trim_start().len());
+        let mut inner = vec![first];
+        let mut j = i + 1;
+        let mut last_blank = false;
+        while j < lines.len() {
+            let line = lines[j];
+            if line.is_blank() {
+                last_blank = true;
+                inner.push(line);
+            } else if line.indent() >= 4 {
+                last_blank = false;
+                inner.push(line.dedent(4));
+            } else if !last_blank && !self.interrupts(line) && !line.text.trim_start().starts_with("[^") {
+                inner.push(line);
+            } else {
+                break;
+            }
+            j += 1;
+        }
+        while inner.len() > 1 && inner.last().is_some_and(|l| l.is_blank()) {
+            inner.pop();
+            j -= 1;
+        }
+        let blocks = self.blocks(&inner);
+        let span = lines[i].start..inner.last().map_or(lines[i].end(), |l| l.end());
+        Some((Block { kind: BlockKind::FootnoteDef { id, blocks }, span }, j))
+    }
+
+    fn table(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let head = lines[i].block_start()?;
+        let delim = lines.get(i + 1)?.block_start()?;
+        if !head.text.contains('|') {
+            return None;
+        }
+        let aligns: Vec<Align> = split_cells(delim)
+            .iter()
+            .map(|c| delim_align(&self.src[c.clone()]))
+            .collect::<Option<_>>()?;
+        let header_cells = split_cells(head);
+        if aligns.is_empty() || header_cells.len() != aligns.len() {
+            return None;
+        }
+        let cols = aligns.len();
+        let header = self.cells(&header_cells, cols, head.end());
+        let mut rows = Vec::new();
+        let mut j = i + 2;
+        let mut end = delim.end();
+        while j < lines.len() {
+            let l = lines[j];
+            if l.is_blank() || !l.text.contains('|') || self.interrupts(l) {
+                break;
+            }
+            let l = l.dedent(3);
+            rows.push(self.cells(&split_cells(l), cols, l.end()));
+            end = l.end();
+            j += 1;
+        }
+        // Optional caption: `: Caption {#tbl-x}` or `Table: Caption`.
+        let mut caption = None;
+        let mut label = None;
+        if let Some(l) = lines.get(j).and_then(|l| l.block_start()) {
+            let skip = if l.text.starts_with(": ") {
+                Some(2)
+            } else if l.text.starts_with("Table: ") {
+                Some(7)
+            } else {
+                None
+            };
+            if let Some(skip) = skip {
+                let (span, lab) = split_label(l.skip(skip).trimmed_span(), self.src);
+                caption = Some(self.inlines(&[span]));
+                label = lab;
+                end = l.end();
+                j += 1;
+            }
+        }
+        let table = Table { aligns, header, rows, caption, label };
+        Some((Block { kind: BlockKind::Table(table), span: lines[i].start..end }, j))
+    }
+
+    fn cells(&self, spans: &[Span], cols: usize, row_end: usize) -> Vec<Cell> {
+        (0..cols)
+            .map(|c| match spans.get(c) {
+                Some(span) => {
+                    let text = &self.src[span.clone()];
+                    let merge = match text {
+                        "<" => Merge::Left,
+                        "^" => Merge::Up,
+                        _ => Merge::None,
+                    };
+                    let content = if span.is_empty() || merge != Merge::None {
+                        Vec::new()
+                    } else {
+                        self.inlines(std::slice::from_ref(span))
+                    };
+                    Cell { span: span.clone(), content, merge }
+                }
+                None => Cell { span: row_end..row_end, content: Vec::new(), merge: Merge::None },
+            })
+            .collect()
+    }
+
+    fn paragraph(&self, lines: &[Line<'a>], i: usize) -> (Block, usize) {
+        let mut j = i + 1;
+        while j < lines.len() && !lines[j].is_blank() && !self.interrupts(lines[j]) {
+            j += 1;
+        }
+        let mut segments: Vec<Span> = lines[i..j]
+            .iter()
+            .map(|l| {
+                let lead = l.text.len() - l.text.trim_start().len();
+                l.start + lead..l.end()
+            })
+            .collect();
+        if let Some(last) = segments.last_mut() {
+            let t = &self.src[last.clone()];
+            last.end = last.start + t.trim_end().len();
+        }
+        let inlines = self.inlines(&segments);
+        let span = lines[i].start..lines[j - 1].end();
+        let kind = match inlines.as_slice() {
+            [img @ Inline { kind: InlineKind::Image { id, .. }, .. }] => {
+                BlockKind::Figure { label: id.clone(), image: img.clone() }
+            }
+            _ => BlockKind::Paragraph(inlines),
+        };
+        (Block { kind, span }, j)
+    }
+
+    /// Whether `line` starts a block that ends a running paragraph.
+    fn interrupts(&self, line: Line<'a>) -> bool {
+        let Some(l) = line.block_start() else { return false };
+        let t = l.text;
+        fence(t).is_some()
+            || t.starts_with("$$")
+            || (t.starts_with(":::") && t.trim_start_matches(':').trim_start().starts_with(|c: char| c.is_ascii_alphabetic()))
+            || self.heading(line).is_some()
+            || thematic_break(line).is_some()
+            || t.starts_with('>')
+            || list_marker(line).is_some_and(|m| !m.ordered || m.number == 1)
+                && !l.skip(list_marker(line).unwrap().content_offset.min(l.text.len())).is_blank()
+    }
+}
+
+fn thematic_break(line: Line) -> Option<Block> {
+    let l = line.block_start()?;
+    let mut chars = l.text.chars().filter(|c| !c.is_whitespace());
+    let first = chars.next()?;
+    if !matches!(first, '-' | '*' | '_') {
+        return None;
+    }
+    let mut n = 1;
+    for c in chars {
+        if c != first {
+            return None;
+        }
+        n += 1;
+    }
+    (n >= 3).then(|| Block { kind: BlockKind::ThematicBreak, span: line.start..line.end() })
+}
+
+fn fence(t: &str) -> Option<(char, usize)> {
+    let ch = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let n = t.bytes().take_while(|&b| b == ch as u8).count();
+    (n >= 3).then_some((ch, n))
+}
+
+struct Marker {
+    ordered: bool,
+    number: u64,
+    /// The bullet char, or the delimiter (`.`/`)`) for ordered lists.
+    ch: u8,
+    marker_start: usize,
+    marker_end: usize,
+    /// Byte offset of the item content in the line.
+    content_offset: usize,
+    /// Indentation (columns) continuation lines need.
+    width: usize,
+}
+
+impl Marker {
+    fn same_list(&self, other: &Marker) -> bool {
+        self.ordered == other.ordered && self.ch == other.ch
+    }
+}
+
+fn list_marker(line: Line) -> Option<Marker> {
+    let indent = line.indent();
+    if indent > 3 {
+        return None;
+    }
+    let lead = line.text.len() - line.text.trim_start_matches([' ', '\t']).len();
+    let t = &line.text[lead..];
+    let b = t.as_bytes();
+    let (ordered, number, ch, len) = match b.first()? {
+        c @ (b'-' | b'*' | b'+') => (false, 0, *c, 1),
+        c if c.is_ascii_digit() => {
+            let digits = b.iter().take_while(|c| c.is_ascii_digit()).count();
+            if digits > 9 {
+                return None;
+            }
+            let d = *b.get(digits)?;
+            if !matches!(d, b'.' | b')') {
+                return None;
+            }
+            (true, t[..digits].parse().ok()?, d, digits + 1)
+        }
+        _ => return None,
+    };
+    let after = &t[len..];
+    if !(after.is_empty() || after.starts_with([' ', '\t'])) {
+        return None;
+    }
+    let spaces = after.bytes().take_while(|&c| c == b' ').count();
+    let spaces = if spaces == 0 || spaces > 4 || after.trim().is_empty() { 1 } else { spaces };
+    let content_offset = (lead + len + spaces).min(line.text.len());
+    Some(Marker {
+        ordered,
+        number,
+        ch,
+        marker_start: lead,
+        marker_end: lead + len,
+        content_offset,
+        width: indent + len + spaces,
+    })
+}
+
+/// Splits a table row into trimmed cell spans, honoring `\|` escapes and
+/// optional leading/trailing pipes.
+fn split_cells(line: Line) -> Vec<Span> {
+    let t = line.text;
+    let b = t.as_bytes();
+    let mut cells = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    let mut in_code = 0usize;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'`' => {
+                let n = b[i..].iter().take_while(|&&c| c == b'`').count();
+                in_code = if in_code == 0 { n } else if in_code == n { 0 } else { in_code };
+                i += n - 1;
+            }
+            b'|' if in_code == 0 => {
+                cells.push(start..i);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    cells.push(start..b.len());
+    let trim = |r: &Span| {
+        let s = &t[r.clone()];
+        let lead = s.len() - s.trim_start().len();
+        let st = r.start + lead;
+        line.start + st..line.start + (st + s.trim().len())
+    };
+    let mut spans: Vec<Span> = cells.iter().map(trim).collect();
+    if t.trim_start().starts_with('|') {
+        spans.remove(0);
+    }
+    if t.trim_end().ends_with('|') && !t.trim_end().ends_with("\\|") && !spans.is_empty() {
+        spans.pop();
+    }
+    spans
+}
+
+fn delim_align(cell: &str) -> Option<Align> {
+    let left = cell.starts_with(':');
+    let right = cell.ends_with(':') && cell.len() > 1;
+    let dashes = cell.trim_start_matches(':').trim_end_matches(':');
+    if dashes.is_empty() || !dashes.bytes().all(|c| c == b'-') {
+        return None;
+    }
+    Some(match (left, right) {
+        (true, true) => Align::Center,
+        (true, false) => Align::Left,
+        (false, true) => Align::Right,
+        _ => Align::None,
+    })
+}
+
+/// Splits a trailing `{#label}` off a span.
+fn split_label(span: Span, src: &str) -> (Span, Option<String>) {
+    let t = &src[span.clone()];
+    if let Some(open) = t.rfind("{#")
+        && t.ends_with('}')
+        && let Some((attrs, Some(id), end)) = parse_attrs(t, open)
+        && attrs.is_empty()
+        && end == t.len()
+    {
+        let before = t[..open].trim_end();
+        return (span.start..span.start + before.len(), Some(id));
+    }
+    (span, None)
+}
+
+/// `after` must be empty or a lone `{#label}`; `None` if it is anything else.
+fn trailing_label_all(after: &str) -> Option<Option<String>> {
+    let t = after.trim();
+    if t.is_empty() {
+        return Some(None);
+    }
+    match parse_attrs(t, 0) {
+        Some((attrs, Some(id), end)) if attrs.is_empty() && end == t.len() => Some(Some(id)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blocks(s: &str) -> Vec<Block> {
+        parse(s).blocks
+    }
+
+    fn text_of(inl: &[Inline]) -> String {
+        plain_text(inl)
+    }
+
+    #[test]
+    fn front_matter_is_parsed() {
+        let d = parse("---\ntitle: \"Bench\"\nauthor: Me\n---\n# Hi\n");
+        let fm = d.front_matter.unwrap();
+        assert_eq!(fm.get("title"), Some("Bench"));
+        assert_eq!(fm.get("author"), Some("Me"));
+        assert_eq!(fm.span, 0..33);
+        assert_eq!(d.blocks.len(), 1);
+    }
+
+    #[test]
+    fn headings_with_labels() {
+        let b = blocks("## Results {#sec-results}\n#nope\n# Title ##");
+        let BlockKind::Heading { level, content, label } = &b[0].kind else { panic!() };
+        assert_eq!((*level, text_of(content).as_str(), label.as_deref()), (2, "Results", Some("sec-results")));
+        assert!(matches!(&b[1].kind, BlockKind::Paragraph(_)));
+        let BlockKind::Heading { content, .. } = &b[2].kind else { panic!() };
+        assert_eq!(text_of(content), "Title");
+    }
+
+    #[test]
+    fn paragraphs_split_on_blank_lines() {
+        let b = blocks("a\nb\n\nc");
+        assert_eq!(b.len(), 2);
+        assert_eq!(b[0].span, 0..3);
+        let BlockKind::Paragraph(inl) = &b[0].kind else { panic!() };
+        assert_eq!(text_of(inl), "a b");
+    }
+
+    #[test]
+    fn fenced_code() {
+        let src = "```rust\nfn main() {}\n```\nafter";
+        let b = blocks(src);
+        let BlockKind::CodeBlock { lang, code, code_span } = &b[0].kind else { panic!() };
+        assert_eq!((lang.as_str(), code.as_str()), ("rust", "fn main() {}"));
+        assert_eq!(&src[code_span.clone()], "fn main() {}");
+        assert_eq!(b.len(), 2);
+    }
+
+    #[test]
+    fn math_blocks() {
+        let b = blocks("$$\na^2 + b^2 = c^2\n$$ {#eq-pyth}\n\n$$ x $$");
+        let BlockKind::MathBlock { math, label } = &b[0].kind else { panic!() };
+        assert_eq!((math.as_str(), label.as_deref()), ("a^2 + b^2 = c^2", Some("eq-pyth")));
+        let BlockKind::MathBlock { math, .. } = &b[1].kind else { panic!() };
+        assert_eq!(math, "x");
+    }
+
+    #[test]
+    fn containers_nest() {
+        let b = blocks("::: theorem Pythagoras {#thm-p}\nText\n::: proof\nObvious.\n:::\n:::\nafter");
+        let BlockKind::Container { kind, title, label, blocks } = &b[0].kind else { panic!() };
+        assert_eq!(*kind, ContainerKind::Theorem);
+        assert_eq!(text_of(title), "Pythagoras");
+        assert_eq!(label.as_deref(), Some("thm-p"));
+        assert_eq!(blocks.len(), 2);
+        assert!(matches!(&blocks[1].kind, BlockKind::Container { kind: ContainerKind::Proof, .. }));
+        assert_eq!(b.len(), 2);
+    }
+
+    #[test]
+    fn unknown_container_is_paragraph() {
+        assert!(matches!(&blocks("::: banana\nx\n:::")[0].kind, BlockKind::Paragraph(_)));
+    }
+
+    #[test]
+    fn quotes_with_lazy_lines() {
+        let src = "> a\nb\n> c\n\nd";
+        let b = blocks(src);
+        let BlockKind::Quote(inner) = &b[0].kind else { panic!() };
+        let BlockKind::Paragraph(inl) = &inner[0].kind else { panic!() };
+        assert_eq!(text_of(inl), "a b c");
+        assert_eq!(inl[0].span, 2..3);
+        assert_eq!(b.len(), 2);
+    }
+
+    #[test]
+    fn lists() {
+        let b = blocks("- a\n- b\n  - c\n- [x] done\n\n1. one\n2. two");
+        let BlockKind::List(l) = &b[0].kind else { panic!() };
+        assert!(!l.ordered && l.tight);
+        assert_eq!(l.items.len(), 3);
+        assert!(matches!(&l.items[1].blocks[1].kind, BlockKind::List(_)));
+        assert_eq!(l.items[2].task, Some(true));
+        let BlockKind::List(o) = &b[1].kind else { panic!() };
+        assert!(o.ordered);
+        assert_eq!(o.items.len(), 2);
+    }
+
+    #[test]
+    fn loose_list() {
+        let b = blocks("- a\n\n- b");
+        let BlockKind::List(l) = &b[0].kind else { panic!() };
+        assert_eq!(l.items.len(), 2);
+        assert!(!l.tight);
+    }
+
+    #[test]
+    fn list_item_continuation() {
+        let b = blocks("1. first\n   more\n\n   second para\n2. next");
+        let BlockKind::List(l) = &b[0].kind else { panic!() };
+        assert_eq!(l.items.len(), 2);
+        assert_eq!(l.items[0].blocks.len(), 2);
+    }
+
+    #[test]
+    fn thematic_breaks() {
+        let b = blocks("a\n\n---\n\n* * *");
+        assert!(matches!(b[1].kind, BlockKind::ThematicBreak));
+        assert!(matches!(b[2].kind, BlockKind::ThematicBreak));
+    }
+
+    #[test]
+    fn tables() {
+        let src = "| Tool | Word |\n|:-----|----:|\n| Ours | {bg:#d4f7d4}1.2s{/} |\n| A | < |\n: Times {#tbl-speed}\n";
+        let b = blocks(src);
+        let BlockKind::Table(t) = &b[0].kind else { panic!() };
+        assert_eq!(t.aligns, vec![Align::Left, Align::Right]);
+        assert_eq!(text_of(&t.header[1].content), "Word");
+        assert_eq!(t.rows.len(), 2);
+        assert!(matches!(t.rows[0][1].content[0].kind, InlineKind::Color { background: true, .. }));
+        assert_eq!(t.rows[1][1].merge, Merge::Left);
+        assert_eq!(t.label.as_deref(), Some("tbl-speed"));
+        assert_eq!(text_of(t.caption.as_ref().unwrap()), "Times");
+        assert_eq!(b.len(), 1);
+    }
+
+    #[test]
+    fn table_pads_short_rows() {
+        let b = blocks("a | b\n--|--\n1 |\n");
+        let BlockKind::Table(t) = &b[0].kind else { panic!() };
+        assert_eq!(t.rows[0].len(), 2);
+    }
+
+    #[test]
+    fn figures() {
+        let b = blocks("![Speed chart](s.png){#fig-s width=50%}");
+        let BlockKind::Figure { label, .. } = &b[0].kind else { panic!() };
+        assert_eq!(label.as_deref(), Some("fig-s"));
+    }
+
+    #[test]
+    fn footnote_definitions() {
+        let b = blocks("x[^1]\n\n[^1]: The note.\n    More.\n\nafter");
+        let BlockKind::FootnoteDef { id, blocks } = &b[1].kind else { panic!() };
+        assert_eq!(id, "1");
+        let BlockKind::Paragraph(inl) = &blocks[0].kind else { panic!() };
+        assert_eq!(text_of(inl), "The note. More.");
+        assert_eq!(b.len(), 3);
+    }
+
+    #[test]
+    fn block_spans_point_into_source() {
+        let src = "# A\n\npara\n\n- x\n";
+        for b in blocks(src) {
+            assert!(b.span.end <= src.len());
+            assert!(!src[b.span.clone()].starts_with('\n'));
+        }
+    }
+
+    #[test]
+    fn every_prefix_parses() {
+        let doc = "---\ntitle: Ünïcode\n---\n# Héad {#h}\n\n> quote *é* {red}x{/}\n\n- [ ] task\n  - nested `c`\n\n| a | é |\n|---|:-:|\n| ^ | < |\n: cap {#t}\n\n::: note Title\n$$\nx\n$$ {#eq}\n:::\n\n```py\nprint()\n```\n[^1]: fn\n![i](p){width=1}\n";
+        for (i, _) in doc.char_indices() {
+            let d = parse(&doc[..i]);
+            for b in &d.blocks {
+                assert!(b.span.end <= i, "span {:?} past prefix {i}", b.span);
+            }
+        }
+    }
+
+    #[test]
+    fn never_panics_on_odd_input() {
+        for s in ["", "\n", "|", "| a |\n", "- ", "1.", "```", "$$", ":::", ":::note", "> ", "[^", "#", "---", "---\n", "* * *", "- [ ]"] {
+            let _ = parse(s);
+        }
+    }
+}
