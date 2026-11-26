@@ -11,6 +11,7 @@ pub mod html;
 pub mod inline;
 pub mod outline;
 pub mod refs;
+pub mod templates;
 pub mod typst;
 
 pub use block::parse;
