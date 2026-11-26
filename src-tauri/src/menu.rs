@@ -45,6 +45,11 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .copy()
         .paste()
         .select_all()
+        .separator()
+        .item(&item("find", "Find…", Some("CmdOrCtrl+F"))?)
+        .item(&item("find_next", "Find Next", Some("CmdOrCtrl+G"))?)
+        .item(&item("find_previous", "Find Previous", Some("CmdOrCtrl+Shift+G"))?)
+        .item(&item("replace", "Replace…", Some("CmdOrCtrl+Alt+F"))?)
         .build()?;
 
     let mut headings = SubmenuBuilder::new(app, "Heading");
