@@ -1,5 +1,6 @@
 //! rinee-core: the document model, parser, editing engine and Typst export.
 
+pub mod ast;
 pub mod buffer;
 pub mod color;
 

@@ -1,0 +1,273 @@
+//! The syntax tree of a rinee document.
+//!
+//! Every node keeps the byte range of source text it was parsed from, so the
+//! editor can map between rendered text and the raw Markdown. Syntax markers
+//! (`**`, `# `, `{red}`, ...) are the parts of a node's span not covered by its
+//! children.
+
+use std::ops::Range;
+
+use crate::color::Color;
+
+pub type Span = Range<usize>;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Document {
+    pub front_matter: Option<FrontMatter>,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FrontMatter {
+    pub span: Span,
+    pub entries: Vec<(String, String)>,
+}
+
+impl FrontMatter {
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.entries.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    pub kind: BlockKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum BlockKind {
+    Paragraph(Vec<Inline>),
+    Heading {
+        level: u8,
+        content: Vec<Inline>,
+        label: Option<String>,
+    },
+    /// A paragraph holding a single image: a numbered figure.
+    Figure {
+        image: Inline,
+        label: Option<String>,
+    },
+    CodeBlock {
+        lang: String,
+        code: String,
+        /// Source range of the code lines (without fences).
+        code_span: Span,
+    },
+    MathBlock {
+        math: String,
+        label: Option<String>,
+    },
+    Quote(Vec<Block>),
+    List(List),
+    Table(Table),
+    Container {
+        kind: ContainerKind,
+        title: Vec<Inline>,
+        blocks: Vec<Block>,
+    },
+    FootnoteDef {
+        id: String,
+        blocks: Vec<Block>,
+    },
+    ThematicBreak,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct List {
+    pub ordered: bool,
+    pub start: u64,
+    /// Tight lists have no blank lines between items.
+    pub tight: bool,
+    pub items: Vec<ListItem>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListItem {
+    pub span: Span,
+    /// Span of the bullet or number (and the task box, if any).
+    pub marker: Span,
+    pub task: Option<bool>,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    None,
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Table {
+    pub aligns: Vec<Align>,
+    pub header: Vec<Cell>,
+    pub rows: Vec<Vec<Cell>>,
+    pub caption: Option<Vec<Inline>>,
+    pub label: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cell {
+    pub span: Span,
+    pub content: Vec<Inline>,
+    pub merge: Merge,
+}
+
+/// Merged cells: a cell holding only `<` joins the cell on its left, a cell
+/// holding only `^` joins the cell above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Merge {
+    None,
+    Left,
+    Up,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContainerKind {
+    Note,
+    Tip,
+    Warning,
+    Important,
+    Theorem,
+    Lemma,
+    Definition,
+    Proof,
+    Example,
+}
+
+impl ContainerKind {
+    pub const ALL: [ContainerKind; 9] = [
+        Self::Note,
+        Self::Tip,
+        Self::Warning,
+        Self::Important,
+        Self::Theorem,
+        Self::Lemma,
+        Self::Definition,
+        Self::Proof,
+        Self::Example,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Note => "note",
+            Self::Tip => "tip",
+            Self::Warning => "warning",
+            Self::Important => "important",
+            Self::Theorem => "theorem",
+            Self::Lemma => "lemma",
+            Self::Definition => "definition",
+            Self::Proof => "proof",
+            Self::Example => "example",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(name))
+    }
+
+    /// Title shown when the container has none of its own.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Note => "Note",
+            Self::Tip => "Tip",
+            Self::Warning => "Warning",
+            Self::Important => "Important",
+            Self::Theorem => "Theorem",
+            Self::Lemma => "Lemma",
+            Self::Definition => "Definition",
+            Self::Proof => "Proof",
+            Self::Example => "Example",
+        }
+    }
+
+    /// Callouts are boxes; the rest are numbered math environments
+    /// (except proofs, which are unnumbered).
+    pub fn is_callout(self) -> bool {
+        matches!(self, Self::Note | Self::Tip | Self::Warning | Self::Important)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Inline {
+    pub kind: InlineKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum InlineKind {
+    Text(String),
+    /// A backslash escape; the span covers the backslash too.
+    Escape(char),
+    SoftBreak,
+    HardBreak,
+    Code {
+        code: String,
+        content: Span,
+    },
+    Math {
+        math: String,
+        content: Span,
+    },
+    Emph(Vec<Inline>),
+    Strong(Vec<Inline>),
+    Strike(Vec<Inline>),
+    Highlight(Vec<Inline>),
+    Color {
+        color: Color,
+        background: bool,
+        children: Vec<Inline>,
+    },
+    Link {
+        url: String,
+        children: Vec<Inline>,
+    },
+    Image {
+        url: String,
+        alt: String,
+        attrs: Vec<(String, String)>,
+        id: Option<String>,
+    },
+    /// `@label`: a cross-reference.
+    Ref(String),
+    /// `[^id]`
+    FootnoteRef(String),
+}
+
+impl Inline {
+    pub fn children(&self) -> &[Inline] {
+        match &self.kind {
+            InlineKind::Emph(c)
+            | InlineKind::Strong(c)
+            | InlineKind::Strike(c)
+            | InlineKind::Highlight(c)
+            | InlineKind::Color { children: c, .. }
+            | InlineKind::Link { children: c, .. } => c,
+            _ => &[],
+        }
+    }
+}
+
+/// The plain text of some inlines, without any markup.
+pub fn plain_text(inlines: &[Inline]) -> String {
+    let mut out = String::new();
+    for i in inlines {
+        match &i.kind {
+            InlineKind::Text(t) => out.push_str(t),
+            InlineKind::Escape(c) => out.push(*c),
+            InlineKind::SoftBreak | InlineKind::HardBreak => out.push(' '),
+            InlineKind::Code { code, .. } => out.push_str(code),
+            InlineKind::Math { math, .. } => out.push_str(math),
+            InlineKind::Image { alt, .. } => out.push_str(alt),
+            InlineKind::Ref(l) => {
+                out.push('@');
+                out.push_str(l);
+            }
+            InlineKind::FootnoteRef(_) => {}
+            _ => out.push_str(&plain_text(i.children())),
+        }
+    }
+    out
+}
