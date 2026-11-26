@@ -8,6 +8,7 @@ pub mod edit;
 pub mod find;
 pub mod html;
 pub mod inline;
+pub mod outline;
 pub mod refs;
 pub mod typst;
 
