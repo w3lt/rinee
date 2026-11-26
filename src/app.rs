@@ -139,17 +139,22 @@ fn flash(ui: Ui, text: String) {
     );
 }
 
-async fn open_path(path: String) {
+#[derive(serde::Deserialize)]
+struct Opened {
+    path: String,
+    text: String,
+}
+
+async fn read_file(path: String) -> Result<Opened, String> {
     #[derive(Serialize)]
     struct Args {
         path: String,
     }
-    #[derive(serde::Deserialize)]
-    struct Opened {
-        path: String,
-        text: String,
-    }
-    match tauri::invoke::<_, Opened>("read_file", &Args { path }).await {
+    tauri::invoke("read_file", &Args { path }).await
+}
+
+async fn open_path(path: String) {
+    match read_file(path).await {
         Ok(f) => {
             if let Some(ed) = editor() {
                 ed.borrow_mut().load(&f.text, Some(f.path));
@@ -218,9 +223,67 @@ async fn confirm_discard() -> bool {
     }
     match tauri::ask_unsaved(&name).await {
         Choice::Save => save(false).await,
-        Choice::Discard => true,
+        Choice::Discard => {
+            clear_recovery().await;
+            true
+        }
         Choice::Cancel => false,
     }
+}
+
+/// How long typing must pause before the recovery copy is updated.
+const RECOVERY_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
+
+async fn clear_recovery() {
+    let _: Result<(), _> = tauri::invoke("clear_recovery", &()).await;
+}
+
+/// Updates the recovery copy when the document has unsaved changes that
+/// differ from the last copy.
+async fn save_recovery(last: Rc<RefCell<String>>) {
+    let Some(ed) = editor() else { return };
+    let (dirty, text, path) = {
+        let ed = ed.borrow();
+        (ed.is_dirty(), ed.text().to_owned(), ed.path().map(str::to_owned))
+    };
+    if !dirty || *last.borrow() == text {
+        return;
+    }
+    #[derive(Serialize)]
+    struct Args<'a> {
+        path: Option<String>,
+        text: &'a str,
+    }
+    if tauri::invoke::<_, ()>("save_recovery", &Args { path, text: &text }).await.is_ok() {
+        *last.borrow_mut() = text;
+    }
+}
+
+/// Offers to restore the work a previous run left unsaved; true if it did.
+async fn restore_recovery() -> bool {
+    #[derive(serde::Deserialize)]
+    struct Recovery {
+        path: Option<String>,
+        text: String,
+    }
+    let Ok(Some(r)) = tauri::invoke::<_, Option<Recovery>>("take_recovery", &()).await else { return false };
+    let name = file_name(r.path.as_deref());
+    let message = format!("rinee closed before changes to {name} were saved. Restore them?");
+    if !tauri::ask("Unsaved changes", &message, "Restore", "Discard").await {
+        clear_recovery().await;
+        return false;
+    }
+    // On top of the saved version, so they show as unsaved changes.
+    let saved = match &r.path {
+        Some(p) => read_file(p.clone()).await.map(|f| f.text).unwrap_or_default(),
+        None => String::new(),
+    };
+    let Some(ed) = editor() else { return false };
+    let mut ed = ed.borrow_mut();
+    ed.load(&saved, r.path);
+    ed.replace_text(&r.text);
+    ed.focus();
+    true
 }
 
 /// Closes the window once unsaved changes are resolved.
@@ -450,8 +513,27 @@ pub fn App() -> impl IntoView {
         let ed = Editor::attach(el.into());
         // Called while the editor is borrowed: must not touch it.
         let last = Rc::new(RefCell::new(None::<(bool, Option<String>)>));
+        let recovered = Rc::new(RefCell::new(String::new()));
+        let pending = Rc::new(std::cell::Cell::new(0u32));
         ed.borrow_mut().set_status_listener(Rc::new(move |s: Status| {
             let key = (s.dirty, s.path.clone());
+            if s.dirty {
+                // Debounced: only the last change in a burst saves.
+                let generation = pending.get().wrapping_add(1);
+                pending.set(generation);
+                let (pending, recovered) = (pending.clone(), recovered.clone());
+                set_timeout(
+                    move || {
+                        if pending.get() == generation {
+                            spawn_local(save_recovery(recovered));
+                        }
+                    },
+                    RECOVERY_DELAY,
+                );
+            } else if last.borrow().as_ref().is_some_and(|(dirty, _)| *dirty) {
+                recovered.borrow_mut().clear();
+                spawn_local(clear_recovery());
+            }
             if last.borrow().as_ref() != Some(&key) {
                 set_title(ui, key.1.as_deref(), key.0);
                 let dirty = key.0;
@@ -489,6 +571,9 @@ pub fn App() -> impl IntoView {
             }
         });
         spawn_local(async move {
+            if restore_recovery().await {
+                return;
+            }
             if let Ok(Some(path)) = tauri::invoke::<_, Option<String>>("take_pending_open", &()).await {
                 open_path(path).await;
             }

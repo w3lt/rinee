@@ -150,6 +150,27 @@ pub async fn ask_unsaved(name: &str) -> Choice {
     }
 }
 
+/// Asks a yes/no question with custom button labels; true for `ok`.
+pub async fn ask(title: &'static str, message: &str, ok: &'static str, cancel: &'static str) -> bool {
+    if !available() {
+        return web_sys::window().and_then(|w| w.confirm_with_message(message).ok()).unwrap_or(false);
+    }
+    #[derive(Serialize)]
+    struct Buttons {
+        ok: &'static str,
+        cancel: &'static str,
+    }
+    #[derive(Serialize)]
+    struct Opts {
+        title: &'static str,
+        kind: &'static str,
+        buttons: Buttons,
+    }
+    let opts = Opts { title, kind: "info", buttons: Buttons { ok, cancel } };
+    let result = dialog_message_raw(message, serde_wasm_bindgen::to_value(&opts).unwrap_or(JsValue::UNDEFINED)).await;
+    matches!(result.ok().and_then(|v| v.as_string()).as_deref(), Some(s) if s == ok || s == "Ok")
+}
+
 /// Shows an error message box (or logs, outside the app).
 pub async fn show_error(title: &'static str, message: &str) {
     #[derive(Serialize)]

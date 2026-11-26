@@ -190,6 +190,14 @@ impl Editor {
         self.notify();
     }
 
+    /// Replaces the whole text as one undoable edit.
+    pub fn replace_text(&mut self, text: &str) {
+        let len = self.buf.text().len();
+        self.buf.replace(0..len, text, EditKind::Other);
+        self.buf.break_undo_group();
+        self.after_edit();
+    }
+
     pub fn text(&self) -> &str {
         self.buf.text()
     }
