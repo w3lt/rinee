@@ -220,6 +220,14 @@ try {
   await test("types after math", "$x$|", () => type(" y"), "$x$ y|");
   await test("types in table source", "| a |\n|---|\n| 1‸ |", () => type("2"), "| a |\n|---|\n| 12‸ |");
   await test("types in callout", "::: note\nab|\n:::", () => type("c"), "::: note\nabc|\n:::");
+  await test("types across highlighted code", "```js\nlet a| = \"s\";\n```", async () => {
+    await type("b");
+    for (let i = 0; i < 3; i++) await key("ArrowRight");
+    await type("t");
+    for (let i = 0; i < 2; i++) await key("ArrowRight");
+    await type("!");
+    if ((await evaluate("document.querySelectorAll('.tk-kw, .tk-str').length")) !== 2) throw new Error("not highlighted");
+  }, "```js\nlet ab = t\"s!|\";\n```");
 
   const expectEq = async (expr, want) => {
     const got = await evaluate(expr);
