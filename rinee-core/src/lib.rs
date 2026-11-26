@@ -4,6 +4,7 @@ pub mod ast;
 pub mod block;
 pub mod buffer;
 pub mod color;
+pub mod edit;
 pub mod html;
 pub mod inline;
 pub mod typst;

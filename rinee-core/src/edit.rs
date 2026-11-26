@@ -1,0 +1,481 @@
+//! Editing commands: what Enter, Tab and formatting shortcuts do to the
+//! source, depending on where the caret is.
+
+use crate::ast::{Block, BlockKind, Document};
+use crate::buffer::{Buffer, EditKind, Selection};
+use crate::color::Color;
+
+/// Enter (`soft == false`) or Shift+Enter (`soft == true`).
+pub fn newline(buf: &mut Buffer, doc: &Document, soft: bool) {
+    let sel = buf.selection();
+    let caret = sel.range().start;
+    let src = buf.text();
+    let ls = line_start(src, caret);
+    let line = &src[ls..line_end(src, caret)];
+    let ctx = context(&doc.blocks, caret);
+    let in_front_matter = doc.front_matter.as_ref().is_some_and(|f| f.span.start < caret && caret < f.span.end);
+
+    let indent: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let insert = if in_front_matter || matches!(ctx, Some(Ctx::Code | Ctx::Math)) {
+        format!("\n{indent}")
+    } else if ctx == Some(Ctx::Table) {
+        let trimmed = line.trim();
+        if !soft && trimmed.starts_with('|') && caret == ls + line.trim_end().len() {
+            let cols = row_cells(trimmed).max(1);
+            let row = format!("\n{indent}|{}", "  |".repeat(cols));
+            let caret_at = caret + indent.len() + 3;
+            buf.replace_with_selection(sel.range(), &row, Selection::caret(caret_at), EditKind::Other);
+            return;
+        }
+        format!("\n{indent}")
+    } else if let Some(item) = list_line(line) {
+        if !soft && line[item.content..].trim().is_empty() && caret >= ls + item.content {
+            // Enter on an empty item ends the list.
+            buf.replace_with_selection(ls..ls + line.len(), "", Selection::caret(ls), EditKind::Other);
+            return;
+        }
+        let pad = " ".repeat(item.content);
+        if soft {
+            format!("\\\n{pad}")
+        } else {
+            let marker = item.next_marker();
+            format!("\n{}{}", &line[..item.indent], marker)
+        }
+    } else if let Some(prefix) = quote_prefix(line) {
+        if !soft && line[prefix.len()..].trim().is_empty() {
+            buf.replace_with_selection(ls..ls + line.len(), "", Selection::caret(ls), EditKind::Other);
+            return;
+        }
+        if soft { format!("\\\n{prefix}") } else { format!("\n{prefix}") }
+    } else if soft {
+        format!("\\\n{indent}")
+    } else if line.trim().is_empty() || matches!(ctx, Some(Ctx::Continuation)) {
+        "\n".to_owned()
+    } else {
+        "\n\n".to_owned()
+    };
+    buf.replace(sel.range(), &insert, EditKind::Other);
+}
+
+/// Tab (`outdent == false`) or Shift+Tab. Returns false if Tab has no
+/// meaning here, so the caller can leave the key alone.
+pub fn indent(buf: &mut Buffer, doc: &Document, outdent: bool) -> bool {
+    let sel = buf.selection();
+    let range = sel.range();
+    let src = buf.text().to_owned();
+    let ctx = context(&doc.blocks, range.start);
+    let first = line_start(&src, range.start);
+    let last_end = line_end(&src, range.end);
+    let lines: Vec<(usize, &str)> = {
+        let mut v = Vec::new();
+        let mut pos = first;
+        for l in src[first..last_end].split('\n') {
+            v.push((pos, l));
+            pos += l.len() + 1;
+        }
+        v
+    };
+
+    let is_list = lines.iter().any(|(_, l)| list_line(l).is_some());
+    let width = if is_list {
+        lines.iter().find_map(|(_, l)| list_line(l)).map_or(2, |m| m.content - m.indent)
+    } else if ctx == Some(Ctx::Code) {
+        4
+    } else {
+        return false;
+    };
+
+    if !is_list && !outdent && sel.is_empty() {
+        buf.insert(&" ".repeat(width));
+        return true;
+    }
+    let mut out = String::new();
+    let mut delta_start = 0isize;
+    let mut delta_total = 0isize;
+    for (i, (_, l)) in lines.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let d: isize = if outdent {
+            let lead = l.bytes().take_while(|&c| c == b' ').count().min(width);
+            out.push_str(&l[lead..]);
+            -(lead as isize)
+        } else if l.is_empty() {
+            0
+        } else {
+            out.push_str(&" ".repeat(width));
+            out.push_str(l);
+            width as isize
+        };
+        if i == 0 {
+            delta_start = d;
+        }
+        delta_total += d;
+    }
+    if out == src[first..last_end] {
+        return true;
+    }
+    let shift = |p: usize, d: isize| (p as isize + d).max(first as isize) as usize;
+    let new_sel = Selection::new(
+        shift(sel.anchor, if sel.anchor == range.start { delta_start } else { delta_total }),
+        shift(sel.head, if sel.head == range.start { delta_start } else { delta_total }),
+    );
+    buf.replace_with_selection(first..last_end, &out, new_sel, EditKind::Other);
+    true
+}
+
+/// Wraps the selection in `open`/`close`, or unwraps it if already wrapped.
+pub fn toggle_wrap(buf: &mut Buffer, open: &str, close: &str) {
+    let sel = buf.selection();
+    let r = sel.range();
+    let src = buf.text();
+    let before = r.start.checked_sub(open.len()).filter(|&s| src.is_char_boundary(s) && &src[s..r.start] == open);
+    let after = src.get(r.end..r.end + close.len()).filter(|t| *t == close);
+    if let (Some(s), Some(_)) = (before, after) {
+        let inner = src[r.clone()].to_owned();
+        let new_sel = Selection::new(s, s + inner.len());
+        buf.replace_with_selection(s..r.end + close.len(), &inner, new_sel, EditKind::Other);
+        return;
+    }
+    let text = &src[r.clone()];
+    if text.len() >= open.len() + close.len() && text.starts_with(open) && text.ends_with(close) && !text.is_empty() {
+        let inner = text[open.len()..text.len() - close.len()].to_owned();
+        let new_sel = Selection::new(r.start, r.start + inner.len());
+        buf.replace_with_selection(r, &inner, new_sel, EditKind::Other);
+        return;
+    }
+    let wrapped = format!("{open}{text}{close}");
+    let new_sel = Selection::new(r.start + open.len(), r.end + open.len());
+    buf.replace_with_selection(r, &wrapped, new_sel, EditKind::Other);
+}
+
+/// Colors the selection (text color, or background when `background`).
+pub fn color(buf: &mut Buffer, color: Color, background: bool) {
+    let tag = if background { format!("{{bg:{}}}", color.to_hex()) } else { format!("{{{}}}", color.to_hex()) };
+    toggle_wrap(buf, &tag, "{/}");
+}
+
+/// Wraps the selection in a link, putting the caret where the URL goes.
+pub fn link(buf: &mut Buffer) {
+    let r = buf.selection().range();
+    let text = buf.text()[r.clone()].to_owned();
+    let replacement = format!("[{text}]()");
+    let caret = r.start + text.len() + 3;
+    buf.replace_with_selection(r, &replacement, Selection::caret(caret), EditKind::Other);
+}
+
+/// Makes the caret's line a heading of `level` (0 for a paragraph).
+pub fn set_heading(buf: &mut Buffer, level: u8) {
+    let sel = buf.selection();
+    let src = buf.text();
+    let ls = line_start(src, sel.head);
+    let line = &src[ls..line_end(src, sel.head)];
+    let hashes = line.bytes().take_while(|&c| c == b'#').count();
+    let old_prefix = if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
+        hashes + 1
+    } else if (1..=6).contains(&hashes) && line.len() == hashes {
+        hashes
+    } else {
+        0
+    };
+    let new_prefix = if level == 0 { String::new() } else { format!("{} ", "#".repeat(level.min(6) as usize)) };
+    let delta = new_prefix.len() as isize - old_prefix as isize;
+    let shift = |p: usize| if p < ls + old_prefix { ls + new_prefix.len() } else { (p as isize + delta) as usize };
+    let new_sel = Selection::new(shift(sel.anchor), shift(sel.head));
+    buf.replace_with_selection(ls..ls + old_prefix, &new_prefix, new_sel, EditKind::Other);
+}
+
+/// Inserts text at the caret as one undo step, normalizing line endings.
+pub fn paste(buf: &mut Buffer, text: &str) {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let r = buf.selection().range();
+    buf.replace(r, &text, EditKind::Other);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ctx {
+    Code,
+    Math,
+    Table,
+    /// Inside a paragraph that belongs to a list item or quote, which the
+    /// line-based handling already covers.
+    Continuation,
+}
+
+/// What kind of block the caret is in, innermost first.
+fn context(blocks: &[Block], caret: usize) -> Option<Ctx> {
+    for b in blocks {
+        if !(b.span.start <= caret && caret <= b.span.end) {
+            continue;
+        }
+        return match &b.kind {
+            BlockKind::CodeBlock { .. } if caret > b.span.start => Some(Ctx::Code),
+            BlockKind::MathBlock { .. } if caret > b.span.start => Some(Ctx::Math),
+            BlockKind::Table(_) => Some(Ctx::Table),
+            BlockKind::Quote(inner) => context(inner, caret).or(Some(Ctx::Continuation)),
+            BlockKind::Container { blocks, .. } | BlockKind::FootnoteDef { blocks, .. } => context(blocks, caret),
+            BlockKind::List(l) => l
+                .items
+                .iter()
+                .find(|i| i.span.start <= caret && caret <= i.span.end)
+                .and_then(|i| context(&i.blocks, caret))
+                .or(Some(Ctx::Continuation)),
+            _ => None,
+        };
+    }
+    None
+}
+
+fn line_start(src: &str, pos: usize) -> usize {
+    src[..pos].rfind('\n').map_or(0, |p| p + 1)
+}
+
+fn line_end(src: &str, pos: usize) -> usize {
+    src[pos..].find('\n').map_or(src.len(), |p| pos + p)
+}
+
+fn row_cells(row: &str) -> usize {
+    let inner = row.trim().trim_start_matches('|').trim_end_matches('|');
+    inner.split('|').count()
+}
+
+struct ListLine<'a> {
+    /// Byte length of the indentation.
+    indent: usize,
+    /// Byte offset of the item content (after marker and task box).
+    content: usize,
+    marker: &'a str,
+    task: bool,
+}
+
+impl ListLine<'_> {
+    fn next_marker(&self) -> String {
+        let task = if self.task { "[ ] " } else { "" };
+        let m = self.marker;
+        if let Some(num) = m.strip_suffix(['.', ')']) {
+            let delim = &m[num.len()..];
+            let n: u64 = num.parse().unwrap_or(1);
+            format!("{}{delim} {task}", n + 1)
+        } else {
+            format!("{m} {task}")
+        }
+    }
+}
+
+fn list_line(line: &str) -> Option<ListLine<'_>> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    let rest = &line[indent..];
+    let marker_len = if rest.starts_with(['-', '*', '+']) {
+        1
+    } else {
+        let digits = rest.bytes().take_while(|c| c.is_ascii_digit()).count();
+        if digits == 0 || digits > 9 || !rest[digits..].starts_with(['.', ')']) {
+            return None;
+        }
+        digits + 1
+    };
+    let after = &rest[marker_len..];
+    if !(after.is_empty() || after.starts_with(' ')) {
+        return None;
+    }
+    let marker = &rest[..marker_len];
+    // `---` or `***` is a rule, not an item.
+    if marker_len == 1 && after.trim().chars().all(|c| c == marker.chars().next().unwrap()) && after.trim().len() >= 2 {
+        return None;
+    }
+    let mut content = indent + marker_len + after.len().min(1);
+    let mut task = false;
+    for pat in ["[ ] ", "[x] ", "[X] "] {
+        if line[content..].starts_with(pat) {
+            content += pat.len();
+            task = true;
+            break;
+        }
+    }
+    Some(ListLine { indent, content, marker, task })
+}
+
+fn quote_prefix(line: &str) -> Option<String> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    if !line[indent..].starts_with('>') {
+        return None;
+    }
+    let mut end = indent;
+    let b = line.as_bytes();
+    while end < b.len() && (b[end] == b'>' || b[end] == b' ') {
+        end += 1;
+    }
+    let mut prefix = line[..end].to_owned();
+    if !prefix.ends_with(' ') {
+        prefix.push(' ');
+    }
+    Some(prefix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse;
+
+    /// Applies `f` to `text` with the caret at `|` (or selection `[..]`).
+    fn run(text: &str, f: impl FnOnce(&mut Buffer, &Document)) -> String {
+        // The caret is `‸`, or `|` when the text has no `‸`.
+        let mark = if text.contains('‸') { "‸" } else { "|" };
+        let (src, sel) = if let Some(c) = text.find(mark) {
+            (text.replacen(mark, "", 1), Selection::caret(c))
+        } else {
+            let s = text.find('[').unwrap();
+            let without = text.replacen('[', "", 1);
+            let e = without.find(']').unwrap();
+            (without.replacen(']', "", 1), Selection::new(s, e))
+        };
+        let mut buf = Buffer::new(src);
+        buf.set_selection(sel);
+        let doc = parse(buf.text());
+        f(&mut buf, &doc);
+        show(&buf)
+    }
+
+    fn show(buf: &Buffer) -> String {
+        let s = buf.selection();
+        let mut t = buf.text().to_owned();
+        if s.is_empty() {
+            t.insert(s.head, '|');
+        } else {
+            let r = s.range();
+            t.insert(r.end, ']');
+            t.insert(r.start, '[');
+        }
+        t
+    }
+
+    fn enter(t: &str) -> String {
+        run(t, |b, d| newline(b, d, false))
+    }
+
+    fn shift_enter(t: &str) -> String {
+        run(t, |b, d| newline(b, d, true))
+    }
+
+    #[test]
+    fn enter_starts_a_new_paragraph() {
+        assert_eq!(enter("hello|"), "hello\n\n|");
+        assert_eq!(enter("# Title|"), "# Title\n\n|");
+        assert_eq!(enter("a\n\n|"), "a\n\n\n|");
+    }
+
+    #[test]
+    fn enter_continues_lists() {
+        assert_eq!(enter("- a|"), "- a\n- |");
+        assert_eq!(enter("  * a|"), "  * a\n  * |");
+        assert_eq!(enter("1. a|"), "1. a\n2. |");
+        assert_eq!(enter("9) a|"), "9) a\n10) |");
+        assert_eq!(enter("- [x] a|"), "- [x] a\n- [ ] |");
+        assert_eq!(enter("- ab|cd"), "- ab\n- |cd");
+    }
+
+    #[test]
+    fn enter_on_empty_item_ends_list() {
+        assert_eq!(enter("- a\n- |"), "- a\n|");
+        assert_eq!(enter("- a\n- [ ] |"), "- a\n|");
+    }
+
+    #[test]
+    fn rules_are_not_list_items() {
+        assert_eq!(enter("---|"), "---\n\n|");
+    }
+
+    #[test]
+    fn enter_continues_quotes() {
+        assert_eq!(enter("> a|"), "> a\n> |");
+        assert_eq!(enter("> > a|"), "> > a\n> > |");
+        assert_eq!(enter("> a\n> |"), "> a\n|");
+    }
+
+    #[test]
+    fn enter_in_code_keeps_indentation() {
+        assert_eq!(enter("```\n    x|\n```"), "```\n    x\n    |\n```");
+        assert_eq!(enter("$$\nx|\n$$"), "$$\nx\n|\n$$");
+    }
+
+    #[test]
+    fn enter_in_table_adds_a_row() {
+        assert_eq!(enter("| a | b |\n|---|---|\n| 1 | 2 |‸"), "| a | b |\n|---|---|\n| 1 | 2 |\n| | |  |");
+    }
+
+    #[test]
+    fn enter_replaces_selection() {
+        assert_eq!(enter("a[bc]d"), "a\n\n|d");
+    }
+
+    #[test]
+    fn shift_enter_inserts_hard_break() {
+        assert_eq!(shift_enter("a|b"), "a\\\n|b");
+        assert_eq!(shift_enter("- a|"), "- a\\\n  |");
+        assert_eq!(shift_enter("> a|"), "> a\\\n> |");
+    }
+
+    #[test]
+    fn enter_in_front_matter_is_plain() {
+        assert_eq!(enter("---\ntitle: x|\n---\n"), "---\ntitle: x\n|\n---\n");
+    }
+
+    #[test]
+    fn tab_indents_list_items() {
+        assert_eq!(run("- a\n- b|", |b, d| assert!(indent(b, d, false))), "- a\n  - b|");
+        assert_eq!(run("- a\n  - b|", |b, d| assert!(indent(b, d, true))), "- a\n- b|");
+        assert_eq!(run("1. a\n2. b|", |b, d| assert!(indent(b, d, false))), "1. a\n   2. b|");
+        assert_eq!(run("[- a\n- b]", |b, d| assert!(indent(b, d, false))), "  [- a\n  - b]");
+    }
+
+    #[test]
+    fn tab_in_code_inserts_spaces() {
+        assert_eq!(run("```\n|x\n```", |b, d| assert!(indent(b, d, false))), "```\n    |x\n```");
+    }
+
+    #[test]
+    fn tab_elsewhere_does_nothing() {
+        assert_eq!(run("para|", |b, d| assert!(!indent(b, d, false))), "para|");
+    }
+
+    #[test]
+    fn toggle_wrap_wraps_and_unwraps() {
+        assert_eq!(run("a [b] c", |b, _| toggle_wrap(b, "**", "**")), "a **[b]** c");
+        assert_eq!(run("a **[b]** c", |b, _| toggle_wrap(b, "**", "**")), "a [b] c");
+        assert_eq!(run("a [**b**] c", |b, _| toggle_wrap(b, "**", "**")), "a [b] c");
+        assert_eq!(run("a | c", |b, _| toggle_wrap(b, "*", "*")), "a *|* c");
+    }
+
+    #[test]
+    fn wrap_is_one_undo_step() {
+        let mut buf = Buffer::new("ab");
+        buf.set_selection(Selection::new(0, 2));
+        toggle_wrap(&mut buf, "**", "**");
+        buf.undo();
+        assert_eq!(buf.text(), "ab");
+    }
+
+    #[test]
+    fn colors_selection() {
+        assert_eq!(run("[hot]", |b, _| color(b, Color::rgb(255, 0, 0), false)), "{#ff0000}[hot]{/}");
+        assert_eq!(run("[hot]", |b, _| color(b, Color::rgb(255, 255, 0), true)), "{bg:#ffff00}[hot]{/}");
+    }
+
+    #[test]
+    fn links() {
+        assert_eq!(run("[site]", |b, _| link(b)), "[site](|)");
+    }
+
+    #[test]
+    fn headings() {
+        assert_eq!(run("tit|le", |b, _| set_heading(b, 2)), "## tit|le");
+        assert_eq!(run("## tit|le", |b, _| set_heading(b, 1)), "# tit|le");
+        assert_eq!(run("## tit|le", |b, _| set_heading(b, 0)), "tit|le");
+        assert_eq!(run("a\n#| b", |b, _| set_heading(b, 3)), "a\n### |b");
+    }
+
+    #[test]
+    fn paste_normalizes_newlines() {
+        assert_eq!(run("a|", |b, _| paste(b, "x\r\ny")), "ax\ny|");
+    }
+}
