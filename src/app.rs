@@ -418,14 +418,30 @@ async fn close_window() {
     }
 }
 
-async fn export_pdf(ui: Ui) {
+thread_local! {
+    /// The last PDF exported, and from which document: Export PDF Again
+    /// writes there without asking.
+    static LAST_EXPORT: RefCell<Option<(Option<String>, String)>> = const { RefCell::new(None) };
+}
+
+/// Exports to PDF, asking where unless `again` and this document was
+/// exported before.
+async fn export_pdf(ui: Ui, again: bool) {
     let Some(ed) = editor() else { return };
-    let Some(out) = tauri::pick_save(tauri::PDF, Some(current_default_name(".pdf")), "Export PDF").await else {
-        return;
-    };
     let (markdown, doc_path) = {
         let ed = ed.borrow();
         (ed.text().to_owned(), ed.path().map(str::to_owned))
+    };
+    let previous = LAST_EXPORT.with_borrow(|last| match last {
+        Some((doc, out)) if again && *doc == doc_path => Some(out.clone()),
+        _ => None,
+    });
+    let out = match previous {
+        Some(out) => out,
+        None => match tauri::pick_save(tauri::PDF, Some(current_default_name(".pdf")), "Export PDF").await {
+            Some(out) => out,
+            None => return,
+        },
     };
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -436,8 +452,11 @@ async fn export_pdf(ui: Ui) {
     }
     ui.busy.set(true);
     let result: Result<Vec<String>, String> =
-        tauri::invoke("export_pdf", &Args { markdown, doc_path, out_path: out.clone() }).await;
+        tauri::invoke("export_pdf", &Args { markdown, doc_path: doc_path.clone(), out_path: out.clone() }).await;
     ui.busy.set(false);
+    if result.is_ok() {
+        LAST_EXPORT.set(Some((doc_path, out.clone())));
+    }
     match result {
         Ok(warnings) if warnings.is_empty() => flash(ui, format!("Exported {}", file_name(Some(&out)))),
         Ok(warnings) => flash(ui, format!("Exported with {} warning(s): {}", warnings.len(), warnings.join("; "))),
@@ -563,7 +582,8 @@ fn on_menu(ui: Ui, id: &str) {
         "save_as" => spawn_local(async move {
             save(true).await;
         }),
-        "export_pdf" => spawn_local(export_pdf(ui)),
+        "export_pdf" => spawn_local(export_pdf(ui, false)),
+        "export_pdf_again" => spawn_local(export_pdf(ui, true)),
         // Closing the only window quits.
         "quit" => spawn_local(close_window()),
         "undo" => ed.borrow_mut().undo(),
