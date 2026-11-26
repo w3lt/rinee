@@ -560,6 +560,7 @@ fn on_menu(ui: Ui, id: &str) {
         "replace" => ui.find.show(true),
         "find_next" => ui.find.step(false),
         "find_previous" => ui.find.step(true),
+        "insert_footnote" => ed.borrow_mut().insert_footnote(),
         t if t.starts_with("insert:") => ed.borrow_mut().insert_template(&t["insert:".len()..]),
         h if h.starts_with("heading_") => {
             if let Ok(level) = h["heading_".len()..].parse() {

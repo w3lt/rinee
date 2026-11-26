@@ -318,6 +318,14 @@ impl Editor {
         self.focus();
     }
 
+    /// Adds a footnote at the caret and moves to its definition.
+    pub fn insert_footnote(&mut self) {
+        self.sync_selection();
+        edit::insert_footnote(&mut self.buf);
+        self.after_edit();
+        self.focus();
+    }
+
     /// Lines up the columns of the table holding the caret; false when
     /// there is none to format.
     pub fn format_table(&mut self) -> bool {
