@@ -153,14 +153,25 @@ fn take_recovery<R: Runtime>(app: tauri::AppHandle<R>) -> Option<recovery::Recov
 /// Puts a document at the top of File > Open Recent.
 #[tauri::command]
 fn add_recent<R: Runtime>(app: tauri::AppHandle<R>, state: State<'_, AppState>, path: String) -> Result<(), String> {
-    let list = {
-        let mut recent = state.recent.lock().unwrap();
-        *recent = recent::add(std::mem::take(&mut recent), &path);
-        recent.clone()
-    };
-    recent::save(&data_dir(&app)?, &list)?;
-    let menu = menu::build(&app, &list).map_err(|e| e.to_string())?;
-    app.set_menu(menu).map_err(|e| e.to_string())?;
+    let list = recent::add(state.recent.lock().unwrap().clone(), &path);
+    set_recent(&app, list)
+}
+
+/// Replaces the recent documents list: in memory, on disk and in the menu.
+fn set_recent<R: Runtime>(app: &tauri::AppHandle<R>, list: Vec<String>) -> Result<(), String> {
+    *app.state::<AppState>().recent.lock().unwrap() = list.clone();
+    recent::save(&data_dir(app)?, &list)?;
+    // Menus can only be built on the main thread; commands and menu
+    // events may run elsewhere.
+    if app.menu().is_some() {
+        let handle = app.clone();
+        app.run_on_main_thread(move || {
+            if let Ok(menu) = menu::build(&handle, &list) {
+                let _ = handle.set_menu(menu);
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -173,13 +184,7 @@ fn on_menu<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) {
             let _ = app.emit("open-file", path);
         }
     } else if id == menu::CLEAR_RECENT {
-        state.recent.lock().unwrap().clear();
-        if let Ok(dir) = data_dir(app) {
-            let _ = recent::save(&dir, &[]);
-        }
-        if let Ok(menu) = menu::build(app, &[]) {
-            let _ = app.set_menu(menu);
-        }
+        let _ = set_recent(app, Vec::new());
     } else {
         let _ = app.emit("menu", id);
     }
