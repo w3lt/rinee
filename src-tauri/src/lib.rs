@@ -1,7 +1,7 @@
 mod files;
 #[cfg(test)]
 mod ipc_tests;
-mod menu;
+pub mod menu;
 mod recent;
 mod recovery;
 
