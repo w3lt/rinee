@@ -64,6 +64,7 @@ pub enum BlockKind {
     Container {
         kind: ContainerKind,
         title: Vec<Inline>,
+        label: Option<String>,
         blocks: Vec<Block>,
     },
     FootnoteDef {
