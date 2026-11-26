@@ -123,14 +123,22 @@ async fn import_image(doc_path: String, path: String) -> Result<String, String> 
         .map_err(|e| e.to_string())?
 }
 
-fn recovery_dir<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
-    app.path().app_data_dir().map_err(|e| e.to_string())
+/// Where the app keeps its own files, when not the platform's app data
+/// folder (tests use a temporary one).
+struct DataDir(PathBuf);
+
+/// The folder for recovery copies and the recent documents list.
+fn data_dir<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
+    match app.try_state::<DataDir>() {
+        Some(dir) => Ok(dir.0.clone()),
+        None => app.path().app_data_dir().map_err(|e| e.to_string()),
+    }
 }
 
 /// Keeps a copy of unsaved work (see `recovery`).
 #[tauri::command]
 async fn save_recovery<R: Runtime>(app: tauri::AppHandle<R>, path: Option<String>, text: String) -> Result<(), String> {
-    let dir = recovery_dir(&app)?;
+    let dir = data_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || recovery::save(&dir, &recovery::Recovery { path, text }))
         .await
         .map_err(|e| e.to_string())?
@@ -139,7 +147,7 @@ async fn save_recovery<R: Runtime>(app: tauri::AppHandle<R>, path: Option<String
 /// The copy of unsaved work left by a previous run, if any.
 #[tauri::command]
 fn take_recovery<R: Runtime>(app: tauri::AppHandle<R>) -> Option<recovery::Recovery> {
-    recovery::load(&recovery_dir(&app).ok()?)
+    recovery::load(&data_dir(&app).ok()?)
 }
 
 /// Puts a document at the top of File > Open Recent.
@@ -150,7 +158,7 @@ fn add_recent<R: Runtime>(app: tauri::AppHandle<R>, state: State<'_, AppState>, 
         *recent = recent::add(std::mem::take(&mut recent), &path);
         recent.clone()
     };
-    recent::save(&recovery_dir(&app)?, &list)?;
+    recent::save(&data_dir(&app)?, &list)?;
     let menu = menu::build(&app, &list).map_err(|e| e.to_string())?;
     app.set_menu(menu).map_err(|e| e.to_string())?;
     Ok(())
@@ -166,7 +174,7 @@ fn on_menu<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) {
         }
     } else if id == menu::CLEAR_RECENT {
         state.recent.lock().unwrap().clear();
-        if let Ok(dir) = recovery_dir(app) {
+        if let Ok(dir) = data_dir(app) {
             let _ = recent::save(&dir, &[]);
         }
         if let Ok(menu) = menu::build(app, &[]) {
@@ -179,7 +187,7 @@ fn on_menu<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) {
 
 #[tauri::command]
 fn clear_recovery<R: Runtime>(app: tauri::AppHandle<R>) {
-    if let Ok(dir) = recovery_dir(&app) {
+    if let Ok(dir) = data_dir(&app) {
         recovery::clear(&dir);
     }
 }
@@ -250,7 +258,7 @@ pub fn run() {
         .manage(state)
         .setup(|app| {
             std::thread::spawn(|| LazyLock::force(&COMPILER));
-            let recent = recovery_dir(app.handle()).map(|d| recent::load(&d)).unwrap_or_default();
+            let recent = data_dir(app.handle()).map(|d| recent::load(&d)).unwrap_or_default();
             app.set_menu(menu::build(app.handle(), &recent)?)?;
             *app.state::<AppState>().recent.lock().unwrap() = recent;
             Ok(())
