@@ -76,7 +76,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **⌘⇧O** shows the outline. Sections, figures, tables and equations are numbered as in the PDF, and references read as what they point to ("Table 2"). A reference to a missing label is underlined in red.
 - Code blocks are highlighted for Rust, Python, JavaScript/TypeScript, C-family languages, Go, Java, shell, SQL, JSON, YAML and TOML.
 - Paste a screenshot or drop image files to add figures. They are stored in an `assets` folder next to the document (files already beside it are linked in place). Dropping a Markdown file opens it.
-- **⌘⇧E** exports to PDF.
+- **⌘⇧E** exports to PDF; **⌘⌥E** exports again to the same file without asking.
 - Unsaved work is kept aside as you type. If rinee closes without saving, it offers to restore that work at the next launch.
 - If another program changes the open file, rinee reloads it when there are no unsaved changes. Otherwise saving asks before replacing the other version.
 - **File › Open Recent** lists the last ten documents. The window reopens at its last size and position.
