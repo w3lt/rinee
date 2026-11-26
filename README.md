@@ -71,6 +71,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **⌘-click** opens a link; clicking a checkbox toggles the task.
 - **⌘F** finds, **⌘⌥F** replaces, **⌘G** / **⌘⇧G** step through matches.
 - **⌘⇧O** shows the outline. Sections, figures, tables and equations are numbered as in the PDF, and references read as what they point to ("Table 2"). A reference to a missing label is underlined in red.
+- Code blocks are highlighted for Rust, Python, JavaScript/TypeScript, C-family languages, Go, Java, shell, SQL, JSON, YAML and TOML.
 - Paste a screenshot or drop image files to add figures. They are stored in an `assets` folder next to the document (files already beside it are linked in place). Dropping a Markdown file opens it.
 - **⌘⇧E** exports to PDF.
 - Unsaved work is kept aside as you type. If rinee closes without saving, it offers to restore that work at the next launch.
