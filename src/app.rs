@@ -541,6 +541,14 @@ fn on_menu(ui: Ui, id: &str) {
         "math" => fmt(Format::Math),
         "link" => fmt(Format::Link),
         "color" => ui.picker.set(true),
+        "format_table" => {
+            if !ed.borrow_mut().format_table() {
+                flash(
+                    ui,
+                    "Put the caret in a table to format it. Rows can't have more cells than the header.".to_owned(),
+                );
+            }
+        }
         "toggle_outline" => {
             let open = !ui.outline_open.get_untracked();
             ui.outline_open.set(open);
@@ -603,6 +611,8 @@ pub fn App() -> impl IntoView {
             ("g", true, false, _) => "find_next",
             ("g", true, true, _) => "find_previous",
             ("o", true, true, false) => "toggle_outline",
+            // Option+T types "†" on a Mac keyboard.
+            ("t", true, false, true) | ("†", true, false, true) => "format_table",
             _ => return,
         };
         e.prevent_default();

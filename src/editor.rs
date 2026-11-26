@@ -307,6 +307,21 @@ impl Editor {
         self.after_edit();
     }
 
+    /// Lines up the columns of the table holding the caret; false when
+    /// there is none to format.
+    pub fn format_table(&mut self) -> bool {
+        self.sync_selection();
+        self.parse();
+        let rev = self.buf.revision();
+        if !edit::format_table(&mut self.buf, &self.doc) {
+            return false;
+        }
+        if self.buf.revision() != rev {
+            self.after_edit();
+        }
+        true
+    }
+
     // ---- find and replace ----
 
     /// Starts or updates a search and selects the match nearest the caret.
