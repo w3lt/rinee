@@ -16,6 +16,10 @@ use typst_kit::fonts::FontStore;
 use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
 
+mod math;
+
+pub use math::MathSvg;
+
 /// A problem reported by Typst, with the generated-source range it concerns.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -76,17 +80,23 @@ impl Compiler {
 
     /// Compiles Typst source to PDF.
     pub fn typst_to_pdf(&self, source: &str, root: &Path) -> Result<Pdf, Vec<Diagnostic>> {
-        let main = RootedPath::new(VirtualRoot::Project, VirtualPath::new("/__rinee_main.typ").unwrap()).intern();
-        let world = DocWorld {
-            compiler: self,
-            main: Source::new(main, source.to_owned()),
-            root: root.to_path_buf(),
-        };
+        let world = self.world(source, root);
         let warned = typst::compile::<PagedDocument>(&world);
         let warnings = convert(&world, &warned.warnings);
         let document = warned.output.map_err(|errs| convert(&world, errs.as_slice()))?;
         let bytes = typst_pdf::pdf(&document, &PdfOptions::default()).map_err(|errs| convert(&world, errs.as_slice()))?;
         Ok(Pdf { bytes, warnings })
+    }
+
+    /// Compiles Typst source to laid-out pages.
+    fn compile_paged(&self, source: &str, root: &Path) -> Result<PagedDocument, Vec<Diagnostic>> {
+        let world = self.world(source, root);
+        typst::compile::<PagedDocument>(&world).output.map_err(|errs| convert(&world, errs.as_slice()))
+    }
+
+    fn world(&self, source: &str, root: &Path) -> DocWorld<'_> {
+        let main = RootedPath::new(VirtualRoot::Project, VirtualPath::new("/__rinee_main.typ").unwrap()).intern();
+        DocWorld { compiler: self, main: Source::new(main, source.to_owned()), root: root.to_path_buf() }
     }
 }
 
