@@ -223,6 +223,13 @@ async fn confirm_discard() -> bool {
     }
 }
 
+/// Closes the window once unsaved changes are resolved.
+async fn close_window() {
+    if confirm_discard().await {
+        let _: Result<(), _> = tauri::invoke("close_window", &()).await;
+    }
+}
+
 async fn export_pdf(ui: Ui) {
     let Some(ed) = editor() else { return };
     let Some(out) = tauri::pick_save(tauri::PDF, Some(current_default_name(".pdf")), "Export PDF").await else {
@@ -370,6 +377,8 @@ fn on_menu(ui: Ui, id: &str) {
             save(true).await;
         }),
         "export_pdf" => spawn_local(export_pdf(ui)),
+        // Closing the only window quits.
+        "quit" => spawn_local(close_window()),
         "undo" => ed.borrow_mut().undo(),
         "redo" => ed.borrow_mut().redo(),
         "bold" => fmt(Format::Bold),
@@ -469,13 +478,7 @@ pub fn App() -> impl IntoView {
             }
         });
         tauri::listen("tauri://drag-drop", move |payload| on_drop(ui, payload));
-        tauri::listen("close-requested", move |_| {
-            spawn_local(async move {
-                if confirm_discard().await {
-                    let _: Result<(), _> = tauri::invoke("close_window", &()).await;
-                }
-            });
-        });
+        tauri::listen("close-requested", move |_| spawn_local(close_window()));
         tauri::listen("open-file", move |payload| {
             if let Some(path) = payload.as_string() {
                 spawn_local(async move {
