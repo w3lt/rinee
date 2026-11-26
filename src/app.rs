@@ -178,6 +178,7 @@ async fn open_path(path: String) {
         Ok(f) => {
             if let Some(ed) = editor() {
                 DISK_MODIFIED.set(f.modified);
+                remember(&f.path).await;
                 ed.borrow_mut().load(&f.text, Some(f.path));
                 ed.borrow().focus();
             }
@@ -218,6 +219,7 @@ async fn save(save_as: bool) -> bool {
         match tauri::invoke::<_, Option<u64>>("write_file", &args).await {
             Ok(modified) => {
                 DISK_MODIFIED.set(modified);
+                remember(&path).await;
                 ed.borrow_mut().mark_saved(text, path);
                 return true;
             }
@@ -237,6 +239,15 @@ async fn save(save_as: bool) -> bool {
             }
         }
     }
+}
+
+/// Lists a document under File > Open Recent.
+async fn remember(path: &str) {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        path: &'a str,
+    }
+    let _ = tauri::invoke::<_, ()>("add_recent", &Args { path }).await;
 }
 
 /// When the window comes back to the front: a document changed on disk
