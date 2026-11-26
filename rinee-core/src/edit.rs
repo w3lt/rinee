@@ -188,10 +188,24 @@ pub fn set_heading(buf: &mut Buffer, level: u8) {
 }
 
 /// Inserts text at the caret as one undo step, normalizing line endings.
+/// A URL pasted over selected text links that text instead.
 pub fn paste(buf: &mut Buffer, text: &str) {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let r = buf.selection().range();
+    let selected = &buf.text()[r.clone()];
+    if !selected.is_empty() && !selected.contains('\n') && is_url(text.trim()) {
+        let link = format!("[{selected}]({})", text.trim());
+        let caret = r.start + link.len();
+        buf.replace_with_selection(r, &link, Selection::caret(caret), EditKind::Other);
+        return;
+    }
     buf.replace(r, &text, EditKind::Other);
+}
+
+/// A single web or mail address.
+fn is_url(s: &str) -> bool {
+    let rest = ["https://", "http://", "mailto:"].iter().find_map(|p| s.strip_prefix(p));
+    rest.is_some_and(|r| !r.is_empty() && !r.contains(char::is_whitespace) && !r.contains(['(', ')', '<', '>']))
 }
 
 /// Inserts `text` as a block of its own: on the caret's line when that line
@@ -644,6 +658,18 @@ mod tests {
     #[test]
     fn paste_normalizes_newlines() {
         assert_eq!(run("a|", |b, _| paste(b, "x\r\ny")), "ax\ny|");
+    }
+
+    #[test]
+    fn pasting_a_url_over_text_links_it() {
+        let paste_url = |b: &mut Buffer, _: &Document| paste(b, " https://example.com/a?b=1\n");
+        assert_eq!(run("See [the report] now", paste_url), "See [the report](https://example.com/a?b=1)| now");
+        assert_eq!(run("Mail [me]", |b, _| paste(b, "mailto:a@b.c")), "Mail [me](mailto:a@b.c)|");
+        // No selection, several words or a line break: plain paste.
+        assert_eq!(run("Go |", |b, _| paste(b, "https://x.io")), "Go https://x.io|");
+        assert_eq!(run("[a]", |b, _| paste(b, "see https://x.io")), "see https://x.io|");
+        assert_eq!(run("[a\nb]", |b, _| paste(b, "https://x.io")), "https://x.io|");
+        assert_eq!(run("[a]", |b, _| paste(b, "https://")), "https://|");
     }
 
     #[test]
