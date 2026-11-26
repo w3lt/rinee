@@ -81,6 +81,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result
         .separator()
         .item(&item("color", "Text Color…", Some("CmdOrCtrl+Shift+C"))?)
         .separator()
+        .item(&item("format_table", "Format Table", Some("CmdOrCtrl+Alt+T"))?)
+        .separator()
         .item(&headings)
         .build()?;
 
