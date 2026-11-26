@@ -209,6 +209,17 @@ try {
   await test("left into bold stops outside its markers", "x **ab** y|", async () => { for (let i = 0; i < 2; i++) await key("ArrowLeft"); await type("Z"); }, "x **ab**Z| y");
   await test("right into bold stops outside its markers", "x| **ab** y", async () => { await key("ArrowRight"); await type("Z"); }, "x Z|**ab** y");
   await test("right walks through revealed markers", "x| **ab** y", async () => { for (let i = 0; i < 3; i++) await key("ArrowRight"); await type("Z"); }, "x **Z|ab** y");
+  await test("fast keys walk through revealed markers too", "x| **ab** y", async () => {
+    // No pause between presses: each can arrive before the previous move's selectionchange.
+    const k = KEYS.ArrowRight;
+    const base = { key: "ArrowRight", code: k.code, windowsVirtualKeyCode: k.keyCode };
+    await Promise.all([0, 1, 2].flatMap(() => [
+      send("Input.dispatchKeyEvent", { type: "keyDown", ...base }),
+      send("Input.dispatchKeyEvent", { type: "keyUp", ...base }),
+    ]));
+    await sleep(30);
+    await type("Z");
+  }, "x **Z|ab** y");
   await test("down to next paragraph", "ab|\n\ncd", async () => { await key("ArrowDown"); await key("ArrowDown"); await type("X"); }, "ab\n\ncdX|");
   await test("up to blank line", "ab\n\ncd|", async () => { await key("ArrowUp"); await type("X"); }, "ab\nX|\ncd");
 
