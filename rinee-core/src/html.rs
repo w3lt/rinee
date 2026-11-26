@@ -33,6 +33,12 @@ pub trait Resources {
     fn reference(&self, _label: &str) -> RefTarget {
         RefTarget::Unknown
     }
+
+    /// How the numbered block starting at `start` is labeled ("1.2",
+    /// "Table 1", "(3)"; see `refs::Numbering`), if numbers are shown.
+    fn number(&self, _start: usize) -> Option<String> {
+        None
+    }
 }
 
 /// What a reference points to, as far as the host knows.
@@ -250,7 +256,18 @@ impl Renderer<'_> {
             BlockKind::FootnoteDef { .. } => "fndef".to_owned(),
             BlockKind::ThematicBreak => "hr".to_owned(),
         };
-        let _ = write!(self.out, "<{tag} class=\"{base} {class}{}\">", self.on(&b.span));
+        let num = self.res.number(b.span.start);
+        let extra = match (&b.kind, &num) {
+            (BlockKind::Heading { .. } | BlockKind::MathBlock { .. }, Some(n)) => format!(" data-num=\"{}\"", escape(n)),
+            (BlockKind::Figure { image, .. }, Some(n)) => match &image.kind {
+                InlineKind::Image { alt, .. } if !alt.trim().is_empty() => {
+                    format!(" data-cap=\"{}: {}\"", escape(n), escape(alt.trim()))
+                }
+                _ => String::new(),
+            },
+            _ => String::new(),
+        };
+        let _ = write!(self.out, "<{tag} class=\"{base} {class}{}\"{extra}>", self.on(&b.span));
         match &b.kind {
             BlockKind::Paragraph(inl) | BlockKind::Heading { content: inl, .. } => {
                 self.inlines(inl, b.span.clone(), Gap::Marker);
@@ -287,10 +304,12 @@ impl Renderer<'_> {
                 if self.active(&b.span) {
                     self.run(b.span.clone(), "src");
                 } else {
-                    self.table(t, &b.span);
+                    self.table(t, &b.span, num.as_deref());
                 }
             }
-            BlockKind::Container { kind, title, blocks, .. } => self.container(*kind, title, blocks, &b.span),
+            BlockKind::Container { kind, title, blocks, .. } => {
+                self.container(*kind, title, blocks, &b.span, num.as_deref())
+            }
             BlockKind::FootnoteDef { blocks, .. } => {
                 let body_start = blocks.first().map_or(b.span.end, |f| f.span.start);
                 self.run(b.span.start..body_start, "fnlabel");
@@ -325,7 +344,7 @@ impl Renderer<'_> {
         self.out.push_str("</span>");
     }
 
-    fn container(&mut self, kind: ContainerKind, title: &[Inline], blocks: &[Block], span: &Span) {
+    fn container(&mut self, kind: ContainerKind, title: &[Inline], blocks: &[Block], span: &Span, num: Option<&str>) {
         let open_end = self.src[span.start..span.end].find('\n').map_or(span.end, |p| span.start + p);
         // The closing `:::` line, with the newline before it.
         let close_start = self.src[span.start..span.end]
@@ -336,7 +355,7 @@ impl Renderer<'_> {
                 p >= open_end && last.len() >= 3 && last.bytes().all(|c| c == b':')
             })
             .unwrap_or(span.end);
-        let name = kind.display_name();
+        let name = escape(num.unwrap_or(kind.display_name()));
         let _ = write!(
             self.out,
             "<span class=\"chead{}\" data-name=\"{name}\">",
@@ -350,7 +369,7 @@ impl Renderer<'_> {
         self.gap(close_start..span.end, Gap::MarkerLines);
     }
 
-    fn table(&mut self, t: &Table, span: &Span) {
+    fn table(&mut self, t: &Table, span: &Span, num: Option<&str>) {
         self.widget_open("span", "table", span);
         self.out.push_str("<table>");
         let mut rows: Vec<&[Cell]> = vec![&t.header];
@@ -385,7 +404,12 @@ impl Renderer<'_> {
         }
         self.out.push_str("</table>");
         if let Some(cap) = &t.caption {
-            self.out.push_str("<span class=\"caption\">");
+            match num {
+                Some(n) => {
+                    let _ = write!(self.out, "<span class=\"caption\" data-num=\"{}\">", escape(n));
+                }
+                None => self.out.push_str("<span class=\"caption\">"),
+            }
             let cap_span = cap.first().map_or(0..0, |f| f.span.start..cap.last().unwrap().span.end);
             self.inlines(cap, cap_span, Gap::Marker);
             self.out.push_str("</span>");
@@ -634,6 +658,9 @@ mod tests {
         fn image_src(&self, url: &str) -> Option<String> {
             Some(format!("asset://{url}"))
         }
+        fn number(&self, start: usize) -> Option<String> {
+            Some(format!("N{start}"))
+        }
         fn reference(&self, label: &str) -> RefTarget {
             match label {
                 "h" => RefTarget::Text("Section 1".into()),
@@ -641,6 +668,18 @@ mod tests {
                 _ => RefTarget::Missing,
             }
         }
+    }
+
+    #[test]
+    fn numbered_blocks_carry_their_numbers() {
+        let src = "# H\n\n![Cap](f.png)\n\n| a |\n|---|\n| 1 |\n: T\n\n$$ x $$ {#e}\n\n::: lemma\nL.\n:::";
+        let view = render(src, &parse(src), 0..0, &All);
+        let html: String = view.iter().map(|b| b.html.as_str()).collect();
+        assert!(html.contains("<div class=\"b h h1 on\" data-num=\"N0\">"), "{html}");
+        assert!(html.contains("<div class=\"b figure\" data-cap=\"N5: Cap\">"));
+        assert!(html.contains("<span class=\"caption\" data-num=\"N20\">"));
+        assert!(html.contains("<div class=\"b mathblock\" data-num=\"N43\">"));
+        assert!(html.contains("<span class=\"chead untitled\" data-name=\"N57\">"));
     }
 
     #[test]
