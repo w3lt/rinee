@@ -378,11 +378,12 @@ try {
           if (args.expectedModified != null && preset("conflict", false)) throw "rinee:changed-on-disk";
           return 2;
         }
+        if (cmd === "export_pdf") return [];
         if (cmd === "render_math" || cmd === "image_src") throw "unavailable";
         return null;
       } },
       event: { listen: async (name, cb) => { (__listeners[name] ??= []).push(cb); return () => {}; } },
-      dialog: { save: async () => "/docs/report.md", open: async () => null, message: async () => preset("answer", "Ok") },
+      dialog: { save: async () => { __calls.push("dialog_save"); return "/docs/report.md"; }, open: async () => null, message: async () => preset("answer", "Ok") },
       opener: { openUrl: async () => {} },
     };` });
   async function reloadApp(presets = {}) {
@@ -491,6 +492,20 @@ try {
     const ok = text === "Claim[^1].\n\n[^1]: Source.";
     results.push(ok);
     console.log(ok ? "  ok  a footnote gets its marker and a definition to type" : `FAIL  insert footnote\n      got ${JSON.stringify(text)}`);
+  }
+
+  console.log("export");
+  {
+    await reloadApp();
+    await evaluate(`__listeners["menu"][0]({ payload: "export_pdf_again" })`);
+    await sleep(100);
+    await evaluate(`__listeners["menu"][0]({ payload: "export_pdf_again" })`);
+    await sleep(100);
+    const seen = await evaluate(calls("dialog_save", "export_pdf"));
+    const out = await evaluate("__args.export_pdf?.outPath");
+    const ok = seen === "dialog_save,export_pdf,export_pdf" && out === "/docs/report.md";
+    results.push(ok);
+    console.log(ok ? "  ok  exporting again reuses the last PDF's path" : `FAIL  export again (${seen}, ${out})`);
   }
 
   console.log("recent documents");
