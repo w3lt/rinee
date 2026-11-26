@@ -15,6 +15,12 @@ pub fn read_document(path: &Path) -> Result<String, String> {
     Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
+/// When a file was last modified, in milliseconds since the Unix epoch.
+pub fn modified_ms(path: &Path) -> Option<u64> {
+    let t = fs::metadata(path).ok()?.modified().ok()?;
+    Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
+}
+
 /// Writes a file atomically: a crash mid-write never leaves it truncated.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path.file_name().ok_or("Invalid file name")?.to_string_lossy();

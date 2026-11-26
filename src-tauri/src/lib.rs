@@ -30,17 +30,38 @@ struct AppState {
 struct OpenedFile {
     path: String,
     text: String,
+    /// When the file was last modified (see `files::modified_ms`).
+    modified: Option<u64>,
 }
+
+/// The error a save gets when the file changed on disk since it was read.
+const CHANGED_ON_DISK: &str = "rinee:changed-on-disk";
 
 #[tauri::command]
 fn read_file(path: String) -> Result<OpenedFile, String> {
     let text = files::read_document(Path::new(&path))?;
-    Ok(OpenedFile { path, text })
+    let modified = files::modified_ms(Path::new(&path));
+    Ok(OpenedFile { path, text, modified })
 }
 
 #[tauri::command]
-fn write_file(path: String, text: String) -> Result<(), String> {
-    files::write_atomic(Path::new(&path), text.as_bytes())
+fn write_file(path: String, text: String, expected_modified: Option<u64>) -> Result<Option<u64>, String> {
+    let path = Path::new(&path);
+    // Someone else changed the file since we read or wrote it: don't
+    // overwrite their work unless asked again without `expected_modified`.
+    if let Some(expected) = expected_modified
+        && files::modified_ms(path).is_some_and(|m| m != expected)
+    {
+        return Err(CHANGED_ON_DISK.to_owned());
+    }
+    files::write_atomic(path, text.as_bytes())?;
+    Ok(files::modified_ms(path))
+}
+
+/// When a file was last modified, if it exists.
+#[tauri::command]
+fn file_modified(path: String) -> Option<u64> {
+    files::modified_ms(Path::new(&path))
 }
 
 /// Exports to PDF; returns the warnings, or the errors on failure.
@@ -153,6 +174,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
     tauri::generate_handler![
         read_file,
         write_file,
+        file_modified,
         export_pdf,
         render_math,
         image_src,

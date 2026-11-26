@@ -44,10 +44,30 @@ fn files_round_trip() {
     let (_app, w) = app();
     let dir = temp_dir("files");
     let path = dir.join("doc.md").to_string_lossy().into_owned();
-    call(&w, "write_file", json!({ "path": path, "text": "# Hi\r\n" })).unwrap();
+    let written = call(&w, "write_file", json!({ "path": path, "text": "# Hi\r\n" })).unwrap();
+    let modified = written.as_u64().expect("modification time");
     let opened = call(&w, "read_file", json!({ "path": path })).unwrap();
-    assert_eq!(opened, json!({ "path": path, "text": "# Hi\n" }));
+    assert_eq!(opened, json!({ "path": path, "text": "# Hi\n", "modified": modified }));
+    assert_eq!(call(&w, "file_modified", json!({ "path": path })).unwrap(), json!(modified));
     assert!(call(&w, "read_file", json!({ "path": dir.join("missing.md") })).is_err());
+    assert_eq!(call(&w, "file_modified", json!({ "path": dir.join("missing.md") })).unwrap(), Value::Null);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn saving_over_changes_made_elsewhere_needs_confirmation() {
+    let (_app, w) = app();
+    let dir = temp_dir("conflict");
+    let path = dir.join("doc.md").to_string_lossy().into_owned();
+    let ours = call(&w, "write_file", json!({ "path": path, "text": "ours" })).unwrap();
+    // Another program saves later.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&path, "theirs").unwrap();
+    let refused = call(&w, "write_file", json!({ "path": path, "text": "ours 2", "expectedModified": ours }));
+    assert_eq!(refused, Err(json!("rinee:changed-on-disk")));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs");
+    call(&w, "write_file", json!({ "path": path, "text": "ours 2" })).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "ours 2");
     std::fs::remove_dir_all(dir).ok();
 }
 

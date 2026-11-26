@@ -151,7 +151,19 @@ fn flash(ui: Ui, text: String) {
 struct Opened {
     path: String,
     text: String,
+    modified: Option<u64>,
 }
+
+thread_local! {
+    /// When the open file was last modified on disk, as of our last read or
+    /// write; a different time means another program changed it.
+    static DISK_MODIFIED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    /// The outside change the user was last told about.
+    static WARNED_MODIFIED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// What a save gets when the file changed on disk since it was read.
+const CHANGED_ON_DISK: &str = "rinee:changed-on-disk";
 
 async fn read_file(path: String) -> Result<Opened, String> {
     #[derive(Serialize)]
@@ -165,6 +177,7 @@ async fn open_path(path: String) {
     match read_file(path).await {
         Ok(f) => {
             if let Some(ed) = editor() {
+                DISK_MODIFIED.set(f.modified);
                 ed.borrow_mut().load(&f.text, Some(f.path));
                 ed.borrow().focus();
             }
@@ -191,19 +204,71 @@ async fn save(save_as: bool) -> bool {
         }
     };
     #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
     struct Args<'a> {
         path: &'a str,
         text: &'a str,
+        expected_modified: Option<u64>,
     }
-    match tauri::invoke::<_, ()>("write_file", &Args { path: &path, text: &text }).await {
-        Ok(()) => {
-            ed.borrow_mut().mark_saved(text, path);
-            true
+    // Saving over the file we read: make sure nobody changed it meanwhile.
+    let same_file = ed.borrow().path() == Some(path.as_str());
+    let mut expected_modified = DISK_MODIFIED.get().filter(|_| same_file);
+    loop {
+        let args = Args { path: &path, text: &text, expected_modified };
+        match tauri::invoke::<_, Option<u64>>("write_file", &args).await {
+            Ok(modified) => {
+                DISK_MODIFIED.set(modified);
+                ed.borrow_mut().mark_saved(text, path);
+                return true;
+            }
+            Err(e) if e == CHANGED_ON_DISK => {
+                let message = format!(
+                    "{} was changed by another program since you opened it. Replace it with your version?",
+                    file_name(Some(&path))
+                );
+                if !tauri::ask("File changed on disk", &message, "Replace", "Cancel").await {
+                    return false;
+                }
+                expected_modified = None;
+            }
+            Err(e) => {
+                tauri::show_error("Cannot save", &e).await;
+                return false;
+            }
         }
-        Err(e) => {
-            tauri::show_error("Cannot save", &e).await;
-            false
+    }
+}
+
+/// When the window comes back to the front: a document changed on disk
+/// is reloaded if it has no unsaved changes, and flagged otherwise.
+async fn check_disk(ui: Ui) {
+    let Some(ed) = editor() else { return };
+    let Some(path) = ed.borrow().path().map(str::to_owned) else { return };
+    #[derive(Serialize)]
+    struct Args<'a> {
+        path: &'a str,
+    }
+    let Ok(Some(modified)) = tauri::invoke::<_, Option<u64>>("file_modified", &Args { path: &path }).await else {
+        return;
+    };
+    if DISK_MODIFIED.get() == Some(modified) {
+        return;
+    }
+    if ed.borrow().is_dirty() {
+        // Saving will ask; say so once per change.
+        if WARNED_MODIFIED.replace(Some(modified)) != Some(modified) {
+            flash(ui, format!("{} changed on disk; saving will ask before replacing it", file_name(Some(&path))));
         }
+        return;
+    }
+    if let Ok(f) = read_file(path).await {
+        let mut ed = ed.borrow_mut();
+        let (anchor, head) = ed.selection_range();
+        DISK_MODIFIED.set(f.modified);
+        ed.load(&f.text, Some(f.path));
+        ed.select(anchor.min(f.text.len()), head.min(f.text.len()));
+        drop(ed);
+        flash(ui, "Reloaded: the file changed on disk".to_owned());
     }
 }
 
@@ -283,7 +348,13 @@ async fn restore_recovery() -> bool {
     }
     // On top of the saved version, so they show as unsaved changes.
     let saved = match &r.path {
-        Some(p) => read_file(p.clone()).await.map(|f| f.text).unwrap_or_default(),
+        Some(p) => match read_file(p.clone()).await {
+            Ok(f) => {
+                DISK_MODIFIED.set(f.modified);
+                f.text
+            }
+            Err(_) => String::new(),
+        },
         None => String::new(),
     };
     let Some(ed) = editor() else { return false };
@@ -504,6 +575,8 @@ pub fn App() -> impl IntoView {
     let outline = Memo::new(move |_| ui.status.with(|s| s.outline.clone()));
     let section = Memo::new(move |_| ui.status.with(|s| s.section));
     let find = ui.find;
+
+    let _focus = window_event_listener(leptos::ev::focus, move |_| spawn_local(check_disk(ui)));
 
     // Outside the app (in a browser) no native menu provides these.
     let _keys = window_event_listener(leptos::ev::keydown, move |e| {
