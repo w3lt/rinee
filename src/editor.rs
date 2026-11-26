@@ -100,6 +100,9 @@ pub struct Editor {
     /// The last selection sync moved a position across hidden syntax, so
     /// the DOM caret must be put back where the buffer says.
     selection_resolved: bool,
+    /// The DOM selection as last read or set; a different one means a
+    /// `selectionchange` is still on its way.
+    dom_selection: std::cell::RefCell<Option<DomSelection>>,
     on_status: Option<Rc<dyn Fn(Status)>>,
     search: Option<Search>,
     /// Receives image files pasted into the document.
@@ -138,6 +141,7 @@ impl Editor {
                 composing: None,
                 pointer_down: false,
                 selection_resolved: false,
+                dom_selection: Default::default(),
                 on_status: None,
                 search: None,
                 on_image_paste: None,
@@ -663,6 +667,7 @@ impl Editor {
         let ra = if sel.is_collapsed() { rh } else { resolve(&an, a, prev.anchor) };
         self.selection_resolved = (ra, rh) != (a, h);
         self.buf.set_selection(Selection::new(ra, rh));
+        self.dom_selection.replace(dom_selection());
         true
     }
 
@@ -695,6 +700,7 @@ impl Editor {
         if let Some(s) = web_sys::window().unwrap().get_selection().ok().flatten() {
             let _ = s.set_base_and_extent(&a.0, a.1, &h.0, h.1);
         }
+        self.dom_selection.replace(dom_selection());
     }
 
     fn scroll_to_caret(&self) {
@@ -823,6 +829,14 @@ impl Editor {
             return;
         }
         let key = e.key();
+        // Keys pressed in quick succession can arrive before the
+        // `selectionchange` of the previous one: catch up first, so the
+        // browser moves the caret through the syntax that move revealed.
+        if (key.starts_with("Arrow") || matches!(key.as_str(), "Home" | "End" | "PageUp" | "PageDown"))
+            && dom_selection() != *self.dom_selection.borrow()
+        {
+            self.on_selection_change();
+        }
         let cmd = e.meta_key() || e.ctrl_key();
         if key == "Tab" && !cmd && !e.alt_key() {
             e.prevent_default();
@@ -1134,4 +1148,12 @@ fn install_listeners(ed: &Handle) {
             });
         }
     });
+}
+
+/// A DOM selection: anchor node and offset, focus node and offset.
+type DomSelection = (Node, u32, Node, u32);
+
+fn dom_selection() -> Option<DomSelection> {
+    let s = web_sys::window()?.get_selection().ok()??;
+    Some((s.anchor_node()?, s.anchor_offset(), s.focus_node()?, s.focus_offset()))
 }
