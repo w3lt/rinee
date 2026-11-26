@@ -47,6 +47,10 @@ pub enum Format {
     Link,
 }
 
+/// A rendered piece is reusable while its kind, text and relation to the
+/// selection stay the same.
+type PieceKey = (u8, String, Option<(usize, usize)>);
+
 pub struct Editor {
     root: HtmlElement,
     buf: Buffer,
@@ -56,6 +60,8 @@ pub struct Editor {
     elems: Vec<Element>,
     math: HashMap<(String, bool), Res>,
     images: HashMap<String, Res>,
+    /// Rendered pieces by (kind, source text, selection key).
+    piece_cache: HashMap<PieceKey, String>,
     doc_path: Option<String>,
     saved_text: String,
     /// The selection when an IME composition started.
@@ -88,6 +94,7 @@ impl Editor {
                 elems: Vec::new(),
                 math: HashMap::new(),
                 images: HashMap::new(),
+                piece_cache: HashMap::new(),
                 doc_path: None,
                 saved_text: String::new(),
                 composing: None,
@@ -115,6 +122,7 @@ impl Editor {
         self.saved_text = text.to_owned();
         if self.doc_path != path {
             self.images.clear();
+            self.piece_cache.clear();
         }
         self.doc_path = path;
         self.render();
@@ -142,6 +150,7 @@ impl Editor {
     pub fn mark_saved(&mut self, text: String, path: String) {
         if self.doc_path.as_deref() != Some(&path) {
             self.images.clear();
+            self.piece_cache.clear();
         }
         self.saved_text = text;
         self.doc_path = Some(path);
@@ -230,7 +239,28 @@ impl Editor {
     fn render(&mut self) -> bool {
         self.parse();
         let lookup = Lookup { math: &self.math, images: &self.images, missing_math: Default::default(), missing_images: Default::default() };
-        let new_view = html::render(self.buf.text(), &self.doc, self.buf.selection().range(), &lookup);
+        let text = self.buf.text();
+        let sel = self.buf.selection().range();
+        let pieces = html::layout(text, &self.doc);
+        // A piece renders the same as long as its text and its relation to
+        // the selection are the same: reuse those, render the rest.
+        let mut cache = HashMap::with_capacity(pieces.len());
+        let mut new_view = Vec::with_capacity(pieces.len());
+        for piece in &pieces {
+            let kind = match piece.kind {
+                html::PieceKind::FrontMatter => 0u8,
+                html::PieceKind::Block(_) => 1,
+                html::PieceKind::Blank => 2,
+            };
+            let key = (kind, text[piece.span.clone()].to_owned(), html::selection_key(piece, &sel));
+            let html = match self.piece_cache.remove(&key) {
+                Some(h) => h,
+                None => html::render_piece(text, &self.doc, piece, sel.clone(), &lookup),
+            };
+            cache.insert(key, html.clone());
+            new_view.push(ViewBlock { span: piece.span.clone(), html });
+        }
+        self.piece_cache = cache;
         let missing_math = lookup.missing_math.into_inner();
         let missing_images = lookup.missing_images.into_inner();
 
@@ -282,14 +312,6 @@ impl Editor {
             replaced = true;
         }
         let changed = replaced;
-        // Absolute offsets shift after the first change.
-        let first_moved = if changed { prefix } else { new_view.len() };
-        for (i, b) in new_view.iter().enumerate() {
-            let moved = i >= first_moved || self.view.get(i).is_none_or(|o| o.span != b.span);
-            if moved && let Some(el) = self.elems.get(i) {
-                let _ = el.set_attribute("data-s", &b.span.start.to_string());
-            }
-        }
         self.view = new_view;
         self.fetch(missing_math, missing_images);
         changed
@@ -348,6 +370,8 @@ impl Editor {
 
     /// Re-renders after a resource arrived, keeping the caret.
     fn refresh(&mut self) {
+        // Pieces showing the resource were cached without it.
+        self.piece_cache.clear();
         if self.composing.is_some() {
             return;
         }
@@ -371,9 +395,9 @@ impl Editor {
             return false;
         }
         let (Some(an), Some(fo)) = (sel.anchor_node(), sel.focus_node()) else { return false };
-        let root: &Element = self.root.as_ref();
-        let (Some(a), Some(h)) =
-            (dom::to_source(root, &an, sel.anchor_offset()), dom::to_source(root, &fo, sel.focus_offset()))
+        let (starts, root) = self.map();
+        let map = dom::Map { root, blocks: &self.elems, starts: &starts };
+        let (Some(a), Some(h)) = (map.to_source(&an, sel.anchor_offset()), map.to_source(&fo, sel.focus_offset()))
         else {
             return false;
         };
@@ -381,7 +405,7 @@ impl Editor {
         // positions: keep the one on the side the caret came from.
         let prev = self.buf.selection();
         let resolve = |node: &Node, pos: usize, prev: usize| {
-            let (lo, hi) = dom::hidden_extent(node, pos);
+            let (lo, hi) = map.hidden_extent(node, pos);
             if prev >= hi {
                 hi
             } else if prev <= lo {
@@ -398,8 +422,12 @@ impl Editor {
         true
     }
 
+    fn map(&self) -> (Vec<usize>, &Element) {
+        (self.view.iter().map(|b| b.span.start).collect(), self.root.as_ref())
+    }
+
     fn dom_point(&self, pos: usize) -> Option<(Node, u32)> {
-        let i = self.view.partition_point(|b| b.span.start <= pos).checked_sub(1).unwrap_or(0);
+        let i = self.view.partition_point(|b| b.span.start <= pos).saturating_sub(1);
         let block = self.elems.get(i)?;
         let start = self.view.get(i)?.span.start;
         let point = dom::to_dom(block, start, pos.max(start)).or_else(|| dom::to_dom(block, start, start))?;
@@ -472,7 +500,8 @@ impl Editor {
             return;
         }
         self.sync_selection();
-        let target = target_range(e, self.root.as_ref());
+        let (starts, root) = self.map();
+        let target = target_range(e, &dom::Map { root, blocks: &self.elems, starts: &starts });
         match kind.as_str() {
             "insertText" | "insertReplacementText" => {
                 let data = e.data().or_else(|| e.data_transfer().and_then(|d| d.get_data("text/plain").ok()));
@@ -633,12 +662,10 @@ impl Editor {
         // Clicking a task box toggles it.
         if target.class_list().contains("task")
             && let Some(o) = target.get_attribute("data-o").and_then(|v| v.parse::<usize>().ok())
-            && let Some(base) = target
-                .closest(".b")
-                .ok()
-                .flatten()
-                .and_then(|b| b.get_attribute("data-s"))
-                .and_then(|v| v.parse::<usize>().ok())
+            && let Some(base) = {
+                let (starts, root) = self.map();
+                dom::Map { root, blocks: &self.elems, starts: &starts }.block_base(&target)
+            }
         {
             let start = base + o;
             let marker = target.text_content().unwrap_or_default();
@@ -761,11 +788,11 @@ fn index_in_parent(parent: &Node, child: &Node) -> u32 {
 }
 
 /// The source range an input event targets, if the browser says.
-fn target_range(e: &InputEvent, root: &Element) -> Option<std::ops::Range<usize>> {
+fn target_range(e: &InputEvent, map: &dom::Map) -> Option<std::ops::Range<usize>> {
     let ranges = e.get_target_ranges();
     let r: StaticRange = ranges.get(0).dyn_into().ok()?;
-    let a = dom::to_source(root, &r.start_container(), r.start_offset())?;
-    let b = dom::to_source(root, &r.end_container(), r.end_offset())?;
+    let a = map.to_source(&r.start_container(), r.start_offset())?;
+    let b = map.to_source(&r.end_container(), r.end_offset())?;
     Some(a.min(b)..a.max(b))
 }
 
