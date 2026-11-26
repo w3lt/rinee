@@ -81,5 +81,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let window =
         SubmenuBuilder::new(app, "Window").minimize().item(&PredefinedMenuItem::fullscreen(app, None)?).build()?;
 
-    Menu::with_items(app, &[&app_menu, &file, &edit, &format, &window])
+    let view = SubmenuBuilder::new(app, "View")
+        .item(&item("toggle_outline", "Outline", Some("CmdOrCtrl+Shift+O"))?)
+        .build()?;
+
+    Menu::with_items(app, &[&app_menu, &file, &edit, &format, &view, &window])
 }
