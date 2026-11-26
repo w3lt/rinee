@@ -65,7 +65,7 @@ fn main() {
     let menu = rinee_lib::menu::build(app.handle(), &[]).expect("menu");
     let mut inserts: Vec<String> = ids(submenu(menu.items().unwrap(), "Insert").items().unwrap())
         .into_iter()
-        .map(|id| id.strip_prefix("insert:").expect("an insert: id").to_owned())
+        .filter_map(|id| id.strip_prefix("insert:").map(str::to_owned))
         .collect();
     let mut templates: Vec<String> = rinee_core::templates::names().map(str::to_owned).collect();
     inserts.sort();

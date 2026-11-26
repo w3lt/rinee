@@ -469,6 +469,17 @@ try {
     console.log(ok ? "  ok  a table goes in after the paragraph, its first header selected" : `FAIL  insert table\n      got ${JSON.stringify(text)}`);
   }
 
+  {
+    await load("Claim.", 5);
+    await evaluate(`__listeners["menu"][0]({ payload: "insert_footnote" })`);
+    await sleep(50);
+    await type("Source.");
+    const text = await evaluate("wasmBindings.rinee_text()");
+    const ok = text === "Claim[^1].\n\n[^1]: Source.";
+    results.push(ok);
+    console.log(ok ? "  ok  a footnote gets its marker and a definition to type" : `FAIL  insert footnote\n      got ${JSON.stringify(text)}`);
+  }
+
   console.log("recent documents");
   {
     await reloadApp({ disk: "text" });
