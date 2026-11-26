@@ -30,6 +30,18 @@ fn open_recent(app: &tauri::App<MockRuntime>, recent: &[String]) -> Vec<(String,
         .collect()
 }
 
+/// The ids of every plain item under `menu`, nested ones included.
+fn ids(items: Vec<MenuItemKind<MockRuntime>>) -> Vec<String> {
+    items
+        .into_iter()
+        .flat_map(|i| match i {
+            MenuItemKind::MenuItem(m) => vec![m.id().0.clone()],
+            MenuItemKind::Submenu(s) => ids(s.items().unwrap()),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
 fn main() {
     let app = mock_builder().build(mock_context(noop_assets())).expect("mock app");
 
@@ -48,5 +60,16 @@ fn main() {
             ("clear_recent", "Clear Menu", true),
         ]
     );
+
+    // Insert lists each block template exactly once.
+    let menu = rinee_lib::menu::build(app.handle(), &[]).expect("menu");
+    let mut inserts: Vec<String> = ids(submenu(menu.items().unwrap(), "Insert").items().unwrap())
+        .into_iter()
+        .map(|id| id.strip_prefix("insert:").expect("an insert: id").to_owned())
+        .collect();
+    let mut templates: Vec<String> = rinee_core::templates::names().map(str::to_owned).collect();
+    inserts.sort();
+    templates.sort();
+    assert_eq!(inserts, templates);
     println!("menu: ok");
 }

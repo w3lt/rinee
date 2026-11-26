@@ -455,6 +455,20 @@ try {
     console.log(ok ? "  ok  a clean document reloads when its file changes" : `FAIL  a clean document reloads when its file changes (${JSON.stringify(text)})`);
   }
 
+  console.log("insert menu");
+  {
+    await reloadApp();
+    await load("Intro", 5);
+    await evaluate(`__listeners["menu"][0]({ payload: "insert:table" })`);
+    await sleep(50);
+    await type("Tool");
+    const text = await evaluate("wasmBindings.rinee_text()");
+    const want = "Intro\n\n| Tool | Column |\n| ------ | ------ |\n| Cell   | Cell   |";
+    const ok = text === want;
+    results.push(ok);
+    console.log(ok ? "  ok  a table goes in after the paragraph, its first header selected" : `FAIL  insert table\n      got ${JSON.stringify(text)}`);
+  }
+
   console.log("recent documents");
   {
     await reloadApp({ disk: "text" });
