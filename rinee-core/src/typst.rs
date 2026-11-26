@@ -108,8 +108,12 @@ impl<'a> Writer<'a> {
                         self.labels.insert(l);
                     }
                 }
-                BlockKind::Container { label, blocks, .. } => {
-                    if let Some(l) = label {
+                BlockKind::Container { kind, label, blocks, .. } => {
+                    // Only numbered environments can be referenced.
+                    if let Some(l) = label
+                        && !kind.is_callout()
+                        && *kind != ContainerKind::Proof
+                    {
                         self.labels.insert(l);
                     }
                     self.collect(blocks);
@@ -716,6 +720,9 @@ mod tests {
     #[test]
     fn dangling_refs_do_not_break_the_build() {
         assert_eq!(body("see @nope"), "see #text(fill: red)[\\@nope];");
+        // Callouts and proofs are not numbered, so their labels are no targets.
+        let b = body("::: note {#n}\nx\n:::\n\n::: proof {#p}\ny\n:::\n\nsee @n @p");
+        assert!(b.ends_with("see #text(fill: red)[\\@n]; #text(fill: red)[\\@p];"), "{b}");
         assert!(body("# A {#a}\n\nsee @a").ends_with("see #ref(<a>);"));
     }
 
