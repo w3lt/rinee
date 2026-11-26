@@ -228,6 +228,13 @@ try {
     await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 1);
   }, "# A {#sec-a}\n\nSee @sec-a|.");
 
+  await test("blocks are numbered like the PDF", "# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$ x $$ {#e}\n\nend‸", async () => {
+    const before = (sel) => `getComputedStyle(document.querySelector(${JSON.stringify(sel)}), '::before').content`;
+    await expectEq(before(".h2"), '"1.1"');
+    await expectEq(before(".caption"), '"Table 1: "');
+    await expectEq("getComputedStyle(document.querySelector('.mathblock'), '::after').content", '"(1)"');
+  }, "# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$ x $$ {#e}\n\nend‸");
+
   console.log("find and replace");
   const waitFor = async (expr) => {
     for (let i = 0; i < 50 && !(await evaluate(expr)); i++) await sleep(20);
