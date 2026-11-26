@@ -44,34 +44,78 @@ pub struct ViewBlock {
     pub html: String,
 }
 
-/// Renders the document for the editor, given the current selection.
-pub fn render(src: &str, doc: &Document, sel: Range<usize>, res: &dyn Resources) -> Vec<ViewBlock> {
-    let mut items: Vec<(Span, Option<&Block>)> = Vec::new();
+/// What a top-level piece of the view shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PieceKind {
+    FrontMatter,
+    /// Index into `Document::blocks`.
+    Block(usize),
+    Blank,
+}
+
+/// A top-level piece of the view, before rendering.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Piece {
+    pub span: Span,
+    pub kind: PieceKind,
+}
+
+/// Splits the document into view pieces: blocks and the blank lines
+/// between them.
+pub fn layout(src: &str, doc: &Document) -> Vec<Piece> {
+    let mut items: Vec<Piece> = Vec::new();
     if let Some(fm) = &doc.front_matter {
-        items.push((fm.span.clone(), None));
+        items.push(Piece { span: fm.span.clone(), kind: PieceKind::FrontMatter });
     }
-    items.extend(doc.blocks.iter().map(|b| (b.span.clone(), Some(b))));
+    items.extend(doc.blocks.iter().enumerate().map(|(i, b)| Piece { span: b.span.clone(), kind: PieceKind::Block(i) }));
 
     let mut out = Vec::new();
     let mut pos = 0;
     let mut first = true;
-    for (span, block) in items {
-        blank_lines(src, pos..span.start, first, false, &mut out);
-        let mut r = Renderer { src, base: span.start, sel: sel.clone(), res, out: String::new() };
-        match block {
-            Some(b) => r.block(b, true),
-            None => r.front_matter(&span),
-        }
-        out.push(ViewBlock { span: span.clone(), html: r.out });
-        pos = span.end;
+    for item in items {
+        blank_lines(src, pos..item.span.start, first, false, &mut out);
+        pos = item.span.end;
+        out.push(item);
         first = false;
     }
     blank_lines(src, pos..src.len(), first, true, &mut out);
     out
 }
 
-/// Emits a view block for every blank line in the gap between blocks.
-fn blank_lines(src: &str, gap: Span, at_start: bool, at_end: bool, out: &mut Vec<ViewBlock>) {
+/// Renders one piece. Offsets inside are relative to the piece start, so a
+/// piece renders identically wherever it is in the document.
+pub fn render_piece(src: &str, doc: &Document, piece: &Piece, sel: Range<usize>, res: &dyn Resources) -> String {
+    let mut r = Renderer { src, base: piece.span.start, sel, res, out: String::new() };
+    match piece.kind {
+        PieceKind::Block(i) => r.block(&doc.blocks[i], true),
+        PieceKind::FrontMatter => r.front_matter(&piece.span),
+        PieceKind::Blank => {
+            let text = &src[piece.span.clone()];
+            let _ = write!(r.out, "<div class=\"b blank\"><span data-o=\"0\">{}</span><br></div>", escape(text));
+        }
+    }
+    r.out
+}
+
+/// Whether a piece's rendering depends on the selection, and how: the
+/// selection relative to the piece when they touch.
+pub fn selection_key(piece: &Piece, sel: &Range<usize>) -> Option<(usize, usize)> {
+    let span = &piece.span;
+    (sel.start <= span.end && sel.end >= span.start).then(|| {
+        (sel.start.saturating_sub(span.start).min(span.len() + 1), sel.end.saturating_sub(span.start).min(span.len() + 1))
+    })
+}
+
+/// Renders the document for the editor, given the current selection.
+pub fn render(src: &str, doc: &Document, sel: Range<usize>, res: &dyn Resources) -> Vec<ViewBlock> {
+    layout(src, doc)
+        .iter()
+        .map(|p| ViewBlock { span: p.span.clone(), html: render_piece(src, doc, p, sel.clone(), res) })
+        .collect()
+}
+
+/// Adds a blank-line piece for every blank line in the gap between blocks.
+fn blank_lines(src: &str, gap: Span, at_start: bool, at_end: bool, out: &mut Vec<Piece>) {
     let text = &src[gap.clone()];
     let parts: Vec<&str> = text.split('\n').collect();
     let mut offset = gap.start;
@@ -90,9 +134,7 @@ fn blank_lines(src: &str, gap: Span, at_start: bool, at_end: bool, out: &mut Vec
             i > 0 && i + 1 < parts.len()
         };
         if is_line || !part.is_empty() && i == 0 && !at_start {
-            let mut html = String::from("<div class=\"b blank\">");
-            let _ = write!(html, "<span data-o=\"0\">{}</span><br></div>", escape(part));
-            out.push(ViewBlock { span, html });
+            out.push(Piece { span, kind: PieceKind::Blank });
         }
     }
 }
@@ -574,6 +616,26 @@ mod tests {
             assert_tiles(SAMPLE, p..p, &All);
         }
         assert_tiles(SAMPLE, 0..SAMPLE.len(), &All);
+    }
+
+    #[test]
+    fn pieces_depend_on_the_selection_only_through_its_key() {
+        let doc = parse(SAMPLE);
+        let pieces = layout(SAMPLE, &doc);
+        let mut positions: Vec<usize> = SAMPLE.char_indices().map(|(i, _)| i).step_by(3).collect();
+        positions.push(SAMPLE.len());
+        for piece in &pieces {
+            let mut seen: std::collections::HashMap<Option<(usize, usize)>, String> = Default::default();
+            for &p in &positions {
+                let key = selection_key(piece, &(p..p));
+                let html = render_piece(SAMPLE, &doc, piece, p..p, &All);
+                if let Some(prev) = seen.get(&key) {
+                    assert_eq!(prev, &html, "piece {:?} at {p}", piece.span);
+                } else {
+                    seen.insert(key, html);
+                }
+            }
+        }
     }
 
     #[test]
