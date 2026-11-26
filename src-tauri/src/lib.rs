@@ -82,6 +82,22 @@ async fn image_src(doc_path: Option<String>, url: String) -> Result<String, Stri
         .map_err(|e| e.to_string())?
 }
 
+/// Stores a pasted image next to the document; returns the path to link.
+#[tauri::command]
+async fn save_image(doc_path: String, name: String, data_url: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || files::save_image_data(&doc_path, &name, &data_url))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Makes a dropped image file linkable from the document; returns the path.
+#[tauri::command]
+async fn import_image(doc_path: String, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || files::import_image(&doc_path, Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn set_dirty(state: State<'_, AppState>, dirty: bool) {
     *state.dirty.lock().unwrap() = dirty;
@@ -113,6 +129,8 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         export_pdf,
         render_math,
         image_src,
+        save_image,
+        import_image,
         set_dirty,
         set_title,
         close_window,

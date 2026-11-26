@@ -60,6 +60,105 @@ pub fn image_src(doc_path: Option<&str>, url: &str) -> Result<String, String> {
     Ok(format!("data:{mime};base64,{}", base64(&bytes)))
 }
 
+/// Where pasted and dropped images are stored, next to the document.
+const ASSETS_DIR: &str = "assets";
+
+/// Saves an image given as a base64 data URL into the document's assets
+/// folder; returns its path relative to the document.
+pub fn save_image_data(doc_path: &str, name: &str, data_url: &str) -> Result<String, String> {
+    let (mime, payload) =
+        data_url.strip_prefix("data:").and_then(|r| r.split_once(";base64,")).ok_or("Not an image")?;
+    let ext = ext_for(mime).ok_or_else(|| format!("{mime} is not a supported image"))?;
+    let bytes = base64_decode(payload).ok_or("Corrupt image data")?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err("The image is too large".to_owned());
+    }
+    let stem = Path::new(name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    save_asset(doc_path, &format!("{stem}.{ext}"), &bytes)
+}
+
+/// Makes an image file usable from the document: files inside the
+/// document's folder are referenced where they are, others are copied into
+/// its assets folder. Returns the path relative to the document.
+pub fn import_image(doc_path: &str, src: &Path) -> Result<String, String> {
+    if mime_for(src).is_none() {
+        return Err(format!("{} is not a supported image", src.display()));
+    }
+    let root = document_root(Some(doc_path));
+    let canonical = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    if let Ok(rel) = canonical(src).strip_prefix(canonical(&root)) {
+        return Ok(relative_url(rel));
+    }
+    let meta = fs::metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    if meta.len() > MAX_IMAGE_BYTES {
+        return Err(format!("{} is too large", src.display()));
+    }
+    let bytes = fs::read(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    save_asset(doc_path, &name, &bytes)
+}
+
+/// Writes `bytes` into the assets folder under a free variant of `name`.
+fn save_asset(doc_path: &str, name: &str, bytes: &[u8]) -> Result<String, String> {
+    let dir = document_root(Some(doc_path)).join(ASSETS_DIR);
+    fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
+    let path = unique_path(&dir, &sanitize_file_name(name));
+    write_atomic(&path, bytes)?;
+    Ok(format!("{ASSETS_DIR}/{}", path.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// A file name safe in Markdown links and on every platform.
+fn sanitize_file_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        let c = if c.is_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' };
+        if !(c == '-' && out.ends_with('-')) {
+            out.push(c);
+        }
+    }
+    let (stem, ext) = match out.rsplit_once('.') {
+        Some((stem, ext)) if !ext.is_empty() && !ext.contains('-') => (stem, Some(ext)),
+        _ => (out.as_str(), None),
+    };
+    let stem = stem.trim_matches(['.', '-']);
+    let stem = if stem.is_empty() { "image" } else { stem };
+    match ext {
+        Some(ext) => format!("{stem}.{ext}"),
+        None => stem.to_owned(),
+    }
+}
+
+/// `dir/name`, or `dir/stem-N.ext` for the first N that is not taken.
+fn unique_path(dir: &Path, name: &str) -> PathBuf {
+    let path = dir.join(name);
+    if !path.exists() {
+        return path;
+    }
+    let p = Path::new(name);
+    let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (1..)
+        .map(|n| dir.join(format!("{stem}-{n}{ext}")))
+        .find(|p| !p.exists())
+        .expect("some name is free")
+}
+
+/// A relative path written with `/`, as Markdown links use.
+fn relative_url(rel: &Path) -> String {
+    rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+}
+
+fn ext_for(mime: &str) -> Option<&'static str> {
+    Some(match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/svg+xml" => "svg",
+        "image/webp" => "webp",
+        _ => return None,
+    })
+}
+
 fn mime_for(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {
@@ -106,6 +205,33 @@ fn base64(data: &[u8]) -> String {
     out
 }
 
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    let value = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    let s = s.trim_end_matches('=').as_bytes();
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    for chunk in s.chunks(4) {
+        let mut n = 0u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            n |= u32::from(value(c)?) << (18 - 6 * i);
+        }
+        let bytes = n.to_be_bytes();
+        match chunk.len() {
+            4 => out.extend_from_slice(&bytes[1..4]),
+            3 => out.extend_from_slice(&bytes[1..3]),
+            2 => out.push(bytes[1]),
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +240,53 @@ mod tests {
         let d = std::env::temp_dir().join(format!("rinee-files-{name}-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn base64_round_trips() {
+        for data in [&b""[..], b"f", b"fo", b"foo", b"foob", b"fooba", b"foobar", &[0, 255, 128, 7]] {
+            assert_eq!(base64_decode(&base64(data)).as_deref(), Some(data));
+        }
+        assert_eq!(base64_decode("Zm9v!"), None);
+        assert_eq!(base64_decode("Z"), None);
+    }
+
+    #[test]
+    fn file_names_are_sanitized() {
+        assert_eq!(sanitize_file_name("Screen Shot (2).png"), "Screen-Shot-2.png");
+        assert_eq!(sanitize_file_name("../../etc/passwd.png"), "etc-passwd.png");
+        assert_eq!(sanitize_file_name("图表.png"), "图表.png");
+        assert_eq!(sanitize_file_name(".png"), "image.png");
+        assert_eq!(sanitize_file_name("()"), "image");
+    }
+
+    #[test]
+    fn pasted_images_go_to_the_assets_folder() {
+        let dir = temp_dir("assets");
+        let doc = dir.join("doc.md").to_string_lossy().into_owned();
+        let url = format!("data:image/png;base64,{}", base64(b"png-bytes"));
+        assert_eq!(save_image_data(&doc, "image.png", &url).unwrap(), "assets/image.png");
+        assert_eq!(save_image_data(&doc, "image.png", &url).unwrap(), "assets/image-1.png");
+        assert_eq!(fs::read(dir.join("assets/image-1.png")).unwrap(), b"png-bytes");
+        assert!(save_image_data(&doc, "x", "data:text/html;base64,PGI+").is_err());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn imported_images_are_copied_unless_already_beside_the_document() {
+        let dir = temp_dir("import");
+        let outside = temp_dir("import-src");
+        fs::create_dir_all(dir.join("figs")).unwrap();
+        fs::write(dir.join("figs/a b.png"), b"a").unwrap();
+        fs::write(outside.join("chart.svg"), b"<svg/>").unwrap();
+        fs::write(outside.join("notes.txt"), b"x").unwrap();
+        let doc = dir.join("doc.md").to_string_lossy().into_owned();
+        assert_eq!(import_image(&doc, &dir.join("figs/a b.png")).unwrap(), "figs/a b.png");
+        assert_eq!(import_image(&doc, &outside.join("chart.svg")).unwrap(), "assets/chart.svg");
+        assert_eq!(fs::read(dir.join("assets/chart.svg")).unwrap(), b"<svg/>");
+        assert!(import_image(&doc, &outside.join("notes.txt")).is_err());
+        fs::remove_dir_all(dir).ok();
+        fs::remove_dir_all(outside).ok();
     }
 
     #[test]

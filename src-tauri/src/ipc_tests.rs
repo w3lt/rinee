@@ -66,6 +66,24 @@ fn images_and_math() {
 }
 
 #[test]
+fn pasted_and_dropped_images() {
+    let (_app, w) = app();
+    let dir = temp_dir("assets");
+    let doc = dir.join("doc.md").to_string_lossy().into_owned();
+    let pasted = call(
+        &w,
+        "save_image",
+        json!({ "docPath": doc, "name": "image.png", "dataUrl": "data:image/png;base64,iVBORw0K" }),
+    );
+    assert_eq!(pasted.unwrap(), json!("assets/image.png"));
+    let src = dir.join("figure.gif");
+    std::fs::write(&src, b"GIF89a").unwrap();
+    let dropped = call(&w, "import_image", json!({ "docPath": doc, "path": src }));
+    assert_eq!(dropped.unwrap(), json!("figure.gif"));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn export_pdf_writes_a_file() {
     let (_app, w) = app();
     let dir = temp_dir("pdf");
