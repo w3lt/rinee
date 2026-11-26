@@ -7,7 +7,20 @@
 //! offsets count UTF-16 code units; source offsets count UTF-8 bytes.
 
 use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::wasm_bindgen;
 use web_sys::{Element, Node};
+
+#[wasm_bindgen(inline_js = "
+export function set_highlight(name, ranges) {
+  if (!globalThis.CSS || !CSS.highlights || typeof Highlight === 'undefined') return;
+  if (ranges.length === 0) CSS.highlights.delete(name);
+  else CSS.highlights.set(name, new Highlight(...ranges));
+}")]
+extern "C" {
+    /// Paints `ranges` with the CSS custom highlight `name` (`::highlight(name)`);
+    /// no ranges removes it. Does nothing where the API is missing.
+    pub fn set_highlight(name: &str, ranges: &js_sys::Array);
+}
 
 /// The UTF-8 byte length of the first `units` UTF-16 code units of `s`.
 pub fn utf16_to_utf8(s: &str, units: u32) -> usize {

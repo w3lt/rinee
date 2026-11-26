@@ -8,6 +8,7 @@ use std::rc::{Rc, Weak};
 
 use rinee_core::ast::Document;
 use rinee_core::html::{self, Resources, ViewBlock};
+use rinee_core::find::{self, FindOptions};
 use rinee_core::{edit, Buffer, Color, EditKind, Selection};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -26,7 +27,28 @@ pub struct Status {
     pub chars: usize,
     pub dirty: bool,
     pub path: Option<String>,
+    pub find: FindStatus,
 }
+
+/// Where the open search stands: the current match (0-based) of how many.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FindStatus {
+    pub current: Option<usize>,
+    pub total: usize,
+}
+
+/// An open search.
+struct Search {
+    query: String,
+    opts: FindOptions,
+    /// The buffer revision `matches` were computed at.
+    rev: u64,
+    matches: Vec<std::ops::Range<usize>>,
+    current: Option<usize>,
+}
+
+/// Painting this many highlights is plenty; beyond it they only slow typing.
+const MAX_PAINTED_MATCHES: usize = 1000;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Res {
@@ -71,6 +93,7 @@ pub struct Editor {
     /// the DOM caret must be put back where the buffer says.
     selection_resolved: bool,
     on_status: Option<Rc<dyn Fn(Status)>>,
+    search: Option<Search>,
     me: Weak<RefCell<Editor>>,
 }
 
@@ -101,6 +124,7 @@ impl Editor {
                 pointer_down: false,
                 selection_resolved: false,
                 on_status: None,
+                search: None,
                 me: me.clone(),
             })
         });
@@ -213,6 +237,115 @@ impl Editor {
         self.after_edit();
     }
 
+    // ---- find and replace ----
+
+    /// Starts or updates a search and selects the match nearest the caret.
+    pub fn find(&mut self, query: &str, opts: FindOptions) {
+        let from = self.buf.selection().range().start;
+        let matches = find::find_all(self.buf.text(), query, opts);
+        let current = find::nearest(&matches, from, false);
+        self.search = Some(Search { query: query.to_owned(), opts, rev: self.buf.revision(), matches, current });
+        self.show_match();
+    }
+
+    /// Selects the next (or previous) match, wrapping around.
+    pub fn find_step(&mut self, backwards: bool) {
+        self.update_matches();
+        let sel = self.buf.selection().range();
+        let Some(s) = &mut self.search else { return };
+        s.current = find::nearest(&s.matches, if backwards { sel.start } else { sel.end }, backwards);
+        self.show_match();
+    }
+
+    /// Replaces the selected match and selects the next one. When the
+    /// selection is not on a match, only selects the next one.
+    pub fn replace_match(&mut self, replacement: &str) {
+        self.update_matches();
+        let sel = self.buf.selection().range();
+        let Some(s) = &self.search else { return };
+        let Some(range) = s.current.map(|i| s.matches[i].clone()) else { return };
+        if range != sel {
+            return self.find_step(false);
+        }
+        self.buf.replace(range.clone(), replacement, EditKind::Other);
+        self.buf.break_undo_group();
+        self.update_matches();
+        if let Some(s) = &mut self.search {
+            s.current = find::nearest(&s.matches, range.start + replacement.len(), false);
+        }
+        self.show_match();
+    }
+
+    /// Replaces every match; returns how many.
+    pub fn replace_all(&mut self, replacement: &str) -> usize {
+        let Some(s) = &self.search else { return 0 };
+        let n = find::replace_all(&mut self.buf, &s.query.clone(), replacement, s.opts);
+        self.update_matches();
+        self.render();
+        self.notify();
+        n
+    }
+
+    /// Ends the search, leaving the current match selected in the editor.
+    pub fn close_find(&mut self) {
+        self.search = None;
+        self.paint_search();
+        self.notify();
+        self.focus();
+    }
+
+    /// Recomputes the matches after the text changed.
+    fn update_matches(&mut self) {
+        let rev = self.buf.revision();
+        let from = self.buf.selection().range().start;
+        let Some(s) = &mut self.search else { return };
+        if s.rev != rev {
+            s.matches = find::find_all(self.buf.text(), &s.query, s.opts);
+            s.current = find::nearest(&s.matches, from, false);
+            s.rev = rev;
+        }
+    }
+
+    /// Selects the current match (in the buffer: focus stays in the find
+    /// bar) and scrolls it into view.
+    fn show_match(&mut self) {
+        if let Some(range) = self.search.as_ref().and_then(|s| Some(s.matches[s.current?].clone())) {
+            self.buf.set_selection(Selection::new(range.start, range.end));
+        }
+        self.render();
+        if let Some(range) = self.search.as_ref().and_then(|s| self.dom_range(s.matches[s.current?].clone())) {
+            self.scroll_into_view(range.get_bounding_client_rect());
+        }
+        self.notify();
+    }
+
+    /// Highlights the matches, the current one apart.
+    fn paint_search(&mut self) {
+        self.update_matches();
+        let all = js_sys::Array::new();
+        let current = js_sys::Array::new();
+        if let Some(s) = &self.search {
+            let near = s.current.unwrap_or(0);
+            let lo = near.saturating_sub(MAX_PAINTED_MATCHES / 2);
+            for (i, m) in s.matches.iter().enumerate().skip(lo).take(MAX_PAINTED_MATCHES) {
+                if let Some(r) = self.dom_range(m.clone()) {
+                    if Some(i) == s.current { current.push(&r) } else { all.push(&r) };
+                }
+            }
+        }
+        dom::set_highlight("find", &all);
+        dom::set_highlight("find-current", &current);
+    }
+
+    /// A DOM range covering a source range.
+    fn dom_range(&self, range: std::ops::Range<usize>) -> Option<web_sys::Range> {
+        let (a, b) = (self.dom_point(range.start)?, self.dom_point(range.end)?);
+        let r = web_sys::window()?.document()?.create_range().ok()?;
+        r.set_start(&a.0, a.1).ok()?;
+        r.set_end(&b.0, b.1).ok()?;
+        Some(r)
+    }
+
     fn notify(&self) {
         if let Some(f) = &self.on_status {
             let text = self.buf.text();
@@ -221,6 +354,10 @@ impl Editor {
                 chars: text.chars().count(),
                 dirty: self.is_dirty(),
                 path: self.doc_path.clone(),
+                find: self.search.as_ref().map_or_else(FindStatus::default, |s| FindStatus {
+                    current: s.current,
+                    total: s.matches.len(),
+                }),
             });
         }
     }
@@ -314,6 +451,7 @@ impl Editor {
         let changed = replaced;
         self.view = new_view;
         self.fetch(missing_math, missing_images);
+        self.paint_search();
         changed
     }
 
@@ -465,6 +603,11 @@ impl Editor {
                 rect = el.get_bounding_client_rect();
             }
         }
+        self.scroll_into_view(rect);
+    }
+
+    /// Scrolls the editor so `rect` is visible with some margin.
+    fn scroll_into_view(&self, rect: web_sys::DomRect) {
         let Some(scroller) = self.root.parent_element() else { return };
         let view = scroller.get_bounding_client_rect();
         let margin = 48.0;
@@ -679,7 +822,8 @@ impl Editor {
         }
     }
 
-    fn selected_text(&mut self) -> String {
+    /// The selected source text.
+    pub fn selected_text(&mut self) -> String {
         self.sync_selection();
         self.buf.text()[self.buf.selection().range()].to_owned()
     }
