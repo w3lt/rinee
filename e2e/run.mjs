@@ -336,7 +336,12 @@ try {
         if (cmd === "save_image") return "assets/" + args.name;
         if (cmd === "import_image") return args.path.split("/").pop();
         if (cmd === "take_recovery") return preset("recovery", null);
-        if (cmd === "read_file") return { path: args.path, text: preset("disk", "") };
+        if (cmd === "read_file") return { path: args.path, text: preset("disk", ""), modified: preset("modified", 1) };
+        if (cmd === "file_modified") return preset("modified", 1);
+        if (cmd === "write_file") {
+          if (args.expectedModified != null && preset("conflict", false)) throw "rinee:changed-on-disk";
+          return 2;
+        }
         if (cmd === "render_math" || cmd === "image_src") throw "unavailable";
         return null;
       } },
@@ -395,6 +400,36 @@ try {
     const ok = (await evaluate("wasmBindings.rinee_text()")) === "" && (await evaluate("__calls.includes('clear_recovery')"));
     results.push(ok);
     console.log(ok ? "  ok  declining a restore discards the copy" : "FAIL  declining a restore discards the copy");
+  }
+
+  console.log("changes on disk");
+  const openFile = async (path) => {
+    await evaluate(`__listeners["open-file"][0]({ payload: ${JSON.stringify(path)} })`);
+    await sleep(100);
+  };
+  {
+    await reloadApp({ disk: "mine", conflict: true, answer: "Replace" });
+    await openFile("/docs/a.md");
+    await evaluate("document.querySelector('.editor').focus()");
+    await type("!");
+    await evaluate(`__listeners["menu"][0]({ payload: "save" })`);
+    await sleep(150);
+    const writes = await evaluate("JSON.stringify(__calls.filter(c => c === 'write_file'))");
+    const clean = !(await evaluate("document.querySelector('.status-file').textContent")).includes("edited");
+    const ok = writes === JSON.stringify(["write_file", "write_file"]) && clean;
+    results.push(ok);
+    console.log(ok ? "  ok  saving over an outside change asks first" : `FAIL  saving over an outside change asks first (${writes}, clean=${clean})`);
+  }
+  {
+    await reloadApp({ disk: "old", modified: 5 });
+    await openFile("/docs/a.md");
+    await evaluate(`sessionStorage.setItem("disk", JSON.stringify("new text")); sessionStorage.setItem("modified", "7")`);
+    await evaluate("window.dispatchEvent(new Event('focus'))");
+    await sleep(150);
+    const text = await evaluate("wasmBindings.rinee_text()");
+    const ok = text === "new text";
+    results.push(ok);
+    console.log(ok ? "  ok  a clean document reloads when its file changes" : `FAIL  a clean document reloads when its file changes (${JSON.stringify(text)})`);
   }
 
   if (process.env.SCREENSHOT) {
