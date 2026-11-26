@@ -91,6 +91,7 @@ const KEYS = {
   f: { code: "KeyF", keyCode: 70 },
   g: { code: "KeyG", keyCode: 71 },
   z: { code: "KeyZ", keyCode: 90 },
+  o: { code: "KeyO", keyCode: 79 },
 };
 
 async function key(name, { shift = false, alt = false, cmd = false } = {}) {
@@ -242,6 +243,21 @@ try {
     await expectEq(before(".caption"), '"Table 1: "');
     await expectEq("getComputedStyle(document.querySelector('.mathblock'), '::after').content", '"(1)"');
   }, "# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$ x $$ {#e}\n\nend‸");
+
+  console.log("outline");
+  await test("the outline lists sections and jumps to them", "# A\n\ntext\n\n## B\n\nmore|", async () => {
+    await key("o", { cmd: true, shift: true });
+    await sleep(50);
+    await expectEq("[...document.querySelectorAll('.outline-item')].map(b => b.textContent).join(' / ')", "1A / 1.1B");
+    await expectEq("document.querySelector('.outline-item.current')?.textContent", "1.1B");
+    await evaluate("document.querySelector('.outline-item').click()");
+    await sleep(30);
+    await expectEq("document.querySelector('.outline-item.current')?.textContent", "1A");
+    await type("X");
+    await key("o", { cmd: true, shift: true });
+    await sleep(30);
+    await expectEq("document.querySelectorAll('.outline').length", 0);
+  }, "# X|A\n\ntext\n\n## B\n\nmore");
 
   console.log("find and replace");
   const waitFor = async (expr) => {
