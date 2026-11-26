@@ -45,6 +45,14 @@ struct Ui {
     picker: RwSignal<bool>,
     busy: RwSignal<bool>,
     find: Find,
+    outline_open: RwSignal<bool>,
+}
+
+/// Where the outline sidebar's visibility is remembered.
+const OUTLINE_KEY: &str = "rinee.outline";
+
+fn local_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok()?
 }
 
 /// The find bar's state.
@@ -451,6 +459,13 @@ fn on_menu(ui: Ui, id: &str) {
         "math" => fmt(Format::Math),
         "link" => fmt(Format::Link),
         "color" => ui.picker.set(true),
+        "toggle_outline" => {
+            let open = !ui.outline_open.get_untracked();
+            ui.outline_open.set(open);
+            if let Some(store) = local_storage() {
+                let _ = store.set_item(OUTLINE_KEY, if open { "1" } else { "0" });
+            }
+        }
         "find" => ui.find.show(false),
         "replace" => ui.find.show(true),
         "find_next" => ui.find.step(false),
@@ -481,7 +496,13 @@ pub fn App() -> impl IntoView {
             query_input: NodeRef::new(),
             replace_input: NodeRef::new(),
         },
+        outline_open: RwSignal::new(
+            local_storage().and_then(|s| s.get_item(OUTLINE_KEY).ok().flatten()).as_deref() == Some("1"),
+        ),
     };
+    // Only changes to the headings or the current section redraw the outline.
+    let outline = Memo::new(move |_| ui.status.with(|s| s.outline.clone()));
+    let section = Memo::new(move |_| ui.status.with(|s| s.section));
     let find = ui.find;
 
     // Outside the app (in a browser) no native menu provides these.
@@ -497,6 +518,7 @@ pub fn App() -> impl IntoView {
             ("f", true, false, true) | ("ƒ", true, false, true) => "replace",
             ("g", true, false, _) => "find_next",
             ("g", true, true, _) => "find_previous",
+            ("o", true, true, false) => "toggle_outline",
             _ => return,
         };
         e.prevent_default();
@@ -594,8 +616,39 @@ pub fn App() -> impl IntoView {
 
     view! {
         <div class="app">
-            <div class="scroller">
-                <div class="editor" node_ref=surface></div>
+            <div class="main">
+                <Show when=move || ui.outline_open.get()>
+                    <nav class="outline" aria-label="Outline">
+                        {move || {
+                            let entries = outline.get();
+                            if entries.is_empty() {
+                                return view! { <p class="outline-empty">"Headings appear here."</p> }.into_any();
+                            }
+                            entries
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, e)| {
+                                    let pos = e.text_start;
+                                    let title = e.title.clone();
+                                    let indent = format!("padding-left:{}px", 10 + 14 * (usize::from(e.level).max(1) - 1));
+                                    view! {
+                                        <button class="outline-item" style=indent title=title
+                                            class:current=move || section.get() == Some(i)
+                                            on:mousedown=|ev| ev.prevent_default()
+                                            on:click=move |_| if let Some(ed) = editor() { ed.borrow_mut().go_to(pos) }>
+                                            {e.number.map(|n| view! { <span class="outline-num">{n}</span> })}
+                                            {e.title}
+                                        </button>
+                                    }
+                                })
+                                .collect_view()
+                                .into_any()
+                        }}
+                    </nav>
+                </Show>
+                <div class="scroller">
+                    <div class="editor" node_ref=surface></div>
+                </div>
             </div>
             <Show when=move || ui.picker.get()>
                 <div class="picker" on:mousedown=|e| {
