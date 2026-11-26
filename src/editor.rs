@@ -25,6 +25,8 @@ use crate::{dom, tauri};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     pub words: usize,
+    /// Words in the selection (0 without one).
+    pub selected_words: usize,
     pub chars: usize,
     pub dirty: bool,
     pub path: Option<String>,
@@ -92,6 +94,8 @@ pub struct Editor {
     numbering: refs::Numbering,
     /// The section last reported to the status listener.
     section: std::cell::Cell<Option<usize>>,
+    /// The selected word count last reported to the status listener.
+    selected_words: std::cell::Cell<usize>,
     doc_path: Option<String>,
     saved_text: String,
     /// The selection when an IME composition started.
@@ -136,6 +140,7 @@ impl Editor {
                 piece_cache: HashMap::new(),
                 numbering: refs::Numbering::default(),
                 section: Default::default(),
+                selected_words: Default::default(),
                 doc_path: None,
                 saved_text: String::new(),
                 composing: None,
@@ -459,11 +464,16 @@ impl Editor {
         outline::current(outline, self.buf.selection().head)
     }
 
-    /// Tells the listener when the caret moved into another section.
-    fn notify_section(&mut self) {
+    fn selected_word_count(&self) -> usize {
+        self.buf.text()[self.buf.selection().range()].split_whitespace().count()
+    }
+
+    /// Tells the listener when the caret moved into another section or the
+    /// selection's word count changed.
+    fn notify_selection(&mut self) {
         self.parse();
         let outline = outline::outline(&self.doc, &self.numbering);
-        if self.section(&outline) != self.section.get() {
+        if self.section(&outline) != self.section.get() || self.selected_word_count() != self.selected_words.get() {
             self.notify();
         }
     }
@@ -474,7 +484,10 @@ impl Editor {
             let outline = outline::outline(&self.doc, &self.numbering);
             let section = self.section(&outline);
             self.section.set(section);
+            let selected_words = self.selected_word_count();
+            self.selected_words.set(selected_words);
             f(Status {
+                selected_words,
                 outline,
                 section,
                 words: text.split_whitespace().count(),
@@ -936,7 +949,7 @@ impl Editor {
         if replaced || self.selection_resolved {
             self.apply_selection();
         }
-        self.notify_section();
+        self.notify_selection();
     }
 
     fn on_pointer_up(&mut self) {
@@ -944,7 +957,7 @@ impl Editor {
         if self.sync_selection() && (self.render() || self.selection_resolved) {
             self.apply_selection();
         }
-        self.notify_section();
+        self.notify_selection();
     }
 
     fn on_click(&mut self, e: &MouseEvent) {
