@@ -125,7 +125,9 @@ body {
 /* ---- the editing surface ---- */
 
 .editor {
-  max-width: 46rem;
+  /* Zoom scales the text and, with it, the page width (in em). */
+  font-size: calc(1rem * var(--zoom, 1));
+  max-width: 46em;
   margin: 0 auto;
   padding: 64px 40px 45vh;
   outline: none;
@@ -352,7 +354,7 @@ code.i {
 }
 .li:not(.on) > .lm.task::before {
   content: "☐";
-  font-size: 1rem;
+  font-size: calc(1rem * var(--zoom, 1));
   font-family: var(--font-ui);
   margin-right: 0.35em;
   cursor: pointer;

@@ -48,6 +48,41 @@ struct Ui {
     outline_open: RwSignal<bool>,
 }
 
+/// Where the zoom level is remembered.
+const ZOOM_KEY: &str = "rinee.zoom";
+const ZOOM_STEPS: [f64; 9] = [0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.4, 1.6, 1.8];
+
+/// Zooms the document text in (`1`), out (`-1`) or back to its actual
+/// size (`0`), and remembers the level.
+fn zoom(step: i32) {
+    let current = saved_zoom();
+    let i = ZOOM_STEPS.iter().position(|z| (z - current).abs() < 1e-6).unwrap_or(3);
+    let next = match step {
+        0 => 1.0,
+        s => ZOOM_STEPS[(i as i32 + s).clamp(0, ZOOM_STEPS.len() as i32 - 1) as usize],
+    };
+    if let Some(store) = local_storage() {
+        let _ = store.set_item(ZOOM_KEY, &next.to_string());
+    }
+    apply_zoom(next);
+}
+
+fn saved_zoom() -> f64 {
+    local_storage()
+        .and_then(|s| s.get_item(ZOOM_KEY).ok().flatten())
+        .and_then(|z| z.parse().ok())
+        .filter(|z| ZOOM_STEPS.contains(z))
+        .unwrap_or(1.0)
+}
+
+fn apply_zoom(z: f64) {
+    if let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) {
+        let _ = wasm_bindgen::JsCast::unchecked_into::<web_sys::HtmlElement>(root)
+            .style()
+            .set_property("--zoom", &z.to_string());
+    }
+}
+
 /// Where the outline sidebar's visibility is remembered.
 const OUTLINE_KEY: &str = "rinee.outline";
 
@@ -549,6 +584,9 @@ fn on_menu(ui: Ui, id: &str) {
                 );
             }
         }
+        "zoom_in" => zoom(1),
+        "zoom_out" => zoom(-1),
+        "zoom_reset" => zoom(0),
         "toggle_outline" => {
             let open = !ui.outline_open.get_untracked();
             ui.outline_open.set(open);
@@ -592,6 +630,7 @@ pub fn App() -> impl IntoView {
             local_storage().and_then(|s| s.get_item(OUTLINE_KEY).ok().flatten()).as_deref() == Some("1"),
         ),
     };
+    apply_zoom(saved_zoom());
     // Only changes to the headings or the current section redraw the outline.
     let outline = Memo::new(move |_| ui.status.with(|s| s.outline.clone()));
     let section = Memo::new(move |_| ui.status.with(|s| s.section));
@@ -613,6 +652,9 @@ pub fn App() -> impl IntoView {
             ("g", true, false, _) => "find_next",
             ("g", true, true, _) => "find_previous",
             ("o", true, true, false) => "toggle_outline",
+            ("=" | "+", true, _, false) => "zoom_in",
+            ("-", true, false, false) => "zoom_out",
+            ("0" | ")", true, true, false) => "zoom_reset",
             // Option+T types "†" on a Mac keyboard.
             ("t", true, false, true) | ("†", true, false, true) => "format_table",
             _ => return,
