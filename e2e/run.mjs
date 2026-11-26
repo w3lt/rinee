@@ -237,6 +237,13 @@ try {
   await test("formats the table at the caret", "|a|bb|\n|-|-:|\n|1‸|2|", async () => {
     await key("t", { cmd: true, alt: true });
   }, "| a   |  bb |\n| --- | --: |\n| 1‸   |   2 |");
+  await test("pasting a URL over a selection links it", "See ‸the report‸ now", async () => {
+    await evaluate(`(() => {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "https://example.com/r");
+      document.querySelector(".editor").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    })()`);
+  }, "See [the report](https://example.com/r)‸ now");
   await test("types across highlighted code", "```js\nlet a| = \"s\";\n```", async () => {
     await type("b");
     for (let i = 0; i < 3; i++) await key("ArrowRight");
