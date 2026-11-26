@@ -1,5 +1,6 @@
 mod files;
 mod menu;
+mod recovery;
 #[cfg(test)]
 mod ipc_tests;
 
@@ -98,6 +99,32 @@ async fn import_image(doc_path: String, path: String) -> Result<String, String> 
         .map_err(|e| e.to_string())?
 }
 
+fn recovery_dir<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
+    app.path().app_data_dir().map_err(|e| e.to_string())
+}
+
+/// Keeps a copy of unsaved work (see `recovery`).
+#[tauri::command]
+async fn save_recovery<R: Runtime>(app: tauri::AppHandle<R>, path: Option<String>, text: String) -> Result<(), String> {
+    let dir = recovery_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || recovery::save(&dir, &recovery::Recovery { path, text }))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The copy of unsaved work left by a previous run, if any.
+#[tauri::command]
+fn take_recovery<R: Runtime>(app: tauri::AppHandle<R>) -> Option<recovery::Recovery> {
+    recovery::load(&recovery_dir(&app).ok()?)
+}
+
+#[tauri::command]
+fn clear_recovery<R: Runtime>(app: tauri::AppHandle<R>) {
+    if let Ok(dir) = recovery_dir(&app) {
+        recovery::clear(&dir);
+    }
+}
+
 #[tauri::command]
 fn set_dirty(state: State<'_, AppState>, dirty: bool) {
     *state.dirty.lock().unwrap() = dirty;
@@ -131,6 +158,9 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         image_src,
         save_image,
         import_image,
+        save_recovery,
+        take_recovery,
+        clear_recovery,
         set_dirty,
         set_title,
         close_window,
