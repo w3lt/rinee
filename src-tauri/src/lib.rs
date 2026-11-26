@@ -1,14 +1,168 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+mod files;
+mod menu;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+
+use rinee_pdf::Compiler;
+use serde::Serialize;
+use tauri::{Emitter, Manager, RunEvent, State, WindowEvent};
+
+/// Loaded once: scanning system fonts takes a moment, so it starts at launch.
+static COMPILER: LazyLock<Compiler> = LazyLock::new(Compiler::new);
+
+const MATH_CACHE_LIMIT: usize = 4000;
+
+#[derive(Default)]
+struct AppState {
+    /// Unsaved changes: closing the window asks first.
+    dirty: Mutex<bool>,
+    math_cache: Mutex<HashMap<(String, bool), Result<String, String>>>,
+    /// A file to open that arrived before the frontend asked for it.
+    pending_open: Mutex<Option<String>>,
+}
+
+#[derive(Serialize)]
+struct OpenedFile {
+    path: String,
+    text: String,
+}
+
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+fn read_file(path: String) -> Result<OpenedFile, String> {
+    let text = files::read_document(Path::new(&path))?;
+    Ok(OpenedFile { path, text })
+}
+
+#[tauri::command]
+fn write_file(path: String, text: String) -> Result<(), String> {
+    files::write_atomic(Path::new(&path), text.as_bytes())
+}
+
+/// Exports to PDF; returns the warnings, or the errors on failure.
+#[tauri::command]
+async fn export_pdf(markdown: String, doc_path: Option<String>, out_path: String) -> Result<Vec<String>, Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = files::document_root(doc_path.as_deref());
+        let pdf = COMPILER
+            .markdown_to_pdf(&markdown, &root)
+            .map_err(|errs| errs.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        files::write_atomic(Path::new(&out_path), &pdf.bytes).map_err(|e| vec![e])?;
+        Ok(pdf.warnings.iter().map(ToString::to_string).collect())
+    })
+    .await
+    .map_err(|e| vec![e.to_string()])?
+}
+
+#[tauri::command]
+async fn render_math(state: State<'_, AppState>, math: String, display: bool) -> Result<String, String> {
+    let key = (math, display);
+    if let Some(hit) = state.math_cache.lock().unwrap().get(&key) {
+        return hit.clone();
+    }
+    let (math, display) = key.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || COMPILER.math_svg(&math, display).map(|m| m.svg))
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut cache = state.math_cache.lock().unwrap();
+    if cache.len() >= MATH_CACHE_LIMIT {
+        cache.clear();
+    }
+    cache.insert(key, result.clone());
+    result
+}
+
+#[tauri::command]
+async fn image_src(doc_path: Option<String>, url: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || files::image_src(doc_path.as_deref(), &url))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn set_dirty(state: State<'_, AppState>, dirty: bool) {
+    *state.dirty.lock().unwrap() = dirty;
+}
+
+#[tauri::command]
+fn set_title(window: tauri::Window, title: String) -> Result<(), String> {
+    window.set_title(&title).map_err(|e| e.to_string())
+}
+
+/// Closes the window, assuming the frontend already resolved unsaved changes.
+#[tauri::command]
+fn close_window(state: State<'_, AppState>, window: tauri::Window) -> Result<(), String> {
+    *state.dirty.lock().unwrap() = false;
+    window.close().map_err(|e| e.to_string())
+}
+
+/// The file the app was launched with, if any (taken once).
+#[tauri::command]
+fn take_pending_open(state: State<'_, AppState>) -> Option<String> {
+    state.pending_open.lock().unwrap().take()
+}
+
+fn launch_file() -> Option<String> {
+    std::env::args()
+        .skip(1)
+        .filter(|a| !a.starts_with('-'))
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+        .and_then(|p| std::fs::canonicalize(&p).ok().or(Some(p)))
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let state = AppState { pending_open: Mutex::new(launch_file()), ..AppState::default() };
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .plugin(tauri_plugin_dialog::init())
+        .manage(state)
+        .setup(|app| {
+            std::thread::spawn(|| LazyLock::force(&COMPILER));
+            app.set_menu(menu::build(app.handle())?)?;
+            Ok(())
+        })
+        .on_menu_event(|app, event| {
+            let _ = app.emit("menu", event.id().0.as_str());
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let dirty = *window.state::<AppState>().dirty.lock().unwrap();
+                if dirty {
+                    api.prevent_close();
+                    let _ = window.emit("close-requested", ());
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            read_file,
+            write_file,
+            export_pdf,
+            render_math,
+            image_src,
+            set_dirty,
+            set_title,
+            close_window,
+            take_pending_open,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building rinee");
+
+    app.run(|app, event| {
+        // macOS delivers "Open With" and double-clicked files here.
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if let RunEvent::Opened { urls } = &event {
+            for url in urls {
+                if let Ok(path) = url.to_file_path() {
+                    let path = path.to_string_lossy().into_owned();
+                    *app.state::<AppState>().pending_open.lock().unwrap() = Some(path.clone());
+                    let _ = app.emit("open-file", path);
+                }
+            }
+        }
+        let _ = (app, &event);
+    });
 }
