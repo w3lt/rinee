@@ -31,6 +31,8 @@ const chrome = spawn(
     `--user-data-dir=${profile}`,
     "--no-first-run",
     "--window-size=1100,900",
+    // CI runners lack the user namespaces Chrome's sandbox needs.
+    ...(process.env.CI ? ["--no-sandbox"] : []),
     "about:blank",
   ],
   { stdio: "ignore" },
