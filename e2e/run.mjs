@@ -85,11 +85,15 @@ const KEYS = {
   ArrowDown: { code: "ArrowDown", keyCode: 40 },
   Home: { code: "Home", keyCode: 36 },
   End: { code: "End", keyCode: 35 },
+  Escape: { code: "Escape", keyCode: 27 },
+  f: { code: "KeyF", keyCode: 70 },
+  g: { code: "KeyG", keyCode: 71 },
+  z: { code: "KeyZ", keyCode: 90 },
 };
 
-async function key(name, { shift = false, alt = false } = {}) {
+async function key(name, { shift = false, alt = false, cmd = false } = {}) {
   const k = KEYS[name];
-  const modifiers = (shift ? 8 : 0) | (alt ? 1 : 0);
+  const modifiers = (shift ? 8 : 0) | (alt ? 1 : 0) | (cmd ? (process.platform === "darwin" ? 4 : 2) : 0);
   const base = { key: name, code: k.code, windowsVirtualKeyCode: k.keyCode, modifiers };
   await send("Input.dispatchKeyEvent", { type: "keyDown", ...base, text: shift && name === "Enter" ? "\r" : k.text });
   await send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
@@ -116,17 +120,21 @@ async function load(text, caret = text.length) {
 }
 
 /** Text with `‸` (or `|` when there is no `‸`) marking the caret, e.g.
- * "ab|c"; the caret is returned as a UTF-8 offset. */
+ * "ab|c", or two markers around a selection; offsets are UTF-8. */
 function parse(marked) {
   const m = marked.includes("‸") ? "‸" : "|";
-  const i = marked.indexOf(m);
-  return { text: marked.replace(m, ""), caret: Buffer.byteLength(marked.slice(0, i)) };
+  const parts = marked.split(m);
+  const a = Buffer.byteLength(parts[0]);
+  const b = parts.length > 2 ? a + Buffer.byteLength(parts[1]) : a;
+  return { text: parts.join(""), caret: a, end: b };
 }
 
-/** Shows a UTF-8 caret offset in text. */
-function mark(text, caret, marker = "|") {
+/** Shows a UTF-8 selection in text. */
+function mark(text, [a, b], marker = "|") {
   const bytes = Buffer.from(text);
-  return bytes.subarray(0, caret).toString() + marker + bytes.subarray(caret).toString();
+  const [lo, hi] = [Math.min(a, b), Math.max(a, b)];
+  const inner = lo === hi ? marker : marker + bytes.subarray(lo, hi).toString() + marker;
+  return bytes.subarray(0, lo).toString() + inner + bytes.subarray(hi).toString();
 }
 
 const results = [];
@@ -142,12 +150,13 @@ async function test(name, start, steps, expected) {
   await sleep(30);
   const got = await state();
   const exp = parse(expected);
-  const ok = !error && got.text === exp.text && got.sel[0] === exp.caret && got.sel[1] === exp.caret;
+  const [lo, hi] = [Math.min(...got.sel), Math.max(...got.sel)];
+  const ok = !error && got.text === exp.text && lo === exp.caret && hi === exp.end;
   results.push(ok);
   if (ok) {
     console.log(`  ok  ${name}`);
   } else {
-    const shown = mark(got.text, got.sel[1], expected.includes("‸") ? "‸" : "|");
+    const shown = mark(got.text, got.sel, expected.includes("‸") ? "‸" : "|");
     console.log(`FAIL  ${name}\n      expected ${JSON.stringify(expected)}\n      got      ${JSON.stringify(shown)} sel=${got.sel}${error ? `\n      error ${error.message}` : ""}`);
   }
 }
@@ -202,6 +211,58 @@ try {
   await test("types after math", "$x$|", () => type(" y"), "$x$ y|");
   await test("types in table source", "| a |\n|---|\n| 1‸ |", () => type("2"), "| a |\n|---|\n| 12‸ |");
   await test("types in callout", "::: note\nab|\n:::", () => type("c"), "::: note\nabc|\n:::");
+
+  console.log("find and replace");
+  const expectEq = async (expr, want) => {
+    const got = await evaluate(expr);
+    if (got !== want) throw new Error(`${expr} = ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+  };
+  const find = async (query) => {
+    await key("f", { cmd: true });
+    await sleep(30);
+    await type(query);
+  };
+  await test("find selects the match after the caret", "a cat |and a Cat", async () => {
+    await find("cat");
+    await expectEq("document.querySelector('.find-count').textContent", "2 of 2");
+    await expectEq("CSS.highlights.get('find').size + CSS.highlights.get('find-current').size", 2);
+    await key("Escape");
+  }, "a cat and a |Cat|");
+  await test("enter finds the next match, wrapping", "a cat |and a cat", async () => {
+    await find("cat");
+    await key("Enter");
+    await key("Escape");
+  }, "a |cat| and a cat");
+  await test("closing returns to the editor", "x cat|", async () => {
+    await find("cat");
+    await key("Escape");
+    await key("ArrowRight");
+    await type("s");
+  }, "x cats|");
+  await test("match case", "Cat cat|", async () => {
+    await find("cat");
+    await evaluate("document.querySelector('.find-opt[title=\"Match case\"]').click()");
+    await expectEq("document.querySelector('.find-count').textContent", "1 of 1");
+    await key("Escape");
+  }, "Cat |cat|");
+  await test("replace one, then the next is selected", "|a cat and a cat", async () => {
+    await find("cat");
+    await key("f", { cmd: true, alt: true });
+    await sleep(30);
+    await type("dog");
+    await key("Enter");
+    await key("Escape");
+  }, "a dog and a |cat|");
+  await test("replace all is one undo step", "|a cat and a cat", async () => {
+    await find("cat");
+    await key("f", { cmd: true, alt: true });
+    await sleep(30);
+    await type("dog");
+    await key("Enter", { cmd: true });
+    await expectEq("wasmBindings.rinee_text()", "a dog and a dog");
+    await key("Escape");
+    await key("z", { cmd: true });
+  }, "a |cat| and a cat");
 
   if (process.env.SCREENSHOT) {
     const sample = `---\ntitle: Benchmark\n---\n# Summary\n\nOur add-in was {green}**fastest**{/} on 4 of 5 tasks (see @tbl-speed), with ==no corruption==.\n\n::: tip Recommendation\nShip it to the pilot group.\n:::\n\n| Tool | Word | Excel |\n|:--|--:|--:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | 1.4s |\n: Task time {#tbl-speed}\n\nInline $x^2$ and code \`fn()\`, a [link](https://x.y).\n\n- [x] Word\n- [ ] Excel\n\n1. one\n2. two\n\n> A quote.\n\n\`\`\`rust\nfn main() {}\n\`\`\`\n\n---\n\nEnd.`;
