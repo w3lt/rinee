@@ -9,8 +9,8 @@ use std::rc::{Rc, Weak};
 use rinee_core::ast::Document;
 use rinee_core::find::{self, FindOptions};
 use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
-use rinee_core::refs;
 use rinee_core::{Buffer, Color, EditKind, Selection, edit};
+use rinee_core::{outline, refs};
 use serde::Serialize;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -29,6 +29,9 @@ pub struct Status {
     pub dirty: bool,
     pub path: Option<String>,
     pub find: FindStatus,
+    pub outline: Vec<outline::Entry>,
+    /// The outline entry of the section the caret is in.
+    pub section: Option<usize>,
 }
 
 /// Where the open search stands: the current match (0-based) of how many.
@@ -87,6 +90,8 @@ pub struct Editor {
     piece_cache: HashMap<PieceKey, String>,
     /// Block numbers and what references point to, for showing them.
     numbering: refs::Numbering,
+    /// The section last reported to the status listener.
+    section: std::cell::Cell<Option<usize>>,
     doc_path: Option<String>,
     saved_text: String,
     /// The selection when an IME composition started.
@@ -127,6 +132,7 @@ impl Editor {
                 images: HashMap::new(),
                 piece_cache: HashMap::new(),
                 numbering: refs::Numbering::default(),
+                section: Default::default(),
                 doc_path: None,
                 saved_text: String::new(),
                 composing: None,
@@ -161,6 +167,19 @@ impl Editor {
         self.parse();
         edit::insert_block(&mut self.buf, &self.doc, &text);
         self.after_edit();
+    }
+
+    /// Moves the caret to `pos` and scrolls its block to the top.
+    pub fn go_to(&mut self, pos: usize) {
+        self.buf.set_selection(Selection::caret(pos));
+        self.render();
+        self.focus();
+        let i = self.view.partition_point(|b| b.span.start <= pos).saturating_sub(1);
+        if let (Some(el), Some(scroller)) = (self.elems.get(i), self.root.parent_element()) {
+            let top = el.get_bounding_client_rect().top() - scroller.get_bounding_client_rect().top();
+            scroller.set_scroll_top(scroller.scroll_top() + top as i32 - 24);
+        }
+        self.notify();
     }
 
     /// Puts the caret at a viewport point (where something was dropped).
@@ -397,10 +416,29 @@ impl Editor {
         Some(r)
     }
 
+    /// The outline entry of the section the caret is in.
+    fn section(&self, outline: &[outline::Entry]) -> Option<usize> {
+        outline::current(outline, self.buf.selection().head)
+    }
+
+    /// Tells the listener when the caret moved into another section.
+    fn notify_section(&mut self) {
+        self.parse();
+        let outline = outline::outline(&self.doc, &self.numbering);
+        if self.section(&outline) != self.section.get() {
+            self.notify();
+        }
+    }
+
     fn notify(&self) {
         if let Some(f) = &self.on_status {
             let text = self.buf.text();
+            let outline = outline::outline(&self.doc, &self.numbering);
+            let section = self.section(&outline);
+            self.section.set(section);
             f(Status {
+                outline,
+                section,
                 words: text.split_whitespace().count(),
                 chars: text.chars().count(),
                 dirty: self.is_dirty(),
@@ -850,6 +888,7 @@ impl Editor {
         if replaced || self.selection_resolved {
             self.apply_selection();
         }
+        self.notify_section();
     }
 
     fn on_pointer_up(&mut self) {
@@ -857,6 +896,7 @@ impl Editor {
         if self.sync_selection() && (self.render() || self.selection_resolved) {
             self.apply_selection();
         }
+        self.notify_section();
     }
 
     fn on_click(&mut self, e: &MouseEvent) {
