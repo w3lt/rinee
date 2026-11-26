@@ -1,7 +1,7 @@
 //! Editing commands: what Enter, Tab and formatting shortcuts do to the
 //! source, depending on where the caret is.
 
-use crate::ast::{Block, BlockKind, Document};
+use crate::ast::{Align, Block, BlockKind, Cell, Document};
 use crate::buffer::{Buffer, EditKind, Selection};
 use crate::color::Color;
 
@@ -352,6 +352,84 @@ fn quote_prefix(line: &str) -> Option<String> {
     Some(prefix)
 }
 
+/// Lines up the columns of the table holding the caret, as one undo step.
+/// False when the caret is in no table, or the table has more cells in a
+/// row than columns (formatting would drop them).
+pub fn format_table(buf: &mut Buffer, doc: &Document) -> bool {
+    let src = buf.text();
+    let caret = buf.selection().head;
+    let Some((span, t)) = doc.blocks.iter().find_map(|b| match &b.kind {
+        BlockKind::Table(t) if b.span.start <= caret && caret <= b.span.end => Some((b.span.clone(), t)),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let lines: Vec<&str> = src[span.clone()].split('\n').collect();
+    let n = 2 + t.rows.len();
+    let rows: Vec<&Vec<Cell>> = std::iter::once(&t.header).chain(&t.rows).collect();
+    // A row with text after its last column has cells the table drops.
+    let line_end = |i: usize| span.start + lines[..=i].iter().map(|l| l.len() + 1).sum::<usize>() - 1;
+    for (r, row) in rows.iter().enumerate() {
+        let i = if r == 0 { 0 } else { r + 1 };
+        let last = row.iter().rfind(|c| !c.span.is_empty()).map_or(0, |c| c.span.end);
+        if last > 0 && !src[last..line_end(i)].chars().all(|c| c == '|' || c.is_whitespace()) {
+            return false;
+        }
+    }
+    let text = |c: &Cell| &src[c.span.clone()];
+    let width = |s: &str| s.chars().count();
+    let widths: Vec<usize> =
+        (0..t.aligns.len()).map(|c| rows.iter().map(|r| width(text(&r[c]))).max().unwrap_or(0).max(3)).collect();
+    let pad = |s: &str, w: usize, align: Align| {
+        let gap = w - width(s);
+        let (l, r) = match align {
+            Align::Right => (gap, 0),
+            Align::Center => (gap / 2, gap - gap / 2),
+            _ => (0, gap),
+        };
+        format!("{}{s}{}", " ".repeat(l), " ".repeat(r))
+    };
+    // Where each cell's text lands, to keep the caret in its cell.
+    let mut out = String::new();
+    let mut moved: Option<usize> = None;
+    for (r, row) in rows.iter().enumerate() {
+        if r == 1 {
+            let delims: Vec<String> = t.aligns.iter().zip(&widths).map(|(a, &w)| delimiter(*a, w)).collect();
+            out.push_str(&format!("| {} |\n", delims.join(" | ")));
+        }
+        out.push_str("| ");
+        for (c, cell) in row.iter().enumerate() {
+            if c > 0 {
+                out.push_str(" | ");
+            }
+            let padded = pad(text(cell), widths[c], t.aligns[c]);
+            let lead = padded.len() - padded.trim_start().len();
+            if moved.is_none() && cell.span.start <= caret && caret <= cell.span.end && !cell.span.is_empty() {
+                moved = Some(span.start + out.len() + lead + (caret - cell.span.start));
+            }
+            out.push_str(&padded);
+        }
+        out.push_str(" |\n");
+    }
+    out.pop();
+    let end = line_end(n - 1);
+    if src[span.start..end] == out {
+        return true;
+    }
+    let caret = moved.unwrap_or(span.start + (caret - span.start).min(out.len()));
+    buf.replace_with_selection(span.start..end, &out, Selection::caret(caret), EditKind::Other);
+    true
+}
+
+fn delimiter(align: Align, w: usize) -> String {
+    match align {
+        Align::Left => format!(":{}", "-".repeat(w - 1)),
+        Align::Right => format!("{}:", "-".repeat(w - 1)),
+        Align::Center => format!(":{}:", "-".repeat(w - 2)),
+        Align::None => "-".repeat(w),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -537,5 +615,45 @@ mod tests {
     #[test]
     fn paste_normalizes_newlines() {
         assert_eq!(run("a|", |b, _| paste(b, "x\r\ny")), "ax\ny|");
+    }
+
+    fn format(src: &str, caret: usize) -> (bool, String, usize) {
+        let mut buf = Buffer::new(src);
+        buf.set_selection(Selection::caret(caret));
+        let doc = parse(buf.text());
+        let ok = format_table(&mut buf, &doc);
+        (ok, buf.text().to_owned(), buf.selection().head)
+    }
+
+    #[test]
+    fn formats_tables() {
+        let src = "Intro\n\n|Tool|Time|Note|\n|:-|-:|:-:|\n|Ours|1.2s|fast|\n|Theirs|10s|\n: Speed {#tbl}\n\nAfter";
+        let caret = src.find("Theirs").unwrap() + 2;
+        let (ok, text, at) = format(src, caret);
+        assert!(ok);
+        assert_eq!(
+            text,
+            "Intro\n\n| Tool   | Time | Note |\n| :----- | ---: | :--: |\n| Ours   | 1.2s | fast |\n| Theirs |  10s |      |\n: Speed {#tbl}\n\nAfter"
+        );
+        assert_eq!(&text[at - 2..at + 4], "Theirs", "the caret stays in its cell");
+        // Already formatted: nothing to undo.
+        let mut buf = Buffer::new(text.clone());
+        buf.set_selection(Selection::caret(at));
+        assert!(format_table(&mut buf, &parse(&text)));
+        assert!(!buf.can_undo());
+    }
+
+    #[test]
+    fn keeps_escaped_pipes_and_wide_text() {
+        let (ok, text, _) = format("a|b\n-|-\n`x|y`|é\\|\n", 0);
+        assert!(ok);
+        assert_eq!(text, "| a     | b   |\n| ----- | --- |\n| `x|y` | é\\| |\n");
+    }
+
+    #[test]
+    fn leaves_tables_with_extra_cells_and_other_blocks_alone() {
+        let src = "| a | b |\n|---|---|\n| 1 | 2 | 3 |";
+        assert_eq!(format(src, 0), (false, src.to_owned(), 0));
+        assert!(!format("text", 0).0);
     }
 }
