@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- rinee app icon. Regenerate the bundle icons from a 1024px render of this file. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2d4f9e"/>
+      <stop offset="1" stop-color="#15275a"/>
+    </linearGradient>
+    <linearGradient id="sheet" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#f2eee5"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#050b1f" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="url(#bg)"/>
+  <g filter="url(#shadow)">
+    <path d="M318 214 H626 L726 314 V790 a24 24 0 0 1 -24 24 H318 a24 24 0 0 1 -24 -24 V238 a24 24 0 0 1 24 -24 Z" fill="url(#sheet)"/>
+  </g>
+  <path d="M626 214 V290 a24 24 0 0 0 24 24 H726 Z" fill="#dcd5c4"/>
+  <text x="352" y="580" font-family="Iowan Old Style, Charter, Georgia, serif" font-weight="700" font-size="400" fill="#15275a">r</text>
+  <rect x="536" y="350" width="22" height="262" rx="11" fill="#f5b400"/>
+  <rect x="352" y="652" width="300" height="20" rx="10" fill="#c7cede"/>
+  <rect x="352" y="704" width="250" height="20" rx="10" fill="#c7cede"/>
+  <rect x="352" y="756" width="170" height="20" rx="10" fill="#c7cede"/>
+</svg>
