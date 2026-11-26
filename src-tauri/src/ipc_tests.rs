@@ -5,13 +5,19 @@ use serde_json::{Value, json};
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets};
 use tauri::webview::InvokeRequest;
-use tauri::{Manager, WebviewWindow, WebviewWindowBuilder};
+use tauri::{Listener, Manager, WebviewWindow, WebviewWindowBuilder};
 
-use crate::{AppState, handlers};
+use crate::{AppState, DataDir, handlers};
 
 fn app() -> (tauri::App<MockRuntime>, WebviewWindow<MockRuntime>) {
+    app_in(temp_dir("data"))
+}
+
+/// An app keeping its own files in `data`.
+fn app_in(data: std::path::PathBuf) -> (tauri::App<MockRuntime>, WebviewWindow<MockRuntime>) {
     let app = mock_builder()
         .manage(AppState::default())
+        .manage(DataDir(data))
         .invoke_handler(handlers())
         .build(mock_context(noop_assets()))
         .expect("mock app");
@@ -125,4 +131,40 @@ fn dirty_flag_and_pending_open() {
     assert!(*app.state::<AppState>().dirty.lock().unwrap());
     assert_eq!(call(&w, "take_pending_open", json!({})).unwrap(), Value::Null);
     call(&w, "set_title", json!({ "title": "doc.md — rinee" })).unwrap();
+}
+
+#[test]
+fn recovery_round_trip() {
+    let dir = temp_dir("recovery");
+    let (_app, w) = app_in(dir.clone());
+    assert_eq!(call(&w, "take_recovery", json!({})).unwrap(), Value::Null);
+    call(&w, "save_recovery", json!({ "path": "/d/a.md", "text": "unsaved" })).unwrap();
+    assert_eq!(call(&w, "take_recovery", json!({})).unwrap(), json!({ "path": "/d/a.md", "text": "unsaved" }));
+    call(&w, "clear_recovery", json!({})).unwrap();
+    assert_eq!(call(&w, "take_recovery", json!({})).unwrap(), Value::Null);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn recent_documents() {
+    let dir = temp_dir("recent");
+    let (app, w) = app_in(dir.clone());
+    for path in ["/w/report/notes.md", "/w/plan/notes.md", "/w/report/notes.md"] {
+        call(&w, "add_recent", json!({ "path": path })).unwrap();
+    }
+    let saved: Vec<String> = serde_json::from_slice(&std::fs::read(dir.join("recent.json")).unwrap()).unwrap();
+    assert_eq!(saved, ["/w/report/notes.md", "/w/plan/notes.md"]);
+    let listed = app.state::<AppState>().recent.lock().unwrap().clone();
+    assert_eq!(listed, saved);
+
+    // Choosing one asks the frontend to open it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.listen("open-file", move |e| tx.send(e.payload().to_owned()).unwrap());
+    crate::on_menu(app.handle(), "recent:1");
+    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap(), "\"/w/plan/notes.md\"");
+
+    crate::on_menu(app.handle(), "clear_recent");
+    assert!(app.state::<AppState>().recent.lock().unwrap().is_empty());
+    assert_eq!(std::fs::read_to_string(dir.join("recent.json")).unwrap(), "[]");
+    std::fs::remove_dir_all(dir).ok();
 }
