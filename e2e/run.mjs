@@ -92,6 +92,7 @@ const KEYS = {
   g: { code: "KeyG", keyCode: 71 },
   z: { code: "KeyZ", keyCode: 90 },
   o: { code: "KeyO", keyCode: 79 },
+  t: { code: "KeyT", keyCode: 84 },
 };
 
 async function key(name, { shift = false, alt = false, cmd = false } = {}) {
@@ -231,6 +232,9 @@ try {
   await test("types after math", "$x$|", () => type(" y"), "$x$ y|");
   await test("types in table source", "| a |\n|---|\n| 1‸ |", () => type("2"), "| a |\n|---|\n| 12‸ |");
   await test("types in callout", "::: note\nab|\n:::", () => type("c"), "::: note\nabc|\n:::");
+  await test("formats the table at the caret", "|a|bb|\n|-|-:|\n|1‸|2|", async () => {
+    await key("t", { cmd: true, alt: true });
+  }, "| a   |  bb |\n| --- | --: |\n| 1‸   |   2 |");
   await test("types across highlighted code", "```js\nlet a| = \"s\";\n```", async () => {
     await type("b");
     for (let i = 0; i < 3; i++) await key("ArrowRight");
