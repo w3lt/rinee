@@ -1,0 +1,778 @@
+//! Inline parsing: emphasis, code, math, color tags, links, images,
+//! references, footnote references, escapes and line breaks.
+//!
+//! The input is a list of source ranges (one per line of a paragraph, with
+//! container prefixes such as `> ` already excluded). They are joined with
+//! `\n` into a virtual string for parsing, and spans are mapped back to source
+//! offsets at the end.
+
+use crate::ast::{Inline, InlineKind, Span};
+use crate::color::Color;
+
+/// Parses the inline content made of `segments` of `src`.
+pub fn parse_inlines(src: &str, segments: &[Span]) -> Vec<Inline> {
+    let mapper = Mapper::new(segments);
+    let text: String = {
+        let mut t = String::new();
+        for (i, s) in segments.iter().enumerate() {
+            if i > 0 {
+                t.push('\n');
+            }
+            t.push_str(&src[s.clone()]);
+        }
+        t
+    };
+    let mut inlines = Parser { v: &text, toks: Vec::new() }.run();
+    for i in &mut inlines {
+        mapper.map_inline(i);
+    }
+    inlines
+}
+
+/// Maps offsets in the joined virtual string back to source offsets.
+struct Mapper {
+    /// (virtual start, source start, length) per segment.
+    segs: Vec<(usize, usize, usize)>,
+}
+
+impl Mapper {
+    fn new(segments: &[Span]) -> Self {
+        let mut v = 0;
+        let segs = segments
+            .iter()
+            .map(|s| {
+                let entry = (v, s.start, s.len());
+                v += s.len() + 1;
+                entry
+            })
+            .collect();
+        Self { segs }
+    }
+
+    fn map(&self, v: usize) -> usize {
+        let i = self.segs.partition_point(|&(vs, _, _)| vs <= v).saturating_sub(1);
+        match self.segs.get(i) {
+            Some(&(vs, ss, len)) => ss + (v - vs).min(len),
+            None => v,
+        }
+    }
+
+    fn map_span(&self, s: &Span) -> Span {
+        self.map(s.start)..self.map_end(s.end)
+    }
+
+    /// Ends map to the end of the previous segment rather than the start of
+    /// the next one when they fall on a joining newline.
+    fn map_end(&self, v: usize) -> usize {
+        let i = self.segs.partition_point(|&(vs, _, _)| vs < v).saturating_sub(1);
+        match self.segs.get(i) {
+            Some(&(vs, ss, len)) if v > vs => {
+                if v - vs > len {
+                    // The span ends just after the joining newline, which
+                    // directly follows the segment in the source.
+                    ss + len + 1
+                } else {
+                    ss + (v - vs)
+                }
+            }
+            _ => self.map(v),
+        }
+    }
+
+    fn map_inline(&self, i: &mut Inline) {
+        i.span = self.map_span(&i.span);
+        match &mut i.kind {
+            InlineKind::Code { content, .. } | InlineKind::Math { content, .. } => {
+                *content = self.map_span(content);
+            }
+            InlineKind::Emph(c)
+            | InlineKind::Strong(c)
+            | InlineKind::Strike(c)
+            | InlineKind::Highlight(c)
+            | InlineKind::Color { children: c, .. }
+            | InlineKind::Link { children: c, .. } => {
+                for child in c {
+                    self.map_inline(child);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Delim {
+    ch: u8,
+    start: usize,
+    len: usize,
+    orig: usize,
+    can_open: bool,
+    can_close: bool,
+}
+
+#[derive(Debug)]
+enum Tok {
+    Node(Inline),
+    Text(Span),
+    Delim(Delim),
+    ColorOpen { span: Span, color: Color, background: bool },
+    BracketOpen { span: Span, image: bool, active: bool },
+}
+
+struct Parser<'a> {
+    v: &'a str,
+    toks: Vec<Tok>,
+}
+
+const SPECIAL: &[u8] = b"\\\n`$*_~={![]<@";
+
+impl<'a> Parser<'a> {
+    fn run(mut self) -> Vec<Inline> {
+        let b = self.v.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            i = match b[i] {
+                b'\\' => self.backslash(i),
+                b'\n' => self.newline(i),
+                b'`' => self.code(i),
+                b'$' => self.math(i),
+                b'*' | b'_' | b'~' | b'=' => self.delim(i),
+                b'{' => self.brace(i),
+                b'!' if b.get(i + 1) == Some(&b'[') => {
+                    self.toks.push(Tok::BracketOpen { span: i..i + 2, image: true, active: true });
+                    i + 2
+                }
+                b'[' => self.open_bracket(i),
+                b']' => self.close_bracket(i),
+                b'<' => self.autolink(i),
+                b'@' => self.reference(i),
+                _ => {
+                    let end = b[i + 1..]
+                        .iter()
+                        .position(|c| SPECIAL.contains(c))
+                        .map_or(b.len(), |p| i + 1 + p);
+                    self.text(i..end);
+                    end
+                }
+            };
+        }
+        let toks = std::mem::take(&mut self.toks);
+        let mut toks = toks;
+        process_emphasis(&mut toks, 0, self.v);
+        to_inlines(toks, self.v)
+    }
+
+    fn text(&mut self, span: Span) {
+        if let Some(Tok::Text(prev)) = self.toks.last_mut()
+            && prev.end == span.start
+        {
+            prev.end = span.end;
+            return;
+        }
+        self.toks.push(Tok::Text(span));
+    }
+
+    fn node(&mut self, kind: InlineKind, span: Span) {
+        self.toks.push(Tok::Node(Inline { kind, span }));
+    }
+
+    fn backslash(&mut self, i: usize) -> usize {
+        let next = self.v[i + 1..].chars().next();
+        match next {
+            Some('\n') => {
+                self.node(InlineKind::HardBreak, i..i + 2);
+                i + 2
+            }
+            Some(c) if c.is_ascii_punctuation() => {
+                self.node(InlineKind::Escape(c), i..i + 2);
+                i + 2
+            }
+            _ => {
+                self.text(i..i + 1);
+                i + 1
+            }
+        }
+    }
+
+    fn newline(&mut self, i: usize) -> usize {
+        let spaces = self.v[..i].bytes().rev().take_while(|&c| c == b' ').count();
+        if spaces >= 2
+            && let Some(Tok::Text(prev)) = self.toks.last_mut()
+            && prev.end == i
+        {
+            prev.end -= spaces;
+            let start = prev.end;
+            if prev.start == prev.end {
+                self.toks.pop();
+            }
+            self.node(InlineKind::HardBreak, start..i + 1);
+        } else {
+            self.node(InlineKind::SoftBreak, i..i + 1);
+        }
+        i + 1
+    }
+
+    fn code(&mut self, i: usize) -> usize {
+        let b = self.v.as_bytes();
+        let n = run_len(b, i, b'`');
+        let mut j = i + n;
+        while j < b.len() {
+            if b[j] == b'`' {
+                let m = run_len(b, j, b'`');
+                if m == n {
+                    let mut content = i + n..j;
+                    let raw = &self.v[content.clone()];
+                    if raw.len() >= 2 && raw.starts_with(' ') && raw.ends_with(' ') && raw.trim() != "" {
+                        content = content.start + 1..content.end - 1;
+                    }
+                    let code = self.v[content.clone()].replace('\n', " ");
+                    self.node(InlineKind::Code { code, content }, i..j + n);
+                    return j + n;
+                }
+                j += m;
+            } else {
+                j += 1;
+            }
+        }
+        self.text(i..i + n);
+        i + n
+    }
+
+    fn math(&mut self, i: usize) -> usize {
+        let b = self.v.as_bytes();
+        let opens = matches!(b.get(i + 1), Some(c) if !c.is_ascii_whitespace() && *c != b'$');
+        if opens {
+            let mut j = i + 1;
+            while j < b.len() {
+                match b[j] {
+                    b'\\' => j += 2,
+                    b'$' => {
+                        let before_ok = !b[j - 1].is_ascii_whitespace();
+                        let after_ok = !matches!(b.get(j + 1), Some(c) if c.is_ascii_digit());
+                        if before_ok && after_ok {
+                            let content = i + 1..j;
+                            let math = self.v[content.clone()].to_owned();
+                            self.node(InlineKind::Math { math, content }, i..j + 1);
+                            return j + 1;
+                        }
+                        j += 1;
+                    }
+                    _ => j += 1,
+                }
+            }
+        }
+        self.text(i..i + 1);
+        i + 1
+    }
+
+    fn delim(&mut self, i: usize) -> usize {
+        let b = self.v.as_bytes();
+        let ch = b[i];
+        let n = run_len(b, i, ch);
+        if matches!(ch, b'~' | b'=') && n != 2 {
+            self.text(i..i + n);
+            return i + n;
+        }
+        let before = self.v[..i].chars().next_back().unwrap_or(' ');
+        let after = self.v[i + n..].chars().next().unwrap_or(' ');
+        let left = !after.is_whitespace() && (!is_punct(after) || before.is_whitespace() || is_punct(before));
+        let right = !before.is_whitespace() && (!is_punct(before) || after.is_whitespace() || is_punct(after));
+        let (can_open, can_close) = if ch == b'_' {
+            (left && (!right || is_punct(before)), right && (!left || is_punct(after)))
+        } else {
+            (left, right)
+        };
+        self.toks.push(Tok::Delim(Delim { ch, start: i, len: n, orig: n, can_open, can_close }));
+        i + n
+    }
+
+    /// `{color}`, `{bg:color}` and `{/}`.
+    fn brace(&mut self, i: usize) -> usize {
+        let rest = &self.v[i + 1..];
+        let close = rest.find(['}', '\n', '{']).filter(|&p| rest.as_bytes()[p] == b'}' && p <= 64);
+        if let Some(p) = close {
+            let inner = &rest[..p];
+            let end = i + p + 2;
+            if inner == "/" {
+                if self.close_color(i..end) {
+                    return end;
+                }
+            } else {
+                let (background, spec) = match inner.strip_prefix("bg:") {
+                    Some(s) => (true, s),
+                    None => (false, inner),
+                };
+                if let Some(color) = Color::parse(spec) {
+                    self.toks.push(Tok::ColorOpen { span: i..end, color, background });
+                    return end;
+                }
+            }
+        }
+        self.text(i..i + 1);
+        i + 1
+    }
+
+    fn close_color(&mut self, close: Span) -> bool {
+        let Some(o) = self.toks.iter().rposition(|t| matches!(t, Tok::ColorOpen { .. })) else {
+            return false;
+        };
+        process_emphasis(&mut self.toks, o + 1, self.v);
+        let children = to_inlines(self.toks.drain(o + 1..).collect(), self.v);
+        let Some(Tok::ColorOpen { span, color, background }) = self.toks.pop() else { unreachable!() };
+        self.node(InlineKind::Color { color, background, children }, span.start..close.end);
+        true
+    }
+
+    fn open_bracket(&mut self, i: usize) -> usize {
+        let b = self.v.as_bytes();
+        if b.get(i + 1) == Some(&b'^') {
+            let id_len = b[i + 2..].iter().take_while(|c| is_label_byte(**c)).count();
+            if id_len > 0 && b.get(i + 2 + id_len) == Some(&b']') {
+                let id = self.v[i + 2..i + 2 + id_len].to_owned();
+                let end = i + 3 + id_len;
+                self.node(InlineKind::FootnoteRef(id), i..end);
+                return end;
+            }
+        }
+        self.toks.push(Tok::BracketOpen { span: i..i + 1, image: false, active: true });
+        i + 1
+    }
+
+    fn close_bracket(&mut self, i: usize) -> usize {
+        let Some(o) = self.toks.iter().rposition(|t| matches!(t, Tok::BracketOpen { .. })) else {
+            self.text(i..i + 1);
+            return i + 1;
+        };
+        let Tok::BracketOpen { span: open, image, active } = &self.toks[o] else { unreachable!() };
+        let (open, image, active) = (open.clone(), *image, *active);
+        let dest = if active { parse_destination(self.v, i + 1) } else { None };
+        let Some((url, mut end)) = dest else {
+            // Not a link: the opener becomes literal text.
+            self.toks[o] = Tok::Text(open);
+            self.text(i..i + 1);
+            return i + 1;
+        };
+        process_emphasis(&mut self.toks, o + 1, self.v);
+        let children = to_inlines(self.toks.drain(o + 1..).collect(), self.v);
+        self.toks.pop();
+        if image {
+            let (attrs, id) = match parse_attrs(self.v, end) {
+                Some((attrs, id, attr_end)) => {
+                    end = attr_end;
+                    (attrs, id)
+                }
+                None => (Vec::new(), None),
+            };
+            let alt = crate::ast::plain_text(&children);
+            self.node(InlineKind::Image { url, alt, attrs, id }, open.start..end);
+        } else {
+            // Links cannot contain links.
+            for t in &mut self.toks {
+                if let Tok::BracketOpen { image: false, active, .. } = t {
+                    *active = false;
+                }
+            }
+            self.node(InlineKind::Link { url, children }, open.start..end);
+        }
+        end
+    }
+
+    fn autolink(&mut self, i: usize) -> usize {
+        let rest = &self.v[i + 1..];
+        if let Some(p) = rest.find(['>', '<', ' ', '\n']).filter(|&p| rest.as_bytes()[p] == b'>') {
+            let inner = &rest[..p];
+            let is_uri = inner
+                .split_once(':')
+                .is_some_and(|(scheme, _)| {
+                    (2..=32).contains(&scheme.len())
+                        && scheme.as_bytes()[0].is_ascii_alphabetic()
+                        && scheme.bytes().all(|c| c.is_ascii_alphanumeric() || b"+.-".contains(&c))
+                });
+            let is_email = !is_uri && inner.contains('@') && !inner.starts_with('@') && !inner.ends_with('@');
+            if is_uri || is_email {
+                let content = i + 1..i + 1 + p;
+                let url = if is_email { format!("mailto:{inner}") } else { inner.to_owned() };
+                let child = Inline { kind: InlineKind::Text(inner.to_owned()), span: content };
+                self.node(InlineKind::Link { url, children: vec![child] }, i..i + p + 2);
+                return i + p + 2;
+            }
+        }
+        self.text(i..i + 1);
+        i + 1
+    }
+
+    fn reference(&mut self, i: usize) -> usize {
+        let before = self.v[..i].chars().next_back();
+        let b = self.v.as_bytes();
+        if before.is_none_or(|c| !c.is_alphanumeric() && c != '_')
+            && b.get(i + 1).is_some_and(|c| c.is_ascii_alphanumeric())
+        {
+            let mut len = b[i + 1..].iter().take_while(|c| is_label_byte(**c)).count();
+            while len > 0 && matches!(b[i + len], b'.' | b':' | b'-') {
+                len -= 1;
+            }
+            let label = self.v[i + 1..i + 1 + len].to_owned();
+            self.node(InlineKind::Ref(label), i..i + 1 + len);
+            return i + 1 + len;
+        }
+        self.text(i..i + 1);
+        i + 1
+    }
+}
+
+fn run_len(b: &[u8], i: usize, ch: u8) -> usize {
+    b[i..].iter().take_while(|&&c| c == ch).count()
+}
+
+fn is_punct(c: char) -> bool {
+    c.is_ascii_punctuation() || (!c.is_alphanumeric() && !c.is_whitespace())
+}
+
+pub(crate) fn is_label_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || b"_-:.".contains(&c)
+}
+
+/// Parses `(url "title")` starting at `i`; returns the url and the end offset.
+fn parse_destination(v: &str, i: usize) -> Option<(String, usize)> {
+    let b = v.as_bytes();
+    if b.get(i) != Some(&b'(') {
+        return None;
+    }
+    let mut j = i + 1;
+    let skip_ws = |j: &mut usize| {
+        while *j < b.len() && matches!(b[*j], b' ' | b'\t' | b'\n') {
+            *j += 1;
+        }
+    };
+    skip_ws(&mut j);
+    let url;
+    if b.get(j) == Some(&b'<') {
+        let p = v[j + 1..].find(['>', '\n'])?;
+        if b[j + 1 + p] != b'>' {
+            return None;
+        }
+        url = v[j + 1..j + 1 + p].to_owned();
+        j += p + 2;
+    } else {
+        let start = j;
+        let mut depth = 0usize;
+        while j < b.len() {
+            match b[j] {
+                b'\\' if j + 1 < b.len() => j += 2,
+                b'(' => {
+                    depth += 1;
+                    j += 1;
+                }
+                b')' if depth == 0 => break,
+                b')' => {
+                    depth -= 1;
+                    j += 1;
+                }
+                c if c.is_ascii_whitespace() => break,
+                _ => j += 1,
+            }
+        }
+        url = unescape(&v[start..j]);
+    }
+    skip_ws(&mut j);
+    if let Some(&q) = b.get(j).filter(|c| matches!(c, b'"' | b'\'')) {
+        let p = v[j + 1..].find(q as char)?;
+        j += p + 2;
+        skip_ws(&mut j);
+    }
+    (b.get(j) == Some(&b')')).then(|| (url, j + 1))
+}
+
+/// Parses `{#id key=value key="quoted value"}` at `i`.
+type Attrs = (Vec<(String, String)>, Option<String>, usize);
+
+pub(crate) fn parse_attrs(v: &str, i: usize) -> Option<Attrs> {
+    let rest = v.get(i..)?.strip_prefix('{')?;
+    let end = rest.find(['}', '\n'])?;
+    if rest.as_bytes()[end] != b'}' {
+        return None;
+    }
+    let inner = &rest[..end];
+    let mut attrs = Vec::new();
+    let mut id = None;
+    let mut s = inner.trim_start();
+    while !s.is_empty() {
+        if let Some(r) = s.strip_prefix('#') {
+            let len = r.bytes().take_while(|c| is_label_byte(*c)).count();
+            if len == 0 {
+                return None;
+            }
+            id = Some(r[..len].to_owned());
+            s = &r[len..];
+        } else {
+            let eq = s.find('=')?;
+            let key = &s[..eq];
+            if key.is_empty() || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
+                return None;
+            }
+            let r = &s[eq + 1..];
+            let (value, rest) = if let Some(q) = r.strip_prefix('"') {
+                let p = q.find('"')?;
+                (&q[..p], &q[p + 1..])
+            } else {
+                let p = r.find(char::is_whitespace).unwrap_or(r.len());
+                (&r[..p], &r[p..])
+            };
+            attrs.push((key.to_owned(), value.to_owned()));
+            s = rest;
+        }
+        if !s.is_empty() && !s.starts_with(char::is_whitespace) {
+            return None;
+        }
+        s = s.trim_start();
+    }
+    Some((attrs, id, i + end + 2))
+}
+
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.peek().is_some_and(|n| n.is_ascii_punctuation()) {
+            out.push(chars.next().unwrap());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The CommonMark "process emphasis" procedure, extended with `~~` and `==`.
+fn process_emphasis(toks: &mut Vec<Tok>, bottom: usize, v: &str) {
+    let mut c = bottom;
+    while c < toks.len() {
+        let (ch, c_len, c_orig, c_can_open) = match &toks[c] {
+            Tok::Delim(d) if d.can_close && d.len > 0 => (d.ch, d.len, d.orig, d.can_open),
+            _ => {
+                c += 1;
+                continue;
+            }
+        };
+        let opener = (bottom..c).rev().find(|&o| match &toks[o] {
+            Tok::Delim(d) if d.ch == ch && d.can_open && d.len > 0 => {
+                if matches!(ch, b'~' | b'=') {
+                    return d.len == 2 && c_len == 2;
+                }
+                let odd_match = (d.can_close || c_can_open)
+                    && (d.orig + c_orig) % 3 == 0
+                    && !(d.orig % 3 == 0 && c_orig % 3 == 0);
+                !odd_match
+            }
+            _ => false,
+        });
+        let Some(o) = opener else {
+            c += 1;
+            continue;
+        };
+        let Tok::Delim(od) = &toks[o] else { unreachable!() };
+        let k = if matches!(ch, b'~' | b'=') || (od.len >= 2 && c_len >= 2) { 2 } else { 1 };
+        let children = to_inlines(toks.drain(o + 1..c).collect(), v);
+        let Tok::Delim(od) = &mut toks[o] else { unreachable!() };
+        od.len -= k;
+        let start = od.start + od.len;
+        let opener_empty = od.len == 0;
+        let Tok::Delim(cd) = &mut toks[o + 1] else { unreachable!() };
+        let end = cd.start + k;
+        cd.start += k;
+        cd.len -= k;
+        let closer_empty = cd.len == 0;
+        let kind = match (ch, k) {
+            (b'~', _) => InlineKind::Strike(children),
+            (b'=', _) => InlineKind::Highlight(children),
+            (_, 1) => InlineKind::Emph(children),
+            _ => InlineKind::Strong(children),
+        };
+        toks.insert(o + 1, Tok::Node(Inline { kind, span: start..end }));
+        c = o + 2;
+        if opener_empty {
+            toks.remove(o);
+            c -= 1;
+        }
+        if closer_empty {
+            toks.remove(c);
+        }
+    }
+}
+
+/// Turns leftover tokens into inlines; unmatched markers become text.
+fn to_inlines(toks: Vec<Tok>, v: &str) -> Vec<Inline> {
+    let mut out: Vec<Inline> = Vec::new();
+    let push_text = |out: &mut Vec<Inline>, span: Span| {
+        if span.is_empty() {
+            return;
+        }
+        if let Some(Inline { kind: InlineKind::Text(t), span: prev }) = out.last_mut()
+            && prev.end == span.start
+        {
+            t.push_str(&v[span.clone()]);
+            prev.end = span.end;
+            return;
+        }
+        out.push(Inline { kind: InlineKind::Text(v[span.clone()].to_owned()), span });
+    };
+    for t in toks {
+        match t {
+            Tok::Node(n) => out.push(n),
+            Tok::Text(span) | Tok::ColorOpen { span, .. } | Tok::BracketOpen { span, .. } => push_text(&mut out, span),
+            Tok::Delim(d) => push_text(&mut out, d.start..d.start + d.len),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use InlineKind::*;
+
+    fn parse(s: &str) -> Vec<Inline> {
+        parse_inlines(s, &[0..s.len()])
+    }
+
+    /// A compact rendering of the tree for assertions.
+    fn show(inlines: &[Inline]) -> String {
+        inlines
+            .iter()
+            .map(|i| match &i.kind {
+                Text(t) => t.clone(),
+                Escape(c) => format!("\\{c}"),
+                SoftBreak => "<sb>".into(),
+                HardBreak => "<br>".into(),
+                Code { code, .. } => format!("<code {code}>"),
+                Math { math, .. } => format!("<math {math}>"),
+                Emph(c) => format!("<em {}>", show(c)),
+                Strong(c) => format!("<strong {}>", show(c)),
+                Strike(c) => format!("<del {}>", show(c)),
+                Highlight(c) => format!("<mark {}>", show(c)),
+                InlineKind::Color { color, background, children } => {
+                    format!("<{} {} {}>", if *background { "bg" } else { "fg" }, color.to_hex(), show(children))
+                }
+                Link { url, children } => format!("<a {url} {}>", show(children)),
+                Image { url, alt, attrs, id } => format!("<img {url} {alt} {attrs:?} {id:?}>"),
+                Ref(l) => format!("<ref {l}>"),
+                FootnoteRef(id) => format!("<fn {id}>"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn plain_text() {
+        assert_eq!(show(&parse("hello world")), "hello world");
+    }
+
+    #[test]
+    fn emphasis_and_strong() {
+        assert_eq!(show(&parse("a *b* **c** d")), "a <em b> <strong c> d");
+        assert_eq!(show(&parse("_a_ __b__")), "<em a> <strong b>");
+        assert_eq!(show(&parse("***x***")), "<em <strong x>>");
+        assert_eq!(show(&parse("**a *b* c**")), "<strong a <em b> c>");
+    }
+
+    #[test]
+    fn unmatched_delimiters_stay_text() {
+        assert_eq!(show(&parse("a * b")), "a * b");
+        assert_eq!(show(&parse("**a")), "**a");
+        assert_eq!(show(&parse("2*3*4")), "2<em 3>4");
+    }
+
+    #[test]
+    fn intraword_underscore_is_literal() {
+        assert_eq!(show(&parse("snake_case_name")), "snake_case_name");
+    }
+
+    #[test]
+    fn strike_and_highlight() {
+        assert_eq!(show(&parse("~~gone~~ ==hot==")), "<del gone> <mark hot>");
+        assert_eq!(show(&parse("a == b")), "a == b");
+        assert_eq!(show(&parse("~x~")), "~x~");
+    }
+
+    #[test]
+    fn code_spans() {
+        assert_eq!(show(&parse("use `a*b*c` here")), "use <code a*b*c> here");
+        assert_eq!(show(&parse("`` a`b ``")), "<code a`b>");
+        assert_eq!(show(&parse("`open")), "`open");
+    }
+
+    #[test]
+    fn inline_math() {
+        assert_eq!(show(&parse("so $x^2 + 1$ holds")), "so <math x^2 + 1> holds");
+        assert_eq!(show(&parse("costs $5 and $6")), "costs $5 and $6");
+        assert_eq!(show(&parse("$a*b*c$")), "<math a*b*c>");
+    }
+
+    #[test]
+    fn color_tags() {
+        assert_eq!(show(&parse("{red}hi{/}")), "<fg #ff0000 hi>");
+        assert_eq!(show(&parse("{#e33}a{/}")), "<fg #ee3333 a>");
+        assert_eq!(show(&parse("{bg:yellow}a{/}")), "<bg #ffff00 a>");
+        assert_eq!(show(&parse("{rgb(1, 2, 3)}a{/}")), "<fg #010203 a>");
+        assert_eq!(
+            show(&parse("{blue}out {red}in{/} out{/}")),
+            "<fg #0000ff out <fg #ff0000 in> out>"
+        );
+        assert_eq!(show(&parse("{red}**b**{/}")), "<fg #ff0000 <strong b>>");
+    }
+
+    #[test]
+    fn non_color_braces_are_text() {
+        assert_eq!(show(&parse("{hello} world")), "{hello} world");
+        assert_eq!(show(&parse("{red} never closed")), "{red} never closed");
+        assert_eq!(show(&parse("stray {/}")), "stray {/}");
+        assert_eq!(show(&parse("\\{red}x{/}")), "\\{red}x{/}");
+    }
+
+    #[test]
+    fn links_and_images() {
+        assert_eq!(show(&parse("[a *b*](http://x.y)")), "<a http://x.y a <em b>>");
+        assert_eq!(show(&parse("[t](<a b> \"title\")")), "<a a b t>");
+        assert_eq!(show(&parse("[not a link]")), "[not a link]");
+        assert_eq!(
+            show(&parse("![Speed](img/s.png){width=60% #fig-speed}")),
+            "<img img/s.png Speed [(\"width\", \"60%\")] Some(\"fig-speed\")>"
+        );
+        assert_eq!(show(&parse("<https://a.b>")), "<a https://a.b https://a.b>");
+        assert_eq!(show(&parse("<me@x.io>")), "<a mailto:me@x.io me@x.io>");
+    }
+
+    #[test]
+    fn references_and_footnotes() {
+        assert_eq!(show(&parse("see @tbl-speed.")), "see <ref tbl-speed>.");
+        assert_eq!(show(&parse("mail a@b.c")), "mail a@b.c");
+        assert_eq!(show(&parse("claim[^1] here")), "claim<fn 1> here");
+    }
+
+    #[test]
+    fn escapes_and_breaks() {
+        assert_eq!(show(&parse("\\*no\\*")), "\\*no\\*");
+        assert_eq!(show(&parse("a\nb")), "a<sb>b");
+        assert_eq!(show(&parse("a  \nb")), "a<br>b");
+        assert_eq!(show(&parse("a\\\nb")), "a<br>b");
+    }
+
+    #[test]
+    fn spans_cover_source() {
+        let src = "a **b** c";
+        let inl = parse(src);
+        assert_eq!(inl[1].span, 2..7);
+        assert_eq!(inl[1].children()[0].span, 4..5);
+    }
+
+    #[test]
+    fn spans_map_across_segments() {
+        // Two quote lines: "> *a" and "> b*"
+        let src = "> *a\n> b*";
+        let inl = parse_inlines(src, &[2..4, 7..9]);
+        assert_eq!(show(&inl), "<em a<sb>b>");
+        assert_eq!(inl[0].span, 2..9);
+        let kids = inl[0].children();
+        assert_eq!(kids[0].span, 3..4);
+        assert_eq!(kids[1].span, 4..5);
+        assert_eq!(kids[2].span, 7..8);
+    }
+}
