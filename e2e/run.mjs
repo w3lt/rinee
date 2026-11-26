@@ -175,6 +175,12 @@ try {
   await evaluate("document.querySelector('.editor').focus()");
 
   console.log("typing");
+  await test("an empty document invites writing", "|", async () => {
+    const placeholder = "getComputedStyle(document.querySelector('.editor'), '::before').content";
+    if ((await evaluate(placeholder)) !== '"Start writing…"') throw new Error("no placeholder");
+    await type("a");
+    if ((await evaluate(placeholder)) !== "none") throw new Error("placeholder stays");
+  }, "a|");
   await test("types into an empty document", "|", () => type("hello"), "hello|");
   await test("types unicode", "|", () => type("héllo 世界 😀"), "héllo 世界 😀|");
   await test("types inside a word", "ab|cd", () => type("X"), "abX|cd");
