@@ -1,6 +1,8 @@
 //! Editing commands: what Enter, Tab and formatting shortcuts do to the
 //! source, depending on where the caret is.
 
+use std::ops::Range;
+
 use crate::ast::{Align, Block, BlockKind, Cell, Document};
 use crate::buffer::{Buffer, EditKind, Selection};
 use crate::color::Color;
@@ -196,6 +198,11 @@ pub fn paste(buf: &mut Buffer, text: &str) {
 /// is blank, otherwise after the top-level block holding the caret, with
 /// blank lines around it as needed. The caret ends after it.
 pub fn insert_block(buf: &mut Buffer, doc: &Document, text: &str) {
+    insert_block_selecting(buf, doc, text, text.len()..text.len());
+}
+
+/// Like `insert_block`, but selects `sel` (offsets within `text`) after.
+pub fn insert_block_selecting(buf: &mut Buffer, doc: &Document, text: &str, sel: Range<usize>) {
     let src = buf.text();
     let caret = buf.selection().range().end;
     let (ls, le) = (line_start(src, caret), line_end(src, caret));
@@ -223,11 +230,11 @@ pub fn insert_block(buf: &mut Buffer, doc: &Document, text: &str) {
     } else {
         "\n\n"
     };
-    let caret = start + prefix.len() + text.len();
+    let at = start + prefix.len();
     buf.replace_with_selection(
         start..end,
         &format!("{prefix}{text}{suffix}"),
-        Selection::caret(caret),
+        Selection::new(at + sel.start, at + sel.end),
         EditKind::Other,
     );
 }
@@ -615,6 +622,15 @@ mod tests {
     #[test]
     fn paste_normalizes_newlines() {
         assert_eq!(run("a|", |b, _| paste(b, "x\r\ny")), "ax\ny|");
+    }
+
+    #[test]
+    fn inserted_blocks_can_select_inside() {
+        let mut buf = Buffer::new("Intro|");
+        buf.set_selection(Selection::caret(5));
+        let doc = parse(buf.text());
+        insert_block_selecting(&mut buf, &doc, "$$\nx\n$$", 3..4);
+        assert_eq!(show(&buf), "Intro|\n\n$$\n[x]\n$$");
     }
 
     fn format(src: &str, caret: usize) -> (bool, String, usize) {
