@@ -89,11 +89,36 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result
     let window =
         SubmenuBuilder::new(app, "Window").minimize().item(&PredefinedMenuItem::fullscreen(app, None)?).build()?;
 
+    let insert = |name: &str, text: &str| item(&format!("insert:{name}"), text, None);
+    let callouts = SubmenuBuilder::new(app, "Callout")
+        .item(&insert("note", "Note")?)
+        .item(&insert("tip", "Tip")?)
+        .item(&insert("warning", "Warning")?)
+        .item(&insert("important", "Important")?)
+        .build()?;
+    let environments = SubmenuBuilder::new(app, "Environment")
+        .item(&insert("theorem", "Theorem")?)
+        .item(&insert("lemma", "Lemma")?)
+        .item(&insert("definition", "Definition")?)
+        .item(&insert("example", "Example")?)
+        .item(&insert("proof", "Proof")?)
+        .build()?;
+    let insert_menu = SubmenuBuilder::new(app, "Insert")
+        .item(&insert("table", "Table")?)
+        .item(&insert("math", "Math Block")?)
+        .item(&insert("code", "Code Block")?)
+        .separator()
+        .item(&callouts)
+        .item(&environments)
+        .separator()
+        .item(&insert("rule", "Horizontal Rule")?)
+        .build()?;
+
     let view = SubmenuBuilder::new(app, "View")
         .item(&item("toggle_outline", "Outline", Some("CmdOrCtrl+Shift+O"))?)
         .build()?;
 
-    Menu::with_items(app, &[&app_menu, &file, &edit, &format, &view, &window])
+    Menu::with_items(app, &[&app_menu, &file, &edit, &format, &insert_menu, &view, &window])
 }
 
 fn open_recent<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result<Submenu<R>> {
