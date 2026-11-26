@@ -192,6 +192,44 @@ pub fn paste(buf: &mut Buffer, text: &str) {
     buf.replace(r, &text, EditKind::Other);
 }
 
+/// Inserts `text` as a block of its own: on the caret's line when that line
+/// is blank, otherwise after the top-level block holding the caret, with
+/// blank lines around it as needed. The caret ends after it.
+pub fn insert_block(buf: &mut Buffer, doc: &Document, text: &str) {
+    let src = buf.text();
+    let caret = buf.selection().range().end;
+    let (ls, le) = (line_start(src, caret), line_end(src, caret));
+    let (start, end) = if src[ls..le].trim().is_empty() {
+        (ls, le)
+    } else {
+        let after_front_matter = doc.front_matter.as_ref().map_or(0, |f| f.span.end);
+        let block_end = doc
+            .blocks
+            .iter()
+            .find(|b| b.span.start <= caret && caret <= b.span.end)
+            .map_or(le, |b| b.span.end);
+        let p = if caret < after_front_matter { after_front_matter } else { block_end };
+        (p, p)
+    };
+    let (before, after) = (&src[..start], &src[end..]);
+    let prefix = if before.is_empty() || before.ends_with("\n\n") {
+        ""
+    } else if before.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    let suffix = if after.is_empty() || after.starts_with("\n\n") {
+        ""
+    } else if after.starts_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    let caret = start + prefix.len() + text.len();
+    buf.replace_with_selection(start..end, &format!("{prefix}{text}{suffix}"), Selection::caret(caret), EditKind::Other);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ctx {
     Code,
@@ -472,6 +510,26 @@ mod tests {
         assert_eq!(run("## tit|le", |b, _| set_heading(b, 1)), "# tit|le");
         assert_eq!(run("## tit|le", |b, _| set_heading(b, 0)), "tit|le");
         assert_eq!(run("a\n#| b", |b, _| set_heading(b, 3)), "a\n### |b");
+    }
+
+    #[test]
+    fn inserts_blocks_after_the_current_one() {
+        let img = |t: &str| run(t, |b, d| insert_block(b, d, "IMG"));
+        assert_eq!(img("|"), "IMG|");
+        assert_eq!(img("a|b"), "ab\n\nIMG|");
+        assert_eq!(img("first\n\nsec|ond\n\nthird"), "first\n\nsecond\n\nIMG|\n\nthird");
+        assert_eq!(img("- a|\n- b"), "- a\n- b\n\nIMG|");
+        assert_eq!(img("a\nb|\nc"), "a\nb\nc\n\nIMG|");
+    }
+
+    #[test]
+    fn inserts_blocks_on_a_blank_line() {
+        let img = |t: &str| run(t, |b, d| insert_block(b, d, "IMG"));
+        assert_eq!(img("para\n\n|"), "para\n\nIMG|");
+        assert_eq!(img("para\n|\nnext"), "para\n\nIMG|\n\nnext");
+        assert_eq!(img("para\n\n  |\n\nnext"), "para\n\nIMG|\n\nnext");
+        assert_eq!(img("---\nt: x\n---\n|"), "---\nt: x\n---\n\nIMG|");
+        assert_eq!(img("---\nt: |x\n---\nbody"), "---\nt: x\n---\n\nIMG|\n\nbody");
     }
 
     #[test]
