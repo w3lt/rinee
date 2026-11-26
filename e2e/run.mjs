@@ -113,9 +113,9 @@ const state = async () => ({
   sel: await evaluate("Array.from(wasmBindings.rinee_selection())"),
 });
 
-async function load(text, caret = text.length) {
+async function load(text, caret = text.length, end = caret) {
   await evaluate(`wasmBindings.rinee_load(${JSON.stringify(text)})`);
-  await evaluate(`wasmBindings.rinee_select(${caret}, ${caret})`);
+  await evaluate(`wasmBindings.rinee_select(${caret}, ${end})`);
   await sleep(30);
 }
 
@@ -140,7 +140,7 @@ function mark(text, [a, b], marker = "|") {
 const results = [];
 async function test(name, start, steps, expected) {
   const s = parse(start);
-  await load(s.text, s.caret);
+  await load(s.text, s.caret, s.end);
   let error = null;
   try {
     await steps();
@@ -263,6 +263,59 @@ try {
     await key("Escape");
     await key("z", { cmd: true });
   }, "a |cat| and a cat");
+
+  console.log("images (paste in a browser)");
+  const pasteImage = (name) => evaluate(`(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], ${JSON.stringify(name)}, { type: "image/png" }));
+    document.querySelector(".editor").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  })()`);
+  await test("pasting an image outside the app changes nothing", "a |b| c", async () => {
+    await pasteImage("image.png");
+    await sleep(50);
+    await expectEq("document.querySelector('.status-msg').textContent", "Images can be added in the rinee app");
+  }, "a |b| c");
+
+  // The rest runs against a stand-in for the Tauri backend.
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.__calls = [];
+    window.__listeners = {};
+    window.__TAURI__ = {
+      core: { invoke: async (cmd, args) => {
+        __calls.push(cmd);
+        if (cmd === "save_image") return "assets/" + args.name;
+        if (cmd === "import_image") return args.path.split("/").pop();
+        if (cmd === "render_math" || cmd === "image_src") throw "unavailable";
+        return null;
+      } },
+      event: { listen: async (name, cb) => { (__listeners[name] ??= []).push(cb); return () => {}; } },
+      dialog: { save: async () => "/docs/report.md", open: async () => null, message: async () => "Ok" },
+      opener: { openUrl: async () => {} },
+    };` });
+  await send("Page.reload");
+  for (let i = 0; i < 100; i++) {
+    const ready = await evaluate("typeof wasmBindings !== 'undefined' && !!document.querySelector('.editor .b') && !!window.__listeners['tauri://drag-drop']").catch(() => false);
+    if (ready) break;
+    await sleep(100);
+  }
+  await evaluate("document.querySelector('.editor').focus()");
+
+  console.log("images (in the app)");
+  await test("a pasted image is saved, then linked after the paragraph", "one tw|o\n\nthree", async () => {
+    await pasteImage("shot 1.png");
+    await sleep(100);
+    await expectEq("__calls.filter(c => c !== 'set_dirty' && c !== 'set_title').join()", "take_pending_open,write_file,save_image");
+  }, "one two\n\n![](<assets/shot 1.png>)|\n\nthree");
+  await test("a dropped image is linked where it lands", "first\n\nsecond", async () => {
+    await evaluate(`(() => {
+      const r = document.querySelector(".editor .b").getBoundingClientRect();
+      __listeners["tauri://drag-drop"][0]({ payload: {
+        paths: ["/pics/chart.png"],
+        position: { x: (r.left + 5) * devicePixelRatio, y: (r.top + 5) * devicePixelRatio },
+      } });
+    })()`);
+    await sleep(100);
+  }, "first\n\n![](chart.png)|\n\nsecond");
 
   if (process.env.SCREENSHOT) {
     const sample = `---\ntitle: Benchmark\n---\n# Summary\n\nOur add-in was {green}**fastest**{/} on 4 of 5 tasks (see @tbl-speed), with ==no corruption==.\n\n::: tip Recommendation\nShip it to the pilot group.\n:::\n\n| Tool | Word | Excel |\n|:--|--:|--:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | 1.4s |\n: Task time {#tbl-speed}\n\nInline $x^2$ and code \`fn()\`, a [link](https://x.y).\n\n- [x] Word\n- [ ] Excel\n\n1. one\n2. two\n\n> A quote.\n\n\`\`\`rust\nfn main() {}\n\`\`\`\n\n---\n\nEnd.`;
