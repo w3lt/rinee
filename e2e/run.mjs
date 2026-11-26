@@ -451,6 +451,19 @@ try {
     console.log(ok ? "  ok  a clean document reloads when its file changes" : `FAIL  a clean document reloads when its file changes (${JSON.stringify(text)})`);
   }
 
+  console.log("recent documents");
+  {
+    await reloadApp({ disk: "text" });
+    await openFile("/docs/a.md");
+    const opened = await evaluate("__args.add_recent?.path");
+    await evaluate(`__listeners["menu"][0]({ payload: "save_as" })`);
+    await sleep(150);
+    const saved = await evaluate("__args.add_recent?.path");
+    const ok = opened === "/docs/a.md" && saved === "/docs/report.md";
+    results.push(ok);
+    console.log(ok ? "  ok  opened and saved documents are remembered" : `FAIL  opened and saved documents are remembered (${opened}, ${saved})`);
+  }
+
   if (process.env.SCREENSHOT) {
     const sample = `---\ntitle: Benchmark\n---\n# Summary\n\nOur add-in was {green}**fastest**{/} on 4 of 5 tasks (see @tbl-speed), with ==no corruption==.\n\n::: tip Recommendation\nShip it to the pilot group.\n:::\n\n| Tool | Word | Excel |\n|:--|--:|--:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | 1.4s |\n: Task time {#tbl-speed}\n\nInline $x^2$ and code \`fn()\`, a [link](https://x.y).\n\n- [x] Word\n- [ ] Excel\n\n1. one\n2. two\n\n> A quote.\n\n\`\`\`rust\nfn main() {}\n\`\`\`\n\n---\n\nEnd.`;
     await load(sample, sample.indexOf("fastest") + 2);
