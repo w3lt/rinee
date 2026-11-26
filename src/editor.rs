@@ -307,6 +307,17 @@ impl Editor {
         self.after_edit();
     }
 
+    /// Inserts the block template `name` (see `rinee_core::templates`)
+    /// after the caret's block, with the caret inside it.
+    pub fn insert_template(&mut self, name: &str) {
+        let Some((text, sel)) = rinee_core::templates::template(name) else { return };
+        self.sync_selection();
+        self.parse();
+        edit::insert_block_selecting(&mut self.buf, &self.doc, &text, sel);
+        self.after_edit();
+        self.focus();
+    }
+
     /// Lines up the columns of the table holding the caret; false when
     /// there is none to format.
     pub fn format_table(&mut self) -> bool {
