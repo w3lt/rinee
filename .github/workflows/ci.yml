@@ -23,6 +23,8 @@ jobs:
           targets: wasm32-unknown-unknown
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      # The app embeds the built frontend; an empty one is enough to compile.
+      - run: mkdir -p dist
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --exclude rinee-ui --all-targets -- -D warnings
       - run: cargo clippy -p rinee-ui --target wasm32-unknown-unknown -- -D warnings
