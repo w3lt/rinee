@@ -574,8 +574,13 @@ mod tests {
         s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
     }
 
-    /// Extracts (offset, text) runs, skipping widget contents.
-    fn runs(html: &str) -> (Vec<(usize, String)>, Vec<(usize, usize)>) {
+    /// (offset, text) of each run.
+    type Runs = Vec<(usize, String)>;
+    /// (start, end) of each widget.
+    type Widgets = Vec<(usize, usize)>;
+
+    /// Extracts runs and widgets, skipping widget contents.
+    fn runs(html: &str) -> (Runs, Widgets) {
         let mut runs = Vec::new();
         let mut widgets = Vec::new();
         let mut rest = html;

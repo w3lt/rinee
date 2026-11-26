@@ -625,7 +625,7 @@ mod tests {
     use InlineKind::*;
 
     fn parse(s: &str) -> Vec<Inline> {
-        parse_inlines(s, &[0..s.len()])
+        parse_inlines(s, std::slice::from_ref(&(0..s.len())))
     }
 
     /// A compact rendering of the tree for assertions.
