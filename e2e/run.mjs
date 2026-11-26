@@ -212,14 +212,29 @@ try {
   await test("types in table source", "| a |\n|---|\n| 1‸ |", () => type("2"), "| a |\n|---|\n| 12‸ |");
   await test("types in callout", "::: note\nab|\n:::", () => type("c"), "::: note\nabc|\n:::");
 
-  console.log("find and replace");
   const expectEq = async (expr, want) => {
     const got = await evaluate(expr);
     if (got !== want) throw new Error(`${expr} = ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
   };
+
+  console.log("references");
+  await test("a reference reads as its target away from the caret", "# A {#sec-a}\n\nSee @sec-a and @nope.|", async () => {
+    await expectEq("getComputedStyle(document.querySelector('.ref[data-ref]'), '::before').content", '"Section 1"');
+    await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 0);
+    await expectEq("document.querySelector('.ref.missing').textContent", "@nope");
+  }, "# A {#sec-a}\n\nSee @sec-a and @nope.|");
+  await test("a reference shows its label at the caret", "# A {#sec-a}\n\nSee @sec-a|.", async () => {
+    await expectEq("getComputedStyle(document.querySelector('.ref[data-ref]'), '::before').content", "none");
+    await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 1);
+  }, "# A {#sec-a}\n\nSee @sec-a|.");
+
+  console.log("find and replace");
+  const waitFor = async (expr) => {
+    for (let i = 0; i < 50 && !(await evaluate(expr)); i++) await sleep(20);
+  };
   const find = async (query) => {
     await key("f", { cmd: true });
-    await sleep(30);
+    await waitFor("document.activeElement?.placeholder === 'Find'");
     await type(query);
   };
   await test("find selects the match after the caret", "a cat |and a Cat", async () => {
@@ -248,7 +263,7 @@ try {
   await test("replace one, then the next is selected", "|a cat and a cat", async () => {
     await find("cat");
     await key("f", { cmd: true, alt: true });
-    await sleep(30);
+    await waitFor("document.activeElement?.placeholder === 'Replace'");
     await type("dog");
     await key("Enter");
     await key("Escape");
@@ -256,7 +271,7 @@ try {
   await test("replace all is one undo step", "|a cat and a cat", async () => {
     await find("cat");
     await key("f", { cmd: true, alt: true });
-    await sleep(30);
+    await waitFor("document.activeElement?.placeholder === 'Replace'");
     await type("dog");
     await key("Enter", { cmd: true });
     await expectEq("wasmBindings.rinee_text()", "a dog and a dog");
