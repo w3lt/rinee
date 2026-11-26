@@ -1,0 +1,275 @@
+//! Compiles rinee documents to PDF with the Typst compiler.
+//!
+//! [`Compiler`] holds the loaded fonts and the Typst standard library, both
+//! expensive to build, so create it once and reuse it for every export.
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use typst::diag::{FileError, FileResult, Severity, SourceDiagnostic};
+use typst::foundations::{Bytes, Datetime, Duration};
+use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
+use typst::text::{Font, FontBook};
+use typst::utils::LazyHash;
+use typst::{Library, LibraryExt, World, WorldExt};
+use typst_kit::fonts::FontStore;
+use typst_layout::PagedDocument;
+use typst_pdf::PdfOptions;
+
+/// A problem reported by Typst, with the generated-source range it concerns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub error: bool,
+    pub message: String,
+    pub hints: Vec<String>,
+}
+
+impl std::fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", if self.error { "error" } else { "warning" }, self.message)?;
+        for h in &self.hints {
+            write!(f, "\n  hint: {h}")?;
+        }
+        Ok(())
+    }
+}
+
+/// The result of a successful export.
+pub struct Pdf {
+    pub bytes: Vec<u8>,
+    pub warnings: Vec<Diagnostic>,
+}
+
+pub struct Compiler {
+    library: LazyHash<Library>,
+    fonts: FontStore,
+}
+
+impl Compiler {
+    /// A compiler using the fonts bundled with Typst plus the system fonts.
+    pub fn new() -> Self {
+        let mut fonts = FontStore::new();
+        fonts.extend(typst_kit::fonts::embedded());
+        fonts.extend(typst_kit::fonts::system());
+        Self::with_fonts(fonts)
+    }
+
+    /// A compiler using only the fonts bundled with Typst: fast to create
+    /// and identical on every machine.
+    pub fn embedded_fonts_only() -> Self {
+        let mut fonts = FontStore::new();
+        fonts.extend(typst_kit::fonts::embedded());
+        Self::with_fonts(fonts)
+    }
+
+    fn with_fonts(fonts: FontStore) -> Self {
+        Self { library: LazyHash::new(Library::default()), fonts }
+    }
+
+    /// Compiles rinee Markdown to PDF. Relative image paths resolve against
+    /// `root`, normally the folder holding the document; files outside it
+    /// cannot be read.
+    pub fn markdown_to_pdf(&self, markdown: &str, root: &Path) -> Result<Pdf, Vec<Diagnostic>> {
+        let doc = rinee_core::parse(&normalize_newlines(markdown));
+        self.typst_to_pdf(&rinee_core::to_typst(&doc), root)
+    }
+
+    /// Compiles Typst source to PDF.
+    pub fn typst_to_pdf(&self, source: &str, root: &Path) -> Result<Pdf, Vec<Diagnostic>> {
+        let main = RootedPath::new(VirtualRoot::Project, VirtualPath::new("/__rinee_main.typ").unwrap()).intern();
+        let world = DocWorld {
+            compiler: self,
+            main: Source::new(main, source.to_owned()),
+            root: root.to_path_buf(),
+        };
+        let warned = typst::compile::<PagedDocument>(&world);
+        let warnings = convert(&world, &warned.warnings);
+        let document = warned.output.map_err(|errs| convert(&world, errs.as_slice()))?;
+        let bytes = typst_pdf::pdf(&document, &PdfOptions::default()).map_err(|errs| convert(&world, errs.as_slice()))?;
+        Ok(Pdf { bytes, warnings })
+    }
+}
+
+impl Default for Compiler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn normalize_newlines(s: &str) -> String {
+    s.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+fn convert(world: &DocWorld, diags: &[SourceDiagnostic]) -> Vec<Diagnostic> {
+    diags
+        .iter()
+        .map(|d| {
+            let mut message = d.message.to_string();
+            if let Some(range) = world.range(d.span)
+                && let Some(snippet) = world.main.text().get(range)
+            {
+                let snippet: String = snippet.chars().take(80).collect();
+                message.push_str(&format!(" (in `{snippet}`)"));
+            }
+            Diagnostic {
+                error: d.severity == Severity::Error,
+                message,
+                hints: d.hints.iter().map(|h| h.v.to_string()).collect(),
+            }
+        })
+        .collect()
+}
+
+struct DocWorld<'a> {
+    compiler: &'a Compiler,
+    main: Source,
+    root: PathBuf,
+}
+
+impl DocWorld<'_> {
+    fn path(&self, id: FileId) -> FileResult<PathBuf> {
+        match id.root() {
+            VirtualRoot::Project => id.vpath().realize(&self.root).map_err(FileError::Realize),
+            VirtualRoot::Package(_) => Err(FileError::Other(Some("packages are not available".into()))),
+        }
+    }
+}
+
+impl World for DocWorld<'_> {
+    fn library(&self) -> &LazyHash<Library> {
+        &self.compiler.library
+    }
+
+    fn book(&self) -> &LazyHash<FontBook> {
+        self.compiler.fonts.book()
+    }
+
+    fn main(&self) -> FileId {
+        self.main.id()
+    }
+
+    fn source(&self, id: FileId) -> FileResult<Source> {
+        if id == self.main.id() {
+            return Ok(self.main.clone());
+        }
+        let bytes = self.file(id)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| FileError::InvalidUtf8)?;
+        Ok(Source::new(id, text.to_owned()))
+    }
+
+    fn file(&self, id: FileId) -> FileResult<Bytes> {
+        let path = self.path(id)?;
+        let data = std::fs::read(&path).map_err(|e| FileError::from_io(e, &path))?;
+        Ok(Bytes::new(data))
+    }
+
+    fn font(&self, index: usize) -> Option<Font> {
+        self.compiler.fonts.font(index)
+    }
+
+    fn today(&self, offset: Option<Duration>) -> Option<Datetime> {
+        let secs = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+        let offset_secs = offset.map_or(0, |d| d.seconds() as i64);
+        let days = (secs + offset_secs).div_euclid(86_400);
+        let (y, m, d) = civil_from_days(days);
+        Datetime::from_ymd(y, m, d)
+    }
+}
+
+/// Converts days since 1970-01-01 to a (year, month, day) civil date.
+fn civil_from_days(z: i64) -> (i32, u8, u8) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u8;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
+    let y = (yoe + era * 400 + i64::from(m <= 2)) as i32;
+    (y, m, d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::LazyLock;
+
+    static COMPILER: LazyLock<Compiler> = LazyLock::new(Compiler::embedded_fonts_only);
+
+    fn compile(md: &str) -> Pdf {
+        let dir = std::env::temp_dir();
+        match COMPILER.markdown_to_pdf(md, &dir) {
+            Ok(pdf) => pdf,
+            Err(errs) => {
+                let typst = rinee_core::to_typst(&rinee_core::parse(md));
+                let body = typst.split("// Document\n").nth(1).unwrap_or(&typst);
+                let msgs: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
+                panic!("compile failed:\n{}\n--- generated body ---\n{body}", msgs.join("\n"));
+            }
+        }
+    }
+
+    #[test]
+    fn civil_dates() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(20_000), (2024, 10, 4));
+    }
+
+    #[test]
+    fn empty_document_compiles() {
+        let pdf = compile("");
+        assert!(pdf.bytes.starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn every_feature_compiles() {
+        let cases = [
+            "---\ntitle: Office Add-in Benchmark\nsubtitle: Q4\nauthor: Me\ndate: 2026-11-26\ntoc: true\n---\n# Intro",
+            "# Heading {#sec-a}\n\nSee @sec-a and @missing.",
+            "Text with *emph*, **strong**, ~~strike~~, ==mark==, `code \"q\"`, and $x^2 + y_1$.",
+            "{red}red{/} {#e33}hex{/} {rgb(1, 2, 3)}rgb{/} {bg:yellow}bg{/} {blue}out {red}in{/}{/}",
+            "[link](https://typst.app) <https://a.b> <me@x.io>",
+            "Line one  \nline two\\\nline three",
+            "- a\n- b\n  - nested\n- [ ] todo\n- [x] done\n\n3. three\n4. four",
+            "> quoted *text*\n>\n> second",
+            "```rust\nfn main() { println!(\"hi\"); }\n```\n\n```\nplain\n```",
+            "$$\na^2 + b^2 = c^2\n$$ {#eq-p}\n\n$$ sum_(k=1)^n k = (n(n+1))/2 $$\n\nBy @eq-p.",
+            "| Tool | Word | Excel |\n|:--|--:|:-:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | < |\n| ^ | 3 | 4 |\n: Task time {#tbl-t}\n\nSee @tbl-t.",
+            "| a | b |\n|---|---|\n| 1 | 2 |",
+            "::: note\nA note.\n:::\n\n::: warning Careful\nHot.\n:::\n\n::: tip\nx\n:::\n\n::: important\ny\n:::",
+            "::: theorem Pythagoras {#thm-p}\nFor right triangles $a^2 + b^2 = c^2$.\n:::\n\n::: proof\nDraw squares.\n:::\n\n::: definition\nA *prime* is ...\n:::\n\n::: lemma\nL\n:::\n\n::: example\nE\n:::\n\nBy @thm-p.",
+            "Claim[^1] and[^2].\n\n[^1]: A source.\n[^2]: Another *one*.",
+            "---\n\n***",
+            "- not a list *really*\n\n1. x\n\n\\- escaped \\# hash \\$ dollar \\{red}",
+            "Weird: a--b, a - b, 5 * 3, 2 < 3 > 1, @ alone, #tag, // comment, /* c */, [bracket], ~tilde, = eq, + plus",
+            "-- start\n\n+ start\n\n= start\n\n1. start\n\n12.5 percent",
+            "# H\n\n## H2\n\n### H3\n\n#### H4",
+        ];
+        for md in cases {
+            let pdf = compile(md);
+            assert!(pdf.bytes.starts_with(b"%PDF"), "{md}");
+        }
+    }
+
+    #[test]
+    fn missing_image_is_an_error_not_a_panic() {
+        let errs = COMPILER
+            .markdown_to_pdf("![x](definitely-missing-file.png)", Path::new("/nonexistent-root"))
+            .err()
+            .expect("should fail");
+        assert!(errs.iter().any(|e| e.error));
+    }
+
+    #[test]
+    fn images_resolve_against_root() {
+        let dir = std::env::temp_dir().join(format!("rinee-pdf-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>"#;
+        std::fs::write(dir.join("dot.svg"), svg).unwrap();
+        let pdf = COMPILER
+            .markdown_to_pdf("![A dot](dot.svg){width=50% #fig-dot}\n\nSee @fig-dot and ![](dot.svg){width=12}.", &dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(pdf.is_ok(), "{:?}", pdf.err());
+    }
+}
