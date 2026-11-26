@@ -93,6 +93,8 @@ const KEYS = {
   z: { code: "KeyZ", keyCode: 90 },
   o: { code: "KeyO", keyCode: 79 },
   t: { code: "KeyT", keyCode: 84 },
+  "=": { code: "Equal", keyCode: 187 },
+  "0": { code: "Digit0", keyCode: 48 },
 };
 
 async function key(name, { shift = false, alt = false, cmd = false } = {}) {
@@ -281,6 +283,17 @@ try {
     await sleep(30);
     await expectEq("document.querySelectorAll('.outline').length", 0);
   }, "# X|A\n\ntext\n\n## B\n\nmore");
+
+  console.log("zoom");
+  await test("zooms the text in and back", "Text|", async () => {
+    const size = "getComputedStyle(document.querySelector('.editor')).fontSize";
+    await key("=", { cmd: true });
+    await key("=", { cmd: true });
+    await expectEq(size, "21.25px");
+    await expectEq("localStorage.getItem('rinee.zoom')", "1.25");
+    await key("0", { cmd: true, shift: true });
+    await expectEq(size, "17px");
+  }, "Text|");
 
   console.log("find and replace");
   const waitFor = async (expr) => {
