@@ -1,10 +1,15 @@
 //! The native menu. Custom items emit a `menu` event carrying their id;
 //! the frontend acts on it.
 
-use tauri::menu::{Menu, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
+use tauri::menu::{Menu, MenuItemBuilder, PredefinedMenuItem, Submenu, SubmenuBuilder};
 use tauri::{AppHandle, Runtime};
 
-pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+/// Ids of File > Open Recent items: this prefix and the index in the list.
+pub const RECENT: &str = "recent:";
+pub const CLEAR_RECENT: &str = "clear_recent";
+
+/// The menu bar, with `recent` documents under File > Open Recent.
+pub fn build<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result<Menu<R>> {
     let item = |id: &str, text: &str, accel: Option<&str>| {
         let mut b = MenuItemBuilder::with_id(id, text);
         if let Some(a) = accel {
@@ -30,6 +35,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let file = SubmenuBuilder::new(app, "File")
         .item(&item("new", "New", Some("CmdOrCtrl+N"))?)
         .item(&item("open", "Open…", Some("CmdOrCtrl+O"))?)
+        .item(&open_recent(app, recent)?)
         .separator()
         .item(&item("save", "Save", Some("CmdOrCtrl+S"))?)
         .item(&item("save_as", "Save As…", Some("CmdOrCtrl+Shift+S"))?)
@@ -86,4 +92,16 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .build()?;
 
     Menu::with_items(app, &[&app_menu, &file, &edit, &format, &view, &window])
+}
+
+fn open_recent<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result<Submenu<R>> {
+    let mut menu = SubmenuBuilder::new(app, "Open Recent");
+    for (i, label) in crate::recent::labels(recent).into_iter().enumerate() {
+        menu = menu.item(&MenuItemBuilder::with_id(format!("{RECENT}{i}"), label).build(app)?);
+    }
+    if !recent.is_empty() {
+        menu = menu.separator();
+    }
+    let clear = MenuItemBuilder::with_id(CLEAR_RECENT, "Clear Menu").enabled(!recent.is_empty()).build(app)?;
+    menu.item(&clear).build()
 }

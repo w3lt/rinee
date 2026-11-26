@@ -2,6 +2,7 @@ mod files;
 #[cfg(test)]
 mod ipc_tests;
 mod menu;
+mod recent;
 mod recovery;
 
 use std::collections::HashMap;
@@ -24,6 +25,8 @@ struct AppState {
     math_cache: Mutex<HashMap<(String, bool), Result<String, String>>>,
     /// A file to open that arrived before the frontend asked for it.
     pending_open: Mutex<Option<String>>,
+    /// Recently opened documents, as File > Open Recent lists them.
+    recent: Mutex<Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -139,6 +142,41 @@ fn take_recovery<R: Runtime>(app: tauri::AppHandle<R>) -> Option<recovery::Recov
     recovery::load(&recovery_dir(&app).ok()?)
 }
 
+/// Puts a document at the top of File > Open Recent.
+#[tauri::command]
+fn add_recent<R: Runtime>(app: tauri::AppHandle<R>, state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let list = {
+        let mut recent = state.recent.lock().unwrap();
+        *recent = recent::add(std::mem::take(&mut recent), &path);
+        recent.clone()
+    };
+    recent::save(&recovery_dir(&app)?, &list)?;
+    let menu = menu::build(&app, &list).map_err(|e| e.to_string())?;
+    app.set_menu(menu).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Menu items that the app handles itself rather than the frontend.
+fn on_menu<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) {
+    let state = app.state::<AppState>();
+    if let Some(i) = id.strip_prefix(menu::RECENT).and_then(|i| i.parse::<usize>().ok()) {
+        let path = state.recent.lock().unwrap().get(i).cloned();
+        if let Some(path) = path {
+            let _ = app.emit("open-file", path);
+        }
+    } else if id == menu::CLEAR_RECENT {
+        state.recent.lock().unwrap().clear();
+        if let Ok(dir) = recovery_dir(app) {
+            let _ = recent::save(&dir, &[]);
+        }
+        if let Ok(menu) = menu::build(app, &[]) {
+            let _ = app.set_menu(menu);
+        }
+    } else {
+        let _ = app.emit("menu", id);
+    }
+}
+
 #[tauri::command]
 fn clear_recovery<R: Runtime>(app: tauri::AppHandle<R>) {
     if let Ok(dir) = recovery_dir(&app) {
@@ -187,6 +225,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         set_title,
         close_window,
         take_pending_open,
+        add_recent,
     ]
 }
 
@@ -211,12 +250,12 @@ pub fn run() {
         .manage(state)
         .setup(|app| {
             std::thread::spawn(|| LazyLock::force(&COMPILER));
-            app.set_menu(menu::build(app.handle())?)?;
+            let recent = recovery_dir(app.handle()).map(|d| recent::load(&d)).unwrap_or_default();
+            app.set_menu(menu::build(app.handle(), &recent)?)?;
+            *app.state::<AppState>().recent.lock().unwrap() = recent;
             Ok(())
         })
-        .on_menu_event(|app, event| {
-            let _ = app.emit("menu", event.id().0.as_str());
-        })
+        .on_menu_event(|app, event| on_menu(app, event.id().0.as_str()))
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let dirty = *window.state::<AppState>().dirty.lock().unwrap();
