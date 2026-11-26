@@ -359,6 +359,28 @@ fn quote_prefix(line: &str) -> Option<String> {
     Some(prefix)
 }
 
+/// Adds a footnote: a `[^n]` marker after the selection, with `n` the next
+/// unused number, and its `[^n]: ` definition at the end of the document,
+/// where the caret goes. One undo step.
+pub fn insert_footnote(buf: &mut Buffer) {
+    let src = buf.text();
+    let n = src
+        .match_indices("[^")
+        .filter_map(|(i, _)| {
+            let rest = &src[i + 2..];
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            (digits > 0 && rest[digits..].starts_with(']')).then(|| rest[..digits].parse::<u64>().ok())?
+        })
+        .max()
+        .map_or(1, |m| m + 1);
+    let at = buf.selection().range().end;
+    let tail = &src[at..];
+    let body = tail.trim_end_matches('\n');
+    let text = format!("[^{n}]{body}\n\n[^{n}]: ");
+    let caret = at + text.len();
+    buf.replace_with_selection(at..src.len(), &text, Selection::caret(caret), EditKind::Other);
+}
+
 /// Lines up the columns of the table holding the caret, as one undo step.
 /// False when the caret is in no table, or the table has more cells in a
 /// row than columns (formatting would drop them).
@@ -622,6 +644,16 @@ mod tests {
     #[test]
     fn paste_normalizes_newlines() {
         assert_eq!(run("a|", |b, _| paste(b, "x\r\ny")), "ax\ny|");
+    }
+
+    #[test]
+    fn footnotes_take_the_next_number() {
+        assert_eq!(run("Claim|.\n", |b, _| insert_footnote(b)), "Claim[^1].\n\n[^1]: |");
+        assert_eq!(
+            run("A[^1] B|\n\n[^1]: one\n[^note]: x\n", |b, _| insert_footnote(b)),
+            "A[^1] B[^2]\n\n[^1]: one\n[^note]: x\n\n[^2]: |"
+        );
+        assert_eq!(run("[word]", |b, _| insert_footnote(b)), "word[^1]\n\n[^1]: |");
     }
 
     #[test]
