@@ -117,6 +117,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result
 
     let view = SubmenuBuilder::new(app, "View")
         .item(&item("toggle_outline", "Outline", Some("CmdOrCtrl+Shift+O"))?)
+        .separator()
+        .item(&item("zoom_in", "Zoom In", Some("CmdOrCtrl+="))?)
+        .item(&item("zoom_out", "Zoom Out", Some("CmdOrCtrl+-"))?)
+        .item(&item("zoom_reset", "Actual Size", Some("CmdOrCtrl+Shift+0"))?)
         .build()?;
 
     Menu::with_items(app, &[&app_menu, &file, &edit, &format, &insert_menu, &view, &window])
