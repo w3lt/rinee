@@ -71,6 +71,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **⌘-click** opens a link; clicking a checkbox toggles the task.
 - **⌘F** finds, **⌘⌥F** replaces, **⌘G** / **⌘⇧G** step through matches.
 - **⌘⌥T** lines up the columns of the table at the caret.
+- **⌘=** / **⌘-** zoom the text in and out; **⌘⇧0** returns to actual size.
 - The **Insert** menu adds tables, math and code blocks, footnotes, callouts and theorem-like environments, with the caret placed inside.
 - **⌘⇧O** shows the outline. Sections, figures, tables and equations are numbered as in the PDF, and references read as what they point to ("Table 2"). A reference to a missing label is underlined in red.
 - Code blocks are highlighted for Rust, Python, JavaScript/TypeScript, C-family languages, Go, Java, shell, SQL, JSON, YAML and TOML.
