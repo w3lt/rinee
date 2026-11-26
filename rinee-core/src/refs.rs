@@ -1,7 +1,7 @@
 //! Reference targets: what `@label` points to and how it reads, numbered
 //! the way the PDF numbers it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::ast::{Block, BlockKind, ContainerKind, Document, plain_text};
 
@@ -15,9 +15,25 @@ pub struct Target {
     pub heading: bool,
 }
 
+/// The numbers of a document's numbered blocks and its reference targets.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Numbering {
+    /// Reference targets by label.
+    pub targets: HashMap<String, Target>,
+    /// How each numbered block is labeled where it stands, by the offset its
+    /// span starts at: "1.2" for a heading, "Table 1", "Figure 3", "(2)" for
+    /// an equation, "Theorem 1".
+    pub blocks: BTreeMap<usize, String>,
+}
+
 /// All reference targets by label. Headings are numbered unless the front
 /// matter says `numbering: false`.
 pub fn targets(doc: &Document) -> HashMap<String, Target> {
+    numbering(doc).targets
+}
+
+/// Numbers the document like the PDF does.
+pub fn numbering(doc: &Document) -> Numbering {
     let numbered = doc
         .front_matter
         .as_ref()
@@ -36,7 +52,7 @@ struct Counters {
     tables: u32,
     equations: u32,
     environments: HashMap<ContainerKind, u32>,
-    out: HashMap<String, Target>,
+    out: Numbering,
 }
 
 impl Counters {
@@ -49,7 +65,9 @@ impl Counters {
                     self.headings[level - 1] += 1;
                     let text = if self.numbered {
                         let n: Vec<String> = self.headings.iter().map(u32::to_string).collect();
-                        format!("Section {}", n.join("."))
+                        let n = n.join(".");
+                        self.out.blocks.insert(b.span.start, n.clone());
+                        format!("Section {n}")
                     } else {
                         plain_text(content)
                     };
@@ -58,17 +76,20 @@ impl Counters {
                 BlockKind::Figure { label, .. } => {
                     self.figures += 1;
                     let text = format!("Figure {}", self.figures);
+                    self.out.blocks.insert(b.span.start, text.clone());
                     self.add(label, text, false);
                 }
                 // Only captioned or labeled tables are numbered figures.
                 BlockKind::Table(t) if t.caption.is_some() || t.label.is_some() => {
                     self.tables += 1;
                     let text = format!("Table {}", self.tables);
+                    self.out.blocks.insert(b.span.start, text.clone());
                     self.add(&t.label, text, false);
                 }
                 // Only labeled equations are numbered.
                 BlockKind::MathBlock { label: label @ Some(_), .. } => {
                     self.equations += 1;
+                    self.out.blocks.insert(b.span.start, format!("({})", self.equations));
                     let text = format!("Equation {}", self.equations);
                     self.add(label, text, false);
                 }
@@ -78,6 +99,7 @@ impl Counters {
                         let n = self.environments.entry(*kind).or_default();
                         *n += 1;
                         let text = format!("{} {n}", kind.display_name());
+                        self.out.blocks.insert(b.span.start, text.clone());
                         self.add(label, text, false);
                     }
                     self.walk(blocks);
@@ -95,7 +117,7 @@ impl Counters {
 
     fn add(&mut self, label: &Option<String>, text: String, heading: bool) {
         if let Some(l) = label {
-            self.out.entry(l.clone()).or_insert(Target { text, heading });
+            self.out.targets.entry(l.clone()).or_insert(Target { text, heading });
         }
     }
 }
@@ -131,6 +153,15 @@ mod tests {
         assert_eq!(text(DOC, "thm-a").as_deref(), Some("Theorem 1"));
         assert_eq!(text(DOC, "lem-a").as_deref(), Some("Lemma 1"));
         assert_eq!(text(DOC, "thm-b").as_deref(), Some("Theorem 2"));
+    }
+
+    #[test]
+    fn numbers_blocks_where_they_stand() {
+        let src = "# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n$$ x $$ {#e}\n\n$$ y $$\n\n::: lemma\nL.\n:::\n\n![](f.png)\n";
+        let blocks: Vec<String> = numbering(&parse(src)).blocks.into_values().collect();
+        assert_eq!(blocks, ["1", "1.1", "Table 1", "(1)", "Lemma 1", "Figure 1"]);
+        let plain = numbering(&parse("---\nnumbering: no\n---\n# A\n"));
+        assert!(plain.blocks.is_empty());
     }
 
     #[test]
