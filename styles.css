@@ -18,6 +18,9 @@
   --tip: #059669;
   --warning: #d97706;
   --important: #7c3aed;
+  --tk-kw: #a626a4;
+  --tk-str: #2f7d32;
+  --tk-num: #b45309;
   --font-text: "Iowan Old Style", "Charter", "Palatino Linotype", "Libertinus Serif", Georgia, serif;
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace;
@@ -40,6 +43,9 @@
     --mark: #6b5b12;
     --math: #c4a7ff;
     --sel: #2f4a6e;
+    --tk-kw: #d199e6;
+    --tk-str: #98c379;
+    --tk-num: #e5a46b;
   }
 }
 
@@ -305,6 +311,19 @@ code.i {
 }
 .b.code.on > .mk {
   color: var(--muted);
+}
+.tk-kw {
+  color: var(--tk-kw);
+}
+.tk-str {
+  color: var(--tk-str);
+}
+.tk-com {
+  color: var(--muted);
+  font-style: italic;
+}
+.tk-num {
+  color: var(--tk-num);
 }
 
 /* Quotes */

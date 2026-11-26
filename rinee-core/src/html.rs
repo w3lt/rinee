@@ -208,6 +208,23 @@ impl Renderer<'_> {
         }
     }
 
+    /// Code in a `class` wrapper, one run per highlighted token.
+    fn code(&mut self, span: Span, lang: &str, class: &str) {
+        if span.is_empty() {
+            return;
+        }
+        let _ = write!(self.out, "<span class=\"{class}\">");
+        let mut pos = span.start;
+        for (r, token) in crate::highlight::highlight(lang, &self.src[span.clone()]) {
+            let r = span.start + r.start..span.start + r.end;
+            self.run(pos..r.start, "");
+            pos = r.end;
+            self.run(r, token.class());
+        }
+        self.run(pos..span.end, "");
+        self.out.push_str("</span>");
+    }
+
     fn gap(&mut self, span: Span, kind: Gap) {
         match kind {
             Gap::Plain => self.run(span, ""),
@@ -281,7 +298,7 @@ impl Renderer<'_> {
             BlockKind::CodeBlock { code_span, lang, .. } => {
                 self.gap(b.span.start..code_span.start, Gap::MarkerLines);
                 let class = if lang.is_empty() { "src".to_owned() } else { format!("src lang-{}", attr_token(lang)) };
-                self.run(code_span.clone(), &class);
+                self.code(code_span.clone(), lang, &class);
                 self.gap(code_span.end..b.span.end, Gap::MarkerLines);
             }
             BlockKind::MathBlock { math, .. } => {
@@ -679,6 +696,17 @@ mod tests {
                 _ => RefTarget::Missing,
             }
         }
+    }
+
+    #[test]
+    fn code_blocks_are_highlighted() {
+        let src = "```rust\nlet x = \"é\"; // hi\n```";
+        let html: String = render(src, &parse(src), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
+        assert!(html.contains("<span class=\"src lang-rust\"><span class=\"tk-kw\" data-o=\"8\">let</span>"), "{html}");
+        assert!(html.contains("<span class=\"tk-str\" data-o=\"16\">&quot;é&quot;</span>"), "{html}");
+        assert!(html.contains("<span class=\"tk-com\" data-o=\"22\">// hi</span>"), "{html}");
+        assert_tiles(src, 0..0, &NoResources);
+        assert_tiles(src, 10..10, &NoResources);
     }
 
     #[test]
