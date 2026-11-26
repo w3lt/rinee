@@ -7,6 +7,7 @@
 //! offsets count UTF-16 code units; source offsets count UTF-8 bytes.
 
 use wasm_bindgen::JsCast;
+use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::wasm_bindgen;
 use web_sys::{Element, Node};
 
@@ -15,11 +16,48 @@ export function set_highlight(name, ranges) {
   if (!globalThis.CSS || !CSS.highlights || typeof Highlight === 'undefined') return;
   if (ranges.length === 0) CSS.highlights.delete(name);
   else CSS.highlights.set(name, new Highlight(...ranges));
+}
+export function caret_at_point(x, y) {
+  if (document.caretPositionFromPoint) {
+    const p = document.caretPositionFromPoint(x, y);
+    return p ? [p.offsetNode, p.offset] : null;
+  }
+  if (document.caretRangeFromPoint) {
+    const r = document.caretRangeFromPoint(x, y);
+    return r ? [r.startContainer, r.startOffset] : null;
+  }
+  return null;
+}
+export function read_data_url(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
 }")]
 extern "C" {
     /// Paints `ranges` with the CSS custom highlight `name` (`::highlight(name)`);
     /// no ranges removes it. Does nothing where the API is missing.
     pub fn set_highlight(name: &str, ranges: &js_sys::Array);
+    /// The DOM position under a viewport point, as `[node, offset]`, or null.
+    fn caret_at_point(x: f64, y: f64) -> JsValue;
+    /// Reads a file as a `data:` URL (a promise of a string).
+    fn read_data_url(file: &web_sys::File) -> js_sys::Promise;
+}
+
+/// The DOM position under a viewport point.
+pub fn point_at(x: f64, y: f64) -> Option<(Node, u32)> {
+    let v = caret_at_point(x, y);
+    let a: &js_sys::Array = v.dyn_ref()?;
+    let node: Node = a.get(0).dyn_into().ok()?;
+    Some((node, a.get(1).as_f64()? as u32))
+}
+
+/// Reads a file as a `data:` URL.
+pub async fn data_url(file: &web_sys::File) -> Result<String, String> {
+    let v = wasm_bindgen_futures::JsFuture::from(read_data_url(file)).await.map_err(|e| format!("{e:?}"))?;
+    v.as_string().ok_or_else(|| "unreadable file".to_owned())
 }
 
 /// The UTF-8 byte length of the first `units` UTF-16 code units of `s`.

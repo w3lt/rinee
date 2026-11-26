@@ -94,6 +94,8 @@ pub struct Editor {
     selection_resolved: bool,
     on_status: Option<Rc<dyn Fn(Status)>>,
     search: Option<Search>,
+    /// Receives image files pasted into the document.
+    on_image_paste: Option<Rc<dyn Fn(Vec<web_sys::File>)>>,
     me: Weak<RefCell<Editor>>,
 }
 
@@ -125,12 +127,42 @@ impl Editor {
                 selection_resolved: false,
                 on_status: None,
                 search: None,
+                on_image_paste: None,
                 me: me.clone(),
             })
         });
         install_listeners(&ed);
         ed.borrow_mut().render();
         ed
+    }
+
+    /// Pasting image files hands them to `f` instead of inserting text. It
+    /// is called while the editor is borrowed, so it must defer its work.
+    pub fn set_image_paste_listener(&mut self, f: Rc<dyn Fn(Vec<web_sys::File>)>) {
+        self.on_image_paste = Some(f);
+    }
+
+    /// Links images (paths relative to the document) as figures at the caret.
+    pub fn insert_images(&mut self, paths: &[String]) {
+        if paths.is_empty() {
+            return;
+        }
+        let link = |p: &String| {
+            if p.contains([' ', '(', ')', '<', '>']) { format!("![](<{p}>)") } else { format!("![]({p})") }
+        };
+        let text = paths.iter().map(link).collect::<Vec<_>>().join("\n\n");
+        self.parse();
+        edit::insert_block(&mut self.buf, &self.doc, &text);
+        self.after_edit();
+    }
+
+    /// Puts the caret at a viewport point (where something was dropped).
+    pub fn caret_to_point(&mut self, x: f64, y: f64) {
+        let Some((node, offset)) = dom::point_at(x, y) else { return };
+        let (starts, root) = self.map();
+        if let Some(pos) = (dom::Map { root, blocks: &self.elems, starts: &starts }).to_source(&node, offset) {
+            self.buf.set_selection(Selection::caret(pos));
+        }
     }
 
     pub fn set_status_listener(&mut self, f: Rc<dyn Fn(Status)>) {
@@ -847,7 +879,23 @@ impl Editor {
 
     fn on_paste(&mut self, e: &ClipboardEvent) {
         e.prevent_default();
-        let Some(text) = e.clipboard_data().and_then(|d| d.get_data("text/plain").ok()) else { return };
+        let Some(data) = e.clipboard_data() else { return };
+        let text = data.get_data("text/plain").unwrap_or_default();
+        // Text wins: apps like Word put a picture of copied text on the
+        // clipboard too.
+        if text.is_empty()
+            && let (Some(f), Some(files)) = (self.on_image_paste.clone(), data.files())
+        {
+            let images: Vec<web_sys::File> =
+                (0..files.length()).filter_map(|i| files.get(i)).filter(|f| f.type_().starts_with("image/")).collect();
+            if !images.is_empty() {
+                self.sync_selection();
+                return f(images);
+            }
+        }
+        if text.is_empty() {
+            return;
+        }
         self.sync_selection();
         edit::paste(&mut self.buf, &text);
         self.after_edit();

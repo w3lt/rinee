@@ -10,6 +10,9 @@ use rinee_core::Color;
 use rinee_core::find::FindOptions;
 use serde::Serialize;
 
+use wasm_bindgen::JsValue;
+
+use crate::dom;
 use crate::editor::{Editor, Format, Handle, Status};
 use crate::tauri::{self, Choice};
 
@@ -247,6 +250,100 @@ async fn export_pdf(ui: Ui) {
     }
 }
 
+/// An image to add to the document.
+enum ImageSource {
+    /// Pasted bytes.
+    File(web_sys::File),
+    /// A dropped file.
+    Path(String),
+}
+
+/// Stores images beside the document (saving it first if it never was) and
+/// links them at the caret.
+async fn add_images(ui: Ui, images: Vec<ImageSource>) {
+    let Some(ed) = editor() else { return };
+    if !tauri::available() {
+        return flash(ui, "Images can be added in the rinee app".to_owned());
+    }
+    if ed.borrow().path().is_none() {
+        flash(ui, "Save the document first: images are stored beside it".to_owned());
+        if !save(false).await {
+            return;
+        }
+    }
+    let Some(doc_path) = ed.borrow().path().map(str::to_owned) else { return };
+    let mut paths = Vec::new();
+    for image in images {
+        let result = match image {
+            ImageSource::File(file) => match dom::data_url(&file).await {
+                Ok(data_url) => {
+                    #[derive(Serialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Args<'a> {
+                        doc_path: &'a str,
+                        name: String,
+                        data_url: String,
+                    }
+                    tauri::invoke("save_image", &Args { doc_path: &doc_path, name: file.name(), data_url }).await
+                }
+                Err(e) => Err(e),
+            },
+            ImageSource::Path(path) => {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Args<'a> {
+                    doc_path: &'a str,
+                    path: String,
+                }
+                tauri::invoke("import_image", &Args { doc_path: &doc_path, path }).await
+            }
+        };
+        match result {
+            Ok(p) => paths.push(p),
+            Err(e) => flash(ui, e),
+        }
+    }
+    ed.borrow_mut().insert_images(&paths);
+}
+
+/// Files dropped on the window: images are linked where they land, a
+/// Markdown file is opened.
+fn on_drop(ui: Ui, payload: JsValue) {
+    #[derive(serde::Deserialize)]
+    struct Position {
+        x: f64,
+        y: f64,
+    }
+    #[derive(serde::Deserialize)]
+    struct Drop {
+        paths: Vec<String>,
+        position: Position,
+    }
+    let Ok(drop) = serde_wasm_bindgen::from_value::<Drop>(payload) else { return };
+    let is_image = |p: &str| {
+        let ext = p.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp")
+    };
+    let images: Vec<ImageSource> =
+        drop.paths.iter().filter(|p| is_image(p)).cloned().map(ImageSource::Path).collect();
+    if images.is_empty() {
+        if let Some(doc) = drop.paths.into_iter().find(|p| !is_image(p)) {
+            spawn_local(async move {
+                if confirm_discard().await {
+                    open_path(doc).await;
+                }
+            });
+        }
+        return;
+    }
+    if let Some(ed) = editor() {
+        // Tauri reports physical pixels.
+        let scale = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio());
+        ed.borrow_mut().caret_to_point(drop.position.x / scale, drop.position.y / scale);
+    }
+    spawn_local(add_images(ui, images));
+}
+
 fn on_menu(ui: Ui, id: &str) {
     let Some(ed) = editor() else { return };
     let fmt = |f: Format| ed.borrow_mut().format(f);
@@ -360,6 +457,9 @@ pub fn App() -> impl IntoView {
             }
             ui.status.set(s);
         }));
+        ed.borrow_mut().set_image_paste_listener(Rc::new(move |files| {
+            spawn_local(add_images(ui, files.into_iter().map(ImageSource::File).collect()));
+        }));
         EDITOR.with(|e| *e.borrow_mut() = Some(ed.clone()));
         ed.borrow().focus();
 
@@ -368,6 +468,7 @@ pub fn App() -> impl IntoView {
                 on_menu(ui, &id);
             }
         });
+        tauri::listen("tauri://drag-drop", move |payload| on_drop(ui, payload));
         tauri::listen("close-requested", move |_| {
             spawn_local(async move {
                 if confirm_discard().await {
