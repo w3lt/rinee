@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use rinee_core::ast::Document;
-use rinee_core::html::{self, Resources, ViewBlock};
+use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
+use rinee_core::refs;
 use rinee_core::find::{self, FindOptions};
 use rinee_core::{edit, Buffer, Color, EditKind, Selection};
 use serde::Serialize;
@@ -84,6 +85,8 @@ pub struct Editor {
     images: HashMap<String, Res>,
     /// Rendered pieces by (kind, source text, selection key).
     piece_cache: HashMap<PieceKey, String>,
+    /// What references point to, for showing them.
+    targets: HashMap<String, refs::Target>,
     doc_path: Option<String>,
     saved_text: String,
     /// The selection when an IME composition started.
@@ -120,6 +123,7 @@ impl Editor {
                 math: HashMap::new(),
                 images: HashMap::new(),
                 piece_cache: HashMap::new(),
+                targets: HashMap::new(),
                 doc_path: None,
                 saved_text: String::new(),
                 composing: None,
@@ -408,6 +412,12 @@ impl Editor {
         if self.parsed_rev != Some(self.buf.revision()) {
             self.doc = rinee_core::parse(self.buf.text());
             self.parsed_rev = Some(self.buf.revision());
+            let targets = refs::targets(&self.doc);
+            // Numbers shown in references anywhere may have changed.
+            if targets != self.targets {
+                self.targets = targets;
+                self.piece_cache.clear();
+            }
         }
     }
 
@@ -415,7 +425,13 @@ impl Editor {
     /// invalidates the DOM selection).
     fn render(&mut self) -> bool {
         self.parse();
-        let lookup = Lookup { math: &self.math, images: &self.images, missing_math: Default::default(), missing_images: Default::default() };
+        let lookup = Lookup {
+            math: &self.math,
+            images: &self.images,
+            targets: &self.targets,
+            missing_math: Default::default(),
+            missing_images: Default::default(),
+        };
         let text = self.buf.text();
         let sel = self.buf.selection().range();
         let pieces = html::layout(text, &self.doc);
@@ -914,11 +930,19 @@ impl Editor {
 struct Lookup<'a> {
     math: &'a HashMap<(String, bool), Res>,
     images: &'a HashMap<String, Res>,
+    targets: &'a HashMap<String, refs::Target>,
     missing_math: RefCell<Vec<(String, bool)>>,
     missing_images: RefCell<Vec<String>>,
 }
 
 impl Resources for Lookup<'_> {
+    fn reference(&self, label: &str) -> RefTarget {
+        match self.targets.get(label) {
+            Some(t) => RefTarget::Text(t.text.clone()),
+            None => RefTarget::Missing,
+        }
+    }
+
     fn math_svg(&self, math: &str, display: bool) -> Option<String> {
         let key = (math.to_owned(), display);
         match self.math.get(&key) {

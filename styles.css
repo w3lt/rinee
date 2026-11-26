@@ -148,6 +148,15 @@ code.i {
 .ref {
   color: var(--accent);
 }
+/* Away from the caret a reference reads as what it points to. */
+.i.ref[data-ref]:not(.on)::before {
+  content: attr(data-ref);
+}
+.i.ref.missing {
+  color: #d1242f;
+  text-decoration: underline wavy color-mix(in srgb, #d1242f 60%, transparent);
+  text-underline-offset: 3px;
+}
 .fnref {
   font-size: 0.75em;
   vertical-align: super;
