@@ -779,6 +779,24 @@ try {
     console.log(ok ? "  ok  focus mode fades all but the block being written" : `FAIL  focus mode (${on} / ${off} / ${menu})`);
   }
 
+  {
+    await reloadApp();
+    const paras = Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
+    await load(paras, paras.indexOf("Paragraph 50.") + 9);
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_typewriter_mode" })`);
+    await type("x");
+    await sleep(100);
+    const offset = await evaluate(`(() => {
+      const r = getSelection().getRangeAt(0).getBoundingClientRect();
+      const v = document.querySelector('.editor').parentElement.getBoundingClientRect();
+      return Math.round((r.top + r.bottom) / 2 - (v.top + v.bottom) / 2);
+    })()`);
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_typewriter_mode" })`);
+    const ok = Math.abs(offset) <= 12;
+    results.push(ok);
+    console.log(ok ? "  ok  typewriter mode keeps the typed line at the middle" : `FAIL  typewriter mode (caret ${offset}px from the middle)`);
+  }
+
   console.log("auto save");
   {
     await reloadApp({ disk: "draft" });
