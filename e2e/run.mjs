@@ -263,6 +263,12 @@ try {
       ed.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertReplacementText", data: "report", targetRanges: [range], bubbles: true, cancelable: true }));
     })()`);
   }, "The report| is ready.");
+  await test("brackets are typed in pairs", "See |", async () => {
+    await type("[docs](u");
+    await key("Backspace");
+    await key("Backspace");
+    await type("(x");
+  }, "See [docs](x|)");
   await test("types across highlighted code", "```js\nlet a| = \"s\";\n```", async () => {
     await type("b");
     for (let i = 0; i < 3; i++) await key("ArrowRight");
