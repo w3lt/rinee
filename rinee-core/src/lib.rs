@@ -10,6 +10,7 @@ pub mod find;
 pub mod highlight;
 pub mod html;
 pub mod inline;
+pub mod latex;
 pub mod locale;
 pub mod outline;
 pub mod paste;
