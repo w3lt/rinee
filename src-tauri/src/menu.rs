@@ -85,7 +85,9 @@ pub fn build<R: Runtime>(
         .item(&item("copy_rich", "Copy as Rich Text", Some("CmdOrCtrl+Alt+C"))?)
         .paste()
         .item(&item("paste_plain", "Paste as Plain Text", Some("CmdOrCtrl+Shift+V"))?)
-        .select_all()
+        // Not the native item: in the editor it must take the syntax
+        // hidden at either end, which WebKit's selection skips.
+        .item(&item("select_all", "Select All", Some("CmdOrCtrl+A"))?)
         .separator()
         .item(&item("find", "Find…", Some("CmdOrCtrl+F"))?)
         .item(&item("find_next", "Find Next", Some("CmdOrCtrl+G"))?)

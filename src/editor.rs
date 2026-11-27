@@ -321,6 +321,13 @@ impl Editor {
         self.apply_selection();
     }
 
+    /// Selects the whole document, its hidden syntax too.
+    pub fn select_all(&mut self) {
+        let _ = self.root.focus();
+        self.select(0, self.buf.text().len());
+        self.notify_selection();
+    }
+
     pub fn focus(&self) {
         let _ = self.root.focus();
         self.apply_selection();
@@ -1164,6 +1171,10 @@ impl Editor {
             }
             ("i", false) => {
                 self.format(Format::Italic);
+                true
+            }
+            ("a", false) => {
+                self.select_all();
                 true
             }
             ("e", false) => {

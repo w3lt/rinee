@@ -815,6 +815,24 @@ try {
     console.log(ok ? "  ok  copy as rich text puts formatted HTML on the clipboard" : `FAIL  rich copy (${JSON.stringify(c)})`);
   }
   {
+    // Select All takes the syntax hidden at either end of the document.
+    const src = "## Results\n\nWe were **faster**";
+    await load(src, src.indexOf("We"));
+    await evaluate(`__listeners["menu"][0]({ payload: "select_all" })`);
+    await sleep(30);
+    const sel = (await state()).sel;
+    // In the find bar it selects the query instead.
+    await evaluate(`__listeners["menu"][0]({ payload: "find" })`);
+    await sleep(50);
+    await type("faster");
+    await evaluate(`__listeners["menu"][0]({ payload: "select_all" })`);
+    const input = await evaluate("[document.activeElement.selectionStart, document.activeElement.selectionEnd].join()");
+    await key("Escape");
+    const ok = sel.join() === `0,${src.length}` && input === "0,6";
+    results.push(ok);
+    console.log(ok ? "  ok  Select All takes hidden syntax, or the find bar's text" : `FAIL  select all (${sel} / ${input})`);
+  }
+  {
     // In the app the menu command reaches the page without a user gesture,
     // so WebKit fires no copy event; the backend writes the clipboard
     // instead. (Chrome copies anyway: the event is stopped here.)
