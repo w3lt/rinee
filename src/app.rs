@@ -798,13 +798,13 @@ fn on_drop(ui: Ui, payload: JsValue) {
     };
     let images: Vec<ImageSource> = drop.paths.iter().filter(|p| is_image(p)).cloned().map(ImageSource::Path).collect();
     if images.is_empty() {
-        if let Some(doc) = drop.paths.into_iter().find(|p| !is_image(p)) {
-            spawn_local(async move {
-                if confirm_discard().await {
-                    open_path(doc).await;
-                }
-            });
-        }
+        // One at a time: only the first can go into a blank window.
+        let docs: Vec<String> = drop.paths.into_iter().filter(|p| !is_image(p)).collect();
+        spawn_local(async move {
+            for doc in docs {
+                open_here_or_new_window(doc).await;
+            }
+        });
         return;
     }
     if let Some(ed) = editor() {

@@ -793,6 +793,18 @@ try {
     console.log(ok ? "  ok  File › Open puts a file in a new window when this one is in use" : `FAIL  File › Open puts a file in a new window (${JSON.stringify(text)}, ${args})`);
   }
   {
+    // Dropped documents: the first fills this blank window, the next gets its own.
+    await reloadApp({ disk: "dropped" });
+    await evaluate(`__listeners["tauri://drag-drop"][0]({ payload: { paths: ["/docs/d.md", "/docs/e.md"], position: { x: 10, y: 10 } } })`);
+    await sleep(200);
+    const text = await evaluate("wasmBindings.rinee_text()");
+    const read = await evaluate("JSON.stringify(__args.read_file)");
+    const other = await evaluate("JSON.stringify(__args.open_in_new_window ?? null)");
+    const ok = text === "dropped" && read === JSON.stringify({ path: "/docs/d.md" }) && other === JSON.stringify({ path: "/docs/e.md" });
+    results.push(ok);
+    console.log(ok ? "  ok  dropped documents open like any other" : `FAIL  dropped documents open like any other (${JSON.stringify(text)}, ${read}, ${other})`);
+  }
+  {
     // A file another window already shows is brought forward, not reopened.
     await reloadApp({ disk: "other", shown: true });
     await openFile("/docs/b.md");
