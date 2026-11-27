@@ -129,6 +129,7 @@ pub fn build<R: Runtime>(
         .item(&insert("proof", "Proof")?)
         .build()?;
     let insert_menu = SubmenuBuilder::new(app, "Insert")
+        .item(&item("insert_image", "Image…", Some("CmdOrCtrl+Shift+I"))?)
         .item(&insert("table", "Table")?)
         .item(&insert("math", "Math Block")?)
         .item(&insert("code", "Code Block")?)
