@@ -47,6 +47,7 @@ struct Ui {
     busy: RwSignal<bool>,
     find: Find,
     outline_open: RwSignal<bool>,
+    files_open: RwSignal<bool>,
 }
 
 /// Today's local date, as YYYY-MM-DD.
@@ -166,6 +167,7 @@ fn apply_zoom(z: f64) {
 
 /// Where the outline sidebar's visibility is remembered.
 const OUTLINE_KEY: &str = "rinee.outline";
+const FILES_KEY: &str = "rinee.files";
 
 fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
@@ -309,6 +311,21 @@ async fn open_path(path: String) {
             }
         }
         Err(e) => tauri::show_error("Cannot open file", &e).await,
+    }
+}
+
+/// Opens a document from the Files panel in this window, after resolving
+/// unsaved changes, unless another window shows it already.
+async fn switch_to(path: String) {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        path: &'a str,
+    }
+    if tauri::invoke::<_, bool>("show_document", &Args { path: &path }).await == Ok(true) {
+        return;
+    }
+    if confirm_discard().await {
+        open_path(path).await;
     }
 }
 
@@ -1124,6 +1141,13 @@ fn on_menu(ui: Ui, id: &str) {
         "zoom_in" => zoom(1),
         "zoom_out" => zoom(-1),
         "zoom_reset" => zoom(0),
+        "toggle_files" => {
+            let open = !ui.files_open.get_untracked();
+            ui.files_open.set(open);
+            if let Some(store) = local_storage() {
+                let _ = store.set_item(FILES_KEY, if open { "1" } else { "0" });
+            }
+        }
         "toggle_outline" => {
             let open = !ui.outline_open.get_untracked();
             ui.outline_open.set(open);
@@ -1207,7 +1231,35 @@ pub fn App() -> impl IntoView {
         outline_open: RwSignal::new(
             local_storage().and_then(|s| s.get_item(OUTLINE_KEY).ok().flatten()).as_deref() == Some("1"),
         ),
+        files_open: RwSignal::new(
+            local_storage().and_then(|s| s.get_item(FILES_KEY).ok().flatten()).as_deref() == Some("1"),
+        ),
     };
+    // The documents beside this one, and this one's path, for the Files
+    // panel: read again when it opens and when the document is saved or
+    // another opened.
+    let files = RwSignal::new((Vec::<String>::new(), None::<String>));
+    // Bumped when the window comes back, where files may have been added.
+    let files_stale = RwSignal::new(0u32);
+    Effect::new(move |_| {
+        if !ui.files_open.get() {
+            return;
+        }
+        ui.file_name.track();
+        files_stale.track();
+        let path = editor().and_then(|ed| ed.borrow().path().map(str::to_owned));
+        spawn_local(async move {
+            #[derive(Serialize)]
+            struct Args<'a> {
+                path: &'a str,
+            }
+            let docs = match &path {
+                Some(p) => tauri::invoke("documents_beside", &Args { path: p }).await.unwrap_or_default(),
+                None => Vec::new(),
+            };
+            files.set((docs, path));
+        });
+    });
     apply_zoom(saved_zoom());
     // Only changes to the headings or the current section redraw the outline.
     let outline = Memo::new(move |_| ui.status.with(|s| s.outline.clone()));
@@ -1254,6 +1306,7 @@ pub fn App() -> impl IntoView {
 
     let _focus = window_event_listener(leptos::ev::focus, move |_| {
         spawn_local(check_disk(ui));
+        files_stale.update(|n| *n += 1);
         // The bibliography may have been edited elsewhere: read it again.
         CITED.set(None);
         spawn_local(refresh_citations());
@@ -1404,6 +1457,30 @@ pub fn App() -> impl IntoView {
     view! {
         <div class="app">
             <div class="main">
+                <Show when=move || ui.files_open.get()>
+                    <nav class="outline files" aria-label="Files">
+                        {move || {
+                            let (docs, current) = files.get();
+                            if current.is_none() {
+                                return view! { <p class="outline-empty">"Save the document to see the files beside it."</p> }.into_any();
+                            }
+                            docs.into_iter()
+                                .map(|path| {
+                                    let here = current.as_deref() == Some(path.as_str());
+                                    let name = file_name(Some(&path));
+                                    let open = path.clone();
+                                    view! {
+                                        <button class="outline-item" class:current=here title=path.clone()
+                                            on:click=move |_| if !here { spawn_local(switch_to(open.clone())) }>
+                                            {name}
+                                        </button>
+                                    }
+                                })
+                                .collect_view()
+                                .into_any()
+                        }}
+                    </nav>
+                </Show>
                 <Show when=move || ui.outline_open.get()>
                     <nav class="outline" aria-label="Outline">
                         {move || {

@@ -226,6 +226,7 @@ pub fn build<R: Runtime>(
         .build()?;
 
     let view = SubmenuBuilder::new(app, "View")
+        .item(&item("toggle_files", "Files", Some("CmdOrCtrl+Shift+F"))?)
         .item(&item("toggle_outline", "Outline", Some("CmdOrCtrl+Shift+O"))?)
         .item(&setting("toggle_source_mode", "Source Mode", Some("CmdOrCtrl+/"))?)
         .item(&setting("toggle_focus_mode", "Focus Mode", Some("F8"))?)

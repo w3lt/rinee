@@ -752,6 +752,7 @@ try {
         if (cmd === "export_pdf") return [];
         if (cmd === "print_pdf") return preset("printWarnings", []);
         if (cmd === "clipboard_text") return "<b>bold</b> *as typed*";
+        if (cmd === "documents_beside") return window.__docs ?? [];
         if (cmd === "drop_info") return window.__dropInfo ?? { text: null, copy: false };
         if (cmd === "format_citations") {
           if (args.bibliography === "gone.bib") throw "gone.bib: not found";
@@ -1298,6 +1299,23 @@ try {
     const ok = name === "/docs/plan (exported).md";
     results.push(ok);
     console.log(ok ? "  ok  a Markdown document isn't offered its own file to export over" : `FAIL  export Markdown name (${name})`);
+  }
+  {
+    await reloadApp({ disk: "Other text" });
+    await evaluate(`window.__docs = ["/docs/a.md", "/docs/b.rin"]`);
+    await openFile("/docs/a.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
+    await sleep(100);
+    const items = await evaluate(`[...document.querySelectorAll(".files .outline-item")].map(b => b.textContent + (b.classList.contains("current") ? "*" : ""))`);
+    await evaluate(`document.querySelectorAll(".files .outline-item")[1].click()`);
+    await sleep(150);
+    const read = await evaluate("JSON.stringify(__args.read_file)");
+    const now = await evaluate(`[...document.querySelectorAll(".files .outline-item")].map(b => b.classList.contains("current"))`);
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); window.__docs = null`);
+    const ok = JSON.stringify(items) === '["a.md*","b.rin"]' && read === JSON.stringify({ path: "/docs/b.rin" })
+      && JSON.stringify(now) === "[false,true]";
+    results.push(ok);
+    console.log(ok ? "  ok  the Files panel lists the documents beside this one and opens them" : `FAIL  Files panel (${JSON.stringify(items)}, ${read}, ${JSON.stringify(now)})`);
   }
   {
     await reloadApp({ disk: "Chart: ![](img/a.png)", savePath: "/docs/site/page.html" });
