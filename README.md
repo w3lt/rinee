@@ -123,7 +123,7 @@ cargo run --release -p rinee-pdf --example export -- report.md report.pdf
 
 ```sh
 cargo test --workspace --exclude rinee-ui   # parser, renderer, export, IPC
-trunk serve & node e2e/run.mjs              # the editor in headless Chrome
+trunk build && node e2e/run.mjs             # the editor in headless Chrome
 ```
 
 The end-to-end tests need Node 22+ and Chrome; set `CHROME` to its path if it
