@@ -32,8 +32,10 @@
   text-rendering: optimizeLegibility;
 }
 
+/* Dark as the system is, unless View › Appearance says Light; or always,
+ * when it says Dark. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --fg: #e6e6e6;
     --muted: #7d8590;
     --faint: #3a3f45;
@@ -47,6 +49,20 @@
     --tk-str: #98c379;
     --tk-num: #e5a46b;
   }
+}
+:root[data-theme="dark"] {
+  --fg: #e6e6e6;
+  --muted: #7d8590;
+  --faint: #3a3f45;
+  --bg: #1c1e21;
+  --code-bg: #26292d;
+  --accent: #79a8ff;
+  --mark: #6b5b12;
+  --math: #c4a7ff;
+  --sel: #2f4a6e;
+  --tk-kw: #d199e6;
+  --tk-str: #98c379;
+  --tk-num: #e5a46b;
 }
 
 * {

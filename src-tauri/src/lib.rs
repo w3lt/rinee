@@ -93,6 +93,17 @@ async fn documents_beside(path: String) -> Vec<String> {
     docs.await.unwrap_or_default().into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
 }
 
+/// Gives the windows a light or dark look (title bars and panels
+/// included); `None` follows the system.
+#[tauri::command]
+fn set_theme<R: Runtime>(app: tauri::AppHandle<R>, theme: Option<String>) {
+    app.set_theme(match theme.as_deref() {
+        Some("light") => Some(tauri::Theme::Light),
+        Some("dark") => Some(tauri::Theme::Dark),
+        _ => None,
+    });
+}
+
 #[tauri::command]
 fn file_modified(path: String) -> Option<u64> {
     files::modified_ms(Path::new(&path))
@@ -488,6 +499,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         set_menu_checked,
         write_file,
         file_modified,
+        set_theme,
         documents_beside,
         show_in_folder,
         print_pdf,

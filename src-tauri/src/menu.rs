@@ -15,7 +15,10 @@ pub const QUIT: &str = "quit";
 
 /// Settings shown with a check mark; they are on unless `checked` says
 /// otherwise, except those in `OFF_BY_DEFAULT`.
-pub const SETTINGS: [&str; 6] = [
+pub const SETTINGS: [&str; 9] = [
+    "theme_dark",
+    "theme_light",
+    "theme_system",
     "toggle_auto_save",
     "toggle_focus_mode",
     "toggle_pair_brackets",
@@ -23,8 +26,14 @@ pub const SETTINGS: [&str; 6] = [
     "toggle_spellcheck",
     "toggle_typewriter_mode",
 ];
-pub const OFF_BY_DEFAULT: [&str; 4] =
-    ["toggle_auto_save", "toggle_focus_mode", "toggle_source_mode", "toggle_typewriter_mode"];
+pub const OFF_BY_DEFAULT: [&str; 6] = [
+    "theme_dark",
+    "theme_light",
+    "toggle_auto_save",
+    "toggle_focus_mode",
+    "toggle_source_mode",
+    "toggle_typewriter_mode",
+];
 
 /// Makes `menu` the menu bar. On macOS its Window menu then lists the open
 /// windows, to switch between them.
@@ -227,6 +236,11 @@ pub fn build<R: Runtime>(
         .item(&insert("rule", "Horizontal Rule")?)
         .build()?;
 
+    let appearance = SubmenuBuilder::new(app, "Appearance")
+        .item(&setting("theme_system", "System", None)?)
+        .item(&setting("theme_light", "Light", None)?)
+        .item(&setting("theme_dark", "Dark", None)?)
+        .build()?;
     let view = SubmenuBuilder::new(app, "View")
         .item(&item("toggle_files", "Files", Some("CmdOrCtrl+Shift+F"))?)
         .item(&item("toggle_outline", "Outline", Some("CmdOrCtrl+Shift+O"))?)
@@ -234,6 +248,7 @@ pub fn build<R: Runtime>(
         .item(&setting("toggle_focus_mode", "Focus Mode", Some("F8"))?)
         .item(&setting("toggle_typewriter_mode", "Typewriter Mode", Some("F9"))?)
         .item(&setting("toggle_spellcheck", "Check Spelling", None)?)
+        .item(&appearance)
         .separator()
         .item(&item("zoom_in", "Zoom In", Some("CmdOrCtrl+="))?)
         .item(&item("zoom_out", "Zoom Out", Some("CmdOrCtrl+-"))?)

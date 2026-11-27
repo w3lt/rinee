@@ -95,6 +95,37 @@ async fn auto_save() {
     }
 }
 
+/// Where View › Appearance is remembered: the chosen item's id.
+const THEME_KEY: &str = "rinee.theme";
+const THEMES: [&str; 3] = ["theme_system", "theme_light", "theme_dark"];
+
+fn saved_theme() -> &'static str {
+    let stored = local_storage().and_then(|s| s.get_item(THEME_KEY).ok().flatten());
+    THEMES.into_iter().find(|t| stored.as_deref() == Some(*t)).unwrap_or(THEMES[0])
+}
+
+/// Gives this window the look of View › Appearance item `id`, and checks
+/// that item.
+fn apply_theme(id: &'static str) {
+    let name = id.strip_prefix("theme_").filter(|n| *n != "system");
+    if let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) {
+        let _ = match name {
+            Some(n) => root.set_attribute("data-theme", n),
+            None => root.remove_attribute("data-theme"),
+        };
+    }
+    for t in THEMES {
+        show_setting(t, t == id);
+    }
+    #[derive(Serialize)]
+    struct Args {
+        theme: Option<&'static str>,
+    }
+    spawn_local(async move {
+        let _: Result<(), String> = tauri::invoke("set_theme", &Args { theme: name }).await;
+    });
+}
+
 /// Shows the setting toggled by menu item `id` as on or off there.
 fn show_setting(id: &'static str, on: bool) {
     #[derive(Serialize)]
@@ -117,6 +148,8 @@ fn apply_setting(id: &str, on: bool) {
         "toggle_spellcheck" => ed.borrow().set_spellcheck(on),
         "toggle_pair_brackets" => ed.borrow_mut().set_pair_brackets(on),
         "toggle_auto_save" => AUTOSAVE_PAUSED.set(false),
+        // Chosen in another window.
+        t if on && let Some(&theme) = THEMES.iter().find(|&&x| x == t) => apply_theme(theme),
         _ => {}
     }
 }
@@ -1197,6 +1230,12 @@ fn on_menu(ui: Ui, id: &str) {
         "document_info" => ed.borrow_mut().document_info(&today()),
         t if t.starts_with("insert:") => ed.borrow_mut().insert_template(&t["insert:".len()..]),
         "clear_formatting" => ed.borrow_mut().clear_formatting(),
+        t if let Some(&theme) = THEMES.iter().find(|&&x| x == t) => {
+            if let Some(store) = local_storage() {
+                let _ = store.set_item(THEME_KEY, theme);
+            }
+            apply_theme(theme);
+        }
         "select_line" => ed.borrow_mut().select_line(),
         "select_word" => ed.borrow_mut().select_word(),
         "quote" => ed.borrow_mut().line_marker(rinee_core::edit::LineMarker::Quote),
@@ -1352,6 +1391,7 @@ pub fn App() -> impl IntoView {
         let ed = Editor::attach(el.into());
         ed.borrow().set_spellcheck(setting_on(SPELL_KEY));
         ed.borrow_mut().set_pair_brackets(setting_on(PAIR_KEY));
+        apply_theme(saved_theme());
         show_setting("toggle_spellcheck", setting_on(SPELL_KEY));
         show_setting("toggle_pair_brackets", setting_on(PAIR_KEY));
         show_setting("toggle_auto_save", setting_on(AUTOSAVE_KEY));

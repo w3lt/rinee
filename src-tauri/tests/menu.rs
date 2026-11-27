@@ -92,6 +92,9 @@ fn main() {
     assert_eq!(
         shown,
         [
+            ("theme_dark".to_owned(), false),
+            ("theme_light".to_owned(), false),
+            ("theme_system".to_owned(), true),
             ("toggle_auto_save".to_owned(), false),
             ("toggle_focus_mode".to_owned(), false),
             ("toggle_pair_brackets".to_owned(), true),
@@ -110,6 +113,9 @@ fn main() {
     assert_eq!(
         shown,
         [
+            ("theme_dark".to_owned(), false),
+            ("theme_light".to_owned(), false),
+            ("theme_system".to_owned(), true),
             ("toggle_auto_save".to_owned(), true),
             ("toggle_focus_mode".to_owned(), false),
             ("toggle_pair_brackets".to_owned(), true),

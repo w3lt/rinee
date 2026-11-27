@@ -1311,6 +1311,22 @@ try {
     console.log(ok ? "  ok  a Markdown document isn't offered its own file to export over" : `FAIL  export Markdown name (${name})`);
   }
   {
+    await reloadApp();
+    const look = `[document.documentElement.dataset.theme ?? "", getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(), localStorage.getItem("rinee.theme")].join(" ")`;
+    const seen = [];
+    for (const id of ["theme_dark", "theme_light", "theme_system"]) {
+      await evaluate(`__listeners["menu"][0]({ payload: "${id}" })`);
+      await sleep(50);
+      seen.push(await evaluate(look));
+    }
+    await evaluate(`localStorage.removeItem("rinee.theme")`);
+    // System follows whatever this machine is set to.
+    const systemBg = (await evaluate(`matchMedia("(prefers-color-scheme: dark)").matches`)) ? "#1c1e21" : "#ffffff";
+    const ok = JSON.stringify(seen) === JSON.stringify(["dark #1c1e21 theme_dark", "light #ffffff theme_light", ` ${systemBg} theme_system`]);
+    results.push(ok);
+    console.log(ok ? "  ok  View › Appearance switches between dark, light and the system's look" : `FAIL  appearance (${JSON.stringify(seen)})`);
+  }
+  {
     await reloadApp({ disk: "Other text" });
     await evaluate(`window.__docs = ["/docs/a.md", "/docs/b.rin"]`);
     await openFile("/docs/a.md");
