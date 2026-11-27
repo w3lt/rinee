@@ -76,6 +76,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **⌘F** finds, **⌘⌥F** replaces, **⌘G** / **⌘⇧G** step through matches.
 - In a table, **Tab** / **⇧Tab** move between cells, Tab in the last cell or **Enter** in any row adds a row, and **⌘⌥T** lines up the columns.
 - **⌘=** / **⌘-** zoom the text in and out; **⌘⇧0** returns to actual size.
+- **F8** (View › Focus Mode) fades everything but the paragraph you are writing.
 - Spelling is checked as you type (not in code, math or front matter); **View › Check Spelling** turns it off.
 - **⌥⌘C** (Edit › Copy as Rich Text) copies the selection, or the whole document, as formatted text to paste into an email or a word processor, with the same numbers as the PDF. Math is pasted as its source.
 - **File › Export HTML…** saves the document as a single web page, formulas drawn. Image paths are rewritten to point from wherever you save it, and `toc: true` adds a linked table of contents as in the PDF.
