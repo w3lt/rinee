@@ -427,6 +427,7 @@ try {
           return 2;
         }
         if (cmd === "export_pdf") return [];
+        if (cmd === "render_math" && args.math.includes("\\\\")) throw "unknown variable: lpha. LaTeX hint";
         if (cmd === "render_math" || cmd === "image_src") throw "unavailable";
         return null;
       } },
@@ -551,6 +552,15 @@ try {
     const ok = /^---\ntitle: Q3 benchmark\nauthor: \ndate: \d{4}-\d{2}-\d{2}\n---\n\n# Report$/.test(text);
     results.push(ok);
     console.log(ok ? "  ok  document info starts the file with dated front matter" : `FAIL  document info\n      got ${JSON.stringify(text)}`);
+  }
+
+  {
+    await load("See $\\alpha$ here.\n\nEnd", 23);
+    await sleep(150);
+    const title = await evaluate("document.querySelector('.math-error')?.title");
+    const ok = title === "unknown variable: lpha. LaTeX hint";
+    results.push(ok);
+    console.log(ok ? "  ok  a formula that fails to render says why" : `FAIL  math error (${title})`);
   }
 
   console.log("export");
