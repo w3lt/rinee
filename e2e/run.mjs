@@ -862,6 +862,18 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "subscript" })`);
     await sleep(30);
   }, "CO|2|");
+  await test("Format › Numbered List numbers the selected lines", "|one\ntwo|\n\nafter", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "numbered_list" })`);
+    await sleep(30);
+  }, "1. |one\n2. two|\n\nafter");
+  await test("Format › Task List replaces a bulleted list's markers", "- a\n- b|", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "task_list" })`);
+    await sleep(30);
+  }, "- a\n- [ ] b|");
+  await test("Format › Quote takes a quote off again", "> quo|ted", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "quote" })`);
+    await sleep(30);
+  }, "quo|ted");
 
   console.log("recovery");
   await test("unsaved work is copied for recovery after a pause", "draft|", async () => {

@@ -177,6 +177,10 @@ pub fn build<R: Runtime>(
         .item(&table)
         .separator()
         .item(&headings)
+        .item(&item("quote", "Quote", Some("CmdOrCtrl+Shift+Q"))?)
+        .item(&item("bullet_list", "Bulleted List", Some("CmdOrCtrl+Shift+]"))?)
+        .item(&item("numbered_list", "Numbered List", Some("CmdOrCtrl+Shift+["))?)
+        .item(&item("task_list", "Task List", Some("CmdOrCtrl+Alt+X"))?)
         .build()?;
 
     let window = SubmenuBuilder::new(app, "Window")

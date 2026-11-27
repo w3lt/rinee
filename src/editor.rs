@@ -379,6 +379,13 @@ impl Editor {
         self.after_edit();
     }
 
+    /// Toggles `marker` on the lines the selection touches.
+    pub fn line_marker(&mut self, marker: edit::LineMarker) {
+        self.sync_selection();
+        edit::toggle_line_marker(&mut self.buf, marker);
+        self.after_edit();
+    }
+
     /// Inserts the block template `name` (see `rinee_core::templates`)
     /// after the caret's block, with the caret inside it.
     pub fn insert_template(&mut self, name: &str) {
