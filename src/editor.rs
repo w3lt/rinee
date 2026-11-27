@@ -140,6 +140,8 @@ pub struct Editor {
     dom_selection: std::cell::RefCell<Option<DomSelection>>,
     /// HTML and Markdown for the copy that `copy_rich` triggers.
     rich_copy: Option<(String, String)>,
+    /// Citations as formatted for the bibliography, for rich copies.
+    citations: rinee_core::export::Citations,
     /// Whether typed brackets get their closer.
     pair_brackets: bool,
     /// Whether the caret's line is kept at the middle of the window.
@@ -186,6 +188,7 @@ impl Editor {
                 selection_resolved: false,
                 dom_selection: Default::default(),
                 rich_copy: None,
+                citations: Default::default(),
                 pair_brackets: true,
                 typewriter: false,
                 on_status: None,
@@ -1187,6 +1190,11 @@ impl Editor {
     /// Copies the selection, or the whole document when nothing is
     /// selected, as formatted text for mail and word processors (with
     /// the Markdown as plain text). False when the copy failed.
+    /// The citations rich copies use.
+    pub fn set_citations(&mut self, citations: rinee_core::export::Citations) {
+        self.citations = citations;
+    }
+
     pub fn copy_rich(ed: &Handle) -> bool {
         let root = {
             let mut ed = ed.borrow_mut();
@@ -1196,10 +1204,11 @@ impl Editor {
             };
             ed.parse();
             let (html, text) = if range.is_empty() {
-                (rinee_core::export::to_html(&ed.doc), ed.buf.text().to_owned())
+                (rinee_core::export::to_html_cited(&ed.doc, &ed.citations), ed.buf.text().to_owned())
             } else {
                 let text = ed.buf.text()[range.clone()].to_owned();
-                (rinee_core::export::to_html_part(&ed.doc, range.start, &rinee_core::parse(&text)), text)
+                let part = rinee_core::parse(&text);
+                (rinee_core::export::to_html_part_cited(&ed.doc, range.start, &part, &ed.citations), text)
             };
             ed.rich_copy = Some((html, text));
             ed.root.clone()
