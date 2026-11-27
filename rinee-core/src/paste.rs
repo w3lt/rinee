@@ -173,6 +173,8 @@ fn inline(n: &Node, out: &mut String) {
             match tag.as_str() {
                 "br" => out.push('\n'),
                 "script" | "style" | "template" => {}
+                // KaTeX draws a formula beside its MathML: keep the MathML.
+                _ if attr(attrs, "class").is_some_and(|c| c.split_whitespace().any(|w| w == "katex-html")) => {}
                 "b" | "strong" if !style_says(attrs, "font-weight", &["normal", "400"]) => wrap(out, "**", &inner()),
                 "em" | "i" | "cite" => wrap(out, "*", &inner()),
                 "del" | "s" | "strike" => wrap(out, "~~", &inner()),
@@ -595,6 +597,44 @@ mod tests {
         // LaTeX the converter does not know is kept as it was.
         let odd = [el("p", vec![Node::element("math", &[("alttext", "\\foo{x}")], vec![])])];
         assert_eq!(to_markdown(&odd), "$\\foo{x}$");
+    }
+
+    #[test]
+    fn katex_formulas_are_pasted_once() {
+        // ChatGPT, Notion and many sites: hidden MathML, then the drawing.
+        let html = [el(
+            "p",
+            vec![
+                t("So "),
+                Node::element(
+                    "span",
+                    &[("class", "katex")],
+                    vec![
+                        Node::element(
+                            "span",
+                            &[("class", "katex-mathml")],
+                            vec![el(
+                                "math",
+                                vec![el(
+                                    "semantics",
+                                    vec![
+                                        el("mi", vec![t("x")]),
+                                        Node::element(
+                                            "annotation",
+                                            &[("encoding", "application/x-tex")],
+                                            vec![t("x^{2}")],
+                                        ),
+                                    ],
+                                )],
+                            )],
+                        ),
+                        Node::element("span", &[("class", "katex-html"), ("aria-hidden", "true")], vec![t("x2")]),
+                    ],
+                ),
+                t("."),
+            ],
+        )];
+        assert_eq!(to_markdown(&html), "So $x^2$.");
     }
 
     #[test]
