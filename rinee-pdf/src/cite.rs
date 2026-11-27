@@ -17,6 +17,8 @@ pub struct Citations {
     pub cites: HashMap<String, String>,
     /// The bibliography's entries, in order.
     pub entries: Vec<String>,
+    /// Cited keys the bibliography has no entry for.
+    pub missing: Vec<String>,
 }
 
 /// Formats the citations of `keys`, in the order the text cites them, from
@@ -41,8 +43,14 @@ pub fn format_citations(
     let locale = Some(LocaleCode(lang.to_owned()));
     let mut driver = BibliographyDriver::new();
     let mut order = Vec::new();
+    let mut missing = Vec::new();
     for key in keys {
-        let entry = library.get(key).ok_or_else(|| format!("{bibliography} has no entry {key}"))?;
+        let Some(entry) = library.get(key) else {
+            if !missing.contains(key) {
+                missing.push(key.clone());
+            }
+            continue;
+        };
         driver.citation(CitationRequest::new(
             vec![CitationItem::with_entry(entry)],
             &style,
@@ -53,7 +61,7 @@ pub fn format_citations(
         order.push(key.clone());
     }
     let rendered = driver.finish(BibliographyRequest { style: &style, locale, locale_files: &locales });
-    let mut out = Citations::default();
+    let mut out = Citations { missing, ..Citations::default() };
     for (key, cite) in order.into_iter().zip(rendered.citations) {
         out.cites.entry(key).or_insert_with(|| html(&cite.citation));
     }
@@ -157,9 +165,10 @@ mod tests {
         assert_eq!(c.cites["knuth:84"], "(Knuth, 1984)");
 
         let err = |r: Result<Citations, String>| r.unwrap_err();
-        assert!(
-            err(format_citations(&root, "refs.bib", None, "en", &["nobody".to_owned()])).contains("no entry nobody")
-        );
+        // Unknown keys are listed; the others are still formatted.
+        let keys = ["nobody", "knuth:84", "nobody"].map(str::to_owned);
+        let c = format_citations(&root, "refs.bib", None, "en", &keys).unwrap();
+        assert_eq!((c.missing, c.cites["knuth:84"].as_str()), (vec!["nobody".to_owned()], "[1]"));
         assert!(err(format_citations(&root, "refs.bib", Some("apaa"), "en", &[])).contains("unknown style: apaa"));
         assert!(err(format_citations(&root, "../refs.bib", None, "en", &[])).contains("outside"));
         assert!(err(format_citations(&root, "none.bib", None, "en", &[])).starts_with("none.bib:"));
