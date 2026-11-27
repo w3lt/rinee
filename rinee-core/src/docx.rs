@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 
 use crate::ast::{Align, Block, BlockKind, Cell, ContainerKind, Document, Inline, InlineKind, Merge, Table};
+use crate::color::Color;
 use crate::quotes::{Quoter, Quotes};
 use crate::refs::{Numbering, numbering};
 
@@ -761,7 +762,8 @@ impl<'a> Writer<'a> {
                     let _ = write!(tcpr, "<w:tcBorders>{}</w:tcBorders>", rule("bottom", 4));
                 }
                 if let Some(f) = fill {
-                    let _ = write!(tcpr, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{f}\"/>");
+                    let _ =
+                        write!(tcpr, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", word_hex(&f.to_hex()));
                 }
                 let jc = match t.aligns.get(c) {
                     Some(Align::Center) => "center",
@@ -774,7 +776,9 @@ impl<'a> Writer<'a> {
                      </w:pPr>"
                 );
                 if !continues && cell.merge != Merge::Up {
-                    self.inlines(content, &Fmt { bold: r == 0, ..Fmt::default() });
+                    // Text on a dark fill is made light.
+                    let color = fill.filter(|f| f.is_dark()).map(|_| word_hex(crate::color::LIGHT_TEXT));
+                    self.inlines(content, &Fmt { bold: r == 0, color, ..Fmt::default() });
                 }
                 self.body.push_str("</w:p></w:tc>");
             }
@@ -899,9 +903,16 @@ impl<'a> Writer<'a> {
             InlineKind::Sub(c) => self.inlines(c, &with(&|f| f.vert = Some("subscript"))),
             InlineKind::Sup(c) => self.inlines(c, &with(&|f| f.vert = Some("superscript"))),
             InlineKind::Color { color, background, children } => {
-                let hex = color.to_hex().trim_start_matches('#').to_ascii_uppercase();
+                let hex = word_hex(&color.to_hex());
                 let f = if *background {
-                    with(&|f| f.shade = Some(hex.clone()))
+                    // Text on a dark background is made light.
+                    let light = color.is_dark().then(|| word_hex(crate::color::LIGHT_TEXT));
+                    with(&|f| {
+                        f.shade = Some(hex.clone());
+                        if light.is_some() {
+                            f.color.clone_from(&light);
+                        }
+                    })
                 } else {
                     with(&|f| f.color = Some(hex.clone()))
                 };
@@ -1003,14 +1014,19 @@ fn bookmark(at: usize) -> String {
 }
 
 /// A cell whose content is all one background color: that color as the
-/// cell's fill (Word's hex), and what it colors.
-fn cell_fill(content: &[Inline]) -> (Option<String>, &[Inline]) {
+/// cell's fill, and what it colors.
+fn cell_fill(content: &[Inline]) -> (Option<Color>, &[Inline]) {
     let non_space: Vec<&Inline> =
         content.iter().filter(|i| !matches!(&i.kind, InlineKind::Text(t) if t.trim().is_empty())).collect();
     if let [Inline { kind: InlineKind::Color { color, background: true, children }, .. }] = non_space.as_slice() {
-        return (Some(color.to_hex().trim_start_matches('#').to_ascii_uppercase()), children);
+        return (Some(*color), children);
     }
     (None, content)
+}
+
+/// A color as Word writes it: hex digits in upper case, no `#`.
+fn word_hex(hex: &str) -> String {
+    hex.trim_start_matches('#').to_ascii_uppercase()
 }
 
 /// A run of `text` formatted as `fmt`.
@@ -1298,6 +1314,9 @@ mod tests {
         // `1 <` spans two columns; `x` fills its cell.
         assert!(d.contains("<w:tcW w:w=\"6274\" w:type=\"dxa\"/><w:gridSpan w:val=\"2\"/></w:tcPr>"), "{d}");
         assert!(d.contains("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"FFFF00\"/></w:tcPr>"), "{d}");
+        // A dark fill, in a cell or inline, has light text.
+        let dark = document("| A |\n|---|\n| {bg:navy}n{/} |\n\nA {bg:navy}night{/}.\n");
+        assert_eq!(dark.matches("<w:color w:val=\"F6F8FA\"/>").count(), 2, "{dark}");
         // `2` spans down into the `^` below it.
         assert!(d.contains("<w:vMerge w:val=\"restart\"/></w:tcPr><w:p><w:pPr><w:spacing w:after=\"0\"/><w:jc w:val=\"left\"/></w:pPr><w:r><w:t xml:space=\"preserve\">2"), "{d}");
         assert_eq!(d.matches("<w:vMerge/>").count(), 1, "{d}");
