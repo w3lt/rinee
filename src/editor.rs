@@ -1260,7 +1260,7 @@ impl Editor {
         if let Some((html, text)) = self.rich_copy.take() {
             e.prevent_default();
             if let Some(dt) = e.clipboard_data() {
-                let _ = dt.set_data("text/html", &html);
+                let _ = dt.set_data("text/html", &format!("{RINEE_HTML}{html}"));
                 let _ = dt.set_data("text/plain", &text);
             }
             return;
@@ -1301,9 +1301,56 @@ impl Editor {
             return;
         }
         self.sync_selection();
+        self.parse();
+        let html = data.get_data("text/html").unwrap_or_default();
+        let text = if !html.is_empty() && edit::takes_formatting(&self.doc, self.buf.selection().range().start) {
+            pasted_markdown(&html).unwrap_or(text)
+        } else {
+            text
+        };
         edit::paste(&mut self.buf, &text);
         self.after_edit();
     }
+}
+
+/// Marks HTML rinee put on the clipboard, whose plain text is the Markdown.
+const RINEE_HTML: &str = "<meta name=\"generator\" content=\"rinee\">";
+
+/// Markdown for pasted HTML that carries formatting; None when its plain
+/// text is the better paste.
+fn pasted_markdown(html: &str) -> Option<String> {
+    use rinee_core::paste;
+    // A template parses without running scripts or loading images.
+    let template: web_sys::HtmlTemplateElement =
+        web_sys::window()?.document()?.create_element("template").ok()?.dyn_into().ok()?;
+    template.set_inner_html(html);
+    let nodes = paste_nodes(&template.content());
+    let ours = nodes.iter().any(|n| {
+        matches!(n, paste::Node::Element { tag, attrs, .. }
+            if tag == "meta" && attrs.iter().any(|(k, v)| k == "content" && v == "rinee"))
+    });
+    if ours || !paste::has_formatting(&nodes) {
+        return None;
+    }
+    Some(paste::to_markdown(&nodes)).filter(|m| !m.trim().is_empty())
+}
+
+fn paste_nodes(parent: &web_sys::Node) -> Vec<rinee_core::paste::Node> {
+    use rinee_core::paste::Node;
+    const ATTRS: [&str; 8] = ["href", "src", "alt", "start", "class", "style", "name", "content"];
+    let list = parent.child_nodes();
+    (0..list.length())
+        .filter_map(|i| list.get(i))
+        .filter_map(|n| match n.node_type() {
+            web_sys::Node::TEXT_NODE => Some(Node::Text(n.text_content().unwrap_or_default())),
+            web_sys::Node::ELEMENT_NODE => {
+                let el: &web_sys::Element = n.unchecked_ref();
+                let attrs = ATTRS.iter().filter_map(|a| el.get_attribute(a).map(|v| ((*a).to_owned(), v))).collect();
+                Some(Node::Element { tag: el.local_name().to_lowercase(), attrs, children: paste_nodes(&n) })
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Looks up rendered resources, noting which are missing.
