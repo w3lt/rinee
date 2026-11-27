@@ -204,6 +204,38 @@ pub fn set_heading(buf: &mut Buffer, level: u8) {
 
 /// Inserts text at the caret as one undo step, normalizing line endings.
 /// A URL pasted over selected text links that text instead.
+/// Moves the lines the selection touches above the line before them (`up`)
+/// or below the line after, keeping them selected. False at the edge.
+pub fn move_lines(buf: &mut Buffer, up: bool) -> bool {
+    let src = buf.text();
+    let sel = buf.selection();
+    let r = sel.range();
+    let start = src[..r.start].rfind('\n').map_or(0, |i| i + 1);
+    // A selection ending at a line's start does not take that line.
+    let last = if r.end > r.start && src[..r.end].ends_with('\n') { r.end - 1 } else { r.end };
+    let end = src[last..].find('\n').map_or(src.len(), |i| last + i);
+    let lines = src[start..end].to_owned();
+    let (range, text, shift) = if up {
+        if start == 0 {
+            return false;
+        }
+        let above = src[..start - 1].rfind('\n').map_or(0, |i| i + 1);
+        let prev = &src[above..start - 1];
+        (above..end, format!("{lines}\n{prev}"), -((start - above) as isize))
+    } else {
+        if end == src.len() {
+            return false;
+        }
+        let below = src[end + 1..].find('\n').map_or(src.len(), |i| end + 1 + i);
+        let next = &src[end + 1..below];
+        (start..below, format!("{next}\n{lines}"), (below - end) as isize)
+    };
+    let moved = |p: usize| p.saturating_add_signed(shift);
+    let after = Selection::new(moved(sel.anchor), moved(sel.head));
+    buf.replace_with_selection(range, &text, after, EditKind::Other);
+    true
+}
+
 /// Brackets typed in pairs.
 const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
 
@@ -683,6 +715,23 @@ mod tests {
                 }
             }
         })
+    }
+
+    #[test]
+    fn lines_move_up_and_down() {
+        let up = |t: &str| run(t, |b, _| assert!(move_lines(b, true)));
+        let down = |t: &str| run(t, |b, _| assert!(move_lines(b, false)));
+        assert_eq!(up("- a\n- b‸b\n- c"), "- b|b\n- a\n- c");
+        assert_eq!(down("- a‸\n- b\n- c"), "- b\n- a|\n- c");
+        assert_eq!(down("| x |\n|‸ 1 |\n| 2 |"), "| x |\n| 2 |\n|| 1 |");
+        // A selection moves whole, and stays selected.
+        let mut buf = Buffer::new("one\ntwo\nthree\nfour".to_owned());
+        buf.set_selection(Selection::new(5, 10));
+        assert!(move_lines(&mut buf, false));
+        assert_eq!((buf.text(), buf.selection().range()), ("one\nfour\ntwo\nthree", 10..15));
+        // Nothing above the first line or below the last.
+        assert_eq!(run("a‸\nb", |b, _| assert!(!move_lines(b, true))), "a|\nb");
+        assert_eq!(run("a\nb‸", |b, _| assert!(!move_lines(b, false))), "a\nb|");
     }
 
     #[test]
