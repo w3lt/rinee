@@ -468,15 +468,20 @@ async fn check_disk(ui: Ui) {
     }
 }
 
-/// A default file name next to the document, with `ext`.
+/// A default file name next to the document, with `ext`; for one not
+/// saved yet, named after its title or first heading.
 fn current_default_name(ext: &str) -> String {
-    let path = editor().and_then(|e| e.borrow().path().map(str::to_owned));
-    match path {
+    let Some(ed) = editor() else { return format!("Untitled{ext}") };
+    let ed = ed.borrow();
+    match ed.path() {
         Some(p) => match p.rfind('.') {
             Some(dot) if dot > p.rfind(['/', '\\']).map_or(0, |s| s + 1) => format!("{}{ext}", &p[..dot]),
             _ => format!("{p}{ext}"),
         },
-        None => format!("Untitled{ext}"),
+        None => {
+            let name = rinee_core::outline::file_name(&rinee_core::parse(ed.text()));
+            format!("{}{ext}", name.as_deref().unwrap_or("Untitled"))
+        }
     }
 }
 

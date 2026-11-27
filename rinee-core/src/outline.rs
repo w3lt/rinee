@@ -140,6 +140,32 @@ pub fn current(entries: &[Entry], pos: usize) -> Option<usize> {
     entries.iter().rposition(|e| e.start <= pos)
 }
 
+/// A file name (without extension) for a document that has none yet: its
+/// front matter `title`, else its first heading, made safe for any file
+/// system and kept short.
+pub fn file_name(doc: &Document) -> Option<String> {
+    let title = doc.front_matter.as_ref().and_then(|f| f.get("title")).map(str::to_owned);
+    let heading = || {
+        doc.blocks.iter().find_map(|b| match &b.kind {
+            BlockKind::Heading { content, .. } => Some(plain_text(content)),
+            _ => None,
+        })
+    };
+    let raw = title.filter(|t| !t.trim().is_empty()).or_else(heading)?;
+    let cleaned: String =
+        raw.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect();
+    let mut name = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.chars().count() > 60 {
+        // At a word boundary where there is one.
+        let cut: String = name.chars().take(60).collect();
+        name =
+            cut.rsplit_once(' ').filter(|(head, _)| head.len() >= 20).map_or(cut.clone(), |(head, _)| head.to_owned());
+    }
+    // No hidden files, and no trailing dots Windows would drop.
+    let name = name.trim_start_matches('.').trim_end_matches(['.', ' ']).to_owned();
+    (!name.is_empty()).then_some(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,5 +216,16 @@ mod tests {
         assert_eq!(current(&o, 0), None);
         assert_eq!(current(&o, src.find('x').unwrap()), Some(0));
         assert_eq!(current(&o, src.len()), Some(1));
+    }
+
+    #[test]
+    fn file_names_from_the_title_or_first_heading() {
+        let name = |src: &str| file_name(&crate::parse(src));
+        assert_eq!(name("---\ntitle: Q3 Report: \"Draft\"\n---\n# Intro"), Some("Q3 Report Draft".into()));
+        assert_eq!(name("Text first.\n\n## The *Add-in* / Benchmark\n\n# Later"), Some("The Add-in Benchmark".into()));
+        assert_eq!(name("Just text."), None);
+        assert_eq!(name("# ...\n"), None);
+        let long = name("# A very long heading about the performance of the add-in in Word and Excel on old laptops");
+        assert_eq!(long.as_deref(), Some("A very long heading about the performance of the add-in in"));
     }
 }

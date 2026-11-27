@@ -718,7 +718,7 @@ try {
         return null;
       } },
       webviewWindow: { getCurrentWebviewWindow: () => ({ listen: async (name, cb) => { (__listeners[name] ??= []).push(cb); return () => {}; } }) },
-      dialog: { save: async () => { __calls.push("dialog_save"); return preset("savePath", "/docs/report.md"); }, open: async () => { __calls.push("dialog_open"); return window.__openPath ?? null; }, message: async () => { document.activeElement?.blur(); return preset("answer", "Ok"); } },
+      dialog: { save: async (options) => { __calls.push("dialog_save"); __args.dialog_save = options; return preset("savePath", "/docs/report.md"); }, open: async () => { __calls.push("dialog_open"); return window.__openPath ?? null; }, message: async () => { document.activeElement?.blur(); return preset("answer", "Ok"); } },
       opener: { openUrl: async () => {} },
     };` });
   async function reloadApp(presets = {}) {
@@ -882,6 +882,16 @@ try {
     const ok = args === JSON.stringify({ markdown: "# Plan", outPath: savePath }) && msg === `Exported f.typ${note}`;
     results.push(ok);
     console.log(ok ? `  ok  Export Typst to ${savePath}` : `FAIL  Export Typst to ${savePath} (${args}, ${msg})`);
+  }
+  for (const [text, expected] of [["Notes\n\n## Q3 *Report*: draft\n", "Q3 Report draft.md"], ["Just text.", "Untitled.md"]]) {
+    // A document not saved yet is offered a name from its first heading.
+    await reloadApp({ savePath: null });
+    await load(text);
+    await evaluate(`__listeners["menu"][0]({ payload: "save" })`);
+    await sleep(100);
+    const name = await evaluate("__args.dialog_save?.defaultPath");
+    results.push(name === expected);
+    console.log(name === expected ? `  ok  Save offers ${expected}` : `FAIL  Save offers ${expected} (${name})`);
   }
   {
     // Print sends the document, and says when the PDF has warnings.
