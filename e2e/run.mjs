@@ -515,6 +515,11 @@ try {
     await expectEq("document.querySelector('.status-count').textContent", "4 words · 18 characters");
   }, "one two thr|ee four");
 
+  await test("counts one word as one", "|a", async () => {
+    await sleep(30);
+    await expectEq("document.querySelector('.status-count').textContent", "1 word · 1 character");
+  }, "|a");
+
   console.log("zoom");
   await test("zooms the text in and back", "Text|", async () => {
     const size = "getComputedStyle(document.querySelector('.editor')).fontSize";

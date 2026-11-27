@@ -1373,9 +1373,12 @@ pub fn App() -> impl IntoView {
                 <span class="status-count">
                     {move || {
                         let s = ui.status.get();
+                        let plural = |n: usize, one: &str, many: &str| if n == 1 { one.to_owned() } else { many.to_owned() };
+                        let words = plural(s.words, "word", "words");
+                        let chars = format!("{} {}", s.chars, plural(s.chars, "character", "characters"));
                         match s.selected_words {
-                            0 => format!("{} words · {} characters", s.words, s.chars),
-                            n => format!("{n} of {} words · {} characters", s.words, s.chars),
+                            0 => format!("{} {words} · {chars}", s.words),
+                            n => format!("{n} of {} {words} · {chars}", s.words),
                         }
                     }}
                 </span>
