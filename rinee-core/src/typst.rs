@@ -389,7 +389,14 @@ impl<'a> Writer<'a> {
                 } else {
                     let _ = write!(self.out, "table.cell({})[", args.join(", "));
                 }
+                let dark = fill.is_some_and(Color::is_dark);
+                if dark {
+                    let _ = write!(self.out, "#text(fill: {})[", light_text());
+                }
                 self.inlines(content);
+                if dark {
+                    self.out.push_str("];");
+                }
                 self.out.push_str("], ");
             }
             self.out.push_str(if r == 0 { "),\n" } else { "\n" });
@@ -487,11 +494,16 @@ impl<'a> Writer<'a> {
             InlineKind::Sup(c) => self.wrap("#super[", c),
             InlineKind::Color { color: col, background, children } => {
                 let open = if *background {
-                    format!("#highlight(fill: {}, extent: 1pt)[", color(*col))
+                    // Text on a dark background is made light.
+                    let light = if col.is_dark() { format!("#text(fill: {})[", light_text()) } else { String::new() };
+                    format!("#highlight(fill: {}, extent: 1pt)[{light}", color(*col))
                 } else {
                     format!("#text(fill: {})[", color(*col))
                 };
                 self.wrap(&open, children);
+                if *background && col.is_dark() {
+                    self.out.push_str("];");
+                }
             }
             // A link within the document goes to its heading, or is text
             // when there is none.
@@ -616,6 +628,11 @@ fn length(v: &str) -> Option<String> {
 
 fn color(c: Color) -> String {
     format!("rgb(\"{}\")", c.to_hex())
+}
+
+/// Text on a dark background.
+fn light_text() -> String {
+    format!("rgb(\"{}\")", crate::color::LIGHT_TEXT)
 }
 
 /// A Typst string literal.
@@ -834,6 +851,10 @@ mod tests {
             body("{red}hot{/} {bg:#ff0}warm{/}"),
             "#text(fill: rgb(\"#ff0000\"))[hot]; #highlight(fill: rgb(\"#ffff00\"), extent: 1pt)[warm];"
         );
+        assert_eq!(
+            body("{bg:navy}night{/}"),
+            "#highlight(fill: rgb(\"#000080\"), extent: 1pt)[#text(fill: rgb(\"#f6f8fa\"))[night];];"
+        );
         assert_eq!(body("`a\"b` and $x^2$"), "#raw(\"a\\\"b\");and $x^2$".replace(";and", "; and"));
         assert_eq!(body("H~2~O, m^2^"), "H#sub[2];O, m#super[2];");
         assert_eq!(
@@ -887,6 +908,8 @@ mod tests {
         assert!(b.contains("table.header([A], [B], ),"));
         assert!(b.contains("table.cell(colspan: 2, rowspan: 2, fill: rgb(\"#d4f7d4\"))[1], "));
         assert!(b.contains("caption: [Cap]"));
+        let dark = body("| A |\n|---|\n| {bg:navy}n{/} |");
+        assert!(dark.contains("table.cell(fill: rgb(\"#000080\"))[#text(fill: rgb(\"#f6f8fa\"))[n];]"), "{dark}");
         assert!(b.ends_with(") <tbl-x>"));
     }
 
