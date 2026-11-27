@@ -905,14 +905,22 @@ impl Editor {
                 let Some(data) = data else { return };
                 match target.filter(|_| kind == "insertReplacementText") {
                     Some(r) => self.buf.replace(r, &data, EditKind::Other),
-                    None => self.buf.insert(&data),
+                    None => {
+                        if !edit::type_bracket(&mut self.buf, &data) {
+                            self.buf.insert(&data);
+                        }
+                    }
                 }
             }
             "insertParagraph" | "insertLineBreak" => {
                 self.parse();
                 edit::newline(&mut self.buf, &self.doc, kind == "insertLineBreak");
             }
-            "deleteContentBackward" => self.buf.delete_backward(),
+            "deleteContentBackward" => {
+                if !edit::delete_pair(&mut self.buf) {
+                    self.buf.delete_backward();
+                }
+            }
             "deleteContentForward" => self.buf.delete_forward(),
             k if k.starts_with("delete") => match target {
                 Some(r) if !r.is_empty() => {
