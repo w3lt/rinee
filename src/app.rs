@@ -478,6 +478,28 @@ async fn export_pdf(ui: Ui, again: bool) {
     }
 }
 
+/// Saves the document as a standalone web page. Images keep their paths,
+/// so they show when the page sits next to the document.
+async fn export_html(ui: Ui) {
+    let Some(ed) = editor() else { return };
+    let html = rinee_core::export::to_html_page(&rinee_core::parse(ed.borrow().text()));
+    let Some(out) = tauri::pick_save(tauri::HTML, Some(current_default_name(".html")), "Export HTML").await else {
+        return;
+    };
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Args<'a> {
+        path: &'a str,
+        text: &'a str,
+        expected_modified: Option<u64>,
+    }
+    let args = Args { path: &out, text: &html, expected_modified: None };
+    match tauri::invoke::<_, Option<u64>>("write_file", &args).await {
+        Ok(_) => flash(ui, format!("Exported {}", file_name(Some(&out)))),
+        Err(e) => tauri::show_error("HTML export failed", &e).await,
+    }
+}
+
 /// An image to add to the document.
 enum ImageSource {
     /// Pasted bytes.
@@ -598,6 +620,7 @@ fn on_menu(ui: Ui, id: &str) {
         }),
         "export_pdf" => spawn_local(export_pdf(ui, false)),
         "export_pdf_again" => spawn_local(export_pdf(ui, true)),
+        "export_html" => spawn_local(export_html(ui)),
         // Closing the only window quits.
         "quit" => spawn_local(close_window()),
         "undo" => ed.borrow_mut().undo(),

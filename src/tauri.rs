@@ -89,6 +89,7 @@ struct FileDialogOptions {
 
 pub const MARKDOWN: (&str, &[&str]) = ("Markdown", &["md", "markdown", "txt"]);
 pub const PDF: (&str, &[&str]) = ("PDF", &["pdf"]);
+pub const HTML: (&str, &[&str]) = ("Web Page", &["html", "htm"]);
 
 fn options(
     filter: (&'static str, &'static [&'static str]),
