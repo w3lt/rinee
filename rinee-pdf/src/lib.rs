@@ -312,6 +312,22 @@ mod tests {
         for want in ["[1]", "Bibliography", "The TeXbook", "Section 1"] {
             assert!(text.contains(want), "PDF lacks {want:?} in {text:?}");
         }
+        // Another style cites by author and year.
+        let md = "---\nbibliography: refs.bib\ncitation-style: apa\n---\nAs @knuth:84 shows.\n";
+        let paged = COMPILER
+            .compile_paged(&rinee_core::to_typst(&rinee_core::parse(md)), &root)
+            .unwrap_or_else(|e| panic!("{}", e.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")));
+        let mut runs = Vec::new();
+        for page in paged.pages() {
+            texts(&page.frame, &mut runs);
+        }
+        let text = runs.join(" ");
+        assert!(text.contains("Knuth") && text.contains("1984") && !text.contains("[1]"), "{text:?}");
+        // A misspelt style is reported, not ignored.
+        let md = "---\nbibliography: refs.bib\ncitation-style: apaa\n---\nAs @knuth:84 shows.\n";
+        let errors = COMPILER.markdown_to_pdf(md, &root).err().expect("unknown style fails");
+        let shown: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        assert!(shown.iter().any(|e| e.starts_with("line 3:") && e.contains("unknown style: apaa")), "{shown:?}");
         // An unknown key says which one.
         let md = "---\nbibliography: refs.bib\n---\nAs @nobody shows.\n";
         let errors = COMPILER.markdown_to_pdf(md, &root).err().expect("unknown key fails");
