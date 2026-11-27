@@ -32,7 +32,7 @@ pub fn has_formatting(nodes: &[Node]) -> bool {
             let marked = match tag.as_str() {
                 "b" | "strong" => !style_says(attrs, "font-weight", &["normal", "400"]),
                 "em" | "i" | "a" | "code" | "pre" | "ul" | "ol" | "table" | "blockquote" | "del" | "s" | "strike"
-                | "mark" | "hr" | "img" | "math" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => true,
+                | "mark" | "sub" | "sup" | "hr" | "img" | "math" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => true,
                 _ => bold(attrs) || italic(attrs),
             };
             marked || has_formatting(children)
@@ -300,6 +300,15 @@ fn inline(n: &Node, out: &mut String) {
                 "em" | "i" | "cite" => wrap(out, "*", &inner()),
                 "del" | "s" | "strike" => wrap(out, "~~", &inner()),
                 "mark" => wrap(out, "==", &inner()),
+                // They hold no spaces: one that does stays plain text.
+                "sub" | "sup" => {
+                    let text = inner();
+                    if text.trim().contains(char::is_whitespace) {
+                        out.push_str(&text);
+                    } else {
+                        wrap(out, if tag == "sub" { "~" } else { "^" }, &text);
+                    }
+                }
                 "code" | "kbd" | "samp" => {
                     let code = text_of(n);
                     let code = code.trim();
@@ -417,11 +426,11 @@ fn escape(t: &str) -> String {
     let mut prev: Option<char> = None;
     for c in t.chars() {
         let starts_word = prev.is_none_or(|p| !p.is_alphanumeric());
-        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '$' | '<' | '{') || (c == '@' && starts_word) {
+        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '$' | '<' | '{' | '~' | '^') || (c == '@' && starts_word) {
             out.push('\\');
         }
-        // `~~` and `==` mark text; one alone does not.
-        if (c == '~' || c == '=') && prev == Some(c) {
+        // `==` marks text; one alone does not.
+        if c == '=' && prev == Some(c) {
             out.push('\\');
         }
         out.push(c);
@@ -586,6 +595,29 @@ mod tests {
             to_markdown(&html),
             "Ship **today** or *never*, see [the plan](https://x.org/a%20b) and `cargo test`."
         );
+    }
+
+    #[test]
+    fn subscripts_and_superscripts() {
+        let html = [el(
+            "p",
+            vec![
+                t("CO"),
+                el("sub", vec![t("2")]),
+                t(" at 10"),
+                el("sup", vec![t("-3")]),
+                t(" bar, the "),
+                el("sup", vec![t("two words")]),
+                t(" and ~home~ or 2^n^"),
+            ],
+        )];
+        assert!(has_formatting(&html));
+        let md = to_markdown(&html);
+        assert_eq!(md, "CO~2~ at 10^-3^ bar, the two words and \\~home\\~ or 2\\^n\\^");
+        let doc = crate::parse(&md);
+        let crate::ast::BlockKind::Paragraph(inlines) = &doc.blocks[0].kind else { panic!() };
+        let kinds: Vec<_> = inlines.iter().filter(|i| !i.children().is_empty()).map(|i| &i.kind).collect();
+        assert!(matches!(kinds[..], [crate::ast::InlineKind::Sub(_), crate::ast::InlineKind::Sup(_)]), "{kinds:?}");
     }
 
     #[test]
