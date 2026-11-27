@@ -343,6 +343,30 @@ mod tests {
     }
 
     #[test]
+    fn html_citations_number_as_the_pdf_does() {
+        let root = std::env::temp_dir().join(format!("rinee-bib-order-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let entry = |k: &str| format!("@misc{{{k}, title = {{{k}}}, author = {{X, Y}}, year = {{2000}}}}\n");
+        std::fs::write(root.join("refs.bib"), ["a", "b", "c"].map(entry).concat()).unwrap();
+        let md = "---\nbibliography: refs.bib\n---\n[^n]: Also @c.\n\nSee @b[^n] and @a.\n";
+        let doc = rinee_core::parse(md);
+        let html = format_citations(&root, "refs.bib", None, "en", &rinee_core::refs::citation_keys(&doc)).unwrap();
+        let paged = COMPILER
+            .compile_paged(&rinee_core::to_typst(&doc), &root)
+            .unwrap_or_else(|e| panic!("{}", e.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")));
+        let mut runs = Vec::new();
+        for page in paged.pages() {
+            texts(&page.frame, &mut runs);
+        }
+        let text = runs.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+        for (word, key) in [("See", "b"), ("and", "a"), ("Also", "c")] {
+            let want = format!("{word} {}", html.cites[key]);
+            assert!(text.contains(&want), "PDF lacks {want:?} in {text:?}");
+        }
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn the_guide_exports_cleanly() {
         let pdf = COMPILER
             .markdown_to_pdf(rinee_core::GUIDE, Path::new("/nonexistent-root"))
