@@ -53,8 +53,14 @@ pub fn build<R: Runtime>(
         .item(&item("quit", "Quit rinee", Some("CmdOrCtrl+Q"))?)
         .build()?;
 
+    let starters = SubmenuBuilder::new(app, "New from Template")
+        .item(&item("new_from:report", "Technical Report", None)?)
+        .item(&item("new_from:proposal", "Proposal", None)?)
+        .item(&item("new_from:math", "Math Notes", None)?)
+        .build()?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&item("new", "New", Some("CmdOrCtrl+N"))?)
+        .item(&starters)
         .item(&item("open", "Open…", Some("CmdOrCtrl+O"))?)
         .item(&open_recent(app, recent)?)
         .separator()
