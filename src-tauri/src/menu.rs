@@ -128,6 +128,7 @@ pub fn build<R: Runtime>(
         .item(&item("highlight", "Highlight", Some("CmdOrCtrl+Shift+H"))?)
         .item(&item("code", "Inline Code", Some("CmdOrCtrl+E"))?)
         .item(&item("math", "Inline Math", Some("CmdOrCtrl+M"))?)
+        .item(&item("convert_latex", "Convert LaTeX Math", None)?)
         .item(&item("link", "Link", Some("CmdOrCtrl+K"))?)
         .separator()
         .item(&item("color", "Text Color…", Some("CmdOrCtrl+Shift+C"))?)
