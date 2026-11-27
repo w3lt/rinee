@@ -98,6 +98,9 @@ impl<'a> Cited<'a> {
                 }
                 BlockKind::Quote(inner) | BlockKind::Container { blocks: inner, .. } => self.collect(inner),
                 BlockKind::List(l) => l.items.iter().for_each(|it| self.collect(&it.blocks)),
+                BlockKind::DefList(items) => {
+                    items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| self.collect(bs))
+                }
                 _ => {}
             }
         }
@@ -114,6 +117,9 @@ impl<'a> Cited<'a> {
                     self.blocks(blocks);
                 }
                 BlockKind::List(l) => l.items.iter().for_each(|it| self.blocks(&it.blocks)),
+                BlockKind::DefList(items) => {
+                    items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| self.blocks(bs))
+                }
                 BlockKind::Table(t) => {
                     for cell in t.header.iter().chain(t.rows.iter().flatten()) {
                         self.inlines(&cell.content);
@@ -247,6 +253,9 @@ impl Counters {
                     for item in &l.items {
                         self.walk(&item.blocks);
                     }
+                }
+                BlockKind::DefList(items) => {
+                    items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| self.walk(bs))
                 }
                 _ => {}
             }

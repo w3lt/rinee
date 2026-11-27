@@ -60,6 +60,8 @@ pub enum BlockKind {
     },
     Quote(Vec<Block>),
     List(List),
+    /// Terms, each on a line of its own, and their `: ` definitions.
+    DefList(Vec<DefItem>),
     Table(Table),
     Container {
         kind: ContainerKind,
@@ -91,6 +93,37 @@ pub struct ListItem {
     /// Span of the bullet or number (and the task box, if any).
     pub marker: Span,
     pub task: Option<bool>,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DefItem {
+    /// A paragraph of the term's line.
+    pub term: Block,
+    pub defs: Vec<Definition>,
+}
+
+impl DefItem {
+    /// The term's text.
+    pub fn term_inlines(&self) -> &[Inline] {
+        match &self.term.kind {
+            BlockKind::Paragraph(i) => i,
+            BlockKind::Figure { image, .. } => std::slice::from_ref(image),
+            _ => &[],
+        }
+    }
+
+    /// The term, then each definition's blocks.
+    pub fn parts(&self) -> impl Iterator<Item = &[Block]> {
+        std::iter::once(std::slice::from_ref(&self.term)).chain(self.defs.iter().map(|d| d.blocks.as_slice()))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Definition {
+    pub span: Span,
+    /// The `:` and the space after it.
+    pub marker: Span,
     pub blocks: Vec<Block>,
 }
 
@@ -318,6 +351,7 @@ pub fn readable_blocks(bs: &[Block]) -> String {
                 BlockKind::CodeBlock { code, .. } => out.push(code.trim_end().to_owned()),
                 BlockKind::Quote(inner) | BlockKind::FootnoteDef { blocks: inner, .. } => blocks(inner, out),
                 BlockKind::List(l) => l.items.iter().for_each(|it| blocks(&it.blocks, out)),
+                BlockKind::DefList(items) => items.iter().flat_map(DefItem::parts).for_each(|bs| blocks(bs, out)),
                 BlockKind::Table(t) => {
                     for row in std::iter::once(&t.header).chain(&t.rows) {
                         let cells = row.iter().filter(|c| c.merge == Merge::None).map(|c| plain_text(&c.content));

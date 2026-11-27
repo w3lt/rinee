@@ -31,6 +31,7 @@ in place.
 | Figures | `![Caption](image.png){width=60% #fig-x}` alone in a paragraph; the size and the label are both optional |
 | Callouts | `::: note`, `tip`, `warning`, `important`, with an optional title: `::: tip Recommendation` … `:::` |
 | Environments | `::: theorem`, `lemma`, `definition`, `proof`, `example`, numbered and referenceable |
+| Definition lists | A term on its own line, then `: ` and its definition (several may follow); indent further paragraphs 4 spaces |
 | Footnotes | `[^id]` in text, `[^id]: …` anywhere; away from the caret the reference reads as its number, as in the PDF, and shows the note on hover; one with no note is underlined in red (the PDF would drop it); `^[text]` writes a short note in place |
 | Task lists | `- [ ] todo`, `- [x] done` |
 | Page breaks | `\newpage` (or `\pagebreak`) on a line of its own starts a new page in the PDF and Word file; the editor shows a dashed line |

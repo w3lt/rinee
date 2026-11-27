@@ -546,6 +546,15 @@ try {
     await expectEq(refs, '"1":In tests.,"2":B.,"3":Top.');
   }, "Fast^[In *tests*.] and[^n].\n\n[^n]: B.\n\n|Up^[Top.]");
 
+  await test("a definition list shows its terms in bold, the : only where the caret is", "API\n: Interface.\n\n|", async () => {
+    const look = "(() => { const t = getComputedStyle(document.querySelector('.b.dl > .nb.p')).fontWeight; const m = getComputedStyle(document.querySelector('.dm')).color; return t + ',' + m; })()";
+    await expectEq(look, "700,rgba(0, 0, 0, 0)");
+    await key("ArrowUp");
+    await key("ArrowUp");
+    await sleep(30);
+    await expectEq(look, "700,rgb(139, 148, 158)");
+  }, "API\n|: Interface.\n\n");
+
   await test("a footnote with no note is marked, until it has one", "See[^n].\n\n|", async () => {
     const title = "document.querySelector('.i.fnref')?.title";
     await expectEq(title, "No such footnote");

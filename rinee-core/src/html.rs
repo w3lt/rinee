@@ -304,6 +304,7 @@ impl Renderer<'_> {
             BlockKind::MathBlock { .. } => "mathblock".to_owned(),
             BlockKind::Quote(_) => "quote".to_owned(),
             BlockKind::List(l) => if l.ordered { "list ol" } else { "list ul" }.to_owned(),
+            BlockKind::DefList(_) => "dl".to_owned(),
             BlockKind::Table(_) => "table".to_owned(),
             BlockKind::Container { kind, .. } => {
                 format!("{} {}", if kind.is_callout() { "callout" } else { "env" }, kind.name())
@@ -367,6 +368,23 @@ impl Renderer<'_> {
                     self.gap(pos..item.span.start, Gap::Plain);
                     self.list_item(item, l.ordered);
                     pos = item.span.end;
+                }
+                self.gap(pos..b.span.end, Gap::Plain);
+            }
+            BlockKind::DefList(items) => {
+                let mut pos = b.span.start;
+                for it in items {
+                    self.gap(pos..it.term.span.start, Gap::Plain);
+                    self.block(&it.term, false);
+                    pos = it.term.span.end;
+                    for d in &it.defs {
+                        self.gap(pos..d.span.start, Gap::Plain);
+                        let _ = write!(self.out, "<span class=\"dd{}\">", self.on(&d.span));
+                        self.run(d.marker.clone(), "dm");
+                        self.blocks(&d.blocks, d.marker.end..d.span.end, Gap::Plain);
+                        self.out.push_str("</span>");
+                        pos = d.span.end;
+                    }
                 }
                 self.gap(pos..b.span.end, Gap::Plain);
             }

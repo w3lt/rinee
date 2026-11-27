@@ -31,6 +31,12 @@ fn number_notes(blocks: &mut [Block], n: &mut usize) {
                 number_notes(bs, n);
             }
             BlockKind::List(l) => l.items.iter_mut().for_each(|it| number_notes(&mut it.blocks, n)),
+            BlockKind::DefList(items) => {
+                for it in items {
+                    number_notes(std::slice::from_mut(&mut it.term), n);
+                    it.defs.iter_mut().for_each(|d| number_notes(&mut d.blocks, n));
+                }
+            }
             BlockKind::Table(t) => {
                 for cell in t.header.iter_mut().chain(t.rows.iter_mut().flatten()) {
                     number_inline_notes(&mut cell.content, n);
@@ -189,6 +195,7 @@ impl<'a> BlockParser<'a> {
             .or_else(|| self.list(lines, i))
             .or_else(|| self.footnote_def(lines, i))
             .or_else(|| self.table(lines, i))
+            .or_else(|| self.def_list(lines, i))
             .unwrap_or_else(|| self.paragraph(lines, i))
     }
 
@@ -483,6 +490,83 @@ impl<'a> BlockParser<'a> {
         Some((Block { kind: BlockKind::FootnoteDef { id, blocks }, span }, j))
     }
 
+    /// Where the definitions of a term on line `i` start: the next line, or
+    /// the one after a blank line.
+    fn term_at(&self, lines: &[Line<'a>], i: usize) -> Option<usize> {
+        let line = lines[i];
+        if line.is_blank() || def_marker(line).is_some() || self.interrupts(line) || list_marker(line).is_some() {
+            return None;
+        }
+        let k = if lines.get(i + 1)?.is_blank() { i + 2 } else { i + 1 };
+        def_marker(*lines.get(k)?).map(|_| k)
+    }
+
+    /// A definition list: terms each followed by one or more `: ` lines.
+    fn def_list(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let mut items = Vec::new();
+        let (mut j, mut k) = (i, self.term_at(lines, i)?);
+        loop {
+            let term = self.paragraph(&lines[j..=j], 0).0;
+            let mut defs = Vec::new();
+            loop {
+                let (def, next) = self.definition(lines, k);
+                defs.push(def);
+                j = next;
+                // Another definition of the same term, after at most a blank line.
+                let after = if lines.get(j).is_some_and(Line::is_blank) { j + 1 } else { j };
+                match lines.get(after) {
+                    Some(&l) if def_marker(l).is_some() => k = after,
+                    _ => break,
+                }
+            }
+            items.push(DefItem { term, defs });
+            // The next term, after at most a blank line.
+            let next = if lines.get(j).is_some_and(Line::is_blank) { j + 1 } else { j };
+            match (next < lines.len()).then(|| self.term_at(lines, next)).flatten() {
+                Some(nk) => (j, k) = (next, nk),
+                None => break,
+            }
+        }
+        let end = items.last().and_then(|it| it.defs.last()).map_or(lines[i].end(), |d| d.span.end);
+        Some((Block { kind: BlockKind::DefList(items), span: lines[i].start..end }, j))
+    }
+
+    /// The definition on line `i`, and the line after it.
+    fn definition(&self, lines: &[Line<'a>], i: usize) -> (Definition, usize) {
+        let line = lines[i];
+        let first = line.skip(def_marker(line).unwrap_or(0));
+        let marker = line.start + (line.text.len() - line.text.trim_start().len())..first.start;
+        let mut inner = vec![first];
+        let mut j = i + 1;
+        let mut last_blank = false;
+        while j < lines.len() {
+            let l = lines[j];
+            if l.is_blank() {
+                last_blank = true;
+                inner.push(l);
+            } else if l.indent() >= 4 {
+                last_blank = false;
+                inner.push(l.dedent(4));
+            } else if !last_blank
+                && !self.interrupts(l)
+                && def_marker(l).is_none()
+                && lines.get(j + 1).is_none_or(|n| def_marker(*n).is_none())
+            {
+                // A lazy line, unless it is the next term.
+                inner.push(l);
+            } else {
+                break;
+            }
+            j += 1;
+        }
+        while inner.len() > 1 && inner.last().is_some_and(|l| l.is_blank()) {
+            inner.pop();
+            j -= 1;
+        }
+        let span = marker.start..inner.last().map_or(line.end(), |l| l.end());
+        (Definition { span, marker, blocks: self.blocks(&inner) }, j)
+    }
+
     fn table(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
         let head = lines[i].block_start()?;
         let delim = lines.get(i + 1)?.block_start()?;
@@ -597,6 +681,15 @@ impl<'a> BlockParser<'a> {
             || list_marker(line).is_some_and(|m| !m.ordered || m.number == 1)
                 && !l.skip(list_marker(line).unwrap().content_offset.min(l.text.len())).is_blank()
     }
+}
+
+/// Where a definition's text starts in `line`, if it is one: `:` and a
+/// space or tab, indented at most 3 columns.
+fn def_marker(line: Line) -> Option<usize> {
+    let l = line.block_start()?;
+    let rest = l.text.strip_prefix(':')?;
+    let ws = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+    (ws > 0).then(|| l.start - line.start + 1 + ws)
 }
 
 fn thematic_break(line: Line) -> Option<Block> {
@@ -854,6 +947,47 @@ mod tests {
     #[test]
     fn unknown_container_is_paragraph() {
         assert!(matches!(&blocks("::: banana\nx\n:::")[0].kind, BlockKind::Paragraph(_)));
+    }
+
+    /// Each term's text, then its definitions' text, for checking lists.
+    fn def_items(b: &Block) -> Vec<(String, Vec<String>)> {
+        let BlockKind::DefList(items) = &b.kind else { panic!("{b:?}") };
+        let text = |bs: &[Block]| {
+            bs.iter()
+                .map(|b| match &b.kind {
+                    BlockKind::Paragraph(i) => text_of(i),
+                    k => format!("{k:?}"),
+                })
+                .collect::<Vec<_>>()
+                .join("|")
+        };
+        items.iter().map(|it| (text_of(it.term_inlines()), it.defs.iter().map(|d| text(&d.blocks)).collect())).collect()
+    }
+
+    #[test]
+    fn definition_lists() {
+        let src = "Before.\n\nAPI\n: Application programming interface.\n: Also a *word*.\n\nSLA\n\n:   Service level\n    agreement.\n\n    Its second paragraph.\nlazy\n\nAfter.";
+        let b = blocks(src);
+        assert_eq!(b.len(), 3, "{b:?}");
+        let s = |v: &str| v.to_owned();
+        assert_eq!(
+            def_items(&b[1]),
+            vec![
+                (s("API"), vec![s("Application programming interface."), s("Also a word.")]),
+                (s("SLA"), vec![s("Service level agreement.|Its second paragraph. lazy")]),
+            ]
+        );
+        assert_eq!(&src[b[1].span.clone()], &src[9..src.len() - 8]);
+        let BlockKind::DefList(items) = &b[1].kind else { panic!() };
+        assert_eq!(&src[items[0].defs[1].marker.clone()], ": ");
+        assert_eq!(&src[items[1].defs[0].marker.clone()], ":   ");
+
+        // Compact, one term after another.
+        assert_eq!(def_items(&blocks("a\n: 1\nb\n: 2")[0]), vec![(s("a"), vec![s("1")]), (s("b"), vec![s("2")])]);
+        // Not definitions: a container, `:` without a space, a term two lines long.
+        for src in ["a\n::: note\nx\n:::", "a\n:b", "a\nb\n: c", "- a\n: b"] {
+            assert!(!blocks(src).iter().any(|b| matches!(b.kind, BlockKind::DefList(_))), "{src}");
+        }
     }
 
     #[test]

@@ -149,6 +149,9 @@ impl<'a> Writer<'a> {
                         self.collect(&it.blocks);
                     }
                 }
+                BlockKind::DefList(items) => {
+                    items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| self.collect(bs))
+                }
                 BlockKind::FootnoteDef { id, blocks } => {
                     self.footnotes.entry(id).or_insert(blocks);
                 }
@@ -269,6 +272,23 @@ impl<'a> Writer<'a> {
             BlockKind::List(l) => {
                 self.list(l);
                 self.out.push_str("\n\n");
+            }
+            BlockKind::DefList(items) => {
+                let tight = items.iter().flat_map(|it| &it.defs).all(|d| d.blocks.len() <= 1);
+                let _ = write!(self.out, "#terms(tight: {tight}");
+                for it in items {
+                    self.out.push_str(", terms.item[");
+                    self.inlines(it.term_inlines());
+                    self.out.push_str("][");
+                    for (k, d) in it.defs.iter().enumerate() {
+                        if k > 0 {
+                            self.out.push_str("\n\n");
+                        }
+                        self.blocks_content(&d.blocks);
+                    }
+                    self.out.push(']');
+                }
+                self.out.push_str(");\n\n");
             }
             BlockKind::Table(t) => self.table(t),
             BlockKind::Container { kind, title, label, blocks } => self.container(*kind, title, label, blocks),
@@ -804,6 +824,10 @@ mod tests {
         );
         assert_eq!(body("`a\"b` and $x^2$"), "#raw(\"a\\\"b\");and $x^2$".replace(";and", "; and"));
         assert_eq!(body("H~2~O, m^2^"), "H#sub[2];O, m#super[2];");
+        assert_eq!(
+            body("API\n: *Interface*.\n: Word.\n\nSLA\n: Level."),
+            "#terms(tight: true, terms.item[API][#emph[Interface];.\n\nWord.], terms.item[SLA][Level.]);"
+        );
         assert_eq!(body("Fast^[In *tests*.] code."), "Fast#footnote[In #emph[tests];.]; code.");
     }
 

@@ -51,6 +51,9 @@ mod guide_tests {
                     refs(blocks, out);
                 }
                 BlockKind::List(l) => l.items.iter().for_each(|it| refs(&it.blocks, out)),
+                BlockKind::DefList(items) => {
+                    items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| refs(bs, out))
+                }
                 _ => {}
             }
         }

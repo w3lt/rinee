@@ -70,6 +70,11 @@ Its partial sums are $(1 - r^(n+1)) / (1 - r)$.
 :::
 
 @thm-geom is numbered; so are lemmas, definitions and examples.
+
+Glossary
+: A definition list: a term on its own line, then `: ` and what it means.
+: A term can have more than one.
+
 Footnotes go anywhere[^where].
 
 [^where]: Like this one, written as `[^where]` and `[^where]: …`.

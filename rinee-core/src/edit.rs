@@ -510,6 +510,9 @@ fn context(blocks: &[Block], caret: usize) -> Option<Ctx> {
                 .find(|i| i.span.start <= caret && caret <= i.span.end)
                 .and_then(|i| context(&i.blocks, caret))
                 .or(Some(Ctx::Continuation)),
+            BlockKind::DefList(items) => (items.iter().flat_map(|it| &it.defs))
+                .find(|d| d.span.start <= caret && caret <= d.span.end)
+                .and_then(|d| context(&d.blocks, caret)),
             _ => None,
         };
     }
@@ -725,6 +728,9 @@ fn formulas(src: &str, blocks: &[Block], out: &mut Vec<Formula>) {
                 formulas(src, bs, out);
             }
             BlockKind::List(l) => l.items.iter().for_each(|it| formulas(src, &it.blocks, out)),
+            BlockKind::DefList(items) => {
+                items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| formulas(src, bs, out))
+            }
             BlockKind::Table(t) => {
                 t.header.iter().chain(t.rows.iter().flatten()).for_each(|c| inlines(&c.content, out));
                 if let Some(c) = &t.caption {

@@ -253,6 +253,9 @@ fn collect_footnotes(blocks: &[Block], defs: &mut HashMap<String, Vec<Block>>) {
             }
             BlockKind::Quote(inner) | BlockKind::Container { blocks: inner, .. } => collect_footnotes(inner, defs),
             BlockKind::List(l) => l.items.iter().for_each(|i| collect_footnotes(&i.blocks, defs)),
+            BlockKind::DefList(items) => {
+                items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| collect_footnotes(bs, defs))
+            }
             _ => {}
         }
     }
@@ -367,6 +370,22 @@ impl Writer<'_> {
                     self.out.push_str("</li>\n");
                 }
                 let _ = writeln!(self.out, "</{tag}>");
+            }
+            BlockKind::DefList(items) => {
+                self.out.push_str("<dl>\n");
+                for it in items {
+                    self.out.push_str("<dt>");
+                    self.inlines(it.term_inlines());
+                    self.out.push_str("</dt>\n");
+                    for d in &it.defs {
+                        self.out.push_str("<dd>");
+                        for b in &d.blocks {
+                            self.block(b, d.blocks.len() == 1);
+                        }
+                        self.out.push_str("</dd>\n");
+                    }
+                }
+                self.out.push_str("</dl>\n");
             }
             BlockKind::Table(t) => self.table(t, num.as_deref()),
             BlockKind::Container { kind, title, label, blocks } => self.container(*kind, title, label, blocks, num),
@@ -597,6 +616,10 @@ mod tests {
              <code>code</code> and <a href=\"https://x.io\">a link</a>.</p>\n"
         );
         assert_eq!(html("H~2~O, m^2^"), "<p>H<sub>2</sub>O, m<sup>2</sup></p>\n");
+        assert_eq!(
+            html("API\n: *Interface*.\n: Word.\n\nSLA\n: Level."),
+            "<dl>\n<dt>API</dt>\n<dd><em>Interface</em>.\n</dd>\n<dd>Word.\n</dd>\n<dt>SLA</dt>\n<dd>Level.\n</dd>\n</dl>\n"
+        );
         let out = html("Fast^[In *tests*.] code.");
         assert!(out.starts_with("<p>Fast<sup><a href=\"#fn-^1\">1</a></sup> code.</p>"), "{out}");
         assert!(out.contains("<li id=\"fn-^1\">In <em>tests</em>."), "{out}");

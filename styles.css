@@ -527,6 +527,18 @@ code.i {
   color: var(--muted);
 }
 
+/* Definition lists: the term in bold, the `: ` before a definition
+   kept as blank space while the caret is away. */
+.b.dl > .nb.p {
+  font-weight: 700;
+}
+.dm {
+  color: var(--muted);
+}
+.dd:not(.on) > .dm {
+  color: transparent;
+}
+
 /* Footnotes, rules, front matter */
 .b.fndef {
   font-size: 0.88em;

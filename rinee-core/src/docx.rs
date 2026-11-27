@@ -427,6 +427,9 @@ impl<'a> Writer<'a> {
                         self.collect(&it.blocks);
                     }
                 }
+                BlockKind::DefList(items) => {
+                    items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| self.collect(bs))
+                }
                 BlockKind::FootnoteDef { id, blocks } => {
                     self.defs.entry(id).or_insert(blocks);
                 }
@@ -629,6 +632,19 @@ impl<'a> Writer<'a> {
                             ..cx
                         };
                         self.block(b, inner);
+                    }
+                }
+            }
+            // The term in bold, kept with its definitions indented below it.
+            BlockKind::DefList(items) => {
+                for it in items {
+                    let ppr = paragraph_props(style, Context { item: None, task: None, tight: true, ..cx }, true);
+                    let _ = write!(self.body, "<w:p><w:pPr>{ppr}</w:pPr>");
+                    self.inlines(it.term_inlines(), &Fmt { bold: true, ..Fmt::default() });
+                    self.body.push_str("</w:p>");
+                    for d in &it.defs {
+                        let tight = d.blocks.len() == 1;
+                        self.blocks(&d.blocks, Context { depth: cx.depth + 1, item: None, task: None, tight, ..cx });
                     }
                 }
             }
@@ -1154,6 +1170,9 @@ mod tests {
         );
         assert!(d.contains("<w:highlight w:val=\"yellow\"/></w:rPr><w:t xml:space=\"preserve\">now</w:t>"), "{d}");
         assert!(d.contains("<w:color w:val=\"FF0000\"/></w:rPr><w:t xml:space=\"preserve\">red</w:t>"), "{d}");
+        let s = document("API\n: Interface.");
+        assert!(s.contains("<w:p><w:pPr><w:keepNext/><w:spacing w:after=\"40\"/></w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">API</w:t></w:r></w:p>"), "{s}");
+        assert!(s.contains("<w:p><w:pPr><w:spacing w:after=\"40\"/><w:ind w:left=\"720\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Interface.</w:t></w:r></w:p>"), "{s}");
         let n = part_of("Fast^[In *tests*.] code.", "word/footnotes.xml");
         assert!(n.contains("<w:footnote w:id=\"1\">"), "{n}");
         assert!(n.contains("<w:rPr><w:i/><w:iCs/></w:rPr><w:t xml:space=\"preserve\">tests</w:t>"), "{n}");
