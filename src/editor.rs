@@ -1357,8 +1357,10 @@ impl Editor {
         self.sync_selection();
         self.parse();
         let html = data.get_data("text/html").unwrap_or_default();
-        let text = if !html.is_empty() && edit::takes_formatting(&self.doc, self.buf.selection().range().start) {
-            pasted_markdown(&html).unwrap_or(text)
+        let text = if edit::takes_formatting(&self.doc, self.buf.selection().range().start) {
+            let markdown = (!html.is_empty()).then(|| pasted_markdown(&html)).flatten();
+            // Plain text's LaTeX math, from an AI chat, say, in rinee's form.
+            markdown.or_else(|| rinee_core::paste::latex_text(&text)).unwrap_or(text)
         } else {
             text
         };
