@@ -8,7 +8,8 @@ toc: true
 Formatting shows as you type; its marks come back when the caret is near.
 Write **bold**, *italic*, `code`, ~~struck~~ and ==highlighted== text, or a
 [link](https://typst.app) (⌘-click opens it). A link to `#` and a heading's
-label or words goes to that heading: [math](#sec-math), [tables](#tables-and-figures).
+label or words goes to that heading: [math](#sec-math), [tables](#tables-and-figures);
+typing `](#` suggests them.
 
 Color text with {red}a name{/}, {#2563eb}a hex code{/} or
 {rgb(5,150,105)}rgb(…){/}, and shade it with {bg:yellow}bg:{/}.
