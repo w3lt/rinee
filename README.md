@@ -67,6 +67,7 @@ By @thm-conv and @eq-geom, the series converges.
 - Markers hide when the caret moves away; click or arrow into formatted text to edit its syntax.
 - **Enter** continues lists, quotes and table rows; on an empty item it ends the list. **Shift+Enter** inserts a line break.
 - **Tab** / **Shift+Tab** indent and outdent list items.
+- Typing `(`, `[` or `{` adds its closer, which you can type over; with text selected it wraps the selection. Backspace in an empty pair removes both.
 - **⌘B / ⌘I / ⌘E / ⌘M / ⌘K** toggle bold, italic, code, math and links; **⌘⇧X** and **⌘⇧H** strike through and highlight. **⌘⇧C** colors the selection. **⌘1–6** set a heading level and **⌘0** clears it.
 - **⌘-click** opens a link; clicking a checkbox toggles the task. Pasting a URL over selected text links it.
 - **⌘F** finds, **⌘⌥F** replaces, **⌘G** / **⌘⇧G** step through matches.
