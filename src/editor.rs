@@ -1462,32 +1462,19 @@ impl Editor {
         }
     }
 
-    /// Text dropped where the mouse is: moved there from this editor (copied
-    /// with Option), or put there from elsewhere.
-    fn on_drop(&mut self, e: &web_sys::DragEvent, text: &str) {
+    /// Text dropped at a point of the window: moved there from this editor
+    /// (copied with `copy`), or put there from elsewhere. In the app the
+    /// window takes the drop, and the page learns of it afterwards.
+    pub fn drop_text_at(&mut self, x: f64, y: f64, text: &str, copy: bool) {
         let dragging = self.dragging.take();
-        let Some(to) = self.source_at_point(e.client_x().into(), e.client_y().into()) else { return };
+        let Some(to) = self.source_at_point(x, y) else { return };
         self.parse();
         match dragging {
-            Some(from) => edit::move_text(&mut self.buf, &self.doc, from, to, e.alt_key()),
-            None if !text.is_empty() => {
-                self.buf.set_selection(Selection::caret(to));
-                edit::paste(&mut self.buf, text);
-            }
+            Some(from) => edit::move_text(&mut self.buf, &self.doc, from, to, copy),
+            None if !text.is_empty() => edit::drop_text(&mut self.buf, to, text),
             None => return,
         }
         self.after_edit();
-    }
-
-    /// The app's drop of text dragged from this editor, which the window
-    /// takes before the page sees it: moves it to the point.
-    pub fn drop_dragged_at(&mut self, x: f64, y: f64) {
-        let Some(from) = self.dragging.take() else { return };
-        if let Some(to) = self.source_at_point(x, y) {
-            self.parse();
-            edit::move_text(&mut self.buf, &self.doc, from, to, false);
-            self.after_edit();
-        }
     }
 
     /// The source position under a point of the window.
@@ -1775,7 +1762,7 @@ fn install_listeners(ed: &Handle) {
     listen(&root, "drop", move |e: web_sys::DragEvent| {
         e.prevent_default();
         let text = e.data_transfer().and_then(|d| d.get_data("text/plain").ok()).unwrap_or_default();
-        with(&me, |ed| ed.on_drop(&e, &text));
+        with(&me, |ed| ed.drop_text_at(e.client_x().into(), e.client_y().into(), &text, e.alt_key()));
     });
 }
 

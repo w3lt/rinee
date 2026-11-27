@@ -852,8 +852,7 @@ pub fn move_text(buf: &mut Buffer, doc: &Document, from: Range<usize>, to: usize
         return;
     }
     let moved = &src[from.clone()];
-    let wordish = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || "*_~=`$".contains(c));
-    let words = !moved.contains('\n') && wordish(moved.chars().next()) && wordish(moved.chars().last());
+    let words = is_words(moved);
     // What leaves: the text, and a space it would leave doubled.
     let mut cut = from.clone();
     if words && !copy {
@@ -866,19 +865,7 @@ pub fn move_text(buf: &mut Buffer, doc: &Document, from: Range<usize>, to: usize
             cut.end += 1;
         }
     }
-    // What arrives: the text, spaced from the words it lands against.
-    let mut put = moved.to_owned();
-    let (mut lead, mut trail) = (0, 0);
-    if words {
-        if src[..to].chars().next_back().is_some_and(char::is_alphanumeric) {
-            put.insert(0, ' ');
-            lead = 1;
-        }
-        if src[to..].chars().next().is_some_and(char::is_alphanumeric) {
-            put.push(' ');
-            trail = 1;
-        }
-    }
+    let (put, lead, trail) = spaced(src, to, moved);
     let (range, text, start) = if copy {
         (to..to, put.clone(), to + lead)
     } else if to > from.end {
@@ -888,6 +875,39 @@ pub fn move_text(buf: &mut Buffer, doc: &Document, from: Range<usize>, to: usize
     };
     let sel = Selection::new(start, start + put.len() - lead - trail);
     buf.replace_with_selection(range, &text, sel, EditKind::Other);
+}
+
+/// Text dropped from elsewhere at `to`, spaced from the words it lands
+/// against when it is words itself, and selected.
+pub fn drop_text(buf: &mut Buffer, to: usize, text: &str) {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let (put, lead, trail) = spaced(buf.text(), to, &text);
+    let start = to + lead;
+    buf.replace_with_selection(to..to, &put, Selection::new(start, start + put.len() - lead - trail), EditKind::Other);
+}
+
+/// Words on one line, as a drag of them gets spaced.
+fn is_words(text: &str) -> bool {
+    let wordish = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || "*_~=`$".contains(c));
+    !text.contains('\n') && wordish(text.chars().next()) && wordish(text.chars().last())
+}
+
+/// `text` to put at `to`, with a space before and after where it would
+/// otherwise run into a word, and how many it got on each side.
+fn spaced(src: &str, to: usize, text: &str) -> (String, usize, usize) {
+    let mut put = text.to_owned();
+    let (mut lead, mut trail) = (0, 0);
+    if is_words(text) {
+        if src[..to].chars().next_back().is_some_and(char::is_alphanumeric) {
+            put.insert(0, ' ');
+            lead = 1;
+        }
+        if src[to..].chars().next().is_some_and(char::is_alphanumeric) {
+            put.push(' ');
+            trail = 1;
+        }
+    }
+    (put, lead, trail)
 }
 
 /// Ctrl+K: deletes the selection, or to the end of the line (its line
@@ -1517,6 +1537,20 @@ mod tests {
         assert_eq!(drop("alpha beta", 0..5, 3, false), "[]alpha beta");
         // Not words: as is.
         assert_eq!(drop("a, b", 1..2, 4, false), "a b[,]");
+    }
+
+    #[test]
+    fn text_dropped_from_elsewhere_is_spaced_from_words() {
+        let drop = |src: &str, to: usize, text: &str| {
+            let mut b = Buffer::new(src);
+            drop_text(&mut b, to, text);
+            let sel = b.selection().range();
+            format!("{}[{}]{}", &b.text()[..sel.start], &b.text()[sel.clone()], &b.text()[sel.end..])
+        };
+        assert_eq!(drop("one three", 9, "outside"), "one three [outside]");
+        assert_eq!(drop("one three", 4, "two"), "one [two] three");
+        assert_eq!(drop("one ", 4, "two"), "one [two]");
+        assert_eq!(drop("a", 1, "\nline\r\n"), "a[\nline\n]");
     }
 
     #[test]

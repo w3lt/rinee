@@ -735,6 +735,7 @@ try {
         if (cmd === "export_pdf") return [];
         if (cmd === "print_pdf") return preset("printWarnings", []);
         if (cmd === "clipboard_text") return "<b>bold</b> *as typed*";
+        if (cmd === "drop_info") return window.__dropInfo ?? { text: null, copy: false };
         if (cmd === "format_citations") {
           if (args.bibliography === "gone.bib") throw "gone.bib: not found";
           const keys = args.keys.filter(k => k !== "nobody");
@@ -791,6 +792,24 @@ try {
     })()`);
     await sleep(100);
   }, "alpha gamma delta |beta|\n\none **two** three");
+  const dropAfterFirstLine = `(() => {
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector(".editor .b"));
+    const r = range.getClientRects()[range.getClientRects().length - 1];
+    __listeners["tauri://drag-drop"][0]({ payload: { paths: [], position: { x: r.right + 5, y: r.top + r.height / 2 } } });
+  })()`;
+  await test("a word dragged with Option held is copied", "alpha |beta| gamma", async () => {
+    await evaluate(`window.__dropInfo = { text: "beta", copy: true }; document.querySelector(".editor").dispatchEvent(new DragEvent("dragstart", { bubbles: true }))`);
+    await evaluate(dropAfterFirstLine);
+    await sleep(100);
+    await evaluate("window.__dropInfo = null");
+  }, "alpha beta gamma |beta|");
+  await test("text dragged from another app goes where it is dropped", "alpha|\n\nbeta", async () => {
+    await evaluate(`window.__dropInfo = { text: "**new**", copy: false }`);
+    await evaluate(dropAfterFirstLine);
+    await sleep(100);
+    await evaluate("window.__dropInfo = null");
+  }, "alpha |**new**|\n\nbeta");
   await test("Insert > Image picks a file and links it", "first|\n\nsecond", async () => {
     await evaluate(`window.__openPath = "/pics/plot.png"; __listeners["menu"][0]({ payload: "insert_image" })`);
     await sleep(100);

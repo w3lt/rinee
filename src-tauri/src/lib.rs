@@ -1,3 +1,4 @@
+mod drop;
 mod files;
 #[cfg(test)]
 mod ipc_tests;
@@ -475,6 +476,7 @@ fn open_files<R: Runtime>(app: &tauri::AppHandle<R>, paths: Vec<String>) {
 /// The commands the frontend can call.
 fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
+        drop::drop_info,
         read_file,
         set_menu_checked,
         write_file,

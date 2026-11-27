@@ -917,9 +917,15 @@ fn on_drop(ui: Ui, payload: JsValue) {
 
 async fn dropped(ui: Ui, paths: Vec<String>, x: f64, y: f64) {
     if paths.is_empty() {
-        // Text dragged within the editor: the window took its drop.
+        // Text, dragged within the editor or from another app.
+        #[derive(serde::Deserialize, Default)]
+        struct Info {
+            text: Option<String>,
+            copy: bool,
+        }
+        let info: Info = tauri::invoke("drop_info", &()).await.unwrap_or_default();
         if let Some(ed) = editor() {
-            ed.borrow_mut().drop_dragged_at(x, y);
+            ed.borrow_mut().drop_text_at(x, y, info.text.as_deref().unwrap_or(""), info.copy);
         }
         return;
     }
