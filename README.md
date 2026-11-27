@@ -12,7 +12,8 @@ cross-references and callouts. The files stay plain text.
 
 ## The dialect
 
-CommonMark-style Markdown, plus:
+CommonMark-style Markdown, plus what follows. **Help › Markdown Guide** opens
+a document showing all of it, rendered.
 
 | Feature | Syntax |
 |---|---|
