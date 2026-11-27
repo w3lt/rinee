@@ -775,6 +775,20 @@ pub fn delete_column(buf: &mut Buffer, doc: &Document) -> bool {
     true
 }
 
+/// Adds an empty row above or below the caret's, with the caret in it;
+/// nothing goes above the header.
+pub fn insert_row(buf: &mut Buffer, doc: &Document, above: bool) -> bool {
+    let Some(mut t) = table_text(buf, doc) else { return false };
+    if above && t.row == 0 {
+        return false;
+    }
+    let at = if above { t.row } else { t.row + 1 };
+    t.rows.insert(at, vec![String::new(); t.aligns.len()]);
+    let col = t.col;
+    write_table(buf, &t, at, col);
+    true
+}
+
 /// Removes the caret's body row; the header row stays.
 pub fn delete_row(buf: &mut Buffer, doc: &Document) -> bool {
     let Some(mut t) = table_text(buf, doc) else { return false };
@@ -883,6 +897,15 @@ mod tests {
         assert!(insert_column(&mut buf, &crate::parse(t), false));
         buf.undo();
         assert_eq!(buf.text(), t);
+        assert_eq!(
+            run(&at("| Ours"), |b, d| assert!(insert_row(b, d, true))),
+            "| Tool  | Time |\n| :---- | ---: |\n| |      |      |\n| Ours  | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}"
+        );
+        assert_eq!(
+            run(&at("| Tool"), |b, d| assert!(insert_row(b, d, false))),
+            "| Tool  | Time |\n| :---- | ---: |\n| |      |      |\n| Ours  | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}"
+        );
+        assert_eq!(run(&at("| Tool"), |b, d| assert!(!insert_row(b, d, true))), at("| Tool").replace('‸', "|"));
         // Merged cells keep spanning what they spanned.
         let merged = "| a | < | c |\n|---|---|---|\n| 1‸ | 2 | 3 |";
         assert!(run(merged, |b, d| assert!(insert_column(b, d, false))).starts_with("| a   | <   | <   | c   |"));
