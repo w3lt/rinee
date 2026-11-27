@@ -155,6 +155,34 @@ fn dirty_flag_and_pending_open() {
 }
 
 #[test]
+fn files_go_to_the_window_that_opens_them() {
+    let (app, w) = app();
+    // A window in use asks for a new one, which takes the file when ready.
+    call(&w, "open_in_new_window", json!({ "path": "/d/a.md" })).unwrap();
+    let a = app.get_webview_window("doc-2").expect("new window");
+    assert_eq!(call(&w, "take_pending_open", json!({})).unwrap(), Value::Null);
+    assert_eq!(call(&a, "take_pending_open", json!({})).unwrap(), json!("/d/a.md"));
+    assert_eq!(call(&a, "take_pending_open", json!({})).unwrap(), Value::Null);
+
+    // From the system, the active window gets the first file (also kept
+    // for it, in case it is still starting) and the rest get new windows.
+    let (tx, rx) = std::sync::mpsc::channel();
+    for window in [&w, &a] {
+        let (tx, label) = (tx.clone(), window.label().to_owned());
+        window.listen("open-file", move |e| tx.send((label.clone(), e.payload().to_owned())).unwrap());
+    }
+    crate::open_files(app.handle(), vec!["/d/b.md".into(), "/d/c.md".into()]);
+    let got: Vec<(String, String)> = rx.try_iter().collect();
+    assert_eq!(got.len(), 1);
+    let (label, payload) = &got[0];
+    assert_eq!(payload, "\"/d/b.md\"");
+    let first = app.get_webview_window(label).unwrap();
+    assert_eq!(call(&first, "take_pending_open", json!({})).unwrap(), json!("/d/b.md"));
+    let c = app.get_webview_window("doc-3").expect("a window for the second file");
+    assert_eq!(call(&c, "take_pending_open", json!({})).unwrap(), json!("/d/c.md"));
+}
+
+#[test]
 fn recovery_round_trip() {
     let dir = temp_dir("recovery");
     let (_app, w) = app_in(dir.clone());

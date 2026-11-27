@@ -23,8 +23,9 @@ struct AppState {
     /// The windows with unsaved changes, by label: closing one asks first.
     dirty: Mutex<std::collections::HashSet<String>>,
     math_cache: Mutex<HashMap<(String, bool), Result<String, String>>>,
-    /// A file to open that arrived before the frontend asked for it.
-    pending_open: Mutex<Option<String>>,
+    /// Files for windows to open once their frontend asks, by label: the
+    /// file the app was launched with, or one sent to a new window.
+    pending_open: Mutex<HashMap<String, String>>,
     /// Which settings the menu shows checked (see `menu::SETTINGS`).
     checked: Mutex<HashMap<String, bool>>,
     /// Recently opened documents, as File > Open Recent lists them.
@@ -265,10 +266,14 @@ fn active_window<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<String> {
     focused.or_else(|| windows.iter().next()).map(|(label, _)| label.clone())
 }
 
-/// Opens another window with an empty document; returns its label.
-fn new_window<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<String, String> {
+/// Opens another window, with an empty document or the file at `path`;
+/// returns its label.
+fn new_window<R: Runtime>(app: &tauri::AppHandle<R>, path: Option<String>) -> Result<String, String> {
     let windows = app.webview_windows();
     let label = (2..).map(|n| format!("doc-{n}")).find(|l| !windows.contains_key(l)).unwrap_or_default();
+    if let Some(path) = path {
+        app.state::<AppState>().pending_open.lock().unwrap().insert(label.clone(), path);
+    }
     open_window(app, &label)?;
     Ok(label)
 }
@@ -322,7 +327,7 @@ fn on_menu<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) {
     } else if id == menu::CLEAR_RECENT {
         let _ = set_recent(app, Vec::new());
     } else if id == menu::NEW_WINDOW {
-        let _ = new_window(app);
+        let _ = new_window(app, None);
     } else if id == menu::QUIT {
         for label in app.webview_windows().keys() {
             let _ = app.emit_to(label, "menu", id);
@@ -361,10 +366,34 @@ fn close_window<R: Runtime>(state: State<'_, AppState>, window: tauri::Window<R>
     window.close().map_err(|e| e.to_string())
 }
 
-/// The file the app was launched with, if any (taken once).
+/// The file this window should open first, if any (taken once).
 #[tauri::command]
-fn take_pending_open(state: State<'_, AppState>) -> Option<String> {
-    state.pending_open.lock().unwrap().take()
+fn take_pending_open<R: Runtime>(state: State<'_, AppState>, window: tauri::Window<R>) -> Option<String> {
+    state.pending_open.lock().unwrap().remove(window.label())
+}
+
+/// Opens the file at `path` in a window of its own, for a window that is
+/// already in use.
+#[tauri::command]
+fn open_in_new_window<R: Runtime>(app: tauri::AppHandle<R>, path: String) -> Result<(), String> {
+    new_window(&app, Some(path)).map(drop)
+}
+
+/// Files from the system ("Open With", a double click): the active window
+/// gets the first, and opens it itself or in a new window; the others get a
+/// window each.
+#[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
+fn open_files<R: Runtime>(app: &tauri::AppHandle<R>, paths: Vec<String>) {
+    let mut paths = paths.into_iter();
+    if let Some(first) = paths.next() {
+        let window = active_window(app).unwrap_or_else(|| "main".to_owned());
+        // Kept for the frontend in case it has not started listening yet.
+        app.state::<AppState>().pending_open.lock().unwrap().insert(window.clone(), first.clone());
+        let _ = app.emit_to(&window, "open-file", first);
+    }
+    for path in paths {
+        let _ = new_window(app, Some(path));
+    }
 }
 
 /// The commands the frontend can call.
@@ -390,6 +419,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         set_title,
         close_window,
         take_pending_open,
+        open_in_new_window,
         add_recent,
     ]
 }
@@ -406,7 +436,8 @@ fn launch_file() -> Option<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let state = AppState { pending_open: Mutex::new(launch_file()), ..AppState::default() };
+    let pending = launch_file().map(|p| ("main".to_owned(), p)).into_iter().collect();
+    let state = AppState { pending_open: Mutex::new(pending), ..AppState::default() };
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -430,14 +461,21 @@ pub fn run() {
             Ok(())
         })
         .on_menu_event(|app, event| on_menu(app, event.id().0.as_str()))
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 let dirty = window.state::<AppState>().dirty.lock().unwrap().contains(window.label());
                 if dirty {
                     api.prevent_close();
                     let _ = window.emit_to(window.label(), "close-requested", ());
                 }
             }
+            // A later window may take the same label.
+            WindowEvent::Destroyed => {
+                let state = window.state::<AppState>();
+                state.pending_open.lock().unwrap().remove(window.label());
+                state.dirty.lock().unwrap().remove(window.label());
+            }
+            _ => {}
         })
         .invoke_handler(handlers())
         .build(tauri::generate_context!())
@@ -447,13 +485,8 @@ pub fn run() {
         // macOS delivers "Open With" and double-clicked files here.
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if let tauri::RunEvent::Opened { urls } = &event {
-            for url in urls {
-                if let Ok(path) = url.to_file_path() {
-                    let path = path.to_string_lossy().into_owned();
-                    *app.state::<AppState>().pending_open.lock().unwrap() = Some(path.clone());
-                    let _ = app.emit("open-file", path);
-                }
-            }
+            let paths = urls.iter().filter_map(|u| u.to_file_path().ok());
+            open_files(app, paths.map(|p| p.to_string_lossy().into_owned()).collect());
         }
         let _ = (app, &event);
     });

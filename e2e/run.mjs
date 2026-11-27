@@ -767,6 +767,17 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  a clean document reloads when its file changes" : `FAIL  a clean document reloads when its file changes (${JSON.stringify(text)})`);
   }
+  {
+    // A window in use leaves its document alone and asks for a new window.
+    await reloadApp({ disk: "other" });
+    await type("mine");
+    await openFile("/docs/b.md");
+    const text = await evaluate("wasmBindings.rinee_text()");
+    const args = await evaluate("JSON.stringify(__args.open_in_new_window ?? null)");
+    const ok = text === "mine" && args === JSON.stringify({ path: "/docs/b.md" }) && !(await evaluate("__calls.includes('read_file')"));
+    results.push(ok);
+    console.log(ok ? "  ok  a file opened from outside gets its own window when this one is in use" : `FAIL  a file opened from outside gets its own window (${JSON.stringify(text)}, ${args})`);
+  }
 
   console.log("insert menu");
   {

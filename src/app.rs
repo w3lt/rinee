@@ -298,6 +298,26 @@ async fn open_path(path: String) {
     }
 }
 
+/// Opens a file sent by the system or chosen from Open Recent: in this
+/// window if it holds only a blank, untitled document, else in a new one.
+async fn open_here_or_new_window(path: String) {
+    let blank = editor().is_none_or(|ed| {
+        let ed = ed.borrow();
+        ed.path().is_none() && ed.text().trim().is_empty()
+    });
+    if blank {
+        open_path(path).await;
+        return;
+    }
+    #[derive(Serialize)]
+    struct Args {
+        path: String,
+    }
+    if let Err(e) = tauri::invoke::<_, ()>("open_in_new_window", &Args { path }).await {
+        tauri::show_error("Cannot open a new window", &e).await;
+    }
+}
+
 /// Saves; asks for a path when there is none or `save_as`. True on success.
 async fn save(save_as: bool) -> bool {
     let Some(ed) = editor() else { return false };
@@ -454,14 +474,14 @@ async fn save_recovery(last: Rc<RefCell<String>>) {
     }
 }
 
-/// Offers to restore the work a previous run left unsaved; true if it did.
-async fn restore_recovery() -> bool {
+/// Offers to restore the work a previous run left unsaved.
+async fn restore_recovery() {
     #[derive(serde::Deserialize)]
     struct Recovery {
         path: Option<String>,
         text: String,
     }
-    let Ok(Some(r)) = tauri::invoke::<_, Option<Recovery>>("take_recovery", &()).await else { return false };
+    let Ok(Some(r)) = tauri::invoke::<_, Option<Recovery>>("take_recovery", &()).await else { return };
     let name = file_name(r.path.as_deref());
     let message = format!("rinee closed before changes to {name} were saved. Restore them?");
     if !tauri::ask("Unsaved changes", &message, "Restore", "Discard").await {
@@ -470,7 +490,7 @@ async fn restore_recovery() -> bool {
         if let Some(ed) = editor() {
             ed.borrow().focus();
         }
-        return false;
+        return;
     }
     // On top of the saved version, so they show as unsaved changes.
     let saved = match &r.path {
@@ -483,12 +503,11 @@ async fn restore_recovery() -> bool {
         },
         None => String::new(),
     };
-    let Some(ed) = editor() else { return false };
+    let Some(ed) = editor() else { return };
     let mut ed = ed.borrow_mut();
     ed.load(&saved, r.path);
     ed.replace_text(&r.text);
     ed.focus();
-    true
 }
 
 /// Closes the window once unsaved changes are resolved.
@@ -1165,19 +1184,14 @@ pub fn App() -> impl IntoView {
         tauri::listen("close-requested", move |_| spawn_local(close_window()));
         tauri::listen("open-file", move |payload| {
             if let Some(path) = payload.as_string() {
-                spawn_local(async move {
-                    if confirm_discard().await {
-                        open_path(path).await;
-                    }
-                });
+                spawn_local(open_here_or_new_window(path));
             }
         });
         spawn_local(async move {
-            if restore_recovery().await {
-                return;
-            }
+            // A file to open goes to a new window if restored work is here.
+            restore_recovery().await;
             if let Ok(Some(path)) = tauri::invoke::<_, Option<String>>("take_pending_open", &()).await {
-                open_path(path).await;
+                open_here_or_new_window(path).await;
             }
         });
     });
