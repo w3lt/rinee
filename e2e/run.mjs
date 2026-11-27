@@ -347,6 +347,9 @@ try {
       '<p>Energy <span class="mwe-math-element"><span style="display: none;"><math alttext="{\\displaystyle E=mc^{2}}"><semantics><mrow><mi>E</mi></mrow><annotation encoding="application/x-tex">{\\displaystyle E=mc^{2}}</annotation></semantics></math></span><img class="mwe-math-fallback-image-inline" src="https://wikimedia.org/x.svg" alt="{\\displaystyle E=mc^{2}}"></span> holds.</p>',
       "Energy E = m c 2 {\\displaystyle E=mc^{2}} holds.");
   }, "Energy $E=m c^2$ holds.‸");
+  await test("an AI chat's LaTeX pastes as Typst math", "‸", async () => {
+    await pasteHtml("", "Area \\(\\pi r^2\\), and\n\n\\[\n\\frac{a}{b}\n\\]");
+  }, "Area $pi r^2$, and\n\n$$\nfrac(a, b)\n$$‸");
   await test("rinee's own copies paste their Markdown", "‸", async () => {
     await pasteHtml(RINEE + "<p><strong>x</strong> $y$</p>", "**x** $y$");
   }, "**x** $y$‸");
