@@ -518,6 +518,17 @@ try {
     console.log(ok ? "  ok  a footnote gets its marker and a definition to type" : `FAIL  insert footnote\n      got ${JSON.stringify(text)}`);
   }
 
+  {
+    await load("# Report", 8);
+    await evaluate(`__listeners["menu"][0]({ payload: "document_info" })`);
+    await sleep(50);
+    await type("Q3 benchmark");
+    const text = await evaluate("wasmBindings.rinee_text()");
+    const ok = /^---\ntitle: Q3 benchmark\nauthor: \ndate: \d{4}-\d{2}-\d{2}\n---\n\n# Report$/.test(text);
+    results.push(ok);
+    console.log(ok ? "  ok  document info starts the file with dated front matter" : `FAIL  document info\n      got ${JSON.stringify(text)}`);
+  }
+
   console.log("export");
   {
     await reloadApp();
