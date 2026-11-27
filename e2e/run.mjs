@@ -803,6 +803,14 @@ try {
     console.log(ok ? "  ok  typewriter mode keeps the typed line at the middle" : `FAIL  typewriter mode (caret ${offset}px from the middle; ${plain}px without it)`);
   }
 
+  await test("Format > Table inserts a column to type in", "| Tool | Time |\n|---|---|\n| Ours‸ | 1.2s |", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "table_column_after" })`);
+    await type("x");
+  }, "| Tool |     | Time |\n| ---- | --- | ---- |\n| Ours | x‸    | 1.2s |");
+  await test("Format > Table deletes a column", "| Tool | Time |\n|---|---|\n| Ours‸ | 1.2s |\n| Other | 2.8s |", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "table_delete_column" })`);
+  }, "| Time |\n| ---- |\n| ‸1.2s |\n| 2.8s |");
+
   console.log("auto save");
   {
     await reloadApp({ disk: "draft" });
