@@ -1319,10 +1319,21 @@ try {
       await sleep(50);
       seen.push(await evaluate(look));
     }
+    // The page takes a chosen look (the other one than the system's)
+    // before the editor has loaded at all.
+    const systemDark = await evaluate(`matchMedia("(prefers-color-scheme: dark)").matches`);
+    await evaluate(`localStorage.setItem("rinee.theme", "${systemDark ? "theme_light" : "theme_dark"}")`);
+    await send("Network.setBlockedURLs", { urls: ["*/.well-known/trunk/ws*", "*.wasm"] });
+    await send("Page.reload");
+    await sleep(500);
+    const early = await evaluate(`[typeof wasmBindings, getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()].join(" ")`);
+    await send("Network.setBlockedURLs", { urls: ["*/.well-known/trunk/ws*"] });
     await evaluate(`localStorage.removeItem("rinee.theme")`);
+    await reloadApp();
+    seen.push(early);
     // System follows whatever this machine is set to.
-    const systemBg = (await evaluate(`matchMedia("(prefers-color-scheme: dark)").matches`)) ? "#1c1e21" : "#ffffff";
-    const ok = JSON.stringify(seen) === JSON.stringify(["dark #1c1e21 theme_dark", "light #ffffff theme_light", ` ${systemBg} theme_system`]);
+    const systemBg = systemDark ? "#1c1e21" : "#ffffff";
+    const ok = JSON.stringify(seen) === JSON.stringify(["dark #1c1e21 theme_dark", "light #ffffff theme_light", ` ${systemBg} theme_system`, `undefined ${systemDark ? "#ffffff" : "#1c1e21"}`]);
     results.push(ok);
     console.log(ok ? "  ok  View › Appearance switches between dark, light and the system's look" : `FAIL  appearance (${JSON.stringify(seen)})`);
   }
