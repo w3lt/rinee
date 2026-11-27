@@ -39,7 +39,7 @@ pub fn numbering(doc: &Document) -> Numbering {
         .as_ref()
         .and_then(|f| f.get("numbering"))
         .is_none_or(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1" | ""));
-    let mut c = Counters { numbered, ..Counters::default() };
+    let mut c = Counters { numbered, words: crate::locale::of(doc), ..Counters::default() };
     c.walk(&doc.blocks);
     c.out
 }
@@ -68,6 +68,7 @@ pub fn suggestions(targets: &HashMap<String, Target>, prefix: &str) -> Vec<(Stri
 #[derive(Default)]
 struct Counters {
     numbered: bool,
+    words: crate::locale::Words,
     headings: Vec<u32>,
     figures: u32,
     tables: u32,
@@ -88,7 +89,7 @@ impl Counters {
                         let n: Vec<String> = self.headings.iter().map(u32::to_string).collect();
                         let n = n.join(".");
                         self.out.blocks.insert(b.span.start, n.clone());
-                        format!("Section {n}")
+                        format!("{} {n}", self.words.heading)
                     } else {
                         plain_text(content)
                     };
@@ -96,14 +97,14 @@ impl Counters {
                 }
                 BlockKind::Figure { label, .. } => {
                     self.figures += 1;
-                    let text = format!("Figure {}", self.figures);
+                    let text = format!("{} {}", self.words.figure, self.figures);
                     self.out.blocks.insert(b.span.start, text.clone());
                     self.add(label, text, false);
                 }
                 // Only captioned or labeled tables are numbered figures.
                 BlockKind::Table(t) if t.caption.is_some() || t.label.is_some() => {
                     self.tables += 1;
-                    let text = format!("Table {}", self.tables);
+                    let text = format!("{} {}", self.words.table, self.tables);
                     self.out.blocks.insert(b.span.start, text.clone());
                     self.add(&t.label, text, false);
                 }
@@ -111,7 +112,7 @@ impl Counters {
                 BlockKind::MathBlock { label: label @ Some(_), .. } => {
                     self.equations += 1;
                     self.out.blocks.insert(b.span.start, format!("({})", self.equations));
-                    let text = format!("Equation {}", self.equations);
+                    let text = format!("{} {}", self.words.equation, self.equations);
                     self.add(label, text, false);
                 }
                 BlockKind::Container { kind, label, blocks, .. } => {
@@ -211,6 +212,19 @@ mod tests {
         let a: Vec<String> = suggestions(&t, "-a").into_iter().map(|(l, _)| l).collect();
         assert_eq!(a, ["eq-a", "fig-a", "lem-a", "tbl-a", "thm-a"]);
         assert_eq!(suggestions(&t, "").len(), t.len());
+    }
+
+    #[test]
+    fn names_follow_the_documents_language() {
+        let de = format!("---\nlang: de\n---\n{DOC}");
+        assert_eq!(text(&de, "sec-sub").as_deref(), Some("Abschnitt 1.1"));
+        assert_eq!(text(&de, "tbl-a").as_deref(), Some("Tabelle 1"));
+        assert_eq!(text(&de, "fig-a").as_deref(), Some("Abbildung 1"));
+        assert_eq!(text(&de, "eq-b").as_deref(), Some("Gleichung 2"));
+        // Environments are named in English in the PDF too.
+        assert_eq!(text(&de, "thm-a").as_deref(), Some("Theorem 1"));
+        let numbering = numbering(&parse(&de));
+        assert!(numbering.blocks.values().any(|n| n == "Tabelle 1"));
     }
 
     #[test]

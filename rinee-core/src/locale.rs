@@ -89,6 +89,13 @@ const WORDS: &[(&str, Words)] = &[
     ("zh", Words { figure: "图", table: "表", equation: "式", heading: "小节", outline: "目录" }),
 ];
 
+impl Default for Words {
+    /// English.
+    fn default() -> Self {
+        WORDS[0].1
+    }
+}
+
 /// The words for `lang`, a language code such as `de` or `pt-BR`, as the
 /// front matter gives it.
 pub fn words(lang: &str) -> Words {
