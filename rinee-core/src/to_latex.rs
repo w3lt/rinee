@@ -268,7 +268,13 @@ impl Parser {
         let t = self.peek()?.clone();
         self.pos += 1;
         match t {
-            Tok::Str(s) => Some(format!("\\text{{{s}}}")),
+            Tok::Str(s) => {
+                // Typst spaces words as written around them; LaTeX's \text
+                // only inside.
+                let space = |t: Option<&Tok>| if t == Some(&Tok::Space) { " " } else { "" };
+                let (before, after) = (space(self.toks.get(self.pos.wrapping_sub(2))), space(self.peek()));
+                Some(format!("\\text{{{before}{s}{after}}}"))
+            }
             Tok::Open(o) => {
                 let close = match o {
                     '(' => ')',
@@ -416,7 +422,8 @@ mod tests {
         assert_eq!(tex("alpha <= beta -> gamma"), "\\alpha \\leq \\beta \\to \\gamma");
         assert_eq!(tex("sin x + cos(y)"), "\\sin x + \\cos(y)");
         assert_eq!(tex("bb(R)^n, bold(v), hat(x)"), "\\mathbb{R}^{n}, \\mathbf{v}, \\hat{x}");
-        assert_eq!(tex("x \"if\" x > 0"), "x \\text{if} x > 0");
+        assert_eq!(tex("x \"if\" x > 0"), "x \\text{ if } x > 0");
+        assert_eq!(tex("5\"m\""), "5\\text{m}");
         assert_eq!(
             tex("abs(x) dot.op norm(v) + |y|"),
             "\\left\\vert x\\right\\vert \\cdot \\left\\Vert v\\right\\Vert + \\vert y\\vert"
@@ -424,7 +431,7 @@ mod tests {
         assert_eq!(tex("mat(1, 2; 3, 4)"), "\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}");
         assert_eq!(
             tex("f(x) = cases(1 \"if\" x > 0, 0)"),
-            "f(x) = \\begin{cases} 1 \\text{if} x > 0 \\\\ 0 \\end{cases}"
+            "f(x) = \\begin{cases} 1 \\text{ if } x > 0 \\\\ 0 \\end{cases}"
         );
         assert_eq!(tex("a &= b \\ &= c"), "\\begin{aligned} a &= b \\\\ &= c \\end{aligned}");
         assert_eq!(tex("{1, 2}"), "\\{1, 2\\}");
