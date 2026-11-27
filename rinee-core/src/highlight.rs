@@ -188,6 +188,36 @@ const SQL: &[&str] = &[
     "or", "order", "outer", "right", "select", "set", "table", "then", "union", "update", "values", "when", "where",
     "with",
 ];
+const R: &[&str] = &[
+    "break", "else", "FALSE", "for", "function", "if", "in", "Inf", "library", "NA", "NaN", "next", "NULL", "repeat",
+    "require", "return", "TRUE", "while",
+];
+const MATLAB: &[&str] = &[
+    "break",
+    "case",
+    "catch",
+    "continue",
+    "else",
+    "elseif",
+    "end",
+    "false",
+    "for",
+    "function",
+    "global",
+    "if",
+    "otherwise",
+    "persistent",
+    "return",
+    "switch",
+    "true",
+    "try",
+    "while",
+];
+const JULIA: &[&str] = &[
+    "abstract", "begin", "break", "catch", "const", "continue", "do", "else", "elseif", "end", "export", "false",
+    "finally", "for", "function", "global", "if", "import", "in", "let", "local", "macro", "module", "mutable",
+    "nothing", "quote", "return", "struct", "true", "try", "type", "using", "while",
+];
 const LITERALS: &[&str] = &["true", "false", "null"];
 
 fn lang(name: &str) -> Option<Lang> {
@@ -209,6 +239,10 @@ fn lang(name: &str) -> Option<Lang> {
         }
         "bash" | "sh" | "shell" | "zsh" | "console" => l(&["#"], None, &["\"", "'"], SHELL),
         "sql" => Lang { case_insensitive: true, ..l(&["--"], Some(("/*", "*/")), &["'", "\""], SQL) },
+        "r" => l(&["#"], None, &["\"", "'"], R),
+        // `'` is also MATLAB's transpose (`A'`): only `"` opens a string.
+        "matlab" | "octave" => l(&["%"], Some(("%{", "%}")), &["\""], MATLAB),
+        "julia" | "jl" => l(&["#"], Some(("#=", "=#")), &["\"\"\"", "\""], JULIA),
         "json" | "jsonc" => l(&["//"], None, &["\""], LITERALS),
         "yaml" | "yml" | "toml" | "ini" => l(&["#"], None, &["\"", "'"], LITERALS),
         _ => return None,
@@ -330,6 +364,32 @@ mod tests {
         assert_eq!(got[2], ("tk-kw", "return".into()));
         assert_eq!(got[3], ("tk-com", "# note".into()));
         assert_eq!(got.len(), 4, "x1 is no number");
+    }
+
+    #[test]
+    fn scientific_languages() {
+        assert_eq!(
+            show("r", "f <- function(x) if (x) TRUE # yes"),
+            [
+                ("tk-kw", "function".into()),
+                ("tk-kw", "if".into()),
+                ("tk-kw", "TRUE".into()),
+                ("tk-com", "# yes".into())
+            ]
+        );
+        assert_eq!(
+            show("matlab", "y = A' * x; % transpose\nend"),
+            [("tk-com", "% transpose".into()), ("tk-kw", "end".into())]
+        );
+        assert_eq!(
+            show("julia", "#= note =#\nfunction f(x) \"s\" end"),
+            [
+                ("tk-com", "#= note =#".into()),
+                ("tk-kw", "function".into()),
+                ("tk-str", "\"s\"".into()),
+                ("tk-kw", "end".into())
+            ]
+        );
     }
 
     #[test]
