@@ -34,21 +34,52 @@ pub trait PageResources {
     }
 }
 
-/// Formulas as source, image paths as written.
-struct Plain;
-impl PageResources for Plain {}
+/// Citations formatted elsewhere: how each cited key reads, and the
+/// bibliography's entries, as HTML.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Citations {
+    pub cites: HashMap<String, String>,
+    pub entries: Vec<String>,
+}
+
+/// Formulas as source and image paths as written, citing `citations`;
+/// `bibliography` adds their entries at the end.
+struct Copied<'a> {
+    citations: &'a Citations,
+    bibliography: bool,
+}
+
+impl PageResources for Copied<'_> {
+    fn cite(&self, key: &str) -> Option<String> {
+        self.citations.cites.get(key).cloned()
+    }
+    fn bibliography(&self) -> Vec<String> {
+        if self.bibliography { self.citations.entries.clone() } else { Vec::new() }
+    }
+}
 
 /// The document's body as an HTML fragment.
 pub fn to_html(doc: &Document) -> String {
-    write_html(doc, numbering(doc), doc, &Plain, false)
+    to_html_cited(doc, &Citations::default())
+}
+
+/// The document's body as an HTML fragment, citing `citations` and ending
+/// with their bibliography.
+pub fn to_html_cited(doc: &Document, citations: &Citations) -> String {
+    write_html(doc, numbering(doc), doc, &Copied { citations, bibliography: true }, false)
 }
 
 /// HTML for `part`, the text of `whole` from byte `offset` on (a copied
 /// selection): numbers, references and footnotes read as in the whole.
 pub fn to_html_part(whole: &Document, offset: usize, part: &Document) -> String {
+    to_html_part_cited(whole, offset, part, &Citations::default())
+}
+
+/// As `to_html_part`, citing `citations` (without the bibliography).
+pub fn to_html_part_cited(whole: &Document, offset: usize, part: &Document, citations: &Citations) -> String {
     let mut n = numbering(whole);
     n.blocks = n.blocks.into_iter().filter_map(|(at, label)| Some((at.checked_sub(offset)?, label))).collect();
-    write_html(part, n, whole, &Plain, false)
+    write_html(part, n, whole, &Copied { citations, bibliography: false }, false)
 }
 
 /// `toc` adds a table of contents linking to the top-level headings.
@@ -481,6 +512,10 @@ impl Writer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Formulas as source, image paths as written.
+    struct Plain;
+    impl PageResources for Plain {}
     use crate::parse;
 
     fn html(src: &str) -> String {
@@ -611,6 +646,14 @@ mod tests {
         assert!(page.contains("As <span class=\"cite\">[1]</span> and @other show."), "{page}");
         assert!(page.contains("<h1>Bibliografie</h1>"), "{page}");
         assert!(page.contains("<li>[1] D. Knuth, <i>The TeXbook</i>.</li>"), "{page}");
+        // Copies cite too; a copied part has no bibliography.
+        let c =
+            Citations { cites: [("knuth".to_owned(), "[1]".to_owned())].into(), entries: vec!["[1] K.".to_owned()] };
+        let whole = to_html_cited(&doc, &c);
+        assert!(whole.contains("<span class=\"cite\">[1]</span>") && whole.contains("<li>[1] K.</li>"), "{whole}");
+        let at = doc.blocks[0].span.start;
+        let part = to_html_part_cited(&doc, at, &parse("As @knuth"), &c);
+        assert!(part.contains("<span class=\"cite\">[1]</span>") && !part.contains("<li>"), "{part}");
         // Without formatted citations, nothing changes.
         assert!(!to_html_page(&doc, &Plain).contains("Bibliografie"));
     }
