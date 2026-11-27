@@ -819,6 +819,21 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  dropped documents open like any other" : `FAIL  dropped documents open like any other (${JSON.stringify(text)}, ${read}, ${other})`);
   }
+  for (const [answer, want, clean] of [["Revert", "saved", true], ["Cancel", "saved!", false]]) {
+    // Revert to Saved: asks, then reloads the file (or keeps the changes).
+    await reloadApp({ disk: "saved", answer });
+    await openFile("/docs/r.md");
+    await evaluate("document.querySelector('.editor').focus()");
+    await key("End");
+    await type("!");
+    await evaluate(`__listeners["menu"][0]({ payload: "revert" })`);
+    await sleep(150);
+    const text = await evaluate("wasmBindings.rinee_text()");
+    const edited = (await evaluate("document.querySelector('.status-file').textContent")).includes("edited");
+    const ok = text === want && edited === !clean;
+    results.push(ok);
+    console.log(ok ? `  ok  Revert to Saved, answered ${answer}` : `FAIL  Revert to Saved, answered ${answer} (${JSON.stringify(text)}, edited=${edited})`);
+  }
   {
     // Show in Finder: an untitled document says to save first; a saved one asks the backend.
     await reloadApp({ disk: "saved" });

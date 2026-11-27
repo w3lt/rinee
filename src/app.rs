@@ -337,6 +337,27 @@ async fn open_here_or_new_window(path: String) {
     }
 }
 
+/// Drops the unsaved changes, after asking, for the version on disk.
+async fn revert(ui: Ui) {
+    let Some(ed) = editor() else { return };
+    let (path, dirty) = {
+        let ed = ed.borrow();
+        (ed.path().map(str::to_owned), ed.is_dirty())
+    };
+    let Some(path) = path else {
+        return flash(ui, "This document has no saved version to go back to".to_owned());
+    };
+    if !dirty {
+        return flash(ui, "No unsaved changes".to_owned());
+    }
+    let message = format!("Discard your changes to {} and go back to the saved version?", file_name(Some(&path)));
+    if tauri::ask("Revert to Saved", &message, "Revert", "Cancel").await {
+        open_path(path).await;
+    } else {
+        ed.borrow().focus();
+    }
+}
+
 /// Shows the document's file in the file manager.
 async fn show_in_folder(ui: Ui) {
     let Some(path) = editor().and_then(|ed| ed.borrow().path().map(str::to_owned)) else {
@@ -916,6 +937,7 @@ fn on_menu(ui: Ui, id: &str) {
         "export_pdf_again" => spawn_local(export_pdf(ui, true)),
         "export_html" => spawn_local(export_html(ui)),
         "show_in_folder" => spawn_local(show_in_folder(ui)),
+        "revert" => spawn_local(revert(ui)),
         "export_docx" => spawn_local(export_docx(ui)),
         // Closing the only window quits.
         "quit" => spawn_local(close_window()),

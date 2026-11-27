@@ -93,6 +93,7 @@ pub fn build<R: Runtime>(
         .item(&item("save", "Save", Some("CmdOrCtrl+S"))?)
         .item(&item("save_as", "Save As…", Some("CmdOrCtrl+Shift+S"))?)
         .item(&setting("toggle_auto_save", "Auto Save", None)?)
+        .item(&item("revert", "Revert to Saved", None)?)
         .item(&item(
             "show_in_folder",
             if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in Folder" },
