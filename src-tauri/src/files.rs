@@ -56,13 +56,22 @@ pub fn modified_ms(path: &Path) -> Option<u64> {
 }
 
 /// Writes a file atomically: a crash mid-write never leaves it truncated.
+/// A file made read-only is left alone, and one replaced keeps its
+/// permissions.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path.file_name().ok_or("Invalid file name")?.to_string_lossy();
+    let old = fs::metadata(path).ok();
+    if old.as_ref().is_some_and(|m| m.permissions().readonly()) {
+        return Err(format!("Cannot save {}: the file is read-only. Save As saves a copy.", path.display()));
+    }
     let tmp = path.with_file_name(format!(".{name}.rinee-tmp"));
     let result = (|| {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
+        if let Some(old) = &old {
+            fs::set_permissions(&tmp, old.permissions())?;
+        }
         fs::rename(&tmp, path)
     })();
     result.map_err(|e| {
@@ -383,6 +392,25 @@ mod tests {
         write_atomic(&p, b"new").unwrap();
         assert_eq!(fs::read_to_string(&p).unwrap(), "new");
         assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "temp file left behind");
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_keeps_permissions_and_read_only_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp_dir("perms");
+        let p = d.join("shared.md");
+        fs::write(&p, "old").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o664)).unwrap();
+        write_atomic(&p, b"new").unwrap();
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o664);
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o444)).unwrap();
+        let err = write_atomic(&p, b"newer").unwrap_err();
+        assert!(err.contains("the file is read-only"), "{err}");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "new");
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "temp file left behind");
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
         fs::remove_dir_all(d).ok();
     }
 
