@@ -782,19 +782,25 @@ try {
   {
     await reloadApp();
     const paras = Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
+    const fromMiddle = `(() => {
+      const r = getSelection().getRangeAt(0).getBoundingClientRect();
+      const v = document.querySelector('.editor').parentElement.getBoundingClientRect();
+      return Math.round((r.top + r.bottom) / 2 - (v.top + v.bottom) / 2);
+    })()`;
+    // Without the mode, typing only keeps the line in view.
+    await load(paras, paras.indexOf("Paragraph 50.") + 9);
+    await type("x");
+    await sleep(100);
+    const plain = await evaluate(fromMiddle);
     await load(paras, paras.indexOf("Paragraph 50.") + 9);
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_typewriter_mode" })`);
     await type("x");
     await sleep(100);
-    const offset = await evaluate(`(() => {
-      const r = getSelection().getRangeAt(0).getBoundingClientRect();
-      const v = document.querySelector('.editor').parentElement.getBoundingClientRect();
-      return Math.round((r.top + r.bottom) / 2 - (v.top + v.bottom) / 2);
-    })()`);
+    const offset = await evaluate(fromMiddle);
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_typewriter_mode" })`);
-    const ok = Math.abs(offset) <= 12;
+    const ok = Math.abs(offset) <= 12 && Math.abs(plain) > 100;
     results.push(ok);
-    console.log(ok ? "  ok  typewriter mode keeps the typed line at the middle" : `FAIL  typewriter mode (caret ${offset}px from the middle)`);
+    console.log(ok ? "  ok  typewriter mode keeps the typed line at the middle" : `FAIL  typewriter mode (caret ${offset}px from the middle; ${plain}px without it)`);
   }
 
   console.log("auto save");
