@@ -15,7 +15,7 @@ Color text with {red}a name{/}, {#2563eb}a hex code{/} or
 - Lists continue when you press Enter
   - Tab indents, Shift+Tab outdents
 - [x] Tasks toggle with a click
-- [ ] ⌥↑ and ⌥↓ move lines
+- [ ] ⌥↑ and ⌥↓ move lines; ⌥⌘↑ and ⌥⌘↓ move sections
 
 > Quotes start with `>`.
 
