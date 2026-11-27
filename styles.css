@@ -213,10 +213,9 @@ body {
 
 .b {
   margin: 0;
-  /* Off-screen blocks skip layout and paint: keeps typing fast in long
-     documents. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 1.6em;
+  /* Not content-visibility: auto. Measured on 4,000 blocks it made style
+     recalculation five times slower when opening a document and typing
+     no faster. */
 }
 
 .b.blank {
