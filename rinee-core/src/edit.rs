@@ -424,6 +424,34 @@ fn table_tab(buf: &mut Buffer, doc: &Document, back: bool) -> bool {
     true
 }
 
+/// Starts the document with front matter (title, author and `date`) and
+/// puts the caret at the title. When it has front matter already, selects
+/// its title value instead (or the end of its first line without one).
+pub fn document_info(buf: &mut Buffer, doc: &Document, date: &str) {
+    let src = buf.text();
+    if let Some(fm) = &doc.front_matter {
+        let block = &src[fm.span.clone()];
+        let sel = block
+            .find("\ntitle:")
+            .map(|i| {
+                let start = fm.span.start + i + "\ntitle:".len();
+                let end = line_end(src, start);
+                let lead = src[start..end].len() - src[start..end].trim_start().len();
+                (start + lead, end)
+            })
+            .unwrap_or_else(|| {
+                let p = fm.span.start + 3;
+                (p, p)
+            });
+        buf.set_selection(Selection::new(sel.0, sel.1));
+        return;
+    }
+    let head = format!("---\ntitle: \nauthor: \ndate: {date}\n---\n");
+    let gap = if src.is_empty() || src.starts_with('\n') { "" } else { "\n" };
+    let caret = "---\ntitle: ".len();
+    buf.replace_with_selection(0..0, &format!("{head}{gap}"), Selection::caret(caret), EditKind::Other);
+}
+
 /// Adds a footnote: a `[^n]` marker after the selection, with `n` the next
 /// unused number, and its `[^n]: ` definition at the end of the document,
 /// where the caret goes. One undo step.
@@ -750,6 +778,20 @@ mod tests {
         assert_eq!(run("[a]", |b, _| paste(b, "see https://x.io")), "see https://x.io|");
         assert_eq!(run("[a\nb]", |b, _| paste(b, "https://x.io")), "https://x.io|");
         assert_eq!(run("[a]", |b, _| paste(b, "https://")), "https://|");
+    }
+
+    #[test]
+    fn document_info_adds_or_finds_front_matter() {
+        let info = |b: &mut Buffer, d: &Document| document_info(b, d, "2026-11-27");
+        assert_eq!(run("# Report|", info), "---\ntitle: |\nauthor: \ndate: 2026-11-27\n---\n\n# Report");
+        assert_eq!(run("|", info), "---\ntitle: |\nauthor: \ndate: 2026-11-27\n---\n");
+        assert_eq!(run("---\ntitle: Plan\n---\n\nText|", info), "---\ntitle: [Plan]\n---\n\nText");
+        assert_eq!(run("---\ntoc: true\n---\nText|", info), "---|\ntoc: true\n---\nText");
+        // The result is front matter the parser reads.
+        let mut buf = Buffer::new("Text");
+        document_info(&mut buf, &crate::parse("Text"), "2026-11-27");
+        let doc = crate::parse(buf.text());
+        assert_eq!(doc.front_matter.unwrap().get("date"), Some("2026-11-27"));
     }
 
     #[test]
