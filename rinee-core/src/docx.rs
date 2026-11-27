@@ -85,7 +85,14 @@ pub fn to_docx_with(doc: &Document, res: &dyn DocxResources) -> Vec<u8> {
         escape(get("author"))
     );
     let (doc_rels, note_rels) = (document_rels(&w.links, &w.images, true), document_rels(&w.links, &w.images, false));
-    let (notes, styles, lists) = (footnotes_part(&w.footnotes), styles(lang), numbering_part(&w.lists));
+    let font = fm.and_then(|f| f.get("font")).map(str::trim).filter(|f| !f.is_empty()).unwrap_or("Calibri");
+    // In half points, as the PDF reads it.
+    let size = fm
+        .and_then(|f| f.get("fontsize"))
+        .and_then(|s| s.trim().trim_end_matches("pt").trim().parse::<f64>().ok())
+        .filter(|s| (6.0..=24.0).contains(s))
+        .map_or(22, |s| (s * 2.0).round() as u32);
+    let (notes, styles, lists) = (footnotes_part(&w.footnotes), styles(lang, font, size), numbering_part(&w.lists));
     let media: Vec<String> = w.images.iter().enumerate().map(|(i, (_, img))| media_name(i, img)).collect();
     let mut files: Vec<(&str, &[u8])> = vec![
         ("[Content_Types].xml", CONTENT_TYPES.as_bytes()),
@@ -196,11 +203,13 @@ fn footnotes_part(notes: &[String]) -> String {
 
 /// Paragraph and character styles, named as Word names its own so its
 /// navigation pane and table of contents pick the headings up.
-fn styles(lang: &str) -> String {
+/// The body is set in `font` at `size` half points.
+fn styles(lang: &str, font: &str, size: u32) -> String {
+    let font = escape(font);
     let mut s = format!(
         "{XML}<w:styles xmlns:w=\"{W}\"><w:docDefaults><w:rPrDefault><w:rPr>\
-         <w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:eastAsia=\"Calibri\" w:cs=\"Calibri\"/>\
-         <w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/><w:lang w:val=\"{}\"/></w:rPr></w:rPrDefault>\
+         <w:rFonts w:ascii=\"{font}\" w:hAnsi=\"{font}\" w:eastAsia=\"{font}\" w:cs=\"{font}\"/>\
+         <w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/><w:lang w:val=\"{}\"/></w:rPr></w:rPrDefault>\
          <w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"276\" w:lineRule=\"auto\"/></w:pPr>\
          </w:pPrDefault></w:docDefaults>\
          <w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/>\
@@ -1164,6 +1173,16 @@ mod tests {
                 .sum();
             assert_eq!(spans, 3, "{row}");
         }
+    }
+
+    #[test]
+    fn the_font_is_the_documents() {
+        let styles = |md: &str| part_of(md, "word/styles.xml");
+        let set = styles("---\nfont: Georgia & Co\nfontsize: 12.5pt\n---\nx");
+        assert!(set.contains("<w:rFonts w:ascii=\"Georgia &amp; Co\" w:hAnsi=\"Georgia &amp; Co\" w:eastAsia=\"Georgia &amp; Co\" w:cs=\"Georgia &amp; Co\"/><w:sz w:val=\"25\"/><w:szCs w:val=\"25\"/>"), "{set}");
+        // As the PDF: sizes beyond 6 to 24pt are ignored.
+        let plain = styles("---\nfontsize: 40pt\n---\nx");
+        assert!(plain.contains("w:ascii=\"Calibri\"") && plain.contains("<w:sz w:val=\"22\"/>"), "{plain}");
     }
 
     #[test]
