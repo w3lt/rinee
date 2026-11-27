@@ -45,11 +45,9 @@ jobs:
       - name: Install trunk
         run: |
           curl -sSL https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C /usr/local/bin
-      - name: Serve the frontend
-        run: |
-          trunk serve > trunk.log 2>&1 &
-          for i in $(seq 1 300); do grep -q "success" trunk.log && break; sleep 2; done
-          tail -5 trunk.log
+      # The tests serve dist/ themselves; a failed build fails here.
+      - name: Build the frontend
+        run: trunk build
       - name: Run the tests
         env:
           CHROME: google-chrome
