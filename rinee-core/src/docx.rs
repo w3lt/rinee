@@ -65,6 +65,10 @@ pub fn to_docx_with(doc: &Document, res: &dyn DocxResources) -> Vec<u8> {
     };
     w.collect(&doc.blocks);
     w.title_block(doc);
+    // As the PDF reads it.
+    if matches!(get("toc").trim().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1") {
+        w.toc(doc);
+    }
     w.blocks(&doc.blocks, Context::default());
     let lang = fm.and_then(|f| f.get("lang")).unwrap_or("en");
     let document = format!(
@@ -231,6 +235,22 @@ fn styles(lang: &str) -> String {
                 level - 1
             ),
             &format!("<w:b/><w:bCs/><w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/>"),
+        );
+    }
+    para(
+        &mut s,
+        "TOCHeading",
+        "TOC Heading",
+        "<w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/>",
+        "<w:b/><w:bCs/><w:sz w:val=\"28\"/><w:szCs w:val=\"28\"/>",
+    );
+    for level in 1..=6 {
+        para(
+            &mut s,
+            &format!("TOC{level}"),
+            &format!("toc {level}"),
+            &format!("<w:spacing w:after=\"40\"/><w:ind w:left=\"{}\"/>", (level - 1) * 220),
+            "",
         );
     }
     para(
@@ -415,6 +435,47 @@ impl<'a> Writer<'a> {
         if !byline.is_empty() {
             self.text_paragraph("Subtitle", &byline.join(" · "));
         }
+    }
+
+    /// Word's table of contents, its entries filled in and linking to the
+    /// headings, so that it reads before Word updates it (adding the page
+    /// numbers).
+    fn toc(&mut self, doc: &Document) {
+        let headings: Vec<(&Block, u8, &[Inline])> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.kind {
+                BlockKind::Heading { level, content, .. } => Some((b, (*level).clamp(1, 6), content.as_slice())),
+                _ => None,
+            })
+            .collect();
+        if headings.is_empty() {
+            return;
+        }
+        self.body.push_str(
+            "<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val=\"Table of Contents\"/><w:docPartUnique/>\
+             </w:docPartObj></w:sdtPr><w:sdtContent>",
+        );
+        self.text_paragraph("TOCHeading", crate::locale::of(doc).outline);
+        let last = headings.len() - 1;
+        for (k, (b, level, content)) in headings.into_iter().enumerate() {
+            let _ = write!(self.body, "<w:p><w:pPr><w:pStyle w:val=\"TOC{level}\"/></w:pPr>");
+            if k == 0 {
+                self.body.push_str(
+                    "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> \
+                     TOC \\o \"1-6\" \\h \\z \\u </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>",
+                );
+            }
+            let number = self.numbering.blocks.get(&b.span.start).map(|n| format!("{n} ")).unwrap_or_default();
+            let _ = write!(self.body, "<w:hyperlink w:anchor=\"{}\" w:history=\"1\">", bookmark(b.span.start));
+            run(&mut self.body, &format!("{number}{}", crate::ast::plain_text(content)), &Fmt::default());
+            self.body.push_str("</w:hyperlink>");
+            if k == last {
+                self.body.push_str("<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>");
+            }
+            self.body.push_str("</w:p>");
+        }
+        self.body.push_str("</w:sdtContent></w:sdt>");
     }
 
     fn text_paragraph(&mut self, style: &str, text: &str) {
@@ -979,8 +1040,11 @@ mod tests {
     }
 
     fn document(md: &str) -> String {
-        let files = unzip(&to_docx(&parse(md)));
-        files.into_iter().find(|(n, _)| n == "word/document.xml").unwrap().1
+        part_of(md, "word/document.xml")
+    }
+
+    fn part_of(md: &str, name: &str) -> String {
+        unzip(&to_docx(&parse(md))).into_iter().find(|(n, _)| n == name).unwrap().1
     }
 
     #[test]
@@ -1100,6 +1164,35 @@ mod tests {
                 .sum();
             assert_eq!(spans, 3, "{row}");
         }
+    }
+
+    #[test]
+    fn toc_lists_the_headings() {
+        let md = "---\ntitle: T\ntoc: true\nlang: de\n---\n# Intro\n\n## Sub *part*\n\n# End\n";
+        let d = document(md);
+        let at = |h: &str| md.find(h).unwrap();
+        // Word's own table of contents, after the title: its entries are
+        // filled in, linking to the headings, until Word updates it.
+        let toc = d.find("<w:sdt>").expect(&d);
+        assert!(d.find("<w:pStyle w:val=\"Title\"/>").unwrap() < toc && toc < d.find("Heading1").unwrap(), "{d}");
+        assert!(
+            d.contains(
+                "<w:pStyle w:val=\"TOCHeading\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Inhaltsverzeichnis</w:t>"
+            ),
+            "{d}"
+        );
+        assert!(d.contains("<w:instrText xml:space=\"preserve\"> TOC \\o \"1-6\" \\h \\z \\u </w:instrText>"), "{d}");
+        assert!(
+            d.contains(&format!(
+                "<w:pStyle w:val=\"TOC2\"/></w:pPr><w:hyperlink w:anchor=\"_h{}\" w:history=\"1\"><w:r><w:t xml:space=\"preserve\">1.1 Sub part</w:t>",
+                at("## Sub")
+            )),
+            "{d}"
+        );
+        assert_eq!(d.matches("w:fldCharType=\"end\"").count(), 1, "{d}");
+        assert!(d.contains(&format!("_h{}\" w:history=\"1\"><w:r><w:t xml:space=\"preserve\">2 End</w:t></w:r></w:hyperlink><w:r><w:fldChar w:fldCharType=\"end\"/>", at("# End"))), "{d}");
+        assert!(!document("# A\n").contains("<w:sdt>"));
+        assert!(part_of(md, "word/styles.xml").contains("w:styleId=\"TOC6\""));
     }
 
     #[test]
