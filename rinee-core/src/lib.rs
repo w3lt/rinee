@@ -5,6 +5,7 @@ pub mod block;
 pub mod buffer;
 pub mod color;
 pub mod edit;
+pub mod export;
 pub mod find;
 pub mod highlight;
 pub mod html;

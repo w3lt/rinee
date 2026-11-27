@@ -1,0 +1,388 @@
+//! Clean HTML for documents leaving rinee: pasted into mail or a word
+//! processor, or saved as a web page. Styles are inline, since pasting
+//! drops style sheets. Math stays as its source.
+
+use std::collections::HashMap;
+use std::fmt::Write;
+
+use crate::ast::{Block, BlockKind, ContainerKind, Document, Inline, InlineKind, Table};
+use crate::html::escape;
+use crate::refs::{Numbering, numbering};
+
+/// The document's body as an HTML fragment.
+pub fn to_html(doc: &Document) -> String {
+    let mut w = Writer { numbering: numbering(doc), footnotes: Vec::new(), defs: HashMap::new(), out: String::new() };
+    collect_footnotes(&doc.blocks, &mut w.defs);
+    w.blocks(&doc.blocks);
+    w.footnotes();
+    w.out
+}
+
+/// A standalone web page holding the document.
+pub fn to_html_page(doc: &Document) -> String {
+    let fm = doc.front_matter.as_ref();
+    let title = fm.and_then(|f| f.get("title")).unwrap_or("Untitled");
+    let lang = fm.and_then(|f| f.get("lang")).unwrap_or("en");
+    let mut head = String::new();
+    if let Some(f) = fm {
+        if let Some(t) = f.get("title") {
+            let _ = writeln!(head, "<h1 class=\"title\">{}</h1>", escape(t));
+        }
+        let byline: Vec<&str> = ["subtitle", "author", "date"].iter().filter_map(|k| f.get(k)).collect();
+        if !byline.is_empty() {
+            let _ = writeln!(head, "<p class=\"byline\">{}</p>", escape(&byline.join(" · ")));
+        }
+    }
+    format!(
+        "<!doctype html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n\
+         <style>{PAGE_CSS}</style>\n</head>\n<body>\n{head}{}</body>\n</html>\n",
+        escape(lang),
+        escape(title),
+        to_html(doc)
+    )
+}
+
+const PAGE_CSS: &str = "body{max-width:46rem;margin:3rem auto;padding:0 1.5rem;\
+font:17px/1.6 'Iowan Old Style',Charter,Georgia,serif;color:#24292f}\
+.title{margin-bottom:.2em}.byline{color:#6e7781;margin-top:0}\
+code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em}\
+img{max-width:100%}";
+
+struct Writer {
+    numbering: Numbering,
+    /// Footnote ids in the order first referenced.
+    footnotes: Vec<String>,
+    defs: HashMap<String, Vec<Block>>,
+    out: String,
+}
+
+fn collect_footnotes(blocks: &[Block], defs: &mut HashMap<String, Vec<Block>>) {
+    for b in blocks {
+        match &b.kind {
+            BlockKind::FootnoteDef { id, blocks } => {
+                defs.entry(id.clone()).or_insert_with(|| blocks.clone());
+            }
+            BlockKind::Quote(inner) | BlockKind::Container { blocks: inner, .. } => collect_footnotes(inner, defs),
+            BlockKind::List(l) => l.items.iter().for_each(|i| collect_footnotes(&i.blocks, defs)),
+            _ => {}
+        }
+    }
+}
+
+impl Writer {
+    fn blocks(&mut self, blocks: &[Block]) {
+        for b in blocks {
+            self.block(b, false);
+        }
+    }
+
+    fn block(&mut self, b: &Block, tight: bool) {
+        let num = self.numbering.blocks.get(&b.span.start).cloned();
+        match &b.kind {
+            BlockKind::Paragraph(inl) if tight => {
+                self.inlines(inl);
+                self.out.push('\n');
+            }
+            BlockKind::Paragraph(inl) => self.wrap("p", "", inl),
+            BlockKind::Heading { level, content, label } => {
+                let level = (*level).clamp(1, 6);
+                let id = label.as_ref().map(|l| format!(" id=\"{}\"", escape(l))).unwrap_or_default();
+                let _ = write!(self.out, "<h{level}{id}>");
+                if let Some(n) = &num {
+                    let _ = write!(self.out, "{} ", escape(n));
+                }
+                self.inlines(content);
+                let _ = writeln!(self.out, "</h{level}>");
+            }
+            BlockKind::Figure { image, label } => {
+                let id = label.as_ref().map(|l| format!(" id=\"{}\"", escape(l))).unwrap_or_default();
+                let _ = write!(self.out, "<figure{id} style=\"margin:1em 0;text-align:center\">");
+                self.inline(image);
+                if let InlineKind::Image { alt, .. } = &image.kind
+                    && !alt.trim().is_empty()
+                {
+                    let caption = match &num {
+                        Some(n) => format!("{n}: {}", alt.trim()),
+                        None => alt.trim().to_owned(),
+                    };
+                    let _ = write!(self.out, "<figcaption>{}</figcaption>", escape(&caption));
+                }
+                self.out.push_str("</figure>\n");
+            }
+            BlockKind::CodeBlock { code, lang, .. } => {
+                let class =
+                    if lang.is_empty() { String::new() } else { format!(" class=\"language-{}\"", escape(lang)) };
+                let _ = writeln!(
+                    self.out,
+                    "<pre style=\"background:#f4f4f2;padding:12px 16px;border-radius:6px;overflow:auto\">\
+                     <code{class}>{}</code></pre>",
+                    escape(code.trim_end_matches('\n'))
+                );
+            }
+            BlockKind::MathBlock { math, label } => {
+                let id = label.as_ref().map(|l| format!(" id=\"{}\"", escape(l))).unwrap_or_default();
+                let n = num.map(|n| format!(" <span>{}</span>", escape(&n))).unwrap_or_default();
+                let _ = writeln!(
+                    self.out,
+                    "<p{id} class=\"math\" style=\"text-align:center\"><code>{}</code>{n}</p>",
+                    escape(math.trim())
+                );
+            }
+            BlockKind::Quote(inner) => {
+                self.out.push_str(
+                    "<blockquote style=\"border-left:3px solid #d0d7de;margin:0;padding-left:1em;color:#57606a\">\n",
+                );
+                self.blocks(inner);
+                self.out.push_str("</blockquote>\n");
+            }
+            BlockKind::List(l) => {
+                let tag = if l.ordered { "ol" } else { "ul" };
+                let start = if l.ordered && l.start != 1 { format!(" start=\"{}\"", l.start) } else { String::new() };
+                let _ = writeln!(self.out, "<{tag}{start}>");
+                for item in &l.items {
+                    self.out.push_str("<li>");
+                    if let Some(done) = item.task {
+                        self.out.push_str(if done { "☑ " } else { "☐ " });
+                    }
+                    for b in &item.blocks {
+                        self.block(b, l.tight);
+                    }
+                    self.out.push_str("</li>\n");
+                }
+                let _ = writeln!(self.out, "</{tag}>");
+            }
+            BlockKind::Table(t) => self.table(t, num.as_deref()),
+            BlockKind::Container { kind, title, label, blocks } => self.container(*kind, title, label, blocks, num),
+            // Written at the end, in reference order.
+            BlockKind::FootnoteDef { .. } => {}
+            BlockKind::ThematicBreak => self.out.push_str("<hr>\n"),
+        }
+    }
+
+    fn container(
+        &mut self,
+        kind: ContainerKind,
+        title: &[Inline],
+        label: &Option<String>,
+        blocks: &[Block],
+        num: Option<String>,
+    ) {
+        let id = label.as_ref().map(|l| format!(" id=\"{}\"", escape(l))).unwrap_or_default();
+        let color = match kind {
+            ContainerKind::Note => "#2563eb",
+            ContainerKind::Tip => "#059669",
+            ContainerKind::Warning => "#d97706",
+            ContainerKind::Important => "#7c3aed",
+            _ => "#8b949e",
+        };
+        let style = if kind.is_callout() {
+            format!("border-left:4px solid {color};background:#f6f8fa;padding:8px 14px;margin:1em 0")
+        } else {
+            "margin:1em 0".to_owned()
+        };
+        let _ = write!(self.out, "<div{id} class=\"{}\" style=\"{style}\"><p><strong>", kind.name());
+        let name = num.unwrap_or_else(|| kind.display_name().to_owned());
+        self.out.push_str(&escape(&name));
+        self.out.push_str("</strong>");
+        if !title.is_empty() {
+            self.out.push_str(if kind.is_callout() { ": " } else { " (" });
+            self.inlines(title);
+            if !kind.is_callout() {
+                self.out.push(')');
+            }
+        }
+        self.out.push_str("</p>\n");
+        self.blocks(blocks);
+        self.out.push_str("</div>\n");
+    }
+
+    fn table(&mut self, t: &Table, num: Option<&str>) {
+        self.out.push_str("<table style=\"border-collapse:collapse;margin:1em auto\">\n");
+        if let Some(caption) = &t.caption {
+            self.out.push_str("<caption>");
+            if let Some(n) = num {
+                let _ = write!(self.out, "{}: ", escape(n));
+            }
+            self.inlines(caption);
+            self.out.push_str("</caption>\n");
+        }
+        let cell = |w: &mut Self, tag: &str, align: crate::ast::Align, content: &[Inline]| {
+            let align = match align {
+                crate::ast::Align::Left => "text-align:left;",
+                crate::ast::Align::Center => "text-align:center;",
+                crate::ast::Align::Right => "text-align:right;",
+                crate::ast::Align::None => "",
+            };
+            let _ = write!(w.out, "<{tag} style=\"{align}border:1px solid #d0d7de;padding:4px 10px\">");
+            w.inlines(content);
+            let _ = write!(w.out, "</{tag}>");
+        };
+        self.out.push_str("<thead><tr>");
+        for (c, h) in t.header.iter().enumerate() {
+            cell(self, "th", t.aligns[c], &h.content);
+        }
+        self.out.push_str("</tr></thead>\n<tbody>\n");
+        for row in &t.rows {
+            self.out.push_str("<tr>");
+            for (c, d) in row.iter().enumerate() {
+                cell(self, "td", t.aligns[c], &d.content);
+            }
+            self.out.push_str("</tr>\n");
+        }
+        self.out.push_str("</tbody>\n</table>\n");
+    }
+
+    fn footnotes(&mut self) {
+        if self.footnotes.is_empty() {
+            return;
+        }
+        self.out.push_str("<hr>\n<ol class=\"footnotes\" style=\"font-size:.9em\">\n");
+        let mut i = 0;
+        // Footnotes may reference further footnotes.
+        while i < self.footnotes.len() {
+            let id = self.footnotes[i].clone();
+            let _ = write!(self.out, "<li id=\"fn-{}\">", escape(&id));
+            if let Some(blocks) = self.defs.get(&id).cloned() {
+                for b in &blocks {
+                    self.block(b, true);
+                }
+            }
+            self.out.push_str("</li>\n");
+            i += 1;
+        }
+        self.out.push_str("</ol>\n");
+    }
+
+    fn wrap(&mut self, tag: &str, attrs: &str, inl: &[Inline]) {
+        let _ = write!(self.out, "<{tag}{attrs}>");
+        self.inlines(inl);
+        let _ = writeln!(self.out, "</{tag}>");
+    }
+
+    fn inlines(&mut self, inl: &[Inline]) {
+        for i in inl {
+            self.inline(i);
+        }
+    }
+
+    fn element(&mut self, tag: &str, style: &str, children: &[Inline]) {
+        let _ = write!(self.out, "<{tag}{style}>");
+        self.inlines(children);
+        let _ = write!(self.out, "</{tag}>");
+    }
+
+    fn inline(&mut self, i: &Inline) {
+        match &i.kind {
+            InlineKind::Text(t) => self.out.push_str(&escape(t)),
+            InlineKind::Escape(c) => self.out.push_str(&escape(&c.to_string())),
+            InlineKind::SoftBreak => self.out.push('\n'),
+            InlineKind::HardBreak => self.out.push_str("<br>\n"),
+            InlineKind::Code { code, .. } => {
+                let _ = write!(self.out, "<code>{}</code>", escape(code));
+            }
+            InlineKind::Math { math, .. } => {
+                let _ = write!(self.out, "<code class=\"math\">{}</code>", escape(math));
+            }
+            InlineKind::Emph(c) => self.element("em", "", c),
+            InlineKind::Strong(c) => self.element("strong", "", c),
+            InlineKind::Strike(c) => self.element("s", "", c),
+            InlineKind::Highlight(c) => self.element("mark", "", c),
+            InlineKind::Color { color, background, children } => {
+                let prop = if *background { "background-color" } else { "color" };
+                self.element("span", &format!(" style=\"{prop}:{}\"", color.to_hex()), children);
+            }
+            InlineKind::Link { url, children } => {
+                self.element("a", &format!(" href=\"{}\"", escape(url)), children);
+            }
+            InlineKind::Image { url, alt, attrs, .. } => {
+                let width = attrs
+                    .iter()
+                    .find(|(k, _)| k == "width")
+                    .map(|(_, v)| format!(" style=\"width:{}\"", escape(v)))
+                    .unwrap_or_default();
+                let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{width}>", escape(url), escape(alt));
+            }
+            InlineKind::Ref(label) => match self.numbering.targets.get(label) {
+                Some(t) => {
+                    let _ = write!(self.out, "<a href=\"#{}\">{}</a>", escape(label), escape(&t.text));
+                }
+                None => {
+                    let _ = write!(self.out, "@{}", escape(label));
+                }
+            },
+            InlineKind::FootnoteRef(id) => {
+                let n = match self.footnotes.iter().position(|f| f == id) {
+                    Some(n) => n + 1,
+                    None => {
+                        self.footnotes.push(id.clone());
+                        self.footnotes.len()
+                    }
+                };
+                let _ = write!(self.out, "<sup><a href=\"#fn-{}\">{n}</a></sup>", escape(id));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse;
+
+    fn html(src: &str) -> String {
+        to_html(&parse(src))
+    }
+
+    #[test]
+    fn prose_and_inline_styles() {
+        assert_eq!(
+            html("A **bold** *move* with {red}color{/}, `code` and [a link](https://x.io)."),
+            "<p>A <strong>bold</strong> <em>move</em> with <span style=\"color:#ff0000\">color</span>, \
+             <code>code</code> and <a href=\"https://x.io\">a link</a>.</p>\n"
+        );
+    }
+
+    #[test]
+    fn numbers_and_references_read_as_in_the_pdf() {
+        let out =
+            html("# Intro {#sec-i}\n\n| a |\n|--:|\n| 1 |\n: Speed {#tbl-s}\n\nSee @tbl-s and @sec-i, not @nope.");
+        assert!(out.contains("<h1 id=\"sec-i\">1 Intro</h1>"), "{out}");
+        assert!(out.contains("<caption>Table 1: Speed</caption>"), "{out}");
+        assert!(out.contains("text-align:right;"), "{out}");
+        assert!(
+            out.contains("See <a href=\"#tbl-s\">Table 1</a> and <a href=\"#sec-i\">Section 1</a>, not @nope."),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn lists_callouts_and_footnotes() {
+        let out = html("- [x] done\n- two\n\n::: tip Ship it\nNow[^a].\n:::\n\n[^a]: Really.\n");
+        assert!(out.contains("<ul>\n<li>☑ done\n</li>\n<li>two\n</li>\n</ul>"), "{out}");
+        assert!(out.contains("<p><strong>Tip</strong>: Ship it</p>"), "{out}");
+        assert!(out.contains("Now<sup><a href=\"#fn-a\">1</a></sup>."), "{out}");
+        assert!(out.ends_with("<li id=\"fn-a\">Really.\n</li>\n</ol>\n"), "{out}");
+    }
+
+    #[test]
+    fn code_and_math_are_escaped() {
+        let out = html("```rust\nlet a = b < c;\n```\n\n$$ x < y $$ {#eq-1}");
+        assert!(out.contains("<code class=\"language-rust\">let a = b &lt; c;</code>"), "{out}");
+        assert!(
+            out.contains(
+                "<p id=\"eq-1\" class=\"math\" style=\"text-align:center\"><code>x &lt; y</code> <span>(1)</span></p>"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn pages_carry_the_front_matter() {
+        let page = to_html_page(&parse("---\ntitle: Q4 <Report>\nauthor: Me\n---\nBody"));
+        assert!(page.starts_with("<!doctype html>"));
+        assert!(page.contains("<title>Q4 &lt;Report&gt;</title>"), "{page}");
+        assert!(page.contains("<p class=\"byline\">Me</p>"), "{page}");
+        assert!(page.contains("<p>Body</p>"), "{page}");
+    }
+}
