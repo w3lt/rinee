@@ -763,6 +763,18 @@ fn on_menu(ui: Ui, id: &str) {
                 ed.borrow().focus();
             }
         }),
+        // A new, untitled document to fill in.
+        t if t.starts_with("new_from:") => {
+            let Some(text) = rinee_core::starters::starter(&t["new_from:".len()..]) else { return };
+            spawn_local(async move {
+                if confirm_discard().await
+                    && let Some(ed) = editor()
+                {
+                    ed.borrow_mut().load(text, None);
+                    ed.borrow().focus();
+                }
+            });
+        }
         // Opens as a new, untitled document to read or try things in.
         "help_guide" => spawn_local(async move {
             if confirm_discard().await
