@@ -842,6 +842,27 @@ pub fn widen_deletion(doc: &Document, range: Range<usize>) -> Range<usize> {
     }
 }
 
+/// Ctrl+K: deletes the selection, or to the end of the line (its line
+/// break, when the caret is already there), and returns what it deleted
+/// for Ctrl+Y.
+pub fn kill_line(buf: &mut Buffer, doc: &Document) -> String {
+    let sel = buf.selection();
+    let src = buf.text();
+    let range = if sel.is_empty() {
+        let end = line_end(src, sel.head);
+        if end == sel.head { sel.head..(end + 1).min(src.len()) } else { sel.head..end }
+    } else {
+        sel.range()
+    };
+    let range = widen_deletion(doc, range);
+    let killed = src[range.clone()].to_owned();
+    if !range.is_empty() {
+        let start = range.start;
+        buf.replace_with_selection(range, "", Selection::caret(start), EditKind::Other);
+    }
+    killed
+}
+
 /// Rewrites formulas written in LaTeX as Typst math: those the selection
 /// touches, else the one at the caret, else all. One undo step. Returns how
 /// many were converted and the commands that kept others from being.
@@ -1424,6 +1445,21 @@ mod tests {
         // Part of the text: the markers stay.
         assert_eq!(w("**three**", 2..4), "**[th]ree**");
         assert_eq!(w("a **b** c", 7..9), "a **b**[ c]");
+    }
+
+    #[test]
+    fn kill_line_deletes_to_the_end_of_the_line() {
+        let k = |t: &str| {
+            let mut killed = String::new();
+            let text = run(t, |b, d| killed = kill_line(b, d));
+            (text, killed)
+        };
+        assert_eq!(k("ab‸ **cd** ef\nnext"), ("ab|\nnext".into(), " **cd** ef".into()));
+        // At the end of a line: its line break.
+        assert_eq!(k("ab‸\nnext"), ("ab|next".into(), "\n".into()));
+        assert_eq!(k("ab‸"), ("ab|".into(), String::new()));
+        // Taking all of a bold word's text takes its markers.
+        assert_eq!(k("ab **‸cd**"), ("ab |".into(), "**cd**".into()));
     }
 
     #[test]

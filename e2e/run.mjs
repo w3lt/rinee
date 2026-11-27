@@ -146,7 +146,9 @@ const KEYS = {
   a: { code: "KeyA", keyCode: 65 },
   f: { code: "KeyF", keyCode: 70 },
   g: { code: "KeyG", keyCode: 71 },
+  k: { code: "KeyK", keyCode: 75 },
   x: { code: "KeyX", keyCode: 88 },
+  y: { code: "KeyY", keyCode: 89 },
   z: { code: "KeyZ", keyCode: 90 },
   o: { code: "KeyO", keyCode: 79 },
   t: { code: "KeyT", keyCode: 84 },
@@ -156,9 +158,10 @@ const KEYS = {
 
 /** `commands` are the macOS editing commands the key stands for, which
  * Chrome needs spelled out for keys sent this way (e.g. ⌘↑). */
-async function key(name, { shift = false, alt = false, cmd = false, commands } = {}) {
+async function key(name, { shift = false, alt = false, cmd = false, ctrl = false, commands } = {}) {
   const k = KEYS[name];
-  const modifiers = (shift ? 8 : 0) | (alt ? 1 : 0) | (cmd ? (process.platform === "darwin" ? 4 : 2) : 0);
+  const modifiers =
+    (shift ? 8 : 0) | (alt ? 1 : 0) | (ctrl ? 2 : 0) | (cmd ? (process.platform === "darwin" ? 4 : 2) : 0);
   const base = { key: name, code: k.code, windowsVirtualKeyCode: k.keyCode, modifiers };
   await send("Input.dispatchKeyEvent", {
     type: "keyDown",
@@ -280,6 +283,13 @@ try {
   await test("backspace emoji", "a😀|", () => key("Backspace"), "a|");
   await test("deleting all of a bold word's text takes its markers", "one two **|three|**", () => key("Backspace"), "one two |");
   await test("cutting all of a bold word's text takes its markers", "one **|three|** two", () => key("x", { cmd: true, commands: ["Cut"] }), "one | two");
+  if (process.platform === "darwin") {
+    await test("ctrl+k deletes to the end of the line and ctrl+y puts it back", "ab‸ **cd** ef\nnext", async () => {
+      await key("k", { ctrl: true });
+      await key("ArrowDown", { cmd: true, commands: ["MoveToEndOfDocument"] });
+      await key("y", { ctrl: true });
+    }, "ab\nnext **cd** ef‸");
+  }
   await test("deleting a line takes the markers of what it empties", "a\n\none **two**|", () => key("Backspace", { cmd: true, commands: ["DeleteToBeginningOfLine"] }), "a\n\n|");
   await test("delete forward", "a|bc", () => key("Delete"), "a|c");
 

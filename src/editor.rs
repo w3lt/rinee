@@ -154,6 +154,8 @@ pub struct Editor {
     citations: rinee_core::export::Citations,
     /// Whether typed brackets get their closer.
     pair_brackets: bool,
+    /// What Ctrl+K last deleted, for Ctrl+Y.
+    killed: String,
     /// Whether the caret's line is kept at the middle of the window.
     typewriter: bool,
     /// Every block shows its Markdown, as if the caret were in it.
@@ -205,6 +207,7 @@ impl Editor {
                 rich_copy: None,
                 citations: Default::default(),
                 pair_brackets: true,
+                killed: String::new(),
                 typewriter: false,
                 source_mode: false,
                 on_status: None,
@@ -1217,6 +1220,31 @@ impl Editor {
             self.after_edit();
             return;
         }
+        // The Mac's Ctrl+K and Ctrl+Y, which WebKit takes for a one-character
+        // delete and ignores.
+        if e.ctrl_key() && !e.meta_key() && !e.alt_key() && !e.shift_key() && is_mac() {
+            match key.as_str() {
+                "k" => {
+                    e.prevent_default();
+                    self.sync_selection();
+                    self.parse();
+                    self.killed = edit::kill_line(&mut self.buf, &self.doc);
+                    self.after_edit();
+                    return;
+                }
+                "y" => {
+                    e.prevent_default();
+                    self.sync_selection();
+                    if !self.killed.is_empty() {
+                        let killed = self.killed.clone();
+                        self.buf.insert(&killed);
+                        self.after_edit();
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
         // Inside the app the native menu owns these shortcuts.
         if !cmd || tauri::available() {
             return;
@@ -1629,6 +1657,15 @@ fn index_in_parent(parent: &Node, child: &Node) -> u32 {
 }
 
 /// The source range an input event targets, if the browser says.
+fn is_mac() -> bool {
+    let w = web_sys::window().unwrap();
+    js_sys::Reflect::get(&w, &"navigator".into())
+        .and_then(|n| js_sys::Reflect::get(&n, &"platform".into()))
+        .ok()
+        .and_then(|p| p.as_string())
+        .is_some_and(|p| p.starts_with("Mac"))
+}
+
 fn target_range(e: &InputEvent, map: &dom::Map) -> Option<std::ops::Range<usize>> {
     let ranges = e.get_target_ranges();
     let r: StaticRange = ranges.get(0).dyn_into().ok()?;
