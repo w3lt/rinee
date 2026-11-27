@@ -234,6 +234,14 @@ try {
   await test("types after math", "$x$|", () => type(" y"), "$x$ y|");
   await test("types in table source", "| a |\n|---|\n| 1‸ |", () => type("2"), "| a |\n|---|\n| 12‸ |");
   await test("types in callout", "::: note\nab|\n:::", () => type("c"), "::: note\nabc|\n:::");
+  await test("tab walks table cells and adds a row", "| a‸ | b |\n|---|---|\n| 1 | 2 |", async () => {
+    await key("Tab");
+    await type("B");
+    await key("Tab");
+    await key("Tab");
+    await key("Tab");
+    await type("3");
+  }, "| a | B |\n|---|---|\n| 1 | 2 |\n| 3‸ |  |");
   await test("formats the table at the caret", "|a|bb|\n|-|-:|\n|1‸|2|", async () => {
     await key("t", { cmd: true, alt: true });
   }, "| a   |  bb |\n| --- | --: |\n| 1‸   |   2 |");
