@@ -26,10 +26,17 @@ pub struct Diagnostic {
     pub error: bool,
     pub message: String,
     pub hints: Vec<String>,
+    /// The line of the Markdown document it concerns, when known.
+    pub line: Option<usize>,
+    /// The generated Typst it points at.
+    pub snippet: Option<String>,
 }
 
 impl std::fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(line) = self.line {
+            write!(f, "line {line}: ")?;
+        }
         write!(f, "{}: {}", if self.error { "error" } else { "warning" }, self.message)?;
         for h in &self.hints {
             write!(f, "\n  hint: {h}")?;
@@ -74,8 +81,16 @@ impl Compiler {
     /// `root`, normally the folder holding the document; files outside it
     /// cannot be read.
     pub fn markdown_to_pdf(&self, markdown: &str, root: &Path) -> Result<Pdf, Vec<Diagnostic>> {
-        let doc = rinee_core::parse(&normalize_newlines(markdown));
-        self.typst_to_pdf(&rinee_core::to_typst(&doc), root)
+        let markdown = normalize_newlines(markdown);
+        let doc = rinee_core::parse(&markdown);
+        let locate = |mut d: Diagnostic| {
+            locate_in_markdown(&mut d, &markdown);
+            d
+        };
+        match self.typst_to_pdf(&rinee_core::to_typst(&doc), root) {
+            Ok(pdf) => Ok(Pdf { warnings: pdf.warnings.into_iter().map(locate).collect(), ..pdf }),
+            Err(errors) => Err(errors.into_iter().map(locate).collect()),
+        }
     }
 
     /// Compiles Typst source to PDF.
@@ -107,6 +122,23 @@ impl Default for Compiler {
     }
 }
 
+/// Finds where in the Markdown a diagnostic's snippet came from, and adds
+/// a hint when it looks like LaTeX math, which Typst reads differently.
+fn locate_in_markdown(d: &mut Diagnostic, markdown: &str) {
+    let Some(snippet) = d.snippet.as_deref().map(str::trim).filter(|s| !s.is_empty()) else { return };
+    // Generated strings are quoted; the Markdown has them bare.
+    let bare = snippet.trim_matches('"');
+    // Only where the text is unambiguous: a wrong line is worse than none.
+    let unique = |s: &str| (markdown.matches(s).count() == 1).then(|| markdown.find(s)).flatten();
+    let Some(at) = unique(snippet).or_else(|| unique(bare)) else { return };
+    d.line = Some(markdown[..at].matches('\n').count() + 1);
+    // `\alpha` is an escaped `a` followed by `lpha` in Typst math.
+    if at > 1 && markdown[..at].ends_with(|c: char| c.is_ascii_alphabetic()) && markdown[..at - 1].ends_with('\\') {
+        let word: String = markdown[at - 1..].chars().take_while(char::is_ascii_alphabetic).collect();
+        d.hints.insert(0, format!("`\\{word}` is LaTeX; Typst math writes `{word}`"));
+    }
+}
+
 fn normalize_newlines(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
 }
@@ -116,16 +148,17 @@ fn convert(world: &DocWorld, diags: &[SourceDiagnostic]) -> Vec<Diagnostic> {
         .iter()
         .map(|d| {
             let mut message = d.message.to_string();
-            if let Some(range) = world.range(d.span)
-                && let Some(snippet) = world.main.text().get(range)
-            {
-                let snippet: String = snippet.chars().take(80).collect();
-                message.push_str(&format!(" (in `{snippet}`)"));
+            let snippet = world.range(d.span).and_then(|r| world.main.text().get(r)).map(str::to_owned);
+            if let Some(snippet) = &snippet {
+                let short: String = snippet.chars().take(80).collect();
+                message.push_str(&format!(" (in `{short}`)"));
             }
             Diagnostic {
                 error: d.severity == Severity::Error,
                 message,
                 hints: d.hints.iter().map(|h| h.v.to_string()).collect(),
+                line: None,
+                snippet,
             }
         })
         .collect()
@@ -261,6 +294,25 @@ mod tests {
             let pdf = compile(md);
             assert!(pdf.bytes.starts_with(b"%PDF"), "{md}");
         }
+    }
+
+    #[test]
+    fn errors_point_at_the_markdown_line() {
+        let errs = COMPILER
+            .markdown_to_pdf("# T\n\nText.\n\n$$ x = \\alpha $$\n", Path::new("/nonexistent-root"))
+            .err()
+            .unwrap();
+        let e = &errs[0];
+        assert_eq!(e.line, Some(5), "{e}");
+        assert_eq!(e.hints[0], "`\\alpha` is LaTeX; Typst math writes `alpha`");
+        assert!(e.to_string().starts_with("line 5: error: unknown variable: lpha"), "{e}");
+
+        let errs = COMPILER.markdown_to_pdf("Intro\n\n![x](nope.png)\n", Path::new("/nonexistent-root")).err().unwrap();
+        assert_eq!(errs[0].line, Some(3), "{}", errs[0]);
+
+        // Text found twice gives no line rather than maybe the wrong one.
+        let errs = COMPILER.markdown_to_pdf("lpha\n\n$\\alpha$\n", Path::new("/nonexistent-root")).err().unwrap();
+        assert_eq!(errs[0].line, None, "{}", errs[0]);
     }
 
     #[test]
