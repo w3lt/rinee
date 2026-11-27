@@ -32,7 +32,7 @@ pub fn has_formatting(nodes: &[Node]) -> bool {
             let marked = match tag.as_str() {
                 "b" | "strong" => !style_says(attrs, "font-weight", &["normal", "400"]),
                 "em" | "i" | "a" | "code" | "pre" | "ul" | "ol" | "table" | "blockquote" | "del" | "s" | "strike"
-                | "mark" | "hr" | "img" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => true,
+                | "mark" | "hr" | "img" | "math" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => true,
                 _ => bold(attrs) || italic(attrs),
             };
             marked || has_formatting(children)
@@ -111,6 +111,10 @@ impl Blocks {
                 "hr" => {
                     flush(&mut run, out);
                     out.push("---".to_owned());
+                }
+                "math" if attr(attrs, "display") == Some("block") => {
+                    flush(&mut run, out);
+                    out.push(format!("$$\n{}\n$$", formula(n)));
                 }
                 _ => run.push(n),
             }
@@ -196,6 +200,21 @@ fn inline(n: &Node, out: &mut String) {
                         _ => out.push_str(&text),
                     }
                 }
+                "math" => out.push_str(&format!("${}$", formula(n))),
+                // Wikipedia: MathML (which a copy may leave out) and a
+                // picture whose alt text is the same LaTeX.
+                "span" | "div" if attr(attrs, "class").is_some_and(|c| c.contains("mwe-math-element")) => {
+                    let math = find(n, "math").map(formula);
+                    let alt = || match find(n, "img")? {
+                        Node::Element { attrs, .. } => attr(attrs, "alt").map(from_latex),
+                        Node::Text(_) => None,
+                    };
+                    if let Some(f) = math.or_else(alt) {
+                        out.push_str(&format!("${f}$"));
+                    }
+                }
+                // Wikipedia's picture of the formula beside its MathML.
+                "img" if attr(attrs, "class").is_some_and(|c| c.contains("mwe-math-fallback")) => {}
                 "img" => {
                     if let Some(src) = attr(attrs, "src").filter(|s| !s.is_empty() && !s.starts_with("data:")) {
                         let alt = attr(attrs, "alt").unwrap_or_default();
@@ -286,6 +305,40 @@ fn escape(t: &str) -> String {
         prev = Some(c);
     }
     out
+}
+
+/// A MathML formula as Typst math: from the LaTeX it carries (Wikipedia
+/// and MathJax keep it), else its text.
+fn formula(math: &Node) -> String {
+    fn tex(n: &Node) -> Option<String> {
+        let Node::Element { tag, attrs, children } = n else { return None };
+        if tag == "annotation" && attr(attrs, "encoding") == Some("application/x-tex") {
+            return Some(text_of(n));
+        }
+        children.iter().find_map(tex)
+    }
+    let Node::Element { attrs, .. } = math else { return String::new() };
+    let Some(latex) = attr(attrs, "alttext").map(str::to_owned).or_else(|| tex(math)) else {
+        return collapse(&text_of(math)).trim().to_owned();
+    };
+    from_latex(&latex)
+}
+
+/// Typst math for LaTeX, or the LaTeX when it can't be converted.
+fn from_latex(latex: &str) -> String {
+    let latex = latex.trim();
+    // Wikipedia wraps each formula in `{\displaystyle …}`.
+    let latex = latex.strip_prefix("{\\displaystyle").and_then(|l| l.strip_suffix('}')).unwrap_or(latex).trim();
+    crate::latex::to_typst(latex).unwrap_or_else(|_| latex.to_owned())
+}
+
+/// The first `name` element under `n` (or `n`).
+fn find<'a>(n: &'a Node, name: &str) -> Option<&'a Node> {
+    let Node::Element { tag, children, .. } = n else { return None };
+    if tag == name {
+        return Some(n);
+    }
+    children.iter().find_map(|c| find(c, name))
 }
 
 fn text_of(n: &Node) -> String {
@@ -488,6 +541,60 @@ mod tests {
             ],
         )];
         assert!(!has_formatting(&code));
+    }
+
+    #[test]
+    fn formulas_come_from_their_latex() {
+        // Wikipedia: MathML with its LaTeX, and a picture beside it.
+        let wiki = [el(
+            "p",
+            vec![
+                t("Energy "),
+                Node::element(
+                    "span",
+                    &[("class", "mwe-math-element")],
+                    vec![
+                        Node::element("math", &[("alttext", "{\\displaystyle E=mc^{2}}")], vec![t("E=mc2")]),
+                        Node::element(
+                            "img",
+                            &[("class", "mwe-math-fallback-image-inline"), ("src", "https://w/x.svg"), ("alt", "E")],
+                            vec![],
+                        ),
+                    ],
+                ),
+                t(" holds."),
+            ],
+        )];
+        assert!(has_formatting(&wiki));
+        assert_eq!(to_markdown(&wiki), "Energy $E=m c^2$ holds.");
+        // Without its MathML, the picture's alt text gives the formula.
+        let img_only = [Node::element(
+            "span",
+            &[("class", "mwe-math-element")],
+            vec![Node::element(
+                "img",
+                &[("class", "mwe-math-fallback-image-inline"), ("alt", "{\\displaystyle \\alpha }")],
+                vec![],
+            )],
+        )];
+        assert_eq!(to_markdown(&img_only), "$alpha$");
+        // A display formula with an annotation, and one without any LaTeX.
+        let block = Node::element(
+            "math",
+            &[("display", "block")],
+            vec![el(
+                "semantics",
+                vec![
+                    el("mrow", vec![t("x")]),
+                    Node::element("annotation", &[("encoding", "application/x-tex")], vec![t("\\frac{1}{x}")]),
+                ],
+            )],
+        );
+        let bare = el("p", vec![el("math", vec![el("mi", vec![t("y")])])]);
+        assert_eq!(to_markdown(&[block, bare]), "$$\nfrac(1, x)\n$$\n\n$y$");
+        // LaTeX the converter does not know is kept as it was.
+        let odd = [el("p", vec![Node::element("math", &[("alttext", "\\foo{x}")], vec![])])];
+        assert_eq!(to_markdown(&odd), "$\\foo{x}$");
     }
 
     #[test]
