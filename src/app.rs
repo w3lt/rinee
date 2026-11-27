@@ -637,7 +637,7 @@ fn on_drop(ui: Ui, payload: JsValue) {
     let Ok(drop) = serde_wasm_bindgen::from_value::<Drop>(payload) else { return };
     let is_image = |p: &str| {
         let ext = p.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-        matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp")
+        tauri::IMAGES.1.contains(&ext.as_str())
     };
     let images: Vec<ImageSource> = drop.paths.iter().filter(|p| is_image(p)).cloned().map(ImageSource::Path).collect();
     if images.is_empty() {
@@ -749,6 +749,11 @@ fn on_menu(ui: Ui, id: &str) {
         }
         "move_line_up" => ed.borrow_mut().move_lines(true),
         "move_line_down" => ed.borrow_mut().move_lines(false),
+        "insert_image" => spawn_local(async move {
+            if let Some(path) = tauri::pick_open(tauri::IMAGES).await {
+                add_images(ui, vec![ImageSource::Path(path)]).await;
+            }
+        }),
         "insert_footnote" => ed.borrow_mut().insert_footnote(),
         "document_info" => ed.borrow_mut().document_info(&today()),
         t if t.starts_with("insert:") => ed.borrow_mut().insert_template(&t["insert:".len()..]),
