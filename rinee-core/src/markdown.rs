@@ -13,6 +13,8 @@ pub fn export(src: &str, doc: &Document) -> String {
         doc,
         numbering: crate::refs::numbering(doc),
         slugs: crate::outline::slugs(doc).into_iter().collect(),
+        footnote_ids: footnote_ids(&doc.blocks),
+        notes: Default::default(),
     };
     let mut edits: Vec<(Span, String)> = Vec::new();
     crate::edit::each_inlines(&doc.blocks, &mut |inl| {
@@ -24,7 +26,35 @@ pub fn export(src: &str, doc: &Document) -> String {
         }
     });
     w.blocks(&doc.blocks, &mut edits);
-    apply(src, 0..src.len(), edits)
+    let mut out = apply(src, 0..src.len(), edits);
+    // Notes written in place, as footnotes at the end.
+    let notes = w.notes.into_inner();
+    if !notes.is_empty() {
+        out.truncate(out.trim_end().len());
+        out.push('\n');
+        for (label, text) in notes.values() {
+            out.push_str(&format!("\n[^{label}]: {text}"));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// The ids of the document's footnotes.
+fn footnote_ids(blocks: &[Block]) -> std::collections::HashSet<String> {
+    let mut ids = std::collections::HashSet::new();
+    for b in blocks {
+        match &b.kind {
+            BlockKind::FootnoteDef { id, blocks } => {
+                ids.insert(id.clone());
+                ids.extend(footnote_ids(blocks));
+            }
+            BlockKind::Quote(bs) | BlockKind::Container { blocks: bs, .. } => ids.extend(footnote_ids(bs)),
+            BlockKind::List(l) => l.items.iter().for_each(|it| ids.extend(footnote_ids(&it.blocks))),
+            _ => {}
+        }
+    }
+    ids
 }
 
 /// Text for an HTML attribute value.
@@ -55,6 +85,9 @@ struct Writer<'a> {
     numbering: Numbering,
     /// Each heading's GitHub anchor, by where it starts.
     slugs: HashMap<usize, String>,
+    footnote_ids: std::collections::HashSet<String>,
+    /// Notes written in place, by number: their footnote label and text.
+    notes: std::cell::RefCell<std::collections::BTreeMap<usize, (String, String)>>,
 }
 
 impl Writer<'_> {
@@ -204,6 +237,17 @@ impl Writer<'_> {
                     None => self.src[i.span.clone()].to_owned(),
                 }
             }
+            // A note written in place becomes a footnote.
+            InlineKind::Note { id, content } => {
+                let n: usize = id.trim_start_matches('^').parse().unwrap_or(0);
+                let mut label = format!("note-{n}");
+                while self.footnote_ids.contains(&label) {
+                    label.push('x');
+                }
+                let text = self.children(content);
+                self.notes.borrow_mut().insert(n, (label.clone(), text));
+                format!("[^{label}]")
+            }
             InlineKind::Highlight(c) => tag("mark", "", c),
             InlineKind::Sub(c) => tag("sub", "", c),
             InlineKind::Sup(c) => tag("sup", "", c),
@@ -336,5 +380,15 @@ mod tests {
             md("| a | b |\n|---|---|\n| 1 | < |\n: ==Fast== speeds {#tbl-s}\n\nSee @tbl-s.\n"),
             "| a | b |\n|---|---|\n| 1 |  |\n\n*Table 1: <mark>Fast</mark> speeds*\n\nSee Table 1.\n"
         );
+    }
+
+    #[test]
+    fn notes_written_in_place_become_footnotes() {
+        assert_eq!(
+            md("One^[A ==short== note.] and two.[^a]\n\n[^a]: Kept.\n\nThree^[Last.]\n"),
+            "One[^note-1] and two.[^a]\n\n[^a]: Kept.\n\nThree[^note-2]\n\n[^note-1]: A <mark>short</mark> note.\n[^note-2]: Last.\n"
+        );
+        // A label the document already uses isn't taken.
+        assert!(md("A^[x]\n\n[^note-1]: Mine.\n").contains("A[^note-1x]"));
     }
 }
