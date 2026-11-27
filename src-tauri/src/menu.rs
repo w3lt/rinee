@@ -61,6 +61,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result
         .item(&item("find_next", "Find Next", Some("CmdOrCtrl+G"))?)
         .item(&item("find_previous", "Find Previous", Some("CmdOrCtrl+Shift+G"))?)
         .item(&item("replace", "Replace…", Some("CmdOrCtrl+Alt+F"))?)
+        .separator()
+        .item(&item("toggle_pair_brackets", "Pair Brackets", None)?)
         .build()?;
 
     let mut headings = SubmenuBuilder::new(app, "Heading");
