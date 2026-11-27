@@ -873,6 +873,39 @@ try {
     console.log(ok ? "  ok  File > New from Template starts an untitled document" : `FAIL  new from template (${title}, ${text.slice(0, 40)})`);
   }
 
+  {
+    await reloadApp();
+    await load("# A\n\na\n\n# B\n\nb\n\n# C\n\nc", 0);
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_outline" })`);
+    await sleep(100);
+    // Drags entry `from` over `to` ("end": below the last), then drops it;
+    // returns whether the drop place was shown.
+    const drag = async (from, to) => {
+      await evaluate(`(() => {
+        const items = [...document.querySelectorAll('.outline-item')];
+        window.__target = ${JSON.stringify(to)} === "end" ? document.querySelector('.outline-end') : items.find(i => i.textContent.endsWith(${JSON.stringify(to)}));
+        window.__dt = new DataTransfer();
+        items.find(i => i.textContent.endsWith(${JSON.stringify(from)})).dispatchEvent(new DragEvent("dragstart", { dataTransfer: __dt, bubbles: true }));
+        __target.dispatchEvent(new DragEvent("dragover", { dataTransfer: __dt, bubbles: true, cancelable: true }));
+      })()`);
+      await sleep(30);
+      const marked = await evaluate("__target.classList.contains('drop-before')");
+      await evaluate(`__target.dispatchEvent(new DragEvent("drop", { dataTransfer: __dt, bubbles: true, cancelable: true }))`);
+      return marked;
+    };
+    const marked = await drag("C", "A");
+    await sleep(50);
+    const up = await evaluate("wasmBindings.rinee_text()");
+    await drag("C", "end");
+    await sleep(50);
+    const end = await evaluate("wasmBindings.rinee_text()");
+    const order = await evaluate("[...document.querySelectorAll('.outline-item')].map(i => i.textContent.slice(-1)).join('')");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_outline" })`);
+    const ok = marked && up === "# C\n\nc\n\n# A\n\na\n\n# B\n\nb" && end === "# A\n\na\n\n# B\n\nb\n\n# C\n\nc" && order === "ABC";
+    results.push(ok);
+    console.log(ok ? "  ok  dragging outline entries reorders sections" : `FAIL  outline drag (${marked} ${JSON.stringify(up)} ${JSON.stringify(end)} ${order})`);
+  }
+
   console.log("help");
   {
     await reloadApp();
