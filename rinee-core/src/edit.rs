@@ -204,6 +204,66 @@ pub fn set_heading(buf: &mut Buffer, level: u8) {
 
 /// Inserts text at the caret as one undo step, normalizing line endings.
 /// A URL pasted over selected text links that text instead.
+/// Brackets typed in pairs.
+const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
+
+/// Types a bracket the way editors pair them: an opener over a one-line
+/// selection wraps it; an opener before whitespace, a closer or the end
+/// adds its closer; a closer just before the same closer, left open on its
+/// line, steps over it. False when `text` is not handled here.
+pub fn type_bracket(buf: &mut Buffer, text: &str) -> bool {
+    let mut chars = text.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else { return false };
+    let sel = buf.selection().range();
+    let src = buf.text();
+    let after = src[sel.end..].chars().next();
+    if let Some(&(open, close)) = PAIRS.iter().find(|p| p.0 == c) {
+        if !sel.is_empty() {
+            let inner = &src[sel.clone()];
+            if inner.contains('\n') {
+                return false;
+            }
+            let wrapped = format!("{open}{inner}{close}");
+            let inside = Selection::new(sel.start + 1, sel.end + 1);
+            buf.replace_with_selection(sel, &wrapped, inside, EditKind::Other);
+            return true;
+        }
+        if after.is_none_or(|a| a.is_whitespace() || PAIRS.iter().any(|p| p.1 == a)) {
+            let caret = Selection::caret(sel.start + 1);
+            buf.replace_with_selection(sel, &format!("{open}{close}"), caret, EditKind::Typing);
+            return true;
+        }
+        return false;
+    }
+    let Some(&(open, close)) = PAIRS.iter().find(|p| p.1 == c) else { return false };
+    if !sel.is_empty() || after != Some(close) {
+        return false;
+    }
+    let line = &src[src[..sel.start].rfind('\n').map_or(0, |i| i + 1)..sel.start];
+    if line.matches(open).count() <= line.matches(close).count() {
+        return false;
+    }
+    buf.set_selection(Selection::caret(sel.start + 1));
+    true
+}
+
+/// Backspace between an empty pair of brackets removes both. False when
+/// the caret is not there.
+pub fn delete_pair(buf: &mut Buffer) -> bool {
+    let sel = buf.selection();
+    if !sel.is_empty() {
+        return false;
+    }
+    let (src, at) = (buf.text(), sel.head);
+    let before = src[..at].chars().next_back();
+    let after = src[at..].chars().next();
+    if !PAIRS.iter().any(|&(o, c)| before == Some(o) && after == Some(c)) {
+        return false;
+    }
+    buf.replace(at - 1..at + 1, "", EditKind::Deleting);
+    true
+}
+
 pub fn paste(buf: &mut Buffer, text: &str) {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let r = buf.selection().range();
@@ -611,6 +671,52 @@ mod tests {
 
     fn enter(t: &str) -> String {
         run(t, |b, d| newline(b, d, false))
+    }
+
+    /// Types each char of `keys` as `type_bracket` or plain typing would.
+    fn typed(t: &str, keys: &str) -> String {
+        run(t, |b, _| {
+            for k in keys.chars() {
+                let k = k.to_string();
+                if !type_bracket(b, &k) {
+                    b.insert(&k);
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn brackets_pair_and_step_over() {
+        assert_eq!(typed("f‸", "(x)"), "f(x)|");
+        assert_eq!(typed("- ‸", "[ ] a"), "- [ ] a|");
+        assert_eq!(typed("‸", "{red}"), "{red}|");
+        assert_eq!(typed("see ‸", "[x](u)"), "see [x](u)|");
+        // Before a word, no closer is added.
+        assert_eq!(typed("‸word", "("), "(|word");
+        // A closer nothing on the line opened is typed.
+        assert_eq!(typed("a‸)", ")"), "a)|)");
+    }
+
+    #[test]
+    fn brackets_wrap_a_selection() {
+        let mut buf = Buffer::new("a word here".to_owned());
+        buf.set_selection(Selection::new(2, 6));
+        assert!(type_bracket(&mut buf, "["));
+        assert_eq!((buf.text(), buf.selection().range()), ("a [word] here", 3..7));
+    }
+
+    #[test]
+    fn backspace_removes_an_empty_pair() {
+        let del = |t: &str| {
+            run(t, |b, _| {
+                if !delete_pair(b) {
+                    b.delete_backward();
+                }
+            })
+        };
+        assert_eq!(del("f(‸)"), "f|");
+        assert_eq!(del("f(x‸)"), "f(|)");
+        assert_eq!(del("(‸x"), "|x");
     }
 
     fn shift_enter(t: &str) -> String {
