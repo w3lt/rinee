@@ -218,6 +218,113 @@ pub fn set_heading(buf: &mut Buffer, level: u8) {
     buf.replace_with_selection(ls..ls + old_prefix, &new_prefix, new_sel, EditKind::Other);
 }
 
+/// A marker that starts the lines of a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineMarker {
+    Quote,
+    Bullet,
+    Numbered,
+    Task,
+}
+
+/// The list marker at the start of `line` (after its indentation): its
+/// kind and length, the space after it included.
+fn list_marker(line: &str) -> Option<(LineMarker, usize)> {
+    let b = line.as_bytes();
+    if matches!(b.first(), Some(b'-' | b'*' | b'+')) && b.get(1) == Some(&b' ') {
+        let task = b.len() >= 6 && b[2] == b'[' && matches!(b[3], b' ' | b'x' | b'X') && b[4] == b']' && b[5] == b' ';
+        return Some(if task { (LineMarker::Task, 6) } else { (LineMarker::Bullet, 2) });
+    }
+    let digits = b.iter().take_while(|c| c.is_ascii_digit()).count();
+    ((1..=9).contains(&digits) && matches!(b.get(digits), Some(b'.' | b')')) && b.get(digits + 1) == Some(&b' '))
+        .then_some((LineMarker::Numbered, digits + 2))
+}
+
+/// Starts each line the selection touches with `marker`: a quote, or a
+/// list's marker in place of any other. When every line has it already,
+/// takes it off instead. Blank lines stay blank, except inside a quote.
+pub fn toggle_line_marker(buf: &mut Buffer, marker: LineMarker) {
+    let src = buf.text();
+    let sel = buf.selection();
+    let r = sel.range();
+    let start = line_start(src, r.start);
+    // A selection ending at a line's start does not take that line.
+    let last = if r.end > r.start && src[..r.end].ends_with('\n') { r.end - 1 } else { r.end };
+    let end = line_end(src, last);
+    // Each line: where it starts, the old prefix's length, the new prefix.
+    let mut lines: Vec<(usize, usize, String)> = Vec::new();
+    let mut at = start;
+    for line in src[start..end].split('\n') {
+        lines.push((at, 0, String::new()));
+        at += line.len() + 1;
+    }
+    let text = |ls: usize| &src[ls..line_end(src, ls)];
+    let filled: Vec<usize> = (0..lines.len()).filter(|&i| !text(lines[i].0).trim().is_empty()).collect();
+    if filled.is_empty() {
+        return;
+    }
+    let has = |line: &str| match marker {
+        LineMarker::Quote => line.starts_with('>'),
+        m => list_marker(line.trim_start()).is_some_and(|(k, _)| k == m),
+    };
+    let remove = filled.iter().all(|&i| has(text(lines[i].0)));
+    let mut number = 0;
+    for (i, (ls, old, new)) in lines.iter_mut().enumerate() {
+        let line = text(*ls);
+        let blank = line.trim().is_empty();
+        if marker == LineMarker::Quote {
+            if remove {
+                *old = if line.starts_with("> ") { 2 } else { usize::from(line.starts_with('>')) };
+            } else if !blank {
+                *new = "> ".to_owned();
+            } else if filled.first().is_some_and(|&f| f < i) && filled.last().is_some_and(|&l| l > i) {
+                *new = ">".to_owned();
+            }
+            continue;
+        }
+        if blank {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        let current = list_marker(&line[indent..]).map_or(0, |(_, n)| n);
+        *ls += indent;
+        *old = current;
+        if !remove {
+            number += 1;
+            *new = match marker {
+                LineMarker::Bullet => "- ".to_owned(),
+                LineMarker::Task => "- [ ] ".to_owned(),
+                _ => format!("{number}. "),
+            };
+        }
+    }
+    let mut out = String::new();
+    let mut prev = start;
+    for (ls, old, new) in &lines {
+        out.push_str(&src[prev..*ls]);
+        out.push_str(new);
+        prev = ls + old;
+    }
+    out.push_str(&src[prev..end]);
+    // Positions move with their line's prefix; one inside an old prefix
+    // goes to the end of the new one.
+    let map = |p: usize| {
+        let mut delta = 0isize;
+        for (ls, old, new) in &lines {
+            if p < *ls {
+                break;
+            }
+            if p < ls + old {
+                return (*ls as isize + delta) as usize + new.len();
+            }
+            delta += new.len() as isize - *old as isize;
+        }
+        (p as isize + delta) as usize
+    };
+    let new_sel = Selection::new(map(sel.anchor), map(sel.head));
+    buf.replace_with_selection(start..end, &out, new_sel, EditKind::Other);
+}
+
 /// Inserts text at the caret as one undo step, normalizing line endings.
 /// A URL pasted over selected text links that text instead.
 /// Moves the lines the selection touches above the line before them (`up`)
@@ -1679,6 +1786,29 @@ mod tests {
         assert_eq!(run("## tit|le", |b, _| set_heading(b, 1)), "# tit|le");
         assert_eq!(run("## tit|le", |b, _| set_heading(b, 0)), "tit|le");
         assert_eq!(run("a\n#| b", |b, _| set_heading(b, 3)), "a\n### |b");
+    }
+
+    #[test]
+    fn line_markers_toggle() {
+        let mark = |t: &str, m| run(t, |b, _| toggle_line_marker(b, m));
+        assert_eq!(mark("tit|le", LineMarker::Bullet), "- tit|le");
+        assert_eq!(mark("- tit|le", LineMarker::Bullet), "tit|le");
+        assert_eq!(mark("[one\ntwo]\nthree", LineMarker::Numbered), "1. [one\n2. two]\nthree");
+        // Another list's markers are replaced; indentation is kept.
+        assert_eq!(mark("- [a\n  - b]", LineMarker::Task), "- [ ] [a\n  - [ ] b]");
+        assert_eq!(mark("1. a|\n2. b", LineMarker::Bullet), "- a|\n2. b");
+        assert_eq!(mark("- [x] do|ne", LineMarker::Task), "do|ne");
+        assert_eq!(mark("- [ ] to|do", LineMarker::Bullet), "- to|do");
+        // Blank lines stay blank in a list and join a quote.
+        assert_eq!(mark("[a\n\nb]", LineMarker::Bullet), "- [a\n\n- b]");
+        assert_eq!(mark("[a\n\nb]", LineMarker::Quote), "> [a\n>\n> b]");
+        assert_eq!(mark("[> a\n>\n> b]", LineMarker::Quote), "[a\n\nb]");
+        // Quoting keeps a list; the caret in a marker goes after it.
+        assert_eq!(mark("- [a\n- b]", LineMarker::Quote), "> - [a\n> - b]");
+        assert_eq!(mark("-| a", LineMarker::Numbered), "1. |a");
+        // A selection ending at a line's start leaves that line alone.
+        assert_eq!(mark("[a\n]b", LineMarker::Bullet), "- [a\n]b");
+        assert_eq!(mark("|\n\nx", LineMarker::Bullet), "|\n\nx");
     }
 
     #[test]
