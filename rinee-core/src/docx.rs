@@ -10,10 +10,22 @@ use std::fmt::Write;
 use crate::ast::{Align, Block, BlockKind, Cell, ContainerKind, Document, Inline, InlineKind, Merge, Table};
 use crate::refs::{Numbering, numbering};
 
-/// The document as a .docx file.
+/// The document as a .docx file, its formulas as their source.
 pub fn to_docx(doc: &Document) -> Vec<u8> {
+    to_docx_with(doc, &|_, _| None)
+}
+
+/// The document as a .docx file, `equation` giving each formula (and
+/// whether it is displayed) as a Word equation, `<m:oMath>`, where it can.
+pub fn to_docx_with(doc: &Document, equation: &dyn Fn(&str, bool) -> Option<String>) -> Vec<u8> {
+    let fm = doc.front_matter.as_ref();
+    let get = |k: &str| fm.and_then(|f| f.get(k)).unwrap_or_default();
+    let letter = matches!(get("paper").to_ascii_lowercase().as_str(), "us-letter" | "letter");
+    let (width, height) = if letter { (12240, 15840) } else { (11906, 16838) };
     let mut w = Writer {
         doc,
+        equation,
+        text_width: width - 2 * 1247,
         numbering: numbering(doc),
         body: String::new(),
         lists: Vec::new(),
@@ -25,13 +37,9 @@ pub fn to_docx(doc: &Document) -> Vec<u8> {
     w.collect(&doc.blocks);
     w.title_block(doc);
     w.blocks(&doc.blocks, Context::default());
-    let fm = doc.front_matter.as_ref();
-    let get = |k: &str| fm.and_then(|f| f.get(k)).unwrap_or_default();
-    let letter = matches!(get("paper").to_ascii_lowercase().as_str(), "us-letter" | "letter");
-    let (width, height) = if letter { (12240, 15840) } else { (11906, 16838) };
     let lang = fm.and_then(|f| f.get("lang")).unwrap_or("en");
     let document = format!(
-        "{XML}<w:document xmlns:w=\"{W}\" xmlns:r=\"{R}\"><w:body>{}<w:sectPr><w:pgSz w:w=\"{width}\" \
+        "{XML}<w:document xmlns:w=\"{W}\" xmlns:r=\"{R}\" xmlns:m=\"{M}\"><w:body>{}<w:sectPr><w:pgSz w:w=\"{width}\" \
          w:h=\"{height}\"/><w:pgMar w:top=\"1361\" w:right=\"1247\" w:bottom=\"1361\" w:left=\"1247\" \
          w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>",
         w.body
@@ -59,6 +67,7 @@ pub fn to_docx(doc: &Document) -> Vec<u8> {
 const XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const M: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 
 const CONTENT_TYPES: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
 <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
@@ -113,7 +122,7 @@ fn document_rels(links: &[String], main: bool) -> String {
 /// The footnotes, after the two separators Word expects.
 fn footnotes_part(notes: &[String]) -> String {
     let mut s = format!(
-        "{XML}<w:footnotes xmlns:w=\"{W}\" xmlns:r=\"{R}\">\
+        "{XML}<w:footnotes xmlns:w=\"{W}\" xmlns:r=\"{R}\" xmlns:m=\"{M}\">\
          <w:footnote w:type=\"separator\" w:id=\"-1\"><w:p><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" \
          w:lineRule=\"auto\"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>\
          <w:footnote w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:pPr><w:spacing w:after=\"0\" \
@@ -244,6 +253,9 @@ struct Fmt {
 
 struct Writer<'a> {
     doc: &'a Document,
+    equation: &'a dyn Fn(&str, bool) -> Option<String>,
+    /// Between the page margins, in twips.
+    text_width: i32,
     numbering: Numbering,
     body: String,
     /// Each list: whether it is ordered, its first number and its level.
@@ -395,6 +407,27 @@ impl<'a> Writer<'a> {
                 self.body.push_str("<w:p><w:pPr><w:pStyle w:val=\"Code\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"auto\"/></w:pPr></w:p>");
             }
             BlockKind::MathBlock { math, .. } => {
+                let number = self.numbering.blocks.get(&b.span.start);
+                if let Some(eq) = (self.equation)(math, true) {
+                    match number {
+                        // Centered, its number at the right margin.
+                        Some(n) => {
+                            let _ = write!(
+                                self.body,
+                                "<w:p><w:pPr><w:tabs><w:tab w:val=\"center\" w:pos=\"{}\"/><w:tab w:val=\"right\" \
+                                 w:pos=\"{}\"/></w:tabs></w:pPr><w:r><w:tab/></w:r>{eq}<w:r><w:tab/></w:r>",
+                                self.text_width / 2,
+                                self.text_width
+                            );
+                            run(&mut self.body, n, &Fmt::default());
+                            self.body.push_str("</w:p>");
+                        }
+                        None => {
+                            let _ = write!(self.body, "<w:p><m:oMathPara>{eq}</m:oMathPara></w:p>");
+                        }
+                    }
+                    return;
+                }
                 self.body.push_str("<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>");
                 run(&mut self.body, math, &Fmt { style: Some("MathChar"), ..Fmt::default() });
                 if let Some(n) = self.numbering.blocks.get(&b.span.start) {
@@ -474,8 +507,7 @@ impl<'a> Writer<'a> {
             self.body.push_str("</w:p>");
         }
         let cols = t.aligns.len().max(1);
-        // The text width of an A4 page with rinee's margins, in twips.
-        let col = 9412 / cols;
+        let col = self.text_width as usize / cols;
         let rule = |side: &str, size: u8| {
             format!("<w:{side} w:val=\"single\" w:sz=\"{size}\" w:space=\"0\" w:color=\"000000\"/>")
         };
@@ -580,7 +612,10 @@ impl<'a> Writer<'a> {
             InlineKind::SoftBreak => run(&mut self.body, " ", fmt),
             InlineKind::HardBreak => self.body.push_str("<w:r><w:br/></w:r>"),
             InlineKind::Code { code, .. } => run(&mut self.body, code, &with(&|f| f.style = Some("CodeChar"))),
-            InlineKind::Math { math, .. } => run(&mut self.body, math, &with(&|f| f.style = Some("MathChar"))),
+            InlineKind::Math { math, .. } => match (self.equation)(math, false) {
+                Some(eq) => self.body.push_str(&eq),
+                None => run(&mut self.body, math, &with(&|f| f.style = Some("MathChar"))),
+            },
             InlineKind::Emph(c) => self.inlines(c, &with(&|f| f.italic = true)),
             InlineKind::Strong(c) => self.inlines(c, &with(&|f| f.bold = true)),
             InlineKind::Strike(c) => self.inlines(c, &with(&|f| f.strike = true)),
@@ -981,6 +1016,18 @@ mod tests {
         assert!(d.contains(&format!("<w:keepNext/>{tip}</w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">Tip</w:t></w:r><w:r><w:t xml:space=\"preserve\">: </w:t></w:r><w:r><w:t xml:space=\"preserve\">Speed")), "{d}");
         assert!(d.contains(&format!("<w:pPr>{tip}</w:pPr><w:r><w:t xml:space=\"preserve\">Cache it.")), "{d}");
         assert!(d.contains("<w:t xml:space=\"preserve\">Proof</w:t></w:r></w:p>"), "{d}");
+    }
+
+    #[test]
+    fn formulas_become_equations() {
+        let eq = |math: &str, display: bool| (math != "bad").then(|| format!("<m:oMath>{math}{display}</m:oMath>"));
+        let files = unzip(&to_docx_with(&parse("Let $x$ and $bad$.\n\n$$ y $$\n\n$$ z $$ {#eq-z}\n"), &eq));
+        let d = &files.iter().find(|(n, _)| n == "word/document.xml").unwrap().1;
+        assert!(d.contains("xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\""), "{d}");
+        assert!(d.contains("<w:t xml:space=\"preserve\">Let </w:t></w:r><m:oMath>xfalse</m:oMath><w:r>"), "{d}");
+        assert!(d.contains("<w:rStyle w:val=\"MathChar\"/></w:rPr><w:t xml:space=\"preserve\">bad</w:t>"), "{d}");
+        assert!(d.contains("<w:p><m:oMathPara><m:oMath>ytrue</m:oMath></m:oMathPara></w:p>"), "{d}");
+        assert!(d.contains("<w:tab w:val=\"center\" w:pos=\"4706\"/><w:tab w:val=\"right\" w:pos=\"9412\"/></w:tabs></w:pPr><w:r><w:tab/></w:r><m:oMath>ztrue</m:oMath><w:r><w:tab/></w:r><w:r><w:t xml:space=\"preserve\">(1)</w:t>"), "{d}");
     }
 
     #[test]
