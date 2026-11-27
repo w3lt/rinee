@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use crate::ast::{Align, Block, BlockKind, Cell, Document};
+use crate::ast::{Align, Block, BlockKind, Cell, Document, Inline, InlineKind};
 use crate::buffer::{Buffer, EditKind, Selection};
 use crate::color::Color;
 
@@ -686,6 +686,119 @@ pub fn reference_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range
     (before.is_none_or(|c| !c.is_alphanumeric() && c != '_') && first_ok).then_some(start..caret)
 }
 
+/// A formula in the source: all of it (with its `$`s), and the math.
+struct Formula {
+    whole: Range<usize>,
+    body: Range<usize>,
+    block: bool,
+}
+
+fn formulas(src: &str, blocks: &[Block], out: &mut Vec<Formula>) {
+    fn inlines(inl: &[Inline], out: &mut Vec<Formula>) {
+        for i in inl {
+            match &i.kind {
+                InlineKind::Math { content, .. } => {
+                    out.push(Formula { whole: i.span.clone(), body: content.clone(), block: false });
+                }
+                _ => inlines(i.children(), out),
+            }
+        }
+    }
+    for b in blocks {
+        match &b.kind {
+            BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => inlines(i, out),
+            BlockKind::MathBlock { math, .. } => {
+                let text = &src[b.span.clone()];
+                if let (Some(open), Some(close)) = (text.find("$$"), text.rfind("$$"))
+                    && close > open + 1
+                {
+                    let body = b.span.start + open + 2..b.span.start + close;
+                    // Lines inside a quote carry its `>`: leave those be.
+                    if src[body.clone()].trim() == math.trim() {
+                        out.push(Formula { whole: b.span.clone(), body, block: true });
+                    }
+                }
+            }
+            BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => formulas(src, bs, out),
+            BlockKind::Container { title, blocks: bs, .. } => {
+                inlines(title, out);
+                formulas(src, bs, out);
+            }
+            BlockKind::List(l) => l.items.iter().for_each(|it| formulas(src, &it.blocks, out)),
+            BlockKind::Table(t) => {
+                t.header.iter().chain(t.rows.iter().flatten()).for_each(|c| inlines(&c.content, out));
+                if let Some(c) = &t.caption {
+                    inlines(c, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Rewrites formulas written in LaTeX as Typst math: those the selection
+/// touches, else the one at the caret, else all. One undo step. Returns how
+/// many were converted and the commands that kept others from being.
+pub fn convert_latex_math(buf: &mut Buffer, doc: &Document) -> (usize, Vec<String>) {
+    let src = buf.text();
+    let mut all = Vec::new();
+    formulas(src, &doc.blocks, &mut all);
+    all.retain(|f| crate::latex::looks_like_latex(&src[f.body.clone()]));
+    all.sort_by_key(|f| f.body.start);
+    let sel = buf.selection().range();
+    let touched = |f: &Formula| {
+        if sel.is_empty() {
+            f.whole.start <= sel.start && sel.start <= f.whole.end
+        } else {
+            f.whole.start < sel.end && sel.start < f.whole.end
+        }
+    };
+    let chosen: Vec<&Formula> = if all.iter().any(touched) {
+        all.iter().filter(|f| touched(f)).collect()
+    } else if sel.is_empty() {
+        all.iter().collect()
+    } else {
+        Vec::new()
+    };
+    let mut unknown: Vec<String> = Vec::new();
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    for f in chosen {
+        let latex = &src[f.body.clone()];
+        match crate::latex::to_typst(latex) {
+            Ok(typst) if !f.block => edits.push((f.body.clone(), typst)),
+            Ok(typst) if latex.contains('\n') => edits.push((f.body.clone(), format!("\n{typst}\n"))),
+            Ok(typst) => edits.push((f.body.clone(), format!(" {typst} "))),
+            Err(cmds) => unknown.extend(cmds.into_iter().filter(|c| !unknown.contains(c)).collect::<Vec<_>>()),
+        }
+    }
+    let (Some(first), Some(last)) = (edits.first(), edits.last()) else { return (0, unknown) };
+    let span = first.0.start..last.0.end;
+    let mut text = String::new();
+    let mut pos = span.start;
+    // The caret keeps its place in the text around it, or ends a formula
+    // it was inside.
+    let mut shift: isize = 0;
+    let mut inside = None;
+    for (r, new) in &edits {
+        text.push_str(&src[pos..r.start]);
+        text.push_str(new);
+        pos = r.end;
+        if inside.is_none() {
+            if sel.end >= r.end {
+                shift += new.len() as isize - r.len() as isize;
+            } else if sel.end > r.start {
+                inside = Some(r.start.saturating_add_signed(shift) + new.len());
+            }
+        }
+    }
+    text.push_str(&src[pos..span.end]);
+    let caret = inside.unwrap_or(sel.end.saturating_add_signed(shift));
+    let n = edits.len();
+    buf.replace_with_selection(span, &text, Selection::caret(caret), EditKind::Other);
+    buf.break_undo_group();
+    (n, unknown)
+}
+
 /// The heading name being typed after `](#` that ends at `caret` (empty
 /// right after the `#`), outside code and math.
 pub fn anchor_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usize>> {
@@ -1357,6 +1470,39 @@ mod tests {
         document_info(&mut buf, &crate::parse("Text"), "2026-11-27");
         let doc = crate::parse(buf.text());
         assert_eq!(doc.front_matter.unwrap().get("date"), Some("2026-11-27"));
+    }
+
+    #[test]
+    fn latex_formulas_become_typst() {
+        let run = |src: &str, sel: Range<usize>| {
+            let mut buf = Buffer::new(src);
+            buf.set_selection(Selection::new(sel.start, sel.end));
+            let doc = crate::parse(src);
+            let r = convert_latex_math(&mut buf, &doc);
+            (buf.text().to_owned(), buf.selection().range(), r)
+        };
+        let src = "Let $\\alpha^{2}$ and $frac(a, b)$.\n\n$$\n\\frac{1}{2}\n$$\n\n- $\\sqrt{x}$\n";
+        // No selection, caret in no formula: all of them; Typst ones stay.
+        let (text, caret, r) = run(src, src.len()..src.len());
+        assert_eq!(text, "Let $alpha^2$ and $frac(a, b)$.\n\n$$\nfrac(1, 2)\n$$\n\n- $sqrt(x)$\n");
+        assert_eq!((caret, r), (text.len()..text.len(), (3, vec![])));
+        // The caret in one: only that one, and the caret ends it.
+        let at = src.find("1}").unwrap();
+        let (text, caret, _) = run(src, at..at);
+        assert!(text.contains("$\\alpha^{2}$") && text.contains("\nfrac(1, 2)\n") && text.contains("$\\sqrt{x}$"));
+        assert_eq!(&text[..caret.start], "Let $\\alpha^{2}$ and $frac(a, b)$.\n\n$$\nfrac(1, 2)\n");
+        // A selection: the formulas it touches.
+        let (text, _, r) = run(src, 0..10);
+        assert!(text.starts_with("Let $alpha^2$") && text.contains("\\frac{1}{2}"), "{text}");
+        assert_eq!(r.0, 1);
+        // One undo step.
+        let mut buf = Buffer::new(src);
+        convert_latex_math(&mut buf, &crate::parse(src));
+        buf.undo();
+        assert_eq!(buf.text(), src);
+        // Unknown commands: that formula stays, the others convert.
+        let (text, _, r) = run("$\\foo{x}$ and\n\n$$ \\beta_{1} $$", 11..11);
+        assert_eq!((text.as_str(), r), ("$\\foo{x}$ and\n\n$$ beta_1 $$", (1, vec!["\\foo".to_owned()])));
     }
 
     #[test]
