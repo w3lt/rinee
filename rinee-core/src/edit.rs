@@ -22,11 +22,23 @@ pub fn newline(buf: &mut Buffer, doc: &Document, soft: bool) {
         format!("\n{indent}")
     } else if ctx == Some(Ctx::Table) {
         let trimmed = line.trim();
-        if !soft && trimmed.starts_with('|') && caret == ls + line.trim_end().len() {
+        // Enter anywhere in a row adds a row below it rather than
+        // splitting it.
+        if !soft && trimmed.starts_with('|') {
             let cols = row_cells(trimmed).max(1);
             let row = format!("\n{indent}|{}", "  |".repeat(cols));
-            let caret_at = caret + indent.len() + 3;
-            buf.replace_with_selection(sel.range(), &row, Selection::caret(caret_at), EditKind::Other);
+            let mut end = ls + line.trim_end().len();
+            // On the header, the row goes below the delimiter row.
+            let next_start = line_end(src, caret) + 1;
+            if next_start <= src.len() {
+                let next_end = line_end(src, next_start);
+                let next = src[next_start..next_end].trim();
+                if next.contains('-') && next.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
+                    end = next_end;
+                }
+            }
+            let caret_at = end + indent.len() + 3;
+            buf.replace_with_selection(end..end, &row, Selection::caret(caret_at), EditKind::Other);
             return;
         }
         format!("\n{indent}")
@@ -601,6 +613,14 @@ mod tests {
     #[test]
     fn enter_in_table_adds_a_row() {
         assert_eq!(enter("| a | b |\n|---|---|\n| 1 | 2 |‸"), "| a | b |\n|---|---|\n| 1 | 2 |\n| | |  |");
+        // On the header: below the delimiter row.
+        assert_eq!(enter("| a‸ | b |\n|---|---|\n| 1 | 2 |"), "| a | b |\n|---|---|\n| | |  |\n| 1 | 2 |");
+        assert_eq!(enter("| a | b |‸\n|:--|--:|"), "| a | b |\n|:--|--:|\n| | |  |");
+        // Mid-row: the row stays whole.
+        assert_eq!(
+            enter("| a | b |\n|---|---|\n| 1‸ | 2 |\n| 3 | 4 |"),
+            "| a | b |\n|---|---|\n| 1 | 2 |\n| | |  |\n| 3 | 4 |"
+        );
     }
 
     #[test]
