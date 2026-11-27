@@ -4,6 +4,7 @@
 //! Element order inside `w:pPr` and `w:rPr` follows the schema: Word
 //! rejects files that get it wrong.
 
+use std::collections::HashMap;
 use std::fmt::Write;
 
 use crate::ast::{Align, Block, BlockKind, Cell, Document, Inline, InlineKind, Merge, Table};
@@ -11,7 +12,17 @@ use crate::refs::{Numbering, numbering};
 
 /// The document as a .docx file.
 pub fn to_docx(doc: &Document) -> Vec<u8> {
-    let mut w = Writer { doc, numbering: numbering(doc), body: String::new(), lists: Vec::new(), links: Vec::new() };
+    let mut w = Writer {
+        doc,
+        numbering: numbering(doc),
+        body: String::new(),
+        lists: Vec::new(),
+        links: Vec::new(),
+        defs: HashMap::new(),
+        footnotes: Vec::new(),
+        in_note: false,
+    };
+    w.collect(&doc.blocks);
     w.title_block(doc);
     w.blocks(&doc.blocks, Context::default());
     let fm = doc.front_matter.as_ref();
@@ -36,7 +47,9 @@ pub fn to_docx(doc: &Document) -> Vec<u8> {
         ("[Content_Types].xml", CONTENT_TYPES.as_bytes()),
         ("_rels/.rels", RELS.as_bytes()),
         ("docProps/core.xml", core.as_bytes()),
-        ("word/_rels/document.xml.rels", document_rels(&w.links).as_bytes()),
+        ("word/_rels/document.xml.rels", document_rels(&w.links, true).as_bytes()),
+        ("word/_rels/footnotes.xml.rels", document_rels(&w.links, false).as_bytes()),
+        ("word/footnotes.xml", footnotes_part(&w.footnotes).as_bytes()),
         ("word/styles.xml", styles(lang).as_bytes()),
         ("word/numbering.xml", numbering_part(&w.lists).as_bytes()),
         ("word/document.xml", document.as_bytes()),
@@ -55,6 +68,8 @@ const CONTENT_TYPES: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone
 ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\
 <Override PartName=\"/word/styles.xml\" \
 ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>\
+<Override PartName=\"/word/footnotes.xml\" \
+ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml\"/>\
 <Override PartName=\"/word/numbering.xml\" \
 ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>\
 <Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>\
@@ -70,15 +85,19 @@ Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/cor
 Target=\"docProps/core.xml\"/>\
 </Relationships>";
 
-/// The document's relationships: its styles, its numbering, and each web
-/// link (`rIdL1`, `rIdL2`, …).
-fn document_rels(links: &[String]) -> String {
+/// A part's relationships: each web link (`rIdL1`, `rIdL2`, …), and for
+/// the document itself its styles, numbering and footnotes.
+fn document_rels(links: &[String], main: bool) -> String {
     let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-    let mut s = format!(
-        "{XML}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
-         <Relationship Id=\"rIdStyles\" Type=\"{rel}/styles\" Target=\"styles.xml\"/>\
-         <Relationship Id=\"rIdNumbering\" Type=\"{rel}/numbering\" Target=\"numbering.xml\"/>"
-    );
+    let mut s = format!("{XML}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+    if main {
+        let _ = write!(
+            s,
+            "<Relationship Id=\"rIdStyles\" Type=\"{rel}/styles\" Target=\"styles.xml\"/>\
+             <Relationship Id=\"rIdNumbering\" Type=\"{rel}/numbering\" Target=\"numbering.xml\"/>\
+             <Relationship Id=\"rIdFootnotes\" Type=\"{rel}/footnotes\" Target=\"footnotes.xml\"/>"
+        );
+    }
     for (i, url) in links.iter().enumerate() {
         let _ = write!(
             s,
@@ -88,6 +107,22 @@ fn document_rels(links: &[String]) -> String {
         );
     }
     s.push_str("</Relationships>");
+    s
+}
+
+/// The footnotes, after the two separators Word expects.
+fn footnotes_part(notes: &[String]) -> String {
+    let mut s = format!(
+        "{XML}<w:footnotes xmlns:w=\"{W}\" xmlns:r=\"{R}\">\
+         <w:footnote w:type=\"separator\" w:id=\"-1\"><w:p><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" \
+         w:lineRule=\"auto\"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>\
+         <w:footnote w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:pPr><w:spacing w:after=\"0\" \
+         w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"
+    );
+    for (i, body) in notes.iter().enumerate() {
+        let _ = write!(s, "<w:footnote w:id=\"{}\">{body}</w:footnote>", i + 1);
+    }
+    s.push_str("</w:footnotes>");
     s
 }
 
@@ -144,6 +179,13 @@ fn styles(lang: &str) -> String {
     );
     para(
         &mut s,
+        "FootnoteText",
+        "footnote text",
+        "<w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/>",
+        "<w:sz w:val=\"18\"/><w:szCs w:val=\"18\"/>",
+    );
+    para(
+        &mut s,
         "Caption",
         "Caption",
         "<w:spacing w:before=\"120\" w:after=\"80\"/>",
@@ -162,6 +204,8 @@ fn styles(lang: &str) -> String {
         "<w:style w:type=\"character\" w:styleId=\"CodeChar\"><w:name w:val=\"Inline Code\"/><w:rPr>\
          <w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"20\"/>\
          <w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F4F4F2\"/></w:rPr></w:style>\
+         <w:style w:type=\"character\" w:styleId=\"FootnoteReference\"><w:name w:val=\"footnote reference\"/>\
+         <w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr></w:style>\
          <w:style w:type=\"character\" w:styleId=\"Hyperlink\"><w:name w:val=\"Hyperlink\"/><w:rPr>\
          <w:color w:val=\"1D4ED8\"/><w:u w:val=\"single\"/></w:rPr></w:style>\
          <w:style w:type=\"character\" w:styleId=\"MathChar\"><w:name w:val=\"Math\"/><w:rPr>\
@@ -175,6 +219,7 @@ fn styles(lang: &str) -> String {
 #[derive(Clone, Copy, Default)]
 struct Context {
     quote: bool,
+    footnote: bool,
     /// How deep in lists.
     depth: usize,
     /// The list item this paragraph starts: its list's number and level.
@@ -203,6 +248,13 @@ struct Writer<'a> {
     lists: Vec<(bool, u64, usize)>,
     /// Web links, by relationship number.
     links: Vec<String>,
+    /// Footnote definitions, by name, wherever they are.
+    defs: HashMap<&'a str, &'a [Block]>,
+    /// Each footnote written, by number less one.
+    footnotes: Vec<String>,
+    /// Writing a footnote, where Word has no footnotes of its own (and a
+    /// footnote citing itself would never end).
+    in_note: bool,
 }
 
 /// Bullets and numbers for every level, and one instance per list, so
@@ -240,7 +292,52 @@ fn numbering_part(lists: &[(bool, u64, usize)]) -> String {
     s
 }
 
-impl Writer<'_> {
+impl<'a> Writer<'a> {
+    fn collect(&mut self, blocks: &'a [Block]) {
+        for b in blocks {
+            match &b.kind {
+                BlockKind::Container { blocks, .. } | BlockKind::Quote(blocks) => self.collect(blocks),
+                BlockKind::List(l) => {
+                    for it in &l.items {
+                        self.collect(&it.blocks);
+                    }
+                }
+                BlockKind::FootnoteDef { id, blocks } => {
+                    self.defs.entry(id).or_insert(blocks);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// A footnote with `blocks` as its text, and its mark here. Each
+    /// reference gets its own, as in the PDF.
+    fn footnote(&mut self, blocks: &[Block]) {
+        let outer = std::mem::take(&mut self.body);
+        self.blocks(blocks, Context { footnote: true, ..Context::default() });
+        let mut note = std::mem::replace(&mut self.body, outer);
+        let mark = "<w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:footnoteRef/></w:r>\
+                    <w:r><w:t xml:space=\"preserve\"> </w:t></w:r>";
+        match note.find("<w:p>") {
+            Some(at) => {
+                let at = at + "<w:p>".len();
+                let at = if note[at..].starts_with("<w:pPr>") {
+                    at + note[at..].find("</w:pPr>").map_or(0, |e| e + "</w:pPr>".len())
+                } else {
+                    at
+                };
+                note.insert_str(at, mark);
+            }
+            None => note = format!("<w:p><w:pPr><w:pStyle w:val=\"FootnoteText\"/></w:pPr>{mark}</w:p>{note}"),
+        }
+        self.footnotes.push(note);
+        let _ = write!(
+            self.body,
+            "<w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:footnoteReference w:id=\"{}\"/></w:r>",
+            self.footnotes.len()
+        );
+    }
+
     fn title_block(&mut self, doc: &Document) {
         let Some(fm) = &doc.front_matter else { return };
         if let Some(t) = fm.get("title") {
@@ -267,7 +364,13 @@ impl Writer<'_> {
     }
 
     fn block(&mut self, b: &Block, cx: Context) {
-        let style = if cx.quote { Some("Quote") } else { None };
+        let style = if cx.quote {
+            Some("Quote")
+        } else if cx.footnote {
+            Some("FootnoteText")
+        } else {
+            None
+        };
         match &b.kind {
             BlockKind::Paragraph(inl) => self.paragraph(style, inl, cx),
             BlockKind::Heading { level, content, .. } => {
@@ -510,7 +613,15 @@ impl Writer<'_> {
                 let text = self.numbering.targets.get(label).map_or_else(|| format!("@{label}"), |t| t.text.clone());
                 run(&mut self.body, &text, fmt);
             }
-            InlineKind::FootnoteRef(_) => {}
+            InlineKind::FootnoteRef(id) => {
+                if let Some(blocks) = self.defs.get(id.as_str()).copied()
+                    && !self.in_note
+                {
+                    self.in_note = true;
+                    self.footnote(blocks);
+                    self.in_note = false;
+                }
+            }
         }
     }
 }
@@ -688,6 +799,8 @@ mod tests {
                 "_rels/.rels",
                 "docProps/core.xml",
                 "word/_rels/document.xml.rels",
+                "word/_rels/footnotes.xml.rels",
+                "word/footnotes.xml",
                 "word/styles.xml",
                 "word/numbering.xml",
                 "word/document.xml"
@@ -795,6 +908,35 @@ mod tests {
         assert!(d.contains("<w:t xml:space=\"preserve\">gone</w:t>") && d.matches("<w:hyperlink").count() == 2, "{d}");
         let rels = part("word/_rels/document.xml.rels");
         assert!(rels.contains("Id=\"rIdL1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"https://x.org/a?b=1&amp;c=2\" TargetMode=\"External\""), "{rels}");
+    }
+
+    #[test]
+    fn footnotes_are_word_footnotes() {
+        let md = "Claim[^a] and again[^a], then[^b] and[^none].\n\n[^a]: Source, [site](https://x.org).\n\n> [^b]: In a quote.\n";
+        let files = unzip(&to_docx(&parse(md)));
+        let part = |name: &str| files.iter().find(|(n, _)| n == name).unwrap().1.clone();
+        let d = part("word/document.xml");
+        for id in 1..=3 {
+            assert!(
+                d.contains(&format!(
+                    "<w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:footnoteReference w:id=\"{id}\"/>"
+                )),
+                "{d}"
+            );
+        }
+        assert!(!d.contains("w:id=\"4\"") && !d.contains("Source"), "{d}");
+        let f = part("word/footnotes.xml");
+        assert!(f.contains("<w:footnote w:id=\"1\"><w:p><w:pPr><w:pStyle w:val=\"FootnoteText\"/></w:pPr><w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space=\"preserve\"> </w:t></w:r><w:r><w:t xml:space=\"preserve\">Source, </w:t>"), "{f}");
+        assert!(f.contains("<w:footnote w:id=\"3\"><w:p><w:pPr><w:pStyle w:val=\"FootnoteText\"/>"), "{f}");
+        assert!(f.contains("In a quote."), "{f}");
+        assert!(f.contains("<w:hyperlink r:id=\"rIdL1\">") && f.contains("<w:hyperlink r:id=\"rIdL2\">"), "{f}");
+        assert!(part("word/_rels/footnotes.xml.rels").contains("Id=\"rIdL2\""));
+        assert!(part("word/_rels/document.xml.rels").contains("Target=\"footnotes.xml\""));
+        assert!(part("[Content_Types].xml").contains("/word/footnotes.xml"));
+        let cyclic = unzip(&to_docx(&parse("A[^a].\n\n[^a]: See[^b].\n\n[^b]: And[^a].\n")));
+        let f = &cyclic.iter().find(|(n, _)| n == "word/footnotes.xml").unwrap().1;
+        assert_eq!(f.matches("<w:footnoteRef/>").count(), 1, "{f}");
+        assert!(!f.contains("footnoteReference"), "{f}");
     }
 
     #[test]
