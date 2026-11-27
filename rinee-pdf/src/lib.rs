@@ -367,6 +367,22 @@ mod tests {
     }
 
     #[test]
+    fn the_starters_export_cleanly() {
+        for name in rinee_core::starters::names() {
+            let pdf = COMPILER
+                .markdown_to_pdf(rinee_core::starters::starter(name).unwrap(), Path::new("/nonexistent-root"))
+                .unwrap_or_else(|e| {
+                    panic!("{name}: {}", e.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))
+                });
+            assert!(
+                pdf.warnings.is_empty(),
+                "{name}: {:?}",
+                pdf.warnings.iter().map(ToString::to_string).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
     fn the_guide_exports_cleanly() {
         let pdf = COMPILER
             .markdown_to_pdf(rinee_core::GUIDE, Path::new("/nonexistent-root"))
