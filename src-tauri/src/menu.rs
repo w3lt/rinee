@@ -98,6 +98,7 @@ pub fn build<R: Runtime>(
         .item(&starters)
         .item(&item("open", "Open…", Some("CmdOrCtrl+O"))?)
         .item(&open_recent(app, recent)?)
+        .item(&item("quick_open", "Quick Open…", Some("CmdOrCtrl+Shift+P"))?)
         .separator()
         .item(&item("save", "Save", Some("CmdOrCtrl+S"))?)
         .item(&item("save_as", "Save As…", Some("CmdOrCtrl+Shift+S"))?)

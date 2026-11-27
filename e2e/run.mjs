@@ -752,6 +752,7 @@ try {
         if (cmd === "export_pdf") return [];
         if (cmd === "print_pdf") return preset("printWarnings", []);
         if (cmd === "clipboard_text") return "<b>bold</b> *as typed*";
+        if (cmd === "documents_under") return window.__under ?? [];
         if (cmd === "list_folder") return window.__folders?.[args.dir] ?? { folders: [], documents: window.__docs ?? [] };
         if (cmd === "drop_info") return window.__dropInfo ?? { text: null, copy: false };
         if (cmd === "format_citations") {
@@ -1380,6 +1381,26 @@ try {
       && read === "/docs/notes/c.md" && after === opened && shut === closed;
     results.push(ok);
     console.log(ok ? "  ok  the Files panel opens folders and their documents" : `FAIL  Files folders (${closed} | ${opened} | ${read} | ${after} | ${shut})`);
+  }
+  {
+    await reloadApp({ disk: "Text" });
+    await evaluate(`window.__under = ["/docs/a.md", "/docs/q4/report.md", "/docs/old/reports.rin", "/docs/plan.md"]`);
+    await openFile("/docs/a.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "quick_open" })`);
+    await sleep(100);
+    const focused = await evaluate(`document.activeElement?.className`);
+    await type("rep");
+    await sleep(50);
+    const shown = await evaluate(`[...document.querySelectorAll(".quick-item")].map(b => b.textContent + (b.classList.contains("picked") ? "*" : "")).join(" ")`);
+    await key("ArrowDown");
+    await key("Enter");
+    await sleep(150);
+    const read = await evaluate("__args.read_file?.path");
+    const closed = await evaluate(`!document.querySelector(".quick")`);
+    await evaluate("window.__under = null");
+    const ok = focused?.includes("quick-input") && shown === "q4/report.md* old/reports.rin" && read === "/docs/old/reports.rin" && closed;
+    results.push(ok);
+    console.log(ok ? "  ok  Quick Open finds a document by name and opens it" : `FAIL  Quick Open (${focused} | ${shown} | ${read} | ${closed})`);
   }
   {
     await reloadApp({ disk: "Chart: ![](img/a.png)", savePath: "/docs/site/page.html" });

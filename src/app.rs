@@ -49,6 +49,10 @@ struct Ui {
     find: Find,
     outline_open: RwSignal<bool>,
     files_open: RwSignal<bool>,
+    /// What the Files panel shows.
+    files: RwSignal<FileTree>,
+    /// Quick Open, while it is shown.
+    quick: RwSignal<Option<QuickOpen>>,
 }
 
 /// Today's local date, as YYYY-MM-DD.
@@ -437,6 +441,53 @@ fn parent_folder(path: &str) -> String {
         Some(("", _)) => "/".to_owned(),
         Some((dir, _)) => dir.to_owned(),
         None => ".".to_owned(),
+    }
+}
+
+/// Quick Open: the documents under a folder, and the letters typed to
+/// pick one.
+#[derive(Clone, Default)]
+struct QuickOpen {
+    root: String,
+    paths: Vec<String>,
+    query: String,
+    /// Which of the matches shown is picked.
+    pick: usize,
+}
+
+impl QuickOpen {
+    /// The documents the query matches, best first, as many as are shown.
+    fn matches(&self) -> Vec<String> {
+        let ranked = rinee_core::quick_open::rank(&self.query, &self.paths, &self.root);
+        ranked.into_iter().take(12).map(|i| self.paths[i].clone()).collect()
+    }
+}
+
+/// Shows Quick Open for the documents under the Files panel's folder, or
+/// else this document's.
+async fn show_quick_open(ui: Ui) {
+    let Some(path) = editor().and_then(|ed| ed.borrow().path().map(str::to_owned)) else {
+        return flash(ui, "Save the document to open others beside it".to_owned());
+    };
+    let root = ui.files.with_untracked(|t| t.root.clone()).unwrap_or_else(|| parent_folder(&path));
+    #[derive(Serialize)]
+    struct Args<'a> {
+        dir: &'a str,
+    }
+    let paths = tauri::invoke("documents_under", &Args { dir: &root }).await.unwrap_or_default();
+    ui.quick.set(Some(QuickOpen { root, paths, ..QuickOpen::default() }));
+}
+
+/// Closes Quick Open, opening `path` if given.
+fn close_quick_open(ui: Ui, path: Option<String>) {
+    ui.quick.set(None);
+    match path {
+        Some(p) => spawn_local(switch_to(p)),
+        None => {
+            if let Some(ed) = editor() {
+                ed.borrow().focus();
+            }
+        }
     }
 }
 
@@ -1267,6 +1318,7 @@ fn on_menu(ui: Ui, id: &str) {
         "zoom_in" => zoom(1),
         "zoom_out" => zoom(-1),
         "zoom_reset" => zoom(0),
+        "quick_open" => spawn_local(show_quick_open(ui)),
         "toggle_files" => {
             let open = !ui.files_open.get_untracked();
             ui.files_open.set(open);
@@ -1368,11 +1420,24 @@ pub fn App() -> impl IntoView {
         files_open: RwSignal::new(
             local_storage().and_then(|s| s.get_item(FILES_KEY).ok().flatten()).as_deref() == Some("1"),
         ),
+        files: RwSignal::new(FileTree::default()),
+        quick: RwSignal::new(None),
     };
     // The documents beside this one, and this one's path, for the Files
     // panel: read again when it opens and when the document is saved or
     // another opened.
-    let files = RwSignal::new(FileTree::default());
+    let files = ui.files;
+    // Quick Open takes the typing as it opens.
+    let quick_input = NodeRef::<leptos::html::Input>::new();
+    Effect::new(move |_| {
+        if ui.quick.with(Option::is_some)
+            && let Some(input) = quick_input.get()
+        {
+            // File names: no correcting them as words (Safari's own attribute).
+            let _ = input.set_attribute("autocorrect", "off");
+            let _ = input.focus();
+        }
+    });
     // Bumped when the window comes back, where files may have been added.
     let files_stale = RwSignal::new(0u32);
     Effect::new(move |_| {
@@ -1652,6 +1717,54 @@ pub fn App() -> impl IntoView {
                     <div class="editor" node_ref=surface></div>
                 </div>
             </div>
+            <Show when=move || ui.quick.with(Option::is_some)>
+                <div class="picker quick">
+                    <input class="picker-hex quick-input" placeholder="Open a document by name" node_ref=quick_input
+                        autocomplete="off" autocapitalize="off" spellcheck="false"
+                        prop:value=move || ui.quick.with(|q| q.as_ref().map(|q| q.query.clone()).unwrap_or_default())
+                        on:input=move |e| {
+                            let query = event_target_value(&e);
+                            ui.quick.update(|q| if let Some(q) = q { q.query = query; q.pick = 0; });
+                        }
+                        on:keydown=move |e: web_sys::KeyboardEvent| {
+                            let shown = ui.quick.with_untracked(|q| q.as_ref().map(QuickOpen::matches).unwrap_or_default());
+                            match e.key().as_str() {
+                                "ArrowDown" | "ArrowUp" => {
+                                    e.prevent_default();
+                                    let down = e.key() == "ArrowDown";
+                                    ui.quick.update(|q| if let Some(q) = q {
+                                        q.pick = if down { (q.pick + 1).min(shown.len().saturating_sub(1)) } else { q.pick.saturating_sub(1) };
+                                    });
+                                }
+                                "Enter" => {
+                                    let pick = ui.quick.with_untracked(|q| q.as_ref().map_or(0, |q| q.pick));
+                                    if let Some(p) = shown.get(pick) { close_quick_open(ui, Some(p.clone())); }
+                                }
+                                "Escape" => close_quick_open(ui, None),
+                                _ => {}
+                            }
+                        }/>
+                    <div class="quick-list">
+                        {move || {
+                            let Some(q) = ui.quick.get() else { return ().into_any() };
+                            let shown = q.matches();
+                            if shown.is_empty() {
+                                return view! { <p class="quick-empty">"No document matches"</p> }.into_any();
+                            }
+                            shown.into_iter().enumerate().map(|(i, path)| {
+                                let rel = rinee_core::quick_open::relative(&path, &q.root).to_owned();
+                                view! {
+                                    <button class="quick-item" class:picked=i == q.pick title=path.clone()
+                                        on:mousedown=|e| e.prevent_default()
+                                        on:click=move |_| close_quick_open(ui, Some(path.clone()))>
+                                        {rel}
+                                    </button>
+                                }
+                            }).collect_view().into_any()
+                        }}
+                    </div>
+                </div>
+            </Show>
             <Show when=move || ui.picker.get()>
                 <div class="picker" on:mousedown=|e| {
                     // Keep the editor's selection while picking.
