@@ -452,6 +452,26 @@ pub fn document_info(buf: &mut Buffer, doc: &Document, date: &str) {
     buf.replace_with_selection(0..0, &format!("{head}{gap}"), Selection::caret(caret), EditKind::Other);
 }
 
+/// The label being typed after an `@` that ends at `caret` (empty right
+/// after the `@`), outside code and math: where completing a reference
+/// would put the label.
+pub fn reference_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usize>> {
+    if matches!(context(&doc.blocks, caret), Some(Ctx::Code | Ctx::Math)) {
+        return None;
+    }
+    let b = src.as_bytes();
+    let start = caret - b[..caret].iter().rev().take_while(|&&c| crate::inline::is_label_byte(c)).count();
+    let at = start.checked_sub(1)?;
+    if b[at] != b'@' {
+        return None;
+    }
+    // Like the parser: not after a word (mail addresses), and a label
+    // starts with a letter or digit.
+    let before = src[..at].chars().next_back();
+    let first_ok = b.get(start).is_none_or(|c| c.is_ascii_alphanumeric()) || start == caret;
+    (before.is_none_or(|c| !c.is_alphanumeric() && c != '_') && first_ok).then_some(start..caret)
+}
+
 /// Adds a footnote: a `[^n]` marker after the selection, with `n` the next
 /// unused number, and its `[^n]: ` definition at the end of the document,
 /// where the caret goes. One undo step.
@@ -792,6 +812,22 @@ mod tests {
         document_info(&mut buf, &crate::parse("Text"), "2026-11-27");
         let doc = crate::parse(buf.text());
         assert_eq!(doc.front_matter.unwrap().get("date"), Some("2026-11-27"));
+    }
+
+    #[test]
+    fn finds_the_reference_being_typed() {
+        let at = |t: &str| {
+            let c = t.find('|').unwrap();
+            let src = t.replacen('|', "", 1);
+            reference_prefix(&src, &crate::parse(&src), c).map(|r| src[r].to_owned())
+        };
+        assert_eq!(at("See @|").as_deref(), Some(""));
+        assert_eq!(at("See @tbl-sp|").as_deref(), Some("tbl-sp"));
+        assert_eq!(at("(@fig|)").as_deref(), Some("fig"));
+        assert_eq!(at("mail a@b|"), None);
+        assert_eq!(at("See tbl|"), None);
+        assert_eq!(at("```\n@x|\n```"), None);
+        assert_eq!(at("$$\n@x|\n$$"), None);
     }
 
     #[test]

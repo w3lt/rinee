@@ -44,6 +44,27 @@ pub fn numbering(doc: &Document) -> Numbering {
     c.out
 }
 
+/// Labels to complete `prefix` with, and how each reads: those starting
+/// with it first, then those containing it, ignoring case.
+pub fn suggestions(targets: &HashMap<String, Target>, prefix: &str) -> Vec<(String, String)> {
+    let prefix = prefix.to_ascii_lowercase();
+    let mut found: Vec<(bool, &String, &Target)> = targets
+        .iter()
+        .filter_map(|(label, t)| {
+            let l = label.to_ascii_lowercase();
+            if l.starts_with(&prefix) {
+                Some((false, label, t))
+            } else if l.contains(&prefix) {
+                Some((true, label, t))
+            } else {
+                None
+            }
+        })
+        .collect();
+    found.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    found.into_iter().map(|(_, l, t)| (l.clone(), t.text.clone())).collect()
+}
+
 #[derive(Default)]
 struct Counters {
     numbered: bool,
@@ -180,6 +201,16 @@ mod tests {
     #[test]
     fn skipped_heading_levels_count_from_zero() {
         assert_eq!(text("## Deep {#d}", "d").as_deref(), Some("Section 0.1"));
+    }
+
+    #[test]
+    fn suggests_labels_starting_with_then_containing() {
+        let t = targets(&parse(DOC));
+        let s = suggestions(&t, "THM");
+        assert_eq!(s, [("thm-a".into(), "Theorem 1".into()), ("thm-b".into(), "Theorem 2".into())]);
+        let a: Vec<String> = suggestions(&t, "-a").into_iter().map(|(l, _)| l).collect();
+        assert_eq!(a, ["eq-a", "fig-a", "lem-a", "tbl-a", "thm-a"]);
+        assert_eq!(suggestions(&t, "").len(), t.len());
     }
 
     #[test]
