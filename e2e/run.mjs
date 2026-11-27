@@ -827,6 +827,27 @@ try {
     await sleep(100);
     await evaluate("window.__dropInfo = null");
   }, "alpha |**new**|\n\nbeta");
+  // Where the window doesn't take text drops (Linux), the page's own drop
+  // event carries them.
+  const htmlDropAfterFirstLine = (text) => `(() => {
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector(".editor .b"));
+    const r = range.getClientRects()[range.getClientRects().length - 1];
+    const dt = new DataTransfer();
+    dt.setData("text/plain", ${JSON.stringify(text)});
+    document.querySelector(".editor .b").dispatchEvent(new DragEvent("drop", {
+      bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.right + 5, clientY: r.top + r.height / 2,
+    }));
+  })()`;
+  await test("text dropped on the page from another app goes where it lands", "alpha|\n\nbeta", async () => {
+    await evaluate(htmlDropAfterFirstLine("**new**"));
+    await sleep(100);
+  }, "alpha |**new**|\n\nbeta");
+  await test("a word dragged within the page moves where it is dropped", "|beta| alpha\n\ngamma", async () => {
+    await evaluate(`document.querySelector(".editor").dispatchEvent(new DragEvent("dragstart", { bubbles: true }))`);
+    await evaluate(htmlDropAfterFirstLine("beta"));
+    await sleep(100);
+  }, "alpha |beta|\n\ngamma");
   await test("Insert > Image picks a file and links it", "first|\n\nsecond", async () => {
     await evaluate(`window.__openPath = "/pics/plot.png"; __listeners["menu"][0]({ payload: "insert_image" })`);
     await sleep(100);
