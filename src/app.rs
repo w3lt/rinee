@@ -934,6 +934,17 @@ pub fn App() -> impl IntoView {
     apply_zoom(saved_zoom());
     // Only changes to the headings or the current section redraw the outline.
     let outline = Memo::new(move |_| ui.status.with(|s| s.outline.clone()));
+    // Where a dragged outline entry would land: before that heading, or at
+    // the end (`Some(None)`).
+    let drop_at = RwSignal::new(None::<Option<usize>>);
+    let dropped = move |ev: leptos::ev::DragEvent, to: Option<usize>| {
+        ev.prevent_default();
+        drop_at.set(None);
+        let from = ev.data_transfer().and_then(|d| d.get_data("text/x-rinee-section").ok());
+        if let (Some(from), Some(ed)) = (from.and_then(|f| f.parse().ok()), editor()) {
+            ed.borrow_mut().move_section_to(from, to);
+        }
+    };
     let section = Memo::new(move |_| ui.status.with(|s| s.section));
     let completion = Memo::new(move |_| ui.status.with(|s| s.completion.clone()));
     // Where to show it: below the caret, once the frame's layout settled.
@@ -1104,11 +1115,24 @@ pub fn App() -> impl IntoView {
                                 .enumerate()
                                 .map(|(i, e)| {
                                     let pos = e.text_start;
+                                    let start = e.start;
                                     let title = e.title.clone();
                                     let indent = format!("padding-left:{}px", 10 + 14 * (usize::from(e.level).max(1) - 1));
                                     view! {
-                                        <button class="outline-item" style=indent title=title
+                                        <button class="outline-item" style=indent title=title draggable="true"
                                             class:current=move || section.get() == Some(i)
+                                            class:drop-before=move || drop_at.get() == Some(Some(start))
+                                            on:dragstart=move |ev: leptos::ev::DragEvent| {
+                                                if let Some(d) = ev.data_transfer() {
+                                                    let _ = d.set_data("text/x-rinee-section", &start.to_string());
+                                                }
+                                            }
+                                            on:dragover=move |ev: leptos::ev::DragEvent| {
+                                                ev.prevent_default();
+                                                drop_at.set(Some(Some(start)));
+                                            }
+                                            on:dragend=move |_| drop_at.set(None)
+                                            on:drop=move |ev| dropped(ev, Some(start))
                                             on:mousedown=|ev| ev.prevent_default()
                                             on:click=move |_| if let Some(ed) = editor() { ed.borrow_mut().go_to(pos) }>
                                             {e.number.map(|n| view! { <span class="outline-num">{n}</span> })}
@@ -1119,6 +1143,13 @@ pub fn App() -> impl IntoView {
                                 .collect_view()
                                 .into_any()
                         }}
+                        // Dropping below the last entry moves a section to the end.
+                        <div class="outline-end" class:drop-before=move || drop_at.get() == Some(None)
+                            on:dragover=move |ev: leptos::ev::DragEvent| {
+                                ev.prevent_default();
+                                drop_at.set(Some(None));
+                            }
+                            on:drop=move |ev| dropped(ev, None)></div>
                     </nav>
                 </Show>
                 <div class="scroller">

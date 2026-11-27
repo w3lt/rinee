@@ -173,6 +173,15 @@ body {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, var(--bg));
 }
+/* Where a dragged section would land. */
+.outline-item.drop-before,
+.outline-end.drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.outline-end {
+  min-height: 24px;
+  flex: 1;
+}
 .outline-num {
   color: var(--muted);
   margin-right: 6px;

@@ -418,6 +418,17 @@ impl Editor {
         moved
     }
 
+    /// Moves the section headed at `from` to before the heading at `to`, or
+    /// to the end (`None`).
+    pub fn move_section_to(&mut self, from: usize, to: Option<usize>) {
+        self.parse();
+        let to = to.unwrap_or(self.buf.text().len());
+        if edit::move_section_to(&mut self.buf, &self.doc, from, to) {
+            self.after_edit();
+            self.focus();
+        }
+    }
+
     /// Adds a footnote at the caret and moves to its definition.
     pub fn insert_footnote(&mut self) {
         self.sync_selection();
