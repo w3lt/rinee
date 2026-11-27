@@ -1185,6 +1185,16 @@ impl Editor {
             && let Some(url) = link.get_attribute("data-href")
         {
             e.prevent_default();
+            if url.starts_with('#') {
+                // A link within the document goes to its heading's text.
+                self.parse();
+                if let Some(start) = outline::anchor_target(&self.doc, &url) {
+                    let line = &self.buf.text()[start..];
+                    let marks = line.len() - line.trim_start_matches('#').trim_start_matches([' ', '\t']).len();
+                    self.go_to(start + marks);
+                }
+                return;
+            }
             wasm_bindgen_futures::spawn_local(async move { tauri::open_url(&url).await });
             return;
         }
