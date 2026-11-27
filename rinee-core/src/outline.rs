@@ -53,6 +53,37 @@ pub fn anchors(doc: &Document) -> std::collections::HashSet<String> {
     labels.chain(slugs(doc).into_iter().map(|(_, s)| s)).collect()
 }
 
+/// Headings to offer for a `#` link being typed: their name (label or
+/// slug) and title, in document order, those starting with `prefix` first.
+pub fn anchor_suggestions(doc: &Document, prefix: &str) -> Vec<(String, String)> {
+    let prefix = prefix.to_lowercase();
+    let titles: std::collections::HashMap<usize, String> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.kind {
+            BlockKind::Heading { content, .. } => Some((b.span.start, plain_text(content))),
+            _ => None,
+        })
+        .collect();
+    let mut found: Vec<(bool, String, String)> = heading_ids(doc)
+        .into_iter()
+        .filter_map(|(start, name)| {
+            let title = titles.get(&start).cloned().unwrap_or_default();
+            let (n, t) = (name.to_lowercase(), title.to_lowercase());
+            if n.starts_with(&prefix) || t.starts_with(&prefix) {
+                Some((false, name, title))
+            } else if n.contains(&prefix) || t.contains(&prefix) {
+                Some((true, name, title))
+            } else {
+                None
+            }
+        })
+        .collect();
+    // Stable: document order within each kind of match.
+    found.sort_by_key(|f| f.0);
+    found.into_iter().map(|(_, n, t)| (n, t)).collect()
+}
+
 /// An id for each top-level heading, by where it starts: its label, or else
 /// its slug, so `#anchor` links reach it in HTML.
 pub fn heading_ids(doc: &Document) -> Vec<(usize, String)> {
@@ -144,6 +175,11 @@ mod tests {
         let names = anchors(&doc);
         assert!(["i", "intro", "next-steps-now-1"].iter().all(|a| names.contains(*a)) && !names.contains("missing"));
         assert!(names.iter().all(|a| anchor_target(&doc, &format!("#{a}")).is_some()));
+        let offer = |p: &str| anchor_suggestions(&doc, p).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        assert_eq!(offer(""), ["i", "next-steps-now", "next-steps-now-1", "größe--maße"]);
+        assert_eq!(offer("in"), ["i"]);
+        assert_eq!(offer("now"), ["next-steps-now", "next-steps-now-1"]);
+        assert_eq!(anchor_suggestions(&doc, "ma")[0], ("größe--maße".to_owned(), "Größe & Maße".to_owned()));
     }
 
     #[test]
