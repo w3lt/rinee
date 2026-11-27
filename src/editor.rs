@@ -1106,11 +1106,17 @@ impl Editor {
     pub fn copy_rich(ed: &Handle) -> bool {
         let root = {
             let mut ed = ed.borrow_mut();
-            let mut text = ed.selected_text();
-            if text.is_empty() {
-                text = ed.buf.text().to_owned();
-            }
-            let html = rinee_core::export::to_html(&rinee_core::parse(&text));
+            let range = {
+                ed.sync_selection();
+                ed.buf.selection().range()
+            };
+            ed.parse();
+            let (html, text) = if range.is_empty() {
+                (rinee_core::export::to_html(&ed.doc), ed.buf.text().to_owned())
+            } else {
+                let text = ed.buf.text()[range.clone()].to_owned();
+                (rinee_core::export::to_html_part(&ed.doc, range.start, &rinee_core::parse(&text)), text)
+            };
             ed.rich_copy = Some((html, text));
             ed.root.clone()
         };
