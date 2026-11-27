@@ -559,9 +559,10 @@ async fn format_citations(req: &CiteRequest) -> Result<Citations, String> {
     struct Formatted {
         cites: std::collections::HashMap<String, String>,
         entries: Vec<String>,
+        missing: Vec<String>,
     }
     let f = tauri::invoke::<_, Formatted>("format_citations", req).await?;
-    Ok(Citations { cites: f.cites, entries: f.entries })
+    Ok(Citations { cites: f.cites, entries: f.entries, missing: f.missing })
 }
 
 thread_local! {
@@ -582,7 +583,10 @@ async fn refresh_citations() {
     }
     CITED.set(req.clone());
     let citations = match &req {
-        Some(r) => format_citations(r).await.unwrap_or_default(),
+        // A bibliography that can't be read has none of them.
+        Some(r) => {
+            format_citations(r).await.unwrap_or_else(|_| Citations { missing: r.keys.clone(), ..Citations::default() })
+        }
         None => Citations::default(),
     };
     // Unless the document changed meanwhile.
@@ -627,6 +631,10 @@ async fn export_html(ui: Ui) {
     let mut citations = Citations::default();
     if let Some(req) = cite_request(&doc, doc_path.as_deref()) {
         match format_citations(&req).await {
+            Ok(c) if !c.missing.is_empty() => {
+                let e = format!("{} has no entry {}", req.bibliography, c.missing.join(", "));
+                return tauri::show_error("HTML export failed", &e).await;
+            }
             Ok(c) => citations = c,
             Err(e) => return tauri::show_error("HTML export failed", &e).await,
         }
