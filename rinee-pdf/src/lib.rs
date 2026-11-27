@@ -401,6 +401,45 @@ mod tests {
         assert!(raw.contains("/Dest(sc)") && raw.contains("/Dest(rinee-h-"));
     }
 
+    #[test]
+    fn converted_latex_is_valid_typst() {
+        use rinee_core::latex::{SYMBOLS, WRAPPERS, to_typst};
+        let mut formulas: Vec<String> = SYMBOLS.iter().map(|(l, _)| format!("\\{l}")).collect();
+        formulas.extend(WRAPPERS.iter().map(|(l, _)| format!("\\{l}{{x}}")));
+        formulas.extend(
+            [
+                r"\frac{a+b}{2} + \sqrt[3]{y} + x^{2n} + e^{-x^2}",
+                r"\int_0^\infty e^{-x} dx = \frac{\sqrt\pi}{2}",
+                r"\sum_{i=1}^{n} i = \frac{n(n+1)}{2}",
+                r"\mathbb{R}^n, \mathrm{d}x, \mathrm{max}, \operatorname{rank}(A), \alpha(x), \sin(x)",
+                r"x \text{ if } x > 0, a/b",
+                r"\left( \frac{a}{b} \right)^2 + \left\{ x \right. + \langle u, v \rangle",
+                r"\begin{pmatrix} a & b \\ c & d \end{pmatrix} \begin{bmatrix} 1 & 0 \end{bmatrix}",
+                r"\begin{Bmatrix} 1 \end{Bmatrix} \begin{vmatrix} 1 \end{vmatrix} \begin{Vmatrix} 1 \end{Vmatrix}",
+                r"\begin{matrix} 1 & 2 \end{matrix} \begin{array}{cc} 1 & 2 \end{array}",
+                r"|x| = \begin{cases} x, & x \ge 0 \\ -x, & \text{otherwise} \end{cases}",
+                r"\begin{aligned} a &= b \\ &= c \end{aligned}",
+                r"a \, b \; c \quad d \qquad e \ f \! g \{ h \} \| i \pmod{n} \% \#",
+                r"\binom{n}{k} \cdot 3.14 \times 12 \ldots \hbar \varnothing",
+            ]
+            .map(str::to_owned),
+        );
+        // Each on its own, so a failure names its formula.
+        let failed: Vec<String> = formulas
+            .iter()
+            .filter_map(|f| {
+                let typst = to_typst(f).unwrap_or_else(|e| panic!("{f}: {e:?}"));
+                let md = format!("$$\n{typst}\n$$\n");
+                let problems: Vec<String> = match COMPILER.markdown_to_pdf(&md, &std::env::temp_dir()) {
+                    Ok(pdf) => pdf.warnings.iter().map(ToString::to_string).collect(),
+                    Err(e) => e.iter().map(ToString::to_string).collect(),
+                };
+                (!problems.is_empty()).then(|| format!("{f}  →  {typst}  :  {}", problems.join("; ")))
+            })
+            .collect();
+        assert!(failed.is_empty(), "\n{}", failed.join("\n"));
+    }
+
     fn compile(md: &str) -> Pdf {
         let dir = std::env::temp_dir();
         match COMPILER.markdown_to_pdf(md, &dir) {
