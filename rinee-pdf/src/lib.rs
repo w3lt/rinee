@@ -292,6 +292,38 @@ mod tests {
     }
 
     #[test]
+    fn citations_come_from_the_bibliography_file() {
+        let root = std::env::temp_dir().join(format!("rinee-bib-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("refs.bib"),
+            "@book{knuth:84, title = {The TeXbook}, author = {Knuth, Donald}, year = {1984}, publisher = {Addison-Wesley}}",
+        )
+        .unwrap();
+        let md = "---\nbibliography: refs.bib\n---\n# Intro {#sec-i}\n\nAs @knuth:84 shows in @sec-i.\n";
+        let paged = COMPILER
+            .compile_paged(&rinee_core::to_typst(&rinee_core::parse(md)), &root)
+            .unwrap_or_else(|e| panic!("{}", e.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")));
+        let mut runs = Vec::new();
+        for page in paged.pages() {
+            texts(&page.frame, &mut runs);
+        }
+        let text = runs.join(" ").replace('\u{a0}', " ");
+        for want in ["[1]", "Bibliography", "The TeXbook", "Section 1"] {
+            assert!(text.contains(want), "PDF lacks {want:?} in {text:?}");
+        }
+        // An unknown key says which one.
+        let md = "---\nbibliography: refs.bib\n---\nAs @nobody shows.\n";
+        let errors = COMPILER.markdown_to_pdf(md, &root).err().expect("unknown key fails");
+        assert!(
+            errors.iter().any(|e| e.to_string().contains("nobody")),
+            "{:?}",
+            errors.iter().map(ToString::to_string).collect::<Vec<_>>()
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn the_guide_exports_cleanly() {
         let pdf = COMPILER
             .markdown_to_pdf(rinee_core::GUIDE, Path::new("/nonexistent-root"))
