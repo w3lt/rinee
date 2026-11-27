@@ -7,12 +7,46 @@ use std::path::{Path, PathBuf};
 /// Images larger than this are not shown inline in the editor.
 const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 
-/// Reads a document, normalizing line endings to `\n`.
+/// Reads a document, normalizing line endings to `\n`. Text that is not
+/// UTF-8 is read as UTF-16 when it starts with a byte order mark, and
+/// otherwise as Windows-1252 (which older editors saved); saving writes
+/// UTF-8.
 pub fn read_document(path: &Path) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
-    let text = String::from_utf8(bytes).map_err(|_| format!("{} is not UTF-8 text", path.display()))?;
+    let text = decode(bytes).ok_or_else(|| format!("{} is not a text file", path.display()))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+/// The text `bytes` hold; `None` for binary data.
+fn decode(bytes: Vec<u8>) -> Option<String> {
+    let utf16 = |be: bool| {
+        let units = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| if be { u16::from_be_bytes(c) } else { u16::from_le_bytes(c) });
+        char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect()
+    };
+    match bytes.get(..2) {
+        Some([0xff, 0xfe]) => return Some(utf16(false)),
+        Some([0xfe, 0xff]) => return Some(utf16(true)),
+        _ => {}
+    }
+    if bytes.contains(&0) {
+        return None;
+    }
+    Some(String::from_utf8(bytes).unwrap_or_else(|e| windows_1252(e.as_bytes())))
+}
+
+/// Windows-1252: Latin-1, with punctuation such as curly quotes and dashes
+/// at 0x80-0x9F.
+fn windows_1252(bytes: &[u8]) -> String {
+    const HIGH: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘',
+        '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+    ];
+    bytes.iter().map(|&b| if (0x80..0xa0).contains(&b) { HIGH[usize::from(b - 0x80)] } else { char::from(b) }).collect()
 }
 
 /// When a file was last modified, in milliseconds since the Unix epoch.
@@ -314,6 +348,27 @@ mod tests {
         let p = d.join("a.md");
         fs::write(&p, "\u{feff}a\r\nb\rc").unwrap();
         assert_eq!(read_document(&p).unwrap(), "a\nb\nc");
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn reading_decodes_older_text() {
+        let d = temp_dir("encodings");
+        let read = |name: &str, bytes: &[u8]| {
+            let p = d.join(name);
+            fs::write(&p, bytes).unwrap();
+            read_document(&p)
+        };
+        // Windows-1252, as older editors saved: "Café – “ok”".
+        assert_eq!(read("w.md", b"Caf\xe9 \x96 \x93ok\x94\r\n").unwrap(), "Café – “ok”\n");
+        // UTF-16 with its byte order mark, both ways round.
+        let le: Vec<u8> = [0xff, 0xfe].into_iter().chain("é\r\n€".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        let be: Vec<u8> = [0xfe, 0xff].into_iter().chain("é\r\n€".encode_utf16().flat_map(u16::to_be_bytes)).collect();
+        assert_eq!(read("le.md", &le).unwrap(), "é\n€");
+        assert_eq!(read("be.md", &be).unwrap(), "é\n€");
+        // A binary file is no document.
+        let err = read("x.md", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap_err();
+        assert!(err.ends_with("x.md is not a text file"), "{err}");
         fs::remove_dir_all(d).ok();
     }
 

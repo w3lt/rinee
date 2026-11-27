@@ -99,6 +99,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **File › Auto Save** saves a document that already has a file after each pause in typing. It is off until you turn it on.
 - Unsaved work is kept aside as you type. If rinee closes without saving, it offers to restore that work at the next launch.
 - If another program changes the open file, rinee reloads it when there are no unsaved changes. Otherwise saving asks before replacing the other version.
+- Files saved in older encodings (Windows-1252, or UTF-16 with a byte order mark) open too; rinee saves them as UTF-8.
 - **File › Open Recent** lists the last ten documents. The window reopens at its last size and position.
 
 ## Building
