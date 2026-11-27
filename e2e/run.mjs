@@ -856,6 +856,17 @@ try {
     results.push(!wrote);
     console.log(!wrote ? "  ok  an unknown citation stops the HTML export" : "FAIL  HTML export wrote despite an unknown key");
   }
+  {
+    await reloadApp();
+    await load("Old notes", 0);
+    await evaluate(`__listeners["menu"][0]({ payload: "new_from:proposal" })`);
+    await sleep(200);
+    const text = await evaluate("wasmBindings.rinee_text()");
+    const title = await evaluate("__args.set_title?.title ?? \"\"");
+    const ok = text.startsWith("---\ntitle: Proposal title") && title === "Untitled — rinee";
+    results.push(ok);
+    console.log(ok ? "  ok  File > New from Template starts an untitled document" : `FAIL  new from template (${title}, ${text.slice(0, 40)})`);
+  }
 
   console.log("help");
   {
