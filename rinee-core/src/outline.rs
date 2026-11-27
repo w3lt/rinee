@@ -44,6 +44,15 @@ pub fn anchor_target(doc: &Document, anchor: &str) -> Option<usize> {
     labelled.or_else(|| slugs(doc).into_iter().find(|(_, s)| s == anchor).map(|(start, _)| start))
 }
 
+/// Every name a `#anchor` link can use: the headings' labels and slugs.
+pub fn anchors(doc: &Document) -> std::collections::HashSet<String> {
+    let labels = doc.blocks.iter().filter_map(|b| match &b.kind {
+        BlockKind::Heading { label: Some(l), .. } => Some(l.clone()),
+        _ => None,
+    });
+    labels.chain(slugs(doc).into_iter().map(|(_, s)| s)).collect()
+}
+
 /// An id for each top-level heading, by where it starts: its label, or else
 /// its slug, so `#anchor` links reach it in HTML.
 pub fn heading_ids(doc: &Document) -> Vec<(usize, String)> {
@@ -132,6 +141,9 @@ mod tests {
         assert_eq!(anchor_target(&doc, "intro"), None);
         let ids: Vec<String> = heading_ids(&doc).into_iter().map(|(_, id)| id).collect();
         assert_eq!(ids, ["i", "next-steps-now", "next-steps-now-1", "größe--maße"]);
+        let names = anchors(&doc);
+        assert!(["i", "intro", "next-steps-now-1"].iter().all(|a| names.contains(*a)) && !names.contains("missing"));
+        assert!(names.iter().all(|a| anchor_target(&doc, &format!("#{a}")).is_some()));
     }
 
     #[test]
