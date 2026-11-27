@@ -9,7 +9,7 @@
 //
 // Environment: RINEE_URL (test a running server instead of dist/), CHROME
 // (path to the Chrome binary), SCREENSHOT (path to save a screenshot of
-// the sample).
+// the sample), PERF (time typing in a long document; see below).
 
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -235,6 +235,25 @@ try {
     await sleep(100);
   }
   await evaluate("document.querySelector('.editor').focus()");
+
+  // PERF=2000 times typing in a document of that many sections (a heading
+  // and a paragraph each); the time includes one frame and a DevTools
+  // round trip, about 17 ms.
+  if (process.env.PERF) {
+    const big = Array.from({ length: Number(process.env.PERF) }, (_, i) => `## Part ${i}\n\nParagraph ${i} with **bold**, $x^${i}$ and a [link](u).`).join("\n\n");
+    let t = Date.now();
+    await load(big, big.indexOf("Paragraph 1000") + 5);
+    const loadMs = Date.now() - t;
+    const times = [];
+    for (let i = 0; i < 20; i++) {
+      t = performance.now();
+      await send("Input.insertText", { text: "x" });
+      await evaluate("new Promise(r => requestAnimationFrame(() => r()))");
+      times.push(performance.now() - t);
+    }
+    times.sort((a, b) => a - b);
+    console.log(`PERF load ${loadMs}ms, keystroke median ${times[10].toFixed(1)}ms, max ${times[19].toFixed(1)}ms`);
+  }
 
   console.log("typing");
   await test("an empty document invites writing", "|", async () => {
