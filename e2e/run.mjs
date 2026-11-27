@@ -542,6 +542,11 @@ try {
     await expectEq("document.querySelector('.status-count').textContent", "3 words · 11 characters");
   }, "|# Plan\n\n- **Ship** it\n\n\\newpage");
 
+  await test("counts each Chinese character as a word, and dashes as none", "|我爱你 — ok", async () => {
+    await sleep(30);
+    await expectEq("document.querySelector('.status-count').textContent", "4 words · 8 characters");
+  }, "|我爱你 — ok");
+
   await test("a footnote reads as its number, its text on hover", "See[^n].\n\n[^n]: Old.|", async () => {
     const ref = "(() => { const r = document.querySelector('.i.fnref'); return [getComputedStyle(r, '::before').content, r.title].join(); })()";
     await expectEq(ref, '"1",Old.');

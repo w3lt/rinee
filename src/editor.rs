@@ -650,7 +650,7 @@ impl Editor {
             return 0;
         }
         let part = rinee_core::parse(&self.buf.text()[range]);
-        rinee_core::ast::readable_text(&part).split_whitespace().count()
+        rinee_core::ast::word_count(&rinee_core::ast::readable_text(&part))
     }
 
     /// Tells the listener when the caret moved into another section or the
@@ -679,7 +679,7 @@ impl Editor {
                 selected_words,
                 outline,
                 section,
-                words: text.split_whitespace().count(),
+                words: rinee_core::ast::word_count(&text),
                 chars: text.chars().filter(|&c| c != '\n').count(),
                 dirty: self.is_dirty(),
                 path: self.doc_path.clone(),

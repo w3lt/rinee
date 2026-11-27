@@ -381,9 +381,54 @@ pub fn readable_blocks(bs: &[Block]) -> String {
     out.join("\n")
 }
 
+/// Words as a word processor counts them: runs between spaces that hold a
+/// letter or digit (a lone `—` is none), and each Chinese or Japanese
+/// character on its own, those scripts having no spaces.
+pub fn word_count(text: &str) -> usize {
+    fn own_word(c: char) -> bool {
+        matches!(c as u32,
+            0x3040..=0x30FF       // Hiragana, Katakana
+            | 0x3400..=0x4DBF     // CJK Extension A
+            | 0x4E00..=0x9FFF     // CJK Unified Ideographs
+            | 0xF900..=0xFAFF     // CJK Compatibility Ideographs
+            | 0x20000..=0x3FFFF) // CJK Extensions B and on
+    }
+    let mut words = 0;
+    for token in text.split_whitespace() {
+        let mut in_word = false;
+        for c in token.chars() {
+            if own_word(c) {
+                words += 1;
+                in_word = false;
+            } else if c.is_alphanumeric() {
+                if !in_word {
+                    words += 1;
+                    in_word = true;
+                }
+            } else if in_word && !matches!(c, '\'' | '’' | '-' | '.' | ',' | '_' | '@' | '/' | ':') {
+                // Punctuation inside a word (it's, e-mail, 1.5) keeps it one.
+                in_word = false;
+            }
+        }
+    }
+    words
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_are_counted_as_a_word_processor_does() {
+        assert_eq!(word_count("It's a well-known fact — 1.5 times, e.g. so."), 8);
+        assert_eq!(word_count("  "), 0);
+        assert_eq!(word_count("Tiếng Việt có dấu"), 4);
+        // Each Chinese or Japanese character is a word; Korean has spaces.
+        assert_eq!(word_count("我爱你。"), 3);
+        assert_eq!(word_count("日本語のテキスト"), 8);
+        assert_eq!(word_count("Rust语言"), 3);
+        assert_eq!(word_count("한국어 문장"), 2);
+    }
 
     #[test]
     fn readable_text_leaves_the_markup_out() {
