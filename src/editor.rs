@@ -700,7 +700,7 @@ impl Editor {
                 self.piece_cache.clear();
             } else if numbering.footnotes != self.numbering.footnotes {
                 // Only a note's text changed: redraw what refers to notes.
-                self.piece_cache.retain(|k, _| !k.1.contains("[^"));
+                self.piece_cache.retain(|k, _| !k.1.contains("[^") && !k.1.contains("^["));
             }
             self.numbering = numbering;
             let anchors = outline::anchors(&self.doc);

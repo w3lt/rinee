@@ -487,6 +487,11 @@ impl<'a> Writer<'a> {
                 let _ = write!(self.out, "#box({});", image_call(url, attrs, (self.image_ok)(url)));
             }
             InlineKind::Ref(label) => self.reference(label),
+            InlineKind::Note { content, .. } => {
+                self.out.push_str("#footnote[");
+                self.inlines(content);
+                self.out.push_str("];");
+            }
             InlineKind::FootnoteRef(id) => {
                 if let Some((&name, &blocks)) = self.footnotes.get_key_value(id.as_str())
                     && !self.open_notes.contains(&name)
@@ -799,6 +804,7 @@ mod tests {
         );
         assert_eq!(body("`a\"b` and $x^2$"), "#raw(\"a\\\"b\");and $x^2$".replace(";and", "; and"));
         assert_eq!(body("H~2~O, m^2^"), "H#sub[2];O, m#super[2];");
+        assert_eq!(body("Fast^[In *tests*.] code."), "Fast#footnote[In #emph[tests];.]; code.");
     }
 
     #[test]

@@ -558,7 +558,11 @@ impl Writer<'_> {
                     }
                 },
             },
-            InlineKind::FootnoteRef(id) => {
+            InlineKind::FootnoteRef(id) | InlineKind::Note { id, .. } => {
+                if let InlineKind::Note { content, .. } = &i.kind {
+                    let note = Block { kind: BlockKind::Paragraph(content.clone()), span: i.span.clone() };
+                    self.defs.entry(id.clone()).or_insert_with(|| vec![note]);
+                }
                 let n = match self.footnotes.iter().position(|f| f == id) {
                     Some(n) => n + 1,
                     None => {
@@ -593,6 +597,9 @@ mod tests {
              <code>code</code> and <a href=\"https://x.io\">a link</a>.</p>\n"
         );
         assert_eq!(html("H~2~O, m^2^"), "<p>H<sub>2</sub>O, m<sup>2</sup></p>\n");
+        let out = html("Fast^[In *tests*.] code.");
+        assert!(out.starts_with("<p>Fast<sup><a href=\"#fn-^1\">1</a></sup> code.</p>"), "{out}");
+        assert!(out.contains("<li id=\"fn-^1\">In <em>tests</em>."), "{out}");
     }
 
     #[test]

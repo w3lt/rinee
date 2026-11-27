@@ -627,7 +627,7 @@ impl Renderer<'_> {
                 }
             },
             // Away from the caret it reads as its number, its text on hover.
-            InlineKind::FootnoteRef(id) => match self.res.footnote(id) {
+            InlineKind::FootnoteRef(id) | InlineKind::Note { id, .. } => match self.res.footnote(id) {
                 NoteTarget::Missing => {
                     let _ = write!(
                         self.out,

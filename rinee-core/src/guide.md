@@ -74,6 +74,8 @@ Footnotes go anywhere[^where].
 
 [^where]: Like this one, written as `[^where]` and `[^where]: …`.
 
+A short one can be written in place^[As `^[…]`, right where it belongs.].
+
 # The document {#sec-document}
 
 Front matter between `---` lines sets `title`, `subtitle`, `author`,

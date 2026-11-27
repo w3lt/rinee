@@ -536,6 +536,16 @@ try {
     await expectEq(ref, '"1",Old.x');
   }, "See[^n].\n\n[^n]: Old.x|");
 
+  await test("a note written in place reads as its number, numbered with the others", "Fast^[In *tests*.] and[^n].\n\n[^n]: B.\n\n|", async () => {
+    const refs = "[...document.querySelectorAll('.i.fnref')].map(r => getComputedStyle(r, '::before').content + ':' + r.title).join()";
+    await expectEq(refs, '"1":In tests.,"2":B.');
+    // One more, further on, comes third.
+    await type("Up^[Top.]");
+    await key("Home");
+    await sleep(30);
+    await expectEq(refs, '"1":In tests.,"2":B.,"3":Top.');
+  }, "Fast^[In *tests*.] and[^n].\n\n[^n]: B.\n\n|Up^[Top.]");
+
   await test("a footnote with no note is marked, until it has one", "See[^n].\n\n|", async () => {
     const title = "document.querySelector('.i.fnref')?.title";
     await expectEq(title, "No such footnote");

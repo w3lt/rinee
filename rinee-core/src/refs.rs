@@ -49,13 +49,13 @@ pub fn numbering(doc: &Document) -> Numbering {
     c.walk(&doc.blocks);
     c.out.cites = doc.front_matter.as_ref().and_then(|f| f.get("bibliography")).is_some_and(|v| !v.trim().is_empty());
     // The walk that finds citations meets the footnotes as the PDF does.
-    let mut cited = Cited { numbering: &c.out, notes: HashMap::new(), visited: Vec::new(), out: Vec::new() };
+    let mut cited = Cited::new(&c.out);
     cited.collect(&doc.blocks);
     cited.blocks(&doc.blocks);
     let number = |id: &str| cited.visited.iter().position(|&v| v == id).map_or(0, |i| i + 1);
-    let footnotes = (cited.notes.iter())
-        .map(|(&id, &blocks)| (id.to_owned(), (number(id), crate::ast::readable_blocks(blocks))))
-        .collect();
+    let written = (cited.notes.iter()).map(|(&id, &blocks)| (id, crate::ast::readable_blocks(blocks)));
+    let inline = (cited.inline_notes.iter()).map(|(&id, &content)| (id, crate::ast::plain_text(content)));
+    let footnotes = written.chain(inline).map(|(id, text)| (id.to_owned(), (number(id), text))).collect();
     c.out.footnotes = footnotes;
     c.out
 }
@@ -68,7 +68,7 @@ pub fn citation_keys(doc: &Document) -> Vec<String> {
     if !numbering.cites {
         return Vec::new();
     }
-    let mut c = Cited { numbering: &numbering, notes: HashMap::new(), visited: Vec::new(), out: Vec::new() };
+    let mut c = Cited::new(&numbering);
     c.collect(&doc.blocks);
     c.blocks(&doc.blocks);
     c.out
@@ -79,11 +79,17 @@ pub fn citation_keys(doc: &Document) -> Vec<String> {
 struct Cited<'a> {
     numbering: &'a Numbering,
     notes: HashMap<&'a str, &'a [Block]>,
+    /// `^[…]` notes, met as the walk reaches them.
+    inline_notes: HashMap<&'a str, &'a [Inline]>,
     visited: Vec<&'a str>,
     out: Vec<String>,
 }
 
 impl<'a> Cited<'a> {
+    fn new(numbering: &'a Numbering) -> Self {
+        Self { numbering, notes: HashMap::new(), inline_notes: HashMap::new(), visited: Vec::new(), out: Vec::new() }
+    }
+
     fn collect(&mut self, blocks: &'a [Block]) {
         for b in blocks {
             match &b.kind {
@@ -134,6 +140,11 @@ impl<'a> Cited<'a> {
                         self.visited.push(id);
                         self.blocks(note);
                     }
+                }
+                InlineKind::Note { id, content } => {
+                    self.visited.push(id);
+                    self.inline_notes.insert(id, content);
+                    self.inlines(content);
                 }
                 _ => self.inlines(i.children()),
             }
@@ -264,6 +275,14 @@ mod tests {
         assert_eq!(get("a"), Some((2, "The a note.".to_owned())));
         assert_eq!(get("c"), Some((3, "Inside.".to_owned())));
         assert_eq!((get("d"), get("x")), (Some((0, "Unused.".to_owned())), None));
+
+        // Notes written in place count in with the others, as read.
+        let n = numbering(&crate::parse("One^[In *place*.] two[^a] three^[Again, see @x].\n\n[^a]: A^[Nested.]."));
+        let get = |id: &str| n.footnotes.get(id).cloned();
+        assert_eq!(get("^1"), Some((1, "In place.".to_owned())));
+        assert_eq!(get("a"), Some((2, "A.".to_owned())));
+        assert_eq!(get("^3"), Some((3, "Nested.".to_owned())));
+        assert_eq!(get("^2"), Some((4, "Again, see @x".to_owned())));
     }
 
     fn text(src: &str, label: &str) -> Option<String> {

@@ -22,7 +22,7 @@ pub fn parse_inlines(src: &str, segments: &[Span]) -> Vec<Inline> {
         }
         t
     };
-    let mut inlines = Parser { v: &text, toks: Vec::new() }.run();
+    let mut inlines = Parser { v: &text, toks: Vec::new() }.run(0);
     for i in &mut inlines {
         mapper.map_inline(i);
     }
@@ -85,6 +85,11 @@ impl Mapper {
             InlineKind::Code { content, .. } | InlineKind::Math { content, .. } => {
                 *content = self.map_span(content);
             }
+            InlineKind::Note { content, .. } => {
+                for child in content {
+                    self.map_inline(child);
+                }
+            }
             InlineKind::Emph(c)
             | InlineKind::Strong(c)
             | InlineKind::Strike(c)
@@ -129,15 +134,16 @@ struct Parser<'a> {
 const SPECIAL: &[u8] = b"\\\n`$*_~=^{![]<@";
 
 impl<'a> Parser<'a> {
-    fn run(mut self) -> Vec<Inline> {
+    /// Parses `v` from `i` on.
+    fn run(mut self, mut i: usize) -> Vec<Inline> {
         let b = self.v.as_bytes();
-        let mut i = 0;
         while i < b.len() {
             i = match b[i] {
                 b'\\' => self.backslash(i),
                 b'\n' => self.newline(i),
                 b'`' => self.code(i),
                 b'$' => self.math(i),
+                b'^' if b.get(i + 1) == Some(&b'[') => self.inline_note(i),
                 b'*' | b'_' | b'~' | b'=' | b'^' => self.delim(i),
                 b'{' => self.brace(i),
                 b'!' if b.get(i + 1) == Some(&b'[') => {
@@ -328,6 +334,40 @@ impl<'a> Parser<'a> {
         let Some(Tok::ColorOpen { span, color, background }) = self.toks.pop() else { unreachable!() };
         self.node(InlineKind::Color { color, background, children }, span.start..close.end);
         true
+    }
+
+    /// `^[text]`, its brackets balanced; text when they aren't.
+    fn inline_note(&mut self, i: usize) -> usize {
+        let b = self.v.as_bytes();
+        let mut depth = 0;
+        let mut j = i + 1;
+        while j < b.len() {
+            match b[j] {
+                b'\\' => j += 1,
+                b'`' => {
+                    // A code span's brackets don't count.
+                    let n = run_len(b, j, b'`');
+                    let close = (j + n..b.len()).find(|&k| run_len(b, k, b'`') == n && b[k - 1] != b'`');
+                    j = close.map_or(j + n, |k| k + n) - 1;
+                }
+                b'[' => depth += 1,
+                b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        if j >= b.len() || j == i + 2 {
+            self.text(i..i + 1);
+            return i + 1;
+        }
+        let content = Parser { v: &self.v[..j], toks: Vec::new() }.run(i + 2);
+        self.node(InlineKind::Note { id: String::new(), content }, i..j + 1);
+        j + 1
     }
 
     fn open_bracket(&mut self, i: usize) -> usize {
@@ -672,6 +712,7 @@ mod tests {
                 Image { url, alt, attrs, id } => format!("<img {url} {alt} {attrs:?} {id:?}>"),
                 Ref(l) => format!("<ref {l}>"),
                 FootnoteRef(id) => format!("<fn {id}>"),
+                Note { id, content } => format!("<note {id} {}>", show(content)),
             })
             .collect()
     }
@@ -706,6 +747,19 @@ mod tests {
         assert_eq!(show(&parse("~~gone~~ ==hot==")), "<del gone> <mark hot>");
         assert_eq!(show(&parse("a == b")), "a == b");
         assert_eq!(show(&parse("~~a~")), "~~a~");
+    }
+
+    #[test]
+    fn inline_notes() {
+        assert_eq!(show(&parse("A^[note *with* [a link](u)] b")), "A<note  note <em with> <a u a link>> b");
+        assert_eq!(show(&parse("^[`]` and \\]] x")), "<note  <code ]> and \\]> x");
+        // Unclosed or empty, it stays text; ^[ isn't a superscript either.
+        assert_eq!(show(&parse("a^[open b")), "a^[open b");
+        assert_eq!(show(&parse("a^[] b")), "a^[] b");
+        let doc = crate::parse("> One^[a\n> b] two^[c]");
+        let crate::ast::BlockKind::Quote(q) = &doc.blocks[0].kind else { panic!() };
+        let crate::ast::BlockKind::Paragraph(p) = &q[0].kind else { panic!() };
+        assert_eq!(show(p), "One<note ^1 a<sb>b> two<note ^2 c>");
     }
 
     #[test]

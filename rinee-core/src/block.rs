@@ -14,8 +14,46 @@ use crate::inline::{is_label_byte, parse_attrs, parse_inlines};
 pub fn parse(src: &str) -> Document {
     let lines = split_lines(src);
     let (front_matter, first) = front_matter(src, &lines);
-    let blocks = BlockParser { src }.blocks(&lines[first..]);
+    let mut blocks = BlockParser { src }.blocks(&lines[first..]);
+    number_notes(&mut blocks, &mut 0);
     Document { front_matter, blocks }
+}
+
+/// Gives each `^[…]` note its id, `^1`, `^2`, … in the order they stand.
+fn number_notes(blocks: &mut [Block], n: &mut usize) {
+    for b in blocks {
+        match &mut b.kind {
+            BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => number_inline_notes(i, n),
+            BlockKind::Figure { image, .. } => number_inline_notes(std::slice::from_mut(image), n),
+            BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => number_notes(bs, n),
+            BlockKind::Container { title, blocks: bs, .. } => {
+                number_inline_notes(title, n);
+                number_notes(bs, n);
+            }
+            BlockKind::List(l) => l.items.iter_mut().for_each(|it| number_notes(&mut it.blocks, n)),
+            BlockKind::Table(t) => {
+                for cell in t.header.iter_mut().chain(t.rows.iter_mut().flatten()) {
+                    number_inline_notes(&mut cell.content, n);
+                }
+                if let Some(caption) = &mut t.caption {
+                    number_inline_notes(caption, n);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn number_inline_notes(inlines: &mut [Inline], n: &mut usize) {
+    for i in inlines {
+        if let InlineKind::Note { id, content } = &mut i.kind {
+            *n += 1;
+            *id = format!("^{n}");
+            number_inline_notes(content, n);
+        } else {
+            number_inline_notes(i.children_mut(), n);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

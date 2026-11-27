@@ -241,6 +241,12 @@ pub enum InlineKind {
     Ref(String),
     /// `[^id]`
     FootnoteRef(String),
+    /// `^[text]`: a footnote written where it is referenced. Its `id`, `^1`,
+    /// `^2`, … in reading order, can't clash with a written one.
+    Note {
+        id: String,
+        content: Vec<Inline>,
+    },
 }
 
 impl Inline {
@@ -255,6 +261,21 @@ impl Inline {
             | InlineKind::Color { children: c, .. }
             | InlineKind::Link { children: c, .. } => c,
             _ => &[],
+        }
+    }
+
+    /// As `children`, to change.
+    pub fn children_mut(&mut self) -> &mut [Inline] {
+        match &mut self.kind {
+            InlineKind::Emph(c)
+            | InlineKind::Strong(c)
+            | InlineKind::Strike(c)
+            | InlineKind::Highlight(c)
+            | InlineKind::Sub(c)
+            | InlineKind::Sup(c)
+            | InlineKind::Color { children: c, .. }
+            | InlineKind::Link { children: c, .. } => c,
+            _ => &mut [],
         }
     }
 }

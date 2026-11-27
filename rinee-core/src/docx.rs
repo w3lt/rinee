@@ -873,6 +873,13 @@ impl<'a> Writer<'a> {
                 let text = self.numbering.targets.get(label).map_or_else(|| format!("@{label}"), |t| t.text.clone());
                 run(&mut self.body, &text, fmt);
             }
+            // Word has no footnotes in footnotes: one there is left out.
+            InlineKind::Note { content, .. } if !self.in_note => {
+                self.in_note = true;
+                self.footnote(&[Block { kind: BlockKind::Paragraph(content.clone()), span: i.span.clone() }]);
+                self.in_note = false;
+            }
+            InlineKind::Note { .. } => {}
             InlineKind::FootnoteRef(id) => {
                 if let Some(blocks) = self.defs.get(id.as_str()).copied()
                     && !self.in_note
@@ -1147,6 +1154,9 @@ mod tests {
         );
         assert!(d.contains("<w:highlight w:val=\"yellow\"/></w:rPr><w:t xml:space=\"preserve\">now</w:t>"), "{d}");
         assert!(d.contains("<w:color w:val=\"FF0000\"/></w:rPr><w:t xml:space=\"preserve\">red</w:t>"), "{d}");
+        let n = part_of("Fast^[In *tests*.] code.", "word/footnotes.xml");
+        assert!(n.contains("<w:footnote w:id=\"1\">"), "{n}");
+        assert!(n.contains("<w:rPr><w:i/><w:iCs/></w:rPr><w:t xml:space=\"preserve\">tests</w:t>"), "{n}");
         let s = document("H~2~O, m^2^");
         assert!(
             s.contains("<w:rPr><w:vertAlign w:val=\"subscript\"/></w:rPr><w:t xml:space=\"preserve\">2</w:t>"),
