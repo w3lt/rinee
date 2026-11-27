@@ -243,6 +243,18 @@ fn menu_settings_are_remembered_for_rebuilds() {
     call(&w, "set_menu_checked", json!({ "id": "toggle_spellcheck", "checked": false })).unwrap();
     let checked = app.state::<AppState>().checked.lock().unwrap().clone();
     assert_eq!(checked.get("toggle_spellcheck"), Some(&false));
+
+    // A change reaches the other windows, once.
+    let other = WebviewWindowBuilder::new(&app, "doc-2", Default::default()).build().expect("window");
+    let (tx, rx) = std::sync::mpsc::channel();
+    for window in [&w, &other] {
+        let (tx, label) = (tx.clone(), window.label().to_owned());
+        window.listen("setting", move |e| tx.send((label.clone(), e.payload().to_owned())).unwrap());
+    }
+    call(&w, "set_menu_checked", json!({ "id": "toggle_focus_mode", "checked": true })).unwrap();
+    call(&other, "set_menu_checked", json!({ "id": "toggle_focus_mode", "checked": true })).unwrap();
+    let got: Vec<(String, String)> = rx.try_iter().collect();
+    assert_eq!(got, [("doc-2".to_owned(), r#"{"id":"toggle_focus_mode","checked":true}"#.to_owned())]);
     std::fs::remove_dir_all(dir).ok();
 }
 

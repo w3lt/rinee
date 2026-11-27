@@ -106,6 +106,20 @@ fn show_setting(id: &'static str, on: bool) {
     });
 }
 
+/// Makes this window follow a setting, given by its menu item `id`.
+fn apply_setting(id: &str, on: bool) {
+    let Some(ed) = editor() else { return };
+    match id {
+        "toggle_typewriter_mode" => ed.borrow_mut().set_typewriter(on),
+        "toggle_source_mode" => ed.borrow_mut().set_source_mode(on),
+        "toggle_focus_mode" => ed.borrow().set_focus_mode(on),
+        "toggle_spellcheck" => ed.borrow().set_spellcheck(on),
+        "toggle_pair_brackets" => ed.borrow_mut().set_pair_brackets(on),
+        "toggle_auto_save" => AUTOSAVE_PAUSED.set(false),
+        _ => {}
+    }
+}
+
 /// Turns a remembered setting over; returns whether it is now on.
 fn toggle_setting(key: &str) -> bool {
     let on = !setting_on(key);
@@ -866,22 +880,22 @@ fn on_menu(ui: Ui, id: &str) {
         "toggle_typewriter_mode" => {
             let on = toggle_setting(TYPEWRITER_KEY);
             show_setting("toggle_typewriter_mode", on);
-            ed.borrow_mut().set_typewriter(on);
+            apply_setting("toggle_typewriter_mode", on);
         }
         "toggle_source_mode" => {
             let on = toggle_setting(SOURCE_KEY);
             show_setting("toggle_source_mode", on);
-            ed.borrow_mut().set_source_mode(on);
+            apply_setting("toggle_source_mode", on);
         }
         "toggle_focus_mode" => {
             let on = toggle_setting(FOCUS_KEY);
             show_setting("toggle_focus_mode", on);
-            ed.borrow().set_focus_mode(on);
+            apply_setting("toggle_focus_mode", on);
         }
         "toggle_auto_save" => {
             let on = toggle_setting(AUTOSAVE_KEY);
-            AUTOSAVE_PAUSED.set(false);
             show_setting("toggle_auto_save", on);
+            apply_setting("toggle_auto_save", on);
             flash(ui, if on { "Auto save on" } else { "Auto save off" }.to_owned());
         }
         "export_pdf" => spawn_local(export_pdf(ui, false)),
@@ -940,13 +954,13 @@ fn on_menu(ui: Ui, id: &str) {
         "toggle_spellcheck" => {
             let on = toggle_setting(SPELL_KEY);
             show_setting("toggle_spellcheck", on);
-            ed.borrow().set_spellcheck(on);
+            apply_setting("toggle_spellcheck", on);
             flash(ui, if on { "Spell checking on" } else { "Spell checking off" }.to_owned());
         }
         "toggle_pair_brackets" => {
             let on = toggle_setting(PAIR_KEY);
             show_setting("toggle_pair_brackets", on);
-            ed.borrow_mut().set_pair_brackets(on);
+            apply_setting("toggle_pair_brackets", on);
             flash(ui, if on { "Bracket pairing on" } else { "Bracket pairing off" }.to_owned());
         }
         "zoom_in" => zoom(1),
@@ -1186,6 +1200,17 @@ pub fn App() -> impl IntoView {
         });
         tauri::listen("tauri://drag-drop", move |payload| on_drop(ui, payload));
         tauri::listen("close-requested", move |_| spawn_local(close_window()));
+        // Settings are the app's: follow one changed in another window.
+        tauri::listen("setting", move |payload| {
+            #[derive(serde::Deserialize)]
+            struct Setting {
+                id: String,
+                checked: bool,
+            }
+            if let Ok(s) = serde_wasm_bindgen::from_value::<Setting>(payload) {
+                apply_setting(&s.id, s.checked);
+            }
+        });
         tauri::listen("open-file", move |payload| {
             if let Some(path) = payload.as_string() {
                 spawn_local(open_here_or_new_window(path));

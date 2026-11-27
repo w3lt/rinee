@@ -234,12 +234,31 @@ fn set_recent<R: Runtime>(app: &tauri::AppHandle<R>, list: Vec<String>) -> Resul
     rebuild_menu(app)
 }
 
+/// A setting a window changed, for the other windows to follow.
+#[derive(Clone, serde::Serialize)]
+struct Setting {
+    id: String,
+    checked: bool,
+}
+
 /// Shows a setting the frontend keeps, such as spell checking, as checked
-/// or not in the menu.
+/// or not in the menu. Settings are the app's: when one changes, the other
+/// windows are told.
 #[tauri::command]
-fn set_menu_checked<R: Runtime>(app: tauri::AppHandle<R>, id: String, checked: bool) -> Result<(), String> {
-    let changed = app.state::<AppState>().checked.lock().unwrap().insert(id, checked) != Some(checked);
-    if changed { rebuild_menu(&app) } else { Ok(()) }
+fn set_menu_checked<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    window: tauri::Window<R>,
+    id: String,
+    checked: bool,
+) -> Result<(), String> {
+    let changed = app.state::<AppState>().checked.lock().unwrap().insert(id.clone(), checked) != Some(checked);
+    if !changed {
+        return Ok(());
+    }
+    for label in app.webview_windows().into_keys().filter(|l| l != window.label()) {
+        let _ = app.emit_to(&label, "setting", Setting { id: id.clone(), checked });
+    }
+    rebuild_menu(&app)
 }
 
 /// Builds the menu again from the app's state.

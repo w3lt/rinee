@@ -873,6 +873,19 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  spell checking is on and can be turned off" : `FAIL  spellcheck (${before}, ${off}, ${on}, ${menu})`);
   }
+  {
+    // Changed in another window: this one follows, without telling the menu again.
+    const attr = "document.querySelector('.editor').getAttribute('spellcheck')";
+    await evaluate("__calls.length = 0");
+    await evaluate(`__listeners["setting"][0]({ payload: { id: "toggle_spellcheck", checked: false } })`);
+    const off = await evaluate(attr);
+    await evaluate(`__listeners["setting"][0]({ payload: { id: "toggle_spellcheck", checked: true } })`);
+    const on = await evaluate(attr);
+    const told = await evaluate("__calls.includes('set_menu_checked')");
+    const ok = off === "false" && on === "true" && !told;
+    results.push(ok);
+    console.log(ok ? "  ok  a setting changed in another window applies here" : `FAIL  a setting changed elsewhere (${off}, ${on}, ${told})`);
+  }
   await test("bracket pairing can be turned off", "See |", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
     await type("(x");
