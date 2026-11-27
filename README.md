@@ -20,7 +20,7 @@ CommonMark-style Markdown, plus:
 | Color | `{red}text{/}`, `{#e33}…{/}`, `{#e03e3e}…{/}`, `{rgb(224,62,62)}…{/}` |
 | Background | `{bg:yellow}text{/}` (same color forms) |
 | Highlight, strike | `==text==`, `~~text~~` |
-| Math | `$x^2$` inline; `$$ … $$` blocks, numbered with `{#eq-label}` (Typst math syntax) |
+| Math | `$x^2$` inline; `$$ … $$` blocks, numbered with `{#eq-label}` (Typst math syntax: `alpha`, `frac(a, b)`, not LaTeX's `\alpha`; a formula that fails is underlined in red and its tooltip says why) |
 | Labels and references | `{#label}` after a heading, caption or `$$` block; `@label` to refer to it |
 | Tables | pipe tables with `:--`, `:-:`, `--:` alignment; `<` merges a cell into its left neighbor, `^` into the one above; `: Caption {#tbl-x}` on the line after |
 | Figures | `![Caption](image.png){width=60%}` alone in a paragraph, optional `{#fig-x}` |
