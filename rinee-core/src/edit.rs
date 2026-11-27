@@ -425,6 +425,12 @@ pub fn paste(buf: &mut Buffer, text: &str) {
     buf.replace(r, &text, EditKind::Other);
 }
 
+/// Whether formatted text pasted at `caret` should become Markdown: not in
+/// code or math, where it is literal, nor in a table, whose rows are lines.
+pub fn takes_formatting(doc: &Document, caret: usize) -> bool {
+    !matches!(context(&doc.blocks, caret), Some(Ctx::Code | Ctx::Math | Ctx::Table))
+}
+
 /// A single web or mail address.
 fn is_url(s: &str) -> bool {
     let rest = ["https://", "http://", "mailto:"].iter().find_map(|p| s.strip_prefix(p));
@@ -970,6 +976,16 @@ mod tests {
                 }
             }
         })
+    }
+
+    #[test]
+    fn formatting_is_pasted_outside_code_math_and_tables() {
+        let src = "Text\n\n- item\n\n```\ncode\n```\n\n$$\nx\n$$\n\n| a |\n| --- |\n| b |\n";
+        let doc = crate::parse(src);
+        let at = |s: &str| src.find(s).unwrap() + 1;
+        assert!(takes_formatting(&doc, at("Text")) && takes_formatting(&doc, at("item")));
+        assert!(!takes_formatting(&doc, at("code")) && !takes_formatting(&doc, at("x\n")));
+        assert!(!takes_formatting(&doc, at("b |")));
     }
 
     #[test]
