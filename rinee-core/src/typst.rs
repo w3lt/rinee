@@ -21,7 +21,8 @@ pub fn to_typst(doc: &Document) -> String {
         w.block(b);
     }
     if let Some(path) = &w.settings.bibliography {
-        let _ = writeln!(w.out, "#bibliography({})", string(path));
+        let style = w.settings.citation_style.as_deref().map(|s| format!(", style: {}", string(s))).unwrap_or_default();
+        let _ = writeln!(w.out, "#bibliography({}{style})", string(path));
     }
     w.out
 }
@@ -41,6 +42,9 @@ struct Settings {
     /// The bibliography file (BibTeX or Hayagriva YAML), relative to the
     /// document; `@key` cites its entries.
     bibliography: Option<String>,
+    /// A style Typst knows by name (`apa`, `chicago-author-date`, …) or a
+    /// `.csl` file beside the document.
+    citation_style: Option<String>,
 }
 
 impl Settings {
@@ -74,6 +78,7 @@ impl Settings {
             font: get("font").map(str::to_owned),
             font_size,
             bibliography: get("bibliography").map(str::to_owned),
+            citation_style: get("citation-style").map(str::to_owned),
         }
     }
 }
@@ -717,6 +722,8 @@ mod tests {
     fn unknown_refs_cite_the_bibliography() {
         let b = body("---\nbibliography: refs.bib\n---\n# A {#a}\n\nsee @a and @knuth:84");
         assert!(b.ends_with("see #ref(<a>); and #cite(<knuth:84>);\n\n#bibliography(\"refs.bib\")"), "{b}");
+        let b = body("---\nbibliography: refs.bib\ncitation-style: apa\n---\nx");
+        assert!(b.ends_with("#bibliography(\"refs.bib\", style: \"apa\")"), "{b}");
     }
 
     #[test]
