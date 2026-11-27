@@ -763,6 +763,26 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  citations the bibliography lacks are marked as you type" : `FAIL  uncited marks (${marked} / ${gone})`);
   }
+  {
+    await reloadApp();
+    await load("---\nbibliography: refs.bib\n---\nAs @knuth shows");
+    await type(".");
+    await sleep(2400);
+    const asks = () => evaluate("__calls.filter(c => c === 'format_citations').length");
+    const first = await asks();
+    // An unchanged document is not formatted again after another pause...
+    await type(" ");
+    await key("Backspace");
+    await sleep(2400);
+    const paused = await asks();
+    // ...but coming back to the window reads the bibliography again.
+    await evaluate("window.dispatchEvent(new Event('focus'))");
+    await sleep(150);
+    const focused = await asks();
+    const ok = first === 1 && paused === 1 && focused === 2;
+    results.push(ok);
+    console.log(ok ? "  ok  returning to the window rereads the bibliography" : `FAIL  bibliography reread (${first}, ${paused}, ${focused})`);
+  }
   await reloadApp();
   await test("typing @ suggests bibliography keys", "---\nbibliography: refs.bib\n---\nSee @knuth:84.\n\nAs ‸", async () => {
     // The keys arrive after a pause in typing.
