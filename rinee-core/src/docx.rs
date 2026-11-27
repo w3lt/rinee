@@ -11,7 +11,7 @@ use crate::refs::{Numbering, numbering};
 
 /// The document as a .docx file.
 pub fn to_docx(doc: &Document) -> Vec<u8> {
-    let mut w = Writer { numbering: numbering(doc), body: String::new(), lists: Vec::new() };
+    let mut w = Writer { doc, numbering: numbering(doc), body: String::new(), lists: Vec::new(), links: Vec::new() };
     w.title_block(doc);
     w.blocks(&doc.blocks, Context::default());
     let fm = doc.front_matter.as_ref();
@@ -36,7 +36,7 @@ pub fn to_docx(doc: &Document) -> Vec<u8> {
         ("[Content_Types].xml", CONTENT_TYPES.as_bytes()),
         ("_rels/.rels", RELS.as_bytes()),
         ("docProps/core.xml", core.as_bytes()),
-        ("word/_rels/document.xml.rels", DOCUMENT_RELS.as_bytes()),
+        ("word/_rels/document.xml.rels", document_rels(&w.links).as_bytes()),
         ("word/styles.xml", styles(lang).as_bytes()),
         ("word/numbering.xml", numbering_part(&w.lists).as_bytes()),
         ("word/document.xml", document.as_bytes()),
@@ -70,13 +70,26 @@ Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/cor
 Target=\"docProps/core.xml\"/>\
 </Relationships>";
 
-const DOCUMENT_RELS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
-<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
-<Relationship Id=\"rIdStyles\" \
-Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>\
-<Relationship Id=\"rIdNumbering\" \
-Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>\
-</Relationships>";
+/// The document's relationships: its styles, its numbering, and each web
+/// link (`rIdL1`, `rIdL2`, …).
+fn document_rels(links: &[String]) -> String {
+    let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let mut s = format!(
+        "{XML}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+         <Relationship Id=\"rIdStyles\" Type=\"{rel}/styles\" Target=\"styles.xml\"/>\
+         <Relationship Id=\"rIdNumbering\" Type=\"{rel}/numbering\" Target=\"numbering.xml\"/>"
+    );
+    for (i, url) in links.iter().enumerate() {
+        let _ = write!(
+            s,
+            "<Relationship Id=\"rIdL{}\" Type=\"{rel}/hyperlink\" Target=\"{}\" TargetMode=\"External\"/>",
+            i + 1,
+            escape(url)
+        );
+    }
+    s.push_str("</Relationships>");
+    s
+}
 
 /// Paragraph and character styles, named as Word names its own so its
 /// navigation pane and table of contents pick the headings up.
@@ -149,6 +162,8 @@ fn styles(lang: &str) -> String {
         "<w:style w:type=\"character\" w:styleId=\"CodeChar\"><w:name w:val=\"Inline Code\"/><w:rPr>\
          <w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"20\"/>\
          <w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F4F4F2\"/></w:rPr></w:style>\
+         <w:style w:type=\"character\" w:styleId=\"Hyperlink\"><w:name w:val=\"Hyperlink\"/><w:rPr>\
+         <w:color w:val=\"1D4ED8\"/><w:u w:val=\"single\"/></w:rPr></w:style>\
          <w:style w:type=\"character\" w:styleId=\"MathChar\"><w:name w:val=\"Math\"/><w:rPr>\
          <w:rFonts w:ascii=\"Cambria Math\" w:hAnsi=\"Cambria Math\"/><w:i/></w:rPr></w:style>\
          </w:styles>",
@@ -180,11 +195,14 @@ struct Fmt {
     shade: Option<String>,
 }
 
-struct Writer {
+struct Writer<'a> {
+    doc: &'a Document,
     numbering: Numbering,
     body: String,
     /// Each list: whether it is ordered, its first number and its level.
     lists: Vec<(bool, u64, usize)>,
+    /// Web links, by relationship number.
+    links: Vec<String>,
 }
 
 /// Bullets and numbers for every level, and one instance per list, so
@@ -222,7 +240,7 @@ fn numbering_part(lists: &[(bool, u64, usize)]) -> String {
     s
 }
 
-impl Writer {
+impl Writer<'_> {
     fn title_block(&mut self, doc: &Document) {
         let Some(fm) = &doc.front_matter else { return };
         if let Some(t) = fm.get("title") {
@@ -255,11 +273,14 @@ impl Writer {
             BlockKind::Heading { level, content, .. } => {
                 let style = format!("Heading{}", level.clamp(&1, &6));
                 let _ = write!(self.body, "<w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr>");
+                // A hidden bookmark, for `#anchor` links to go to.
+                let id = b.span.start;
+                let _ = write!(self.body, "<w:bookmarkStart w:id=\"{id}\" w:name=\"{}\"/>", bookmark(id));
                 if let Some(n) = self.numbering.blocks.get(&b.span.start) {
                     run(&mut self.body, &format!("{n} "), &Fmt::default());
                 }
                 self.inlines(content, &Fmt::default());
-                self.body.push_str("</w:p>");
+                let _ = write!(self.body, "<w:bookmarkEnd w:id=\"{id}\"/></w:p>");
             }
             BlockKind::CodeBlock { code, .. } => {
                 for line in code.trim_end_matches('\n').split('\n') {
@@ -468,7 +489,22 @@ impl Writer {
                 };
                 self.inlines(children, &f);
             }
-            InlineKind::Link { children, .. } => self.inlines(children, fmt),
+            InlineKind::Link { url, children } => {
+                let target = if url.starts_with('#') {
+                    // The heading the editor goes to; text when there is none.
+                    match crate::outline::anchor_target(self.doc, url) {
+                        Some(at) => format!(" w:anchor=\"{}\"", bookmark(at)),
+                        None => return self.inlines(children, fmt),
+                    }
+                } else {
+                    self.links.push(url.clone());
+                    format!(" r:id=\"rIdL{}\"", self.links.len())
+                };
+                let _ = write!(self.body, "<w:hyperlink{target}>");
+                let linked = if fmt.style.is_some() { fmt.clone() } else { with(&|f| f.style = Some("Hyperlink")) };
+                self.inlines(children, &linked);
+                self.body.push_str("</w:hyperlink>");
+            }
             InlineKind::Image { alt, .. } => run(&mut self.body, alt, fmt),
             InlineKind::Ref(label) => {
                 let text = self.numbering.targets.get(label).map_or_else(|| format!("@{label}"), |t| t.text.clone());
@@ -477,6 +513,11 @@ impl Writer {
             InlineKind::FootnoteRef(_) => {}
         }
     }
+}
+
+/// The hidden bookmark on the heading starting at `at`.
+fn bookmark(at: usize) -> String {
+    format!("_h{at}")
 }
 
 /// A cell whose content is all one background color: that color as the
@@ -663,7 +704,7 @@ mod tests {
             d.contains("<w:pStyle w:val=\"Title\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Q4 &lt;Plan&gt;</w:t>"),
             "{d}"
         );
-        assert!(d.contains("<w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t xml:space=\"preserve\">1 </w:t></w:r><w:r><w:t xml:space=\"preserve\">Goals</w:t>"), "{d}");
+        assert!(d.contains("<w:pStyle w:val=\"Heading1\"/></w:pPr><w:bookmarkStart w:id=\"36\" w:name=\"_h36\"/><w:r><w:t xml:space=\"preserve\">1 </w:t></w:r><w:r><w:t xml:space=\"preserve\">Goals</w:t>"), "{d}");
         assert!(d.contains("<w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">bold</w:t></w:r>"), "{d}");
         assert!(d.contains("<w:rPr><w:i/><w:iCs/></w:rPr><w:t xml:space=\"preserve\">it</w:t>"), "{d}");
         assert!(
@@ -738,6 +779,22 @@ mod tests {
                 .sum();
             assert_eq!(spans, 3, "{row}");
         }
+    }
+
+    #[test]
+    fn links_go_to_pages_and_headings() {
+        let files = unzip(&to_docx(&parse(
+            "See [the site](https://x.org/a?b=1&c=2), [plan](#plan) and [gone](#gone).\n\n# Plan\n",
+        )));
+        let part = |name: &str| files.iter().find(|(n, _)| n == name).unwrap().1.clone();
+        let d = part("word/document.xml");
+        assert!(d.contains("<w:hyperlink r:id=\"rIdL1\"><w:r><w:rPr><w:rStyle w:val=\"Hyperlink\"/></w:rPr><w:t xml:space=\"preserve\">the site</w:t></w:r></w:hyperlink>"), "{d}");
+        let at = "See [the site](https://x.org/a?b=1&c=2), [plan](#plan) and [gone](#gone).\n\n".len();
+        assert!(d.contains(&format!("<w:hyperlink w:anchor=\"_h{at}\">")), "{d}");
+        assert!(d.contains(&format!("<w:bookmarkStart w:id=\"{at}\" w:name=\"_h{at}\"/>")), "{d}");
+        assert!(d.contains("<w:t xml:space=\"preserve\">gone</w:t>") && d.matches("<w:hyperlink").count() == 2, "{d}");
+        let rels = part("word/_rels/document.xml.rels");
+        assert!(rels.contains("Id=\"rIdL1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"https://x.org/a?b=1&amp;c=2\" TargetMode=\"External\""), "{rels}");
     }
 
     #[test]
