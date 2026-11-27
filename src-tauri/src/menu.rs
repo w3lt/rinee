@@ -9,6 +9,9 @@ use tauri::{AppHandle, Runtime};
 /// Ids of File > Open Recent items: this prefix and the index in the list.
 pub const RECENT: &str = "recent:";
 pub const CLEAR_RECENT: &str = "clear_recent";
+pub const NEW_WINDOW: &str = "new_window";
+/// Sent to every window, which each close once their changes are resolved.
+pub const QUIT: &str = "quit";
 
 /// Settings shown with a check mark; they are on unless `checked` says
 /// otherwise, except those in `OFF_BY_DEFAULT`.
@@ -57,7 +60,7 @@ pub fn build<R: Runtime>(
         .separator()
         // Not the predefined Quit, which exits without asking about
         // unsaved changes.
-        .item(&item("quit", "Quit rinee", Some("CmdOrCtrl+Q"))?)
+        .item(&item(QUIT, "Quit rinee", Some("CmdOrCtrl+Q"))?)
         .build()?;
 
     let starters = SubmenuBuilder::new(app, "New from Template")
@@ -67,6 +70,7 @@ pub fn build<R: Runtime>(
         .build()?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&item("new", "New", Some("CmdOrCtrl+N"))?)
+        .item(&item(NEW_WINDOW, "New Window", Some("CmdOrCtrl+Shift+N"))?)
         .item(&starters)
         .item(&item("open", "Open…", Some("CmdOrCtrl+O"))?)
         .item(&open_recent(app, recent)?)

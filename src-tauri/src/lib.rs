@@ -265,6 +265,19 @@ fn active_window<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<String> {
     focused.or_else(|| windows.iter().next()).map(|(label, _)| label.clone())
 }
 
+/// Opens another window with an empty document; returns its label.
+fn new_window<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<String, String> {
+    let windows = app.webview_windows();
+    let label = (2..).map(|n| format!("doc-{n}")).find(|l| !windows.contains_key(l)).unwrap_or_default();
+    tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::default())
+        .title("rinee")
+        .inner_size(1000.0, 820.0)
+        .min_inner_size(480.0, 360.0)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(label)
+}
+
 /// Menu items that the app handles itself rather than the frontend; the
 /// rest go to the active window.
 fn on_menu<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) {
@@ -277,6 +290,12 @@ fn on_menu<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) {
         }
     } else if id == menu::CLEAR_RECENT {
         let _ = set_recent(app, Vec::new());
+    } else if id == menu::NEW_WINDOW {
+        let _ = new_window(app);
+    } else if id == menu::QUIT {
+        for label in app.webview_windows().keys() {
+            let _ = app.emit_to(label, "menu", id);
+        }
     } else {
         let _ = app.emit_to(&window, "menu", id);
     }

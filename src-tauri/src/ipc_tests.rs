@@ -184,6 +184,19 @@ fn recent_documents() {
     crate::on_menu(app.handle(), "recent:1");
     assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap(), "\"/w/plan/notes.md\"");
 
+    // New Window opens another; Quit goes to every window.
+    crate::on_menu(app.handle(), "new_window");
+    let other = app.get_webview_window("doc-2").expect("new window");
+    let (tx, rx) = std::sync::mpsc::channel();
+    for window in [&w, &other] {
+        let (tx, label) = (tx.clone(), window.label().to_owned());
+        window.listen("menu", move |e| tx.send((label.clone(), e.payload().to_owned())).unwrap());
+    }
+    crate::on_menu(app.handle(), "quit");
+    let mut got: Vec<(String, String)> = rx.try_iter().collect();
+    got.sort();
+    assert_eq!(got, [("doc-2".to_owned(), "\"quit\"".to_owned()), ("main".to_owned(), "\"quit\"".to_owned())]);
+
     crate::on_menu(app.handle(), "clear_recent");
     assert!(app.state::<AppState>().recent.lock().unwrap().is_empty());
     assert_eq!(std::fs::read_to_string(dir.join("recent.json")).unwrap(), "[]");
