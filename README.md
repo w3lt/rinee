@@ -70,7 +70,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **⌘B / ⌘I / ⌘E / ⌘M / ⌘K** toggle bold, italic, code, math and links; **⌘⇧X** and **⌘⇧H** strike through and highlight. **⌘⇧C** colors the selection. **⌘1–6** set a heading level and **⌘0** clears it.
 - **⌘-click** opens a link; clicking a checkbox toggles the task. Pasting a URL over selected text links it.
 - **⌘F** finds, **⌘⌥F** replaces, **⌘G** / **⌘⇧G** step through matches.
-- In a table, **Tab** / **⇧Tab** move between cells, and Tab in the last cell adds a row. **⌘⌥T** lines up the columns.
+- In a table, **Tab** / **⇧Tab** move between cells, Tab in the last cell or **Enter** in any row adds a row, and **⌘⌥T** lines up the columns.
 - **⌘=** / **⌘-** zoom the text in and out; **⌘⇧0** returns to actual size.
 - The **Insert** menu adds tables, math and code blocks, footnotes, callouts and theorem-like environments, with the caret placed inside.
 - **⌘⇧O** shows the outline. Sections, figures, tables and equations are numbered as in the PDF, and references read as what they point to ("Table 2"). A reference to a missing label is underlined in red.
