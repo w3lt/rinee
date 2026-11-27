@@ -240,6 +240,57 @@ pub fn move_lines(buf: &mut Buffer, up: bool) -> bool {
     true
 }
 
+/// Moves the section holding the caret (its heading and all up to the
+/// next heading of its level or above) before the previous section of its
+/// level (`up`) or after the next, never out of its parent. The caret moves
+/// with it. False when there is no such section.
+pub fn move_section(buf: &mut Buffer, doc: &Document, up: bool) -> bool {
+    let src = buf.text();
+    let caret = buf.selection().head;
+    let heads: Vec<(usize, u8)> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.kind {
+            BlockKind::Heading { level, .. } => Some((b.span.start, *level)),
+            _ => None,
+        })
+        .collect();
+    let Some(i) = heads.iter().rposition(|&(at, _)| at <= caret) else { return false };
+    let level = heads[i].1;
+    // Where the section starting at heading `j` ends.
+    let end = |j: usize| heads[j + 1..].iter().find(|h| h.1 <= heads[j].1).map_or(src.len(), |h| h.0);
+    let (first, second) = if up {
+        let Some(p) = heads[..i].iter().rposition(|h| h.1 <= level) else { return false };
+        if heads[p].1 != level {
+            return false;
+        }
+        (p, i)
+    } else {
+        let e = end(i);
+        let Some(n) = heads.iter().position(|h| h.0 == e) else { return false };
+        if heads[n].1 != level {
+            return false;
+        }
+        (i, n)
+    };
+    let (a, b, stop) = (heads[first].0, heads[second].0, end(second));
+    let (mut later, mut earlier) = (src[b..stop].to_owned(), src[a..b].to_owned());
+    // The document's last section may end without a blank line: give it
+    // one, and end the document as it ended before.
+    if !later.ends_with("\n\n") {
+        let newlines = |s: &str| s.len() - s.trim_end_matches('\n').len();
+        let at_end = newlines(&later);
+        later.truncate(later.len() - at_end);
+        later.push_str("\n\n");
+        earlier.truncate(earlier.len() - newlines(&earlier));
+        earlier.push_str(&"\n".repeat(at_end));
+    }
+    let caret = if up { a + (caret - b) } else { a + later.len() + (caret - a) };
+    let text = format!("{later}{earlier}");
+    buf.replace_with_selection(a..stop, &text, Selection::caret(caret), EditKind::Other);
+    true
+}
+
 /// Whether `line` is a table's `| --- | :-: |` line.
 fn is_delimiter_row(line: &str) -> bool {
     let t = line.trim();
@@ -919,6 +970,27 @@ mod tests {
         let one = "| a‸ |\n|---|\n| 1 |";
         assert_eq!(run(one, |b, d| assert!(!delete_column(b, d))), one.replace('‸', "|"));
         assert_eq!(run("text‸", |b, d| assert!(!insert_column(b, d, false))), "text|");
+    }
+
+    #[test]
+    fn sections_move_past_their_siblings() {
+        let doc = "# A\n\na\n\n## A1\n\nx\n\n# B‸\n\nb\n\n# C\n\nc";
+        let up = |t: &str| run(t, |b, d| assert!(move_section(b, d, true)));
+        let down = |t: &str| run(t, |b, d| assert!(move_section(b, d, false)));
+        // A section takes its subsections along, and the caret.
+        assert_eq!(up(doc), "# B|\n\nb\n\n# A\n\na\n\n## A1\n\nx\n\n# C\n\nc");
+        // The last section gets a blank line to stand apart; the end keeps none.
+        assert_eq!(down(doc), "# A\n\na\n\n## A1\n\nx\n\n# C\n\nc\n\n# B|\n\nb");
+        assert_eq!(up(&down(doc).replace('|', "‸")), doc.replace('‸', "|"));
+        // Not past the parent, nor past the edges.
+        let sub = "# A\n\n## A1‸\n\nx\n\n# B\n\nb";
+        assert_eq!(run(sub, |b, d| assert!(!move_section(b, d, true))), sub.replace('‸', "|"));
+        assert_eq!(run(sub, |b, d| assert!(!move_section(b, d, false))), sub.replace('‸', "|"));
+        let top = "Intro‸\n\n# A\n\na";
+        assert_eq!(run(top, |b, d| assert!(!move_section(b, d, false))), top.replace('‸', "|"));
+        // A heading-like line in code is not a heading.
+        let code = "# A\n\n```\n# not\n```\n\n# B‸\n";
+        assert_eq!(up(code), "# B|\n\n# A\n\n```\n# not\n```\n");
     }
 
     #[test]
