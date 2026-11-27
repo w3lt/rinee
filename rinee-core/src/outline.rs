@@ -37,26 +37,47 @@ pub fn outline(doc: &Document, numbering: &Numbering) -> Vec<Entry> {
 /// take `-1`, `-2`, as on GitHub). Returns where the heading starts.
 pub fn anchor_target(doc: &Document, anchor: &str) -> Option<usize> {
     let anchor = anchor.strip_prefix('#')?;
-    let headings = || {
-        doc.blocks.iter().filter_map(|b| match &b.kind {
-            BlockKind::Heading { content, label, .. } => Some((b.span.start, content, label)),
+    let labelled = doc.blocks.iter().find_map(|b| match &b.kind {
+        BlockKind::Heading { label: Some(l), .. } if l == anchor => Some(b.span.start),
+        _ => None,
+    });
+    labelled.or_else(|| slugs(doc).into_iter().find(|(_, s)| s == anchor).map(|(start, _)| start))
+}
+
+/// An id for each top-level heading, by where it starts: its label, or else
+/// its slug, so `#anchor` links reach it in HTML.
+pub fn heading_ids(doc: &Document) -> Vec<(usize, String)> {
+    let slugs = slugs(doc);
+    let mut slugs = slugs.into_iter();
+    doc.blocks
+        .iter()
+        .filter_map(|b| match &b.kind {
+            BlockKind::Heading { label, .. } => {
+                let (start, slug) = slugs.next()?;
+                Some((start, label.clone().unwrap_or(slug)))
+            }
             _ => None,
         })
-    };
-    if let Some((start, ..)) = headings().find(|(_, _, l)| l.as_deref() == Some(anchor)) {
-        return Some(start);
-    }
+        .filter(|(_, id)| !id.is_empty())
+        .collect()
+}
+
+/// Each top-level heading's slug, made unique as GitHub does.
+fn slugs(doc: &Document) -> Vec<(usize, String)> {
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for (start, content, _) in headings() {
-        let base = slug(&plain_text(content));
-        let n = seen.entry(base.clone()).or_insert(0);
-        let slug = if *n == 0 { base } else { format!("{base}-{n}") };
-        *n += 1;
-        if slug == anchor {
-            return Some(start);
-        }
-    }
-    None
+    doc.blocks
+        .iter()
+        .filter_map(|b| match &b.kind {
+            BlockKind::Heading { content, .. } => {
+                let base = slug(&plain_text(content));
+                let n = seen.entry(base.clone()).or_insert(0);
+                let slug = if *n == 0 { base } else { format!("{base}-{n}") };
+                *n += 1;
+                Some((b.span.start, slug))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// A heading's text as GitHub makes it an anchor: lower case, spaces as
@@ -109,6 +130,8 @@ mod tests {
         assert_eq!(anchor_target(&doc, "#größe--maße"), Some(at("# Größe")));
         assert_eq!(anchor_target(&doc, "#missing"), None);
         assert_eq!(anchor_target(&doc, "intro"), None);
+        let ids: Vec<String> = heading_ids(&doc).into_iter().map(|(_, id)| id).collect();
+        assert_eq!(ids, ["i", "next-steps-now", "next-steps-now-1", "größe--maße"]);
     }
 
     #[test]
