@@ -731,6 +731,19 @@ fn on_menu(ui: Ui, id: &str) {
         "math" => fmt(Format::Math),
         "link" => fmt(Format::Link),
         "color" => ui.picker.set(true),
+        t if t.starts_with("table_") => {
+            use crate::editor::TableOp;
+            let op = match t {
+                "table_column_before" => TableOp::ColumnBefore,
+                "table_column_after" => TableOp::ColumnAfter,
+                "table_delete_column" => TableOp::DeleteColumn,
+                "table_delete_row" => TableOp::DeleteRow,
+                _ => return,
+            };
+            if !ed.borrow_mut().table_edit(op) {
+                flash(ui, "Put the caret in a table. Its header row and its last column stay.".to_owned());
+            }
+        }
         "format_table" => {
             if !ed.borrow_mut().format_table() {
                 flash(

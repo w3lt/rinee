@@ -82,6 +82,15 @@ enum Res {
     Failed(String),
 }
 
+/// Changes to a table's columns and rows.
+#[derive(Clone, Copy, Debug)]
+pub enum TableOp {
+    ColumnBefore,
+    ColumnAfter,
+    DeleteColumn,
+    DeleteRow,
+}
+
 /// Formatting commands from the menu or shortcuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -402,6 +411,24 @@ impl Editor {
 
     /// Lines up the columns of the table holding the caret; false when
     /// there is none to format.
+    /// Changes the columns or rows of the table holding the caret; false
+    /// when there is no table, or nothing it can take away.
+    pub fn table_edit(&mut self, op: TableOp) -> bool {
+        self.sync_selection();
+        self.parse();
+        let done = match op {
+            TableOp::ColumnBefore => edit::insert_column(&mut self.buf, &self.doc, true),
+            TableOp::ColumnAfter => edit::insert_column(&mut self.buf, &self.doc, false),
+            TableOp::DeleteColumn => edit::delete_column(&mut self.buf, &self.doc),
+            TableOp::DeleteRow => edit::delete_row(&mut self.buf, &self.doc),
+        };
+        if done {
+            self.after_edit();
+        }
+        self.focus();
+        done
+    }
+
     pub fn format_table(&mut self) -> bool {
         self.sync_selection();
         self.parse();
