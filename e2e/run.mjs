@@ -293,6 +293,23 @@ try {
   await test("deleting a line takes the markers of what it empties", "a\n\none **two**|", () => key("Backspace", { cmd: true, commands: ["DeleteToBeginningOfLine"] }), "a\n\n|");
   await test("delete forward", "a|bc", () => key("Delete"), "a|c");
 
+  console.log("input methods");
+  // Composing as an input method does: the marked text is replaced as keys
+  // come, then committed.
+  const compose = async (...steps) => {
+    for (const t of steps.slice(0, -1)) {
+      await send("Input.imeSetComposition", { text: t, selectionStart: t.length, selectionEnd: t.length });
+      await sleep(20);
+    }
+    await send("Input.insertText", { text: steps[steps.length - 1] });
+    await sleep(30);
+  };
+  await test("a Vietnamese word composed with Telex", "Ti|", () => compose("ê", "ên", "ếng", "ếng"), "Tiếng|");
+  await test("Japanese kana committed as kanji", "a |b", () => compose("に", "にほ", "にほん", "日本"), "a 日本|b");
+  await test("composing inside bold text", "**bo|ld**", () => compose("ư", "ươ", "ươ"), "**boươ|ld**");
+  await test("composing at the end of bold text", "**bold|**", () => compose("ă", "ắ", "ắ"), "**boldắ|**");
+  await test("composing over a selection replaces it", "a |bc| d", () => compose("か", "かな", "仮名"), "a 仮名| d");
+
   console.log("enter");
   await test("enter makes a paragraph", "one|", () => key("Enter"), "one\n\n|");
   await test("enter then type", "one|", async () => { await key("Enter"); await type("two"); }, "one\n\ntwo|");
