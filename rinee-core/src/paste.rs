@@ -1,0 +1,507 @@
+//! Markdown for pasted HTML: what a web page, an email or a word processor
+//! puts on the clipboard. The host parses the HTML (a browser does that
+//! best) into `Node`s; this turns them into the document's Markdown.
+
+/// Parsed HTML: elements with lower-case tag and attribute names.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Node {
+    Text(String),
+    Element { tag: String, attrs: Vec<(String, String)>, children: Vec<Node> },
+}
+
+impl Node {
+    pub fn element(tag: &str, attrs: &[(&str, &str)], children: Vec<Node>) -> Node {
+        Node::Element {
+            tag: tag.to_owned(),
+            attrs: attrs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+            children,
+        }
+    }
+
+    pub fn text(t: &str) -> Node {
+        Node::Text(t.to_owned())
+    }
+}
+
+/// Whether the HTML carries formatting plain text lacks. Code editors put
+/// colored spans on the clipboard: their plain text is the better paste.
+pub fn has_formatting(nodes: &[Node]) -> bool {
+    nodes.iter().any(|n| match n {
+        Node::Text(_) => false,
+        Node::Element { tag, attrs, children } => {
+            let marked = match tag.as_str() {
+                "b" | "strong" => !style_says(attrs, "font-weight", &["normal", "400"]),
+                "em" | "i" | "a" | "code" | "pre" | "ul" | "ol" | "table" | "blockquote" | "del" | "s" | "strike"
+                | "mark" | "hr" | "img" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => true,
+                _ => bold(attrs) || italic(attrs),
+            };
+            marked || has_formatting(children)
+        }
+    })
+}
+
+/// The Markdown for `nodes`, blocks separated by blank lines.
+pub fn to_markdown(nodes: &[Node]) -> String {
+    let mut blocks = Vec::new();
+    Blocks.collect(nodes, &mut blocks);
+    blocks.join("\n\n")
+}
+
+struct Blocks;
+
+impl Blocks {
+    /// Appends the blocks `nodes` make; runs of inline content between block
+    /// elements make paragraphs.
+    fn collect(&self, nodes: &[Node], out: &mut Vec<String>) {
+        let mut run: Vec<&Node> = Vec::new();
+        let flush = |run: &mut Vec<&Node>, out: &mut Vec<String>| {
+            let text = paragraph(&inline_of(run));
+            if !text.is_empty() {
+                out.push(text);
+            }
+            run.clear();
+        };
+        for n in nodes {
+            let Node::Element { tag, attrs, children } = n else {
+                run.push(n);
+                continue;
+            };
+            match tag.as_str() {
+                "script" | "style" | "head" | "title" | "meta" | "link" | "template" => {}
+                "p" | "div" | "section" | "article" | "header" | "footer" | "main" | "body" | "html" | "center"
+                | "figure" | "figcaption" | "dl" | "dd" | "dt" => {
+                    flush(&mut run, out);
+                    self.collect(children, out);
+                }
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                    flush(&mut run, out);
+                    let level = usize::from(tag.as_bytes()[1] - b'0');
+                    let text = single_line(&inline_of(&children.iter().collect::<Vec<_>>()));
+                    if !text.is_empty() {
+                        out.push(format!("{} {text}", "#".repeat(level)));
+                    }
+                }
+                "ul" | "ol" => {
+                    flush(&mut run, out);
+                    let list = self.list(tag == "ol", attrs, children);
+                    if !list.is_empty() {
+                        out.push(list);
+                    }
+                }
+                "blockquote" => {
+                    flush(&mut run, out);
+                    let mut inner = Vec::new();
+                    self.collect(children, &mut inner);
+                    let quoted =
+                        inner.join("\n\n").lines().map(|l| format!("> {l}").trim_end().to_owned()).collect::<Vec<_>>();
+                    if !quoted.is_empty() {
+                        out.push(quoted.join("\n"));
+                    }
+                }
+                "pre" => {
+                    flush(&mut run, out);
+                    out.push(code_block(n));
+                }
+                "table" => {
+                    flush(&mut run, out);
+                    if let Some(t) = table(children) {
+                        out.push(t);
+                    }
+                }
+                "hr" => {
+                    flush(&mut run, out);
+                    out.push("---".to_owned());
+                }
+                _ => run.push(n),
+            }
+        }
+        flush(&mut run, out);
+    }
+
+    fn list(&self, ordered: bool, attrs: &[(String, String)], items: &[Node]) -> String {
+        let mut n: u64 = attr(attrs, "start").and_then(|s| s.parse().ok()).unwrap_or(1);
+        let mut out = Vec::new();
+        for item in items {
+            let Node::Element { tag, children, .. } = item else { continue };
+            if tag != "li" {
+                continue;
+            }
+            let marker = if ordered { format!("{n}. ") } else { "- ".to_owned() };
+            n += 1;
+            let mut inner = Vec::new();
+            self.collect(children, &mut inner);
+            let body = inner.join("\n\n");
+            let pad = " ".repeat(marker.len());
+            let lines: Vec<String> = body
+                .lines()
+                .enumerate()
+                .map(|(i, l)| {
+                    if i == 0 {
+                        format!("{marker}{l}")
+                    } else if l.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{pad}{l}")
+                    }
+                })
+                .collect();
+            out.push(if lines.is_empty() { marker.trim_end().to_owned() } else { lines.join("\n") });
+        }
+        out.join("\n")
+    }
+}
+
+/// Inline Markdown for a run of nodes, its whitespace collapsed as HTML
+/// shows it; `\n` stands for a line break.
+fn inline_of(nodes: &[&Node]) -> String {
+    let mut out = String::new();
+    for n in nodes {
+        inline(n, &mut out);
+    }
+    out
+}
+
+fn inline(n: &Node, out: &mut String) {
+    match n {
+        Node::Text(t) => out.push_str(&escape(&collapse(t))),
+        Node::Element { tag, attrs, children } => {
+            let inner = || inline_of(&children.iter().collect::<Vec<_>>());
+            match tag.as_str() {
+                "br" => out.push('\n'),
+                "script" | "style" | "template" => {}
+                "b" | "strong" if !style_says(attrs, "font-weight", &["normal", "400"]) => wrap(out, "**", &inner()),
+                "em" | "i" | "cite" => wrap(out, "*", &inner()),
+                "del" | "s" | "strike" => wrap(out, "~~", &inner()),
+                "mark" => wrap(out, "==", &inner()),
+                "code" | "kbd" | "samp" => {
+                    let code = text_of(n);
+                    let code = code.trim();
+                    if !code.is_empty() {
+                        let ticks = if code.contains('`') { "``" } else { "`" };
+                        out.push_str(&format!("{ticks}{code}{ticks}"));
+                    }
+                }
+                "a" => {
+                    let text = inner();
+                    match attr(attrs, "href")
+                        .filter(|h| !h.is_empty() && !h.starts_with('#') && !h.starts_with("javascript:"))
+                    {
+                        Some(href) if !text.trim().is_empty() => {
+                            out.push_str(&format!(
+                                "[{}]({})",
+                                text.trim(),
+                                href.replace(' ', "%20").replace(')', "%29")
+                            ));
+                        }
+                        _ => out.push_str(&text),
+                    }
+                }
+                "img" => {
+                    if let Some(src) = attr(attrs, "src").filter(|s| !s.is_empty() && !s.starts_with("data:")) {
+                        let alt = attr(attrs, "alt").unwrap_or_default();
+                        out.push_str(&format!("![{}]({})", escape(&collapse(alt)), src.replace(' ', "%20")));
+                    }
+                }
+                _ if bold(attrs) && italic(attrs) => wrap(out, "***", &inner()),
+                _ if bold(attrs) => wrap(out, "**", &inner()),
+                _ if italic(attrs) => wrap(out, "*", &inner()),
+                _ => out.push_str(&inner()),
+            }
+        }
+    }
+}
+
+/// `text` between `mark`s, with spaces at its ends kept outside, where
+/// Markdown needs them.
+fn wrap(out: &mut String, mark: &str, text: &str) {
+    let trimmed = text.trim_matches(|c| c == ' ' || c == '\n');
+    if trimmed.is_empty() {
+        out.push_str(text);
+        return;
+    }
+    let lead = &text[..text.len() - text.trim_start_matches([' ', '\n']).len()];
+    let tail = &text[text.trim_end_matches([' ', '\n']).len()..];
+    out.push_str(&format!("{lead}{mark}{trimmed}{mark}{tail}"));
+}
+
+/// A paragraph from inline Markdown: spaces tidied, line breaks kept as
+/// hard breaks, and a line start that would begin a block escaped.
+fn paragraph(inline: &str) -> String {
+    let lines: Vec<String> = inline.split('\n').map(|l| line_start(l.trim())).filter(|l| !l.is_empty()).collect();
+    lines.join("\\\n")
+}
+
+fn single_line(inline: &str) -> String {
+    inline.split('\n').map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// Escapes what would start a heading, quote or list at a line's start.
+fn line_start(line: &str) -> String {
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    let ordered = digits > 0 && matches!(line.as_bytes().get(digits), Some(b'.' | b')'));
+    if ordered {
+        return format!("{}\\{}", &line[..digits], &line[digits..]);
+    }
+    match line.as_bytes().first() {
+        Some(b'#' | b'>' | b'-' | b'+' | b':') => format!("\\{line}"),
+        _ => line.to_owned(),
+    }
+}
+
+/// Collapses whitespace runs to one space, as HTML shows text.
+fn collapse(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    let mut space = false;
+    for c in t.chars() {
+        if c.is_whitespace() && c != '\u{a0}' {
+            space = true;
+        } else {
+            if space {
+                out.push(' ');
+            }
+            space = false;
+            out.push(if c == '\u{a0}' { ' ' } else { c });
+        }
+    }
+    if space {
+        out.push(' ');
+    }
+    out
+}
+
+/// Escapes what the editor would read as markup.
+fn escape(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    let mut prev: Option<char> = None;
+    for c in t.chars() {
+        let starts_word = prev.is_none_or(|p| !p.is_alphanumeric());
+        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '$' | '<' | '{') || (c == '@' && starts_word) {
+            out.push('\\');
+        }
+        // `~~` and `==` mark text; one alone does not.
+        if (c == '~' || c == '=') && prev == Some(c) {
+            out.push('\\');
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+    out
+}
+
+fn text_of(n: &Node) -> String {
+    match n {
+        Node::Text(t) => t.clone(),
+        Node::Element { tag, children, .. } if tag == "br" && children.is_empty() => "\n".to_owned(),
+        Node::Element { children, .. } => children.iter().map(text_of).collect(),
+    }
+}
+
+fn code_block(pre: &Node) -> String {
+    let lang = match pre {
+        Node::Element { attrs, children, .. } => {
+            let class = |a: &[(String, String)]| attr(a, "class").map(str::to_owned);
+            let inner = children.iter().find_map(|c| match c {
+                Node::Element { tag, attrs, .. } if tag == "code" => class(attrs),
+                _ => None,
+            });
+            inner
+                .or_else(|| class(attrs))
+                .and_then(|c| c.split_whitespace().find_map(|w| w.strip_prefix("language-").map(str::to_owned)))
+                .unwrap_or_default()
+        }
+        Node::Text(_) => String::new(),
+    };
+    let code = text_of(pre);
+    let code = code.trim_matches('\n');
+    let fence = if code.contains("```") { "~~~~" } else { "```" };
+    format!("{fence}{lang}\n{code}\n{fence}")
+}
+
+fn table(children: &[Node]) -> Option<String> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    rows_of(children, &mut rows);
+    let width = rows.iter().map(Vec::len).max()?;
+    if width == 0 {
+        return None;
+    }
+    let line = |cells: &[String]| {
+        let mut cells = cells.to_vec();
+        cells.resize(width, String::new());
+        format!("| {} |", cells.join(" | "))
+    };
+    let mut out = vec![line(&rows[0]), line(&vec!["---".to_owned(); width])];
+    out.extend(rows[1..].iter().map(|r| line(r)));
+    Some(out.join("\n"))
+}
+
+fn rows_of(nodes: &[Node], rows: &mut Vec<Vec<String>>) {
+    for n in nodes {
+        let Node::Element { tag, children, .. } = n else { continue };
+        match tag.as_str() {
+            "tr" => {
+                let cells = children
+                    .iter()
+                    .filter(|c| matches!(c, Node::Element { tag, .. } if tag == "td" || tag == "th"))
+                    .map(|c| match c {
+                        Node::Element { children, .. } => {
+                            single_line(&inline_of(&children.iter().collect::<Vec<_>>())).replace('|', "\\|")
+                        }
+                        Node::Text(_) => String::new(),
+                    })
+                    .collect();
+                rows.push(cells);
+            }
+            "thead" | "tbody" | "tfoot" => rows_of(children, rows),
+            _ => {}
+        }
+    }
+}
+
+fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+}
+
+/// Whether the `style` attribute sets `prop` to one of `values`.
+fn style_says(attrs: &[(String, String)], prop: &str, values: &[&str]) -> bool {
+    attr(attrs, "style").is_some_and(|s| {
+        s.split(';').filter_map(|d| d.split_once(':')).any(|(k, v)| {
+            k.trim().eq_ignore_ascii_case(prop) && values.iter().any(|w| v.trim().eq_ignore_ascii_case(w))
+        })
+    })
+}
+
+fn bold(attrs: &[(String, String)]) -> bool {
+    style_says(attrs, "font-weight", &["bold", "bolder", "600", "700", "800", "900"])
+}
+
+fn italic(attrs: &[(String, String)]) -> bool {
+    style_says(attrs, "font-style", &["italic", "oblique"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn el(tag: &str, children: Vec<Node>) -> Node {
+        Node::element(tag, &[], children)
+    }
+    fn t(s: &str) -> Node {
+        Node::text(s)
+    }
+
+    #[test]
+    fn inline_formatting_and_links() {
+        let html = [el(
+            "p",
+            vec![
+                t("Ship "),
+                el("strong", vec![t("today ")]),
+                t("or "),
+                el("em", vec![t("never")]),
+                t(", see "),
+                Node::element("a", &[("href", "https://x.org/a b")], vec![t("the plan")]),
+                t(" and "),
+                el("code", vec![t("cargo test")]),
+                t("."),
+            ],
+        )];
+        assert!(has_formatting(&html));
+        assert_eq!(
+            to_markdown(&html),
+            "Ship **today** or *never*, see [the plan](https://x.org/a%20b) and `cargo test`."
+        );
+    }
+
+    #[test]
+    fn text_that_looks_like_markup_stays_text() {
+        let html = [el("p", vec![t("Costs $5 *each*, mail me@x.org or @bob\n  [not a link]")])];
+        assert!(!has_formatting(&html));
+        assert_eq!(to_markdown(&html), "Costs \\$5 \\*each\\*, mail me@x.org or \\@bob \\[not a link\\]");
+        assert_eq!(
+            to_markdown(&[el("p", vec![t("# not a heading")]), el("p", vec![t("1. not a list")])]),
+            "\\# not a heading\n\n1\\. not a list"
+        );
+        let parsed = crate::parse(&to_markdown(&html));
+        assert!(matches!(&parsed.blocks[0].kind, crate::ast::BlockKind::Paragraph(_)));
+    }
+
+    #[test]
+    fn headings_lists_and_quotes() {
+        let html = [
+            el("h2", vec![t("Plan")]),
+            el(
+                "ul",
+                vec![
+                    el("li", vec![t("one")]),
+                    el("li", vec![t("two"), Node::element("ol", &[("start", "3")], vec![el("li", vec![t("deep")])])]),
+                ],
+            ),
+            el("blockquote", vec![el("p", vec![t("Quoted")]), el("p", vec![t("twice")])]),
+            el("hr", vec![]),
+        ];
+        assert_eq!(to_markdown(&html), "## Plan\n\n- one\n- two\n\n  3. deep\n\n> Quoted\n>\n> twice\n\n---");
+    }
+
+    #[test]
+    fn code_blocks_and_tables() {
+        let pre =
+            el("pre", vec![Node::element("code", &[("class", "language-rust")], vec![t("fn main() {\n    *x\n}\n")])]);
+        assert_eq!(to_markdown(&[pre]), "```rust\nfn main() {\n    *x\n}\n```");
+        let table = el(
+            "table",
+            vec![el(
+                "tbody",
+                vec![
+                    el("tr", vec![el("th", vec![t("Tool")]), el("th", vec![t("Time")])]),
+                    el("tr", vec![el("td", vec![el("b", vec![t("Ours")])]), el("td", vec![t("1.2s | fast")])]),
+                ],
+            )],
+        );
+        assert_eq!(to_markdown(&[table]), "| Tool | Time |\n| --- | --- |\n| **Ours** | 1.2s \\| fast |");
+    }
+
+    #[test]
+    fn google_docs_and_code_editors() {
+        // Google Docs wraps everything in a bold that is not, and marks
+        // formatting with styles.
+        let docs = [Node::element(
+            "b",
+            &[("style", "font-weight:normal;"), ("id", "docs-internal-guid-1")],
+            vec![el(
+                "p",
+                vec![
+                    Node::element("span", &[("style", "font-weight:700")], vec![t("Bold")]),
+                    t(" and "),
+                    Node::element("span", &[("style", "font-style:italic")], vec![t("italic")]),
+                ],
+            )],
+        )];
+        assert!(has_formatting(&docs));
+        assert_eq!(to_markdown(&docs), "**Bold** and *italic*");
+        // VS Code: colored spans only, so plain text is pasted instead.
+        let code = [el(
+            "div",
+            vec![
+                Node::element("span", &[("style", "color: #569cd6;")], vec![t("let")]),
+                t(" x = 1;"),
+                el("br", vec![]),
+            ],
+        )];
+        assert!(!has_formatting(&code));
+    }
+
+    #[test]
+    fn line_breaks_and_images() {
+        let html = [el(
+            "p",
+            vec![
+                t("one"),
+                el("br", vec![]),
+                t("two"),
+                Node::element("img", &[("src", "https://x.org/c.png"), ("alt", "Chart")], vec![]),
+                Node::element("img", &[("src", "data:image/png;base64,AAAA")], vec![]),
+            ],
+        )];
+        assert_eq!(to_markdown(&html), "one\\\ntwo![Chart](https://x.org/c.png)");
+    }
+}

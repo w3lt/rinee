@@ -12,6 +12,7 @@ pub mod html;
 pub mod inline;
 pub mod locale;
 pub mod outline;
+pub mod paste;
 pub mod refs;
 pub mod starters;
 pub mod templates;
