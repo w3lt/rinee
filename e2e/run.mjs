@@ -669,6 +669,7 @@ try {
           return 2;
         }
         if (cmd === "export_pdf") return [];
+        if (cmd === "print_pdf") return preset("printWarnings", []);
         if (cmd === "clipboard_text") return "<b>bold</b> *as typed*";
         if (cmd === "format_citations") {
           if (args.bibliography === "gone.bib") throw "gone.bib: not found";
@@ -833,6 +834,19 @@ try {
     const ok = text === want && edited === !clean;
     results.push(ok);
     console.log(ok ? `  ok  Revert to Saved, answered ${answer}` : `FAIL  Revert to Saved, answered ${answer} (${JSON.stringify(text)}, edited=${edited})`);
+  }
+  {
+    // Print sends the document, and says when the PDF has warnings.
+    await reloadApp({ disk: "# Plan", printWarnings: ["image x.png was not found"] });
+    await openFile("/docs/p.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "print" })`);
+    await sleep(100);
+    const args = await evaluate("JSON.stringify(__args.print_pdf)");
+    const msg = await evaluate("document.querySelector('.status-msg').textContent");
+    const ok = args === JSON.stringify({ markdown: "# Plan", docPath: "/docs/p.md", title: "p.md" })
+      && msg === "Printing with 1 warning(s): image x.png was not found";
+    results.push(ok);
+    console.log(ok ? "  ok  Print sends the document as a PDF" : `FAIL  Print sends the document (${args}, ${msg})`);
   }
   {
     // Show in Finder: an untitled document says to save first; a saved one asks the backend.
