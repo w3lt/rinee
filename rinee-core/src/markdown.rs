@@ -9,12 +9,15 @@ use crate::refs::Numbering;
 /// The document as Markdown other tools read, image paths rewritten by
 /// `image_url` (to be found from where the file is saved).
 pub fn export(src: &str, doc: &Document, image_url: &dyn Fn(&str) -> String) -> String {
+    let numbering = crate::refs::numbering(doc);
+    // GitHub makes anchors of the headings as written: numbered.
+    let slugs = crate::outline::slugs_with(doc, |start| numbering.blocks.get(&start).cloned()).into_iter().collect();
     let w = Writer {
         src,
         doc,
         image_url,
-        numbering: crate::refs::numbering(doc),
-        slugs: crate::outline::slugs(doc).into_iter().collect(),
+        numbering,
+        slugs,
         footnote_ids: footnote_ids(&doc.blocks),
         notes: Default::default(),
     };
@@ -66,7 +69,8 @@ fn attr(s: &str) -> String {
 
 /// `src[range]` with `edits` (spans inside it, none overlapping) made.
 fn apply(src: &str, range: Span, mut edits: Vec<(Span, String)>) -> String {
-    edits.sort_by_key(|(span, _)| span.start);
+    // An insertion goes before a rewrite starting where it is.
+    edits.sort_by_key(|(span, _)| (span.start, span.end));
     let mut out = String::with_capacity(range.len());
     let mut at = range.start;
     for (span, text) in edits {
@@ -124,9 +128,13 @@ impl Writer<'_> {
                         self.definitions(it, edits);
                     }
                 }
-                BlockKind::Heading { label: Some(label), .. } => {
-                    if let Some(span) = self.label_span(b, label) {
+                BlockKind::Heading { label, content, .. } => {
+                    if let Some(span) = label.as_ref().and_then(|l| self.label_span(b, l)) {
                         edits.push((span, String::new()));
+                    }
+                    // Numbered as in the PDF, so "Section 1.2" can be found.
+                    if let (Some(n), Some(first)) = (self.numbering.blocks.get(&b.span.start), content.first()) {
+                        edits.push((first.span.start..first.span.start, format!("{n} ")));
                     }
                 }
                 BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => self.blocks(bs, edits),
@@ -360,7 +368,7 @@ mod tests {
 
     #[test]
     fn standard_markdown_passes_through() {
-        let src = "# Title\n\nSome **bold** and *it*, `code`, [a link](x.md).\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+        let src = "---\nnumbering: false\n---\n# Title\n\nSome **bold** and *it*, `code`, [a link](x.md).\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
         assert_eq!(md(src), src);
     }
 
@@ -379,10 +387,14 @@ mod tests {
 
     #[test]
     fn references_read_as_in_the_pdf_and_labels_go() {
-        let src = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\nSee @sec-intro, [back](#sec-intro), @fig-a and @nobody.\n\n![A plot](p.png){#fig-a}\n";
+        let src = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\nSee @sec-intro, [back](#sec-intro), [up](#intro), @fig-a and @nobody.\n\n![A plot](p.png){#fig-a}\n";
         let out = md(src);
-        assert!(out.contains("# Intro\n"), "{out}");
-        assert!(out.contains("See [Section 1](#intro), [back](#intro), Figure 1 and @nobody."), "{out}");
+        // Headings are numbered as in the PDF, and GitHub's anchors with them.
+        assert!(out.contains("# 1 Intro\n"), "{out}");
+        assert!(
+            out.contains("See [Section 1](#1-intro), [back](#1-intro), [up](#1-intro), Figure 1 and @nobody."),
+            "{out}"
+        );
         // A figure's label that happens to be a heading's anchor stays a figure.
         let out = md("# Fig A\n\nSee @fig-a.\n\n![A plot](p.png){#fig-a}\n");
         assert!(out.contains("See Figure 1."), "{out}");

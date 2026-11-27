@@ -104,12 +104,19 @@ pub fn heading_ids(doc: &Document) -> Vec<(usize, String)> {
 
 /// Each top-level heading's slug, made unique as GitHub does.
 pub(crate) fn slugs(doc: &Document) -> Vec<(usize, String)> {
+    slugs_with(doc, |_| None)
+}
+
+/// The headings' anchors, each heading's text preceded by `number` of where
+/// it starts, if any (as an export writes a numbered heading).
+pub(crate) fn slugs_with(doc: &Document, number: impl Fn(usize) -> Option<String>) -> Vec<(usize, String)> {
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     doc.blocks
         .iter()
         .filter_map(|b| match &b.kind {
             BlockKind::Heading { content, .. } => {
-                let base = slug(&plain_text(content));
+                let text = plain_text(content);
+                let base = slug(&number(b.span.start).map_or(text.clone(), |n| format!("{n} {text}")));
                 let n = seen.entry(base.clone()).or_insert(0);
                 let slug = if *n == 0 { base } else { format!("{base}-{n}") };
                 *n += 1;

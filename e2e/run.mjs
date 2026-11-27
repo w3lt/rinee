@@ -1248,7 +1248,7 @@ try {
     const a = await evaluate("__args.write_file");
     const name = await evaluate("__args.dialog_save?.defaultPath");
     const ok = !!a && a.path === "/docs/out/plan.md" && name === "/docs/plan.md"
-      && a.text === "# Plan\n\nA <mark>key</mark> point, see [Section 1](#plan).\n\n![Chart](../img/a.png)\n\n*Figure 1: Chart*\n";
+      && a.text === "# 1 Plan\n\nA <mark>key</mark> point, see [Section 1](#1-plan).\n\n![Chart](../img/a.png)\n\n*Figure 1: Chart*\n";
     results.push(ok);
     console.log(ok ? "  ok  export Markdown saves standard Markdown" : `FAIL  export Markdown (${name} ${JSON.stringify(a)?.slice(0, 300)})`);
   }
