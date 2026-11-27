@@ -379,10 +379,12 @@ async fn save(save_as: bool) -> bool {
         let ed = ed.borrow();
         (ed.text().to_owned(), ed.path().map(str::to_owned))
     };
-    let path = match current.filter(|_| !save_as) {
+    let path = match current.clone().filter(|_| !save_as) {
         Some(p) => p,
         None => {
-            let default = current_default_name(".md");
+            // A new document is a rinee document; Save As keeps the file's own
+            // name and extension (a `.md` stays `.md`).
+            let default = current.unwrap_or_else(|| current_default_name(".rin"));
             match tauri::pick_save(tauri::MARKDOWN, Some(default), "Save Document").await {
                 Some(p) => p,
                 None => return false,

@@ -883,7 +883,17 @@ try {
     results.push(ok);
     console.log(ok ? `  ok  Export Typst to ${savePath}` : `FAIL  Export Typst to ${savePath} (${args}, ${msg})`);
   }
-  for (const [text, expected] of [["Notes\n\n## Q3 *Report*: draft\n", "Q3 Report draft.md"], ["Just text.", "Untitled.md"]]) {
+  {
+    // Save As keeps an open file's name and extension: a .md stays .md.
+    await reloadApp({ disk: "# Plan", savePath: null });
+    await openFile("/docs/a.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "save_as" })`);
+    await sleep(100);
+    const name = await evaluate("__args.dialog_save?.defaultPath");
+    results.push(name === "/docs/a.md");
+    console.log(name === "/docs/a.md" ? "  ok  Save As keeps a .md file's name" : `FAIL  Save As keeps a .md file's name (${name})`);
+  }
+  for (const [text, expected] of [["Notes\n\n## Q3 *Report*: draft\n", "Q3 Report draft.rin"], ["Just text.", "Untitled.rin"]]) {
     // A document not saved yet is offered a name from its first heading.
     await reloadApp({ savePath: null });
     await load(text);
