@@ -12,8 +12,8 @@ pub const CLEAR_RECENT: &str = "clear_recent";
 
 /// Settings shown with a check mark; they are on unless `checked` says
 /// otherwise, except those in `OFF_BY_DEFAULT`.
-pub const SETTINGS: [&str; 3] = ["toggle_auto_save", "toggle_pair_brackets", "toggle_spellcheck"];
-pub const OFF_BY_DEFAULT: [&str; 1] = ["toggle_auto_save"];
+pub const SETTINGS: [&str; 4] = ["toggle_auto_save", "toggle_focus_mode", "toggle_pair_brackets", "toggle_spellcheck"];
+pub const OFF_BY_DEFAULT: [&str; 2] = ["toggle_auto_save", "toggle_focus_mode"];
 
 /// The menu bar, with `recent` documents under File > Open Recent and the
 /// `SETTINGS` checked as `checked` says.
@@ -29,9 +29,13 @@ pub fn build<R: Runtime>(
         }
         b.build(app)
     };
-    let setting = |id: &str, text: &str| {
+    let setting = |id: &str, text: &str, accel: Option<&str>| {
         let default = !OFF_BY_DEFAULT.contains(&id);
-        CheckMenuItemBuilder::with_id(id, text).checked(checked.get(id).copied().unwrap_or(default)).build(app)
+        let mut b = CheckMenuItemBuilder::with_id(id, text).checked(checked.get(id).copied().unwrap_or(default));
+        if let Some(a) = accel {
+            b = b.accelerator(a);
+        }
+        b.build(app)
     };
 
     let app_menu = SubmenuBuilder::new(app, "rinee")
@@ -55,7 +59,7 @@ pub fn build<R: Runtime>(
         .separator()
         .item(&item("save", "Save", Some("CmdOrCtrl+S"))?)
         .item(&item("save_as", "Save As…", Some("CmdOrCtrl+Shift+S"))?)
-        .item(&setting("toggle_auto_save", "Auto Save")?)
+        .item(&setting("toggle_auto_save", "Auto Save", None)?)
         .separator()
         .item(&item("export_pdf", "Export PDF…", Some("CmdOrCtrl+Shift+E"))?)
         .item(&item("export_pdf_again", "Export PDF Again", Some("CmdOrCtrl+Alt+E"))?)
@@ -82,7 +86,7 @@ pub fn build<R: Runtime>(
         .item(&item("move_line_up", "Move Line Up", Some("Alt+Up"))?)
         .item(&item("move_line_down", "Move Line Down", Some("Alt+Down"))?)
         .separator()
-        .item(&setting("toggle_pair_brackets", "Pair Brackets")?)
+        .item(&setting("toggle_pair_brackets", "Pair Brackets", None)?)
         .build()?;
 
     let mut headings = SubmenuBuilder::new(app, "Heading");
@@ -146,7 +150,8 @@ pub fn build<R: Runtime>(
 
     let view = SubmenuBuilder::new(app, "View")
         .item(&item("toggle_outline", "Outline", Some("CmdOrCtrl+Shift+O"))?)
-        .item(&setting("toggle_spellcheck", "Check Spelling")?)
+        .item(&setting("toggle_focus_mode", "Focus Mode", Some("F8"))?)
+        .item(&setting("toggle_spellcheck", "Check Spelling", None)?)
         .separator()
         .item(&item("zoom_in", "Zoom In", Some("CmdOrCtrl+="))?)
         .item(&item("zoom_out", "Zoom Out", Some("CmdOrCtrl+-"))?)

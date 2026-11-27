@@ -93,6 +93,7 @@ fn main() {
         shown,
         [
             ("toggle_auto_save".to_owned(), false),
+            ("toggle_focus_mode".to_owned(), false),
             ("toggle_pair_brackets".to_owned(), true),
             ("toggle_spellcheck".to_owned(), true)
         ]
@@ -108,6 +109,7 @@ fn main() {
         shown,
         [
             ("toggle_auto_save".to_owned(), true),
+            ("toggle_focus_mode".to_owned(), false),
             ("toggle_pair_brackets".to_owned(), true),
             ("toggle_spellcheck".to_owned(), false)
         ]
