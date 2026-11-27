@@ -178,3 +178,19 @@ fn menu_settings_are_remembered_for_rebuilds() {
     assert_eq!(checked.get("toggle_spellcheck"), Some(&false));
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn citations_are_formatted_from_the_documents_folder() {
+    let (_app, w) = app();
+    let dir = temp_dir("cite");
+    std::fs::write(dir.join("refs.bib"), "@book{k, title = {T}, author = {Knuth, Donald}, year = {1984}}").unwrap();
+    let doc = dir.join("doc.md").to_string_lossy().into_owned();
+    let args =
+        |keys: Value| json!({ "docPath": doc, "bibliography": "refs.bib", "style": "apa", "lang": "en", "keys": keys });
+    let c = call(&w, "format_citations", args(json!(["k"]))).unwrap();
+    assert_eq!(c["cites"]["k"], "(Knuth, 1984)");
+    assert_eq!(c["entries"].as_array().map(Vec::len), Some(1));
+    let err = call(&w, "format_citations", args(json!(["nobody"]))).unwrap_err();
+    assert!(err.as_str().is_some_and(|e| e.contains("no entry nobody")), "{err}");
+    std::fs::remove_dir_all(dir).ok();
+}

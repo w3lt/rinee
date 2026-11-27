@@ -84,6 +84,31 @@ async fn export_pdf(markdown: String, doc_path: Option<String>, out_path: String
     .map_err(|e| vec![e.to_string()])?
 }
 
+/// Citations of `keys` (in the order the text cites them) and the
+/// bibliography, as HTML, for an export other than PDF.
+#[derive(Serialize)]
+struct Citations {
+    cites: HashMap<String, String>,
+    entries: Vec<String>,
+}
+
+#[tauri::command]
+async fn format_citations(
+    doc_path: Option<String>,
+    bibliography: String,
+    style: Option<String>,
+    lang: String,
+    keys: Vec<String>,
+) -> Result<Citations, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = files::document_root(doc_path.as_deref());
+        let c = rinee_pdf::format_citations(&root, &bibliography, style.as_deref(), &lang, &keys)?;
+        Ok(Citations { cites: c.cites, entries: c.entries })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn render_math(state: State<'_, AppState>, math: String, display: bool) -> Result<String, String> {
     let key = (math, display);
@@ -246,6 +271,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         write_file,
         file_modified,
         export_pdf,
+        format_citations,
         render_math,
         image_src,
         save_image,
