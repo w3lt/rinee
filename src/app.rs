@@ -298,9 +298,10 @@ async fn open_path(path: String) {
     }
 }
 
-/// Opens a file sent by the system or chosen from Open Recent: brings
-/// forward the window already showing it, if any, or opens it in this
-/// window if it holds only a blank, untitled document, else in a new one.
+/// Opens a file chosen with File › Open or Open Recent, or sent by the
+/// system: brings forward the window already showing it, if any, or opens
+/// it in this window if it holds only a blank, untitled document, else in a
+/// new one.
 async fn open_here_or_new_window(path: String) {
     #[derive(Serialize)]
     struct Args {
@@ -848,10 +849,8 @@ fn on_menu(ui: Ui, id: &str) {
             }
         }),
         "open" => spawn_local(async move {
-            if confirm_discard().await
-                && let Some(path) = tauri::pick_open(tauri::MARKDOWN).await
-            {
-                open_path(path).await;
+            if let Some(path) = tauri::pick_open(tauri::MARKDOWN).await {
+                open_here_or_new_window(path).await;
             }
         }),
         "save" => spawn_local(async move {

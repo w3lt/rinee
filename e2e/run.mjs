@@ -780,6 +780,19 @@ try {
     console.log(ok ? "  ok  a file opened from outside gets its own window when this one is in use" : `FAIL  a file opened from outside gets its own window (${JSON.stringify(text)}, ${args})`);
   }
   {
+    // File › Open follows the same rule, without asking about this window's work.
+    await reloadApp({ disk: "other" });
+    await type("mine");
+    await evaluate(`window.__openPath = "/docs/c.md"; __listeners["menu"][0]({ payload: "open" })`);
+    await sleep(150);
+    await evaluate("window.__openPath = null");
+    const text = await evaluate("wasmBindings.rinee_text()");
+    const args = await evaluate("JSON.stringify(__args.open_in_new_window ?? null)");
+    const ok = text === "mine" && args === JSON.stringify({ path: "/docs/c.md" }) && !(await evaluate("__calls.includes('message')"));
+    results.push(ok);
+    console.log(ok ? "  ok  File › Open puts a file in a new window when this one is in use" : `FAIL  File › Open puts a file in a new window (${JSON.stringify(text)}, ${args})`);
+  }
+  {
     // A file another window already shows is brought forward, not reopened.
     await reloadApp({ disk: "other", shown: true });
     await openFile("/docs/b.md");

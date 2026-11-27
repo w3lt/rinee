@@ -101,6 +101,7 @@ By @thm-conv and @eq-geom, the series converges.
 - If another program changes the open file, rinee reloads it when there are no unsaved changes. Otherwise saving asks before replacing the other version.
 - Files saved in older encodings (Windows-1252, or UTF-16 with a byte order mark) open too; rinee saves them as UTF-8.
 - **File › Open Recent** lists the last ten documents. The window reopens at its last size and position.
+- **⌘⇧N** (File › New Window) opens another window. A file you open (File › Open, Open Recent, or from Finder) goes into the current window only while it holds a blank untitled document; otherwise it gets a window of its own, and a file that is already open brings its window forward. Each window keeps its own unsaved work, and Quit asks about each.
 
 ## Building
 
