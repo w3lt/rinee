@@ -758,6 +758,27 @@ try {
     }
   }
 
+  {
+    await reloadApp();
+    await load("# One\n\nTwo is being written.\n\nThree", 10);
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_focus_mode" })`);
+    await sleep(400);
+    // Blank lines between blocks are blocks of their own: look at those with text.
+    const opacity = `[...document.querySelectorAll('.editor > .b')].filter(b => b.textContent.trim()).map(b => getComputedStyle(b).opacity).join()`;
+    const on = await evaluate(opacity);
+    const menu = await evaluate("JSON.stringify(__args.set_menu_checked)");
+    if (process.env.FOCUS_SHOT) {
+      const shot = await send("Page.captureScreenshot", { format: "png" });
+      writeFileSync(process.env.FOCUS_SHOT, Buffer.from(shot.data, "base64"));
+    }
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_focus_mode" })`);
+    await sleep(400);
+    const off = await evaluate(opacity);
+    const ok = on === "0.3,1,0.3" && off === "1,1,1" && menu === '{"id":"toggle_focus_mode","checked":true}';
+    results.push(ok);
+    console.log(ok ? "  ok  focus mode fades all but the block being written" : `FAIL  focus mode (${on} / ${off} / ${menu})`);
+  }
+
   console.log("auto save");
   {
     await reloadApp({ disk: "draft" });
