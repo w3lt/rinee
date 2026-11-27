@@ -614,7 +614,7 @@ impl Editor {
             let numbering = refs::numbering(&self.doc);
             // What references read as may have changed anywhere. (Block
             // numbers are part of each piece's cache key.)
-            if numbering.targets != self.numbering.targets {
+            if numbering.targets != self.numbering.targets || numbering.cites != self.numbering.cites {
                 self.piece_cache.clear();
             }
             self.numbering = numbering;
@@ -1284,6 +1284,8 @@ impl Resources for Lookup<'_> {
     fn reference(&self, label: &str) -> RefTarget {
         match self.numbering.targets.get(label) {
             Some(t) => RefTarget::Text(t.text.clone()),
+            // A citation, checked when the PDF is made.
+            None if self.numbering.cites => RefTarget::Unknown,
             None => RefTarget::Missing,
         }
     }
