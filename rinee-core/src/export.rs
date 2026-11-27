@@ -40,6 +40,8 @@ pub trait PageResources {
 pub struct Citations {
     pub cites: HashMap<String, String>,
     pub entries: Vec<String>,
+    /// Cited keys the bibliography has no entry for.
+    pub missing: Vec<String>,
 }
 
 /// Formulas as source and image paths as written, citing `citations`;
@@ -647,8 +649,11 @@ mod tests {
         assert!(page.contains("<h1>Bibliografie</h1>"), "{page}");
         assert!(page.contains("<li>[1] D. Knuth, <i>The TeXbook</i>.</li>"), "{page}");
         // Copies cite too; a copied part has no bibliography.
-        let c =
-            Citations { cites: [("knuth".to_owned(), "[1]".to_owned())].into(), entries: vec!["[1] K.".to_owned()] };
+        let c = Citations {
+            cites: [("knuth".to_owned(), "[1]".to_owned())].into(),
+            entries: vec!["[1] K.".to_owned()],
+            ..Default::default()
+        };
         let whole = to_html_cited(&doc, &c);
         assert!(whole.contains("<span class=\"cite\">[1]</span>") && whole.contains("<li>[1] K.</li>"), "{whole}");
         let at = doc.blocks[0].span.start;

@@ -53,6 +53,8 @@ pub enum RefTarget {
     Unknown,
     /// Nothing has that label.
     Missing,
+    /// A citation the bibliography has no entry for.
+    Uncited,
     /// How the reference reads, e.g. "Table 2".
     Text(String),
 }
@@ -557,9 +559,9 @@ impl Renderer<'_> {
             }
             InlineKind::Ref(label) => match self.res.reference(label) {
                 RefTarget::Unknown => self.run(span, "ref"),
-                RefTarget::Missing => {
-                    let _ =
-                        write!(self.out, "<span class=\"i ref missing{}\" title=\"No such label\">", self.on(&span));
+                missing @ (RefTarget::Missing | RefTarget::Uncited) => {
+                    let why = if missing == RefTarget::Missing { "No such label" } else { "Not in the bibliography" };
+                    let _ = write!(self.out, "<span class=\"i ref missing{}\" title=\"{why}\">", self.on(&span));
                     self.run(span, "");
                     self.out.push_str("</span>");
                 }
@@ -720,6 +722,7 @@ mod tests {
             match label {
                 "h" => RefTarget::Text("Section 1".into()),
                 l if l.starts_with("tbl") => RefTarget::Text(format!("Table <{l}>")),
+                "nobib" => RefTarget::Uncited,
                 _ => RefTarget::Missing,
             }
         }
@@ -790,6 +793,8 @@ mod tests {
                 "<span class=\"i ref missing\" title=\"No such label\"><span data-o=\"15\">@nope</span></span>"
             )
         );
+        let cite = render("see @nobib", &parse("see @nobib"), 0..0, &All);
+        assert!(cite[0].html.contains("title=\"Not in the bibliography\""), "{}", cite[0].html);
         let near = render(src, &parse(src), 5..5, &All);
         assert!(near[0].html.contains("<span class=\"i ref on\" data-ref="));
         let unresolved = render(src, &parse(src), 0..0, &NoResources);
