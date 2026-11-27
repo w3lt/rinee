@@ -127,6 +127,8 @@ pub struct Editor {
     /// The DOM selection as last read or set; a different one means a
     /// `selectionchange` is still on its way.
     dom_selection: std::cell::RefCell<Option<DomSelection>>,
+    /// HTML and Markdown for the copy that `copy_rich` triggers.
+    rich_copy: Option<(String, String)>,
     on_status: Option<Rc<dyn Fn(Status)>>,
     search: Option<Search>,
     /// Receives image files pasted into the document.
@@ -168,6 +170,7 @@ impl Editor {
                 pointer_down: false,
                 selection_resolved: false,
                 dom_selection: Default::default(),
+                rich_copy: None,
                 on_status: None,
                 search: None,
                 on_image_paste: None,
@@ -1097,7 +1100,42 @@ impl Editor {
         self.buf.text()[self.buf.selection().range()].to_owned()
     }
 
+    /// Copies the selection, or the whole document when nothing is
+    /// selected, as formatted text for mail and word processors (with
+    /// the Markdown as plain text). False when the copy failed.
+    pub fn copy_rich(ed: &Handle) -> bool {
+        let root = {
+            let mut ed = ed.borrow_mut();
+            let mut text = ed.selected_text();
+            if text.is_empty() {
+                text = ed.buf.text().to_owned();
+            }
+            let html = rinee_core::export::to_html(&rinee_core::parse(&text));
+            ed.rich_copy = Some((html, text));
+            ed.root.clone()
+        };
+        // Copying fires the copy event, which needs the editor unborrowed.
+        let _ = root.focus();
+        let document: JsValue = web_sys::window().unwrap().document().unwrap().into();
+        let copied = js_sys::Reflect::get(&document, &"execCommand".into())
+            .ok()
+            .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+            .and_then(|f| f.call1(&document, &"copy".into()).ok())
+            .is_some_and(|r| r.is_truthy());
+        // Left over when the event never came.
+        let sent = ed.borrow_mut().rich_copy.take().is_none();
+        copied && sent
+    }
+
     fn on_copy(&mut self, e: &ClipboardEvent, cut: bool) {
+        if let Some((html, text)) = self.rich_copy.take() {
+            e.prevent_default();
+            if let Some(dt) = e.clipboard_data() {
+                let _ = dt.set_data("text/html", &html);
+                let _ = dt.set_data("text/plain", &text);
+            }
+            return;
+        }
         let text = self.selected_text();
         if text.is_empty() {
             return;

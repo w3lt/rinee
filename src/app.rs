@@ -640,6 +640,11 @@ fn on_menu(ui: Ui, id: &str) {
         "replace" => ui.find.show(true),
         "find_next" => ui.find.step(false),
         "find_previous" => ui.find.step(true),
+        "copy_rich" => {
+            if !Editor::copy_rich(&ed) {
+                flash(ui, "Couldn't copy.".to_owned());
+            }
+        }
         "insert_footnote" => ed.borrow_mut().insert_footnote(),
         "document_info" => ed.borrow_mut().document_info(&today()),
         t if t.starts_with("insert:") => ed.borrow_mut().insert_template(&t["insert:".len()..]),
