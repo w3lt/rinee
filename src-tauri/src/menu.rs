@@ -42,6 +42,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result
         .separator()
         .item(&item("export_pdf", "Export PDF…", Some("CmdOrCtrl+Shift+E"))?)
         .item(&item("export_pdf_again", "Export PDF Again", Some("CmdOrCtrl+Alt+E"))?)
+        .item(&item("export_html", "Export HTML…", None)?)
         .separator()
         .close_window()
         .build()?;
