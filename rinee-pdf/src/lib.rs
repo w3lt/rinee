@@ -133,10 +133,19 @@ fn locate_in_markdown(d: &mut Diagnostic, markdown: &str) {
     let Some(at) = unique(snippet).or_else(|| unique(bare)) else { return };
     d.line = Some(markdown[..at].matches('\n').count() + 1);
     // `\alpha` is an escaped `a` followed by `lpha` in Typst math.
-    if at > 1 && markdown[..at].ends_with(|c: char| c.is_ascii_alphabetic()) && markdown[..at - 1].ends_with('\\') {
-        let word: String = markdown[at - 1..].chars().take_while(char::is_ascii_alphabetic).collect();
-        d.hints.insert(0, format!("`\\{word}` is LaTeX; Typst math writes `{word}`"));
+    if at > 1
+        && markdown[..at - 1].ends_with('\\')
+        && let Some(hint) = latex_hint(&markdown[at - 2..])
+    {
+        d.hints.insert(0, hint);
     }
+}
+
+/// For math holding a LaTeX command such as `\alpha`, how Typst writes it.
+pub(crate) fn latex_hint(math: &str) -> Option<String> {
+    let start = math.find('\\')?;
+    let word: String = math[start + 1..].chars().take_while(char::is_ascii_alphabetic).collect();
+    (word.len() > 1).then(|| format!("`\\{word}` is LaTeX; Typst math writes `{word}`"))
 }
 
 fn normalize_newlines(s: &str) -> String {

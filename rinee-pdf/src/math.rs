@@ -33,9 +33,13 @@ impl Compiler {
              #set text(size: {SIZE_PT}pt, top-edge: \"bounds\", bottom-edge: \"bounds\")\n\
              {equation}\n"
         );
-        let doc = self
-            .compile_paged(&source, std::path::Path::new("/"))
-            .map_err(|errs| errs.into_iter().filter(|e| e.error).map(|e| e.message).collect::<Vec<_>>().join("; "))?;
+        let doc = self.compile_paged(&source, std::path::Path::new("/")).map_err(|errs| {
+            let message = errs.into_iter().filter(|e| e.error).map(|e| e.message).collect::<Vec<_>>().join("; ");
+            match crate::latex_hint(body) {
+                Some(hint) => format!("{message}. {hint}"),
+                None => message,
+            }
+        })?;
         let page = doc.pages().first().ok_or("no output")?;
         let size = page.frame.size();
         let height = size.y.to_pt();
@@ -83,6 +87,12 @@ mod tests {
         assert!(m.svg.contains("currentColor"));
         assert!(m.width_em > 1.0 && m.height_em > 0.5);
         assert!(m.descent_em > 0.0 && m.descent_em < m.height_em, "{m:?}");
+    }
+
+    #[test]
+    fn latex_commands_get_a_hint() {
+        let e = COMPILER.math_svg(r"x = \alpha + 1", false).unwrap_err();
+        assert!(e.ends_with(r"`\alpha` is LaTeX; Typst math writes `alpha`"), "{e}");
     }
 
     #[test]
