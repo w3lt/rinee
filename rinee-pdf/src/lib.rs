@@ -148,7 +148,9 @@ fn locate_in_markdown(d: &mut Diagnostic, markdown: &str) {
 pub(crate) fn latex_hint(math: &str) -> Option<String> {
     let start = math.find('\\')?;
     let word: String = math[start + 1..].chars().take_while(char::is_ascii_alphabetic).collect();
-    (word.len() > 1).then(|| format!("`\\{word}` is LaTeX; Typst math writes `{word}`"))
+    (word.len() > 1).then(|| {
+        format!("`\\{word}` is LaTeX; Typst math writes `{word}`. Format › Convert LaTeX Math rewrites the formula.")
+    })
 }
 
 fn normalize_newlines(s: &str) -> String {
@@ -503,7 +505,7 @@ mod tests {
             .unwrap();
         let e = &errs[0];
         assert_eq!(e.line, Some(5), "{e}");
-        assert_eq!(e.hints[0], "`\\alpha` is LaTeX; Typst math writes `alpha`");
+        assert!(e.hints[0].starts_with("`\\alpha` is LaTeX; Typst math writes `alpha`. Format › Convert"), "{e}");
         assert!(e.to_string().starts_with("line 5: error: unknown variable: lpha"), "{e}");
 
         let errs = COMPILER.markdown_to_pdf("Intro\n\n![x](nope.png)\n", Path::new("/nonexistent-root")).err().unwrap();

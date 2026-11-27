@@ -92,7 +92,12 @@ mod tests {
     #[test]
     fn latex_commands_get_a_hint() {
         let e = COMPILER.math_svg(r"x = \alpha + 1", false).unwrap_err();
-        assert!(e.ends_with(r"`\alpha` is LaTeX; Typst math writes `alpha`"), "{e}");
+        assert!(
+            e.ends_with(
+                r"`\alpha` is LaTeX; Typst math writes `alpha`. Format › Convert LaTeX Math rewrites the formula."
+            ),
+            "{e}"
+        );
     }
 
     #[test]
