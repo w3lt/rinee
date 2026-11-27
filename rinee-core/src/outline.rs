@@ -32,6 +32,48 @@ pub fn outline(doc: &Document, numbering: &Numbering) -> Vec<Entry> {
         .collect()
 }
 
+/// The heading a link to `#anchor` goes to: the one labelled `anchor`, or
+/// else the one whose slug it is (`## Next steps` is `#next-steps`; repeats
+/// take `-1`, `-2`, as on GitHub). Returns where the heading starts.
+pub fn anchor_target(doc: &Document, anchor: &str) -> Option<usize> {
+    let anchor = anchor.strip_prefix('#')?;
+    let headings = || {
+        doc.blocks.iter().filter_map(|b| match &b.kind {
+            BlockKind::Heading { content, label, .. } => Some((b.span.start, content, label)),
+            _ => None,
+        })
+    };
+    if let Some((start, ..)) = headings().find(|(_, _, l)| l.as_deref() == Some(anchor)) {
+        return Some(start);
+    }
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (start, content, _) in headings() {
+        let base = slug(&plain_text(content));
+        let n = seen.entry(base.clone()).or_insert(0);
+        let slug = if *n == 0 { base } else { format!("{base}-{n}") };
+        *n += 1;
+        if slug == anchor {
+            return Some(start);
+        }
+    }
+    None
+}
+
+/// A heading's text as GitHub makes it an anchor: lower case, spaces as
+/// hyphens, punctuation dropped.
+pub fn slug(text: &str) -> String {
+    text.trim()
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            '-' | '_' => Some(c),
+            c if c.is_alphanumeric() => Some(c),
+            _ => None,
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// The entry for the section containing `pos`, if any.
 pub fn current(entries: &[Entry], pos: usize) -> Option<usize> {
     entries.iter().rposition(|e| e.start <= pos)
@@ -52,6 +94,21 @@ mod tests {
         assert_eq!(o[0], Entry { level: 1, title: "Intro".into(), number: Some("1".into()), start: 0, text_start: 2 });
         assert_eq!((o[1].level, o[1].title.as_str(), o[1].number.as_deref()), (2, "The Plan", Some("1.1")));
         assert_eq!(&src[o[1].text_start..o[1].text_start + 3], "The");
+    }
+
+    #[test]
+    fn links_find_their_heading() {
+        let src = "# Intro {#i}\n\n## Next *steps*, now!\n\n## Next steps now\n\n# Größe & Maße\n";
+        let doc = parse(src);
+        let at = |s: &str| src.find(s).unwrap();
+        assert_eq!(slug("Next steps, now!"), "next-steps-now");
+        assert_eq!(anchor_target(&doc, "#i"), Some(0));
+        assert_eq!(anchor_target(&doc, "#intro"), Some(0));
+        assert_eq!(anchor_target(&doc, "#next-steps-now"), Some(at("## Next *")));
+        assert_eq!(anchor_target(&doc, "#next-steps-now-1"), Some(at("## Next steps now")));
+        assert_eq!(anchor_target(&doc, "#größe--maße"), Some(at("# Größe")));
+        assert_eq!(anchor_target(&doc, "#missing"), None);
+        assert_eq!(anchor_target(&doc, "intro"), None);
     }
 
     #[test]
