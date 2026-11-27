@@ -344,6 +344,11 @@ impl Editor {
         self.focus();
     }
 
+    /// Turns the browser's spell checking of prose on or off.
+    pub fn set_spellcheck(&self, on: bool) {
+        self.root.set_attribute("spellcheck", if on { "true" } else { "false" }).ok();
+    }
+
     /// Adds front matter dated `date`, or goes to the document's own.
     pub fn document_info(&mut self, date: &str) {
         self.sync_selection();

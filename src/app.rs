@@ -54,6 +54,14 @@ fn today() -> String {
     format!("{:04}-{:02}-{:02}", d.get_full_year(), d.get_month() + 1, d.get_date())
 }
 
+/// Where the spell checking setting is remembered.
+const SPELL_KEY: &str = "rinee.spellcheck";
+
+/// Whether to check spelling: on unless turned off.
+fn spellcheck_on() -> bool {
+    local_storage().and_then(|s| s.get_item(SPELL_KEY).ok().flatten()).as_deref() != Some("0")
+}
+
 /// Where the zoom level is remembered.
 const ZOOM_KEY: &str = "rinee.zoom";
 const ZOOM_STEPS: [f64; 9] = [0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.4, 1.6, 1.8];
@@ -610,6 +618,14 @@ fn on_menu(ui: Ui, id: &str) {
                 );
             }
         }
+        "toggle_spellcheck" => {
+            let on = !spellcheck_on();
+            if let Some(store) = local_storage() {
+                let _ = store.set_item(SPELL_KEY, if on { "1" } else { "0" });
+            }
+            ed.borrow().set_spellcheck(on);
+            flash(ui, if on { "Spell checking on" } else { "Spell checking off" }.to_owned());
+        }
         "zoom_in" => zoom(1),
         "zoom_out" => zoom(-1),
         "zoom_reset" => zoom(0),
@@ -709,6 +725,7 @@ pub fn App() -> impl IntoView {
             return;
         }
         let ed = Editor::attach(el.into());
+        ed.borrow().set_spellcheck(spellcheck_on());
         // Called while the editor is borrowed: must not touch it.
         let last = Rc::new(RefCell::new(None::<(bool, Option<String>)>));
         let recovered = Rc::new(RefCell::new(String::new()));
