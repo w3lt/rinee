@@ -81,7 +81,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **⌘=** / **⌘-** zoom the text in and out; **⌘⇧0** returns to actual size.
 - **F8** (View › Focus Mode) fades everything but the paragraph you are writing; **F9** (Typewriter Mode) keeps the line you type at the middle of the window.
 - Spelling is checked as you type (not in code, math or front matter); **View › Check Spelling** turns it off.
-- **⌥⌘C** (Edit › Copy as Rich Text) copies the selection, or the whole document, as formatted text to paste into an email or a word processor, with the same numbers as the PDF. Math is pasted as its source.
+- **⌥⌘C** (Edit › Copy as Rich Text) copies the selection, or the whole document, as formatted text to paste into an email or a word processor, with the same numbers and citations as the PDF (a whole-document copy ends with the bibliography). Math is pasted as its source.
 - **File › Export HTML…** saves the document as a single web page, formulas drawn. Image paths are rewritten to point from wherever you save it, and `toc: true` adds a linked table of contents as in the PDF.
 - The **Insert** menu adds tables, math and code blocks, footnotes, callouts and theorem-like environments, with the caret placed inside. **Insert › Document Info** starts the file with a title, author and today's date.
 - **⌘⇧O** shows the outline. Sections, figures, tables and equations are numbered as in the PDF, and references read as what they point to ("Table 2"). A reference to a missing label is underlined in red. Typing **@** suggests the document's labels: **↑/↓** pick, **Enter** or **Tab** takes one.
