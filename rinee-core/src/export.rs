@@ -29,7 +29,7 @@ impl PageResources for Plain {}
 
 /// The document's body as an HTML fragment.
 pub fn to_html(doc: &Document) -> String {
-    write_html(doc, numbering(doc), doc, &Plain)
+    write_html(doc, numbering(doc), doc, &Plain, false)
 }
 
 /// HTML for `part`, the text of `whole` from byte `offset` on (a copied
@@ -37,12 +37,23 @@ pub fn to_html(doc: &Document) -> String {
 pub fn to_html_part(whole: &Document, offset: usize, part: &Document) -> String {
     let mut n = numbering(whole);
     n.blocks = n.blocks.into_iter().filter_map(|(at, label)| Some((at.checked_sub(offset)?, label))).collect();
-    write_html(part, n, whole, &Plain)
+    write_html(part, n, whole, &Plain, false)
 }
 
-fn write_html(doc: &Document, numbering: Numbering, footnotes_from: &Document, res: &dyn PageResources) -> String {
-    let mut w = Writer { numbering, res, footnotes: Vec::new(), defs: HashMap::new(), out: String::new() };
+/// `toc` adds a table of contents linking to the top-level headings.
+fn write_html(
+    doc: &Document,
+    numbering: Numbering,
+    footnotes_from: &Document,
+    res: &dyn PageResources,
+    toc: bool,
+) -> String {
+    let mut w =
+        Writer { numbering, res, heading_ids: toc, footnotes: Vec::new(), defs: HashMap::new(), out: String::new() };
     collect_footnotes(&footnotes_from.blocks, &mut w.defs);
+    if toc {
+        w.toc(&doc.blocks);
+    }
     w.blocks(&doc.blocks);
     w.footnotes();
     w.out
@@ -51,6 +62,10 @@ fn write_html(doc: &Document, numbering: Numbering, footnotes_from: &Document, r
 /// A standalone web page holding the document, drawn with `res`.
 pub fn to_html_page(doc: &Document, res: &dyn PageResources) -> String {
     let fm = doc.front_matter.as_ref();
+    // As the PDF reads it.
+    let toc = fm
+        .and_then(|f| f.get("toc"))
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1"));
     let title = fm.and_then(|f| f.get("title")).unwrap_or("Untitled");
     let lang = fm.and_then(|f| f.get("lang")).unwrap_or("en");
     let mut head = String::new();
@@ -69,7 +84,7 @@ pub fn to_html_page(doc: &Document, res: &dyn PageResources) -> String {
          <style>{PAGE_CSS}</style>\n</head>\n<body>\n{head}{}</body>\n</html>\n",
         escape(lang),
         escape(title),
-        write_html(doc, numbering(doc), doc, res)
+        write_html(doc, numbering(doc), doc, res, toc)
     )
 }
 
@@ -122,6 +137,8 @@ img{max-width:100%}";
 struct Writer<'a> {
     numbering: Numbering,
     res: &'a dyn PageResources,
+    /// Give every heading an id, for the table of contents to link to.
+    heading_ids: bool,
     /// Footnote ids in the order first referenced.
     footnotes: Vec<String>,
     defs: HashMap<String, Vec<Block>>,
@@ -142,6 +159,31 @@ fn collect_footnotes(blocks: &[Block], defs: &mut HashMap<String, Vec<Block>>) {
 }
 
 impl Writer<'_> {
+    /// A heading's id: its label, or one made up when every heading needs one.
+    fn heading_id(&self, b: &Block, label: &Option<String>) -> Option<String> {
+        label.clone().or_else(|| self.heading_ids.then(|| format!("h-{}", b.span.start)))
+    }
+
+    fn toc(&mut self, blocks: &[Block]) {
+        self.out.push_str(
+            "<nav class=\"toc\"><p><strong>Contents</strong></p>\n<ul style=\"list-style:none;padding:0\">\n",
+        );
+        for b in blocks {
+            let BlockKind::Heading { level, content, label } = &b.kind else { continue };
+            let Some(id) = self.heading_id(b, label) else { continue };
+            let indent = f32::from(level.saturating_sub(1)) * 1.5;
+            let number =
+                self.numbering.blocks.get(&b.span.start).map(|n| format!("{} ", escape(n))).unwrap_or_default();
+            let _ = writeln!(
+                self.out,
+                "<li style=\"margin-left:{indent}em\"><a href=\"#{}\">{number}{}</a></li>",
+                escape(&id),
+                escape(&crate::ast::plain_text(content))
+            );
+        }
+        self.out.push_str("</ul></nav>\n");
+    }
+
     fn blocks(&mut self, blocks: &[Block]) {
         for b in blocks {
             self.block(b, false);
@@ -158,7 +200,10 @@ impl Writer<'_> {
             BlockKind::Paragraph(inl) => self.wrap("p", "", inl),
             BlockKind::Heading { level, content, label } => {
                 let level = (*level).clamp(1, 6);
-                let id = label.as_ref().map(|l| format!(" id=\"{}\"", escape(l))).unwrap_or_default();
+                let id = match self.heading_id(b, label) {
+                    Some(id) => format!(" id=\"{}\"", escape(&id)),
+                    None => String::new(),
+                };
                 let _ = write!(self.out, "<h{level}{id}>");
                 if let Some(n) = &num {
                     let _ = write!(self.out, "{} ", escape(n));
@@ -490,6 +535,17 @@ mod tests {
         }
         assert_eq!(rebase_image("a.png", "C:\\docs\\r.md", "D:\\out\\r.html"), "C:/docs/a.png");
         assert_eq!(rebase_image("a.png", "C:\\docs\\r.md", "C:\\out\\r.html"), "../docs/a.png");
+    }
+
+    #[test]
+    fn pages_can_open_with_a_table_of_contents() {
+        let page = to_html_page(&parse("---\ntoc: yes\n---\n# Intro\n\n## Scope {#sec-scope}\n\nText"), &Plain);
+        assert!(page.contains("<li style=\"margin-left:0em\"><a href=\"#h-17\">1 Intro</a></li>"), "{page}");
+        assert!(page.contains("<li style=\"margin-left:1.5em\"><a href=\"#sec-scope\">1.1 Scope</a></li>"), "{page}");
+        assert!(page.contains("<h1 id=\"h-17\">1 Intro</h1>"), "{page}");
+        // Without `toc`, headings keep only their own labels.
+        let page = to_html_page(&parse("# Intro"), &Plain);
+        assert!(!page.contains("class=\"toc\"") && page.contains("<h1>1 Intro</h1>"), "{page}");
     }
 
     #[test]
