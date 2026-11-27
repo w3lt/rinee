@@ -92,6 +92,8 @@ struct Citations {
     entries: Vec<String>,
     /// Cited keys the bibliography has no entry for.
     missing: Vec<String>,
+    /// Every key, with how its entry reads in short.
+    available: Vec<(String, String)>,
 }
 
 #[tauri::command]
@@ -105,7 +107,7 @@ async fn format_citations(
     tauri::async_runtime::spawn_blocking(move || {
         let root = files::document_root(doc_path.as_deref());
         let c = rinee_pdf::format_citations(&root, &bibliography, style.as_deref(), &lang, &keys)?;
-        Ok(Citations { cites: c.cites, entries: c.entries, missing: c.missing })
+        Ok(Citations { cites: c.cites, entries: c.entries, missing: c.missing, available: c.available })
     })
     .await
     .map_err(|e| e.to_string())?

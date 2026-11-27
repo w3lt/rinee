@@ -192,6 +192,7 @@ fn citations_are_formatted_from_the_documents_folder() {
     assert_eq!(c["entries"].as_array().map(Vec::len), Some(1));
     let c = call(&w, "format_citations", args(json!(["nobody", "k"]))).unwrap();
     assert_eq!(c["missing"], json!(["nobody"]));
+    assert_eq!(c["available"], json!([["k", "Knuth 1984 · T"]]));
     let mut gone = args(json!(["k"]));
     gone["bibliography"] = json!("none.bib");
     assert!(call(&w, "format_citations", gone).is_err());
