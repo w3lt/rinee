@@ -95,7 +95,8 @@ fn main() {
             ("toggle_auto_save".to_owned(), false),
             ("toggle_focus_mode".to_owned(), false),
             ("toggle_pair_brackets".to_owned(), true),
-            ("toggle_spellcheck".to_owned(), true)
+            ("toggle_spellcheck".to_owned(), true),
+            ("toggle_typewriter_mode".to_owned(), false)
         ]
     );
     let mut ids: Vec<String> = shown.into_iter().map(|(id, _)| id).collect();
@@ -111,7 +112,8 @@ fn main() {
             ("toggle_auto_save".to_owned(), true),
             ("toggle_focus_mode".to_owned(), false),
             ("toggle_pair_brackets".to_owned(), true),
-            ("toggle_spellcheck".to_owned(), false)
+            ("toggle_spellcheck".to_owned(), false),
+            ("toggle_typewriter_mode".to_owned(), false)
         ]
     );
     println!("menu: ok");
