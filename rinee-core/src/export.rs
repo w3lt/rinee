@@ -166,6 +166,14 @@ pub fn to_html_page(doc: &Document, res: &dyn PageResources) -> String {
         if !byline.is_empty() {
             let _ = writeln!(head, "<p class=\"byline\">{}</p>", escape(&byline.join(" · ")));
         }
+        if let Some(a) = f.get("abstract").map(str::trim).filter(|a| !a.is_empty()) {
+            let _ = writeln!(
+                head,
+                "<section class=\"abstract\"><p class=\"abstract-name\">{}</p><p>{}</p></section>",
+                escape(crate::locale::of(doc).abstract_),
+                escape(a)
+            );
+        }
     }
     format!(
         "<!doctype html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n\
@@ -220,6 +228,7 @@ pub fn rebase_image(url: &str, doc_path: &str, out_path: &str) -> String {
 const PAGE_CSS: &str = "body{max-width:46rem;margin:3rem auto;padding:0 1.5rem;\
 font:17px/1.6 'Iowan Old Style',Charter,Georgia,serif;color:#24292f}\
 .title{margin-bottom:.2em}.byline{color:#6e7781;margin-top:0}\
+.abstract{margin:1.5em 2em;font-size:.95em}.abstract-name{font-weight:bold;text-align:center;margin-bottom:.3em}\
 code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em}\
 img{max-width:100%}";
 
@@ -707,6 +716,11 @@ mod tests {
         assert!(page.contains("<title>Q4 &lt;Report&gt;</title>"), "{page}");
         assert!(page.contains("<p class=\"byline\">Me</p>"), "{page}");
         assert!(page.contains("<p>Body</p>"), "{page}");
+        let page = to_html_page(&parse("---\nabstract: We find <b>.\nlang: fr\n---\nBody"), &Plain);
+        assert!(
+            page.contains("<section class=\"abstract\"><p class=\"abstract-name\">Résumé</p><p>We find &lt;b&gt;.</p>"),
+            "{page}"
+        );
     }
 
     #[test]

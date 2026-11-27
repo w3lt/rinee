@@ -243,6 +243,21 @@ fn styles(lang: &str, font: &str, size: u32) -> String {
         "<w:spacing w:after=\"240\"/>",
         "<w:color w:val=\"595959\"/><w:sz w:val=\"26\"/><w:szCs w:val=\"26\"/>",
     );
+    para(
+        &mut s,
+        "AbstractHeading",
+        "Abstract Heading",
+        "<w:keepNext/><w:spacing w:before=\"120\" w:after=\"60\"/><w:ind w:left=\"567\" w:right=\"567\"/>",
+        "<w:b/><w:bCs/>",
+    );
+    para(
+        &mut s,
+        "Abstract",
+        "Abstract",
+        "<w:spacing w:after=\"360\"/><w:ind w:left=\"567\" w:right=\"567\"/><w:jc w:val=\"both\"/>",
+        // A point smaller than the body.
+        &format!("<w:sz w:val=\"{0}\"/><w:szCs w:val=\"{0}\"/>", size.saturating_sub(2)),
+    );
     for (level, size) in [(1, 32), (2, 28), (3, 26), (4, 24), (5, 22), (6, 22)] {
         para(
             &mut s,
@@ -456,6 +471,10 @@ impl<'a> Writer<'a> {
         let byline: Vec<&str> = ["subtitle", "author", "date"].iter().filter_map(|k| fm.get(k)).collect();
         if !byline.is_empty() {
             self.text_paragraph("Subtitle", &byline.join(" · "));
+        }
+        if let Some(a) = fm.get("abstract").map(str::trim).filter(|a| !a.is_empty()) {
+            self.text_paragraph("AbstractHeading", crate::locale::of(doc).abstract_);
+            self.text_paragraph("Abstract", a);
         }
     }
 
@@ -1211,6 +1230,21 @@ mod tests {
                 .sum();
             assert_eq!(spans, 3, "{row}");
         }
+    }
+
+    #[test]
+    fn the_abstract_follows_the_byline() {
+        let d = document("---\ntitle: T\nabstract: We *find* it.\nlang: es\n---\nBody");
+        assert!(
+            d.contains(
+                "<w:pStyle w:val=\"AbstractHeading\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Resumen</w:t></w:r></w:p>\
+                 <w:p><w:pPr><w:pStyle w:val=\"Abstract\"/></w:pPr><w:r><w:t xml:space=\"preserve\">We *find* it.</w:t>"
+            ),
+            "{d}"
+        );
+        let styles = part_of("---\nfontsize: 12pt\n---\nx", "word/styles.xml");
+        assert!(styles.contains("w:styleId=\"Abstract\""), "{styles}");
+        assert!(styles.contains("<w:jc w:val=\"both\"/></w:pPr><w:rPr><w:sz w:val=\"22\"/>"), "{styles}");
     }
 
     #[test]

@@ -12,6 +12,8 @@ pub struct Words {
     pub heading: &'static str,
     pub outline: &'static str,
     pub bibliography: &'static str,
+    /// The heading over the front matter's `abstract`.
+    pub abstract_: &'static str,
 }
 
 const WORDS: &[(&str, Words)] = &[
@@ -24,6 +26,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Section",
             outline: "Contents",
             bibliography: "Bibliography",
+            abstract_: "Abstract",
         },
     ),
     (
@@ -35,6 +38,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "الفصل",
             outline: "المحتويات",
             bibliography: "المراجع",
+            abstract_: "ملخص",
         },
     ),
     (
@@ -46,6 +50,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Kapitola",
             outline: "Obsah",
             bibliography: "Bibliografie",
+            abstract_: "Abstrakt",
         },
     ),
     (
@@ -57,6 +62,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Afsnit",
             outline: "Indhold",
             bibliography: "Bibliografi",
+            abstract_: "Resumé",
         },
     ),
     (
@@ -68,6 +74,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Abschnitt",
             outline: "Inhaltsverzeichnis",
             bibliography: "Bibliografie",
+            abstract_: "Zusammenfassung",
         },
     ),
     (
@@ -79,6 +86,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Sección",
             outline: "Índice",
             bibliography: "Bibliografía",
+            abstract_: "Resumen",
         },
     ),
     (
@@ -90,6 +98,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Osio",
             outline: "Sisällys",
             bibliography: "Viitteet",
+            abstract_: "Tiivistelmä",
         },
     ),
     (
@@ -101,6 +110,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Chapitre",
             outline: "Table des matières",
             bibliography: "Bibliographie",
+            abstract_: "Résumé",
         },
     ),
     (
@@ -112,12 +122,19 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Sezione",
             outline: "Indice",
             bibliography: "Bibliografia",
+            abstract_: "Sommario",
         },
     ),
     (
         "ja",
         Words {
-            figure: "図", table: "表", equation: "式", heading: "節", outline: "目次", bibliography: "参考文献"
+            figure: "図",
+            table: "表",
+            equation: "式",
+            heading: "節",
+            outline: "目次",
+            bibliography: "参考文献",
+            abstract_: "概要",
         },
     ),
     (
@@ -129,6 +146,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Section",
             outline: "차 례",
             bibliography: "참고 문헌",
+            abstract_: "概要",
         },
     ),
     (
@@ -140,6 +158,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Kapittel",
             outline: "Innhold",
             bibliography: "Bibliografi",
+            abstract_: "Sammendrag",
         },
     ),
     (
@@ -151,6 +170,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Hoofdstuk",
             outline: "Inhoudsopgave",
             bibliography: "Bibliografie",
+            abstract_: "Samenvatting",
         },
     ),
     (
@@ -162,6 +182,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Rozdział",
             outline: "Spis treści",
             bibliography: "Piśmiennictwo",
+            abstract_: "Streszczenie",
         },
     ),
     (
@@ -173,6 +194,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Seção",
             outline: "Sumário",
             bibliography: "Bibliografia",
+            abstract_: "Resumo",
         },
     ),
     (
@@ -184,6 +206,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Раздел",
             outline: "Содержание",
             bibliography: "Библиография",
+            abstract_: "Аннотация",
         },
     ),
     (
@@ -195,6 +218,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Avsnitt",
             outline: "Innehåll",
             bibliography: "Referenser",
+            abstract_: "Sammanfattning",
         },
     ),
     (
@@ -206,6 +230,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Bölüm",
             outline: "İçindekiler",
             bibliography: "Kaynakça",
+            abstract_: "Özet",
         },
     ),
     (
@@ -217,6 +242,7 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Розділ",
             outline: "Зміст",
             bibliography: "Бібліографія",
+            abstract_: "Анотація",
         },
     ),
     (
@@ -228,12 +254,19 @@ const WORDS: &[(&str, Words)] = &[
             heading: "Phần",
             outline: "Mục lục",
             bibliography: "Tài liệu tham khảo",
+            abstract_: "Tóm tắt",
         },
     ),
     (
         "zh",
         Words {
-            figure: "图", table: "表", equation: "式", heading: "小节", outline: "目录", bibliography: "参考文献"
+            figure: "图",
+            table: "表",
+            equation: "式",
+            heading: "小节",
+            outline: "目录",
+            bibliography: "参考文献",
+            abstract_: "摘要",
         },
     ),
 ];

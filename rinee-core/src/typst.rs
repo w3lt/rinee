@@ -47,6 +47,8 @@ struct Settings {
     subtitle: Option<String>,
     author: Option<String>,
     date: Option<String>,
+    /// A summary set under the title.
+    abstract_: Option<String>,
     toc: bool,
     numbered: bool,
     paper: String,
@@ -85,6 +87,7 @@ impl Settings {
             subtitle: get("subtitle").map(str::to_owned),
             author: get("author").map(str::to_owned),
             date: get("date").map(str::to_owned),
+            abstract_: get("abstract").map(str::to_owned),
             toc: flag("toc", false),
             numbered: flag("numbering", true),
             paper,
@@ -184,7 +187,7 @@ impl<'a> Writer<'a> {
 
     fn title_block(&mut self) {
         let s = &self.settings;
-        if s.title.is_none() && s.author.is_none() && s.date.is_none() {
+        if s.title.is_none() && s.author.is_none() && s.date.is_none() && s.abstract_.is_none() {
             if s.toc {
                 self.out.push_str("#rinee-toc();\n\n");
             }
@@ -193,11 +196,13 @@ impl<'a> Writer<'a> {
         let arg = |v: &Option<String>| v.as_ref().map_or("none".to_owned(), |t| format!("[{}]", escape_text(t, true)));
         let _ = writeln!(
             self.out,
-            "#rinee-title({}, {}, {}, {});\n",
+            "#rinee-title({}, {}, {}, {}, {}, [{}]);\n",
             arg(&s.title),
             arg(&s.subtitle),
             arg(&s.author),
-            arg(&s.date)
+            arg(&s.date),
+            arg(&s.abstract_),
+            escape_text(crate::locale::words(&s.lang).abstract_, true)
         );
         if s.toc {
             self.out.push_str("#rinee-toc();\n\n");
@@ -672,7 +677,7 @@ const PREAMBLE: &str = r##"#set par(justify: true, leading: 0.7em, spacing: 1.2e
   stroke: (left: 2pt + luma(200)), inset: (left: 12pt, y: 4pt), it.body,
 )
 
-#let rinee-title(title, subtitle, author, date) = {
+#let rinee-title(title, subtitle, author, date, abstract, abstract-name) = {
   set align(center)
   block(below: 2em, {
     if title != none { text(size: 2em, weight: "bold", title); linebreak() }
@@ -680,6 +685,14 @@ const PREAMBLE: &str = r##"#set par(justify: true, leading: 0.7em, spacing: 1.2e
     if author != none or date != none { v(0.6em) }
     if author != none { text(size: 1.05em, author); linebreak() }
     if date != none { text(fill: luma(100), date) }
+    if abstract != none {
+      v(1.2em)
+      block(width: 85%, {
+        text(weight: "bold", abstract-name)
+        set par(justify: true)
+        align(start, text(size: 0.92em, abstract))
+      })
+    }
   })
 }
 
@@ -863,8 +876,10 @@ mod tests {
     fn title_block_from_front_matter() {
         let t = to_typst(&parse("---\ntitle: Bench\nauthor: Me\ntoc: true\n---\nx"));
         assert!(t.contains("#set document(title: \"Bench\", author: \"Me\")"));
-        assert!(t.contains("#rinee-title([Bench], none, [Me], none);"));
+        assert!(t.contains("#rinee-title([Bench], none, [Me], none, none, [Abstract]);"));
         assert!(t.contains("#rinee-toc();"));
+        let t = to_typst(&parse("---\nabstract: We *test* it.\nlang: de\n---\nx"));
+        assert!(t.contains("#rinee-title(none, none, none, none, [We \\*test\\* it.], [Zusammenfassung]);"), "{t}");
     }
 
     #[test]
