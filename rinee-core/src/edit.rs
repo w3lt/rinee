@@ -218,6 +218,74 @@ pub fn set_heading(buf: &mut Buffer, level: u8) {
     buf.replace_with_selection(ls..ls + old_prefix, &new_prefix, new_sel, EditKind::Other);
 }
 
+/// Takes the markers off every styled text and code span the selection
+/// touches (or the caret is inside), keeping links, formulas and the like.
+/// Code whose text would turn into markup without its backticks stays.
+pub fn clear_formatting(buf: &mut Buffer, doc: &Document) {
+    fn visit(inlines: &[Inline], r: &Range<usize>, cuts: &mut Vec<Range<usize>>) {
+        for i in inlines {
+            let touched = if r.is_empty() {
+                i.span.start < r.start && r.start < i.span.end
+            } else {
+                i.span.start < r.end && r.start < i.span.end
+            };
+            if !touched {
+                continue;
+            }
+            match &i.kind {
+                InlineKind::Code { code, content } => {
+                    if !code.contains(['*', '_', '~', '^', '=', '[', '{', '\\', '$', '<', '@', '#', '`']) {
+                        cuts.push(i.span.start..content.start);
+                        cuts.push(content.end..i.span.end);
+                    }
+                }
+                InlineKind::Emph(c)
+                | InlineKind::Strong(c)
+                | InlineKind::Strike(c)
+                | InlineKind::Highlight(c)
+                | InlineKind::Sub(c)
+                | InlineKind::Sup(c)
+                | InlineKind::Color { children: c, .. } => {
+                    match (c.first(), c.last()) {
+                        (Some(first), Some(last)) => {
+                            cuts.push(i.span.start..first.span.start);
+                            cuts.push(last.span.end..i.span.end);
+                        }
+                        _ => cuts.push(i.span.clone()),
+                    }
+                    visit(c, r, cuts);
+                }
+                InlineKind::Link { children, .. } => visit(children, r, cuts),
+                InlineKind::Note { content, .. } => visit(content, r, cuts),
+                _ => {}
+            }
+        }
+    }
+    let sel = buf.selection();
+    let r = sel.range();
+    let mut cuts = Vec::new();
+    each_inlines(&doc.blocks, &mut |inlines| visit(inlines, &r, &mut cuts));
+    cuts.retain(|c| !c.is_empty());
+    if cuts.is_empty() {
+        return;
+    }
+    cuts.sort_by_key(|c| c.start);
+    let src = buf.text();
+    let (start, end) = (cuts[0].start, cuts.iter().map(|c| c.end).max().unwrap_or(0));
+    let mut out = String::new();
+    let mut prev = start;
+    for c in &cuts {
+        out.push_str(&src[prev..c.start.max(prev)]);
+        prev = prev.max(c.end);
+    }
+    out.push_str(&src[prev..end]);
+    // Positions move back by what was cut before them; one inside a cut
+    // goes to where it was.
+    let map = |p: usize| p - cuts.iter().map(|c| p.min(c.end).saturating_sub(c.start)).sum::<usize>();
+    let new_sel = Selection::new(map(sel.anchor), map(sel.head));
+    buf.replace_with_selection(start..end, &out, new_sel, EditKind::Other);
+}
+
 /// A marker that starts the lines of a block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineMarker {
@@ -1786,6 +1854,34 @@ mod tests {
         assert_eq!(run("## tit|le", |b, _| set_heading(b, 1)), "# tit|le");
         assert_eq!(run("## tit|le", |b, _| set_heading(b, 0)), "tit|le");
         assert_eq!(run("a\n#| b", |b, _| set_heading(b, 3)), "a\n### |b");
+    }
+
+    #[test]
+    fn clears_formatting() {
+        let clear = |t: &str| run(t, clear_formatting);
+        assert_eq!(clear("a **b‸old** c"), "a b|old c");
+        assert_eq!(clear("[**bold** and *it*] ==hi=="), "[bold and it] ==hi==");
+        // Nested styles all go; a link and a formula stay.
+        assert_eq!(clear("‸x **a *b* ~~c~~** y"), "|x **a *b* ~~c~~** y");
+        assert_eq!(
+            run("x **a *b* ~~c~~**‸ y", |b, d| {
+                b.set_selection(Selection::new(0, 17));
+                clear_formatting(b, d)
+            }),
+            "[x a b c] y"
+        );
+        assert_eq!(clear("H~2~O, m^2^, {red}r‸ed{/}"), "H~2~O, m^2^, r|ed");
+        assert_eq!(
+            run("~~see [the *docs*](u) and $x^2$~~ end‸", |b, d| {
+                b.set_selection(Selection::new(0, 33));
+                clear_formatting(b, d)
+            }),
+            "[see [the docs](u) and $x^2$] end"
+        );
+        // Code loses its backticks unless its text is markup.
+        assert_eq!(clear("run `l‸s` or `*x*`"), "run l|s or `*x*`");
+        assert_eq!(clear("`*x*‸`"), "`*x*|`");
+        assert_eq!(clear("plain ‸text"), "plain |text");
     }
 
     #[test]
