@@ -53,40 +53,77 @@ pub fn numbering(doc: &Document) -> Numbering {
 /// a bibliography.
 pub fn citation_keys(doc: &Document) -> Vec<String> {
     let numbering = numbering(doc);
-    let mut out = Vec::new();
-    if numbering.cites {
-        cited_in_blocks(&doc.blocks, &numbering, &mut out);
+    if !numbering.cites {
+        return Vec::new();
     }
-    out
+    let mut c = Cited { numbering: &numbering, notes: HashMap::new(), visited: Vec::new(), out: Vec::new() };
+    c.collect(&doc.blocks);
+    c.blocks(&doc.blocks);
+    c.out
 }
 
-fn cited_in_blocks(blocks: &[Block], n: &Numbering, out: &mut Vec<String>) {
-    for b in blocks {
-        match &b.kind {
-            BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => cited_in(i, n, out),
-            BlockKind::Figure { image, .. } => cited_in(std::slice::from_ref(image), n, out),
-            BlockKind::Quote(inner) | BlockKind::FootnoteDef { blocks: inner, .. } => cited_in_blocks(inner, n, out),
-            BlockKind::Container { title, blocks, .. } => {
-                cited_in(title, n, out);
-                cited_in_blocks(blocks, n, out);
-            }
-            BlockKind::List(l) => l.items.iter().for_each(|it| cited_in_blocks(&it.blocks, n, out)),
-            BlockKind::Table(t) => {
-                for cell in t.header.iter().chain(t.rows.iter().flatten()) {
-                    cited_in(&cell.content, n, out);
+/// Walks the text as the PDF reads it: a footnote where it is referenced
+/// (the first time), not where it is defined.
+struct Cited<'a> {
+    numbering: &'a Numbering,
+    notes: HashMap<&'a str, &'a [Block]>,
+    visited: Vec<&'a str>,
+    out: Vec<String>,
+}
+
+impl<'a> Cited<'a> {
+    fn collect(&mut self, blocks: &'a [Block]) {
+        for b in blocks {
+            match &b.kind {
+                BlockKind::FootnoteDef { id, blocks } => {
+                    self.notes.entry(id).or_insert(blocks);
                 }
-                cited_in(t.caption.as_deref().unwrap_or_default(), n, out);
+                BlockKind::Quote(inner) | BlockKind::Container { blocks: inner, .. } => self.collect(inner),
+                BlockKind::List(l) => l.items.iter().for_each(|it| self.collect(&it.blocks)),
+                _ => {}
             }
-            BlockKind::CodeBlock { .. } | BlockKind::MathBlock { .. } | BlockKind::ThematicBreak => {}
         }
     }
-}
 
-fn cited_in(inlines: &[Inline], n: &Numbering, out: &mut Vec<String>) {
-    for i in inlines {
-        match &i.kind {
-            InlineKind::Ref(label) if !n.targets.contains_key(label) => out.push(label.clone()),
-            _ => cited_in(i.children(), n, out),
+    fn blocks(&mut self, blocks: &'a [Block]) {
+        for b in blocks {
+            match &b.kind {
+                BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => self.inlines(i),
+                BlockKind::Figure { image, .. } => self.inlines(std::slice::from_ref(image)),
+                BlockKind::Quote(inner) => self.blocks(inner),
+                BlockKind::Container { title, blocks, .. } => {
+                    self.inlines(title);
+                    self.blocks(blocks);
+                }
+                BlockKind::List(l) => l.items.iter().for_each(|it| self.blocks(&it.blocks)),
+                BlockKind::Table(t) => {
+                    for cell in t.header.iter().chain(t.rows.iter().flatten()) {
+                        self.inlines(&cell.content);
+                    }
+                    self.inlines(t.caption.as_deref().unwrap_or_default());
+                }
+                BlockKind::FootnoteDef { .. }
+                | BlockKind::CodeBlock { .. }
+                | BlockKind::MathBlock { .. }
+                | BlockKind::ThematicBreak => {}
+            }
+        }
+    }
+
+    fn inlines(&mut self, inlines: &'a [Inline]) {
+        for i in inlines {
+            match &i.kind {
+                InlineKind::Ref(label) if !self.numbering.targets.contains_key(label) => self.out.push(label.clone()),
+                InlineKind::FootnoteRef(id) => {
+                    if let Some(&note) = self.notes.get(id.as_str())
+                        && !self.visited.contains(&id.as_str())
+                    {
+                        self.visited.push(id);
+                        self.blocks(note);
+                    }
+                }
+                _ => self.inlines(i.children()),
+            }
         }
     }
 }
@@ -211,9 +248,11 @@ mod tests {
     fn citations_are_listed_in_order() {
         let doc = crate::parse(
             "---\nbibliography: r.bib\n---\n# A {#sec-a}\n\n**See @b** and @sec-a.\n\n\
-             - @a[^n]\n\n| x |\n|---|\n| @b |\n\n[^n]: Also @c.\n",
+             - @a[^n]\n\n| x |\n|---|\n| @b |\n\n[^n]: Also @c.\n\n[^u]: Unused @d.\n",
         );
-        assert_eq!(citation_keys(&doc), ["b", "a", "b", "c"]);
+        // A footnote's citations count where it is referenced, as in the PDF;
+        // an unreferenced footnote cites nothing.
+        assert_eq!(citation_keys(&doc), ["b", "a", "c", "b"]);
         assert!(citation_keys(&crate::parse("See @b.")).is_empty());
     }
 
