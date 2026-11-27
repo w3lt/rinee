@@ -11,8 +11,18 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "core"], js_name = invoke, catch)]
     async fn invoke_raw(cmd: &str, args: JsValue) -> Result<JsValue, JsValue>;
 
-    #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "event"], js_name = listen, catch)]
-    async fn listen_raw(event: &str, handler: &Closure<dyn FnMut(JsValue)>) -> Result<JsValue, JsValue>;
+    /// The window this page is in.
+    type WebviewWindow;
+
+    #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "webviewWindow"], js_name = getCurrentWebviewWindow)]
+    fn current_window() -> WebviewWindow;
+
+    #[wasm_bindgen(method, js_name = listen, catch)]
+    async fn listen_raw(
+        this: &WebviewWindow,
+        event: &str,
+        handler: &Closure<dyn FnMut(JsValue)>,
+    ) -> Result<JsValue, JsValue>;
 
     #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "dialog"], js_name = open, catch)]
     async fn dialog_open_raw(options: JsValue) -> Result<JsValue, JsValue>;
@@ -56,7 +66,8 @@ pub async fn invoke<A: Serialize, R: for<'de> Deserialize<'de>>(cmd: &str, args:
     serde_wasm_bindgen::from_value(value).map_err(|e| e.to_string())
 }
 
-/// Listens to a backend event for the lifetime of the app.
+/// Listens for the lifetime of the app to a backend event sent to this
+/// window, or to every window.
 pub fn listen(event: &'static str, mut handler: impl FnMut(JsValue) + 'static) {
     if !available() {
         return;
@@ -66,7 +77,7 @@ pub fn listen(event: &'static str, mut handler: impl FnMut(JsValue) + 'static) {
         handler(payload);
     });
     wasm_bindgen_futures::spawn_local(async move {
-        let _ = listen_raw(event, &closure).await;
+        let _ = current_window().listen_raw(event, &closure).await;
         closure.forget();
     });
 }

@@ -172,9 +172,9 @@ fn recent_documents() {
     let listed = app.state::<AppState>().recent.lock().unwrap().clone();
     assert_eq!(listed, saved);
 
-    // Choosing one asks the frontend to open it.
+    // Choosing one asks the window to open it.
     let (tx, rx) = std::sync::mpsc::channel();
-    app.listen("open-file", move |e| tx.send(e.payload().to_owned()).unwrap());
+    w.listen("open-file", move |e| tx.send(e.payload().to_owned()).unwrap());
     crate::on_menu(app.handle(), "recent:1");
     assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap(), "\"/w/plan/notes.md\"");
 

@@ -673,7 +673,7 @@ try {
         if (cmd === "render_math" || cmd === "image_src") throw "unavailable";
         return null;
       } },
-      event: { listen: async (name, cb) => { (__listeners[name] ??= []).push(cb); return () => {}; } },
+      webviewWindow: { getCurrentWebviewWindow: () => ({ listen: async (name, cb) => { (__listeners[name] ??= []).push(cb); return () => {}; } }) },
       dialog: { save: async () => { __calls.push("dialog_save"); return preset("savePath", "/docs/report.md"); }, open: async () => { __calls.push("dialog_open"); return window.__openPath ?? null; }, message: async () => { document.activeElement?.blur(); return preset("answer", "Ok"); } },
       opener: { openUrl: async () => {} },
     };` });

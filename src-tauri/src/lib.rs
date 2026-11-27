@@ -252,18 +252,27 @@ fn rebuild_menu<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
     Ok(())
 }
 
-/// Menu items that the app handles itself rather than the frontend.
+/// The window menu commands act on: the focused one, or any.
+fn active_window<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<String> {
+    let windows = app.webview_windows();
+    let focused = windows.iter().find(|(_, w)| w.is_focused().unwrap_or(false));
+    focused.or_else(|| windows.iter().next()).map(|(label, _)| label.clone())
+}
+
+/// Menu items that the app handles itself rather than the frontend; the
+/// rest go to the active window.
 fn on_menu<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) {
     let state = app.state::<AppState>();
+    let Some(window) = active_window(app) else { return };
     if let Some(i) = id.strip_prefix(menu::RECENT).and_then(|i| i.parse::<usize>().ok()) {
         let path = state.recent.lock().unwrap().get(i).cloned();
         if let Some(path) = path {
-            let _ = app.emit("open-file", path);
+            let _ = app.emit_to(&window, "open-file", path);
         }
     } else if id == menu::CLEAR_RECENT {
         let _ = set_recent(app, Vec::new());
     } else {
-        let _ = app.emit("menu", id);
+        let _ = app.emit_to(&window, "menu", id);
     }
 }
 
@@ -357,7 +366,7 @@ pub fn run() {
                 let dirty = *window.state::<AppState>().dirty.lock().unwrap();
                 if dirty {
                     api.prevent_close();
-                    let _ = window.emit("close-requested", ());
+                    let _ = window.emit_to(window.label(), "close-requested", ());
                 }
             }
         })
