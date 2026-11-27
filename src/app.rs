@@ -185,7 +185,11 @@ impl Find {
 
     /// Opens the bar (seeded with the selected text) and focuses a field.
     fn show(self, replace: bool) {
-        if let Some(ed) = editor() {
+        // Once open, the selection is usually a match: keep the query (a
+        // pattern, maybe) rather than replace it with what it matched.
+        if !self.open.get_untracked()
+            && let Some(ed) = editor()
+        {
             let selected = ed.borrow_mut().selected_text();
             if !selected.is_empty() && !selected.contains('\n') {
                 self.query.set(selected);
