@@ -398,6 +398,16 @@ impl Editor {
     }
 
     /// Moves the lines holding the selection up or down one line.
+    /// Pastes `text` as it is, whatever formatting it was copied with.
+    pub fn paste_text(&mut self, text: &str) {
+        self.sync_selection();
+        if !text.is_empty() {
+            edit::paste(&mut self.buf, text);
+            self.after_edit();
+        }
+        self.focus();
+    }
+
     pub fn move_lines(&mut self, up: bool) {
         self.sync_selection();
         if edit::move_lines(&mut self.buf, up) {

@@ -895,6 +895,12 @@ fn on_menu(ui: Ui, id: &str) {
                 flash(ui, "Couldn't copy.".to_owned());
             }
         }
+        "paste_plain" => spawn_local(async move {
+            match tauri::invoke::<_, String>("clipboard_text", &()).await {
+                Ok(text) => ed.borrow_mut().paste_text(&text),
+                Err(_) => flash(ui, "There's no text to paste.".to_owned()),
+            }
+        }),
         "move_line_up" => ed.borrow_mut().move_lines(true),
         "move_line_down" => ed.borrow_mut().move_lines(false),
         "move_section_up" | "move_section_down" => {
