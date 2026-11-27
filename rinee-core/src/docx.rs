@@ -640,6 +640,7 @@ impl<'a> Writer<'a> {
                 "<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" \
                  w:color=\"D0D7DE\"/></w:pBdr></w:pPr></w:p>",
             ),
+            BlockKind::PageBreak => self.body.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"),
             BlockKind::FootnoteDef { .. } => {}
         }
     }
@@ -1358,5 +1359,11 @@ mod tests {
         assert!(d.contains("<w:pStyle w:val=\"Quote\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Quoted</w:t>"), "{d}");
         assert!(d.contains("<w:pStyle w:val=\"Code\"/></w:pPr><w:r><w:t xml:space=\"preserve\">  b</w:t>"), "{d}");
         assert!(d.contains("<w:pBdr><w:bottom"), "{d}");
+    }
+
+    #[test]
+    fn page_breaks() {
+        let d = document("Cover\n\n\\pagebreak\n\nNext");
+        assert!(d.contains("Cover</w:t></w:r></w:p><w:p><w:r><w:br w:type=\"page\"/></w:r></w:p><w:p>"), "{d}");
     }
 }

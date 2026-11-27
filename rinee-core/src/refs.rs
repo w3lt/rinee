@@ -105,7 +105,8 @@ impl<'a> Cited<'a> {
                 BlockKind::FootnoteDef { .. }
                 | BlockKind::CodeBlock { .. }
                 | BlockKind::MathBlock { .. }
-                | BlockKind::ThematicBreak => {}
+                | BlockKind::ThematicBreak
+                | BlockKind::PageBreak => {}
             }
         }
     }

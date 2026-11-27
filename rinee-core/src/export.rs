@@ -364,6 +364,7 @@ impl Writer<'_> {
             // Written at the end, in reference order.
             BlockKind::FootnoteDef { .. } => {}
             BlockKind::ThematicBreak => self.out.push_str("<hr>\n"),
+            BlockKind::PageBreak => self.out.push_str("<div style=\"break-after:page\"></div>\n"),
         }
     }
 
@@ -745,5 +746,10 @@ mod tests {
         assert!(html.contains("<img src=\"https://x.org/f.png\" alt=\"Far\">"), "{html}");
         let part = to_html_part_cited(&doc, 0, &parse("![Plot](img/p.png)"), &Citations::default(), &src);
         assert!(part.contains("data:image/png"), "{part}");
+    }
+
+    #[test]
+    fn page_breaks() {
+        assert_eq!(to_html(&parse("\\newpage")), "<div style=\"break-after:page\"></div>\n");
     }
 }

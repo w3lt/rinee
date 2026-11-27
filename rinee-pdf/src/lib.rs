@@ -319,6 +319,15 @@ mod tests {
     }
 
     #[test]
+    fn page_breaks_compile_anywhere() {
+        // Typst allows no page break inside a container: there it is dropped.
+        let md = "Cover\n\n\\newpage\n\n> \\newpage\n\n- \\newpage\n\n::: note\n\\newpage\n:::\n\nEnd[^n]\n\n[^n]: A\n\n    \\newpage\n";
+        COMPILER.markdown_to_pdf(md, Path::new("/")).unwrap_or_else(|e| panic!("{e:?}"));
+        let paged = COMPILER.compile_paged(&rinee_core::to_typst(&rinee_core::parse(md)), Path::new("/")).unwrap();
+        assert_eq!(paged.pages().len(), 2);
+    }
+
+    #[test]
     fn word_export_writes_equations() {
         let md = "Area $pi r^2$, and $frac(a$.\r\n\r\n$$ sum_(i=1)^n i $$\n";
         let d = docx_document(&COMPILER.markdown_to_docx(md, Path::new("/")));

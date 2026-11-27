@@ -288,6 +288,7 @@ impl Renderer<'_> {
             }
             BlockKind::FootnoteDef { .. } => "fndef".to_owned(),
             BlockKind::ThematicBreak => "hr".to_owned(),
+            BlockKind::PageBreak => "pagebreak".to_owned(),
         };
         let num = self.res.number(b.span.start);
         let extra = match (&b.kind, &num) {
@@ -362,7 +363,7 @@ impl Renderer<'_> {
                 self.run(b.span.start..body_start, "fnlabel");
                 self.blocks(blocks, body_start..b.span.end, Gap::Plain);
             }
-            BlockKind::ThematicBreak => self.run(b.span.clone(), "rule"),
+            BlockKind::ThematicBreak | BlockKind::PageBreak => self.run(b.span.clone(), "rule"),
         }
         let _ = write!(self.out, "</{tag}>");
     }
@@ -927,5 +928,13 @@ mod tests {
         let src = "<b>&\"";
         let v = render(src, &parse(src), 0..0, &NoResources);
         assert!(v[0].html.contains("&lt;b&gt;&amp;&quot;"));
+    }
+
+    #[test]
+    fn page_breaks_show_as_a_line() {
+        let src = "a\n\n\\newpage\n";
+        let away = render(src, &parse(src), 0..0, &NoResources);
+        assert!(away[2].html.starts_with("<div class=\"b pagebreak\""), "{}", away[2].html);
+        assert!(away[2].html.contains("<span class=\"rule\""), "{}", away[2].html);
     }
 }

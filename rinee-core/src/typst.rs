@@ -260,12 +260,15 @@ impl<'a> Writer<'a> {
             BlockKind::Container { kind, title, label, blocks } => self.container(*kind, title, label, blocks),
             BlockKind::FootnoteDef { .. } => {}
             BlockKind::ThematicBreak => self.out.push_str("#rinee-rule();\n\n"),
+            // Weak: none at the top of a page, as after the contents.
+            BlockKind::PageBreak => self.out.push_str("#pagebreak(weak: true)\n\n"),
         }
     }
 
-    /// Writes blocks as the body of a content block `[...]`.
+    /// Writes blocks as the body of a content block `[...]`, where Typst
+    /// allows no page break.
     fn blocks_content(&mut self, blocks: &[Block]) {
-        for (i, b) in blocks.iter().enumerate() {
+        for (i, b) in blocks.iter().filter(|b| !matches!(b.kind, BlockKind::PageBreak)).enumerate() {
             if i > 0 {
                 self.out.push_str("\n\n");
             }
@@ -845,5 +848,11 @@ mod tests {
         assert!(t.contains("#set document(title: \"Bench\", author: \"Me\")"));
         assert!(t.contains("#rinee-title([Bench], none, [Me], none);"));
         assert!(t.contains("#rinee-toc();"));
+    }
+
+    #[test]
+    fn page_breaks() {
+        let t = to_typst(&parse("Cover\n\n\\newpage\n\n# One"));
+        assert!(t.contains("Cover\n\n#pagebreak(weak: true)\n\n"), "{t}");
     }
 }

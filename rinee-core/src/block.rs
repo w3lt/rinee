@@ -146,6 +146,7 @@ impl<'a> BlockParser<'a> {
             .or_else(|| self.container(lines, i))
             .or_else(|| self.heading(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| thematic_break(lines[i]).map(|b| (b, i + 1)))
+            .or_else(|| page_break(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| self.quote(lines, i))
             .or_else(|| self.list(lines, i))
             .or_else(|| self.footnote_def(lines, i))
@@ -553,6 +554,7 @@ impl<'a> BlockParser<'a> {
                 && t.trim_start_matches(':').trim_start().starts_with(|c: char| c.is_ascii_alphabetic()))
             || self.heading(line).is_some()
             || thematic_break(line).is_some()
+            || page_break(line).is_some()
             || t.starts_with('>')
             || list_marker(line).is_some_and(|m| !m.ordered || m.number == 1)
                 && !l.skip(list_marker(line).unwrap().content_offset.min(l.text.len())).is_blank()
@@ -574,6 +576,13 @@ fn thematic_break(line: Line) -> Option<Block> {
         n += 1;
     }
     (n >= 3).then(|| Block { kind: BlockKind::ThematicBreak, span: line.start..line.end() })
+}
+
+/// `\newpage` or `\pagebreak`, as LaTeX and pandoc write it.
+fn page_break(line: Line) -> Option<Block> {
+    let l = line.block_start()?;
+    matches!(l.text.trim_end(), "\\newpage" | "\\pagebreak")
+        .then(|| Block { kind: BlockKind::PageBreak, span: line.start..line.end() })
 }
 
 fn fence(t: &str) -> Option<(char, usize)> {
@@ -854,6 +863,15 @@ mod tests {
         let b = blocks("a\n\n---\n\n* * *");
         assert!(matches!(b[1].kind, BlockKind::ThematicBreak));
         assert!(matches!(b[2].kind, BlockKind::ThematicBreak));
+    }
+
+    #[test]
+    fn page_breaks() {
+        let b = blocks("Cover\n\\newpage\n\n  \\pagebreak  \n\nSee \\newpage here");
+        assert!(matches!(b[1].kind, BlockKind::PageBreak));
+        assert!(matches!(b[2].kind, BlockKind::PageBreak));
+        assert!(matches!(b[3].kind, BlockKind::Paragraph(_)));
+        assert_eq!(b.len(), 4);
     }
 
     #[test]

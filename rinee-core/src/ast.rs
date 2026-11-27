@@ -72,6 +72,8 @@ pub enum BlockKind {
         blocks: Vec<Block>,
     },
     ThematicBreak,
+    /// `\newpage` (or `\pagebreak`) on a line of its own.
+    PageBreak,
 }
 
 #[derive(Clone, Debug, PartialEq)]

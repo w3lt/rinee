@@ -530,8 +530,27 @@ code.i {
   height: 1.6em;
   background: linear-gradient(var(--faint), var(--faint)) center / 100% 1px no-repeat;
 }
-.b.hr:not(.on) > .rule {
+.b.hr:not(.on) > .rule,
+.b.pagebreak:not(.on) > .rule {
   color: transparent;
+}
+/* A dashed line, labelled, where the page ends. */
+.b.pagebreak:not(.on) {
+  position: relative;
+  height: 1.6em;
+  background: linear-gradient(90deg, var(--faint) 50%, transparent 0) center / 8px 1px repeat-x;
+}
+.b.pagebreak:not(.on)::after {
+  content: "page break";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 0 8px;
+  background: var(--bg);
+  color: var(--muted);
+  font: 0.72em var(--font-ui);
+  pointer-events: none;
 }
 .b.frontmatter {
   font-family: var(--font-mono);

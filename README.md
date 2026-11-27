@@ -32,6 +32,7 @@ in place.
 | Environments | `::: theorem`, `lemma`, `definition`, `proof`, `example`, numbered and referenceable |
 | Footnotes | `[^id]` in text, `[^id]: …` anywhere |
 | Task lists | `- [ ] todo`, `- [x] done` |
+| Page breaks | `\newpage` (or `\pagebreak`) on a line of its own starts a new page in the PDF and Word file; the editor shows a dashed line |
 | Code | fenced blocks with a language |
 
 Text that isn't a color (`{hello}`) stays literal, and `\{` escapes a brace.
