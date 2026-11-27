@@ -533,6 +533,13 @@ async fn export_html(ui: Ui) {
     struct Page<'a> {
         ed: &'a crate::editor::Editor,
         out: &'a str,
+        citations: Citations,
+    }
+    /// Citations as the app formatted them.
+    #[derive(Default, serde::Deserialize)]
+    struct Citations {
+        cites: std::collections::HashMap<String, String>,
+        entries: Vec<String>,
     }
     impl rinee_core::export::PageResources for Page<'_> {
         // Formulas as the editor drew them; any not drawn yet stay source.
@@ -546,14 +553,48 @@ async fn export_html(ui: Ui) {
                 None => url.to_owned(),
             }
         }
+        fn cite(&self, key: &str) -> Option<String> {
+            self.citations.cites.get(key).cloned()
+        }
+        fn bibliography(&self) -> Vec<String> {
+            self.citations.entries.clone()
+        }
     }
     let Some(ed) = editor() else { return };
     let Some(out) = tauri::pick_save(tauri::HTML, Some(current_default_name(".html")), "Export HTML").await else {
         return;
     };
+    let (doc, doc_path) = {
+        let ed = ed.borrow();
+        (rinee_core::parse(ed.text()), ed.path().map(str::to_owned))
+    };
+    let setting = |k: &str| doc.front_matter.as_ref().and_then(|f| f.get(k)).map(str::trim).filter(|v| !v.is_empty());
+    let mut citations = Citations::default();
+    if let Some(bibliography) = setting("bibliography") {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct CiteArgs<'a> {
+            doc_path: Option<&'a str>,
+            bibliography: &'a str,
+            style: Option<&'a str>,
+            lang: &'a str,
+            keys: Vec<String>,
+        }
+        let args = CiteArgs {
+            doc_path: doc_path.as_deref(),
+            bibliography,
+            style: setting("citation-style"),
+            lang: &setting("lang").unwrap_or("en").to_ascii_lowercase(),
+            keys: rinee_core::refs::citation_keys(&doc),
+        };
+        match tauri::invoke::<_, Citations>("format_citations", &args).await {
+            Ok(c) => citations = c,
+            Err(e) => return tauri::show_error("HTML export failed", &e).await,
+        }
+    }
     let html = {
         let ed = ed.borrow();
-        rinee_core::export::to_html_page(&rinee_core::parse(ed.text()), &Page { ed: &ed, out: &out })
+        rinee_core::export::to_html_page(&doc, &Page { ed: &ed, out: &out, citations })
     };
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
