@@ -446,6 +446,7 @@ try {
         if (cmd === "file_modified") return preset("modified", 1);
         if (cmd === "write_file") {
           if (args.expectedModified != null && preset("conflict", false)) throw "rinee:changed-on-disk";
+          if (preset("writeError", false)) throw "disk full";
           return 2;
         }
         if (cmd === "export_pdf") return [];
@@ -685,6 +686,21 @@ try {
     const ok = before === 0 && a?.path === "/docs/auto.md" && a.text === "draft!?";
     results.push(ok);
     console.log(ok ? "  ok  auto save saves a document after a pause, only when on" : `FAIL  auto save (${before}, ${JSON.stringify(a)})`);
+  }
+  {
+    await reloadApp({ disk: "draft", writeError: true });
+    await openFile("/docs/auto.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_auto_save" })`);
+    await evaluate("wasmBindings.rinee_select(5, 5)");
+    await type("!");
+    await sleep(2600);
+    await type("?");
+    await sleep(2600);
+    const writes = await evaluate("__calls.filter(c => c === 'write_file').length");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_auto_save" })`);
+    const ok = writes === 1;
+    results.push(ok);
+    console.log(ok ? "  ok  a failed auto save does not retry after every pause" : `FAIL  auto save after failure (${writes} writes)`);
   }
 
   console.log("recent documents");
