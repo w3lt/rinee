@@ -263,13 +263,19 @@ mod tests {
 
     #[test]
     fn references_read_as_the_editor_shows_them() {
+        let root = std::env::temp_dir().join(format!("rinee-refs-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("dot.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#)
+            .unwrap();
         for lang in ["en", "de"] {
             let md = format!(
-                "---\nlang: {lang}\n---\n# Intro {{#sec-i}}\n\n| a |\n|---|\n| 1 |\n: T {{#tbl-t}}\n\nSee @sec-i, @tbl-t.\n"
+                "---\nlang: {lang}\n---\n# Intro {{#sec-i}}\n\n| a |\n|---|\n| 1 |\n: T {{#tbl-t}}\n\n\
+                 $$ x = 1 $$ {{#eq-x}}\n\n::: theorem {{#thm-t}}\nTrue.\n:::\n\n![Dot](dot.svg){{#fig-d}}\n\n\
+                 See @sec-i, @tbl-t, @eq-x, @thm-t, @fig-d.\n"
             );
             let doc = rinee_core::parse(&md);
             let paged = COMPILER
-                .compile_paged(&rinee_core::to_typst(&doc), Path::new("/nonexistent-root"))
+                .compile_paged(&rinee_core::to_typst(&doc), &root)
                 .unwrap_or_else(|e| panic!("{}", e.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")));
             let mut runs = Vec::new();
             for page in paged.pages() {
@@ -277,11 +283,12 @@ mod tests {
             }
             let text = runs.join(" ").replace('\u{a0}', " ");
             let targets = rinee_core::refs::targets(&doc);
-            for label in ["sec-i", "tbl-t"] {
+            for label in ["sec-i", "tbl-t", "eq-x", "thm-t", "fig-d"] {
                 let want = &targets[label].text;
                 assert!(text.contains(want.as_str()), "{lang}: PDF lacks {want:?} in {text:?}");
             }
         }
+        std::fs::remove_dir_all(root).ok();
     }
 
     fn compile(md: &str) -> Pdf {
