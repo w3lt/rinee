@@ -332,6 +332,14 @@ try {
     await key("ArrowUp", { alt: true });
     await key("ArrowDown", { alt: true });
   }, "- a\n- c|\n- b");
+  {
+    await load("See $x^2$ here.\n\nEnd");
+    await sleep(100);
+    const flagged = await evaluate("document.querySelectorAll('.math-error').length");
+    const ok = flagged === 0;
+    results.push(ok);
+    console.log(ok ? "  ok  outside the app, formulas show as source, not as errors" : `FAIL  math flagged without a backend (${flagged})`);
+  }
   await test("types across highlighted code", "```js\nlet a| = \"s\";\n```", async () => {
     await type("b");
     for (let i = 0; i < 3; i++) await key("ArrowRight");
