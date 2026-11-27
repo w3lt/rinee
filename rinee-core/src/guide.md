@@ -72,7 +72,8 @@ Footnotes go anywhere[^where].
 # The document {#sec-document}
 
 Front matter between `---` lines sets `title`, `subtitle`, `author`,
-`date`, `toc`, `numbering`, `paper`, `lang`, `font` and `fontsize`.
+`date`, `toc`, `numbering`, `paper`, `lang`, `font` and `fontsize`. With
+`bibliography: refs.bib`, `@key` cites an entry of that file in the PDF.
 
 ```rust
 fn main() {
