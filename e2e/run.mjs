@@ -542,6 +542,10 @@ try {
           return 2;
         }
         if (cmd === "export_pdf") return [];
+        if (cmd === "format_citations") {
+          if (args.keys.includes("nobody")) throw "refs.bib has no entry nobody";
+          return { cites: Object.fromEntries(args.keys.map((k, i) => [k, "[" + (i + 1) + "]"])), entries: args.keys.map((k, i) => "[" + (i + 1) + "] " + k) };
+        }
         if (cmd === "render_math" && args.math.includes("\\\\")) throw "unknown variable: lpha. LaTeX hint";
         if (cmd === "render_math" && args.math.trim() === "drawn") return '<svg class="drawn"></svg>';
         if (cmd === "render_math" || cmd === "image_src") throw "unavailable";
@@ -765,6 +769,28 @@ try {
     const ok = a?.path === "/docs/site/page.html" && a.text.includes('<img src="../notes/img/a.png" alt="">');
     results.push(ok);
     console.log(ok ? "  ok  an exported page finds the document's images" : `FAIL  export HTML images (${a?.text?.match(/<img[^>]*>/)})`);
+  }
+  {
+    await reloadApp();
+    await load("---\nbibliography: refs.bib\ncitation-style: apa\n---\nAs @knuth shows.", 0);
+    await evaluate(`__listeners["menu"][0]({ payload: "export_html" })`);
+    await sleep(100);
+    const asked = await evaluate("__args.format_citations");
+    const a = await evaluate("__args.write_file");
+    const ok = asked?.bibliography === "refs.bib" && asked.style === "apa" && asked.lang === "en"
+      && JSON.stringify(asked.keys) === '["knuth"]'
+      && a?.text.includes('As <span class="cite">[1]</span> shows.') && a.text.includes("<li>[1] knuth</li>");
+    results.push(ok);
+    console.log(ok ? "  ok  an exported page carries citations and the bibliography" : `FAIL  export HTML citations (${JSON.stringify(asked)} ${a?.text?.slice(-300)})`);
+  }
+  {
+    await reloadApp();
+    await load("---\nbibliography: refs.bib\n---\nAs @nobody shows.", 0);
+    await evaluate(`__listeners["menu"][0]({ payload: "export_html" })`);
+    await sleep(100);
+    const wrote = await evaluate("__calls.includes('write_file')");
+    results.push(!wrote);
+    console.log(!wrote ? "  ok  an unknown citation stops the HTML export" : "FAIL  HTML export wrote despite an unknown key");
   }
 
   console.log("help");
