@@ -61,14 +61,16 @@ const PAIR_KEY: &str = "rinee.pairBrackets";
 /// Where the auto save setting is remembered; unlike the others, it is
 /// off until turned on.
 const AUTOSAVE_KEY: &str = "rinee.autoSave";
+/// Where the focus mode setting is remembered; off until turned on.
+const FOCUS_KEY: &str = "rinee.focusMode";
 
 /// Whether a remembered setting is on: on unless turned off, except auto
-/// save, which is off unless turned on.
+/// save and focus mode, which are off unless turned on.
 fn setting_on(key: &str) -> bool {
     let stored = local_storage().and_then(|s| s.get_item(key).ok().flatten());
     match stored.as_deref() {
         Some(v) => v != "0",
-        None => key != AUTOSAVE_KEY,
+        None => ![AUTOSAVE_KEY, FOCUS_KEY].contains(&key),
     }
 }
 
@@ -696,6 +698,11 @@ fn on_menu(ui: Ui, id: &str) {
                 AUTOSAVE_PAUSED.set(false);
             }
         }),
+        "toggle_focus_mode" => {
+            let on = toggle_setting(FOCUS_KEY);
+            show_setting("toggle_focus_mode", on);
+            ed.borrow().set_focus_mode(on);
+        }
         "toggle_auto_save" => {
             let on = toggle_setting(AUTOSAVE_KEY);
             AUTOSAVE_PAUSED.set(false);
@@ -855,6 +862,8 @@ pub fn App() -> impl IntoView {
         show_setting("toggle_spellcheck", setting_on(SPELL_KEY));
         show_setting("toggle_pair_brackets", setting_on(PAIR_KEY));
         show_setting("toggle_auto_save", setting_on(AUTOSAVE_KEY));
+        ed.borrow().set_focus_mode(setting_on(FOCUS_KEY));
+        show_setting("toggle_focus_mode", setting_on(FOCUS_KEY));
         // Called while the editor is borrowed: must not touch it.
         let last = Rc::new(RefCell::new(None::<(bool, Option<String>)>));
         let recovered = Rc::new(RefCell::new(String::new()));

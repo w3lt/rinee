@@ -86,6 +86,14 @@ body {
   cursor: help;
 }
 
+/* Focus mode: only the block being written stays sharp. */
+.editor.focus > .b {
+  transition: opacity 0.2s;
+}
+.editor.focus > .b:not(.on) {
+  opacity: 0.3;
+}
+
 /* ---- reference completion ---- */
 
 .completion {
