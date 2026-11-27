@@ -252,6 +252,17 @@ try {
       document.querySelector(".editor").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
     })()`);
   }, "See [the report](https://example.com/r)‸ now");
+  await test("a spelling correction replaces its word", "The reprot is ready.|", async () => {
+    await evaluate(`(() => {
+      const ed = document.querySelector(".editor");
+      const walker = document.createTreeWalker(ed, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode()) && !node.data.includes("reprot")) {}
+      const start = node.data.indexOf("reprot");
+      const range = new StaticRange({ startContainer: node, startOffset: start, endContainer: node, endOffset: start + 6 });
+      ed.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertReplacementText", data: "report", targetRanges: [range], bubbles: true, cancelable: true }));
+    })()`);
+  }, "The report| is ready.");
   await test("types across highlighted code", "```js\nlet a| = \"s\";\n```", async () => {
     await type("b");
     for (let i = 0; i < 3; i++) await key("ArrowRight");
@@ -561,6 +572,18 @@ try {
     const ok = title === "unknown variable: lpha. LaTeX hint";
     results.push(ok);
     console.log(ok ? "  ok  a formula that fails to render says why" : `FAIL  math error (${title})`);
+  }
+
+  {
+    const attr = "document.querySelector('.editor').getAttribute('spellcheck')";
+    const before = await evaluate(attr);
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_spellcheck" })`);
+    const off = await evaluate(attr);
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_spellcheck" })`);
+    const on = await evaluate(attr);
+    const ok = before === "true" && off === "false" && on === "true";
+    results.push(ok);
+    console.log(ok ? "  ok  spell checking is on and can be turned off" : `FAIL  spellcheck (${before}, ${off}, ${on})`);
   }
 
   console.log("export");
