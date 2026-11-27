@@ -75,7 +75,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **⌘=** / **⌘-** zoom the text in and out; **⌘⇧0** returns to actual size.
 - Spelling is checked as you type (not in code, math or front matter); **View › Check Spelling** turns it off.
 - **⌥⌘C** (Edit › Copy as Rich Text) copies the selection, or the whole document, as formatted text to paste into an email or a word processor, with the same numbers as the PDF. Math is pasted as its source.
-- **File › Export HTML…** saves the document as a single web page, formulas drawn. Images keep their paths, so save it next to the document.
+- **File › Export HTML…** saves the document as a single web page, formulas drawn. Image paths are rewritten to point from wherever you save it.
 - The **Insert** menu adds tables, math and code blocks, footnotes, callouts and theorem-like environments, with the caret placed inside. **Insert › Document Info** starts the file with a title, author and today's date.
 - **⌘⇧O** shows the outline. Sections, figures, tables and equations are numbered as in the PDF, and references read as what they point to ("Table 2"). A reference to a missing label is underlined in red. Typing **@** suggests the document's labels: **↑/↓** pick, **Enter** or **Tab** takes one.
 - Code blocks are highlighted for Rust, Python, JavaScript/TypeScript, C-family languages, Go, Java, shell, SQL, JSON, YAML and TOML.
