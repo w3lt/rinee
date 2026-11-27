@@ -44,6 +44,20 @@ pub fn clear(dir: &Path, window: &str) {
     }
 }
 
+/// The labels of the other document windows that left a copy behind, which
+/// the app reopens at launch so their work can be restored.
+pub fn others(dir: &Path) -> Vec<String> {
+    let mut labels: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some(e.file_name().to_str()?.strip_prefix("recovery-")?.strip_suffix(".json")?.to_owned()))
+        .filter(|l| l.strip_prefix("doc-").is_some_and(|n| n.parse::<u32>().is_ok()))
+        .collect();
+    labels.sort_by_key(|l| (l.len(), l.clone()));
+    labels
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,6 +85,21 @@ mod tests {
         assert_eq!(load(&dir, "w2").map(|r| r.text), Some("x".into()));
         clear(&dir, "main");
         assert!(!dir.join(OLD_FILE).exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn lists_the_other_windows_with_copies() {
+        let dir = std::env::temp_dir().join(format!("rinee-recovery-others-{}", std::process::id()));
+        assert!(others(&dir).is_empty());
+        let r = Recovery { path: None, text: "x".into() };
+        for window in ["main", "doc-10", "doc-2", "doc-x", "w2"] {
+            save(&dir, window, &r).unwrap();
+        }
+        fs::write(dir.join("recent.json"), "[]").unwrap();
+        assert_eq!(others(&dir), ["doc-2", "doc-10"]);
+        clear(&dir, "doc-2");
+        assert_eq!(others(&dir), ["doc-10"]);
         fs::remove_dir_all(dir).ok();
     }
 }

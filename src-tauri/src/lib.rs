@@ -269,7 +269,14 @@ fn active_window<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<String> {
 fn new_window<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<String, String> {
     let windows = app.webview_windows();
     let label = (2..).map(|n| format!("doc-{n}")).find(|l| !windows.contains_key(l)).unwrap_or_default();
-    let mut builder = tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::default())
+    open_window(app, &label)?;
+    Ok(label)
+}
+
+/// Opens a document window labelled `label`.
+fn open_window<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) -> Result<(), String> {
+    let windows = app.webview_windows();
+    let mut builder = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::default())
         .title("rinee")
         .inner_size(1000.0, 820.0)
         .min_inner_size(480.0, 360.0);
@@ -277,7 +284,7 @@ fn new_window<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<String, String> {
         builder = builder.position(x, y).inner_size(width, height);
     }
     builder.build().map_err(|e| e.to_string())?;
-    Ok(label)
+    Ok(())
 }
 
 /// Where a window opened from `from` goes, in logical units: the same size,
@@ -411,9 +418,15 @@ pub fn run() {
         .manage(state)
         .setup(|app| {
             std::thread::spawn(|| LazyLock::force(&COMPILER));
-            let recent = data_dir(app.handle()).map(|d| recent::load(&d)).unwrap_or_default();
+            let dir = data_dir(app.handle());
+            let recent = dir.as_ref().map(|d| recent::load(d)).unwrap_or_default();
             app.set_menu(menu::build(app.handle(), &recent, &HashMap::new())?)?;
             *app.state::<AppState>().recent.lock().unwrap() = recent;
+            // Windows that closed with unsaved work, in a crash or a forced
+            // quit, come back to offer it.
+            for label in dir.map(|d| recovery::others(&d)).unwrap_or_default() {
+                let _ = open_window(app.handle(), &label);
+            }
             Ok(())
         })
         .on_menu_event(|app, event| on_menu(app, event.id().0.as_str()))
