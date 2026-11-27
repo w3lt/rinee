@@ -337,6 +337,20 @@ async fn open_here_or_new_window(path: String) {
     }
 }
 
+/// Shows the document's file in the file manager.
+async fn show_in_folder(ui: Ui) {
+    let Some(path) = editor().and_then(|ed| ed.borrow().path().map(str::to_owned)) else {
+        return flash(ui, "This document has no file yet: save it first".to_owned());
+    };
+    #[derive(Serialize)]
+    struct Args {
+        path: String,
+    }
+    if let Err(e) = tauri::invoke::<_, ()>("show_in_folder", &Args { path }).await {
+        tauri::show_error("Cannot show the file", &e).await;
+    }
+}
+
 /// Saves; asks for a path when there is none or `save_as`. True on success.
 async fn save(save_as: bool) -> bool {
     let Some(ed) = editor() else { return false };
@@ -901,6 +915,7 @@ fn on_menu(ui: Ui, id: &str) {
         "export_pdf" => spawn_local(export_pdf(ui, false)),
         "export_pdf_again" => spawn_local(export_pdf(ui, true)),
         "export_html" => spawn_local(export_html(ui)),
+        "show_in_folder" => spawn_local(show_in_folder(ui)),
         "export_docx" => spawn_local(export_docx(ui)),
         // Closing the only window quits.
         "quit" => spawn_local(close_window()),

@@ -820,6 +820,21 @@ try {
     console.log(ok ? "  ok  dropped documents open like any other" : `FAIL  dropped documents open like any other (${JSON.stringify(text)}, ${read}, ${other})`);
   }
   {
+    // Show in Finder: an untitled document says to save first; a saved one asks the backend.
+    await reloadApp({ disk: "saved" });
+    await evaluate(`__listeners["menu"][0]({ payload: "show_in_folder" })`);
+    await sleep(50);
+    const msg = await evaluate("document.querySelector('.status-msg').textContent");
+    const askedBefore = await evaluate("__calls.includes('show_in_folder')");
+    await openFile("/docs/f.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "show_in_folder" })`);
+    await sleep(50);
+    const args = await evaluate("JSON.stringify(__args.show_in_folder)");
+    const ok = msg === "This document has no file yet: save it first" && !askedBefore && args === JSON.stringify({ path: "/docs/f.md" });
+    results.push(ok);
+    console.log(ok ? "  ok  Show in Finder shows the document's file" : `FAIL  Show in Finder (${msg}, ${askedBefore}, ${args})`);
+  }
+  {
     // A file another window already shows is brought forward, not reopened.
     await reloadApp({ disk: "other", shown: true });
     await openFile("/docs/b.md");

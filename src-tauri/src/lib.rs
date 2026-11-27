@@ -89,6 +89,13 @@ fn file_modified(path: String) -> Option<u64> {
     files::modified_ms(Path::new(&path))
 }
 
+/// Shows the file at `path` selected in Finder, or the system's file
+/// manager.
+#[tauri::command]
+fn show_in_folder(path: String) -> Result<(), String> {
+    tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| format!("Cannot show {path}: {e}"))
+}
+
 /// Exports to PDF; returns the warnings, or the errors on failure.
 #[tauri::command]
 async fn export_pdf(markdown: String, doc_path: Option<String>, out_path: String) -> Result<Vec<String>, Vec<String>> {
@@ -443,6 +450,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         set_menu_checked,
         write_file,
         file_modified,
+        show_in_folder,
         clipboard_text,
         write_clipboard_html,
         export_pdf,
