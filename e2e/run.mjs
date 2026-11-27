@@ -618,6 +618,7 @@ try {
 
   // The rest runs against a stand-in for the Tauri backend. Session
   // storage presets what a test needs: a recovery copy, a dialog answer.
+  // A message box takes the focus, as the native one does.
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
     window.__calls = [];
     window.__args = {};
@@ -650,7 +651,7 @@ try {
         return null;
       } },
       event: { listen: async (name, cb) => { (__listeners[name] ??= []).push(cb); return () => {}; } },
-      dialog: { save: async () => { __calls.push("dialog_save"); return preset("savePath", "/docs/report.md"); }, open: async () => { __calls.push("dialog_open"); return window.__openPath ?? null; }, message: async () => preset("answer", "Ok") },
+      dialog: { save: async () => { __calls.push("dialog_save"); return preset("savePath", "/docs/report.md"); }, open: async () => { __calls.push("dialog_open"); return window.__openPath ?? null; }, message: async () => { document.activeElement?.blur(); return preset("answer", "Ok"); } },
       opener: { openUrl: async () => {} },
     };` });
   async function reloadApp(presets = {}) {
@@ -706,7 +707,10 @@ try {
   }
   {
     await reloadApp({ recovery: { path: null, text: "lost" }, answer: "Discard" });
-    const ok = (await evaluate("wasmBindings.rinee_text()")) === "" && (await evaluate("__calls.includes('clear_recovery')"));
+    await sleep(50);
+    // The dialog took the focus: the editor has it back, ready to type.
+    const ok = (await evaluate("wasmBindings.rinee_text()")) === "" && (await evaluate("__calls.includes('clear_recovery')"))
+      && (await evaluate("document.activeElement?.classList.contains('editor') ?? false"));
     results.push(ok);
     console.log(ok ? "  ok  declining a restore discards the copy" : "FAIL  declining a restore discards the copy");
   }

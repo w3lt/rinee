@@ -463,6 +463,10 @@ async fn restore_recovery() -> bool {
     let message = format!("rinee closed before changes to {name} were saved. Restore them?");
     if !tauri::ask("Unsaved changes", &message, "Restore", "Discard").await {
         clear_recovery().await;
+        // The dialog took the focus; give it back for typing.
+        if let Some(ed) = editor() {
+            ed.borrow().focus();
+        }
         return false;
     }
     // On top of the saved version, so they show as unsaved changes.
