@@ -76,6 +76,9 @@ pub fn build<R: Runtime>(
         .item(&item("find_previous", "Find Previous", Some("CmdOrCtrl+Shift+G"))?)
         .item(&item("replace", "Replace…", Some("CmdOrCtrl+Alt+F"))?)
         .separator()
+        .item(&item("move_line_up", "Move Line Up", Some("Alt+Up"))?)
+        .item(&item("move_line_down", "Move Line Down", Some("Alt+Down"))?)
+        .separator()
         .item(&setting("toggle_pair_brackets", "Pair Brackets")?)
         .build()?;
 
