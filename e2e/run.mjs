@@ -947,6 +947,25 @@ try {
 
   {
     await reloadApp();
+    await load("Let $\\frac{1}{2}$ and $\\foo$ and $x^2$.\n\n$$\n\\sum_{i=1}^{n} \\alpha_i\n$$", 0);
+    await evaluate("wasmBindings.rinee_select(4, 4)");
+    await evaluate(`__listeners["menu"][0]({ payload: "convert_latex" })`);
+    await sleep(100);
+    const one = await evaluate("wasmBindings.rinee_text()");
+    const msg1 = await evaluate("document.querySelector('.status-msg').textContent");
+    await evaluate("wasmBindings.rinee_select(29, 29)");
+    await evaluate(`__listeners["menu"][0]({ payload: "convert_latex" })`);
+    await sleep(100);
+    const all = await evaluate("wasmBindings.rinee_text()");
+    const msg2 = await evaluate("document.querySelector('.status-msg').textContent");
+    const ok = one.startsWith("Let $frac(1, 2)$ and $\\foo$") && msg1 === "Converted 1 formula."
+      && all === "Let $frac(1, 2)$ and $\\foo$ and $x^2$.\n\n$$\nsum_(i=1)^n alpha_i\n$$"
+      && msg2 === "Converted 1 formula. Left as written: no Typst for \\foo.";
+    results.push(ok);
+    console.log(ok ? "  ok  Format > Convert LaTeX Math rewrites formulas as Typst" : `FAIL  convert LaTeX (${JSON.stringify([one, msg1, all, msg2])})`);
+  }
+  {
+    await reloadApp();
     await load("See ", 4);
     await evaluate(`__listeners["menu"][0]({ payload: "paste_plain" })`);
     await sleep(100);
