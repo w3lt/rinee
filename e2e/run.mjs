@@ -408,6 +408,13 @@ try {
   };
 
   console.log("references");
+  await test("renaming a heading marks the links it loses", "See [the plan](#plan).\n\n# Plan‸", async () => {
+    await expectEq("document.querySelectorAll('.link.missing').length", 0);
+    await type("s");
+    await expectEq("document.querySelector('.link.missing')?.title", "No heading named #plan");
+    await key("Backspace");
+    await expectEq("document.querySelectorAll('.link.missing').length", 0);
+  }, "See [the plan](#plan).\n\n# Plan‸");
   await test("a reference reads as its target away from the caret", "# A {#sec-a}\n\nSee @sec-a and @nope.|", async () => {
     await expectEq("getComputedStyle(document.querySelector('.ref[data-ref]'), '::before').content", '"Section 1"');
     await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 0);
