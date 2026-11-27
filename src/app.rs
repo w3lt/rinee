@@ -48,6 +48,12 @@ struct Ui {
     outline_open: RwSignal<bool>,
 }
 
+/// Today's local date, as YYYY-MM-DD.
+fn today() -> String {
+    let d = js_sys::Date::new_0();
+    format!("{:04}-{:02}-{:02}", d.get_full_year(), d.get_month() + 1, d.get_date())
+}
+
 /// Where the zoom level is remembered.
 const ZOOM_KEY: &str = "rinee.zoom";
 const ZOOM_STEPS: [f64; 9] = [0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.4, 1.6, 1.8];
@@ -619,6 +625,7 @@ fn on_menu(ui: Ui, id: &str) {
         "find_next" => ui.find.step(false),
         "find_previous" => ui.find.step(true),
         "insert_footnote" => ed.borrow_mut().insert_footnote(),
+        "document_info" => ed.borrow_mut().document_info(&today()),
         t if t.starts_with("insert:") => ed.borrow_mut().insert_template(&t["insert:".len()..]),
         h if h.starts_with("heading_") => {
             if let Ok(level) = h["heading_".len()..].parse() {

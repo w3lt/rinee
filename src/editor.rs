@@ -323,6 +323,15 @@ impl Editor {
         self.focus();
     }
 
+    /// Adds front matter dated `date`, or goes to the document's own.
+    pub fn document_info(&mut self, date: &str) {
+        self.sync_selection();
+        self.parse();
+        edit::document_info(&mut self.buf, &self.doc, date);
+        self.after_edit();
+        self.focus();
+    }
+
     /// Adds a footnote at the caret and moves to its definition.
     pub fn insert_footnote(&mut self) {
         self.sync_selection();
