@@ -315,6 +315,7 @@ code.i {
   content: attr(data-ref);
 }
 .i.ref.missing,
+.i.fnref.missing,
 .i.link.missing {
   color: #d1242f;
   text-decoration: underline wavy color-mix(in srgb, #d1242f 60%, transparent);

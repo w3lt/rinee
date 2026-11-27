@@ -39,9 +39,9 @@ pub trait Resources {
         RefTarget::Unknown
     }
 
-    /// The number of footnote `id` and its text, when it has a definition.
-    fn footnote(&self, _id: &str) -> Option<(usize, String)> {
-        None
+    /// What footnote `id` is.
+    fn footnote(&self, _id: &str) -> NoteTarget {
+        NoteTarget::Unknown
     }
 
     /// Whether a heading has `anchor` as its label or slug, for `#anchor`
@@ -68,6 +68,18 @@ pub enum RefTarget {
     Uncited,
     /// How the reference reads, e.g. "Table 2".
     Text(String),
+}
+
+/// What a footnote reference points to, as far as the host knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoteTarget {
+    /// Footnotes are not resolved, or this one has no number: show it as
+    /// written.
+    Unknown,
+    /// No footnote has that id.
+    Missing,
+    /// The footnote's number and its text.
+    Note(usize, String),
 }
 
 /// Renders everything from source, with no widgets for math or images.
@@ -367,12 +379,12 @@ impl Renderer<'_> {
                 let body_start = blocks.first().map_or(b.span.end, |f| f.span.start);
                 // Away from the note its label reads as its number.
                 match self.res.footnote(id) {
-                    Some((n, _)) => {
+                    NoteTarget::Note(n, _) => {
                         let _ = write!(self.out, "<span class=\"i fnlabel{}\" data-ref=\"{n}.\">", self.on(&b.span));
                         self.run(b.span.start..body_start, "mk");
                         self.out.push_str("</span>");
                     }
-                    None => self.run(b.span.start..body_start, "fnlabel"),
+                    _ => self.run(b.span.start..body_start, "fnlabel"),
                 }
                 self.blocks(blocks, body_start..b.span.end, Gap::Plain);
             }
@@ -600,7 +612,16 @@ impl Renderer<'_> {
             },
             // Away from the caret it reads as its number, its text on hover.
             InlineKind::FootnoteRef(id) => match self.res.footnote(id) {
-                Some((n, text)) => {
+                NoteTarget::Missing => {
+                    let _ = write!(
+                        self.out,
+                        "<span class=\"i fnref missing{}\" title=\"No such footnote\">",
+                        self.on(&span)
+                    );
+                    self.run(span, "");
+                    self.out.push_str("</span>");
+                }
+                NoteTarget::Note(n, text) => {
                     let _ = write!(
                         self.out,
                         "<span class=\"i fnref{}\" data-ref=\"{n}\" title=\"{}\">",
@@ -610,7 +631,7 @@ impl Renderer<'_> {
                     self.run(span, "mk");
                     self.out.push_str("</span>");
                 }
-                None => self.run(span, "fnref"),
+                NoteTarget::Unknown => self.run(span, "fnref"),
             },
         }
     }
@@ -760,8 +781,12 @@ mod tests {
         fn number(&self, start: usize) -> Option<String> {
             Some(format!("N{start}"))
         }
-        fn footnote(&self, id: &str) -> Option<(usize, String)> {
-            (id == "1").then(|| (1, "Foot & \"more\"".into()))
+        fn footnote(&self, id: &str) -> NoteTarget {
+            match id {
+                "1" => NoteTarget::Note(1, "Foot & \"more\"".into()),
+                "gone" => NoteTarget::Missing,
+                _ => NoteTarget::Unknown,
+            }
         }
         fn reference(&self, label: &str) -> RefTarget {
             match label {
@@ -840,7 +865,7 @@ mod tests {
 
     #[test]
     fn footnote_references_read_as_their_number() {
-        let src = "A[^1] b[^none].\n\n[^1]: Foot\n";
+        let src = "A[^1] b[^none][^gone].\n\n[^1]: Foot\n";
         let away = render(src, &parse(src), src.len()..src.len(), &All);
         assert!(
             away[0].html.contains(
@@ -849,9 +874,22 @@ mod tests {
             "{}",
             away[0].html
         );
-        assert!(away[2].html.contains("<span class=\"i fnlabel\" data-ref=\"1.\"><span class=\"mk\" data-o=\"0\">[^1]: </span></span>"), "{}", away[2].html);
-        // Without a definition it stays as written.
+        assert!(
+            away[2].html.contains(
+                "<span class=\"i fnlabel\" data-ref=\"1.\"><span class=\"mk\" data-o=\"0\">[^1]: </span></span>"
+            ),
+            "{}",
+            away[2].html
+        );
+        // Unresolved it stays as written; with no definition, it says so.
         assert!(away[0].html.contains("<span class=\"fnref\" data-o=\"7\">[^none]</span>"), "{}", away[0].html);
+        assert!(
+            away[0].html.contains(
+                "<span class=\"i fnref missing\" title=\"No such footnote\"><span data-o=\"14\">[^gone]</span></span>"
+            ),
+            "{}",
+            away[0].html
+        );
         let near = render(src, &parse(src), 2..2, &All);
         assert!(near[0].html.contains("<span class=\"i fnref on\" data-ref=\"1\""), "{}", near[0].html);
     }

@@ -27,8 +27,8 @@ pub struct Numbering {
     /// Whether the front matter names a bibliography, so that an `@key`
     /// matching no label cites one of its entries.
     pub cites: bool,
-    /// Each referenced footnote's number, counted in reading order as the
-    /// PDF counts them, and its text.
+    /// Each footnote's number, counted in reading order as the PDF counts
+    /// them (0 for one nothing the PDF shows refers to), and its text.
     pub footnotes: HashMap<String, (usize, String)>,
 }
 
@@ -52,8 +52,9 @@ pub fn numbering(doc: &Document) -> Numbering {
     let mut cited = Cited { numbering: &c.out, notes: HashMap::new(), visited: Vec::new(), out: Vec::new() };
     cited.collect(&doc.blocks);
     cited.blocks(&doc.blocks);
-    let footnotes = (cited.visited.iter().enumerate())
-        .map(|(i, &id)| (id.to_owned(), (i + 1, crate::ast::readable_blocks(cited.notes[id]))))
+    let number = |id: &str| cited.visited.iter().position(|&v| v == id).map_or(0, |i| i + 1);
+    let footnotes = (cited.notes.iter())
+        .map(|(&id, &blocks)| (id.to_owned(), (number(id), crate::ast::readable_blocks(blocks))))
         .collect();
     c.out.footnotes = footnotes;
     c.out
@@ -262,7 +263,7 @@ mod tests {
         assert_eq!(get("b"), Some((1, "B.".to_owned())));
         assert_eq!(get("a"), Some((2, "The a note.".to_owned())));
         assert_eq!(get("c"), Some((3, "Inside.".to_owned())));
-        assert_eq!((get("d"), get("x")), (None, None));
+        assert_eq!((get("d"), get("x")), (Some((0, "Unused.".to_owned())), None));
     }
 
     fn text(src: &str, label: &str) -> Option<String> {

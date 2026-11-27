@@ -1498,8 +1498,12 @@ impl Resources for Lookup<'_> {
         }
     }
 
-    fn footnote(&self, id: &str) -> Option<(usize, String)> {
-        self.numbering.footnotes.get(id).cloned()
+    fn footnote(&self, id: &str) -> html::NoteTarget {
+        match self.numbering.footnotes.get(id) {
+            Some((0, _)) => html::NoteTarget::Unknown,
+            Some((n, text)) => html::NoteTarget::Note(*n, text.clone()),
+            None => html::NoteTarget::Missing,
+        }
     }
 
     fn math_svg(&self, math: &str, display: bool) -> Option<String> {

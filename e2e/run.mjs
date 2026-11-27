@@ -530,6 +530,14 @@ try {
     await expectEq(ref, '"1",Old.x');
   }, "See[^n].\n\n[^n]: Old.x|");
 
+  await test("a footnote with no note is marked, until it has one", "See[^n].\n\n|", async () => {
+    const title = "document.querySelector('.i.fnref')?.title";
+    await expectEq(title, "No such footnote");
+    await type("[^n]: Here.");
+    await sleep(30);
+    await expectEq(title, "Here.");
+  }, "See[^n].\n\n[^n]: Here.|");
+
   await test("counts one word as one", "|a", async () => {
     await sleep(30);
     await expectEq("document.querySelector('.status-count').textContent", "1 word · 1 character");
