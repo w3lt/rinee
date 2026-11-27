@@ -342,6 +342,11 @@ try {
       '<meta charset="utf-8"><h2>Plan</h2><p>Ship <b>today</b>, see <a href="https://x.org/p">the plan</a>.</p><ul><li>one</li><li>two</li></ul>',
       "Plan\nShip today, see the plan.\none\ntwo");
   }, "Notes\n\n## Plan\n\nShip **today**, see [the plan](https://x.org/p).\n\n- one\n- two‸");
+  await test("pasted Wikipedia math becomes a Typst formula", "‸", async () => {
+    await pasteHtml(
+      '<p>Energy <span class="mwe-math-element"><span style="display: none;"><math alttext="{\\displaystyle E=mc^{2}}"><semantics><mrow><mi>E</mi></mrow><annotation encoding="application/x-tex">{\\displaystyle E=mc^{2}}</annotation></semantics></math></span><img class="mwe-math-fallback-image-inline" src="https://wikimedia.org/x.svg" alt="{\\displaystyle E=mc^{2}}"></span> holds.</p>',
+      "Energy E = m c 2 {\\displaystyle E=mc^{2}} holds.");
+  }, "Energy $E=m c^2$ holds.‸");
   await test("rinee's own copies paste their Markdown", "‸", async () => {
     await pasteHtml(RINEE + "<p><strong>x</strong> $y$</p>", "**x** $y$");
   }, "**x** $y$‸");
