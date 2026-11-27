@@ -599,6 +599,18 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  copy as rich text puts formatted HTML on the clipboard" : `FAIL  rich copy (${JSON.stringify(c)})`);
   }
+  {
+    const src = "# One\n\n# Two\n\nBody.";
+    await load(src, src.indexOf("# Two"), src.length);
+    await evaluate(`document.addEventListener("copy", e => {
+      window.__copied = { html: e.clipboardData.getData("text/html"), text: e.clipboardData.getData("text/plain") };
+    }, { once: true })`);
+    await send("Runtime.evaluate", { expression: `__listeners["menu"][0]({ payload: "copy_rich" })`, userGesture: true });
+    const c = await evaluate("window.__copied");
+    const ok = c?.text === "# Two\n\nBody." && c.html.startsWith("<h1>2 Two</h1>");
+    results.push(ok);
+    console.log(ok ? "  ok  a copied section keeps its number" : `FAIL  rich copy of a part (${JSON.stringify(c)})`);
+  }
 
   console.log("export");
   {
