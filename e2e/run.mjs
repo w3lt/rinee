@@ -775,7 +775,7 @@ try {
     // Copying needs a user gesture, as a menu click is.
     await send("Runtime.evaluate", { expression: `__listeners["menu"][0]({ payload: "copy_rich" })`, userGesture: true });
     const c = await evaluate("window.__copied");
-    const ok = c?.text === src && c.html === RINEE + "<h1>1 Plan</h1>\n<p>Ship <strong>today</strong>.</p>\n";
+    const ok = c?.text === src && c.html === RINEE + "<h1 id=\"plan\">1 Plan</h1>\n<p>Ship <strong>today</strong>.</p>\n";
     results.push(ok);
     console.log(ok ? "  ok  copy as rich text puts formatted HTML on the clipboard" : `FAIL  rich copy (${JSON.stringify(c)})`);
   }
@@ -787,7 +787,7 @@ try {
     }, { once: true })`);
     await send("Runtime.evaluate", { expression: `__listeners["menu"][0]({ payload: "copy_rich" })`, userGesture: true });
     const c = await evaluate("window.__copied");
-    const ok = c?.text === "# Two\n\nBody." && c.html.startsWith(RINEE + "<h1>2 Two</h1>");
+    const ok = c?.text === "# Two\n\nBody." && c.html.startsWith(RINEE + "<h1 id=\"two\">2 Two</h1>");
     results.push(ok);
     console.log(ok ? "  ok  a copied section keeps its number" : `FAIL  rich copy of a part (${JSON.stringify(c)})`);
   }

@@ -94,8 +94,15 @@ fn write_html(
     res: &dyn PageResources,
     toc: bool,
 ) -> String {
-    let mut w =
-        Writer { numbering, res, heading_ids: toc, footnotes: Vec::new(), defs: HashMap::new(), out: String::new() };
+    let mut w = Writer {
+        numbering,
+        res,
+        doc,
+        heading_ids: crate::outline::heading_ids(doc).into_iter().collect(),
+        footnotes: Vec::new(),
+        defs: HashMap::new(),
+        out: String::new(),
+    };
     collect_footnotes(&footnotes_from.blocks, &mut w.defs);
     if toc {
         w.toc(&doc.blocks, crate::locale::of(doc).outline);
@@ -184,8 +191,10 @@ img{max-width:100%}";
 struct Writer<'a> {
     numbering: Numbering,
     res: &'a dyn PageResources,
-    /// Give every heading an id, for the table of contents to link to.
-    heading_ids: bool,
+    doc: &'a Document,
+    /// Each top-level heading's id, for the table of contents and `#anchor`
+    /// links to reach.
+    heading_ids: HashMap<usize, String>,
     /// Footnote ids in the order first referenced.
     footnotes: Vec<String>,
     defs: HashMap<String, Vec<Block>>,
@@ -208,7 +217,7 @@ fn collect_footnotes(blocks: &[Block], defs: &mut HashMap<String, Vec<Block>>) {
 impl Writer<'_> {
     /// A heading's id: its label, or one made up when every heading needs one.
     fn heading_id(&self, b: &Block, label: &Option<String>) -> Option<String> {
-        label.clone().or_else(|| self.heading_ids.then(|| format!("h-{}", b.span.start)))
+        label.clone().or_else(|| self.heading_ids.get(&b.span.start).cloned())
     }
 
     /// A list linking to each top-level heading, under `title`.
@@ -475,7 +484,10 @@ impl Writer<'_> {
                 self.element("span", &format!(" style=\"{prop}:{}\"", color.to_hex()), children);
             }
             InlineKind::Link { url, children } => {
-                self.element("a", &format!(" href=\"{}\"", escape(url)), children);
+                // `#anchor` goes to the heading the editor goes to.
+                let target = crate::outline::anchor_target(self.doc, url).and_then(|at| self.heading_ids.get(&at));
+                let href = target.map_or_else(|| url.clone(), |id| format!("#{id}"));
+                self.element("a", &format!(" href=\"{}\"", escape(&href)), children);
             }
             InlineKind::Image { url, alt, attrs, .. } => {
                 let width = attrs
@@ -615,14 +627,21 @@ mod tests {
     #[test]
     fn pages_can_open_with_a_table_of_contents() {
         let page = to_html_page(&parse("---\ntoc: yes\n---\n# Intro\n\n## Scope {#sec-scope}\n\nText"), &Plain);
-        assert!(page.contains("<li style=\"margin-left:0em\"><a href=\"#h-17\">1 Intro</a></li>"), "{page}");
+        assert!(page.contains("<li style=\"margin-left:0em\"><a href=\"#intro\">1 Intro</a></li>"), "{page}");
         assert!(page.contains("<li style=\"margin-left:1.5em\"><a href=\"#sec-scope\">1.1 Scope</a></li>"), "{page}");
-        assert!(page.contains("<h1 id=\"h-17\">1 Intro</h1>"), "{page}");
+        assert!(page.contains("<h1 id=\"intro\">1 Intro</h1>"), "{page}");
         let page = to_html_page(&parse("---\ntoc: yes\nlang: de\n---\n# Einleitung"), &Plain);
         assert!(page.contains("<strong>Inhaltsverzeichnis</strong>"), "{page}");
-        // Without `toc`, headings keep only their own labels.
+        // Without `toc`, headings still have ids, for links to reach.
         let page = to_html_page(&parse("# Intro"), &Plain);
-        assert!(!page.contains("class=\"toc\"") && page.contains("<h1>1 Intro</h1>"), "{page}");
+        assert!(!page.contains("class=\"toc\"") && page.contains("<h1 id=\"intro\">1 Intro</h1>"), "{page}");
+    }
+
+    #[test]
+    fn anchor_links_reach_their_heading() {
+        let page = to_html_page(&parse("[a](#next-steps) [b](#plan) [c](#gone)\n\n# Next steps {#plan}\n"), &Plain);
+        assert!(page.contains("<a href=\"#plan\">a</a> <a href=\"#plan\">b</a> <a href=\"#gone\">c</a>"), "{page}");
+        assert!(page.contains("<h1 id=\"plan\">"), "{page}");
     }
 
     #[test]
