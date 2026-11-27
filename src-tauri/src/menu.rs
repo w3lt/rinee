@@ -100,6 +100,15 @@ pub fn build<R: Runtime>(
     }
     let headings = headings.item(&item("heading_0", "Paragraph", Some("CmdOrCtrl+0"))?).build()?;
 
+    let table = SubmenuBuilder::new(app, "Table")
+        .item(&item("format_table", "Format Table", Some("CmdOrCtrl+Alt+T"))?)
+        .separator()
+        .item(&item("table_column_before", "Insert Column Before", None)?)
+        .item(&item("table_column_after", "Insert Column After", None)?)
+        .item(&item("table_delete_column", "Delete Column", None)?)
+        .item(&item("table_delete_row", "Delete Row", None)?)
+        .build()?;
+
     let format = SubmenuBuilder::new(app, "Format")
         .item(&item("bold", "Bold", Some("CmdOrCtrl+B"))?)
         .item(&item("italic", "Italic", Some("CmdOrCtrl+I"))?)
@@ -111,7 +120,7 @@ pub fn build<R: Runtime>(
         .separator()
         .item(&item("color", "Text Color…", Some("CmdOrCtrl+Shift+C"))?)
         .separator()
-        .item(&item("format_table", "Format Table", Some("CmdOrCtrl+Alt+T"))?)
+        .item(&table)
         .separator()
         .item(&headings)
         .build()?;
