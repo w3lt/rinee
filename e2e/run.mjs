@@ -733,6 +733,23 @@ try {
     console.log(ok ? "  ok  an exported page finds the document's images" : `FAIL  export HTML images (${a?.text?.match(/<img[^>]*>/)})`);
   }
 
+  console.log("help");
+  {
+    await reloadApp();
+    await evaluate(`__listeners["menu"][0]({ payload: "help_guide" })`);
+    await sleep(200);
+    const text = await evaluate("wasmBindings.rinee_text()");
+    const title = await evaluate("__args.set_title?.title ?? \"\"");
+    const shown = await evaluate("document.querySelector('.editor').textContent.includes('Task time in seconds')");
+    const ok = text.startsWith("---\ntitle: rinee Markdown guide") && shown && title === "Untitled — rinee";
+    results.push(ok);
+    console.log(ok ? "  ok  Help > Markdown Guide opens the guide, unsaved and unchanged" : `FAIL  guide (${title}, ${shown}, ${text.slice(0, 40)})`);
+    if (process.env.GUIDE_SHOT) {
+      const shot = await send("Page.captureScreenshot", { format: "png" });
+      writeFileSync(process.env.GUIDE_SHOT, Buffer.from(shot.data, "base64"));
+    }
+  }
+
   console.log("auto save");
   {
     await reloadApp({ disk: "draft" });
