@@ -390,6 +390,17 @@ mod tests {
         assert!(pdf.warnings.is_empty(), "{:?}", pdf.warnings.iter().map(ToString::to_string).collect::<Vec<_>>());
     }
 
+    #[test]
+    fn anchor_links_go_to_their_heading_in_the_pdf() {
+        let pdf =
+            compile("See [the plan](#next-steps), [scope](#sc) and [gone](#gone).\n\n# Next steps\n\n## Scope {#sc}\n");
+        assert!(pdf.warnings.is_empty(), "{:?}", pdf.warnings.iter().map(ToString::to_string).collect::<Vec<_>>());
+        // Two link annotations: the missing heading's link is plain text.
+        let raw = String::from_utf8_lossy(&pdf.bytes);
+        assert_eq!(raw.matches("/Subtype/Link").count(), 2);
+        assert!(raw.contains("/Dest(sc)") && raw.contains("/Dest(rinee-h-"));
+    }
+
     fn compile(md: &str) -> Pdf {
         let dir = std::env::temp_dir();
         match COMPILER.markdown_to_pdf(md, &dir) {
