@@ -39,7 +39,8 @@ table of contents), `numbering` (`false` to leave headings unnumbered),
 `paper` (`a4`, `letter`, …), `lang` (e.g. `de`: references then read
 "Tabelle 1" in the editor, the PDF and HTML alike), `font`, `fontsize` (e.g. `11pt`), `bibliography` (a BibTeX `.bib` or
 Hayagriva `.yml` file beside the document: `@key` then cites its entry, and
-the PDF ends with the bibliography).
+the PDF ends with the bibliography), `citation-style` (`apa`,
+`chicago-author-date`, `mla`, … or a `.csl` file; numbered `[1]` otherwise).
 
 ```markdown
 ---
