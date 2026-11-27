@@ -321,13 +321,6 @@ impl Editor {
         self.apply_selection();
     }
 
-    /// Selects the whole document, its hidden syntax too.
-    pub fn select_all(&mut self) {
-        let _ = self.root.focus();
-        self.select(0, self.buf.text().len());
-        self.notify_selection();
-    }
-
     pub fn focus(&self) {
         let _ = self.root.focus();
         self.apply_selection();
@@ -884,9 +877,21 @@ impl Editor {
                 pos
             }
         };
-        let rh = resolve(&fo, h, prev.head);
+        let mut rh = resolve(&fo, h, prev.head);
         // A collapsed caret must stay collapsed whatever each end resolves to.
-        let ra = if sel.is_collapsed() { rh } else { resolve(&an, a, prev.anchor) };
+        let mut ra = if sel.is_collapsed() { rh } else { resolve(&an, a, prev.anchor) };
+        // A selection of everything visible takes the syntax hidden at
+        // either end too: Select All starts after a hidden "## " and ends
+        // before a hidden "**". Blank lines beyond count as nothing.
+        if !sel.is_collapsed() {
+            let text = self.buf.text();
+            let ((s_node, s_pos), (e_node, e_pos)) = if ra <= rh { ((&an, a), (&fo, h)) } else { ((&fo, h), (&an, a)) };
+            let lo = map.hidden_extent(s_node, s_pos).0;
+            let hi = map.hidden_extent(e_node, e_pos).1;
+            if text[..lo].trim().is_empty() && text[hi..].trim().is_empty() {
+                (ra, rh) = if ra <= rh { (0, text.len()) } else { (text.len(), 0) };
+            }
+        }
         self.selection_resolved = (ra, rh) != (a, h);
         self.buf.set_selection(Selection::new(ra, rh));
         self.dom_selection.replace(dom_selection());
@@ -1171,10 +1176,6 @@ impl Editor {
             }
             ("i", false) => {
                 self.format(Format::Italic);
-                true
-            }
-            ("a", false) => {
-                self.select_all();
                 true
             }
             ("e", false) => {

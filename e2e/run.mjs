@@ -143,6 +143,7 @@ const KEYS = {
   Home: { code: "Home", keyCode: 36 },
   End: { code: "End", keyCode: 35 },
   Escape: { code: "Escape", keyCode: 27 },
+  a: { code: "KeyA", keyCode: 65 },
   f: { code: "KeyF", keyCode: 70 },
   g: { code: "KeyG", keyCode: 71 },
   z: { code: "KeyZ", keyCode: 90 },
@@ -824,22 +825,19 @@ try {
     console.log(ok ? "  ok  copy as rich text puts formatted HTML on the clipboard" : `FAIL  rich copy (${JSON.stringify(c)})`);
   }
   {
-    // Select All takes the syntax hidden at either end of the document.
-    const src = "## Results\n\nWe were **faster**";
+    // Select All (the native one, as in the app) takes the syntax hidden
+    // at either end of the document.
+    const src = "## Results\n\nWe were **faster**\n";
     await load(src, src.indexOf("We"));
-    await evaluate(`__listeners["menu"][0]({ payload: "select_all" })`);
+    await key("a", { cmd: true, commands: ["SelectAll"] });
     await sleep(30);
     const sel = (await state()).sel;
-    // In the find bar it selects the query instead.
-    await evaluate(`__listeners["menu"][0]({ payload: "find" })`);
-    await sleep(50);
-    await type("faster");
-    await evaluate(`__listeners["menu"][0]({ payload: "select_all" })`);
-    const input = await evaluate("[document.activeElement.selectionStart, document.activeElement.selectionEnd].join()");
-    await key("Escape");
-    const ok = sel.join() === `0,${src.length}` && input === "0,6";
+    // Only the last word: its closing "**" stays out.
+    await load(src, src.indexOf("faster"), src.indexOf("faster") + 6);
+    const word = (await state()).sel;
+    const ok = sel.join() === `0,${src.length}` && word.join() === `${src.indexOf("faster")},${src.indexOf("faster") + 6}`;
     results.push(ok);
-    console.log(ok ? "  ok  Select All takes hidden syntax, or the find bar's text" : `FAIL  select all (${sel} / ${input})`);
+    console.log(ok ? "  ok  Select All takes the hidden syntax at the ends" : `FAIL  select all (${sel} / ${word})`);
   }
   {
     // In the app the menu command reaches the page without a user gesture,

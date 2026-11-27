@@ -85,9 +85,9 @@ pub fn build<R: Runtime>(
         .item(&item("copy_rich", "Copy as Rich Text", Some("CmdOrCtrl+Alt+C"))?)
         .paste()
         .item(&item("paste_plain", "Paste as Plain Text", Some("CmdOrCtrl+Shift+V"))?)
-        // Not the native item: in the editor it must take the syntax
-        // hidden at either end, which WebKit's selection skips.
-        .item(&item("select_all", "Select All", Some("CmdOrCtrl+A"))?)
+        // The native item, so ⌘A also works in dialogs and panels; the
+        // editor widens it over syntax hidden at the ends.
+        .select_all()
         .separator()
         .item(&item("find", "Find…", Some("CmdOrCtrl+F"))?)
         .item(&item("find_next", "Find Next", Some("CmdOrCtrl+G"))?)

@@ -861,14 +861,6 @@ fn on_menu(ui: Ui, id: &str) {
         // Closing the only window quits.
         "quit" => spawn_local(close_window()),
         "undo" => ed.borrow_mut().undo(),
-        "select_all" => {
-            // A text field (the find bar) selects its own text.
-            let active = web_sys::window().and_then(|w| w.document()).and_then(|d| d.active_element());
-            match active.and_then(|a| wasm_bindgen::JsCast::dyn_into::<web_sys::HtmlInputElement>(a).ok()) {
-                Some(input) => input.select(),
-                None => ed.borrow_mut().select_all(),
-            }
-        }
         "redo" => ed.borrow_mut().redo(),
         "bold" => fmt(Format::Bold),
         "italic" => fmt(Format::Italic),
