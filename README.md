@@ -25,6 +25,7 @@ in place.
 | Highlight, strike | `==text==`, `~~text~~` |
 | Math | `$x^2$` inline; `$$ … $$` blocks, numbered with `{#eq-label}` (Typst math syntax: `alpha`, `frac(a, b)`, not LaTeX's `\alpha`; a formula that fails is underlined in red and its tooltip says why) |
 | Labels and references | `{#label}` after a heading, caption or `$$` block; `@label` to refer to it |
+| Links to headings | `[see the plan](#next-steps)` goes to `## Next steps` (its words, lower case, hyphens for spaces, `-1` for a repeat) or to the heading labelled `{#next-steps}`; ⌘-click follows it, and HTML and PDF exports link to it |
 | Tables | pipe tables with `:--`, `:-:`, `--:` alignment; `<` merges a cell into its left neighbor, `^` into the one above; `: Caption {#tbl-x}` on the line after |
 | Figures | `![Caption](image.png){width=60%}` alone in a paragraph, optional `{#fig-x}` |
 | Callouts | `::: note`, `tip`, `warning`, `important`, with an optional title: `::: tip Recommendation` … `:::` |
@@ -78,7 +79,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **⌥↑** / **⌥↓** move the current line, or the selected lines, up or down: reorder list items, tasks and table rows (a table's header stays in place). **⌥⌘↑** / **⌥⌘↓** move the whole section around the caret, subsections included, past the one beside it.
 - Typing `(`, `[` or `{` adds its closer, which you can type over; with text selected it wraps the selection. Backspace in an empty pair removes both. **Edit › Pair Brackets** turns this off.
 - **⌘B / ⌘I / ⌘E / ⌘M / ⌘K** toggle bold, italic, code, math and links; **⌘⇧X** and **⌘⇧H** strike through and highlight. **⌘⇧C** colors the selection. **⌘1–6** set a heading level and **⌘0** clears it.
-- **⌘-click** opens a link; clicking a checkbox toggles the task. Pasting a URL over selected text links it.
+- **⌘-click** opens a link, or goes to the heading a `#` link names; clicking a checkbox toggles the task. Pasting a URL over selected text links it.
 - **⌘F** finds, **⌘⌥F** replaces, **⌘G** / **⌘⇧G** step through matches. **Aa** matches case, **W** whole words, and **.\*** takes a regular expression, with `$1` or `${name}` in the replacement for what a group matched (`Fig\. (\d+)` → `@fig-$1`).
 - In a table, **Tab** / **⇧Tab** move between cells, Tab in the last cell or **Enter** in any row adds a row, and **⌘⌥T** lines up the columns. **Format › Table** also inserts and deletes rows and columns, keeping merged cells spanning.
 - **⌘=** / **⌘-** zoom the text in and out; **⌘⇧0** returns to actual size.
