@@ -74,7 +74,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **⌘B / ⌘I / ⌘E / ⌘M / ⌘K** toggle bold, italic, code, math and links; **⌘⇧X** and **⌘⇧H** strike through and highlight. **⌘⇧C** colors the selection. **⌘1–6** set a heading level and **⌘0** clears it.
 - **⌘-click** opens a link; clicking a checkbox toggles the task. Pasting a URL over selected text links it.
 - **⌘F** finds, **⌘⌥F** replaces, **⌘G** / **⌘⇧G** step through matches.
-- In a table, **Tab** / **⇧Tab** move between cells, Tab in the last cell or **Enter** in any row adds a row, and **⌘⌥T** lines up the columns. **Format › Table** also inserts and deletes columns and deletes rows.
+- In a table, **Tab** / **⇧Tab** move between cells, Tab in the last cell or **Enter** in any row adds a row, and **⌘⌥T** lines up the columns. **Format › Table** also inserts and deletes rows and columns, keeping merged cells spanning.
 - **⌘=** / **⌘-** zoom the text in and out; **⌘⇧0** returns to actual size.
 - **F8** (View › Focus Mode) fades everything but the paragraph you are writing; **F9** (Typewriter Mode) keeps the line you type at the middle of the window.
 - Spelling is checked as you type (not in code, math or front matter); **View › Check Spelling** turns it off.
