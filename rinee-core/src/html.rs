@@ -29,6 +29,11 @@ pub trait Resources {
         None
     }
 
+    /// Why an image failed to load, if it did.
+    fn image_error(&self, _url: &str) -> Option<String> {
+        None
+    }
+
     /// A URL the webview can load for an image path, if available.
     fn image_src(&self, _url: &str) -> Option<String> {
         None
@@ -590,7 +595,16 @@ impl Renderer<'_> {
                     let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{style}>", escape(&src), escape(alt));
                     self.out.push_str("</span>");
                 } else {
-                    let _ = write!(self.out, "<span class=\"i imgsrc{}\">", self.on(&span));
+                    // Away from the caret, one that failed to load says why.
+                    match (!self.active(&span)).then(|| self.res.image_error(url)).flatten() {
+                        Some(error) => {
+                            let _ =
+                                write!(self.out, "<span class=\"i imgsrc image-error\" title=\"{}\">", escape(&error));
+                        }
+                        None => {
+                            let _ = write!(self.out, "<span class=\"i imgsrc{}\">", self.on(&span));
+                        }
+                    }
                     self.run(span, "");
                     self.out.push_str("</span>");
                 }
@@ -816,6 +830,9 @@ mod tests {
             fn math_error(&self, math: &str, _: bool) -> Option<String> {
                 Some(format!("bad <{math}>"))
             }
+            fn image_error(&self, url: &str) -> Option<String> {
+                Some(format!("{url} was not found"))
+            }
         }
         let src = "See $\\alpha$ here.\n\n$$ \\beta $$";
         let html: String =
@@ -826,6 +843,16 @@ mod tests {
         let html: String = render(src, &parse(src), 0..0, &Broken).into_iter().map(|b| b.html).collect();
         assert!(html.contains("<span class=\"math-error\" title=\"bad &lt;\\beta&gt;\">"), "{html}");
         assert_tiles(src, 0..0, &Broken);
+        // So does an image that failed to load, away from the caret.
+        let src = "A ![x](gone.png) b";
+        let away = render(src, &parse(src), src.len()..src.len(), &Broken);
+        assert!(
+            away[0].html.contains("<span class=\"i imgsrc image-error\" title=\"gone.png was not found\">"),
+            "{}",
+            away[0].html
+        );
+        let near = render(src, &parse(src), 4..4, &Broken);
+        assert!(!near[0].html.contains("image-error"), "{}", near[0].html);
     }
 
     #[test]

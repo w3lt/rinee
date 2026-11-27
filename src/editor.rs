@@ -1525,6 +1525,13 @@ impl Resources for Lookup<'_> {
         }
     }
 
+    fn image_error(&self, url: &str) -> Option<String> {
+        match self.images.get(url) {
+            Some(Res::Failed(error)) => Some(error.clone()),
+            _ => None,
+        }
+    }
+
     fn image_src(&self, url: &str) -> Option<String> {
         match self.images.get(url) {
             Some(Res::Ready(src)) => Some(src.clone()),

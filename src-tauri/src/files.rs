@@ -91,7 +91,10 @@ pub fn image_src(doc_path: Option<&str>, url: &str) -> Result<String, String> {
     let local = percent_decode(local);
     let path = Path::new(&local);
     let path = if path.is_absolute() { path.to_path_buf() } else { document_root(doc_path).join(path) };
-    let meta = fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let meta = fs::metadata(&path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("{} was not found", path.display()),
+        _ => format!("{}: {e}", path.display()),
+    })?;
     if meta.len() > MAX_IMAGE_BYTES {
         return Err(format!("{} is too large to preview", path.display()));
     }
@@ -390,7 +393,8 @@ mod tests {
         let doc = d.join("doc.md");
         let src = image_src(doc.to_str(), "my%20pic.svg").unwrap();
         assert!(src.starts_with("data:image/svg+xml;base64,"));
-        assert!(image_src(doc.to_str(), "missing.png").is_err());
+        let missing = image_src(doc.to_str(), "missing.png").unwrap_err();
+        assert!(missing.ends_with("missing.png was not found"), "{missing}");
         assert_eq!(image_src(None, "https://x.y/a.png").unwrap(), "https://x.y/a.png");
         fs::remove_dir_all(d).ok();
     }

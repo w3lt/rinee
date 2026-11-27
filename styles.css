@@ -78,8 +78,10 @@ body {
   overflow-x: hidden;
 }
 
-/* A formula Typst could not render; the reason is its tooltip. */
-.math-error {
+/* A formula Typst could not render, or an image that could not be loaded;
+   the reason is its tooltip. */
+.math-error,
+.image-error {
   text-decoration: underline wavy #d1242f;
   text-decoration-skip-ink: none;
   text-underline-offset: 3px;
