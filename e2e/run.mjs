@@ -456,7 +456,7 @@ try {
         return null;
       } },
       event: { listen: async (name, cb) => { (__listeners[name] ??= []).push(cb); return () => {}; } },
-      dialog: { save: async () => { __calls.push("dialog_save"); return preset("savePath", "/docs/report.md"); }, open: async () => null, message: async () => preset("answer", "Ok") },
+      dialog: { save: async () => { __calls.push("dialog_save"); return preset("savePath", "/docs/report.md"); }, open: async () => { __calls.push("dialog_open"); return window.__openPath ?? null; }, message: async () => preset("answer", "Ok") },
       opener: { openUrl: async () => {} },
     };` });
   async function reloadApp(presets = {}) {
@@ -489,6 +489,11 @@ try {
     })()`);
     await sleep(100);
   }, "first\n\n![](chart.png)|\n\nsecond");
+  await test("Insert > Image picks a file and links it", "first|\n\nsecond", async () => {
+    await evaluate(`window.__openPath = "/pics/plot.png"; __listeners["menu"][0]({ payload: "insert_image" })`);
+    await sleep(100);
+    await evaluate("window.__openPath = null");
+  }, "first\n\n![](plot.png)|\n\nsecond");
 
   console.log("recovery");
   await test("unsaved work is copied for recovery after a pause", "draft|", async () => {
