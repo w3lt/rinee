@@ -472,6 +472,18 @@ impl Editor {
         done
     }
 
+    /// Rewrites LaTeX formulas as Typst math (see `edit::convert_latex_math`).
+    pub fn convert_latex_math(&mut self) -> (usize, Vec<String>) {
+        self.sync_selection();
+        self.parse();
+        let done = edit::convert_latex_math(&mut self.buf, &self.doc);
+        if done.0 > 0 {
+            self.after_edit();
+        }
+        self.focus();
+        done
+    }
+
     pub fn format_table(&mut self) -> bool {
         self.sync_selection();
         self.parse();

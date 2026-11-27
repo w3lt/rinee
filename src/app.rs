@@ -856,6 +856,20 @@ fn on_menu(ui: Ui, id: &str) {
                 flash(ui, "Put the caret in a table. Its header stays first, and its last column stays.".to_owned());
             }
         }
+        "convert_latex" => {
+            let (n, unknown) = ed.borrow_mut().convert_latex_math();
+            let done = match n {
+                0 => String::new(),
+                1 => "Converted 1 formula. ".to_owned(),
+                n => format!("Converted {n} formulas. "),
+            };
+            let msg = match (n, unknown.as_slice()) {
+                (0, []) => "No LaTeX math to convert here.".to_owned(),
+                (_, []) => done.trim_end().to_owned(),
+                (_, cmds) => format!("{done}Left as written: no Typst for {}.", cmds.join(", ")),
+            };
+            flash(ui, msg);
+        }
         "format_table" => {
             if !ed.borrow_mut().format_table() {
                 flash(
