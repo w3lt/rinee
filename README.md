@@ -35,7 +35,8 @@ Nothing inside code is interpreted.
 
 Front matter keys: `title`, `subtitle`, `author`, `date`, `toc` (`true` for a
 table of contents), `numbering` (`false` to leave headings unnumbered),
-`paper` (`a4`, `letter`, …), `lang`, `font`, `fontsize` (e.g. `11pt`).
+`paper` (`a4`, `letter`, …), `lang` (e.g. `de`: references then read
+"Tabelle 1" in the editor, the PDF and HTML alike), `font`, `fontsize` (e.g. `11pt`).
 
 ```markdown
 ---
