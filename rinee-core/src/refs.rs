@@ -45,7 +45,8 @@ pub fn numbering(doc: &Document) -> Numbering {
         .as_ref()
         .and_then(|f| f.get("numbering"))
         .is_none_or(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1" | ""));
-    let mut c = Counters { numbered, words: crate::locale::of(doc), ..Counters::default() };
+    let top = usize::from(top_heading_level(doc));
+    let mut c = Counters { numbered, top, words: crate::locale::of(doc), ..Counters::default() };
     c.walk(&doc.blocks);
     c.out.cites = doc.front_matter.as_ref().and_then(|f| f.get("bibliography")).is_some_and(|v| !v.trim().is_empty());
     // The walk that finds citations meets the footnotes as the PDF does.
@@ -58,6 +59,16 @@ pub fn numbering(doc: &Document) -> Numbering {
     let footnotes = written.chain(inline).map(|(id, text)| (id.to_owned(), (number(id), text))).collect();
     c.out.footnotes = footnotes;
     c.out
+}
+
+/// The level of the document's biggest heading: numbers count from there,
+/// so a document of `###` headings numbers them 1, 2, … and not 0.0.1.
+pub fn top_heading_level(doc: &Document) -> u8 {
+    let levels = doc.blocks.iter().filter_map(|b| match b.kind {
+        BlockKind::Heading { level, .. } => Some(level),
+        _ => None,
+    });
+    levels.min().unwrap_or(1).max(1)
 }
 
 /// The keys the document cites from its bibliography, each time it cites
@@ -190,6 +201,8 @@ pub fn suggestions(
 #[derive(Default)]
 struct Counters {
     numbered: bool,
+    /// The level numbered as 1.
+    top: usize,
     words: crate::locale::Words,
     headings: Vec<u32>,
     figures: u32,
@@ -204,7 +217,7 @@ impl Counters {
         for b in blocks {
             match &b.kind {
                 BlockKind::Heading { level, content, label } => {
-                    let level = usize::from(*level).max(1);
+                    let level = usize::from(*level).max(self.top) - self.top + 1;
                     self.headings.resize(level, 0);
                     self.headings[level - 1] += 1;
                     let text = if self.numbered {
@@ -364,8 +377,12 @@ mod tests {
     }
 
     #[test]
-    fn skipped_heading_levels_count_from_zero() {
-        assert_eq!(text("## Deep {#d}", "d").as_deref(), Some("Section 0.1"));
+    fn headings_count_from_the_biggest_used() {
+        // A document of smaller headings starts at 1, not 0.1.
+        assert_eq!(text("## Deep {#d}\n\n### Deeper {#e}", "d").as_deref(), Some("Section 1"));
+        assert_eq!(text("## Deep {#d}\n\n### Deeper {#e}", "e").as_deref(), Some("Section 1.1"));
+        // A level skipped below that still counts from zero.
+        assert_eq!(text("# Top\n\n### Deep {#d}", "d").as_deref(), Some("Section 1.0.1"));
     }
 
     #[test]
