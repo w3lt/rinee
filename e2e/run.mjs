@@ -591,6 +591,7 @@ try {
           return 2;
         }
         if (cmd === "export_pdf") return [];
+        if (cmd === "clipboard_text") return "<b>bold</b> *as typed*";
         if (cmd === "format_citations") {
           if (args.bibliography === "gone.bib") throw "gone.bib: not found";
           const keys = args.keys.filter(k => k !== "nobody");
@@ -915,6 +916,17 @@ try {
     const ok = text.startsWith("---\ntitle: Proposal title") && title === "Untitled — rinee";
     results.push(ok);
     console.log(ok ? "  ok  File > New from Template starts an untitled document" : `FAIL  new from template (${title}, ${text.slice(0, 40)})`);
+  }
+
+  {
+    await reloadApp();
+    await load("See ", 4);
+    await evaluate(`__listeners["menu"][0]({ payload: "paste_plain" })`);
+    await sleep(100);
+    const text = await evaluate("wasmBindings.rinee_text()");
+    const ok = text === "See <b>bold</b> *as typed*";
+    results.push(ok);
+    console.log(ok ? "  ok  Paste as Plain Text pastes the clipboard's text as it is" : `FAIL  paste as plain text (${JSON.stringify(text)})`);
   }
 
   {
