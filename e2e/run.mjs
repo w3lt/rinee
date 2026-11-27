@@ -586,11 +586,13 @@ try {
     const before = await evaluate(attr);
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_spellcheck" })`);
     const off = await evaluate(attr);
+    const menu = await evaluate("JSON.stringify(__args.set_menu_checked)");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_spellcheck" })`);
     const on = await evaluate(attr);
-    const ok = before === "true" && off === "false" && on === "true";
+    const ok = before === "true" && off === "false" && on === "true"
+      && menu === '{"id":"toggle_spellcheck","checked":false}';
     results.push(ok);
-    console.log(ok ? "  ok  spell checking is on and can be turned off" : `FAIL  spellcheck (${before}, ${off}, ${on})`);
+    console.log(ok ? "  ok  spell checking is on and can be turned off" : `FAIL  spellcheck (${before}, ${off}, ${on}, ${menu})`);
   }
   await test("bracket pairing can be turned off", "See |", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
