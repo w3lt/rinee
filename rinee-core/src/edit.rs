@@ -769,7 +769,7 @@ fn formulas(src: &str, blocks: &[Block], out: &mut Vec<Formula>) {
 }
 
 /// Each run of inlines in `blocks`: paragraphs, headings, titles, cells.
-fn each_inlines<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a [Inline])) {
+pub(crate) fn each_inlines<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a [Inline])) {
     for b in blocks {
         match &b.kind {
             BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => f(i),

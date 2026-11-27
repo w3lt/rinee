@@ -13,6 +13,7 @@ pub mod html;
 pub mod inline;
 pub mod latex;
 pub mod locale;
+pub mod markdown;
 pub mod omml;
 pub mod outline;
 pub mod paste;
