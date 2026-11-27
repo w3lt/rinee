@@ -38,6 +38,8 @@ in place.
 | Code | fenced blocks with a language |
 
 Text that isn't a color (`{hello}`) stays literal, and `\{` escapes a brace.
+Straight quotes become curly in the PDF and Word file, as the document's
+language writes them; `\"` keeps one straight.
 Nothing inside code is interpreted.
 
 Front matter keys: `title`, `subtitle`, `author`, `date`, `abstract` (a

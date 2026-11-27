@@ -460,6 +460,11 @@ impl<'a> Writer<'a> {
                 let at_start = self.at_line_start();
                 self.out.push_str(&escape_text(t, at_start));
             }
+            // An escaped quote stays straight.
+            InlineKind::Escape(c @ ('"' | '\'')) => {
+                self.out.push('\\');
+                self.out.push(*c);
+            }
             InlineKind::Escape(c) => {
                 let mut b = [0; 4];
                 let at_start = self.at_line_start();
@@ -834,6 +839,7 @@ mod tests {
             body("API\n: *Interface*.\n: Word.\n\nSLA\n: Level."),
             "#terms(tight: true, terms.item[API][#emph[Interface];.\n\nWord.], terms.item[SLA][Level.]);"
         );
+        assert_eq!(body("\\\"so\\' \"curly\""), "\\\"so\\' \"curly\"");
         let t = to_typst(&parse("### Small"));
         assert!(t.contains("#set heading(numbering: (..n) => numbering(\"1.1\", ..n.pos().slice(2)))"), "{t}");
         assert_eq!(body("Fast^[In *tests*.] code."), "Fast#footnote[In #emph[tests];.]; code.");

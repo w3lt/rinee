@@ -16,6 +16,7 @@ pub mod locale;
 pub mod omml;
 pub mod outline;
 pub mod paste;
+pub mod quotes;
 pub mod refs;
 pub mod starters;
 pub mod templates;

@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 
 use crate::ast::{Align, Block, BlockKind, Cell, ContainerKind, Document, Inline, InlineKind, Merge, Table};
+use crate::quotes::{Quoter, Quotes};
 use crate::refs::{Numbering, numbering};
 
 /// What the Word export takes from outside the document. Without it,
@@ -62,6 +63,9 @@ pub fn to_docx_with(doc: &Document, res: &dyn DocxResources) -> Vec<u8> {
         defs: HashMap::new(),
         footnotes: Vec::new(),
         in_note: false,
+        quoter: Quoter::new(Quotes::for_lang("")),
+        quotes: Quotes::for_lang(fm.and_then(|f| f.get("lang")).unwrap_or("")),
+        inline_depth: 0,
     };
     w.collect(&doc.blocks);
     w.title_block(doc);
@@ -385,6 +389,11 @@ struct Writer<'a> {
     /// Writing a footnote, where Word has no footnotes of its own (and a
     /// footnote citing itself would never end).
     in_note: bool,
+    /// Quotes curled as in the PDF, a paragraph at a time.
+    quoter: Quoter,
+    quotes: Quotes,
+    /// How deep in inline content: at 0 a new paragraph's text starts.
+    inline_depth: usize,
 }
 
 /// Bullets or numbers for every level, one definition per list, so each
@@ -441,6 +450,9 @@ impl<'a> Writer<'a> {
     /// A footnote with `blocks` as its text, and its mark here. Each
     /// reference gets its own, as in the PDF.
     fn footnote(&mut self, blocks: &[Block]) {
+        // The note's paragraphs quote on their own; the text around it goes on after.
+        let depth = std::mem::take(&mut self.inline_depth);
+        let quoter = self.quoter.clone();
         let outer = std::mem::take(&mut self.body);
         self.blocks(blocks, Context { footnote: true, ..Context::default() });
         let mut note = std::mem::replace(&mut self.body, outer);
@@ -459,6 +471,7 @@ impl<'a> Writer<'a> {
             None => note = format!("<w:p><w:pPr><w:pStyle w:val=\"FootnoteText\"/></w:pPr>{mark}</w:p>{note}"),
         }
         self.footnotes.push(note);
+        (self.inline_depth, self.quoter) = (depth, quoter);
         let _ = write!(
             self.body,
             "<w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:footnoteReference w:id=\"{}\"/></w:r>",
@@ -829,9 +842,14 @@ impl<'a> Writer<'a> {
     }
 
     fn inlines(&mut self, inl: &[Inline], fmt: &Fmt) {
+        if self.inline_depth == 0 {
+            self.quoter = Quoter::new(self.quotes);
+        }
+        self.inline_depth += 1;
         for i in inl {
             self.inline(i, fmt);
         }
+        self.inline_depth -= 1;
     }
 
     fn inline(&mut self, i: &Inline, fmt: &Fmt) {
@@ -840,12 +858,35 @@ impl<'a> Writer<'a> {
             f(&mut f2);
             f2
         };
+        // Formulas, pictures and notes stand as objects before what follows.
+        if matches!(
+            i.kind,
+            InlineKind::Math { .. } | InlineKind::Image { .. } | InlineKind::Note { .. } | InlineKind::FootnoteRef(_)
+        ) {
+            self.quoter.skip(Some('\u{FFFC}'));
+        }
         match &i.kind {
-            InlineKind::Text(t) => run(&mut self.body, t, fmt),
-            InlineKind::Escape(c) => run(&mut self.body, &c.to_string(), fmt),
-            InlineKind::SoftBreak => run(&mut self.body, " ", fmt),
-            InlineKind::HardBreak => self.body.push_str("<w:r><w:br/></w:r>"),
-            InlineKind::Code { code, .. } => run(&mut self.body, code, &with(&|f| f.style = Some("CodeChar"))),
+            InlineKind::Text(t) => {
+                let t = self.quoter.text(t);
+                run(&mut self.body, &t, fmt);
+            }
+            // An escaped quote stays straight.
+            InlineKind::Escape(c) => {
+                self.quoter.skip(Some(*c));
+                run(&mut self.body, &c.to_string(), fmt);
+            }
+            InlineKind::SoftBreak => {
+                self.quoter.skip(Some(' '));
+                run(&mut self.body, " ", fmt);
+            }
+            InlineKind::HardBreak => {
+                self.quoter.skip(Some('\n'));
+                self.body.push_str("<w:r><w:br/></w:r>");
+            }
+            InlineKind::Code { code, .. } => {
+                self.quoter.skip(code.chars().last());
+                run(&mut self.body, code, &with(&|f| f.style = Some("CodeChar")));
+            }
             InlineKind::Math { math, .. } => match self.res.equation(math, false) {
                 Some(eq) => self.body.push_str(&eq),
                 None => run(&mut self.body, math, &with(&|f| f.style = Some("MathChar"))),
@@ -887,6 +928,7 @@ impl<'a> Writer<'a> {
             },
             InlineKind::Ref(label) => {
                 let text = self.numbering.targets.get(label).map_or_else(|| format!("@{label}"), |t| t.text.clone());
+                self.quoter.skip(text.chars().last());
                 run(&mut self.body, &text, fmt);
             }
             // Word has no footnotes in footnotes: one there is left out.
@@ -1170,6 +1212,14 @@ mod tests {
         );
         assert!(d.contains("<w:highlight w:val=\"yellow\"/></w:rPr><w:t xml:space=\"preserve\">now</w:t>"), "{d}");
         assert!(d.contains("<w:color w:val=\"FF0000\"/></w:rPr><w:t xml:space=\"preserve\">red</w:t>"), "{d}");
+        // Quotes curl as in the PDF, in the document's language; code and
+        // escaped quotes stay straight.
+        let s = document("He said \"it's *fine*\" and `'x'`, \\\"so\\\".");
+        let text: String =
+            s.split("<w:t xml:space=\"preserve\">").skip(1).map(|t| &t[..t.find('<').unwrap()]).collect();
+        assert_eq!(text, "He said “it’s fine” and 'x', &quot;so&quot;.");
+        let s = document("---\nlang: de\n---\n\"Ja\"");
+        assert!(s.contains("„Ja“"), "{s}");
         let s = document("API\n: Interface.");
         assert!(s.contains("<w:p><w:pPr><w:keepNext/><w:spacing w:after=\"40\"/></w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">API</w:t></w:r></w:p>"), "{s}");
         assert!(s.contains("<w:p><w:pPr><w:spacing w:after=\"40\"/><w:ind w:left=\"720\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Interface.</w:t></w:r></w:p>"), "{s}");
