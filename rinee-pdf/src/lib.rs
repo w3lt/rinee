@@ -291,6 +291,14 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
+    #[test]
+    fn the_guide_exports_cleanly() {
+        let pdf = COMPILER
+            .markdown_to_pdf(rinee_core::GUIDE, Path::new("/nonexistent-root"))
+            .unwrap_or_else(|e| panic!("{}", e.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")));
+        assert!(pdf.warnings.is_empty(), "{:?}", pdf.warnings.iter().map(ToString::to_string).collect::<Vec<_>>());
+    }
+
     fn compile(md: &str) -> Pdf {
         let dir = std::env::temp_dir();
         match COMPILER.markdown_to_pdf(md, &dir) {

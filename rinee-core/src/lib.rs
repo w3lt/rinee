@@ -20,3 +20,50 @@ pub use block::parse;
 pub use buffer::{Buffer, EditKind, Selection};
 pub use color::Color;
 pub use typst::to_typst;
+
+/// A document showing rinee's Markdown, for the Help menu.
+pub const GUIDE: &str = include_str!("guide.md");
+
+#[cfg(test)]
+mod guide_tests {
+    use crate::ast::{Block, BlockKind, Inline, InlineKind};
+
+    fn refs(blocks: &[Block], out: &mut Vec<String>) {
+        fn inl(i: &[Inline], out: &mut Vec<String>) {
+            for x in i {
+                match &x.kind {
+                    InlineKind::Ref(l) => out.push(l.clone()),
+                    InlineKind::Emph(c) | InlineKind::Strong(c) | InlineKind::Strike(c) | InlineKind::Highlight(c) => {
+                        inl(c, out)
+                    }
+                    InlineKind::Color { children, .. } | InlineKind::Link { children, .. } => inl(children, out),
+                    _ => {}
+                }
+            }
+        }
+        for b in blocks {
+            match &b.kind {
+                BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => inl(i, out),
+                BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => refs(bs, out),
+                BlockKind::Container { title, blocks, .. } => {
+                    inl(title, out);
+                    refs(blocks, out);
+                }
+                BlockKind::List(l) => l.items.iter().for_each(|it| refs(&it.blocks, out)),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn the_guide_refers_only_to_what_it_defines() {
+        let doc = crate::parse(super::GUIDE);
+        let targets = crate::refs::targets(&doc);
+        let mut used = Vec::new();
+        refs(&doc.blocks, &mut used);
+        assert!(used.len() >= 5, "{used:?}");
+        for label in used {
+            assert!(targets.contains_key(&label), "@{label} has no target");
+        }
+    }
+}
