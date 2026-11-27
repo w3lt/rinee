@@ -83,6 +83,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **⌘F** finds, **⌘⌥F** replaces, **⌘G** / **⌘⇧G** step through matches. **Aa** matches case, **W** whole words, and **.\*** takes a regular expression, with `$1` or `${name}` in the replacement for what a group matched (`Fig\. (\d+)` → `@fig-$1`).
 - In a table, **Tab** / **⇧Tab** move between cells, Tab in the last cell or **Enter** in any row adds a row, and **⌘⌥T** lines up the columns. **Format › Table** also inserts and deletes rows and columns, keeping merged cells spanning.
 - **⌘=** / **⌘-** zoom the text in and out; **⌘⇧0** returns to actual size.
+- **⌘/** (View › Source Mode) shows the Markdown of the whole document, formulas and tables as their source, wherever the caret is; press it again to go back.
 - **F8** (View › Focus Mode) fades everything but the paragraph you are writing; **F9** (Typewriter Mode) keeps the line you type at the middle of the window.
 - Spelling is checked as you type (not in code, math or front matter); **View › Check Spelling** turns it off.
 - **⌥⌘C** (Edit › Copy as Rich Text) copies the selection, or the whole document, as formatted text to paste into an email or a word processor, with the same numbers, citations and code colors as the PDF (a whole-document copy ends with the bibliography). Images come along; math is pasted as its source.

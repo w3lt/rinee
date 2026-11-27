@@ -66,14 +66,17 @@ const AUTOSAVE_KEY: &str = "rinee.autoSave";
 const FOCUS_KEY: &str = "rinee.focusMode";
 /// Where the typewriter mode setting is remembered; off until turned on.
 const TYPEWRITER_KEY: &str = "rinee.typewriterMode";
+/// Where the source mode setting is remembered; off until turned on.
+const SOURCE_KEY: &str = "rinee.sourceMode";
 
 /// Whether a remembered setting is on: on unless turned off, except auto
-/// save, focus mode and typewriter mode, which are off unless turned on.
+/// save and the focus, typewriter and source modes, which are off unless
+/// turned on.
 fn setting_on(key: &str) -> bool {
     let stored = local_storage().and_then(|s| s.get_item(key).ok().flatten());
     match stored.as_deref() {
         Some(v) => v != "0",
-        None => ![AUTOSAVE_KEY, FOCUS_KEY, TYPEWRITER_KEY].contains(&key),
+        None => ![AUTOSAVE_KEY, FOCUS_KEY, TYPEWRITER_KEY, SOURCE_KEY].contains(&key),
     }
 }
 
@@ -843,6 +846,11 @@ fn on_menu(ui: Ui, id: &str) {
             show_setting("toggle_typewriter_mode", on);
             ed.borrow_mut().set_typewriter(on);
         }
+        "toggle_source_mode" => {
+            let on = toggle_setting(SOURCE_KEY);
+            show_setting("toggle_source_mode", on);
+            ed.borrow_mut().set_source_mode(on);
+        }
         "toggle_focus_mode" => {
             let on = toggle_setting(FOCUS_KEY);
             show_setting("toggle_focus_mode", on);
@@ -1097,6 +1105,8 @@ pub fn App() -> impl IntoView {
         show_setting("toggle_focus_mode", setting_on(FOCUS_KEY));
         ed.borrow_mut().set_typewriter(setting_on(TYPEWRITER_KEY));
         show_setting("toggle_typewriter_mode", setting_on(TYPEWRITER_KEY));
+        ed.borrow_mut().set_source_mode(setting_on(SOURCE_KEY));
+        show_setting("toggle_source_mode", setting_on(SOURCE_KEY));
         // Called while the editor is borrowed: must not touch it.
         let last = Rc::new(RefCell::new(None::<(bool, Option<String>)>));
         let recovered = Rc::new(RefCell::new(String::new()));

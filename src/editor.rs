@@ -152,6 +152,8 @@ pub struct Editor {
     pair_brackets: bool,
     /// Whether the caret's line is kept at the middle of the window.
     typewriter: bool,
+    /// Every block shows its Markdown, as if the caret were in it.
+    source_mode: bool,
     on_status: Option<Rc<dyn Fn(Status)>>,
     search: Option<Search>,
     /// Receives image files pasted into the document.
@@ -199,6 +201,7 @@ impl Editor {
                 citations: Default::default(),
                 pair_brackets: true,
                 typewriter: false,
+                source_mode: false,
                 on_status: None,
                 search: None,
                 on_image_paste: None,
@@ -379,6 +382,15 @@ impl Editor {
     pub fn set_typewriter(&mut self, on: bool) {
         self.typewriter = on;
         let _ = self.root.class_list().toggle_with_force("typewriter", on);
+    }
+
+    /// Shows the Markdown of every block, formulas and tables as their
+    /// source, or only around the caret again.
+    pub fn set_source_mode(&mut self, on: bool) {
+        if self.source_mode != on {
+            self.source_mode = on;
+            self.refresh();
+        }
     }
 
     /// Fades every block but the one being written, or stops doing so.
@@ -698,7 +710,7 @@ impl Editor {
             anchors: &self.anchors,
         };
         let text = self.buf.text();
-        let sel = self.buf.selection().range();
+        let sel = if self.source_mode { 0..text.len() } else { self.buf.selection().range() };
         let pieces = html::layout(text, &self.doc);
         // A piece renders the same as long as its text and its relation to
         // the selection are the same: reuse those, render the rest.

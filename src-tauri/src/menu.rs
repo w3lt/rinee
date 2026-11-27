@@ -12,9 +12,16 @@ pub const CLEAR_RECENT: &str = "clear_recent";
 
 /// Settings shown with a check mark; they are on unless `checked` says
 /// otherwise, except those in `OFF_BY_DEFAULT`.
-pub const SETTINGS: [&str; 5] =
-    ["toggle_auto_save", "toggle_focus_mode", "toggle_pair_brackets", "toggle_spellcheck", "toggle_typewriter_mode"];
-pub const OFF_BY_DEFAULT: [&str; 3] = ["toggle_auto_save", "toggle_focus_mode", "toggle_typewriter_mode"];
+pub const SETTINGS: [&str; 6] = [
+    "toggle_auto_save",
+    "toggle_focus_mode",
+    "toggle_pair_brackets",
+    "toggle_source_mode",
+    "toggle_spellcheck",
+    "toggle_typewriter_mode",
+];
+pub const OFF_BY_DEFAULT: [&str; 4] =
+    ["toggle_auto_save", "toggle_focus_mode", "toggle_source_mode", "toggle_typewriter_mode"];
 
 /// The menu bar, with `recent` documents under File > Open Recent and the
 /// `SETTINGS` checked as `checked` says.
@@ -176,6 +183,7 @@ pub fn build<R: Runtime>(
 
     let view = SubmenuBuilder::new(app, "View")
         .item(&item("toggle_outline", "Outline", Some("CmdOrCtrl+Shift+O"))?)
+        .item(&setting("toggle_source_mode", "Source Mode", Some("CmdOrCtrl+/"))?)
         .item(&setting("toggle_focus_mode", "Focus Mode", Some("F8"))?)
         .item(&setting("toggle_typewriter_mode", "Typewriter Mode", Some("F9"))?)
         .item(&setting("toggle_spellcheck", "Check Spelling", None)?)

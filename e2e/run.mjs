@@ -1122,6 +1122,30 @@ try {
   }
 
   {
+    // Source mode shows every block's Markdown, wherever the caret is.
+    await reloadApp();
+    const src = "# One\n\nSome **bold** and $x$.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+    await load(src, 0);
+    const shown = "document.querySelector('.editor').innerText";
+    const before = await evaluate(shown);
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_source_mode" })`);
+    await sleep(50);
+    const source = await evaluate(shown);
+    const menu = await evaluate("JSON.stringify(__args.set_menu_checked)");
+    // Still an editor: typing goes where the caret is.
+    await type("!");
+    const typed = (await state()).text;
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_source_mode" })`);
+    await sleep(50);
+    const after = await evaluate(shown);
+    const all = ["Some **bold** and $x$.", "| a | b |", "|---|---|"].every(t => source.includes(t));
+    const ok = all && !before.includes("**") && !after.includes("**") && typed === "!" + src &&
+      menu === '{"id":"toggle_source_mode","checked":true}';
+    results.push(ok);
+    console.log(ok ? "  ok  source mode shows all the Markdown" : `FAIL  source mode (${JSON.stringify(source)} / ${JSON.stringify(after)} / ${menu} / ${JSON.stringify(typed)})`);
+  }
+
+  {
     await reloadApp();
     const paras = Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
     const fromMiddle = `(() => {
