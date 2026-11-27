@@ -111,6 +111,16 @@ impl Writer<'_> {
                         - rest.strip_prefix('\n').map_or(rest, |r| r.strip_prefix('\n').unwrap_or(r)).len();
                     edits.push((b.span.start..end, String::new()));
                 }
+                BlockKind::MathBlock { label: Some(label), .. } => {
+                    if let Some(span) = self.label_span(b, label) {
+                        edits.push((span, String::new()));
+                    }
+                }
+                BlockKind::DefList(items) => {
+                    for it in items {
+                        self.definitions(it, edits);
+                    }
+                }
                 BlockKind::Heading { label: Some(label), .. } => {
                     if let Some(span) = self.label_span(b, label) {
                         edits.push((span, String::new()));
@@ -202,6 +212,25 @@ impl Writer<'_> {
         };
         let end = b.span.start + text.trim_end().len();
         edits.push((b.span.start + line..end, format!("\n*{caption}*")));
+    }
+
+    /// A term in bold and each definition as paragraphs under it, there
+    /// being no definition lists in GitHub's Markdown.
+    fn definitions(&self, it: &crate::ast::DefItem, edits: &mut Vec<(Span, String)>) {
+        let term = self.children(it.term_inlines());
+        edits.retain(|(s, _)| !(it.term.span.start <= s.start && s.end <= it.term.span.end));
+        edits.push((it.term.span.clone(), format!("**{term}**")));
+        for d in &it.defs {
+            self.blocks(&d.blocks, edits);
+            let (Some(first), Some(last)) = (d.blocks.first(), d.blocks.last()) else { continue };
+            let range = first.span.start..last.span.end;
+            let inside = edits.iter().filter(|(s, _)| range.start <= s.start && s.end <= range.end).cloned().collect();
+            let body = apply(self.src, range.clone(), inside);
+            // Further paragraphs are indented under the definition.
+            let body: Vec<&str> = body.lines().map(|l| l.strip_prefix("    ").unwrap_or(l)).collect();
+            edits.retain(|(s, _)| !(d.marker.start <= s.start && s.end <= range.end));
+            edits.push((d.marker.start..range.end, format!("\n{}", body.join("\n"))));
+        }
     }
 
     /// Where a block's `{#label}` is written, with the spaces before it.
@@ -390,5 +419,14 @@ mod tests {
         );
         // A label the document already uses isn't taken.
         assert!(md("A^[x]\n\n[^note-1]: Mine.\n").contains("A[^note-1x]"));
+    }
+
+    #[test]
+    fn definition_lists_and_equation_labels() {
+        assert_eq!(
+            md("Latency\n: The ==delay==.\n\n    More on it.\n: Or a wait.\n\nNext.\n"),
+            "**Latency**\n\nThe <mark>delay</mark>.\n\nMore on it.\n\nOr a wait.\n\nNext.\n"
+        );
+        assert_eq!(md("$$ x^2 $$ {#eq-x}\n\nBy @eq-x.\n"), "$$ x^2 $$\n\nBy Equation 1.\n");
     }
 }
