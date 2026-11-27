@@ -102,11 +102,7 @@ impl Compiler {
     /// out by Typst (any it can't lay out stay as their source).
     pub fn markdown_to_docx(&self, markdown: &str) -> Vec<u8> {
         let markdown = normalize_newlines(markdown);
-        let equation = |math: &str, display: bool| {
-            let mathml = self.math_mathml(math, display).ok()?;
-            rinee_core::omml::from_mathml(&mathml)
-        };
-        rinee_core::docx::to_docx_with(&rinee_core::parse(&markdown), &equation)
+        rinee_core::docx::to_docx_with(&rinee_core::parse(&markdown), &DocxParts { compiler: self })
     }
 
     /// Compiles Typst source to PDF.
@@ -129,6 +125,18 @@ impl Compiler {
     fn world(&self, source: &str, root: &Path) -> DocWorld<'_> {
         let main = RootedPath::new(VirtualRoot::Project, VirtualPath::new("/__rinee_main.typ").unwrap()).intern();
         DocWorld { compiler: self, main: Source::new(main, source.to_owned()), root: root.to_path_buf() }
+    }
+}
+
+/// What a Word file takes from outside the document.
+struct DocxParts<'a> {
+    compiler: &'a Compiler,
+}
+
+impl rinee_core::docx::DocxResources for DocxParts<'_> {
+    fn equation(&self, math: &str, display: bool) -> Option<String> {
+        let mathml = self.compiler.math_mathml(math, display).ok()?;
+        rinee_core::omml::from_mathml(&mathml)
     }
 }
 

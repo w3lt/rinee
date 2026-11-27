@@ -10,21 +10,50 @@ use std::fmt::Write;
 use crate::ast::{Align, Block, BlockKind, Cell, ContainerKind, Document, Inline, InlineKind, Merge, Table};
 use crate::refs::{Numbering, numbering};
 
-/// The document as a .docx file, its formulas as their source.
-pub fn to_docx(doc: &Document) -> Vec<u8> {
-    to_docx_with(doc, &|_, _| None)
+/// What the Word export takes from outside the document. Without it,
+/// formulas are written as their source and images as their alt text.
+pub trait DocxResources {
+    /// A formula (and whether it is displayed) as a Word equation,
+    /// `<m:oMath>…</m:oMath>`.
+    fn equation(&self, _math: &str, _display: bool) -> Option<String> {
+        None
+    }
+
+    /// The image a document's URL names.
+    fn image(&self, _url: &str) -> Option<DocxImage> {
+        None
+    }
 }
 
-/// The document as a .docx file, `equation` giving each formula (and
-/// whether it is displayed) as a Word equation, `<m:oMath>`, where it can.
-pub fn to_docx_with(doc: &Document, equation: &dyn Fn(&str, bool) -> Option<String>) -> Vec<u8> {
+/// An image file to embed.
+pub struct DocxImage {
+    pub bytes: Vec<u8>,
+    /// `png`, `jpeg` or `gif`.
+    pub format: &'static str,
+    /// Its size in pixels, shown at 96 per inch unless the document sets one.
+    pub width: u32,
+    pub height: u32,
+}
+
+struct NoResources;
+impl DocxResources for NoResources {}
+
+/// The document as a .docx file, its formulas as their source.
+pub fn to_docx(doc: &Document) -> Vec<u8> {
+    to_docx_with(doc, &NoResources)
+}
+
+/// The document as a .docx file, with what `res` provides.
+pub fn to_docx_with(doc: &Document, res: &dyn DocxResources) -> Vec<u8> {
     let fm = doc.front_matter.as_ref();
     let get = |k: &str| fm.and_then(|f| f.get(k)).unwrap_or_default();
     let letter = matches!(get("paper").to_ascii_lowercase().as_str(), "us-letter" | "letter");
     let (width, height) = if letter { (12240, 15840) } else { (11906, 16838) };
     let mut w = Writer {
         doc,
-        equation,
+        res,
+        images: Vec::new(),
+        pictures: 0,
         text_width: width - 2 * 1247,
         numbering: numbering(doc),
         body: String::new(),
@@ -39,7 +68,7 @@ pub fn to_docx_with(doc: &Document, equation: &dyn Fn(&str, bool) -> Option<Stri
     w.blocks(&doc.blocks, Context::default());
     let lang = fm.and_then(|f| f.get("lang")).unwrap_or("en");
     let document = format!(
-        "{XML}<w:document xmlns:w=\"{W}\" xmlns:r=\"{R}\" xmlns:m=\"{M}\"><w:body>{}<w:sectPr><w:pgSz w:w=\"{width}\" \
+        "{XML}<w:document xmlns:w=\"{W}\" xmlns:r=\"{R}\" xmlns:m=\"{M}\" xmlns:wp=\"{WP}\"><w:body>{}<w:sectPr><w:pgSz w:w=\"{width}\" \
          w:h=\"{height}\"/><w:pgMar w:top=\"1361\" w:right=\"1247\" w:bottom=\"1361\" w:left=\"1247\" \
          w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>",
         w.body
@@ -51,28 +80,44 @@ pub fn to_docx_with(doc: &Document, equation: &dyn Fn(&str, bool) -> Option<Stri
         escape(get("title")),
         escape(get("author"))
     );
-    zip(&[
+    let (doc_rels, note_rels) = (document_rels(&w.links, &w.images, true), document_rels(&w.links, &w.images, false));
+    let (notes, styles, lists) = (footnotes_part(&w.footnotes), styles(lang), numbering_part(&w.lists));
+    let media: Vec<String> = w.images.iter().enumerate().map(|(i, (_, img))| media_name(i, img)).collect();
+    let mut files: Vec<(&str, &[u8])> = vec![
         ("[Content_Types].xml", CONTENT_TYPES.as_bytes()),
         ("_rels/.rels", RELS.as_bytes()),
         ("docProps/core.xml", core.as_bytes()),
-        ("word/_rels/document.xml.rels", document_rels(&w.links, true).as_bytes()),
-        ("word/_rels/footnotes.xml.rels", document_rels(&w.links, false).as_bytes()),
-        ("word/footnotes.xml", footnotes_part(&w.footnotes).as_bytes()),
-        ("word/styles.xml", styles(lang).as_bytes()),
-        ("word/numbering.xml", numbering_part(&w.lists).as_bytes()),
+        ("word/_rels/document.xml.rels", doc_rels.as_bytes()),
+        ("word/_rels/footnotes.xml.rels", note_rels.as_bytes()),
+        ("word/footnotes.xml", notes.as_bytes()),
+        ("word/styles.xml", styles.as_bytes()),
+        ("word/numbering.xml", lists.as_bytes()),
         ("word/document.xml", document.as_bytes()),
-    ])
+    ];
+    for (name, (_, img)) in media.iter().zip(&w.images) {
+        files.push((name, &img.bytes));
+    }
+    zip(&files)
 }
 
 const XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const M: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+const WP: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+
+/// Where image `i` is stored in the package.
+fn media_name(i: usize, img: &DocxImage) -> String {
+    format!("word/media/image{}.{}", i + 1, img.format)
+}
 
 const CONTENT_TYPES: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
 <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
 <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
 <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+<Default Extension=\"png\" ContentType=\"image/png\"/>\
+<Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>\
+<Default Extension=\"gif\" ContentType=\"image/gif\"/>\
 <Override PartName=\"/word/document.xml\" \
 ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\
 <Override PartName=\"/word/styles.xml\" \
@@ -94,9 +139,10 @@ Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/cor
 Target=\"docProps/core.xml\"/>\
 </Relationships>";
 
-/// A part's relationships: each web link (`rIdL1`, `rIdL2`, …), and for
-/// the document itself its styles, numbering and footnotes.
-fn document_rels(links: &[String], main: bool) -> String {
+/// A part's relationships: each web link (`rIdL1`, `rIdL2`, …) and image
+/// (`rIdI1`, …), and for the document itself its styles, numbering and
+/// footnotes.
+fn document_rels(links: &[String], images: &[(String, DocxImage)], main: bool) -> String {
     let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     let mut s = format!("{XML}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
     if main {
@@ -115,6 +161,15 @@ fn document_rels(links: &[String], main: bool) -> String {
             escape(url)
         );
     }
+    for (i, (_, img)) in images.iter().enumerate() {
+        let target = media_name(i, img);
+        let _ = write!(
+            s,
+            "<Relationship Id=\"rIdI{}\" Type=\"{rel}/image\" Target=\"{}\"/>",
+            i + 1,
+            target.trim_start_matches("word/")
+        );
+    }
     s.push_str("</Relationships>");
     s
 }
@@ -122,7 +177,7 @@ fn document_rels(links: &[String], main: bool) -> String {
 /// The footnotes, after the two separators Word expects.
 fn footnotes_part(notes: &[String]) -> String {
     let mut s = format!(
-        "{XML}<w:footnotes xmlns:w=\"{W}\" xmlns:r=\"{R}\" xmlns:m=\"{M}\">\
+        "{XML}<w:footnotes xmlns:w=\"{W}\" xmlns:r=\"{R}\" xmlns:m=\"{M}\" xmlns:wp=\"{WP}\">\
          <w:footnote w:type=\"separator\" w:id=\"-1\"><w:p><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" \
          w:lineRule=\"auto\"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>\
          <w:footnote w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:pPr><w:spacing w:after=\"0\" \
@@ -253,7 +308,11 @@ struct Fmt {
 
 struct Writer<'a> {
     doc: &'a Document,
-    equation: &'a dyn Fn(&str, bool) -> Option<String>,
+    res: &'a dyn DocxResources,
+    /// Embedded images, by URL; the same image is stored once.
+    images: Vec<(String, DocxImage)>,
+    /// Drawings written so far.
+    pictures: usize,
     /// Between the page margins, in twips.
     text_width: i32,
     numbering: Numbering,
@@ -408,7 +467,7 @@ impl<'a> Writer<'a> {
             }
             BlockKind::MathBlock { math, .. } => {
                 let number = self.numbering.blocks.get(&b.span.start);
-                if let Some(eq) = (self.equation)(math, true) {
+                if let Some(eq) = self.res.equation(math, true) {
                     match number {
                         // Centered, its number at the right margin.
                         Some(n) => {
@@ -479,8 +538,26 @@ impl<'a> Writer<'a> {
             BlockKind::Table(t) => self.table(t, self.numbering.blocks.get(&b.span.start).cloned()),
             // Until they have Word forms of their own: their text.
             BlockKind::Figure { image, .. } => {
-                if let InlineKind::Image { alt, .. } = &image.kind {
-                    self.text_paragraph("Normal", alt);
+                let InlineKind::Image { url, alt, attrs, .. } = &image.kind else { return };
+                // The picture centered, its caption below as in the PDF.
+                match self.picture(url, alt, attrs) {
+                    Some(drawing) => {
+                        let _ = write!(
+                            self.body,
+                            "<w:p><w:pPr><w:keepNext/><w:jc w:val=\"center\"/></w:pPr>{drawing}</w:p>"
+                        );
+                    }
+                    None => self.text_paragraph("Normal", alt),
+                }
+                let number = self.numbering.blocks.get(&b.span.start).cloned();
+                if number.is_some() || !alt.trim().is_empty() {
+                    self.body.push_str("<w:p><w:pPr><w:pStyle w:val=\"Caption\"/><w:jc w:val=\"center\"/></w:pPr>");
+                    if let Some(n) = &number {
+                        let sep = if alt.trim().is_empty() { "" } else { ": " };
+                        run(&mut self.body, &format!("{n}{sep}"), &Fmt { bold: true, ..Fmt::default() });
+                    }
+                    run(&mut self.body, alt, &Fmt::default());
+                    self.body.push_str("</w:p>");
                 }
             }
             BlockKind::ThematicBreak => self.body.push_str(
@@ -579,6 +656,49 @@ impl<'a> Writer<'a> {
         self.body.push_str("</w:tbl><w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr></w:p>");
     }
 
+    /// A run holding the image `url` names, sized by the document's
+    /// `width` and `height` and never wider than the text.
+    fn picture(&mut self, url: &str, alt: &str, attrs: &[(String, String)]) -> Option<String> {
+        let index = match self.images.iter().position(|(u, _)| u == url) {
+            Some(i) => i,
+            None => {
+                let img = self.res.image(url).filter(|i| i.width > 0 && i.height > 0)?;
+                self.images.push((url.to_owned(), img));
+                self.images.len() - 1
+            }
+        };
+        let img = &self.images[index].1;
+        let full = i64::from(self.text_width) * 635;
+        let attr = |k: &str| attrs.iter().find(|(a, _)| a == k).and_then(|(_, v)| length_emu(v, full));
+        let (natural_w, natural_h) = (i64::from(img.width) * 9525, i64::from(img.height) * 9525);
+        let (mut cx, mut cy) = match (attr("width"), attr("height")) {
+            (Some(w), Some(h)) => (w, h),
+            (Some(w), None) => (w, w * natural_h / natural_w),
+            (None, Some(h)) => (h * natural_w / natural_h, h),
+            (None, None) => (natural_w, natural_h),
+        };
+        if cx > full {
+            cy = cy * full / cx;
+            cx = full;
+        }
+        // Each drawing needs its own id.
+        self.pictures += 1;
+        let id = self.pictures;
+        Some(format!(
+            "<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" \
+             cy=\"{cy}\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"/>\
+             <a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+             <a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">\
+             <pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr>\
+             <pic:cNvPr id=\"{id}\" name=\"Picture {id}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill>\
+             <a:blip r:embed=\"rIdI{}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm>\
+             <a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/>\
+             </a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
+            index + 1,
+            alt = escape(alt)
+        ))
+    }
+
     fn paragraph(&mut self, style: Option<&str>, inl: &[Inline], cx: Context) {
         let ppr = paragraph_props(style, cx, false);
         self.body.push_str("<w:p>");
@@ -612,7 +732,7 @@ impl<'a> Writer<'a> {
             InlineKind::SoftBreak => run(&mut self.body, " ", fmt),
             InlineKind::HardBreak => self.body.push_str("<w:r><w:br/></w:r>"),
             InlineKind::Code { code, .. } => run(&mut self.body, code, &with(&|f| f.style = Some("CodeChar"))),
-            InlineKind::Math { math, .. } => match (self.equation)(math, false) {
+            InlineKind::Math { math, .. } => match self.res.equation(math, false) {
                 Some(eq) => self.body.push_str(&eq),
                 None => run(&mut self.body, math, &with(&|f| f.style = Some("MathChar"))),
             },
@@ -645,7 +765,10 @@ impl<'a> Writer<'a> {
                 self.inlines(children, &linked);
                 self.body.push_str("</w:hyperlink>");
             }
-            InlineKind::Image { alt, .. } => run(&mut self.body, alt, fmt),
+            InlineKind::Image { url, alt, attrs, .. } => match self.picture(url, alt, attrs) {
+                Some(drawing) => self.body.push_str(&drawing),
+                None => run(&mut self.body, alt, fmt),
+            },
             InlineKind::Ref(label) => {
                 let text = self.numbering.targets.get(label).map_or_else(|| format!("@{label}"), |t| t.text.clone());
                 run(&mut self.body, &text, fmt);
@@ -691,6 +814,21 @@ fn paragraph_props(style: Option<&str>, cx: Context, keep_next: bool) -> String 
         let _ = write!(ppr, "<w:ind w:left=\"{}\"/>", 720 * cx.depth);
     }
     ppr
+}
+
+/// A length the document gives (`60%` of `full`, `5cm`, `2in`, `120pt`,
+/// `40mm`, `2em`, or pixels), in EMU.
+fn length_emu(v: &str, full: i64) -> Option<i64> {
+    let v = v.trim();
+    let units: [(&str, f64); 6] =
+        [("%", 0.0), ("cm", 360_000.0), ("mm", 36_000.0), ("in", 914_400.0), ("pt", 12_700.0), ("em", 139_700.0)];
+    let (n, per) = units
+        .iter()
+        .find_map(|(u, per)| v.strip_suffix(u).map(|n| (n, *per)))
+        .unwrap_or((v.strip_suffix("px").unwrap_or(v), 9525.0));
+    let n: f64 = n.trim().parse().ok().filter(|n: &f64| n.is_finite() && *n > 0.0)?;
+    let emu = if per == 0.0 { n / 100.0 * full as f64 } else { n * per };
+    Some(emu.round() as i64)
 }
 
 /// The hidden bookmark on the heading starting at `at`.
@@ -838,7 +976,7 @@ mod tests {
             let name = String::from_utf8(z[i + 30..i + 30 + name_len].to_vec()).unwrap();
             let data = &z[i + 30 + name_len..i + 30 + name_len + size];
             assert_eq!(crc32(data), crc, "{name}");
-            out.push((name, String::from_utf8(data.to_vec()).unwrap()));
+            out.push((name, String::from_utf8_lossy(data).into_owned()));
             i += 30 + name_len + size;
         }
         assert!(z[i..].starts_with(&0x0201_4b50u32.to_le_bytes()));
@@ -1018,10 +1156,58 @@ mod tests {
         assert!(d.contains("<w:t xml:space=\"preserve\">Proof</w:t></w:r></w:p>"), "{d}");
     }
 
+    struct Fake;
+    impl DocxResources for Fake {
+        fn equation(&self, math: &str, display: bool) -> Option<String> {
+            (math != "bad").then(|| format!("<m:oMath>{math}{display}</m:oMath>"))
+        }
+        fn image(&self, url: &str) -> Option<DocxImage> {
+            let wide = if url == "big.png" { 2000 } else { 200 };
+            (url != "missing.png").then(|| DocxImage {
+                bytes: b"PNGDATA".to_vec(),
+                format: "png",
+                width: wide,
+                height: wide / 2,
+            })
+        }
+    }
+
+    #[test]
+    fn images_are_embedded() {
+        let md = "![Speed by tool](a.png){width=50% #fig-s}\n\nIcon ![x](a.png){width=2cm} and ![gone](missing.png).\n\n![](big.png)\n";
+        let files = unzip(&to_docx_with(&parse(md), &Fake));
+        let part = |name: &str| files.iter().find(|(n, _)| n == name).map(|(_, d)| d.clone());
+        let d = part("word/document.xml").unwrap();
+        // Stored once per file, related from the document and its footnotes.
+        assert_eq!(part("word/media/image1.png").as_deref(), Some("PNGDATA"));
+        assert_eq!(part("word/media/image2.png").as_deref(), Some("PNGDATA"));
+        assert!(part("word/media/image3.png").is_none());
+        let rels = part("word/_rels/document.xml.rels").unwrap();
+        assert!(rels.contains("Id=\"rIdI1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image1.png\""), "{rels}");
+        assert!(part("word/_rels/footnotes.xml.rels").unwrap().contains("rIdI2"));
+        assert!(
+            part("[Content_Types].xml").unwrap().contains("<Default Extension=\"png\" ContentType=\"image/png\"/>")
+        );
+        // Half the text width, keeping its shape; then its numbered caption.
+        let half = 9412 * 635 / 2;
+        assert!(d.contains(&format!("<w:p><w:pPr><w:keepNext/><w:jc w:val=\"center\"/></w:pPr><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{half}\" cy=\"{}\"/><wp:docPr id=\"1\" name=\"Picture 1\" descr=\"Speed by tool\"/>", half / 2)), "{d}");
+        assert!(d.contains("<a:blip r:embed=\"rIdI1\"/>"), "{d}");
+        assert!(d.contains("<w:pStyle w:val=\"Caption\"/><w:jc w:val=\"center\"/></w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">Figure 1: </w:t></w:r><w:r><w:t xml:space=\"preserve\">Speed by tool"), "{d}");
+        // Inline, 2 cm wide; the same file again; a missing one as its text.
+        assert!(d.contains("<wp:extent cx=\"720000\" cy=\"360000\"/><wp:docPr id=\"2\""), "{d}");
+        assert!(d.contains("<w:t xml:space=\"preserve\">gone</w:t>"), "{d}");
+        // A large picture shrinks to the text width.
+        assert!(d.contains(&format!("<wp:extent cx=\"{}\" cy=\"{half}\"/><wp:docPr id=\"3\"", 2 * half)), "{d}");
+        assert!(d.contains("xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\""));
+        assert_eq!(length_emu("3in", 0), Some(3 * 914_400));
+        assert_eq!(length_emu("96", 0), Some(914_400));
+        assert_eq!(length_emu("-2cm", 0), None);
+        assert_eq!(length_emu("wide", 0), None);
+    }
+
     #[test]
     fn formulas_become_equations() {
-        let eq = |math: &str, display: bool| (math != "bad").then(|| format!("<m:oMath>{math}{display}</m:oMath>"));
-        let files = unzip(&to_docx_with(&parse("Let $x$ and $bad$.\n\n$$ y $$\n\n$$ z $$ {#eq-z}\n"), &eq));
+        let files = unzip(&to_docx_with(&parse("Let $x$ and $bad$.\n\n$$ y $$\n\n$$ z $$ {#eq-z}\n"), &Fake));
         let d = &files.iter().find(|(n, _)| n == "word/document.xml").unwrap().1;
         assert!(d.contains("xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\""), "{d}");
         assert!(d.contains("<w:t xml:space=\"preserve\">Let </w:t></w:r><m:oMath>xfalse</m:oMath><w:r>"), "{d}");
