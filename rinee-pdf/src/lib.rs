@@ -98,6 +98,17 @@ impl Compiler {
         }
     }
 
+    /// rinee Markdown as a Word file, its formulas as Word equations laid
+    /// out by Typst (any it can't lay out stay as their source).
+    pub fn markdown_to_docx(&self, markdown: &str) -> Vec<u8> {
+        let markdown = normalize_newlines(markdown);
+        let equation = |math: &str, display: bool| {
+            let mathml = self.math_mathml(math, display).ok()?;
+            rinee_core::omml::from_mathml(&mathml)
+        };
+        rinee_core::docx::to_docx_with(&rinee_core::parse(&markdown), &equation)
+    }
+
     /// Compiles Typst source to PDF.
     pub fn typst_to_pdf(&self, source: &str, root: &Path) -> Result<Pdf, Vec<Diagnostic>> {
         let world = self.world(source, root);
@@ -266,6 +277,31 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    /// The main part of a .docx, which is stored uncompressed.
+    fn docx_document(docx: &[u8]) -> String {
+        let text = String::from_utf8_lossy(docx);
+        let start = text.find("<w:document").unwrap();
+        let end = text.find("</w:document>").unwrap();
+        text[start..end].to_owned()
+    }
+
+    #[test]
+    fn word_export_writes_equations() {
+        let d = docx_document(&COMPILER.markdown_to_docx("Area $pi r^2$, and $frac(a$.\r\n\r\n$$ sum_(i=1)^n i $$\n"));
+        assert!(d.contains("<m:oMath><m:r><w:rPr>"), "{d}");
+        assert!(d.contains("<m:t xml:space=\"preserve\">π</m:t></m:r><m:sSup>"), "{d}");
+        assert!(d.contains("<m:oMathPara><m:oMath><m:nary><m:naryPr><m:chr m:val=\"∑\"/>"), "{d}");
+        // A formula Typst can't read stays as written.
+        assert!(d.contains("<w:rStyle w:val=\"MathChar\"/></w:rPr><w:t xml:space=\"preserve\">frac(a</w:t>"), "{d}");
+    }
+
+    #[test]
+    fn every_formula_in_the_guide_becomes_an_equation() {
+        let d = docx_document(&COMPILER.markdown_to_docx(rinee_core::GUIDE));
+        assert!(d.matches("<m:oMath>").count() >= 5, "{d}");
+        assert!(!d.contains("MathChar"), "{d}");
     }
 
     #[test]
