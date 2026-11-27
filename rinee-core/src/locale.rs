@@ -11,18 +11,54 @@ pub struct Words {
     pub equation: &'static str,
     pub heading: &'static str,
     pub outline: &'static str,
+    pub bibliography: &'static str,
 }
 
 const WORDS: &[(&str, Words)] = &[
-    ("en", Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents" }),
+    (
+        "en",
+        Words {
+            figure: "Figure",
+            table: "Table",
+            equation: "Equation",
+            heading: "Section",
+            outline: "Contents",
+            bibliography: "Bibliography",
+        },
+    ),
     (
         "ar",
         Words {
-            figure: "شكل", table: "جدول", equation: "معادلة", heading: "الفصل", outline: "المحتويات"
+            figure: "شكل",
+            table: "جدول",
+            equation: "معادلة",
+            heading: "الفصل",
+            outline: "المحتويات",
+            bibliography: "المراجع",
         },
     ),
-    ("cs", Words { figure: "Obrázek", table: "Tabulka", equation: "Rovnice", heading: "Kapitola", outline: "Obsah" }),
-    ("da", Words { figure: "Figur", table: "Tabel", equation: "Ligning", heading: "Afsnit", outline: "Indhold" }),
+    (
+        "cs",
+        Words {
+            figure: "Obrázek",
+            table: "Tabulka",
+            equation: "Rovnice",
+            heading: "Kapitola",
+            outline: "Obsah",
+            bibliography: "Bibliografie",
+        },
+    ),
+    (
+        "da",
+        Words {
+            figure: "Figur",
+            table: "Tabel",
+            equation: "Ligning",
+            heading: "Afsnit",
+            outline: "Indhold",
+            bibliography: "Bibliografi",
+        },
+    ),
     (
         "de",
         Words {
@@ -31,10 +67,31 @@ const WORDS: &[(&str, Words)] = &[
             equation: "Gleichung",
             heading: "Abschnitt",
             outline: "Inhaltsverzeichnis",
+            bibliography: "Bibliografie",
         },
     ),
-    ("es", Words { figure: "Figura", table: "Tabla", equation: "Ecuación", heading: "Sección", outline: "Índice" }),
-    ("fi", Words { figure: "Kuva", table: "Taulukko", equation: "Yhtälö", heading: "Osio", outline: "Sisällys" }),
+    (
+        "es",
+        Words {
+            figure: "Figura",
+            table: "Tabla",
+            equation: "Ecuación",
+            heading: "Sección",
+            outline: "Índice",
+            bibliography: "Bibliografía",
+        },
+    ),
+    (
+        "fi",
+        Words {
+            figure: "Kuva",
+            table: "Taulukko",
+            equation: "Yhtälö",
+            heading: "Osio",
+            outline: "Sisällys",
+            bibliography: "Viitteet",
+        },
+    ),
     (
         "fr",
         Words {
@@ -43,12 +100,48 @@ const WORDS: &[(&str, Words)] = &[
             equation: "Équation",
             heading: "Chapitre",
             outline: "Table des matières",
+            bibliography: "Bibliographie",
         },
     ),
-    ("it", Words { figure: "Figura", table: "Tabella", equation: "Equazione", heading: "Sezione", outline: "Indice" }),
-    ("ja", Words { figure: "図", table: "表", equation: "式", heading: "節", outline: "目次" }),
-    ("ko", Words { figure: "그림", table: "표", equation: "Equation", heading: "Section", outline: "차 례" }),
-    ("nb", Words { figure: "Figur", table: "Tabell", equation: "Ligning", heading: "Kapittel", outline: "Innhold" }),
+    (
+        "it",
+        Words {
+            figure: "Figura",
+            table: "Tabella",
+            equation: "Equazione",
+            heading: "Sezione",
+            outline: "Indice",
+            bibliography: "Bibliografia",
+        },
+    ),
+    (
+        "ja",
+        Words {
+            figure: "図", table: "表", equation: "式", heading: "節", outline: "目次", bibliography: "参考文献"
+        },
+    ),
+    (
+        "ko",
+        Words {
+            figure: "그림",
+            table: "표",
+            equation: "Equation",
+            heading: "Section",
+            outline: "차 례",
+            bibliography: "참고 문헌",
+        },
+    ),
+    (
+        "nb",
+        Words {
+            figure: "Figur",
+            table: "Tabell",
+            equation: "Ligning",
+            heading: "Kapittel",
+            outline: "Innhold",
+            bibliography: "Bibliografi",
+        },
+    ),
     (
         "nl",
         Words {
@@ -57,36 +150,92 @@ const WORDS: &[(&str, Words)] = &[
             equation: "Vergelijking",
             heading: "Hoofdstuk",
             outline: "Inhoudsopgave",
+            bibliography: "Bibliografie",
         },
     ),
     (
         "pl",
         Words {
-            figure: "Rysunek", table: "Tabela", equation: "Równanie", heading: "Rozdział", outline: "Spis treści"
+            figure: "Rysunek",
+            table: "Tabela",
+            equation: "Równanie",
+            heading: "Rozdział",
+            outline: "Spis treści",
+            bibliography: "Piśmiennictwo",
         },
     ),
-    ("pt", Words { figure: "Figura", table: "Tabela", equation: "Equação", heading: "Seção", outline: "Sumário" }),
+    (
+        "pt",
+        Words {
+            figure: "Figura",
+            table: "Tabela",
+            equation: "Equação",
+            heading: "Seção",
+            outline: "Sumário",
+            bibliography: "Bibliografia",
+        },
+    ),
     (
         "ru",
         Words {
-            figure: "Рис.", table: "Таблица", equation: "Уравнение", heading: "Раздел", outline: "Содержание"
+            figure: "Рис.",
+            table: "Таблица",
+            equation: "Уравнение",
+            heading: "Раздел",
+            outline: "Содержание",
+            bibliography: "Библиография",
         },
     ),
-    ("sv", Words { figure: "Figur", table: "Tabell", equation: "Ekvation", heading: "Avsnitt", outline: "Innehåll" }),
-    ("tr", Words { figure: "Şekil", table: "Tablo", equation: "Denklem", heading: "Bölüm", outline: "İçindekiler" }),
+    (
+        "sv",
+        Words {
+            figure: "Figur",
+            table: "Tabell",
+            equation: "Ekvation",
+            heading: "Avsnitt",
+            outline: "Innehåll",
+            bibliography: "Referenser",
+        },
+    ),
+    (
+        "tr",
+        Words {
+            figure: "Şekil",
+            table: "Tablo",
+            equation: "Denklem",
+            heading: "Bölüm",
+            outline: "İçindekiler",
+            bibliography: "Kaynakça",
+        },
+    ),
     (
         "uk",
         Words {
-            figure: "Рисунок", table: "Таблиця", equation: "Рівняння", heading: "Розділ", outline: "Зміст"
+            figure: "Рисунок",
+            table: "Таблиця",
+            equation: "Рівняння",
+            heading: "Розділ",
+            outline: "Зміст",
+            bibliography: "Бібліографія",
         },
     ),
     (
         "vi",
         Words {
-            figure: "Hình", table: "Bảng", equation: "Phương trình", heading: "Phần", outline: "Mục lục"
+            figure: "Hình",
+            table: "Bảng",
+            equation: "Phương trình",
+            heading: "Phần",
+            outline: "Mục lục",
+            bibliography: "Tài liệu tham khảo",
         },
     ),
-    ("zh", Words { figure: "图", table: "表", equation: "式", heading: "小节", outline: "目录" }),
+    (
+        "zh",
+        Words {
+            figure: "图", table: "表", equation: "式", heading: "小节", outline: "目录", bibliography: "参考文献"
+        },
+    ),
 ];
 
 impl Default for Words {
@@ -119,5 +268,6 @@ mod tests {
         assert_eq!(words("pt-BR").figure, words("pt").figure);
         assert_eq!(words("xx"), words("en"));
         assert_eq!(words("en").outline, "Contents");
+        assert_eq!(words("de").bibliography, "Bibliografie");
     }
 }
