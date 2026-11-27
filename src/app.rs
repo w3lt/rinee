@@ -934,17 +934,32 @@ pub fn App() -> impl IntoView {
     apply_zoom(saved_zoom());
     // Only changes to the headings or the current section redraw the outline.
     let outline = Memo::new(move |_| ui.status.with(|s| s.outline.clone()));
-    // Where a dragged outline entry would land: before that heading, or at
-    // the end (`Some(None)`).
+    // Dragging an outline entry, with the mouse rather than HTML drag and
+    // drop, which the window's file drop takes over on Windows: the section
+    // dragged and where the press began, and where it would land: before
+    // that heading, or at the end (`Some(None)`).
+    let dragging = RwSignal::new(None::<(usize, f64)>);
     let drop_at = RwSignal::new(None::<Option<usize>>);
-    let dropped = move |ev: leptos::ev::DragEvent, to: Option<usize>| {
-        ev.prevent_default();
+    let _drag_move = window_event_listener(leptos::ev::mousemove, move |ev| {
+        let Some((_, y0)) = dragging.get_untracked() else { return };
+        if drop_at.get_untracked().is_none() && (f64::from(ev.client_y()) - y0).abs() < 4.0 {
+            return;
+        }
+        let under = document().element_from_point(ev.client_x() as f32, ev.client_y() as f32);
+        let target = under.and_then(|el| el.closest(".outline-item, .outline-end").ok().flatten());
+        drop_at.set(target.map(|el| el.get_attribute("data-start").and_then(|s| s.parse().ok())));
+    });
+    let _drag_end = window_event_listener(leptos::ev::mouseup, move |_| {
+        let (Some((from, _)), Some(to)) = (dragging.get_untracked(), drop_at.get_untracked()) else {
+            dragging.set(None);
+            return;
+        };
+        dragging.set(None);
         drop_at.set(None);
-        let from = ev.data_transfer().and_then(|d| d.get_data("text/x-rinee-section").ok());
-        if let (Some(from), Some(ed)) = (from.and_then(|f| f.parse().ok()), editor()) {
+        if let Some(ed) = editor() {
             ed.borrow_mut().move_section_to(from, to);
         }
-    };
+    });
     let section = Memo::new(move |_| ui.status.with(|s| s.section));
     let completion = Memo::new(move |_| ui.status.with(|s| s.completion.clone()));
     // Where to show it: below the caret, once the frame's layout settled.
@@ -1119,22 +1134,15 @@ pub fn App() -> impl IntoView {
                                     let title = e.title.clone();
                                     let indent = format!("padding-left:{}px", 10 + 14 * (usize::from(e.level).max(1) - 1));
                                     view! {
-                                        <button class="outline-item" style=indent title=title draggable="true"
+                                        <button class="outline-item" style=indent title=title data-start=start
                                             class:current=move || section.get() == Some(i)
                                             class:drop-before=move || drop_at.get() == Some(Some(start))
-                                            on:dragstart=move |ev: leptos::ev::DragEvent| {
-                                                if let Some(d) = ev.data_transfer() {
-                                                    let _ = d.set_data("text/x-rinee-section", &start.to_string());
-                                                }
-                                            }
-                                            on:dragover=move |ev: leptos::ev::DragEvent| {
+                                            on:mousedown=move |ev| {
                                                 ev.prevent_default();
-                                                drop_at.set(Some(Some(start)));
+                                                dragging.set(Some((start, f64::from(ev.client_y()))));
                                             }
-                                            on:dragend=move |_| drop_at.set(None)
-                                            on:drop=move |ev| dropped(ev, Some(start))
-                                            on:mousedown=|ev| ev.prevent_default()
-                                            on:click=move |_| if let Some(ed) = editor() { ed.borrow_mut().go_to(pos) }>
+                                            // A drag is not a click.
+                                            on:click=move |_| if drop_at.get_untracked().is_none() && let Some(ed) = editor() { ed.borrow_mut().go_to(pos) }>
                                             {e.number.map(|n| view! { <span class="outline-num">{n}</span> })}
                                             {e.title}
                                         </button>
@@ -1144,12 +1152,7 @@ pub fn App() -> impl IntoView {
                                 .into_any()
                         }}
                         // Dropping below the last entry moves a section to the end.
-                        <div class="outline-end" class:drop-before=move || drop_at.get() == Some(None)
-                            on:dragover=move |ev: leptos::ev::DragEvent| {
-                                ev.prevent_default();
-                                drop_at.set(Some(None));
-                            }
-                            on:drop=move |ev| dropped(ev, None)></div>
+                        <div class="outline-end" class:drop-before=move || drop_at.get() == Some(None)></div>
                     </nav>
                 </Show>
                 <div class="scroller">
