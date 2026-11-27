@@ -545,7 +545,7 @@ try {
         if (cmd === "format_citations") {
           if (args.bibliography === "gone.bib") throw "gone.bib: not found";
           const keys = args.keys.filter(k => k !== "nobody");
-          return { cites: Object.fromEntries(keys.map((k, i) => [k, "[" + (i + 1) + "]"])), entries: keys.map((k, i) => "[" + (i + 1) + "] " + k), missing: args.keys.includes("nobody") ? ["nobody"] : [] };
+          return { cites: Object.fromEntries(keys.map((k, i) => [k, "[" + (i + 1) + "]"])), entries: keys.map((k, i) => "[" + (i + 1) + "] " + k), missing: args.keys.includes("nobody") ? ["nobody"] : [], available: [["knuth:84", "Knuth 1984 · The TeXbook"]] };
         }
         if (cmd === "render_math" && args.math.includes("\\\\")) throw "unknown variable: lpha. LaTeX hint";
         if (cmd === "render_math" && args.math.trim() === "drawn") return '<svg class="drawn"></svg>';
@@ -763,6 +763,20 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  citations the bibliography lacks are marked as you type" : `FAIL  uncited marks (${marked} / ${gone})`);
   }
+  await reloadApp();
+  await test("typing @ suggests bibliography keys", "---\nbibliography: refs.bib\n---\nSee @knuth:84.\n\nAs ‸", async () => {
+    // The keys arrive after a pause in typing.
+    await type(".");
+    await sleep(2400);
+    await key("Backspace");
+    await type("@kn");
+    await sleep(80);
+    await expectEq(
+      "[...document.querySelectorAll('.completion li')].map(li => [...li.children].map(c => c.textContent).join(' ')).join(' / ')",
+      "knuth:84 Knuth 1984 · The TeXbook",
+    );
+    await key("Enter");
+  }, "---\nbibliography: refs.bib\n---\nSee @knuth:84.\n\nAs @knuth:84‸");
 
   console.log("export");
   {
