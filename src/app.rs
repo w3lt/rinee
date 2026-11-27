@@ -64,6 +64,18 @@ fn setting_on(key: &str) -> bool {
     local_storage().and_then(|s| s.get_item(key).ok().flatten()).as_deref() != Some("0")
 }
 
+/// Shows the setting toggled by menu item `id` as on or off there.
+fn show_setting(id: &'static str, on: bool) {
+    #[derive(Serialize)]
+    struct Args {
+        id: &'static str,
+        checked: bool,
+    }
+    spawn_local(async move {
+        let _: Result<(), String> = tauri::invoke("set_menu_checked", &Args { id, checked: on }).await;
+    });
+}
+
 /// Turns a remembered setting over; returns whether it is now on.
 fn toggle_setting(key: &str) -> bool {
     let on = !setting_on(key);
@@ -674,11 +686,13 @@ fn on_menu(ui: Ui, id: &str) {
         }
         "toggle_spellcheck" => {
             let on = toggle_setting(SPELL_KEY);
+            show_setting("toggle_spellcheck", on);
             ed.borrow().set_spellcheck(on);
             flash(ui, if on { "Spell checking on" } else { "Spell checking off" }.to_owned());
         }
         "toggle_pair_brackets" => {
             let on = toggle_setting(PAIR_KEY);
+            show_setting("toggle_pair_brackets", on);
             ed.borrow_mut().set_pair_brackets(on);
             flash(ui, if on { "Bracket pairing on" } else { "Bracket pairing off" }.to_owned());
         }
@@ -788,6 +802,8 @@ pub fn App() -> impl IntoView {
         let ed = Editor::attach(el.into());
         ed.borrow().set_spellcheck(setting_on(SPELL_KEY));
         ed.borrow_mut().set_pair_brackets(setting_on(PAIR_KEY));
+        show_setting("toggle_spellcheck", setting_on(SPELL_KEY));
+        show_setting("toggle_pair_brackets", setting_on(PAIR_KEY));
         // Called while the editor is borrowed: must not touch it.
         let last = Rc::new(RefCell::new(None::<(bool, Option<String>)>));
         let recovered = Rc::new(RefCell::new(String::new()));
