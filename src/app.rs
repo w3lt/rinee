@@ -670,6 +670,15 @@ fn on_menu(ui: Ui, id: &str) {
                 ed.borrow().focus();
             }
         }),
+        // Opens as a new, untitled document to read or try things in.
+        "help_guide" => spawn_local(async move {
+            if confirm_discard().await
+                && let Some(ed) = editor()
+            {
+                ed.borrow_mut().load(rinee_core::GUIDE, None);
+                ed.borrow().focus();
+            }
+        }),
         "open" => spawn_local(async move {
             if confirm_discard().await
                 && let Some(path) = tauri::pick_open(tauri::MARKDOWN).await
