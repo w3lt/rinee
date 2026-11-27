@@ -388,6 +388,21 @@ impl Editor {
         self.after_edit();
     }
 
+    /// Selects the caret's line, or adds the next one to whole lines.
+    pub fn select_line(&mut self) {
+        self.sync_selection();
+        let r = edit::line_range(self.buf.text(), self.buf.selection());
+        self.select(r.start, r.end);
+    }
+
+    /// Selects the word at the caret.
+    pub fn select_word(&mut self) {
+        self.sync_selection();
+        if let Some(r) = edit::word_range(self.buf.text(), self.buf.selection().head) {
+            self.select(r.start, r.end);
+        }
+    }
+
     /// Toggles `marker` on the lines the selection touches.
     pub fn line_marker(&mut self, marker: edit::LineMarker) {
         self.sync_selection();

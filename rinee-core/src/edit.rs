@@ -286,6 +286,25 @@ pub fn clear_formatting(buf: &mut Buffer, doc: &Document) {
     buf.replace_with_selection(start..end, &out, new_sel, EditKind::Other);
 }
 
+/// The lines `sel` touches, to select; when it holds whole lines already,
+/// those and the next.
+pub fn line_range(src: &str, sel: Selection) -> Range<usize> {
+    let r = sel.range();
+    let (start, end) = (line_start(src, r.start), line_end(src, r.end));
+    if !r.is_empty() && r == (start..end) && end < src.len() {
+        return start..line_end(src, end + 1);
+    }
+    start..end
+}
+
+/// The word at `pos` (letters, digits and `_`), if any.
+pub fn word_range(src: &str, pos: usize) -> Option<Range<usize>> {
+    use crate::find::is_word_char;
+    let start = src[..pos].char_indices().rev().take_while(|(_, c)| is_word_char(*c)).last().map_or(pos, |(i, _)| i);
+    let end = src[pos..].char_indices().find(|(_, c)| !is_word_char(*c)).map_or(src.len(), |(i, _)| pos + i);
+    (start < end).then_some(start..end)
+}
+
 /// A marker that starts the lines of a block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineMarker {
@@ -1902,6 +1921,22 @@ mod tests {
         assert_eq!(clear("run `l‸s` or `*x*`"), "run l|s or `*x*`");
         assert_eq!(clear("`*x*‸`"), "`*x*|`");
         assert_eq!(clear("plain ‸text"), "plain |text");
+    }
+
+    #[test]
+    fn selects_lines_and_words() {
+        let src = "# Title\nsecond line\n\nlast";
+        let at = |p: usize| Selection::caret(p);
+        assert_eq!(line_range(src, at(3)), 0..7);
+        // Again: the next line joins.
+        assert_eq!(line_range(src, Selection::new(0, 7)), 0..19);
+        assert_eq!(line_range(src, Selection::new(9, 12)), 8..19);
+        assert_eq!(line_range(src, at(20)), 20..20);
+        assert_eq!(line_range(src, Selection::new(21, 25)), 21..25);
+        assert_eq!(word_range(src, 10), Some(8..14));
+        assert_eq!(word_range(src, 14), Some(8..14));
+        assert_eq!(word_range("a  b", 2), None);
+        assert_eq!(word_range("x **naïve_ok** y", 6), Some(4..13));
     }
 
     #[test]

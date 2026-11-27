@@ -124,6 +124,8 @@ pub fn build<R: Runtime>(
         // The native item, so ⌘A also works in dialogs and panels; the
         // editor widens it over syntax hidden at the ends.
         .select_all()
+        .item(&item("select_line", "Select Line", Some("CmdOrCtrl+L"))?)
+        .item(&item("select_word", "Select Word", Some("CmdOrCtrl+D"))?)
         .separator()
         .item(&item("find", "Find…", Some("CmdOrCtrl+F"))?)
         .item(&item("find_next", "Find Next", Some("CmdOrCtrl+G"))?)

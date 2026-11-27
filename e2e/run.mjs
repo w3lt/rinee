@@ -867,6 +867,16 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "clear_formatting" })`);
     await sleep(30);
   }, "|bold, hi and [link](u)|");
+  await test("Edit › Select Line, twice, takes the next line too", "fir‸st line\nsecond\nthird", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "select_line" })`);
+    await sleep(30);
+    await evaluate(`__listeners["menu"][0]({ payload: "select_line" })`);
+    await sleep(30);
+  }, "|first line\nsecond|\nthird");
+  await test("Edit › Select Word selects the word at the caret", "a **bo‸ld** word", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "select_word" })`);
+    await sleep(30);
+  }, "a **|bold|** word");
   await test("Format › Numbered List numbers the selected lines", "|one\ntwo|\n\nafter", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "numbered_list" })`);
     await sleep(30);
