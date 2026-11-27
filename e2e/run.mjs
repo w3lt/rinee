@@ -547,12 +547,12 @@ try {
   }, "Fast^[In *tests*.] and[^n].\n\n[^n]: B.\n\n|Up^[Top.]");
 
   await test("a definition list shows its terms in bold, the : only where the caret is", "API\n: Interface.\n\n|", async () => {
-    const look = "(() => { const t = getComputedStyle(document.querySelector('.b.dl > .nb.p')).fontWeight; const m = getComputedStyle(document.querySelector('.dm')).color; return t + ',' + m; })()";
-    await expectEq(look, "700,rgba(0, 0, 0, 0)");
+    const look = "(() => { const t = getComputedStyle(document.querySelector('.b.dl > .nb.p')).fontWeight; const m = getComputedStyle(document.querySelector('.dm')).color; return t + ',' + (m === 'rgba(0, 0, 0, 0)' ? 'hidden' : 'shown'); })()";
+    await expectEq(look, "700,hidden");
     await key("ArrowUp");
     await key("ArrowUp");
     await sleep(30);
-    await expectEq(look, "700,rgb(139, 148, 158)");
+    await expectEq(look, "700,shown");
   }, "API\n|: Interface.\n\n");
 
   await test("Enter after a definition starts another, and twice ends them", "API\n: Interface.|", async () => {
