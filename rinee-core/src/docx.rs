@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use crate::ast::{Align, Block, BlockKind, Cell, Document, Inline, InlineKind, Merge, Table};
+use crate::ast::{Align, Block, BlockKind, Cell, ContainerKind, Document, Inline, InlineKind, Merge, Table};
 use crate::refs::{Numbering, numbering};
 
 /// The document as a .docx file.
@@ -226,6 +226,8 @@ struct Context {
     item: Option<(usize, usize)>,
     task: Option<bool>,
     tight: bool,
+    /// Inside a callout: the color of its rule.
+    callout: Option<&'static str>,
 }
 
 /// Run formatting, accumulated down the inline tree.
@@ -401,14 +403,28 @@ impl<'a> Writer<'a> {
                 self.body.push_str("</w:p>");
             }
             BlockKind::Quote(inner) => self.blocks(inner, Context { quote: true, ..cx }),
-            BlockKind::Container { title, blocks, .. } => {
+            BlockKind::Container { kind, title, blocks, .. } => {
+                // Named as in the PDF: "Theorem 2 (Title)", "Tip: Title".
+                let callout = kind.is_callout().then_some(match kind {
+                    ContainerKind::Note => "2563EB",
+                    ContainerKind::Tip => "059669",
+                    ContainerKind::Warning => "D97706",
+                    _ => "7C3AED",
+                });
+                let cx = Context { callout: callout.or(cx.callout), ..cx };
+                let _ = write!(self.body, "<w:p><w:pPr>{}</w:pPr>", paragraph_props(style, cx, true));
+                let name = self.numbering.blocks.get(&b.span.start).cloned();
+                let name = name.unwrap_or_else(|| kind.display_name().to_owned());
+                run(&mut self.body, &name, &Fmt { bold: true, ..Fmt::default() });
                 if !title.is_empty() {
-                    let bold = Fmt { bold: true, ..Fmt::default() };
-                    self.body.push_str("<w:p>");
-                    self.inlines(title, &bold);
-                    self.body.push_str("</w:p>");
+                    run(&mut self.body, if callout.is_some() { ": " } else { " (" }, &Fmt::default());
+                    self.inlines(title, &Fmt::default());
+                    if callout.is_none() {
+                        run(&mut self.body, ")", &Fmt::default());
+                    }
                 }
-                self.blocks(blocks, cx);
+                self.body.push_str("</w:p>");
+                self.blocks(blocks, Context { item: None, task: None, ..cx });
             }
             BlockKind::List(l) => {
                 self.lists.push((l.ordered, l.start, cx.depth));
@@ -532,21 +548,7 @@ impl<'a> Writer<'a> {
     }
 
     fn paragraph(&mut self, style: Option<&str>, inl: &[Inline], cx: Context) {
-        // In schema order: style, numbering, spacing, indent.
-        let mut ppr = String::new();
-        if let Some(s) = style {
-            let _ = write!(ppr, "<w:pStyle w:val=\"{s}\"/>");
-        }
-        if let Some((id, level)) = cx.item {
-            let _ = write!(ppr, "<w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{id}\"/></w:numPr>");
-        }
-        if cx.tight {
-            ppr.push_str("<w:spacing w:after=\"40\"/>");
-        }
-        if cx.item.is_none() && cx.depth > 0 {
-            // A later paragraph of a list item, under its text.
-            let _ = write!(ppr, "<w:ind w:left=\"{}\"/>", 720 * cx.depth);
-        }
+        let ppr = paragraph_props(style, cx, false);
         self.body.push_str("<w:p>");
         if !ppr.is_empty() {
             let _ = write!(self.body, "<w:pPr>{ppr}</w:pPr>");
@@ -624,6 +626,36 @@ impl<'a> Writer<'a> {
             }
         }
     }
+}
+
+/// A paragraph's properties where `cx` puts it, in schema order.
+fn paragraph_props(style: Option<&str>, cx: Context, keep_next: bool) -> String {
+    let mut ppr = String::new();
+    if let Some(s) = style {
+        let _ = write!(ppr, "<w:pStyle w:val=\"{s}\"/>");
+    }
+    if keep_next {
+        ppr.push_str("<w:keepNext/>");
+    }
+    if let Some((id, level)) = cx.item {
+        let _ = write!(ppr, "<w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{id}\"/></w:numPr>");
+    }
+    if let Some(color) = cx.callout {
+        // Borders and shading join across the callout's paragraphs.
+        let _ = write!(
+            ppr,
+            "<w:pBdr><w:left w:val=\"single\" w:sz=\"24\" w:space=\"8\" w:color=\"{color}\"/></w:pBdr>\
+             <w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F6F8FA\"/>"
+        );
+    }
+    if cx.tight {
+        ppr.push_str("<w:spacing w:after=\"40\"/>");
+    }
+    if cx.item.is_none() && cx.depth > 0 {
+        // A later paragraph of a list item, under its text.
+        let _ = write!(ppr, "<w:ind w:left=\"{}\"/>", 720 * cx.depth);
+    }
+    ppr
 }
 
 /// The hidden bookmark on the heading starting at `at`.
@@ -937,6 +969,18 @@ mod tests {
         let f = &cyclic.iter().find(|(n, _)| n == "word/footnotes.xml").unwrap().1;
         assert_eq!(f.matches("<w:footnoteRef/>").count(), 1, "{f}");
         assert!(!f.contains("footnoteReference"), "{f}");
+    }
+
+    #[test]
+    fn environments_and_callouts_are_named() {
+        let d = document(
+            "::: theorem Convergence {#thm-c}\nIt *converges*.\n:::\n\n::: tip Speed\nCache it.\n:::\n\n::: proof\nClear.\n:::\n",
+        );
+        assert!(d.contains("<w:p><w:pPr><w:keepNext/></w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">Theorem 1</w:t></w:r><w:r><w:t xml:space=\"preserve\"> (</w:t></w:r><w:r><w:t xml:space=\"preserve\">Convergence</w:t></w:r><w:r><w:t xml:space=\"preserve\">)</w:t>"), "{d}");
+        let tip = "<w:pBdr><w:left w:val=\"single\" w:sz=\"24\" w:space=\"8\" w:color=\"059669\"/></w:pBdr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F6F8FA\"/>";
+        assert!(d.contains(&format!("<w:keepNext/>{tip}</w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">Tip</w:t></w:r><w:r><w:t xml:space=\"preserve\">: </w:t></w:r><w:r><w:t xml:space=\"preserve\">Speed")), "{d}");
+        assert!(d.contains(&format!("<w:pPr>{tip}</w:pPr><w:r><w:t xml:space=\"preserve\">Cache it.")), "{d}");
+        assert!(d.contains("<w:t xml:space=\"preserve\">Proof</w:t></w:r></w:p>"), "{d}");
     }
 
     #[test]
