@@ -86,6 +86,11 @@ body {
   cursor: help;
 }
 
+/* Typewriter mode: room for the last line to reach the middle. */
+.editor.typewriter {
+  padding-bottom: 50vh;
+}
+
 /* Focus mode: only the block being written stays sharp. */
 .editor.focus > .b {
   transition: opacity 0.2s;

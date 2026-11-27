@@ -63,14 +63,16 @@ const PAIR_KEY: &str = "rinee.pairBrackets";
 const AUTOSAVE_KEY: &str = "rinee.autoSave";
 /// Where the focus mode setting is remembered; off until turned on.
 const FOCUS_KEY: &str = "rinee.focusMode";
+/// Where the typewriter mode setting is remembered; off until turned on.
+const TYPEWRITER_KEY: &str = "rinee.typewriterMode";
 
 /// Whether a remembered setting is on: on unless turned off, except auto
-/// save and focus mode, which are off unless turned on.
+/// save, focus mode and typewriter mode, which are off unless turned on.
 fn setting_on(key: &str) -> bool {
     let stored = local_storage().and_then(|s| s.get_item(key).ok().flatten());
     match stored.as_deref() {
         Some(v) => v != "0",
-        None => ![AUTOSAVE_KEY, FOCUS_KEY].contains(&key),
+        None => ![AUTOSAVE_KEY, FOCUS_KEY, TYPEWRITER_KEY].contains(&key),
     }
 }
 
@@ -698,6 +700,11 @@ fn on_menu(ui: Ui, id: &str) {
                 AUTOSAVE_PAUSED.set(false);
             }
         }),
+        "toggle_typewriter_mode" => {
+            let on = toggle_setting(TYPEWRITER_KEY);
+            show_setting("toggle_typewriter_mode", on);
+            ed.borrow_mut().set_typewriter(on);
+        }
         "toggle_focus_mode" => {
             let on = toggle_setting(FOCUS_KEY);
             show_setting("toggle_focus_mode", on);
@@ -864,6 +871,8 @@ pub fn App() -> impl IntoView {
         show_setting("toggle_auto_save", setting_on(AUTOSAVE_KEY));
         ed.borrow().set_focus_mode(setting_on(FOCUS_KEY));
         show_setting("toggle_focus_mode", setting_on(FOCUS_KEY));
+        ed.borrow_mut().set_typewriter(setting_on(TYPEWRITER_KEY));
+        show_setting("toggle_typewriter_mode", setting_on(TYPEWRITER_KEY));
         // Called while the editor is borrowed: must not touch it.
         let last = Rc::new(RefCell::new(None::<(bool, Option<String>)>));
         let recovered = Rc::new(RefCell::new(String::new()));

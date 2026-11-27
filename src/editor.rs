@@ -131,6 +131,8 @@ pub struct Editor {
     rich_copy: Option<(String, String)>,
     /// Whether typed brackets get their closer.
     pair_brackets: bool,
+    /// Whether the caret's line is kept at the middle of the window.
+    typewriter: bool,
     on_status: Option<Rc<dyn Fn(Status)>>,
     search: Option<Search>,
     /// Receives image files pasted into the document.
@@ -174,6 +176,7 @@ impl Editor {
                 dom_selection: Default::default(),
                 rich_copy: None,
                 pair_brackets: true,
+                typewriter: false,
                 on_status: None,
                 search: None,
                 on_image_paste: None,
@@ -348,6 +351,12 @@ impl Editor {
         edit::insert_block_selecting(&mut self.buf, &self.doc, &text, sel);
         self.after_edit();
         self.focus();
+    }
+
+    /// Keeps the line being typed at the middle of the window, or stops.
+    pub fn set_typewriter(&mut self, on: bool) {
+        self.typewriter = on;
+        let _ = self.root.class_list().toggle_with_force("typewriter", on);
     }
 
     /// Fades every block but the one being written, or stops doing so.
@@ -881,10 +890,16 @@ impl Editor {
         true
     }
 
-    /// Scrolls the editor so `rect` is visible with some margin.
+    /// Scrolls the editor so `rect` is visible with some margin, or to the
+    /// middle in typewriter mode.
     fn scroll_into_view(&self, rect: web_sys::DomRect) {
         let Some(scroller) = self.root.parent_element() else { return };
         let view = scroller.get_bounding_client_rect();
+        if self.typewriter {
+            let off = (rect.top() + rect.bottom()) / 2.0 - (view.top() + view.bottom()) / 2.0;
+            scroller.set_scroll_top(scroller.scroll_top() + off as i32);
+            return;
+        }
         let margin = 48.0;
         if rect.bottom() > view.bottom() - margin {
             scroller.set_scroll_top(scroller.scroll_top() + (rect.bottom() - view.bottom() + margin) as i32);
