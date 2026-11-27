@@ -7,6 +7,7 @@ use std::fmt::Write;
 
 use crate::ast::{Block, BlockKind, ContainerKind, Document, Inline, InlineKind, Table};
 use crate::html::escape;
+use crate::quotes::{Quoter, Quotes};
 use crate::refs::{Numbering, numbering};
 
 /// What an exported page draws with.
@@ -116,6 +117,9 @@ fn write_html(
         footnotes: Vec::new(),
         defs: HashMap::new(),
         out: String::new(),
+        quotes: Quotes::for_lang(doc.front_matter.as_ref().and_then(|f| f.get("lang")).unwrap_or("")),
+        quoter: Quoter::new(Quotes::for_lang("")),
+        inline_depth: 0,
     };
     collect_footnotes(&footnotes_from.blocks, &mut w.defs);
     if toc {
@@ -243,6 +247,11 @@ struct Writer<'a> {
     footnotes: Vec<String>,
     defs: HashMap<String, Vec<Block>>,
     out: String,
+    /// Quotes curled as in the PDF, a paragraph at a time.
+    quotes: Quotes,
+    quoter: Quoter,
+    /// How deep in inline content: at 0 a new paragraph's text starts.
+    inline_depth: usize,
 }
 
 fn collect_footnotes(blocks: &[Block], defs: &mut HashMap<String, Vec<Block>>) {
@@ -513,9 +522,14 @@ impl Writer<'_> {
     }
 
     fn inlines(&mut self, inl: &[Inline]) {
+        if self.inline_depth == 0 {
+            self.quoter = Quoter::new(self.quotes);
+        }
+        self.inline_depth += 1;
         for i in inl {
             self.inline(i);
         }
+        self.inline_depth -= 1;
     }
 
     fn element(&mut self, tag: &str, style: &str, children: &[Inline]) {
@@ -525,12 +539,33 @@ impl Writer<'_> {
     }
 
     fn inline(&mut self, i: &Inline) {
+        // Formulas, pictures and notes stand as objects before what follows.
+        if matches!(
+            i.kind,
+            InlineKind::Math { .. } | InlineKind::Image { .. } | InlineKind::Note { .. } | InlineKind::FootnoteRef(_)
+        ) {
+            self.quoter.skip(Some('\u{FFFC}'));
+        }
         match &i.kind {
-            InlineKind::Text(t) => self.out.push_str(&escape(t)),
-            InlineKind::Escape(c) => self.out.push_str(&escape(&c.to_string())),
-            InlineKind::SoftBreak => self.out.push('\n'),
-            InlineKind::HardBreak => self.out.push_str("<br>\n"),
+            InlineKind::Text(t) => {
+                let t = self.quoter.text(t);
+                self.out.push_str(&escape(&t));
+            }
+            // An escaped quote stays straight.
+            InlineKind::Escape(c) => {
+                self.quoter.skip(Some(*c));
+                self.out.push_str(&escape(&c.to_string()));
+            }
+            InlineKind::SoftBreak => {
+                self.quoter.skip(Some(' '));
+                self.out.push('\n');
+            }
+            InlineKind::HardBreak => {
+                self.quoter.skip(Some('\n'));
+                self.out.push_str("<br>\n");
+            }
             InlineKind::Code { code, .. } => {
+                self.quoter.skip(code.chars().last());
                 let _ = write!(self.out, "<code>{}</code>", escape(code));
             }
             InlineKind::Math { math, .. } => match self.res.math(math, false) {
@@ -566,6 +601,7 @@ impl Writer<'_> {
             }
             InlineKind::Ref(label) => match self.numbering.targets.get(label) {
                 Some(t) => {
+                    self.quoter.skip(t.text.chars().last());
                     let _ = write!(self.out, "<a href=\"#{}\">{}</a>", escape(label), escape(&t.text));
                 }
                 None => match self.res.cite(label) {
@@ -619,6 +655,10 @@ mod tests {
         assert_eq!(
             html("API\n: *Interface*.\n: Word.\n\nSLA\n: Level."),
             "<dl>\n<dt>API</dt>\n<dd><em>Interface</em>.\n</dd>\n<dd>Word.\n</dd>\n<dt>SLA</dt>\n<dd>Level.\n</dd>\n</dl>\n"
+        );
+        assert_eq!(
+            html("He said \"it's *fine*\" and `'x'`, \\\"so\\\"."),
+            "<p>He said “it’s <em>fine</em>” and <code>'x'</code>, &quot;so&quot;.</p>\n"
         );
         let out = html("Fast^[In *tests*.] code.");
         assert!(out.starts_with("<p>Fast<sup><a href=\"#fn-^1\">1</a></sup> code.</p>"), "{out}");
