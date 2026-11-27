@@ -24,6 +24,9 @@ pub struct Numbering {
     /// span starts at: "1.2" for a heading, "Table 1", "Figure 3", "(2)" for
     /// an equation, "Theorem 1".
     pub blocks: BTreeMap<usize, String>,
+    /// Whether the front matter names a bibliography, so that an `@key`
+    /// matching no label cites one of its entries.
+    pub cites: bool,
 }
 
 /// All reference targets by label. Headings are numbered unless the front
@@ -41,6 +44,7 @@ pub fn numbering(doc: &Document) -> Numbering {
         .is_none_or(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1" | ""));
     let mut c = Counters { numbered, words: crate::locale::of(doc), ..Counters::default() };
     c.walk(&doc.blocks);
+    c.out.cites = doc.front_matter.as_ref().and_then(|f| f.get("bibliography")).is_some_and(|v| !v.trim().is_empty());
     c.out
 }
 
@@ -159,6 +163,13 @@ mod tests {
         ::: theorem {#thm-a}\nT.\n:::\n\n::: lemma {#lem-a}\nL.\n:::\n\n\
         ::: theorem {#thm-b}\n$$ w $$ {#eq-c}\n:::\n\n::: note {#n}\nx\n:::\n\n::: proof {#p}\ny\n:::\n\n\
         - ![In a list](y.png){#fig-b}\n";
+
+    #[test]
+    fn a_bibliography_turns_on_citations() {
+        assert!(numbering(&crate::parse("---\nbibliography: refs.bib\n---\nx")).cites);
+        assert!(!numbering(&crate::parse("---\nbibliography:\n---\nx")).cites);
+        assert!(!numbering(&crate::parse(DOC)).cites);
+    }
 
     #[test]
     fn numbers_like_the_pdf() {
