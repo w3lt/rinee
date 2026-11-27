@@ -156,6 +156,9 @@ pub struct Editor {
     pair_brackets: bool,
     /// What Ctrl+K last deleted, for Ctrl+Y.
     killed: String,
+    /// The text last dragged from this editor, until the next press: in the
+    /// app the window takes the drop, and reports it after the drag ends.
+    dragging: Option<std::ops::Range<usize>>,
     /// Whether the caret's line is kept at the middle of the window.
     typewriter: bool,
     /// Every block shows its Markdown, as if the caret were in it.
@@ -208,6 +211,7 @@ impl Editor {
                 citations: Default::default(),
                 pair_brackets: true,
                 killed: String::new(),
+                dragging: None,
                 typewriter: false,
                 source_mode: false,
                 on_status: None,
@@ -256,9 +260,7 @@ impl Editor {
 
     /// Puts the caret at a viewport point (where something was dropped).
     pub fn caret_to_point(&mut self, x: f64, y: f64) {
-        let Some((node, offset)) = dom::point_at(x, y) else { return };
-        let (starts, root) = self.map();
-        if let Some(pos) = (dom::Map { root, blocks: &self.elems, starts: &starts }).to_source(&node, offset) {
+        if let Some(pos) = self.source_at_point(x, y) {
             self.buf.set_selection(Selection::caret(pos));
         }
     }
@@ -1460,6 +1462,41 @@ impl Editor {
         }
     }
 
+    /// Text dropped where the mouse is: moved there from this editor (copied
+    /// with Option), or put there from elsewhere.
+    fn on_drop(&mut self, e: &web_sys::DragEvent, text: &str) {
+        let dragging = self.dragging.take();
+        let Some(to) = self.source_at_point(e.client_x().into(), e.client_y().into()) else { return };
+        self.parse();
+        match dragging {
+            Some(from) => edit::move_text(&mut self.buf, &self.doc, from, to, e.alt_key()),
+            None if !text.is_empty() => {
+                self.buf.set_selection(Selection::caret(to));
+                edit::paste(&mut self.buf, text);
+            }
+            None => return,
+        }
+        self.after_edit();
+    }
+
+    /// The app's drop of text dragged from this editor, which the window
+    /// takes before the page sees it: moves it to the point.
+    pub fn drop_dragged_at(&mut self, x: f64, y: f64) {
+        let Some(from) = self.dragging.take() else { return };
+        if let Some(to) = self.source_at_point(x, y) {
+            self.parse();
+            edit::move_text(&mut self.buf, &self.doc, from, to, false);
+            self.after_edit();
+        }
+    }
+
+    /// The source position under a point of the window.
+    fn source_at_point(&self, x: f64, y: f64) -> Option<usize> {
+        let (node, offset) = dom::point_at(x, y)?;
+        let (starts, root) = self.map();
+        dom::Map { root, blocks: &self.elems, starts: &starts }.to_source(&node, offset)
+    }
+
     fn on_paste(&mut self, e: &ClipboardEvent) {
         e.prevent_default();
         let Some(data) = e.clipboard_data() else { return };
@@ -1657,7 +1694,7 @@ fn index_in_parent(parent: &Node, child: &Node) -> u32 {
 }
 
 /// The source range an input event targets, if the browser says.
-fn is_mac() -> bool {
+pub fn is_mac() -> bool {
     let w = web_sys::window().unwrap();
     js_sys::Reflect::get(&w, &"navigator".into())
         .and_then(|n| js_sys::Reflect::get(&n, &"platform".into()))
@@ -1710,6 +1747,7 @@ fn install_listeners(ed: &Handle) {
         with(&me, |ed| {
             ed.pointer_down = true;
             ed.key_moved = false;
+            ed.dragging = None;
         })
     });
     let me = w.clone();
@@ -1725,17 +1763,19 @@ fn install_listeners(ed: &Handle) {
     let me = w.clone();
     listen(&root, "paste", move |e: ClipboardEvent| with(&me, |ed| ed.on_paste(&e)));
     listen(&root, "dragover", move |e: Event| e.prevent_default());
+    let me = w.clone();
+    listen(&root, "dragstart", move |_: web_sys::DragEvent| {
+        with(&me, |ed| {
+            ed.sync_selection();
+            let r = ed.buf.selection().range();
+            ed.dragging = (!r.is_empty()).then_some(r);
+        })
+    });
     let me = w;
     listen(&root, "drop", move |e: web_sys::DragEvent| {
         e.prevent_default();
         let text = e.data_transfer().and_then(|d| d.get_data("text/plain").ok()).unwrap_or_default();
-        if !text.is_empty() {
-            with(&me, |ed| {
-                ed.sync_selection();
-                edit::paste(&mut ed.buf, &text);
-                ed.after_edit();
-            });
-        }
+        with(&me, |ed| ed.on_drop(&e, &text));
     });
 }
 

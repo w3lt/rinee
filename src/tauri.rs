@@ -17,6 +17,9 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "webviewWindow"], js_name = getCurrentWebviewWindow)]
     fn current_window() -> WebviewWindow;
 
+    #[wasm_bindgen(method, js_name = outerSize, catch)]
+    async fn outer_size_raw(this: &WebviewWindow) -> Result<JsValue, JsValue>;
+
     #[wasm_bindgen(method, js_name = listen, catch)]
     async fn listen_raw(
         this: &WebviewWindow,
@@ -68,6 +71,20 @@ pub async fn invoke<A: Serialize, R: for<'de> Deserialize<'de>>(cmd: &str, args:
 
 /// Listens for the lifetime of the app to a backend event sent to this
 /// window, or to every window.
+/// How far the page starts below the window's top: its title bar, which
+/// the Mac's drop positions count in.
+pub async fn title_bar_height() -> f64 {
+    let Some(w) = web_sys::window() else { return 0.0 };
+    let window = current_window();
+    if !js_sys::Reflect::get(&window, &"outerSize".into()).is_ok_and(|f| f.is_function()) {
+        return 0.0;
+    }
+    let Ok(size) = window.outer_size_raw().await else { return 0.0 };
+    let outer = js_sys::Reflect::get(&size, &"height".into()).ok().and_then(|h| h.as_f64()).unwrap_or(0.0);
+    let inner = w.inner_height().ok().and_then(|h| h.as_f64()).unwrap_or(0.0);
+    (outer / w.device_pixel_ratio() - inner).max(0.0)
+}
+
 pub fn listen(event: &'static str, mut handler: impl FnMut(JsValue) + 'static) {
     if !available() {
         return;

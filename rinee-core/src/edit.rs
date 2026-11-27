@@ -842,6 +842,54 @@ pub fn widen_deletion(doc: &Document, range: Range<usize>) -> Range<usize> {
     }
 }
 
+/// Drops the text at `from` at `to`: moves it, or copies it with `copy`,
+/// as one undo step, and selects it there. Dragged words take a space
+/// along and get one where they land, as in other Mac text views.
+pub fn move_text(buf: &mut Buffer, doc: &Document, from: Range<usize>, to: usize, copy: bool) {
+    let from = widen_deletion(doc, from);
+    let src = buf.text();
+    if from.is_empty() || (!copy && from.start <= to && to <= from.end) {
+        return;
+    }
+    let moved = &src[from.clone()];
+    let wordish = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || "*_~=`$".contains(c));
+    let words = !moved.contains('\n') && wordish(moved.chars().next()) && wordish(moved.chars().last());
+    // What leaves: the text, and a space it would leave doubled.
+    let mut cut = from.clone();
+    if words && !copy {
+        let before = src[..cut.start].chars().next_back();
+        let after = src[cut.end..].chars().next();
+        let ends = |c: Option<char>| c.is_none_or(|c| c == '\n' || ".,;:!?)".contains(c));
+        if before == Some(' ') && (after == Some(' ') || ends(after)) {
+            cut.start -= 1;
+        } else if after == Some(' ') && (before.is_none() || before == Some('\n')) {
+            cut.end += 1;
+        }
+    }
+    // What arrives: the text, spaced from the words it lands against.
+    let mut put = moved.to_owned();
+    let (mut lead, mut trail) = (0, 0);
+    if words {
+        if src[..to].chars().next_back().is_some_and(char::is_alphanumeric) {
+            put.insert(0, ' ');
+            lead = 1;
+        }
+        if src[to..].chars().next().is_some_and(char::is_alphanumeric) {
+            put.push(' ');
+            trail = 1;
+        }
+    }
+    let (range, text, start) = if copy {
+        (to..to, put.clone(), to + lead)
+    } else if to > from.end {
+        (cut.start..to, format!("{}{put}", &src[cut.end..to]), cut.start + (to - cut.end) + lead)
+    } else {
+        (to..cut.end, format!("{put}{}", &src[to..cut.start]), to + lead)
+    };
+    let sel = Selection::new(start, start + put.len() - lead - trail);
+    buf.replace_with_selection(range, &text, sel, EditKind::Other);
+}
+
 /// Ctrl+K: deletes the selection, or to the end of the line (its line
 /// break, when the caret is already there), and returns what it deleted
 /// for Ctrl+Y.
@@ -1445,6 +1493,30 @@ mod tests {
         // Part of the text: the markers stay.
         assert_eq!(w("**three**", 2..4), "**[th]ree**");
         assert_eq!(w("a **b** c", 7..9), "a **b**[ c]");
+    }
+
+    #[test]
+    fn dragging_text_moves_it() {
+        let drop = |src: &str, from: Range<usize>, to: usize, copy: bool| {
+            let mut b = Buffer::new(src);
+            move_text(&mut b, &parse(src), from, to, copy);
+            let sel = b.selection().range();
+            format!("{}[{}]{}", &b.text()[..sel.start], &b.text()[sel.clone()], &b.text()[sel.end..])
+        };
+        // A word to the end: its space comes along.
+        assert_eq!(drop("alpha beta gamma delta", 6..10, 22, false), "alpha gamma delta [beta]");
+        // Back to the start.
+        assert_eq!(drop("alpha beta gamma", 11..16, 0, false), "[gamma] alpha beta");
+        // Into a word's middle: spaced from it.
+        assert_eq!(drop("alpha beta", 0..5, 8, false), "be [alpha] ta");
+        // All of a bold word's text takes its markers.
+        assert_eq!(drop("one **two** three", 6..9, 17, false), "one three [**two**]");
+        // Copying leaves it in place.
+        assert_eq!(drop("alpha beta", 0..5, 10, true), "alpha beta [alpha]");
+        // Onto itself: nothing.
+        assert_eq!(drop("alpha beta", 0..5, 3, false), "[]alpha beta");
+        // Not words: as is.
+        assert_eq!(drop("a, b", 1..2, 4, false), "a b[,]");
     }
 
     #[test]

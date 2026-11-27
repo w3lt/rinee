@@ -903,27 +903,42 @@ fn on_drop(ui: Ui, payload: JsValue) {
         position: Position,
     }
     let Ok(drop) = serde_wasm_bindgen::from_value::<Drop>(payload) else { return };
+    spawn_local(async move {
+        // Tauri reports physical pixels, but on a Mac the window's own,
+        // from the top of its title bar.
+        let (scale, top) = if crate::editor::is_mac() {
+            (1.0, tauri::title_bar_height().await)
+        } else {
+            (web_sys::window().map_or(1.0, |w| w.device_pixel_ratio()), 0.0)
+        };
+        dropped(ui, drop.paths, drop.position.x / scale, drop.position.y / scale - top).await;
+    });
+}
+
+async fn dropped(ui: Ui, paths: Vec<String>, x: f64, y: f64) {
+    if paths.is_empty() {
+        // Text dragged within the editor: the window took its drop.
+        if let Some(ed) = editor() {
+            ed.borrow_mut().drop_dragged_at(x, y);
+        }
+        return;
+    }
     let is_image = |p: &str| {
         let ext = p.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
         tauri::IMAGES.1.contains(&ext.as_str())
     };
-    let images: Vec<ImageSource> = drop.paths.iter().filter(|p| is_image(p)).cloned().map(ImageSource::Path).collect();
+    let images: Vec<ImageSource> = paths.iter().filter(|p| is_image(p)).cloned().map(ImageSource::Path).collect();
     if images.is_empty() {
         // One at a time: only the first can go into a blank window.
-        let docs: Vec<String> = drop.paths.into_iter().filter(|p| !is_image(p)).collect();
-        spawn_local(async move {
-            for doc in docs {
-                open_here_or_new_window(doc).await;
-            }
-        });
+        for doc in paths.into_iter().filter(|p| !is_image(p)) {
+            open_here_or_new_window(doc).await;
+        }
         return;
     }
     if let Some(ed) = editor() {
-        // Tauri reports physical pixels.
-        let scale = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio());
-        ed.borrow_mut().caret_to_point(drop.position.x / scale, drop.position.y / scale);
+        ed.borrow_mut().caret_to_point(x, y);
     }
-    spawn_local(add_images(ui, images));
+    add_images(ui, images).await;
 }
 
 fn on_menu(ui: Ui, id: &str) {

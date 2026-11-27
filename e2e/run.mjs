@@ -779,6 +779,18 @@ try {
     })()`);
     await sleep(100);
   }, "first\n\n![](chart.png)|\n\nsecond");
+  await test("a word dragged within the editor moves where it is dropped", "alpha |beta| gamma delta\n\none **two** three", async () => {
+    await evaluate(`(() => {
+      document.querySelector(".editor").dispatchEvent(new DragEvent("dragstart", { bubbles: true }));
+      // Just past the end of the first line.
+      const b = document.querySelector(".editor .b");
+      const range = document.createRange();
+      range.selectNodeContents(b);
+      const r = range.getClientRects()[range.getClientRects().length - 1];
+      __listeners["tauri://drag-drop"][0]({ payload: { paths: [], position: { x: r.right + 5, y: r.top + r.height / 2 } } });
+    })()`);
+    await sleep(100);
+  }, "alpha gamma delta |beta|\n\none **two** three");
   await test("Insert > Image picks a file and links it", "first|\n\nsecond", async () => {
     await evaluate(`window.__openPath = "/pics/plot.png"; __listeners["menu"][0]({ payload: "insert_image" })`);
     await sleep(100);
