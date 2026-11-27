@@ -1,18 +1,73 @@
 // End-to-end tests for the editing surface, driving headless Chrome over
 // the DevTools protocol (no dependencies; needs Node 22+).
 //
-//   trunk serve            # in one terminal
+//   trunk serve            # in one terminal (or trunk build)
 //   node e2e/run.mjs       # in another
 //
-// Environment: RINEE_URL (default http://127.0.0.1:1420), CHROME (path to
-// the Chrome binary), SCREENSHOT (path to save a screenshot of the sample).
+// The tests run against a copy of dist/ taken once the build has settled,
+// so a rebuild while they run can't change the app under them.
+//
+// Environment: RINEE_URL (test a running server instead of dist/), CHROME
+// (path to the Chrome binary), SCREENSHOT (path to save a screenshot of
+// the sample).
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const URL_ = process.env.RINEE_URL ?? "http://127.0.0.1:1420";
+/** The newest modification time under `dir`, in ms. */
+function newest(dir) {
+  let t = 0;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    t = Math.max(t, e.isDirectory() ? newest(p) : statSync(p).mtimeMs);
+  }
+  return t;
+}
+
+/** Serves a copy of dist/ once it is complete and has been still for 2s. */
+async function serveDist() {
+  const dist = fileURLToPath(new URL("../dist", import.meta.url));
+  const complete = () => {
+    if (!existsSync(join(dist, "index.html"))) return false;
+    const html = readFileSync(join(dist, "index.html"), "utf8");
+    const refs = [...html.matchAll(/(?:href|src)="\/([^"?#]+)"/g)].map((m) => m[1]);
+    return refs.every((r) => existsSync(join(dist, r)));
+  };
+  for (let i = 0; ; i++) {
+    if (existsSync(dist) && complete() && Date.now() - newest(dist) > 2000) break;
+    if (i > 600) throw new Error("dist/ never settled: run trunk build or trunk serve");
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  const root = mkdtempSync(join(tmpdir(), "rinee-dist-"));
+  cpSync(dist, root, { recursive: true });
+  const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".css": "text/css" };
+  const server = createServer((req, res) => {
+    let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    if (path.endsWith("/")) path += "index.html";
+    const file = join(root, path);
+    if (!file.startsWith(root) || !existsSync(file) || statSync(file).isDirectory()) {
+      res.writeHead(404);
+      return res.end();
+    }
+    res.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" });
+    res.end(readFileSync(file));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    close: () => {
+      server.close();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+const served = process.env.RINEE_URL ? null : await serveDist();
+const URL_ = process.env.RINEE_URL ?? served.url;
 const CHROME =
   process.env.CHROME ??
   (process.platform === "darwin"
@@ -170,6 +225,9 @@ async function test(name, start, steps, expected) {
 try {
   await send("Page.enable");
   await send("Runtime.enable");
+  // The served page asks `trunk serve` to reload it on every rebuild.
+  await send("Network.enable");
+  await send("Network.setBlockedURLs", { urls: ["*/.well-known/trunk/ws*"] });
   await send("Page.navigate", { url: URL_ });
   for (let i = 0; i < 100; i++) {
     const ready = await evaluate("typeof wasmBindings !== 'undefined' && !!document.querySelector('.editor .b')").catch(() => false);
@@ -732,6 +790,7 @@ try {
 } finally {
   ws.close();
   chrome.kill();
+  served?.close();
   await sleep(200);
   rmSync(profile, { recursive: true, force: true });
 }
