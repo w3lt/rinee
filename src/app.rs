@@ -56,10 +56,21 @@ fn today() -> String {
 
 /// Where the spell checking setting is remembered.
 const SPELL_KEY: &str = "rinee.spellcheck";
+/// Where the bracket pairing setting is remembered.
+const PAIR_KEY: &str = "rinee.pairBrackets";
 
-/// Whether to check spelling: on unless turned off.
-fn spellcheck_on() -> bool {
-    local_storage().and_then(|s| s.get_item(SPELL_KEY).ok().flatten()).as_deref() != Some("0")
+/// Whether a remembered setting is on: on unless turned off.
+fn setting_on(key: &str) -> bool {
+    local_storage().and_then(|s| s.get_item(key).ok().flatten()).as_deref() != Some("0")
+}
+
+/// Turns a remembered setting over; returns whether it is now on.
+fn toggle_setting(key: &str) -> bool {
+    let on = !setting_on(key);
+    if let Some(store) = local_storage() {
+        let _ = store.set_item(key, if on { "1" } else { "0" });
+    }
+    on
 }
 
 /// Where the zoom level is remembered.
@@ -662,12 +673,14 @@ fn on_menu(ui: Ui, id: &str) {
             }
         }
         "toggle_spellcheck" => {
-            let on = !spellcheck_on();
-            if let Some(store) = local_storage() {
-                let _ = store.set_item(SPELL_KEY, if on { "1" } else { "0" });
-            }
+            let on = toggle_setting(SPELL_KEY);
             ed.borrow().set_spellcheck(on);
             flash(ui, if on { "Spell checking on" } else { "Spell checking off" }.to_owned());
+        }
+        "toggle_pair_brackets" => {
+            let on = toggle_setting(PAIR_KEY);
+            ed.borrow_mut().set_pair_brackets(on);
+            flash(ui, if on { "Bracket pairing on" } else { "Bracket pairing off" }.to_owned());
         }
         "zoom_in" => zoom(1),
         "zoom_out" => zoom(-1),
@@ -773,7 +786,8 @@ pub fn App() -> impl IntoView {
             return;
         }
         let ed = Editor::attach(el.into());
-        ed.borrow().set_spellcheck(spellcheck_on());
+        ed.borrow().set_spellcheck(setting_on(SPELL_KEY));
+        ed.borrow_mut().set_pair_brackets(setting_on(PAIR_KEY));
         // Called while the editor is borrowed: must not touch it.
         let last = Rc::new(RefCell::new(None::<(bool, Option<String>)>));
         let recovered = Rc::new(RefCell::new(String::new()));

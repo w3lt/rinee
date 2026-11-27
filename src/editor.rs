@@ -129,6 +129,8 @@ pub struct Editor {
     dom_selection: std::cell::RefCell<Option<DomSelection>>,
     /// HTML and Markdown for the copy that `copy_rich` triggers.
     rich_copy: Option<(String, String)>,
+    /// Whether typed brackets get their closer.
+    pair_brackets: bool,
     on_status: Option<Rc<dyn Fn(Status)>>,
     search: Option<Search>,
     /// Receives image files pasted into the document.
@@ -171,6 +173,7 @@ impl Editor {
                 selection_resolved: false,
                 dom_selection: Default::default(),
                 rich_copy: None,
+                pair_brackets: true,
                 on_status: None,
                 search: None,
                 on_image_paste: None,
@@ -345,6 +348,11 @@ impl Editor {
         edit::insert_block_selecting(&mut self.buf, &self.doc, &text, sel);
         self.after_edit();
         self.focus();
+    }
+
+    /// Turns bracket pairing while typing on or off.
+    pub fn set_pair_brackets(&mut self, on: bool) {
+        self.pair_brackets = on;
     }
 
     /// Turns the browser's spell checking of prose on or off.
@@ -906,7 +914,7 @@ impl Editor {
                 match target.filter(|_| kind == "insertReplacementText") {
                     Some(r) => self.buf.replace(r, &data, EditKind::Other),
                     None => {
-                        if !edit::type_bracket(&mut self.buf, &data) {
+                        if !(self.pair_brackets && edit::type_bracket(&mut self.buf, &data)) {
                             self.buf.insert(&data);
                         }
                     }
@@ -917,7 +925,7 @@ impl Editor {
                 edit::newline(&mut self.buf, &self.doc, kind == "insertLineBreak");
             }
             "deleteContentBackward" => {
-                if !edit::delete_pair(&mut self.buf) {
+                if !(self.pair_brackets && edit::delete_pair(&mut self.buf)) {
                     self.buf.delete_backward();
                 }
             }
