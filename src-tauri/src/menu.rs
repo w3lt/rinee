@@ -52,6 +52,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result
         .separator()
         .cut()
         .copy()
+        .item(&item("copy_rich", "Copy as Rich Text", Some("CmdOrCtrl+Alt+C"))?)
         .paste()
         .select_all()
         .separator()
