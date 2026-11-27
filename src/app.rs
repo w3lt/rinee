@@ -162,13 +162,18 @@ struct Find {
     replacement: RwSignal<String>,
     case_sensitive: RwSignal<bool>,
     whole_word: RwSignal<bool>,
+    regex: RwSignal<bool>,
     query_input: NodeRef<leptos::html::Input>,
     replace_input: NodeRef<leptos::html::Input>,
 }
 
 impl Find {
     fn options(self) -> FindOptions {
-        FindOptions { case_sensitive: self.case_sensitive.get_untracked(), whole_word: self.whole_word.get_untracked() }
+        FindOptions {
+            case_sensitive: self.case_sensitive.get_untracked(),
+            whole_word: self.whole_word.get_untracked(),
+            regex: self.regex.get_untracked(),
+        }
     }
 
     /// Runs the search for the current query.
@@ -924,6 +929,7 @@ pub fn App() -> impl IntoView {
             replacement: RwSignal::new(String::new()),
             case_sensitive: RwSignal::new(false),
             whole_word: RwSignal::new(false),
+            regex: RwSignal::new(false),
             query_input: NodeRef::new(),
             replace_input: NodeRef::new(),
         },
@@ -1207,6 +1213,10 @@ pub fn App() -> impl IntoView {
                         <span class="find-count">
                             {move || {
                                 let s = ui.status.get().find;
+                                let opts = FindOptions { regex: find.regex.get(), ..find.options() };
+                                if let Some(e) = rinee_core::find::query_error(&find.query.get(), opts) {
+                                    return e;
+                                }
                                 match (s.current, s.total) {
                                     _ if find.query.get().is_empty() => String::new(),
                                     (_, 0) => "No results".to_owned(),
@@ -1219,6 +1229,9 @@ pub fn App() -> impl IntoView {
                             on:click=move |_| { find.case_sensitive.update(|v| *v = !*v); find.run(); }>"Aa"</button>
                         <button class="find-opt" title="Whole word" class:active=move || find.whole_word.get()
                             on:click=move |_| { find.whole_word.update(|v| *v = !*v); find.run(); }>"W"</button>
+                        <button class="find-opt" title="Regular expression: replace with $1 for a group"
+                            class:active=move || find.regex.get()
+                            on:click=move |_| { find.regex.update(|v| *v = !*v); find.run(); }>".*"</button>
                         <button class="find-btn" title="Previous (⇧⏎)" on:click=move |_| find.step(true)>"↑"</button>
                         <button class="find-btn" title="Next (⏎)" on:click=move |_| find.step(false)>"↓"</button>
                         <button class="find-btn" title="Close (Esc)" on:click=move |_| find.close()>"×"</button>

@@ -502,7 +502,8 @@ impl Editor {
         if range != sel {
             return self.find_step(false);
         }
-        self.buf.replace(range.clone(), replacement, EditKind::Other);
+        let replacement = find::expand(self.buf.text(), range.clone(), &s.query, replacement, s.opts);
+        self.buf.replace(range.clone(), &replacement, EditKind::Other);
         self.buf.break_undo_group();
         self.update_matches();
         if let Some(s) = &mut self.search {
