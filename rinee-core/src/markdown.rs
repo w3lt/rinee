@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{Block, BlockKind, Document, Inline, InlineKind, Span};
+use crate::ast::{Block, BlockKind, ContainerKind, Document, Inline, InlineKind, Span};
 use crate::refs::Numbering;
 
 /// The document as Markdown other tools read.
@@ -24,9 +24,14 @@ pub fn export(src: &str, doc: &Document) -> String {
         }
     });
     w.blocks(&doc.blocks, &mut edits);
+    apply(src, 0..src.len(), edits)
+}
+
+/// `src[range]` with `edits` (spans inside it, none overlapping) made.
+fn apply(src: &str, range: Span, mut edits: Vec<(Span, String)>) -> String {
     edits.sort_by_key(|(span, _)| span.start);
-    let mut out = String::with_capacity(src.len());
-    let mut at = 0;
+    let mut out = String::with_capacity(range.len());
+    let mut at = range.start;
     for (span, text) in edits {
         if span.start < at {
             continue;
@@ -35,7 +40,7 @@ pub fn export(src: &str, doc: &Document) -> String {
         out.push_str(&text);
         at = span.end;
     }
-    out.push_str(&src[at..]);
+    out.push_str(&src[at..range.end]);
     out
 }
 
@@ -48,22 +53,80 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-    /// Rewrites of rinee's own block syntax: labels.
+    /// Rewrites of rinee's own block syntax: labels, callouts and
+    /// theorem-like environments, page breaks.
     fn blocks(&self, blocks: &[Block], edits: &mut Vec<(Span, String)>) {
         for b in blocks {
             match &b.kind {
+                BlockKind::Container { kind, title, blocks: inner, .. } => {
+                    self.blocks(inner, edits);
+                    let text = self.container(b, *kind, title, inner, edits);
+                    edits.retain(|(s, _)| !(b.span.start <= s.start && s.end <= b.span.end));
+                    edits.push((b.span.clone(), text));
+                }
+                BlockKind::PageBreak => {
+                    // Its line, and the blank one after it.
+                    let rest = &self.src[b.span.end..];
+                    let end = b.span.end + rest.len()
+                        - rest.strip_prefix('\n').map_or(rest, |r| r.strip_prefix('\n').unwrap_or(r)).len();
+                    edits.push((b.span.start..end, String::new()));
+                }
                 BlockKind::Heading { label: Some(label), .. } => {
                     if let Some(span) = self.label_span(b, label) {
                         edits.push((span, String::new()));
                     }
                 }
-                BlockKind::Quote(bs)
-                | BlockKind::FootnoteDef { blocks: bs, .. }
-                | BlockKind::Container { blocks: bs, .. } => self.blocks(bs, edits),
+                BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => self.blocks(bs, edits),
                 BlockKind::List(l) => l.items.iter().for_each(|it| self.blocks(&it.blocks, edits)),
                 _ => {}
             }
         }
+    }
+
+    /// A callout as a GitHub alert, and a theorem-like environment as a
+    /// quote headed with its number, as the PDF heads it.
+    fn container(
+        &self,
+        b: &Block,
+        kind: ContainerKind,
+        title: &[Inline],
+        inner: &[Block],
+        edits: &[(Span, String)],
+    ) -> String {
+        let title = self.children(title);
+        let head = if kind.is_callout() {
+            let alert = format!("[!{}]", kind.name().to_uppercase());
+            if title.is_empty() { alert } else { format!("{alert}\n**{title}**") }
+        } else {
+            let name =
+                self.numbering.blocks.get(&b.span.start).cloned().unwrap_or_else(|| kind.display_name().to_owned());
+            let name = if title.is_empty() { name } else { format!("{name} ({title})") };
+            if kind == ContainerKind::Proof { format!("*{name}.*") } else { format!("**{name}.**") }
+        };
+        let body = match (inner.first(), inner.last()) {
+            (Some(first), Some(last)) => {
+                let range = first.span.start..last.span.end;
+                let inside =
+                    edits.iter().filter(|(s, _)| range.start <= s.start && s.end <= range.end).cloned().collect();
+                apply(self.src, range, inside)
+            }
+            _ => String::new(),
+        };
+        let mut text = head;
+        let body = body.trim_end();
+        if !body.is_empty() {
+            text.push_str("\n\n");
+            text.push_str(body);
+        }
+        if kind == ContainerKind::Proof {
+            text.push_str(" ∎");
+        }
+        let mut quoted: String =
+            text.lines().map(|l| if l.is_empty() { ">\n".to_owned() } else { format!("> {l}\n") }).collect();
+        if !self.src[b.span.clone()].ends_with('\n') {
+            quoted.pop();
+        }
+        quoted
     }
 
     /// Where a block's `{#label}` is written, with the spaces before it.
@@ -182,5 +245,20 @@ mod tests {
         // A figure's label that happens to be a heading's anchor stays a figure.
         let out = md("# Fig A\n\nSee @fig-a.\n\n![A plot](p.png){#fig-a}\n");
         assert!(out.contains("See Figure 1."), "{out}");
+    }
+
+    #[test]
+    fn callouts_become_alerts_and_theorems_quotes() {
+        assert_eq!(
+            md("::: tip Recommendation\nUse ==this==.\n:::\n"),
+            "> [!TIP]\n> **Recommendation**\n>\n> Use <mark>this</mark>.\n"
+        );
+        assert_eq!(md("::: warning\nOne.\n\nTwo.\n:::"), "> [!WARNING]\n>\n> One.\n>\n> Two.");
+        assert_eq!(
+            md("::: theorem Pythagoras {#thm-p}\n$a^2 + b^2 = c^2$\n:::\n\nBy @thm-p.\n"),
+            "> **Theorem 1 (Pythagoras).**\n>\n> $a^2 + b^2 = c^2$\n\nBy Theorem 1.\n"
+        );
+        assert_eq!(md("::: proof\nClear.\n:::\n"), "> *Proof.*\n>\n> Clear. ∎\n");
+        assert_eq!(md("One.\n\n\\newpage\n\nTwo.\n"), "One.\n\nTwo.\n");
     }
 }
