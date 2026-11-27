@@ -347,6 +347,31 @@ async fn open_path(path: String) {
     }
 }
 
+/// A folder's folders and documents, as the Files panel lists them.
+#[derive(serde::Deserialize, Default)]
+struct Folder {
+    #[allow(dead_code)]
+    folders: Vec<String>,
+    documents: Vec<String>,
+}
+
+async fn list_folder(dir: &str) -> Folder {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        dir: &'a str,
+    }
+    tauri::invoke("list_folder", &Args { dir }).await.unwrap_or_default()
+}
+
+/// The folder holding the file at `path`.
+fn parent_folder(path: &str) -> String {
+    match path.rsplit_once(['/', '\\']) {
+        Some(("", _)) => "/".to_owned(),
+        Some((dir, _)) => dir.to_owned(),
+        None => ".".to_owned(),
+    }
+}
+
 /// Opens a document from the Files panel in this window, after resolving
 /// unsaved changes, unless another window shows it already.
 async fn switch_to(path: String) {
@@ -1290,12 +1315,8 @@ pub fn App() -> impl IntoView {
         files_stale.track();
         let path = editor().and_then(|ed| ed.borrow().path().map(str::to_owned));
         spawn_local(async move {
-            #[derive(Serialize)]
-            struct Args<'a> {
-                path: &'a str,
-            }
-            let docs = match &path {
-                Some(p) => tauri::invoke("documents_beside", &Args { path: p }).await.unwrap_or_default(),
+            let docs = match path.as_deref().map(parent_folder) {
+                Some(dir) => list_folder(&dir).await.documents,
                 None => Vec::new(),
             };
             files.set((docs, path));

@@ -50,22 +50,26 @@ fn windows_1252(bytes: &[u8]) -> String {
 }
 
 /// When a file was last modified, in milliseconds since the Unix epoch.
-/// The documents (`.rin`, `.md`, `.markdown`) in the folder holding
-/// `doc_path`, by name as people sort them; hidden files are left out.
-pub fn documents_beside(doc_path: &Path) -> Vec<PathBuf> {
-    let Some(dir) = doc_path.parent() else { return Vec::new() };
-    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
-    let mut docs: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| {
-            let hidden = p.file_name().and_then(|n| n.to_str()).is_none_or(|n| n.starts_with('.'));
-            let ext = p.extension().and_then(|e| e.to_str()).map(str::to_lowercase);
-            !hidden && matches!(ext.as_deref(), Some("rin" | "md" | "markdown")) && p.is_file()
-        })
-        .collect();
-    docs.sort_by_cached_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
-    docs
+/// The folders and the documents (`.rin`, `.md`, `.markdown`) in `dir`,
+/// each by name as people sort them; hidden ones are left out.
+pub fn folder_entries(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else { return (Vec::new(), Vec::new()) };
+    let (mut folders, mut docs) = (Vec::new(), Vec::new());
+    for p in entries.filter_map(Result::ok).map(|e| e.path()) {
+        if p.file_name().and_then(|n| n.to_str()).is_none_or(|n| n.starts_with('.')) {
+            continue;
+        }
+        let ext = p.extension().and_then(|e| e.to_str()).map(str::to_lowercase);
+        if p.is_dir() {
+            folders.push(p);
+        } else if matches!(ext.as_deref(), Some("rin" | "md" | "markdown")) && p.is_file() {
+            docs.push(p);
+        }
+    }
+    for list in [&mut folders, &mut docs] {
+        list.sort_by_cached_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    }
+    (folders, docs)
 }
 
 pub fn modified_ms(path: &Path) -> Option<u64> {
@@ -310,18 +314,21 @@ mod tests {
     }
 
     #[test]
-    fn lists_the_documents_beside_one() {
+    fn lists_a_folders_folders_and_documents() {
         let d = temp_dir("beside");
         for name in ["b.md", "A.rin", "c.markdown", "notes.TXT", ".hidden.md", "img.png", "Z.MD"] {
             fs::write(d.join(name), "x").unwrap();
         }
-        fs::create_dir_all(d.join("folder.md")).unwrap();
-        let names: Vec<String> = documents_beside(&d.join("b.md"))
-            .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(names, ["A.rin", "b.md", "c.markdown", "Z.MD"]);
-        assert!(documents_beside(&d.join("missing/x.md")).is_empty());
+        for folder in ["folder.md", "Notes", ".git", "assets"] {
+            fs::create_dir_all(d.join(folder)).unwrap();
+        }
+        let names = |list: Vec<PathBuf>| -> Vec<String> {
+            list.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
+        };
+        let (folders, docs) = folder_entries(&d);
+        assert_eq!(names(folders), ["assets", "folder.md", "Notes"]);
+        assert_eq!(names(docs), ["A.rin", "b.md", "c.markdown", "Z.MD"]);
+        assert_eq!(folder_entries(&d.join("missing")), (Vec::new(), Vec::new()));
         fs::remove_dir_all(d).ok();
     }
 

@@ -752,7 +752,7 @@ try {
         if (cmd === "export_pdf") return [];
         if (cmd === "print_pdf") return preset("printWarnings", []);
         if (cmd === "clipboard_text") return "<b>bold</b> *as typed*";
-        if (cmd === "documents_beside") return window.__docs ?? [];
+        if (cmd === "list_folder") return window.__folders?.[args.dir] ?? { folders: [], documents: window.__docs ?? [] };
         if (cmd === "drop_info") return window.__dropInfo ?? { text: null, copy: false };
         if (cmd === "format_citations") {
           if (args.bibliography === "gone.bib") throw "gone.bib: not found";

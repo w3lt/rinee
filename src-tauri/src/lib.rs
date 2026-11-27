@@ -87,11 +87,19 @@ fn write_clipboard_html<R: Runtime>(app: tauri::AppHandle<R>, html: String, text
     app.clipboard().write_html(html, Some(text)).map_err(|e| e.to_string())
 }
 
-/// The documents in the folder holding `path`, for the Files panel.
+#[derive(Serialize, Default)]
+struct Folder {
+    folders: Vec<String>,
+    documents: Vec<String>,
+}
+
+/// The folders and documents in `dir`, for the Files panel.
 #[tauri::command]
-async fn documents_beside(path: String) -> Vec<String> {
-    let docs = tauri::async_runtime::spawn_blocking(move || files::documents_beside(Path::new(&path)));
-    docs.await.unwrap_or_default().into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
+async fn list_folder(dir: String) -> Folder {
+    let entries = tauri::async_runtime::spawn_blocking(move || files::folder_entries(Path::new(&dir)));
+    let (folders, documents) = entries.await.unwrap_or_default();
+    let strings = |l: Vec<PathBuf>| l.into_iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    Folder { folders: strings(folders), documents: strings(documents) }
 }
 
 /// Gives the windows a light or dark look (title bars and panels
@@ -502,7 +510,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         write_file,
         file_modified,
         set_theme,
-        documents_beside,
+        list_folder,
         show_in_folder,
         print_pdf,
         export_typst,
