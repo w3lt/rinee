@@ -215,25 +215,40 @@ pub fn move_lines(buf: &mut Buffer, up: bool) -> bool {
     let last = if r.end > r.start && src[..r.end].ends_with('\n') { r.end - 1 } else { r.end };
     let end = src[last..].find('\n').map_or(src.len(), |i| last + i);
     let lines = src[start..end].to_owned();
-    let (range, text, shift) = if up {
+    let (range, text, shift, other) = if up {
         if start == 0 {
             return false;
         }
         let above = src[..start - 1].rfind('\n').map_or(0, |i| i + 1);
         let prev = &src[above..start - 1];
-        (above..end, format!("{lines}\n{prev}"), -((start - above) as isize))
+        (above..end, format!("{lines}\n{prev}"), -((start - above) as isize), prev)
     } else {
         if end == src.len() {
             return false;
         }
         let below = src[end + 1..].find('\n').map_or(src.len(), |i| end + 1 + i);
         let next = &src[end + 1..below];
-        (start..below, format!("{next}\n{lines}"), (below - end) as isize)
+        (start..below, format!("{next}\n{lines}"), (below - end) as isize, next)
     };
+    // A table's header stays above its `|---|` line.
+    if is_delimiter_row(other) || lines.lines().any(is_delimiter_row) {
+        return false;
+    }
     let moved = |p: usize| p.saturating_add_signed(shift);
     let after = Selection::new(moved(sel.anchor), moved(sel.head));
     buf.replace_with_selection(range, &text, after, EditKind::Other);
     true
+}
+
+/// Whether `line` is a table's `| --- | :-: |` line.
+fn is_delimiter_row(line: &str) -> bool {
+    let t = line.trim();
+    t.contains('|')
+        && t.contains('-')
+        && t.split('|').all(|c| {
+            let c = c.trim();
+            c.chars().all(|ch| matches!(ch, '-' | ':')) && (c.is_empty() || c.contains('-'))
+        })
 }
 
 /// Brackets typed in pairs.
@@ -729,6 +744,14 @@ mod tests {
         buf.set_selection(Selection::new(5, 10));
         assert!(move_lines(&mut buf, false));
         assert_eq!((buf.text(), buf.selection().range()), ("one\nfour\ntwo\nthree", 10..15));
+        // Table headers stay put; body rows move among themselves.
+        let table = "| h |\n|---|\n| 1 |\n| 2 |";
+        assert_eq!(run("| h‸ |\n|---|\n| 1 |", |b, _| assert!(!move_lines(b, false))), "| h| |\n|---|\n| 1 |");
+        assert_eq!(run("| h |\n|:-:|\n| 1‸ |", |b, _| assert!(!move_lines(b, true))), "| h |\n|:-:|\n| 1| |");
+        assert_eq!(run("| h |\n|-‸--|\n| 1 |", |b, _| assert!(!move_lines(b, false))), "| h |\n|-|--|\n| 1 |");
+        assert_eq!(down(&table.replace("| 1 |", "| 1‸ |")), "| h |\n|---|\n| 2 |\n| 1| |");
+        // A rule is not a table line.
+        assert_eq!(up("a\n---\nb‸"), "a\nb|\n---");
         // Nothing above the first line or below the last.
         assert_eq!(run("a‸\nb", |b, _| assert!(!move_lines(b, true))), "a|\nb");
         assert_eq!(run("a\nb‸", |b, _| assert!(!move_lines(b, false))), "a\nb|");
