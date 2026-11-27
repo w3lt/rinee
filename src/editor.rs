@@ -1311,12 +1311,18 @@ impl Editor {
                 ed.buf.selection().range()
             };
             ed.parse();
+            // Pasted elsewhere, a path from the document finds nothing:
+            // images go as the data the editor shows.
+            let images = |url: &str| match ed.images.get(url) {
+                Some(Res::Ready(src)) => Some(src.clone()),
+                _ => None,
+            };
             let (html, text) = if range.is_empty() {
-                (rinee_core::export::to_html_cited(&ed.doc, &ed.citations), ed.buf.text().to_owned())
+                (rinee_core::export::to_html_cited(&ed.doc, &ed.citations, &images), ed.buf.text().to_owned())
             } else {
                 let text = ed.buf.text()[range.clone()].to_owned();
                 let part = rinee_core::parse(&text);
-                (rinee_core::export::to_html_part_cited(&ed.doc, range.start, &part, &ed.citations), text)
+                (rinee_core::export::to_html_part_cited(&ed.doc, range.start, &part, &ed.citations, &images), text)
             };
             ed.rich_copy = Some((html, text));
             ed.root.clone()

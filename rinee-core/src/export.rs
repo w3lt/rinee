@@ -46,14 +46,22 @@ pub struct Citations {
     pub available: Vec<(String, String)>,
 }
 
-/// Formulas as source and image paths as written, citing `citations`;
-/// `bibliography` adds their entries at the end.
+/// Formulas as source and images from `image_src` (as written when it has
+/// none), citing `citations`; `bibliography` adds their entries at the end.
 struct Copied<'a> {
     citations: &'a Citations,
+    image_src: ImageSrc<'a>,
     bibliography: bool,
 }
 
+/// What an image the document calls `url` can be found at once pasted
+/// elsewhere, such as its data URL, when known.
+pub type ImageSrc<'a> = &'a dyn Fn(&str) -> Option<String>;
+
 impl PageResources for Copied<'_> {
+    fn image_url(&self, url: &str) -> String {
+        (self.image_src)(url).unwrap_or_else(|| url.to_owned())
+    }
     fn cite(&self, key: &str) -> Option<String> {
         self.citations.cites.get(key).cloned()
     }
@@ -64,26 +72,32 @@ impl PageResources for Copied<'_> {
 
 /// The document's body as an HTML fragment.
 pub fn to_html(doc: &Document) -> String {
-    to_html_cited(doc, &Citations::default())
+    to_html_cited(doc, &Citations::default(), &|_| None)
 }
 
 /// The document's body as an HTML fragment, citing `citations` and ending
 /// with their bibliography.
-pub fn to_html_cited(doc: &Document, citations: &Citations) -> String {
-    write_html(doc, numbering(doc), doc, &Copied { citations, bibliography: true }, false)
+pub fn to_html_cited(doc: &Document, citations: &Citations, image_src: ImageSrc) -> String {
+    write_html(doc, numbering(doc), doc, &Copied { citations, image_src, bibliography: true }, false)
 }
 
 /// HTML for `part`, the text of `whole` from byte `offset` on (a copied
 /// selection): numbers, references and footnotes read as in the whole.
 pub fn to_html_part(whole: &Document, offset: usize, part: &Document) -> String {
-    to_html_part_cited(whole, offset, part, &Citations::default())
+    to_html_part_cited(whole, offset, part, &Citations::default(), &|_| None)
 }
 
 /// As `to_html_part`, citing `citations` (without the bibliography).
-pub fn to_html_part_cited(whole: &Document, offset: usize, part: &Document, citations: &Citations) -> String {
+pub fn to_html_part_cited(
+    whole: &Document,
+    offset: usize,
+    part: &Document,
+    citations: &Citations,
+    image_src: ImageSrc,
+) -> String {
     let mut n = numbering(whole);
     n.blocks = n.blocks.into_iter().filter_map(|(at, label)| Some((at.checked_sub(offset)?, label))).collect();
-    write_html(part, n, whole, &Copied { citations, bibliography: false }, false)
+    write_html(part, n, whole, &Copied { citations, image_src, bibliography: false }, false)
 }
 
 /// `toc` adds a table of contents linking to the top-level headings.
@@ -713,12 +727,23 @@ mod tests {
             entries: vec!["[1] K.".to_owned()],
             ..Default::default()
         };
-        let whole = to_html_cited(&doc, &c);
+        let whole = to_html_cited(&doc, &c, &|_| None);
         assert!(whole.contains("<span class=\"cite\">[1]</span>") && whole.contains("<li>[1] K.</li>"), "{whole}");
         let at = doc.blocks[0].span.start;
-        let part = to_html_part_cited(&doc, at, &parse("As @knuth"), &c);
+        let part = to_html_part_cited(&doc, at, &parse("As @knuth"), &c, &|_| None);
         assert!(part.contains("<span class=\"cite\">[1]</span>") && !part.contains("<li>"), "{part}");
         // Without formatted citations, nothing changes.
         assert!(!to_html_page(&doc, &Plain).contains("Bibliografie"));
+    }
+
+    #[test]
+    fn copies_carry_their_images() {
+        let doc = parse("![Plot](img/p.png) and ![Far](https://x.org/f.png)");
+        let src = |url: &str| (url == "img/p.png").then(|| "data:image/png;base64,AA==".to_owned());
+        let html = to_html_cited(&doc, &Citations::default(), &src);
+        assert!(html.contains("<img src=\"data:image/png;base64,AA==\" alt=\"Plot\">"), "{html}");
+        assert!(html.contains("<img src=\"https://x.org/f.png\" alt=\"Far\">"), "{html}");
+        let part = to_html_part_cited(&doc, 0, &parse("![Plot](img/p.png)"), &Citations::default(), &src);
+        assert!(part.contains("data:image/png"), "{part}");
     }
 }
