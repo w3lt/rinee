@@ -21,6 +21,17 @@ pub trait PageResources {
     fn image_url(&self, url: &str) -> String {
         url.to_owned()
     }
+
+    /// How a citation of bibliography entry `key` reads, as HTML, when the
+    /// citations have been formatted; uncited, it reads `@key`.
+    fn cite(&self, _key: &str) -> Option<String> {
+        None
+    }
+
+    /// The bibliography's entries, as HTML, closing the page.
+    fn bibliography(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Formulas as source, image paths as written.
@@ -56,6 +67,7 @@ fn write_html(
     }
     w.blocks(&doc.blocks);
     w.footnotes();
+    w.bibliography(crate::locale::of(doc).bibliography);
     w.out
 }
 
@@ -349,6 +361,22 @@ impl Writer<'_> {
         self.out.push_str("</tbody>\n</table>\n");
     }
 
+    fn bibliography(&mut self, title: &str) {
+        let entries = self.res.bibliography();
+        if entries.is_empty() {
+            return;
+        }
+        let _ = writeln!(
+            self.out,
+            "<h1>{}</h1>\n<ul class=\"bibliography\" style=\"list-style:none;padding:0\">",
+            escape(title)
+        );
+        for e in entries {
+            let _ = writeln!(self.out, "<li>{e}</li>");
+        }
+        self.out.push_str("</ul>\n");
+    }
+
     fn footnotes(&mut self) {
         if self.footnotes.is_empty() {
             return;
@@ -427,9 +455,14 @@ impl Writer<'_> {
                 Some(t) => {
                     let _ = write!(self.out, "<a href=\"#{}\">{}</a>", escape(label), escape(&t.text));
                 }
-                None => {
-                    let _ = write!(self.out, "@{}", escape(label));
-                }
+                None => match self.res.cite(label) {
+                    Some(html) => {
+                        let _ = write!(self.out, "<span class=\"cite\">{html}</span>");
+                    }
+                    None => {
+                        let _ = write!(self.out, "@{}", escape(label));
+                    }
+                },
             },
             InlineKind::FootnoteRef(id) => {
                 let n = match self.footnotes.iter().position(|f| f == id) {
@@ -560,5 +593,25 @@ mod tests {
         assert!(page.contains("<title>Q4 &lt;Report&gt;</title>"), "{page}");
         assert!(page.contains("<p class=\"byline\">Me</p>"), "{page}");
         assert!(page.contains("<p>Body</p>"), "{page}");
+    }
+
+    #[test]
+    fn citations_and_the_bibliography_come_from_the_resources() {
+        struct Cited;
+        impl PageResources for Cited {
+            fn cite(&self, key: &str) -> Option<String> {
+                (key == "knuth").then(|| "[1]".to_owned())
+            }
+            fn bibliography(&self) -> Vec<String> {
+                vec!["[1] D. Knuth, <i>The TeXbook</i>.".to_owned()]
+            }
+        }
+        let doc = parse("---\nlang: de\nbibliography: r.bib\n---\nAs @knuth and @other show.");
+        let page = to_html_page(&doc, &Cited);
+        assert!(page.contains("As <span class=\"cite\">[1]</span> and @other show."), "{page}");
+        assert!(page.contains("<h1>Bibliografie</h1>"), "{page}");
+        assert!(page.contains("<li>[1] D. Knuth, <i>The TeXbook</i>.</li>"), "{page}");
+        // Without formatted citations, nothing changes.
+        assert!(!to_html_page(&doc, &Plain).contains("Bibliografie"));
     }
 }
