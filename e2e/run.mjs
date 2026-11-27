@@ -555,6 +555,14 @@ try {
     await expectEq(look, "700,rgb(139, 148, 158)");
   }, "API\n|: Interface.\n\n");
 
+  await test("Enter after a definition starts another, and twice ends them", "API\n: Interface.|", async () => {
+    await key("Enter");
+    await type("Also a word.");
+    await key("Enter");
+    await key("Enter");
+    await type("SLA");
+  }, "API\n: Interface.\n: Also a word.\nSLA|");
+
   await test("a footnote with no note is marked, until it has one", "See[^n].\n\n|", async () => {
     const title = "document.querySelector('.i.fnref')?.title";
     await expectEq(title, "No such footnote");

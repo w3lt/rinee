@@ -61,6 +61,17 @@ pub fn newline(buf: &mut Buffer, doc: &Document, soft: bool) {
             return;
         }
         if soft { format!("\\\n{prefix}") } else { format!("\n{prefix}") }
+    } else if !soft
+        && ctx == Some(Ctx::Definition)
+        && let Some(prefix) = definition_prefix(line)
+    {
+        if line[prefix.len()..].trim().is_empty() {
+            // Enter on an empty definition ends it, for the next term.
+            buf.replace_with_selection(ls..ls + line.len(), "", Selection::caret(ls), EditKind::Other);
+            return;
+        }
+        // Another definition of the same term.
+        format!("\n{prefix}")
     } else if soft {
         format!("\\\n{indent}")
     } else if line.trim().is_empty() || matches!(ctx, Some(Ctx::Continuation)) {
@@ -490,6 +501,8 @@ enum Ctx {
     /// Inside a paragraph that belongs to a list item or quote, which the
     /// line-based handling already covers.
     Continuation,
+    /// In the text of a definition list's definition.
+    Definition,
 }
 
 /// What kind of block the caret is in, innermost first.
@@ -512,11 +525,19 @@ fn context(blocks: &[Block], caret: usize) -> Option<Ctx> {
                 .or(Some(Ctx::Continuation)),
             BlockKind::DefList(items) => (items.iter().flat_map(|it| &it.defs))
                 .find(|d| d.span.start <= caret && caret <= d.span.end)
-                .and_then(|d| context(&d.blocks, caret)),
+                .map(|d| context(&d.blocks, caret).unwrap_or(Ctx::Definition)),
             _ => None,
         };
     }
     None
+}
+
+/// A definition's `: ` (and any indentation before it) starting `line`.
+fn definition_prefix(line: &str) -> Option<&str> {
+    let lead = line.len() - line.trim_start_matches(' ').len();
+    let rest = line[lead..].strip_prefix(':')?;
+    let ws = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+    (lead <= 3 && ws > 0).then(|| &line[..lead + 1 + ws])
 }
 
 fn line_start(src: &str, pos: usize) -> usize {
@@ -1307,6 +1328,16 @@ mod tests {
     #[test]
     fn rules_are_not_list_items() {
         assert_eq!(enter("---|"), "---\n\n|");
+    }
+
+    #[test]
+    fn enter_continues_definitions() {
+        assert_eq!(enter("API\n: Interface.|"), "API\n: Interface.\n: |");
+        assert_eq!(enter("API\n:   In|ter"), "API\n:   In\n:   |ter");
+        // An empty one ends them, for the next term.
+        assert_eq!(enter("API\n: a\n: |"), "API\n: a\n|");
+        // A paragraph starting with a colon is just that.
+        assert_eq!(enter(": not a definition|"), ": not a definition\n\n|");
     }
 
     #[test]
