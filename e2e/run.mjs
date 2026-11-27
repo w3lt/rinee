@@ -1553,6 +1553,9 @@ try {
   await test("Format > Table deletes a column", "| Tool | Time |\n|---|---|\n| Ours‸ | 1.2s |\n| Other | 2.8s |", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "table_delete_column" })`);
   }, "| Time |\n| ---- |\n| ‸1.2s |\n| 2.8s |");
+  await test("Format > Table aligns a column right", "| Tool | Time |\n|---|---|\n| Ours | 1.2s‸ |", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "table_align_right" })`);
+  }, "| Tool | Time |\n| ---- | ---: |\n| Ours | ‸1.2s |");
 
   console.log("auto save");
   {

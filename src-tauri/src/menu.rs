@@ -158,6 +158,10 @@ pub fn build<R: Runtime>(
         .item(&item("table_row_above", "Insert Row Above", None)?)
         .item(&item("table_row_below", "Insert Row Below", None)?)
         .item(&item("table_delete_row", "Delete Row", None)?)
+        .separator()
+        .item(&item("table_align_left", "Align Column Left", None)?)
+        .item(&item("table_align_center", "Align Column Center", None)?)
+        .item(&item("table_align_right", "Align Column Right", None)?)
         .build()?;
 
     let format = SubmenuBuilder::new(app, "Format")

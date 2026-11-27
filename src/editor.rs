@@ -91,6 +91,7 @@ pub enum TableOp {
     RowAbove,
     RowBelow,
     DeleteRow,
+    Align(rinee_core::ast::Align),
 }
 
 /// Formatting commands from the menu or shortcuts.
@@ -508,6 +509,7 @@ impl Editor {
             TableOp::RowAbove => edit::insert_row(&mut self.buf, &self.doc, true),
             TableOp::RowBelow => edit::insert_row(&mut self.buf, &self.doc, false),
             TableOp::DeleteRow => edit::delete_row(&mut self.buf, &self.doc),
+            TableOp::Align(a) => edit::align_column(&mut self.buf, &self.doc, a),
         };
         if done {
             self.after_edit();

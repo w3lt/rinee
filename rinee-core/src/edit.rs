@@ -1376,6 +1376,17 @@ pub fn delete_column(buf: &mut Buffer, doc: &Document) -> bool {
     true
 }
 
+/// Aligns the caret's column as `align`, or, when it is aligned so
+/// already, takes the alignment off.
+pub fn align_column(buf: &mut Buffer, doc: &Document, align: Align) -> bool {
+    let Some(mut t) = table_text(buf, doc) else { return false };
+    let a = &mut t.aligns[t.col];
+    *a = if *a == align { Align::None } else { align };
+    let (row, col) = (t.row, t.col);
+    write_table(buf, &t, row, col);
+    true
+}
+
 /// Adds an empty row above or below the caret's, with the caret in it;
 /// nothing goes above the header.
 pub fn insert_row(buf: &mut Buffer, doc: &Document, above: bool) -> bool {
@@ -1494,6 +1505,15 @@ mod tests {
             run(&at("| Tim"), |b, d| assert!(insert_column(b, d, true))),
             "| Tool  | |    | Time |\n| :---- | --- | ---: |\n| Ours  |     | 1.2s |\n| Other |     | 2.8s |\n: Speed {#tbl-s}"
         );
+        assert_eq!(
+            run(&at("| Tim"), |b, d| assert!(align_column(b, d, Align::Center))),
+            "| Tool  | |Time |\n| :---- | :--: |\n| Ours  | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}"
+        );
+        assert!(
+            run(&at("| Ours"), |b, d| assert!(align_column(b, d, Align::Left)))
+                .starts_with("| Tool  | Time |\n| ----- | ---: |")
+        );
+        assert_eq!(run("not a ‸table", |b, d| assert!(!align_column(b, d, Align::Right))), "not a |table");
         assert_eq!(
             run(&at("| Ours"), |b, d| assert!(delete_column(b, d))),
             "| Time |\n| ---: |\n| |1.2s |\n| 2.8s |\n: Speed {#tbl-s}"
