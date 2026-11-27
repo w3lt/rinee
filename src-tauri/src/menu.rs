@@ -110,6 +110,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result
         .item(&insert("code", "Code Block")?)
         .item(&item("insert_footnote", "Footnote", None)?)
         .separator()
+        .item(&item("document_info", "Document Info", None)?)
+        .separator()
         .item(&callouts)
         .item(&environments)
         .separator()
