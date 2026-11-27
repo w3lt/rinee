@@ -502,6 +502,28 @@ try {
     await key("Enter");
     await key("Escape");
   }, "a dog and a |cat|");
+  const regex = "document.querySelector('.find-opt[title^=\"Regular expression\"]').click()";
+  await test("regular expressions replace with their groups", "|See Fig. 3 and Fig. 12.", async () => {
+    await find("Fig\\. (\\d+)");
+    await evaluate(regex);
+    await expectEq("document.querySelector('.find-count').textContent", "1 of 2");
+    await key("f", { cmd: true, alt: true });
+    await waitFor("document.activeElement?.placeholder === 'Replace'");
+    await type("@fig-$1");
+    await key("Enter");
+    await key("Enter", { cmd: true });
+    await expectEq("wasmBindings.rinee_text()", "See @fig-3 and @fig-12.");
+    await evaluate(regex);
+    await key("Escape");
+  }, "See @fig-3 and @fig-12|.");
+  await test("a bad pattern says why", "a(b|", async () => {
+    await find("(");
+    await evaluate(regex);
+    await expectEq("document.querySelector('.find-count').textContent", "found open group without closing ')'");
+    await evaluate(regex);
+    await expectEq("document.querySelector('.find-count').textContent", "1 of 1");
+    await key("Escape");
+  }, "a|(|b");
   await test("replace all is one undo step", "|a cat and a cat", async () => {
     await find("cat");
     await key("f", { cmd: true, alt: true });
