@@ -22,6 +22,11 @@ pub fn newline(buf: &mut Buffer, doc: &Document, soft: bool) {
         format!("\n{indent}")
     } else if ctx == Some(Ctx::Table) {
         let trimmed = line.trim();
+        // A cell can't hold a newline: Shift+Enter breaks its line with `<br>`.
+        if soft && trimmed.starts_with('|') {
+            buf.replace(sel.range(), "<br>", EditKind::Other);
+            return;
+        }
         // Enter anywhere in a row adds a row below it rather than
         // splitting it.
         if !soft && trimmed.starts_with('|') {
@@ -1351,6 +1356,12 @@ mod tests {
     fn enter_in_code_keeps_indentation() {
         assert_eq!(enter("```\n    x|\n```"), "```\n    x\n    |\n```");
         assert_eq!(enter("$$\nx|\n$$"), "$$\nx\n|\n$$");
+    }
+
+    #[test]
+    fn shift_enter_in_a_table_cell_breaks_its_line() {
+        let soft = |t: &str| run(t, |b, d| newline(b, d, true));
+        assert_eq!(soft("| a | b |\n|---|---|\n| one‸ two | |"), "| a | b |\n|---|---|\n| one<br>| two | |");
     }
 
     #[test]
