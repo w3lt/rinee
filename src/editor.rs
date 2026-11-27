@@ -34,6 +34,24 @@ pub struct Status {
     pub outline: Vec<outline::Entry>,
     /// The outline entry of the section the caret is in.
     pub section: Option<usize>,
+    /// Labels offered for the reference being typed.
+    pub completion: Option<CompletionStatus>,
+}
+
+/// Labels offered while typing a reference, and where to show them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CompletionStatus {
+    /// (label, what a reference to it reads as)
+    pub items: Vec<(String, String)>,
+    pub selected: usize,
+}
+
+/// An open reference completion.
+struct Completion {
+    /// The typed label, which accepting replaces.
+    range: std::ops::Range<usize>,
+    items: Vec<(String, String)>,
+    selected: usize,
 }
 
 /// Where the open search stands: the current match (0-based) of how many.
@@ -96,6 +114,7 @@ pub struct Editor {
     section: std::cell::Cell<Option<usize>>,
     /// The selected word count last reported to the status listener.
     selected_words: std::cell::Cell<usize>,
+    completion: Option<Completion>,
     doc_path: Option<String>,
     saved_text: String,
     /// The selection when an IME composition started.
@@ -141,6 +160,7 @@ impl Editor {
                 numbering: refs::Numbering::default(),
                 section: Default::default(),
                 selected_words: Default::default(),
+                completion: None,
                 doc_path: None,
                 saved_text: String::new(),
                 composing: None,
@@ -495,7 +515,10 @@ impl Editor {
             self.section.set(section);
             let selected_words = self.selected_word_count();
             self.selected_words.set(selected_words);
+            let completion =
+                self.completion.as_ref().map(|c| CompletionStatus { items: c.items.clone(), selected: c.selected });
             f(Status {
+                completion,
                 selected_words,
                 outline,
                 section,
@@ -760,18 +783,71 @@ impl Editor {
     }
 
     fn scroll_to_caret(&self) {
-        let Some(s) = web_sys::window().unwrap().get_selection().ok().flatten() else { return };
-        let Ok(range) = s.get_range_at(0) else { return };
-        let mut rect = range.get_bounding_client_rect();
-        if rect.height() == 0.0
-            && let Some(node) = s.focus_node()
-        {
-            let el = node.dyn_ref::<Element>().cloned().or_else(|| node.parent_element());
-            if let Some(el) = el {
-                rect = el.get_bounding_client_rect();
-            }
+        if let Some(rect) = caret_rect() {
+            self.scroll_into_view(rect);
         }
-        self.scroll_into_view(rect);
+    }
+
+    // ---- reference completion ----
+
+    /// Offers labels when the caret ends a reference being typed.
+    fn update_completion(&mut self) {
+        let sel = self.buf.selection();
+        self.parse();
+        let range = sel.is_empty().then(|| edit::reference_prefix(self.buf.text(), &self.doc, sel.head)).flatten();
+        self.completion = range.and_then(|range| {
+            let prefix = &self.buf.text()[range.clone()];
+            let items = refs::suggestions(&self.numbering.targets, prefix);
+            // Nothing to offer, or the label is complete.
+            if items.is_empty() || items.iter().any(|(l, _)| l == prefix) {
+                return None;
+            }
+            let selected = self.completion.as_ref().filter(|c| c.range.start == range.start).map_or(0, |c| c.selected);
+            Some(Completion { selected: selected.min(items.len() - 1), range, items })
+        });
+    }
+
+    /// Completes the reference being typed with suggestion `i`.
+    pub fn accept_completion(&mut self, i: usize) {
+        let Some(c) = self.completion.take() else { return };
+        let Some((label, _)) = c.items.get(i) else { return };
+        let caret = c.range.start + label.len();
+        self.buf.replace_with_selection(c.range, label, Selection::caret(caret), EditKind::Other);
+        self.render();
+        self.apply_selection();
+        self.notify();
+        self.focus();
+    }
+
+    fn close_completion(&mut self) {
+        if self.completion.take().is_some() {
+            self.notify();
+        }
+    }
+
+    /// Keys for an open completion; true when handled.
+    fn completion_key(&mut self, e: &KeyboardEvent) -> bool {
+        let Some(c) = &mut self.completion else { return false };
+        let n = c.items.len();
+        match e.key().as_str() {
+            "ArrowDown" => c.selected = (c.selected + 1) % n,
+            "ArrowUp" => c.selected = (c.selected + n - 1) % n,
+            "Enter" | "Tab" => {
+                let i = c.selected;
+                e.prevent_default();
+                self.accept_completion(i);
+                return true;
+            }
+            "Escape" => {
+                e.prevent_default();
+                self.close_completion();
+                return true;
+            }
+            _ => return false,
+        }
+        e.prevent_default();
+        self.notify();
+        true
     }
 
     /// Scrolls the editor so `rect` is visible with some margin.
@@ -790,6 +866,7 @@ impl Editor {
         self.render();
         self.apply_selection();
         self.scroll_to_caret();
+        self.update_completion();
         self.notify();
     }
 
@@ -884,6 +961,9 @@ impl Editor {
         if e.is_composing() {
             return;
         }
+        if self.completion_key(e) {
+            return;
+        }
         let key = e.key();
         // Keys pressed in quick succession can arrive before the
         // `selectionchange` of the previous one: catch up first, so the
@@ -957,6 +1037,11 @@ impl Editor {
         let replaced = self.render();
         if replaced || self.selection_resolved {
             self.apply_selection();
+        }
+        // Moving away from the reference being typed closes its completion.
+        let head = self.buf.selection();
+        if self.completion.as_ref().is_some_and(|c| !head.is_empty() || head.head != c.range.end) {
+            self.close_completion();
         }
         self.notify_selection();
     }
@@ -1212,4 +1297,19 @@ type DomSelection = (Node, u32, Node, u32);
 fn dom_selection() -> Option<DomSelection> {
     let s = web_sys::window()?.get_selection().ok()??;
     Some((s.anchor_node()?, s.anchor_offset(), s.focus_node()?, s.focus_offset()))
+}
+
+/// Where the caret is on screen. Blocks the editor just created measure
+/// at their placeholder height until the next frame, so read this then.
+pub fn caret_rect() -> Option<web_sys::DomRect> {
+    let s = web_sys::window()?.get_selection().ok()??;
+    let range = s.get_range_at(0).ok()?;
+    let mut rect = range.get_bounding_client_rect();
+    if rect.height() == 0.0
+        && let Some(node) = s.focus_node()
+        && let Some(el) = node.dyn_ref::<Element>().cloned().or_else(|| node.parent_element())
+    {
+        rect = el.get_bounding_client_rect();
+    }
+    Some(rect)
 }
