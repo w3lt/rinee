@@ -155,6 +155,8 @@ pub fn build<R: Runtime>(
         .item(&item("italic", "Italic", Some("CmdOrCtrl+I"))?)
         .item(&item("strike", "Strikethrough", Some("CmdOrCtrl+Shift+X"))?)
         .item(&item("highlight", "Highlight", Some("CmdOrCtrl+Shift+H"))?)
+        .item(&item("subscript", "Subscript", None)?)
+        .item(&item("superscript", "Superscript", None)?)
         .item(&item("code", "Inline Code", Some("CmdOrCtrl+E"))?)
         .item(&item("math", "Inline Math", Some("CmdOrCtrl+M"))?)
         .item(&item("convert_latex", "Convert LaTeX Math", None)?)

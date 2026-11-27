@@ -910,6 +910,8 @@ fn on_menu(ui: Ui, id: &str) {
         "italic" => fmt(Format::Italic),
         "strike" => fmt(Format::Strike),
         "highlight" => fmt(Format::Highlight),
+        "subscript" => fmt(Format::Subscript),
+        "superscript" => fmt(Format::Superscript),
         "code" => fmt(Format::Code),
         "math" => fmt(Format::Math),
         "link" => fmt(Format::Link),

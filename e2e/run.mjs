@@ -720,6 +720,15 @@ try {
     await evaluate("window.__openPath = null");
   }, "first\n\n![](plot.png)|\n\nsecond");
 
+  await test("Format › Superscript wraps the selection", "CO2 and m|2|", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "superscript" })`);
+    await sleep(30);
+  }, "CO2 and m^|2|^");
+  await test("Format › Subscript takes its markers off again", "CO~|2|~", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "subscript" })`);
+    await sleep(30);
+  }, "CO|2|");
+
   console.log("recovery");
   await test("unsaved work is copied for recovery after a pause", "draft|", async () => {
     await type("s");
