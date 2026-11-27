@@ -88,6 +88,8 @@ pub enum TableOp {
     ColumnBefore,
     ColumnAfter,
     DeleteColumn,
+    RowAbove,
+    RowBelow,
     DeleteRow,
 }
 
@@ -420,6 +422,8 @@ impl Editor {
             TableOp::ColumnBefore => edit::insert_column(&mut self.buf, &self.doc, true),
             TableOp::ColumnAfter => edit::insert_column(&mut self.buf, &self.doc, false),
             TableOp::DeleteColumn => edit::delete_column(&mut self.buf, &self.doc),
+            TableOp::RowAbove => edit::insert_row(&mut self.buf, &self.doc, true),
+            TableOp::RowBelow => edit::insert_row(&mut self.buf, &self.doc, false),
             TableOp::DeleteRow => edit::delete_row(&mut self.buf, &self.doc),
         };
         if done {

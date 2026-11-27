@@ -737,11 +737,13 @@ fn on_menu(ui: Ui, id: &str) {
                 "table_column_before" => TableOp::ColumnBefore,
                 "table_column_after" => TableOp::ColumnAfter,
                 "table_delete_column" => TableOp::DeleteColumn,
+                "table_row_above" => TableOp::RowAbove,
+                "table_row_below" => TableOp::RowBelow,
                 "table_delete_row" => TableOp::DeleteRow,
                 _ => return,
             };
             if !ed.borrow_mut().table_edit(op) {
-                flash(ui, "Put the caret in a table. Its header row and its last column stay.".to_owned());
+                flash(ui, "Put the caret in a table. Its header stays first, and its last column stays.".to_owned());
             }
         }
         "format_table" => {
