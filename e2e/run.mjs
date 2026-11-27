@@ -586,6 +586,20 @@ try {
     console.log(ok ? "  ok  spell checking is on and can be turned off" : `FAIL  spellcheck (${before}, ${off}, ${on})`);
   }
 
+  {
+    const src = "# Plan\n\nShip **today**.";
+    await load(src, src.length);
+    await evaluate(`document.addEventListener("copy", e => {
+      window.__copied = { html: e.clipboardData.getData("text/html"), text: e.clipboardData.getData("text/plain") };
+    }, { once: true })`);
+    // Copying needs a user gesture, as a menu click is.
+    await send("Runtime.evaluate", { expression: `__listeners["menu"][0]({ payload: "copy_rich" })`, userGesture: true });
+    const c = await evaluate("window.__copied");
+    const ok = c?.text === src && c.html === "<h1>1 Plan</h1>\n<p>Ship <strong>today</strong>.</p>\n";
+    results.push(ok);
+    console.log(ok ? "  ok  copy as rich text puts formatted HTML on the clipboard" : `FAIL  rich copy (${JSON.stringify(c)})`);
+  }
+
   console.log("export");
   {
     await reloadApp();
