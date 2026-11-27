@@ -733,6 +733,21 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  a copied section keeps its number" : `FAIL  rich copy of a part (${JSON.stringify(c)})`);
   }
+  {
+    await reloadApp();
+    await load("---\nbibliography: refs.bib\n---\nAs @knuth shows");
+    await type(".");
+    // Citations are formatted after a pause in typing, before any copy.
+    await sleep(2400);
+    await evaluate(`document.addEventListener("copy", e => {
+      window.__copied = { html: e.clipboardData.getData("text/html") };
+    }, { once: true })`);
+    await send("Runtime.evaluate", { expression: `__listeners["menu"][0]({ payload: "copy_rich" })`, userGesture: true });
+    const c = await evaluate("window.__copied");
+    const ok = !!c?.html.includes('As <span class="cite">[1]</span> shows.') && c.html.includes("<li>[1] knuth</li>");
+    results.push(ok);
+    console.log(ok ? "  ok  a rich copy cites the bibliography" : `FAIL  rich copy citations (${JSON.stringify(c)})`);
+  }
 
   console.log("export");
   {
