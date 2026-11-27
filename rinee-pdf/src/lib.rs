@@ -99,10 +99,12 @@ impl Compiler {
     }
 
     /// rinee Markdown as a Word file, its formulas as Word equations laid
-    /// out by Typst (any it can't lay out stay as their source).
-    pub fn markdown_to_docx(&self, markdown: &str) -> Vec<u8> {
+    /// out by Typst (any it can't lay out stay as their source) and its
+    /// PNG, JPEG and GIF images embedded. Image paths resolve against
+    /// `root` as for the PDF.
+    pub fn markdown_to_docx(&self, markdown: &str, root: &Path) -> Vec<u8> {
         let markdown = normalize_newlines(markdown);
-        rinee_core::docx::to_docx_with(&rinee_core::parse(&markdown), &DocxParts { compiler: self })
+        rinee_core::docx::to_docx_with(&rinee_core::parse(&markdown), &DocxParts { compiler: self, root })
     }
 
     /// Compiles Typst source to PDF.
@@ -131,12 +133,33 @@ impl Compiler {
 /// What a Word file takes from outside the document.
 struct DocxParts<'a> {
     compiler: &'a Compiler,
+    root: &'a Path,
 }
 
 impl rinee_core::docx::DocxResources for DocxParts<'_> {
     fn equation(&self, math: &str, display: bool) -> Option<String> {
         let mathml = self.compiler.math_mathml(math, display).ok()?;
         rinee_core::omml::from_mathml(&mathml)
+    }
+
+    fn image(&self, url: &str) -> Option<rinee_core::docx::DocxImage> {
+        use typst::visualize::{ExchangeFormat, RasterImage};
+        if url.contains("://") {
+            return None;
+        }
+        // As Typst finds it for the PDF: inside the document's folder.
+        let path = VirtualPath::new(format!("/{url}")).ok()?.realize(self.root).ok()?;
+        let data = std::fs::read(path).ok()?;
+        let detected = ExchangeFormat::detect(&data)?;
+        let format = match detected {
+            ExchangeFormat::Png => "png",
+            ExchangeFormat::Jpg => "jpeg",
+            ExchangeFormat::Gif => "gif",
+            // Word reads WebP only in its newest versions.
+            _ => return None,
+        };
+        let image = RasterImage::plain(Bytes::new(data.clone()), detected).ok()?;
+        Some(rinee_core::docx::DocxImage { bytes: data, format, width: image.width(), height: image.height() })
     }
 }
 
@@ -297,7 +320,8 @@ mod tests {
 
     #[test]
     fn word_export_writes_equations() {
-        let d = docx_document(&COMPILER.markdown_to_docx("Area $pi r^2$, and $frac(a$.\r\n\r\n$$ sum_(i=1)^n i $$\n"));
+        let md = "Area $pi r^2$, and $frac(a$.\r\n\r\n$$ sum_(i=1)^n i $$\n";
+        let d = docx_document(&COMPILER.markdown_to_docx(md, Path::new("/")));
         assert!(d.contains("<m:oMath><m:r><w:rPr>"), "{d}");
         assert!(d.contains("<m:t xml:space=\"preserve\">π</m:t></m:r><m:sSup>"), "{d}");
         assert!(d.contains("<m:oMathPara><m:oMath><m:nary><m:naryPr><m:chr m:val=\"∑\"/>"), "{d}");
@@ -306,8 +330,78 @@ mod tests {
     }
 
     #[test]
+    fn word_export_embeds_images_from_the_document_folder() {
+        let base = std::env::temp_dir().join(format!("rinee-docx-img-{}", std::process::id()));
+        let root = base.join("doc");
+        std::fs::create_dir_all(root.join("img")).unwrap();
+        // A 3×2 PNG; one outside the folder; formats Word can't take.
+        let png = png(3, 2);
+        std::fs::write(root.join("img/a.png"), &png).unwrap();
+        std::fs::write(base.join("outside.png"), &png).unwrap();
+        std::fs::write(root.join("b.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"/>")
+            .unwrap();
+        let md = "![Chart](img/a.png)\n\n![Out](../outside.png)\n\n![Vector](b.svg)\n\n![Web](https://x.org/a.png)\n";
+        let docx = COMPILER.markdown_to_docx(md, &root);
+        let d = docx_document(&docx);
+        assert_eq!(d.matches("<w:drawing>").count(), 1, "{d}");
+        assert!(d.contains(&format!("<wp:extent cx=\"{}\" cy=\"{}\"/>", 3 * 9525, 2 * 9525)), "{d}");
+        for alt in ["Out", "Vector", "Web"] {
+            assert!(d.contains(&format!("<w:t xml:space=\"preserve\">{alt}</w:t>")), "{alt}: {d}");
+        }
+        assert!(docx.windows(png.len()).any(|w| w == png.as_slice()));
+        std::fs::remove_dir_all(base).ok();
+    }
+
+    /// A blank RGB PNG of the given size.
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            let start = out.len();
+            out.extend_from_slice(kind);
+            out.extend_from_slice(data);
+            let crc = crc32(&out[start..]);
+            out.extend_from_slice(&crc.to_be_bytes());
+        }
+        fn crc32(data: &[u8]) -> u32 {
+            let mut c = !0u32;
+            for &b in data {
+                c ^= u32::from(b);
+                for _ in 0..8 {
+                    c = if c & 1 == 1 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                }
+            }
+            !c
+        }
+        fn adler(data: &[u8]) -> u32 {
+            let (mut a, mut b) = (1u32, 0u32);
+            for &x in data {
+                a = (a + u32::from(x)) % 65521;
+                b = (b + a) % 65521;
+            }
+            (b << 16) | a
+        }
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&w.to_be_bytes());
+        ihdr.extend_from_slice(&h.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+        chunk(&mut out, b"IHDR", &ihdr);
+        // Each row: filter 0, then RGB pixels; stored in one uncompressed deflate block.
+        let raw: Vec<u8> =
+            (0..h).flat_map(|_| std::iter::once(0).chain(std::iter::repeat_n(255, 3 * w as usize))).collect();
+        let mut z = vec![0x78, 0x01, 1];
+        z.extend_from_slice(&(raw.len() as u16).to_le_bytes());
+        z.extend_from_slice(&(!(raw.len() as u16)).to_le_bytes());
+        z.extend_from_slice(&raw);
+        z.extend_from_slice(&adler(&raw).to_be_bytes());
+        chunk(&mut out, b"IDAT", &z);
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    #[test]
     fn every_formula_in_the_guide_becomes_an_equation() {
-        let d = docx_document(&COMPILER.markdown_to_docx(rinee_core::GUIDE));
+        let d = docx_document(&COMPILER.markdown_to_docx(rinee_core::GUIDE, Path::new("/")));
         assert!(d.matches("<m:oMath>").count() >= 5, "{d}");
         assert!(!d.contains("MathChar"), "{d}");
     }

@@ -949,12 +949,14 @@ try {
     console.log(!wrote ? "  ok  an unknown citation stops the HTML export" : "FAIL  HTML export wrote despite an unknown key");
   }
   {
-    await reloadApp({ savePath: "/docs/out/report.docx" });
-    await load("# Plan\n\nShip it.", 0);
+    // Its path, so images are found beside it.
+    await reloadApp({ disk: "# Plan\n\nShip it.", savePath: "/docs/out/report.docx" });
+    await openFile("/docs/notes/plan.md");
     await evaluate(`__listeners["menu"][0]({ payload: "export_docx" })`);
     await sleep(100);
     const a = await evaluate("__args.export_docx");
-    const ok = a?.outPath === "/docs/out/report.docx" && a.markdown === "# Plan\n\nShip it.";
+    const ok = a?.outPath === "/docs/out/report.docx" && a.markdown === "# Plan\n\nShip it."
+      && a.docPath === "/docs/notes/plan.md";
     results.push(ok);
     console.log(ok ? "  ok  File > Export Word sends the document to be written" : `FAIL  export Word (${JSON.stringify(a)})`);
   }

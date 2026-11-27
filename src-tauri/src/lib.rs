@@ -92,11 +92,13 @@ async fn export_pdf(markdown: String, doc_path: Option<String>, out_path: String
     .map_err(|e| vec![e.to_string()])?
 }
 
-/// Writes the document as a Word file, its formulas as Word equations.
+/// Writes the document as a Word file, its formulas as Word equations and
+/// its images, found beside it, embedded.
 #[tauri::command]
-async fn export_docx(markdown: String, out_path: String) -> Result<(), String> {
+async fn export_docx(markdown: String, doc_path: Option<String>, out_path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let docx = COMPILER.markdown_to_docx(&markdown);
+        let root = files::document_root(doc_path.as_deref());
+        let docx = COMPILER.markdown_to_docx(&markdown, &root);
         files::write_atomic(Path::new(&out_path), &docx)
     })
     .await

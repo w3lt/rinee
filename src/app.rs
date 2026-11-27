@@ -677,10 +677,15 @@ async fn export_docx(ui: Ui) {
     #[serde(rename_all = "camelCase")]
     struct Args<'a> {
         markdown: &'a str,
+        doc_path: Option<&'a str>,
         out_path: &'a str,
     }
-    let markdown = ed.borrow().text().to_owned();
-    match tauri::invoke::<_, ()>("export_docx", &Args { markdown: &markdown, out_path: &out }).await {
+    let (markdown, doc_path) = {
+        let ed = ed.borrow();
+        (ed.text().to_owned(), ed.path().map(str::to_owned))
+    };
+    let args = Args { markdown: &markdown, doc_path: doc_path.as_deref(), out_path: &out };
+    match tauri::invoke::<_, ()>("export_docx", &args).await {
         Ok(()) => flash(ui, format!("Exported {}", file_name(Some(&out)))),
         Err(e) => tauri::show_error("Word export failed", &e).await,
     }
