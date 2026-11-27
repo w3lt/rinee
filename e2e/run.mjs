@@ -516,6 +516,11 @@ try {
     await expectEq("document.querySelector('.status-count').textContent", "4 words · 18 characters");
   }, "one two thr|ee four");
 
+  await test("counts the words a reader sees, not the markup", "|# Plan\n\n- **Ship** it\n\n\\newpage", async () => {
+    await sleep(30);
+    await expectEq("document.querySelector('.status-count').textContent", "3 words · 11 characters");
+  }, "|# Plan\n\n- **Ship** it\n\n\\newpage");
+
   await test("counts one word as one", "|a", async () => {
     await sleep(30);
     await expectEq("document.querySelector('.status-count').textContent", "1 word · 1 character");

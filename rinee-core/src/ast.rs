@@ -274,3 +274,49 @@ pub fn plain_text(inlines: &[Inline]) -> String {
     }
     out
 }
+
+/// The text a reader sees, one block a line: no markup, front matter or
+/// formulas set apart. Words and characters are counted in it.
+pub fn readable_text(doc: &Document) -> String {
+    fn blocks(bs: &[Block], out: &mut Vec<String>) {
+        for b in bs {
+            match &b.kind {
+                BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => out.push(plain_text(i)),
+                BlockKind::Figure { image, .. } => out.push(plain_text(std::slice::from_ref(image))),
+                BlockKind::CodeBlock { code, .. } => out.push(code.trim_end().to_owned()),
+                BlockKind::Quote(inner) | BlockKind::FootnoteDef { blocks: inner, .. } => blocks(inner, out),
+                BlockKind::List(l) => l.items.iter().for_each(|it| blocks(&it.blocks, out)),
+                BlockKind::Table(t) => {
+                    for row in std::iter::once(&t.header).chain(&t.rows) {
+                        let cells = row.iter().filter(|c| c.merge == Merge::None).map(|c| plain_text(&c.content));
+                        out.push(cells.collect::<Vec<_>>().join(" "));
+                    }
+                    out.extend(t.caption.as_deref().map(plain_text));
+                }
+                BlockKind::Container { title, blocks: inner, .. } => {
+                    out.push(plain_text(title));
+                    blocks(inner, out);
+                }
+                BlockKind::MathBlock { .. } | BlockKind::ThematicBreak | BlockKind::PageBreak => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    blocks(&doc.blocks, &mut out);
+    out.retain(|l| !l.trim().is_empty());
+    out.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readable_text_leaves_the_markup_out() {
+        let src = "---\ntitle: T\n---\n# Cover\n\n\\newpage\n\n- **Bold** [link](x.md) and `code`\n- [x] done\n\n> quoted\n\n| a | b |\n|---|---|\n| 1 | < |\n: Speeds\n\n::: tip Hint\nSay $x$.[^n]\n:::\n\n[^n]: A note.\n\n$$ x^2 $$\n\n```\nfn f()\n```\n";
+        assert_eq!(
+            readable_text(&crate::parse(src)),
+            "Cover\nBold link and code\ndone\nquoted\na b\n1\nSpeeds\nHint\nSay x.\nA note.\nfn f()"
+        );
+    }
+}

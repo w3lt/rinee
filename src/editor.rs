@@ -633,8 +633,14 @@ impl Editor {
         outline::current(outline, self.buf.selection().head)
     }
 
+    /// Words a reader sees in the selection, its markup left out.
     fn selected_word_count(&self) -> usize {
-        self.buf.text()[self.buf.selection().range()].split_whitespace().count()
+        let range = self.buf.selection().range();
+        if range.is_empty() {
+            return 0;
+        }
+        let part = rinee_core::parse(&self.buf.text()[range]);
+        rinee_core::ast::readable_text(&part).split_whitespace().count()
     }
 
     /// Tells the listener when the caret moved into another section or the
@@ -649,7 +655,8 @@ impl Editor {
 
     fn notify(&self) {
         if let Some(f) = &self.on_status {
-            let text = self.buf.text();
+            // As a reader counts them: without the markup.
+            let text = rinee_core::ast::readable_text(&self.doc);
             let outline = outline::outline(&self.doc, &self.numbering);
             let section = self.section(&outline);
             self.section.set(section);
@@ -663,7 +670,7 @@ impl Editor {
                 outline,
                 section,
                 words: text.split_whitespace().count(),
-                chars: text.chars().count(),
+                chars: text.chars().filter(|&c| c != '\n').count(),
                 dirty: self.is_dirty(),
                 path: self.doc_path.clone(),
                 find: self
