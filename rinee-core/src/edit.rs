@@ -686,6 +686,17 @@ pub fn reference_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range
     (before.is_none_or(|c| !c.is_alphanumeric() && c != '_') && first_ok).then_some(start..caret)
 }
 
+/// The heading name being typed after `](#` that ends at `caret` (empty
+/// right after the `#`), outside code and math.
+pub fn anchor_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usize>> {
+    if matches!(context(&doc.blocks, caret), Some(Ctx::Code | Ctx::Math)) {
+        return None;
+    }
+    let typed = src[..caret].bytes().rev().take_while(|c| !b" \t\n()[]#".contains(c)).count();
+    let start = caret - typed;
+    src[..start].ends_with("](#").then_some(start..caret)
+}
+
 /// Adds a footnote: a `[^n]` marker after the selection, with `n` the next
 /// unused number, and its `[^n]: ` definition at the end of the document,
 /// where the caret goes. One undo step.
@@ -1346,6 +1357,21 @@ mod tests {
         document_info(&mut buf, &crate::parse("Text"), "2026-11-27");
         let doc = crate::parse(buf.text());
         assert_eq!(doc.front_matter.unwrap().get("date"), Some("2026-11-27"));
+    }
+
+    #[test]
+    fn finds_the_heading_name_being_typed() {
+        let at = |t: &str| {
+            let c = t.find('|').unwrap();
+            let src = t.replacen('|', "", 1);
+            anchor_prefix(&src, &crate::parse(&src), c).map(|r| src[r].to_owned())
+        };
+        assert_eq!(at("See [it](#|").as_deref(), Some(""));
+        assert_eq!(at("See [it](#next-st|)").as_deref(), Some("next-st"));
+        assert_eq!(at("See [it](https://x.org/#a|"), None);
+        assert_eq!(at("See (#a|"), None);
+        assert_eq!(at("See [it](#a b|"), None);
+        assert_eq!(at("```\n[a](#x|\n```"), None);
     }
 
     #[test]
