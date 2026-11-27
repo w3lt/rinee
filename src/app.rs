@@ -888,6 +888,11 @@ fn on_menu(ui: Ui, id: &str) {
         }
         "move_line_up" => ed.borrow_mut().move_lines(true),
         "move_line_down" => ed.borrow_mut().move_lines(false),
+        "move_section_up" | "move_section_down" => {
+            if !ed.borrow_mut().move_section(id == "move_section_up") {
+                flash(ui, "Put the caret in a section with another of its level beside it.".to_owned());
+            }
+        }
         "insert_image" => spawn_local(async move {
             if let Some(path) = tauri::pick_open(tauri::IMAGES).await {
                 add_images(ui, vec![ImageSource::Path(path)]).await;
@@ -972,6 +977,8 @@ pub fn App() -> impl IntoView {
             ("t", true, false, true) | ("†", true, false, true) => "format_table",
             ("arrowup", false, false, true) => "move_line_up",
             ("arrowdown", false, false, true) => "move_line_down",
+            ("arrowup", true, false, true) => "move_section_up",
+            ("arrowdown", true, false, true) => "move_section_down",
             _ => return,
         };
         e.prevent_default();

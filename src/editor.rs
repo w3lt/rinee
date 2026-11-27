@@ -406,6 +406,18 @@ impl Editor {
         self.focus();
     }
 
+    /// Moves the caret's section past the one before (`up`) or after it.
+    pub fn move_section(&mut self, up: bool) -> bool {
+        self.sync_selection();
+        self.parse();
+        let moved = edit::move_section(&mut self.buf, &self.doc, up);
+        if moved {
+            self.after_edit();
+        }
+        self.focus();
+        moved
+    }
+
     /// Adds a footnote at the caret and moves to its definition.
     pub fn insert_footnote(&mut self) {
         self.sync_selection();
