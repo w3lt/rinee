@@ -670,6 +670,113 @@ pub fn format_table(buf: &mut Buffer, doc: &Document) -> bool {
     true
 }
 
+/// A table as cell texts: the row and column holding the caret, the
+/// table's rows (header first) and the column alignments.
+struct TableText {
+    span: Range<usize>,
+    /// Where the header, delimiter and body lines end (the caption is not
+    /// included).
+    end: usize,
+    row: usize,
+    col: usize,
+    rows: Vec<Vec<String>>,
+    aligns: Vec<Align>,
+}
+
+fn table_text(buf: &Buffer, doc: &Document) -> Option<TableText> {
+    let src = buf.text();
+    let caret = buf.selection().head;
+    let (span, t) = doc.blocks.iter().find_map(|b| match &b.kind {
+        BlockKind::Table(t) if b.span.start <= caret && caret <= b.span.end => Some((b.span.clone(), t)),
+        _ => None,
+    })?;
+    let lines = 2 + t.rows.len();
+    let end = span.start + src[span.clone()].split('\n').take(lines).map(|l| l.len() + 1).sum::<usize>() - 1;
+    let line = src[span.start..caret.min(end)].matches('\n').count();
+    let row = line.saturating_sub(1);
+    let cells = if row == 0 { &t.header } else { &t.rows[row - 1] };
+    let col = if line == 1 { 0 } else { cells.iter().rposition(|c| c.span.start <= caret).unwrap_or(0) };
+    let rows = std::iter::once(&t.header)
+        .chain(&t.rows)
+        .map(|r| r.iter().map(|c| src[c.span.clone()].to_owned()).collect())
+        .collect();
+    Some(TableText { end, row, col: col.min(t.aligns.len() - 1), rows, aligns: t.aligns.clone(), span })
+}
+
+/// Writes `t` back, lined up, with the caret at the start of cell
+/// (`row`, `col`), as one edit to undo.
+fn write_table(buf: &mut Buffer, t: &TableText, row: usize, col: usize) {
+    let mut out = String::new();
+    for (r, cells) in t.rows.iter().enumerate() {
+        if r == 1 {
+            let d: Vec<String> = t.aligns.iter().map(|a| delimiter(*a, 3)).collect();
+            out.push_str(&format!("| {} |\n", d.join(" | ")));
+        }
+        out.push_str(&format!("| {} |\n", cells.join(" | ")));
+    }
+    out.pop();
+    // Line it up in a scratch copy, then apply the result once.
+    let start = t.span.start;
+    let mut tmp = Buffer::new(buf.text().to_owned());
+    tmp.replace_with_selection(start..t.end, &out, Selection::caret(start), EditKind::Other);
+    let doc = crate::parse(tmp.text());
+    format_table(&mut tmp, &doc);
+    let src = tmp.text();
+    let end = src.len() - (buf.text().len() - t.end);
+    // Formatted cells start two characters after their opening `|`.
+    let line = if row == 0 { 0 } else { row + 1 };
+    let line_start = start + src[start..].split('\n').take(line).map(|l| l.len() + 1).sum::<usize>();
+    let line_text = &src[line_start..line_start + src[line_start..].find('\n').unwrap_or(src.len() - line_start)];
+    let pipe =
+        line_text.match_indices('|').filter(|(i, _)| !line_text[..*i].ends_with('\\')).nth(col).map_or(0, |(i, _)| i);
+    let caret = (line_start + pipe + 2).min(line_start + line_text.len());
+    let table = src[start..end].to_owned();
+    buf.replace_with_selection(start..t.end, &table, Selection::caret(caret), EditKind::Other);
+}
+
+/// Adds an empty column beside the caret's (`before` it or after), with
+/// the caret in it. False outside a table.
+pub fn insert_column(buf: &mut Buffer, doc: &Document, before: bool) -> bool {
+    let Some(mut t) = table_text(buf, doc) else { return false };
+    let at = if before { t.col } else { t.col + 1 };
+    for row in &mut t.rows {
+        row.resize(t.aligns.len(), String::new());
+        row.insert(at, String::new());
+    }
+    t.aligns.insert(at, Align::None);
+    let row = t.row;
+    write_table(buf, &t, row, at);
+    true
+}
+
+/// Removes the caret's column, unless it is the only one.
+pub fn delete_column(buf: &mut Buffer, doc: &Document) -> bool {
+    let Some(mut t) = table_text(buf, doc) else { return false };
+    if t.aligns.len() < 2 {
+        return false;
+    }
+    for row in &mut t.rows {
+        row.resize(t.aligns.len(), String::new());
+        row.remove(t.col);
+    }
+    t.aligns.remove(t.col);
+    let (row, col) = (t.row, t.col.min(t.aligns.len() - 1));
+    write_table(buf, &t, row, col);
+    true
+}
+
+/// Removes the caret's body row; the header row stays.
+pub fn delete_row(buf: &mut Buffer, doc: &Document) -> bool {
+    let Some(mut t) = table_text(buf, doc) else { return false };
+    if t.row == 0 || t.rows.len() < 2 {
+        return false;
+    }
+    t.rows.remove(t.row);
+    let (row, col) = (t.row.min(t.rows.len() - 1), t.col);
+    write_table(buf, &t, row, col);
+    true
+}
+
 fn delimiter(align: Align, w: usize) -> String {
     match align {
         Align::Left => format!(":{}", "-".repeat(w - 1)),
@@ -730,6 +837,39 @@ mod tests {
                 }
             }
         })
+    }
+
+    #[test]
+    fn table_columns_and_rows_are_added_and_removed() {
+        let t = "| Tool | Time |\n|:-----|-----:|\n| Ours | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}";
+        let at = |needle: &str| t.replacen(needle, &format!("{needle}‸"), 1);
+        assert_eq!(
+            run(&at("| Ours"), |b, d| assert!(insert_column(b, d, false))),
+            "| Tool  |     | Time |\n| :---- | --- | ---: |\n| Ours  | |    | 1.2s |\n| Other |     | 2.8s |\n: Speed {#tbl-s}"
+        );
+        assert_eq!(
+            run(&at("| Tim"), |b, d| assert!(insert_column(b, d, true))),
+            "| Tool  | |    | Time |\n| :---- | --- | ---: |\n| Ours  |     | 1.2s |\n| Other |     | 2.8s |\n: Speed {#tbl-s}"
+        );
+        assert_eq!(
+            run(&at("| Ours"), |b, d| assert!(delete_column(b, d))),
+            "| Time |\n| ---: |\n| |1.2s |\n| 2.8s |\n: Speed {#tbl-s}"
+        );
+        assert_eq!(
+            run(&at("| Ours"), |b, d| assert!(delete_row(b, d))),
+            "| Tool  | Time |\n| :---- | ---: |\n| |Other | 2.8s |\n: Speed {#tbl-s}"
+        );
+        // One undo restores the table.
+        let mut buf = Buffer::new(at("| Ours").replace('‸', ""));
+        buf.set_selection(Selection::caret(t.find("| Ours").unwrap() + 6));
+        assert!(insert_column(&mut buf, &crate::parse(t), false));
+        buf.undo();
+        assert_eq!(buf.text(), t);
+        // The header row stays; so does a lone column.
+        assert_eq!(run(&at("| Tool"), |b, d| assert!(!delete_row(b, d))), at("| Tool").replace('‸', "|"));
+        let one = "| a‸ |\n|---|\n| 1 |";
+        assert_eq!(run(one, |b, d| assert!(!delete_column(b, d))), one.replace('‸', "|"));
+        assert_eq!(run("text‸", |b, d| assert!(!insert_column(b, d, false))), "text|");
     }
 
     #[test]
