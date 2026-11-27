@@ -715,6 +715,8 @@ fn on_menu(ui: Ui, id: &str) {
                 flash(ui, "Couldn't copy.".to_owned());
             }
         }
+        "move_line_up" => ed.borrow_mut().move_lines(true),
+        "move_line_down" => ed.borrow_mut().move_lines(false),
         "insert_footnote" => ed.borrow_mut().insert_footnote(),
         "document_info" => ed.borrow_mut().document_info(&today()),
         t if t.starts_with("insert:") => ed.borrow_mut().insert_template(&t["insert:".len()..]),
@@ -787,6 +789,8 @@ pub fn App() -> impl IntoView {
             ("0" | ")", true, true, false) => "zoom_reset",
             // Option+T types "†" on a Mac keyboard.
             ("t", true, false, true) | ("†", true, false, true) => "format_table",
+            ("arrowup", false, false, true) => "move_line_up",
+            ("arrowdown", false, false, true) => "move_line_down",
             _ => return,
         };
         e.prevent_default();

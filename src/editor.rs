@@ -369,6 +369,15 @@ impl Editor {
         self.focus();
     }
 
+    /// Moves the lines holding the selection up or down one line.
+    pub fn move_lines(&mut self, up: bool) {
+        self.sync_selection();
+        if edit::move_lines(&mut self.buf, up) {
+            self.after_edit();
+        }
+        self.focus();
+    }
+
     /// Adds a footnote at the caret and moves to its definition.
     pub fn insert_footnote(&mut self) {
         self.sync_selection();
