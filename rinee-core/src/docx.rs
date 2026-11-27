@@ -11,7 +11,7 @@ use crate::refs::{Numbering, numbering};
 
 /// The document as a .docx file.
 pub fn to_docx(doc: &Document) -> Vec<u8> {
-    let mut w = Writer { numbering: numbering(doc), body: String::new() };
+    let mut w = Writer { numbering: numbering(doc), body: String::new(), lists: Vec::new() };
     w.title_block(doc);
     w.blocks(&doc.blocks, Context::default());
     let fm = doc.front_matter.as_ref();
@@ -38,6 +38,7 @@ pub fn to_docx(doc: &Document) -> Vec<u8> {
         ("docProps/core.xml", core.as_bytes()),
         ("word/_rels/document.xml.rels", DOCUMENT_RELS.as_bytes()),
         ("word/styles.xml", styles(lang).as_bytes()),
+        ("word/numbering.xml", numbering_part(&w.lists).as_bytes()),
         ("word/document.xml", document.as_bytes()),
     ])
 }
@@ -54,6 +55,8 @@ const CONTENT_TYPES: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone
 ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\
 <Override PartName=\"/word/styles.xml\" \
 ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>\
+<Override PartName=\"/word/numbering.xml\" \
+ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>\
 <Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>\
 </Types>";
 
@@ -71,6 +74,8 @@ const DOCUMENT_RELS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone
 <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
 <Relationship Id=\"rIdStyles\" \
 Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>\
+<Relationship Id=\"rIdNumbering\" \
+Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>\
 </Relationships>";
 
 /// Paragraph and character styles, named as Word names its own so its
@@ -148,6 +153,12 @@ fn styles(lang: &str) -> String {
 #[derive(Clone, Copy, Default)]
 struct Context {
     quote: bool,
+    /// How deep in lists.
+    depth: usize,
+    /// The list item this paragraph starts: its list's number and level.
+    item: Option<(usize, usize)>,
+    task: Option<bool>,
+    tight: bool,
 }
 
 /// Run formatting, accumulated down the inline tree.
@@ -165,6 +176,43 @@ struct Fmt {
 struct Writer {
     numbering: Numbering,
     body: String,
+    /// Each list: whether it is ordered, its first number and its level.
+    lists: Vec<(bool, u64, usize)>,
+}
+
+/// Bullets and numbers for every level, and one instance per list, so
+/// each numbered list counts from its own start.
+fn numbering_part(lists: &[(bool, u64, usize)]) -> String {
+    let mut s = format!("{XML}<w:numbering xmlns:w=\"{W}\">");
+    for (id, ordered) in [(0, false), (1, true)] {
+        let _ = write!(s, "<w:abstractNum w:abstractNumId=\"{id}\"><w:multiLevelType w:val=\"multilevel\"/>");
+        for lvl in 0..9 {
+            let (fmt, text) = if ordered {
+                ("decimal", format!("%{}.", lvl + 1))
+            } else {
+                ("bullet", ["•", "◦", "▪"][lvl % 3].to_owned())
+            };
+            let _ = write!(
+                s,
+                "<w:lvl w:ilvl=\"{lvl}\"><w:start w:val=\"1\"/><w:numFmt w:val=\"{fmt}\"/>\
+                 <w:lvlText w:val=\"{text}\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"{}\" \
+                 w:hanging=\"360\"/></w:pPr></w:lvl>",
+                720 * (lvl + 1)
+            );
+        }
+        s.push_str("</w:abstractNum>");
+    }
+    for (i, (ordered, start, level)) in lists.iter().enumerate() {
+        let _ = write!(
+            s,
+            "<w:num w:numId=\"{}\"><w:abstractNumId w:val=\"{}\"/><w:lvlOverride w:ilvl=\"{level}\">\
+             <w:startOverride w:val=\"{start}\"/></w:lvlOverride></w:num>",
+            i + 1,
+            u8::from(*ordered)
+        );
+    }
+    s.push_str("</w:numbering>");
+    s
 }
 
 impl Writer {
@@ -186,7 +234,9 @@ impl Writer {
     }
 
     fn blocks(&mut self, blocks: &[Block], cx: Context) {
-        for b in blocks {
+        for (k, b) in blocks.iter().enumerate() {
+            // A list item's number goes on its first paragraph only.
+            let cx = if k == 0 { cx } else { Context { item: None, task: None, ..cx } };
             self.block(b, cx);
         }
     }
@@ -194,7 +244,7 @@ impl Writer {
     fn block(&mut self, b: &Block, cx: Context) {
         let style = if cx.quote { Some("Quote") } else { None };
         match &b.kind {
-            BlockKind::Paragraph(inl) => self.paragraph(style, inl),
+            BlockKind::Paragraph(inl) => self.paragraph(style, inl, cx),
             BlockKind::Heading { level, content, .. } => {
                 let style = format!("Heading{}", level.clamp(&1, &6));
                 let _ = write!(self.body, "<w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr>");
@@ -219,7 +269,7 @@ impl Writer {
                 }
                 self.body.push_str("</w:p>");
             }
-            BlockKind::Quote(inner) => self.blocks(inner, Context { quote: true }),
+            BlockKind::Quote(inner) => self.blocks(inner, Context { quote: true, ..cx }),
             BlockKind::Container { title, blocks, .. } => {
                 if !title.is_empty() {
                     let bold = Fmt { bold: true, ..Fmt::default() };
@@ -229,22 +279,24 @@ impl Writer {
                 }
                 self.blocks(blocks, cx);
             }
-            // Until they have Word forms of their own: their text.
             BlockKind::List(l) => {
-                for (i, item) in l.items.iter().enumerate() {
-                    let marker = if l.ordered { format!("{}. ", l.start + i as u64) } else { "• ".to_owned() };
+                self.lists.push((l.ordered, l.start, cx.depth));
+                let id = self.lists.len();
+                for item in &l.items {
                     for (j, b) in item.blocks.iter().enumerate() {
-                        if let (0, BlockKind::Paragraph(inl)) = (j, &b.kind) {
-                            self.body.push_str("<w:p>");
-                            run(&mut self.body, &marker, &Fmt::default());
-                            self.inlines(inl, &Fmt::default());
-                            self.body.push_str("</w:p>");
-                        } else {
-                            self.block(b, cx);
-                        }
+                        let first = j == 0;
+                        let inner = Context {
+                            depth: cx.depth + 1,
+                            item: first.then_some((id, cx.depth)),
+                            task: if first { item.task } else { None },
+                            tight: l.tight,
+                            ..cx
+                        };
+                        self.block(b, inner);
                     }
                 }
             }
+            // Until they have Word forms of their own: their text.
             BlockKind::Table(t) => {
                 for row in std::iter::once(&t.header).chain(&t.rows) {
                     self.body.push_str("<w:p>");
@@ -270,10 +322,30 @@ impl Writer {
         }
     }
 
-    fn paragraph(&mut self, style: Option<&str>, inl: &[Inline]) {
-        self.body.push_str("<w:p>");
+    fn paragraph(&mut self, style: Option<&str>, inl: &[Inline], cx: Context) {
+        // In schema order: style, numbering, spacing, indent.
+        let mut ppr = String::new();
         if let Some(s) = style {
-            let _ = write!(self.body, "<w:pPr><w:pStyle w:val=\"{s}\"/></w:pPr>");
+            let _ = write!(ppr, "<w:pStyle w:val=\"{s}\"/>");
+        }
+        if let Some((id, level)) = cx.item {
+            let _ = write!(ppr, "<w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{id}\"/></w:numPr>");
+        }
+        if cx.tight {
+            ppr.push_str("<w:spacing w:after=\"40\"/>");
+        }
+        if cx.item.is_none() && cx.depth > 0 {
+            // A later paragraph of a list item, under its text.
+            let _ = write!(ppr, "<w:ind w:left=\"{}\"/>", 720 * cx.depth);
+        }
+        self.body.push_str("<w:p>");
+        if !ppr.is_empty() {
+            let _ = write!(self.body, "<w:pPr>{ppr}</w:pPr>");
+        }
+        match cx.task {
+            Some(true) => run(&mut self.body, "☑ ", &Fmt::default()),
+            Some(false) => run(&mut self.body, "☐ ", &Fmt::default()),
+            None => {}
         }
         self.inlines(inl, &Fmt::default());
         self.body.push_str("</w:p>");
@@ -480,6 +552,7 @@ mod tests {
                 "docProps/core.xml",
                 "word/_rels/document.xml.rels",
                 "word/styles.xml",
+                "word/numbering.xml",
                 "word/document.xml"
             ]
         );
@@ -505,6 +578,40 @@ mod tests {
         assert!(d.contains("<w:color w:val=\"FF0000\"/></w:rPr><w:t xml:space=\"preserve\">red</w:t>"), "{d}");
         assert!(d.contains("Section 1.1"), "{d}");
         assert!(d.contains("<w:pgSz w:w=\"11906\" w:h=\"16838\"/>"), "{d}");
+    }
+
+    #[test]
+    fn lists_are_word_lists() {
+        let md = "- one\n- two\n  1. deep\n\n3. three\n\n   more\n- [x] done\n";
+        let files = unzip(&to_docx(&parse(md)));
+        let part = |name: &str| files.iter().find(|(n, _)| n == name).unwrap().1.clone();
+        let d = part("word/document.xml");
+        let num =
+            |id: usize, lvl: usize| format!("<w:numPr><w:ilvl w:val=\"{lvl}\"/><w:numId w:val=\"{id}\"/></w:numPr>");
+        assert!(
+            d.contains(&format!(
+                "<w:pPr>{}<w:spacing w:after=\"40\"/></w:pPr><w:r><w:t xml:space=\"preserve\">one",
+                num(1, 0)
+            )),
+            "{d}"
+        );
+        assert!(
+            d.contains(&format!(
+                "{}<w:spacing w:after=\"40\"/></w:pPr><w:r><w:t xml:space=\"preserve\">deep",
+                num(2, 1)
+            )),
+            "{d}"
+        );
+        assert!(d.contains(&format!("<w:pPr>{}</w:pPr><w:r><w:t xml:space=\"preserve\">three", num(3, 0))), "{d}");
+        assert!(d.contains("<w:pPr><w:ind w:left=\"720\"/></w:pPr><w:r><w:t xml:space=\"preserve\">more"), "{d}");
+        assert!(d.contains("☑ </w:t></w:r><w:r><w:t xml:space=\"preserve\">done"), "{d}");
+        let quoted = document("- > a\n  >\n  > b\n");
+        assert_eq!(quoted.matches("<w:numPr>").count(), 1, "{quoted}");
+        let n = part("word/numbering.xml");
+        assert!(n.contains("<w:num w:numId=\"3\"><w:abstractNumId w:val=\"1\"/><w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"3\"/>"), "{n}");
+        assert!(n.contains("<w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/><w:lvlOverride w:ilvl=\"1\">"), "{n}");
+        assert!(part("[Content_Types].xml").contains("/word/numbering.xml"));
+        assert!(part("word/_rels/document.xml.rels").contains("Target=\"numbering.xml\""));
     }
 
     #[test]
