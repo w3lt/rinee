@@ -930,8 +930,19 @@ fn on_menu(ui: Ui, id: &str) {
         "find_next" => ui.find.step(false),
         "find_previous" => ui.find.step(true),
         "copy_rich" => {
-            if !Editor::copy_rich(&ed) {
-                flash(ui, "Couldn't copy.".to_owned());
+            if let Err((html, text)) = Editor::copy_rich(&ed) {
+                spawn_local(async move {
+                    #[derive(Serialize)]
+                    struct Args {
+                        html: String,
+                        text: String,
+                    }
+                    let written = !html.is_empty()
+                        && tauri::invoke::<_, ()>("write_clipboard_html", &Args { html, text }).await.is_ok();
+                    if !written {
+                        flash(ui, "Couldn't copy.".to_owned());
+                    }
+                });
             }
         }
         "paste_plain" => spawn_local(async move {

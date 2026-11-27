@@ -1287,7 +1287,11 @@ impl Editor {
         }
     }
 
-    pub fn copy_rich(ed: &Handle) -> bool {
+    /// Copies the selection, or the whole document, as formatted text.
+    /// When the webview won't copy (WebKit only copies in a user gesture,
+    /// which a menu command sent to the page isn't), gives back the HTML
+    /// and text to put on the clipboard another way.
+    pub fn copy_rich(ed: &Handle) -> Result<(), (String, String)> {
         let root = {
             let mut ed = ed.borrow_mut();
             let range = {
@@ -1314,8 +1318,11 @@ impl Editor {
             .and_then(|f| f.call1(&document, &"copy".into()).ok())
             .is_some_and(|r| r.is_truthy());
         // Left over when the event never came.
-        let sent = ed.borrow_mut().rich_copy.take().is_none();
-        copied && sent
+        match ed.borrow_mut().rich_copy.take() {
+            None if copied => Ok(()),
+            None => Err((String::new(), String::new())),
+            Some((html, text)) => Err((format!("{RINEE_HTML}{html}"), text)),
+        }
     }
 
     fn on_copy(&mut self, e: &ClipboardEvent, cut: bool) {

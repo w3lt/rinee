@@ -815,6 +815,20 @@ try {
     console.log(ok ? "  ok  copy as rich text puts formatted HTML on the clipboard" : `FAIL  rich copy (${JSON.stringify(c)})`);
   }
   {
+    // In the app the menu command reaches the page without a user gesture,
+    // so WebKit fires no copy event; the backend writes the clipboard
+    // instead. (Chrome copies anyway: the event is stopped here.)
+    const src = "# Plan\n\nShip **today**.";
+    await load(src, src.length);
+    await evaluate(`document.addEventListener("copy", e => e.stopImmediatePropagation(), { capture: true, once: true })`);
+    await evaluate(`__listeners["menu"][0]({ payload: "copy_rich" })`);
+    await sleep(50);
+    const a = await evaluate("__args.write_clipboard_html");
+    const ok = a?.text === src && a.html === RINEE + "<h1 id=\"plan\">1 Plan</h1>\n<p>Ship <strong>today</strong>.</p>\n";
+    results.push(ok);
+    console.log(ok ? "  ok  rich copy without a user gesture goes through the backend" : `FAIL  rich copy fallback (${JSON.stringify(a)})`);
+  }
+  {
     const src = "# One\n\n# Two\n\nBody.";
     await load(src, src.indexOf("# Two"), src.length);
     await evaluate(`document.addEventListener("copy", e => {

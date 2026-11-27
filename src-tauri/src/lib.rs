@@ -72,6 +72,15 @@ fn clipboard_text<R: Runtime>(app: tauri::AppHandle<R>) -> Result<String, String
     app.clipboard().read_text().map_err(|e| e.to_string())
 }
 
+/// Puts formatted text on the clipboard, with plain text for apps that
+/// take only that: Copy as Rich Text, which the webview can only do in a
+/// user gesture.
+#[tauri::command]
+fn write_clipboard_html<R: Runtime>(app: tauri::AppHandle<R>, html: String, text: String) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    app.clipboard().write_html(html, Some(text)).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn file_modified(path: String) -> Option<u64> {
     files::modified_ms(Path::new(&path))
@@ -296,6 +305,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         write_file,
         file_modified,
         clipboard_text,
+        write_clipboard_html,
         export_pdf,
         export_docx,
         format_citations,
