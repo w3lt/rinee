@@ -634,6 +634,7 @@ impl Editor {
             numbering: &self.numbering,
             missing_math: Default::default(),
             missing_images: Default::default(),
+            uncited: &self.citations.missing,
         };
         let text = self.buf.text();
         let sel = self.buf.selection().range();
@@ -1191,8 +1192,13 @@ impl Editor {
     /// selected, as formatted text for mail and word processors (with
     /// the Markdown as plain text). False when the copy failed.
     /// The citations rich copies use.
+    /// Keys it lacks are marked in the text.
     pub fn set_citations(&mut self, citations: rinee_core::export::Citations) {
+        let remark = citations.missing != self.citations.missing;
         self.citations = citations;
+        if remark {
+            self.refresh();
+        }
     }
 
     pub fn copy_rich(ed: &Handle) -> bool {
@@ -1283,6 +1289,8 @@ struct Lookup<'a> {
     numbering: &'a refs::Numbering,
     missing_math: RefCell<Vec<(String, bool)>>,
     missing_images: RefCell<Vec<String>>,
+    /// Cited keys the bibliography lacks.
+    uncited: &'a [String],
 }
 
 impl Resources for Lookup<'_> {
@@ -1293,7 +1301,8 @@ impl Resources for Lookup<'_> {
     fn reference(&self, label: &str) -> RefTarget {
         match self.numbering.targets.get(label) {
             Some(t) => RefTarget::Text(t.text.clone()),
-            // A citation, checked when the PDF is made.
+            None if self.uncited.iter().any(|k| k == label) => RefTarget::Uncited,
+            // A citation.
             None if self.numbering.cites => RefTarget::Unknown,
             None => RefTarget::Missing,
         }
