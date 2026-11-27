@@ -153,7 +153,7 @@ fn symbol(name: &str) -> Option<String> {
 fn escape_char(c: &str) -> String {
     match c {
         "{" | "}" | "%" | "_" | "&" | "#" => format!("\\{c}"),
-        "|" => "|".to_owned(),
+        "|" => "\\vert".to_owned(),
         c => c.to_owned(),
     }
 }
@@ -345,8 +345,8 @@ impl Parser {
                 let (n, x) = two(&rows)?;
                 format!("\\sqrt[{n}]{{{x}}}")
             }
-            "abs" => format!("\\left|{}\\right|", one(&rows)?),
-            "norm" => format!("\\left\\|{}\\right\\|", one(&rows)?),
+            "abs" => format!("\\left\\vert {}\\right\\vert", one(&rows)?),
+            "norm" => format!("\\left\\Vert {}\\right\\Vert", one(&rows)?),
             "floor" => format!("\\left\\lfloor {}\\right\\rfloor", one(&rows)?),
             "ceil" => format!("\\left\\lceil {}\\right\\rceil", one(&rows)?),
             "lr" => one(&rows)?,
@@ -417,7 +417,10 @@ mod tests {
         assert_eq!(tex("sin x + cos(y)"), "\\sin x + \\cos(y)");
         assert_eq!(tex("bb(R)^n, bold(v), hat(x)"), "\\mathbb{R}^{n}, \\mathbf{v}, \\hat{x}");
         assert_eq!(tex("x \"if\" x > 0"), "x \\text{if} x > 0");
-        assert_eq!(tex("abs(x) dot.op norm(v)"), "\\left|x\\right| \\cdot \\left\\|v\\right\\|");
+        assert_eq!(
+            tex("abs(x) dot.op norm(v) + |y|"),
+            "\\left\\vert x\\right\\vert \\cdot \\left\\Vert v\\right\\Vert + \\vert y\\vert"
+        );
         assert_eq!(tex("mat(1, 2; 3, 4)"), "\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}");
         assert_eq!(
             tex("f(x) = cases(1 \"if\" x > 0, 0)"),

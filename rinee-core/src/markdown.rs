@@ -118,8 +118,17 @@ impl Writer<'_> {
                         - rest.strip_prefix('\n').map_or(rest, |r| r.strip_prefix('\n').unwrap_or(r)).len();
                     edits.push((b.span.start..end, String::new()));
                 }
-                BlockKind::MathBlock { label: Some(label), .. } => {
-                    if let Some(span) = self.label_span(b, label) {
+                BlockKind::MathBlock { math, label } => {
+                    if let Some(tex) = crate::to_latex::to_latex(math) {
+                        // Numbered as in the PDF.
+                        let tag = self.numbering.blocks.get(&b.span.start).map_or(String::new(), |n| {
+                            format!(" \\tag{{{}}}", n.trim_start_matches('(').trim_end_matches(')'))
+                        });
+                        let at_line_start = b.span.start == 0 || self.src[..b.span.start].ends_with('\n');
+                        let text =
+                            if at_line_start { format!("```math\n{tex}{tag}\n```") } else { format!("$${tex}{tag}$$") };
+                        edits.push((b.span.clone(), text));
+                    } else if let Some(span) = label.as_ref().and_then(|l| self.label_span(b, l)) {
                         edits.push((span, String::new()));
                     }
                 }
@@ -289,6 +298,11 @@ impl Writer<'_> {
                 self.notes.borrow_mut().insert(n, (label.clone(), text));
                 format!("[^{label}]")
             }
+            // As GitHub reads math, when it converts.
+            InlineKind::Math { math, .. } => match crate::to_latex::to_latex(math) {
+                Some(tex) => format!("$`{tex}`$"),
+                None => self.src[i.span.clone()].to_owned(),
+            },
             InlineKind::Highlight(c) => tag("mark", "", c),
             InlineKind::Sub(c) => tag("sub", "", c),
             InlineKind::Sup(c) => tag("sup", "", c),
@@ -409,7 +423,7 @@ mod tests {
         assert_eq!(md("::: warning\nOne.\n\nTwo.\n:::"), "> [!WARNING]\n>\n> One.\n>\n> Two.");
         assert_eq!(
             md("::: theorem Pythagoras {#thm-p}\n$a^2 + b^2 = c^2$\n:::\n\nBy @thm-p.\n"),
-            "> **Theorem 1 (Pythagoras).**\n>\n> $a^2 + b^2 = c^2$\n\nBy Theorem 1.\n"
+            "> **Theorem 1 (Pythagoras).**\n>\n> $`a^{2} + b^{2} = c^{2}`$\n\nBy Theorem 1.\n"
         );
         assert_eq!(md("::: proof\nClear.\n:::\n"), "> *Proof.*\n>\n> Clear. ∎\n");
         assert_eq!(md("One.\n\n\\newpage\n\nTwo.\n"), "One.\n\nTwo.\n");
@@ -450,6 +464,15 @@ mod tests {
             md("Latency\n: The ==delay==.\n\n    More on it.\n: Or a wait.\n\nNext.\n"),
             "**Latency**\n\nThe <mark>delay</mark>.\n\nMore on it.\n\nOr a wait.\n\nNext.\n"
         );
-        assert_eq!(md("$$ x^2 $$ {#eq-x}\n\nBy @eq-x.\n"), "$$ x^2 $$\n\nBy Equation 1.\n");
+        assert_eq!(md("$$ x^2 $$ {#eq-x}\n\nBy @eq-x.\n"), "```math\nx^{2} \\tag{1}\n```\n\nBy Equation 1.\n");
+        // What doesn't convert stays as written, its label gone.
+        assert_eq!(md("$$ foo(x) $$ {#eq-x}\n"), "$$ foo(x) $$\n");
+    }
+
+    #[test]
+    fn math_becomes_latex_as_github_reads_it() {
+        assert_eq!(md("Area $pi r^2$ and $foo(x)$.\n"), "Area $`\\pi r^{2}`$ and $foo(x)$.\n");
+        assert_eq!(md("$$\nsum_(i=1)^n i\n$$\n"), "```math\n\\sum_{i=1}^{n} i\n```\n");
+        assert_eq!(md("> $$ a/b $$\n"), "> $$\\frac{a}{b}$$\n");
     }
 }
