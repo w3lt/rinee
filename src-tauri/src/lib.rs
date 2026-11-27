@@ -198,17 +198,23 @@ fn data_dir<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
 
 /// Keeps a copy of unsaved work (see `recovery`).
 #[tauri::command]
-async fn save_recovery<R: Runtime>(app: tauri::AppHandle<R>, path: Option<String>, text: String) -> Result<(), String> {
+async fn save_recovery<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    window: tauri::Window<R>,
+    path: Option<String>,
+    text: String,
+) -> Result<(), String> {
     let dir = data_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || recovery::save(&dir, &recovery::Recovery { path, text }))
+    let label = window.label().to_owned();
+    tauri::async_runtime::spawn_blocking(move || recovery::save(&dir, &label, &recovery::Recovery { path, text }))
         .await
         .map_err(|e| e.to_string())?
 }
 
 /// The copy of unsaved work left by a previous run, if any.
 #[tauri::command]
-fn take_recovery<R: Runtime>(app: tauri::AppHandle<R>) -> Option<recovery::Recovery> {
-    recovery::load(&data_dir(&app).ok()?)
+fn take_recovery<R: Runtime>(app: tauri::AppHandle<R>, window: tauri::Window<R>) -> Option<recovery::Recovery> {
+    recovery::load(&data_dir(&app).ok()?, window.label())
 }
 
 /// Puts a document at the top of File > Open Recent.
@@ -277,9 +283,9 @@ fn on_menu<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) {
 }
 
 #[tauri::command]
-fn clear_recovery<R: Runtime>(app: tauri::AppHandle<R>) {
+fn clear_recovery<R: Runtime>(app: tauri::AppHandle<R>, window: tauri::Window<R>) {
     if let Ok(dir) = data_dir(&app) {
-        recovery::clear(&dir);
+        recovery::clear(&dir, window.label());
     }
 }
 
