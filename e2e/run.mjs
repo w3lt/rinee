@@ -463,6 +463,19 @@ try {
     await key("Tab");
   }, refDoc + "@eq-t‸");
 
+  const linkDoc = "# Intro {#sec-intro}\n\n## Next steps\n\n## Costs\n\nSee ";
+  await test("typing a #link suggests headings, Enter takes one", linkDoc + "‸", async () => {
+    await type("[the plan](#ne");
+    await sleep(80);
+    await expectEq(
+      "[...document.querySelectorAll('.completion li')].map(li => [...li.children].map(c => c.textContent).join(' ')).join(' / ')",
+      "next-steps Next steps",
+    );
+    await key("Enter");
+    await sleep(30);
+    await expectEq("document.querySelectorAll('.completion').length", 0);
+  }, linkDoc + "[the plan](#next-steps‸)");
+
   console.log("outline");
   await test("the outline lists sections and jumps to them", "# A\n\ntext\n\n## B\n\nmore|", async () => {
     await key("o", { cmd: true, shift: true });
