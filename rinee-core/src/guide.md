@@ -50,7 +50,8 @@ use Insert › Image:
 # Structure {#sec-structure}
 
 Label a heading, table, figure or equation with `{#label}`, then refer to it
-with `@label`: @sec-math, @tbl-speed. Typing `@` suggests labels.
+with `@label`: @sec-math, @tbl-speed. Typing `@` suggests labels
+and bibliography keys.
 
 ::: tip Callouts
 `::: note`, `tip`, `warning` and `important` boxes take an optional title.
