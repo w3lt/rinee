@@ -669,6 +669,24 @@ try {
     console.log(ok ? "  ok  an exported page finds the document's images" : `FAIL  export HTML images (${a?.text?.match(/<img[^>]*>/)})`);
   }
 
+  console.log("auto save");
+  {
+    await reloadApp({ disk: "draft" });
+    await openFile("/docs/auto.md");
+    await evaluate("wasmBindings.rinee_select(5, 5)");
+    await type("!");
+    await sleep(2600);
+    const before = await evaluate("__calls.filter(c => c === 'write_file').length");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_auto_save" })`);
+    await type("?");
+    await sleep(2600);
+    const a = await evaluate("__args.write_file");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_auto_save" })`);
+    const ok = before === 0 && a?.path === "/docs/auto.md" && a.text === "draft!?";
+    results.push(ok);
+    console.log(ok ? "  ok  auto save saves a document after a pause, only when on" : `FAIL  auto save (${before}, ${JSON.stringify(a)})`);
+  }
+
   console.log("recent documents");
   {
     await reloadApp({ disk: "text" });
