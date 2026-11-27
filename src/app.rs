@@ -661,6 +661,18 @@ pub fn App() -> impl IntoView {
     // Only changes to the headings or the current section redraw the outline.
     let outline = Memo::new(move |_| ui.status.with(|s| s.outline.clone()));
     let section = Memo::new(move |_| ui.status.with(|s| s.section));
+    let completion = Memo::new(move |_| ui.status.with(|s| s.completion.clone()));
+    // Where to show it: below the caret, once the frame's layout settled.
+    let completion_at = RwSignal::new(None::<(f64, f64)>);
+    Effect::new(move |_| {
+        if completion.with(Option::is_some) {
+            request_animation_frame(move || {
+                completion_at.set(crate::editor::caret_rect().map(|r| (r.left(), r.bottom())));
+            });
+        } else {
+            completion_at.set(None);
+        }
+    });
     let find = ui.find;
 
     let _focus = window_event_listener(leptos::ev::focus, move |_| spawn_local(check_disk(ui)));
@@ -909,6 +921,34 @@ pub fn App() -> impl IntoView {
                     </div>
                 </div>
             </Show>
+            {move || {
+                let (x, y) = completion_at.get()?;
+                completion.get().map(|c| {
+                    let style = format!("left:{x}px;top:{}px", y + 4.0);
+                    view! {
+                        <ul class="completion" style=style role="listbox" aria-label="References">
+                            {c.items
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, (label, text))| {
+                                    view! {
+                                        <li role="option" class:selected=i == c.selected aria-selected=(i == c.selected).to_string()
+                                            on:mousedown=move |ev| {
+                                                ev.prevent_default();
+                                                if let Some(ed) = editor() {
+                                                    ed.borrow_mut().accept_completion(i);
+                                                }
+                                            }>
+                                            <span class="completion-label">{label}</span>
+                                            <span class="completion-text">{text}</span>
+                                        </li>
+                                    }
+                                })
+                                .collect_view()}
+                        </ul>
+                    }
+                })
+            }}
             <footer class="status">
                 <span class="status-file">
                     {move || ui.file_name.get()}

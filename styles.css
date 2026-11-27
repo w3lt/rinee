@@ -78,6 +78,46 @@ body {
   overflow-x: hidden;
 }
 
+/* ---- reference completion ---- */
+
+.completion {
+  position: fixed;
+  z-index: 20;
+  min-width: 220px;
+  max-width: 360px;
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--bg);
+  border: 1px solid var(--faint);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+.completion li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.completion li.selected {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+}
+.completion-label {
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.completion-text {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 /* ---- outline ---- */
 
 .outline {
