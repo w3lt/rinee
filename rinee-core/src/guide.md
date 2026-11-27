@@ -80,11 +80,16 @@ Front matter between `---` lines sets `title`, `subtitle`, `author`,
 `bibliography: refs.bib`, `@key` cites an entry of that file in the PDF; `citation-style: apa` changes
 how.
 
+`\newpage` on a line of its own starts a new page in the PDF and Word
+file, as here:
+
+\newpage
+
 ```rust
 fn main() {
     println!("Code blocks are highlighted.");
 }
 ```
 
-⇧⌘E exports to PDF, ⌥⌘C copies as rich text for mail, and the Insert menu
-adds tables, math, callouts and more.
+⇧⌘E exports to PDF, ⌥⌘C copies as rich text for mail, ⌘/ shows all the
+Markdown at once, and the Insert menu adds tables, math, callouts and more.
