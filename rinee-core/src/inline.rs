@@ -457,6 +457,11 @@ impl<'a> Parser<'a> {
     }
 
     fn autolink(&mut self, i: usize) -> usize {
+        // `<br>` breaks the line, as in tables, where a line can't end.
+        if let Some(len) = br_tag(&self.v[i..]) {
+            self.node(InlineKind::HardBreak, i..i + len);
+            return i + len;
+        }
         let rest = &self.v[i + 1..];
         if let Some(p) = rest.find(['>', '<', ' ', '\n']).filter(|&p| rest.as_bytes()[p] == b'>') {
             let inner = &rest[..p];
@@ -495,6 +500,22 @@ impl<'a> Parser<'a> {
         self.text(i..i + 1);
         i + 1
     }
+}
+
+/// The length of a `<br>`, `<br/>` or `<br />` (any case) starting `s`.
+fn br_tag(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    if b.len() < 4 || !b[1..3].eq_ignore_ascii_case(b"br") {
+        return None;
+    }
+    let mut j = 3;
+    while b.get(j) == Some(&b' ') {
+        j += 1;
+    }
+    if b.get(j) == Some(&b'/') {
+        j += 1;
+    }
+    (b.get(j) == Some(&b'>')).then_some(j + 1)
 }
 
 fn run_len(b: &[u8], i: usize, ch: u8) -> usize {
@@ -779,6 +800,12 @@ mod tests {
         assert_eq!(show(&parse("~~gone~~ ==hot==")), "<del gone> <mark hot>");
         assert_eq!(show(&parse("a == b")), "a == b");
         assert_eq!(show(&parse("~~a~")), "~~a~");
+    }
+
+    #[test]
+    fn br_tags_break_lines() {
+        assert_eq!(show(&parse("a<br>b<BR/>c<br />d")), "a<br>b<br>c<br>d");
+        assert_eq!(show(&parse("a<brx> <b>")), "a<brx> <b>");
     }
 
     #[test]

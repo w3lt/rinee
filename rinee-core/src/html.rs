@@ -543,6 +543,12 @@ impl Renderer<'_> {
                 self.run(span.start + 1..span.end, "");
                 self.out.push_str("</span>");
             }
+            // `<br>`: the tag, a line break where the caret is away.
+            InlineKind::HardBreak if !self.src[span.clone()].ends_with('\n') => {
+                let _ = write!(self.out, "<span class=\"i hb tag{}\">", self.on(&span));
+                self.run(span, "mk");
+                self.out.push_str("</span>");
+            }
             InlineKind::HardBreak => {
                 let _ = write!(self.out, "<span class=\"i hb{}\">", self.on(&span));
                 self.run(span.start..span.end - 1, "mk");

@@ -539,6 +539,12 @@ code.i {
   color: transparent;
 }
 
+/* `<br>`: hidden as a tag, shown as the line break it makes. */
+.i.hb.tag:not(.on)::after {
+  content: "\A";
+  white-space: pre;
+}
+
 /* Link definitions: reference material, not text the reader sees. */
 .b.linkdef {
   color: var(--muted);

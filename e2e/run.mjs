@@ -572,6 +572,14 @@ try {
     await expectEq("document.querySelector('.b.linkdef')?.textContent", "[D]: https://d.example");
   }, "See [the docs][d].\n\n[D]: https://d.example|");
 
+  await test("<br> breaks the line, its tag shown only at the caret", "|One<br>two", async () => {
+    const look = "(() => { const t = document.querySelector('.i.hb.tag'); return [t.classList.contains('on'), getComputedStyle(t, '::after').content !== 'none', getComputedStyle(t.querySelector('.mk')).display].join(); })()";
+    await expectEq(look, "false,true,none");
+    for (let i = 0; i < 3; i++) await key("ArrowRight");
+    await sleep(30);
+    await expectEq(look, "true,false,inline");
+  }, "One|<br>two");
+
   await test("a footnote with no note is marked, until it has one", "See[^n].\n\n|", async () => {
     const title = "document.querySelector('.i.fnref')?.title";
     await expectEq(title, "No such footnote");

@@ -34,6 +34,7 @@ in place.
 | Environments | `::: theorem`, `lemma`, `definition`, `proof`, `example`, numbered and referenceable |
 | Definition lists | A term on its own line, then `: ` and its definition (several may follow); indent further paragraphs 4 spaces |
 | Footnotes | `[^id]` in text, `[^id]: …` anywhere; away from the caret the reference reads as its number, as in the PDF, and shows the note on hover; one with no note is underlined in red (the PDF would drop it); `^[text]` writes a short note in place |
+| Line breaks | Two spaces or `\` at a line's end, or `<br>` anywhere, as in a table cell |
 | Task lists | `- [ ] todo`, `- [x] done` |
 | Page breaks | `\newpage` (or `\pagebreak`) on a line of its own starts a new page in the PDF and Word file; the editor shows a dashed line |
 | Code | fenced blocks with a language |
