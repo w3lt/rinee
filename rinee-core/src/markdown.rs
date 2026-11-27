@@ -6,11 +6,13 @@ use std::collections::HashMap;
 use crate::ast::{Block, BlockKind, ContainerKind, Document, Inline, InlineKind, Span};
 use crate::refs::Numbering;
 
-/// The document as Markdown other tools read.
-pub fn export(src: &str, doc: &Document) -> String {
+/// The document as Markdown other tools read, image paths rewritten by
+/// `image_url` (to be found from where the file is saved).
+pub fn export(src: &str, doc: &Document, image_url: &dyn Fn(&str) -> String) -> String {
     let w = Writer {
         src,
         doc,
+        image_url,
         numbering: crate::refs::numbering(doc),
         slugs: crate::outline::slugs(doc).into_iter().collect(),
         footnote_ids: footnote_ids(&doc.blocks),
@@ -82,6 +84,7 @@ fn apply(src: &str, range: Span, mut edits: Vec<(Span, String)>) -> String {
 struct Writer<'a> {
     src: &'a str,
     doc: &'a Document,
+    image_url: &'a dyn Fn(&str) -> String,
     numbering: Numbering,
     /// Each heading's GitHub anchor, by where it starts.
     slugs: HashMap<usize, String>,
@@ -257,10 +260,11 @@ impl Writer<'_> {
                     .iter()
                     .find(|(k, v)| k == "width" && v.trim_end_matches('%').parse::<f32>().is_ok())
                     .map(|(_, v)| v);
+                let new_url = (self.image_url)(url);
                 match width {
-                    Some(w) => format!("<img src=\"{}\" alt=\"{}\" width=\"{w}\">", attr(url), attr(alt)),
-                    None if self.src[i.span.clone()].ends_with('}') => {
-                        let url = if url.contains(' ') { format!("<{url}>") } else { url.clone() };
+                    Some(w) => format!("<img src=\"{}\" alt=\"{}\" width=\"{w}\">", attr(&new_url), attr(alt)),
+                    None if self.src[i.span.clone()].ends_with('}') || new_url != *url => {
+                        let url = if new_url.contains(' ') { format!("<{new_url}>") } else { new_url };
                         format!("![{alt}]({url})")
                     }
                     None => self.src[i.span.clone()].to_owned(),
@@ -344,7 +348,14 @@ mod tests {
     use super::*;
 
     fn md(src: &str) -> String {
-        export(src, &crate::parse(src))
+        export(src, &crate::parse(src), &|u| u.to_owned())
+    }
+
+    #[test]
+    fn image_paths_are_rewritten() {
+        let src = "![A](a.png)\n\nSee ![b](b.png) here.\n";
+        let out = export(src, &crate::parse(src), &|u| format!("../doc/{u}"));
+        assert_eq!(out, "![A](../doc/a.png)\n\n*Figure 1: A*\n\nSee ![b](../doc/b.png) here.\n");
     }
 
     #[test]

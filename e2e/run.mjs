@@ -1241,6 +1241,28 @@ try {
     console.log(ok ? "  ok  export HTML saves a web page" : `FAIL  export HTML (${JSON.stringify(a)?.slice(0, 200)})`);
   }
   {
+    await reloadApp({ disk: "# Plan {#sec-plan}\n\nA ==key== point, see @sec-plan.\n\n![Chart](img/a.png)\n", savePath: "/docs/out/plan.md" });
+    await openFile("/docs/plan.rin");
+    await evaluate(`__listeners["menu"][0]({ payload: "export_markdown" })`);
+    await sleep(100);
+    const a = await evaluate("__args.write_file");
+    const name = await evaluate("__args.dialog_save?.defaultPath");
+    const ok = !!a && a.path === "/docs/out/plan.md" && name === "/docs/plan.md"
+      && a.text === "# Plan\n\nA <mark>key</mark> point, see [Section 1](#plan).\n\n![Chart](../img/a.png)\n\n*Figure 1: Chart*\n";
+    results.push(ok);
+    console.log(ok ? "  ok  export Markdown saves standard Markdown" : `FAIL  export Markdown (${name} ${JSON.stringify(a)?.slice(0, 300)})`);
+  }
+  {
+    await reloadApp({ disk: "Notes", savePath: null });
+    await openFile("/docs/plan.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "export_markdown" })`);
+    await sleep(100);
+    const name = await evaluate("__args.dialog_save?.defaultPath");
+    const ok = name === "/docs/plan (exported).md";
+    results.push(ok);
+    console.log(ok ? "  ok  a Markdown document isn't offered its own file to export over" : `FAIL  export Markdown name (${name})`);
+  }
+  {
     await reloadApp({ disk: "Chart: ![](img/a.png)", savePath: "/docs/site/page.html" });
     await openFile("/docs/notes/plan.md");
     await evaluate(`__listeners["menu"][0]({ payload: "export_html" })`);

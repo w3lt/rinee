@@ -120,6 +120,8 @@ struct FileDialogOptions {
 pub const MARKDOWN: (&str, &[&str]) = ("rinee or Markdown", &["rin", "md", "markdown", "txt"]);
 pub const PDF: (&str, &[&str]) = ("PDF", &["pdf"]);
 pub const HTML: (&str, &[&str]) = ("Web Page", &["html", "htm"]);
+
+pub const STANDARD_MARKDOWN: (&str, &[&str]) = ("Markdown", &["md", "markdown"]);
 pub const DOCX: (&str, &[&str]) = ("Word Document", &["docx"]);
 pub const TYPST: (&str, &[&str]) = ("Typst", &["typ"]);
 pub const IMAGES: (&str, &[&str]) = ("Images", &["png", "jpg", "jpeg", "gif", "svg", "webp"]);

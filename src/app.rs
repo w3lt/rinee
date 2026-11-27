@@ -779,6 +779,36 @@ async fn export_html(ui: Ui) {
     }
 }
 
+/// Saves the document as Markdown other tools read, rinee's own syntax
+/// rewritten.
+async fn export_markdown(ui: Ui) {
+    let Some(ed) = editor() else { return };
+    // A document saved as Markdown isn't offered its own file.
+    let doc_path = ed.borrow().path().map(str::to_owned);
+    let mut name = current_default_name(".md");
+    if doc_path.as_deref() == Some(name.as_str()) {
+        name = current_default_name(" (exported).md");
+    }
+    let Some(out) = tauri::pick_save(tauri::STANDARD_MARKDOWN, Some(name), "Export Markdown").await else { return };
+    let text = ed.borrow().text().to_owned();
+    let md = rinee_core::markdown::export(&text, &rinee_core::parse(&text), &|url| match &doc_path {
+        Some(doc) => rinee_core::export::rebase_image(url, doc, &out),
+        None => url.to_owned(),
+    });
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Args<'a> {
+        path: &'a str,
+        text: &'a str,
+        expected_modified: Option<u64>,
+    }
+    let args = Args { path: &out, text: &md, expected_modified: None };
+    match tauri::invoke::<_, Option<u64>>("write_file", &args).await {
+        Ok(_) => flash(ui, format!("Exported {}", file_name(Some(&out)))),
+        Err(e) => tauri::show_error("Markdown export failed", &e).await,
+    }
+}
+
 /// Saves the document as a Word file.
 async fn export_docx(ui: Ui) {
     let Some(ed) = editor() else { return };
@@ -1019,6 +1049,7 @@ fn on_menu(ui: Ui, id: &str) {
         "export_pdf" => spawn_local(export_pdf(ui, false)),
         "export_pdf_again" => spawn_local(export_pdf(ui, true)),
         "export_html" => spawn_local(export_html(ui)),
+        "export_markdown" => spawn_local(export_markdown(ui)),
         "show_in_folder" => spawn_local(show_in_folder(ui)),
         "revert" => spawn_local(revert(ui)),
         "export_docx" => spawn_local(export_docx(ui)),
