@@ -137,6 +137,10 @@ pub struct Editor {
     /// The last selection sync moved a position across hidden syntax, so
     /// the DOM caret must be put back where the buffer says.
     selection_resolved: bool,
+    /// A navigation key was pressed: the selection change it brings
+    /// scrolls to the caret, since re-rendering for it can lose WebKit's
+    /// own scroll (⌘↑ to a heading left the view at the bottom).
+    key_moved: bool,
     /// The DOM selection as last read or set; a different one means a
     /// `selectionchange` is still on its way.
     dom_selection: std::cell::RefCell<Option<DomSelection>>,
@@ -189,6 +193,7 @@ impl Editor {
                 composing: None,
                 pointer_down: false,
                 selection_resolved: false,
+                key_moved: false,
                 dom_selection: Default::default(),
                 rich_copy: None,
                 citations: Default::default(),
@@ -1125,11 +1130,11 @@ impl Editor {
         // Keys pressed in quick succession can arrive before the
         // `selectionchange` of the previous one: catch up first, so the
         // browser moves the caret through the syntax that move revealed.
-        if (key.starts_with("Arrow") || matches!(key.as_str(), "Home" | "End" | "PageUp" | "PageDown"))
-            && dom_selection() != *self.dom_selection.borrow()
-        {
+        let navigation = key.starts_with("Arrow") || matches!(key.as_str(), "Home" | "End" | "PageUp" | "PageDown");
+        if navigation && dom_selection() != *self.dom_selection.borrow() {
             self.on_selection_change();
         }
+        self.key_moved = navigation;
         let cmd = e.meta_key() || e.ctrl_key();
         if key == "Tab" && !cmd && !e.alt_key() {
             e.prevent_default();
@@ -1194,6 +1199,9 @@ impl Editor {
         let replaced = self.render();
         if replaced || self.selection_resolved {
             self.apply_selection();
+        }
+        if std::mem::take(&mut self.key_moved) {
+            self.scroll_to_caret();
         }
         // Moving away from the reference being typed closes its completion.
         let head = self.buf.selection();
@@ -1557,7 +1565,12 @@ fn install_listeners(ed: &Handle) {
     let me = w.clone();
     listen(&root, "keydown", move |e: KeyboardEvent| with(&me, |ed| ed.on_keydown(&e)));
     let me = w.clone();
-    listen(&root, "mousedown", move |_: MouseEvent| with(&me, |ed| ed.pointer_down = true));
+    listen(&root, "mousedown", move |_: MouseEvent| {
+        with(&me, |ed| {
+            ed.pointer_down = true;
+            ed.key_moved = false;
+        })
+    });
     let me = w.clone();
     listen(&doc, "mouseup", move |_: MouseEvent| with(&me, |ed| ed.on_pointer_up()));
     let me = w.clone();

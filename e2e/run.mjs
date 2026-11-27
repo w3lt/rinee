@@ -152,11 +152,18 @@ const KEYS = {
   "0": { code: "Digit0", keyCode: 48 },
 };
 
-async function key(name, { shift = false, alt = false, cmd = false } = {}) {
+/** `commands` are the macOS editing commands the key stands for, which
+ * Chrome needs spelled out for keys sent this way (e.g. ⌘↑). */
+async function key(name, { shift = false, alt = false, cmd = false, commands } = {}) {
   const k = KEYS[name];
   const modifiers = (shift ? 8 : 0) | (alt ? 1 : 0) | (cmd ? (process.platform === "darwin" ? 4 : 2) : 0);
   const base = { key: name, code: k.code, windowsVirtualKeyCode: k.keyCode, modifiers };
-  await send("Input.dispatchKeyEvent", { type: "keyDown", ...base, text: shift && name === "Enter" ? "\r" : k.text });
+  await send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    ...base,
+    text: shift && name === "Enter" ? "\r" : k.text,
+    ...(commands && { commands }),
+  });
   await send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
   await sleep(10);
 }
@@ -1085,6 +1092,35 @@ try {
     const ok = Math.abs(offset) <= 12 && Math.abs(plain) > 100;
     results.push(ok);
     console.log(ok ? "  ok  typewriter mode keeps the typed line at the middle" : `FAIL  typewriter mode (caret ${offset}px from the middle; ${plain}px without it)`);
+  }
+
+  {
+    // Jumping to the start or end reveals that block's syntax, and the
+    // view must still follow the caret there. (WebKit lost it; Chrome kept
+    // it even then.)
+    await reloadApp();
+    const paras = Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
+    const doc = `# Title\n\n${paras}\n\nThe **end**.`;
+    const visible = `(() => {
+      const r = getSelection().getRangeAt(0).getBoundingClientRect();
+      const v = document.querySelector('.editor').parentElement.getBoundingClientRect();
+      return r.top >= v.top && r.bottom <= v.bottom;
+    })()`;
+    const scroller = "document.querySelector('.editor').parentElement";
+    await load(doc, doc.length);
+    await evaluate(`${scroller}.scrollTop = ${scroller}.scrollHeight`);
+    await key("ArrowUp", { cmd: true, commands: ["MoveToBeginningOfDocument"] });
+    await sleep(100);
+    const top = await evaluate(visible);
+    // In the heading's text, its marks hidden.
+    const atStart = (await state()).sel[0] <= 2;
+    await evaluate(`${scroller}.scrollTop = 0`);
+    await key("ArrowDown", { cmd: true, commands: ["MoveToEndOfDocument"] });
+    await sleep(100);
+    const bottom = await evaluate(visible);
+    const ok = top && bottom && atStart;
+    results.push(ok);
+    console.log(ok ? "  ok  the view follows the caret to the start and end" : `FAIL  view follows caret (start ${atStart}: ${top}, end: ${bottom})`);
   }
 
   await test("Format > Table inserts a column to type in", "| Tool | Time |\n|---|---|\n| Ours‸ | 1.2s |", async () => {
