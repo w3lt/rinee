@@ -11,8 +11,20 @@ use crate::refs::{Numbering, numbering};
 
 /// The document's body as an HTML fragment.
 pub fn to_html(doc: &Document) -> String {
-    let mut w = Writer { numbering: numbering(doc), footnotes: Vec::new(), defs: HashMap::new(), out: String::new() };
-    collect_footnotes(&doc.blocks, &mut w.defs);
+    write_html(doc, numbering(doc), doc)
+}
+
+/// HTML for `part`, the text of `whole` from byte `offset` on (a copied
+/// selection): numbers, references and footnotes read as in the whole.
+pub fn to_html_part(whole: &Document, offset: usize, part: &Document) -> String {
+    let mut n = numbering(whole);
+    n.blocks = n.blocks.into_iter().filter_map(|(at, label)| Some((at.checked_sub(offset)?, label))).collect();
+    write_html(part, n, whole)
+}
+
+fn write_html(doc: &Document, numbering: Numbering, footnotes_from: &Document) -> String {
+    let mut w = Writer { numbering, footnotes: Vec::new(), defs: HashMap::new(), out: String::new() };
+    collect_footnotes(&footnotes_from.blocks, &mut w.defs);
     w.blocks(&doc.blocks);
     w.footnotes();
     w.out
@@ -375,6 +387,17 @@ mod tests {
             ),
             "{out}"
         );
+    }
+
+    #[test]
+    fn copied_parts_keep_the_whole_documents_numbers() {
+        let src = "# One\n\n# Two {#sec-two}\n\nSee @tbl-t[^n].\n\n# Three\n\n| a |\n|---|\n| 1 |\n: T {#tbl-t}\n\n[^n]: Note.\n";
+        let from = src.find("# Two").unwrap();
+        let to = src.find("# Three").unwrap();
+        let out = to_html_part(&parse(src), from, &parse(&src[from..to]));
+        assert!(out.starts_with("<h1 id=\"sec-two\">2 Two</h1>"), "{out}");
+        assert!(out.contains("See <a href=\"#tbl-t\">Table 1</a><sup>"), "{out}");
+        assert!(out.contains("<li id=\"fn-n\">Note.\n</li>"), "{out}");
     }
 
     #[test]
