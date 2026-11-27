@@ -78,7 +78,8 @@ const MAX_PAINTED_MATCHES: usize = 1000;
 enum Res {
     Pending,
     Ready(String),
-    Failed,
+    /// Why it failed.
+    Failed(String),
 }
 
 /// Formatting commands from the menu or shortcuts.
@@ -665,7 +666,7 @@ impl Editor {
                     tauri::invoke("render_math", &Args { math: &key.0, display: key.1 }).await;
                 if let Some(ed) = me.upgrade() {
                     let mut ed = ed.borrow_mut();
-                    ed.math.insert(key, r.map_or(Res::Failed, Res::Ready));
+                    ed.math.insert(key, r.map_or_else(Res::Failed, Res::Ready));
                     ed.refresh();
                 }
             });
@@ -688,7 +689,7 @@ impl Editor {
                     tauri::invoke("image_src", &Args { doc_path: doc_path.as_deref(), url: &url }).await;
                 if let Some(ed) = me.upgrade() {
                     let mut ed = ed.borrow_mut();
-                    ed.images.insert(url, r.map_or(Res::Failed, Res::Ready));
+                    ed.images.insert(url, r.map_or_else(Res::Failed, Res::Ready));
                     ed.refresh();
                 }
             });
@@ -1163,6 +1164,13 @@ impl Resources for Lookup<'_> {
                 self.missing_math.borrow_mut().push(key);
                 None
             }
+        }
+    }
+
+    fn math_error(&self, math: &str, display: bool) -> Option<String> {
+        match self.math.get(&(math.to_owned(), display)) {
+            Some(Res::Failed(error)) => Some(error.clone()),
+            _ => None,
         }
     }
 

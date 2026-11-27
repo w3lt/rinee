@@ -78,6 +78,14 @@ body {
   overflow-x: hidden;
 }
 
+/* A formula Typst could not render; the reason is its tooltip. */
+.math-error {
+  text-decoration: underline wavy #d1242f;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+  cursor: help;
+}
+
 /* ---- reference completion ---- */
 
 .completion {
