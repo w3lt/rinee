@@ -27,6 +27,9 @@ pub struct Numbering {
     /// Whether the front matter names a bibliography, so that an `@key`
     /// matching no label cites one of its entries.
     pub cites: bool,
+    /// Each referenced footnote's number, counted in reading order as the
+    /// PDF counts them, and its text.
+    pub footnotes: HashMap<String, (usize, String)>,
 }
 
 /// All reference targets by label. Headings are numbered unless the front
@@ -45,6 +48,14 @@ pub fn numbering(doc: &Document) -> Numbering {
     let mut c = Counters { numbered, words: crate::locale::of(doc), ..Counters::default() };
     c.walk(&doc.blocks);
     c.out.cites = doc.front_matter.as_ref().and_then(|f| f.get("bibliography")).is_some_and(|v| !v.trim().is_empty());
+    // The walk that finds citations meets the footnotes as the PDF does.
+    let mut cited = Cited { numbering: &c.out, notes: HashMap::new(), visited: Vec::new(), out: Vec::new() };
+    cited.collect(&doc.blocks);
+    cited.blocks(&doc.blocks);
+    let footnotes = (cited.visited.iter().enumerate())
+        .map(|(i, &id)| (id.to_owned(), (i + 1, crate::ast::readable_blocks(cited.notes[id]))))
+        .collect();
+    c.out.footnotes = footnotes;
     c.out
 }
 
@@ -241,6 +252,18 @@ impl Counters {
 mod tests {
     use super::*;
     use crate::parse;
+
+    #[test]
+    fn footnotes_are_numbered_as_read() {
+        let n = numbering(&crate::parse(
+            "Later[^b] and first?[^a] Again[^b].\n\n[^a]: The *a* note.[^c]\n[^b]: B.\n[^c]: Inside.\n[^d]: Unused.\n\nMissing[^x].",
+        ));
+        let get = |id: &str| n.footnotes.get(id).cloned();
+        assert_eq!(get("b"), Some((1, "B.".to_owned())));
+        assert_eq!(get("a"), Some((2, "The a note.".to_owned())));
+        assert_eq!(get("c"), Some((3, "Inside.".to_owned())));
+        assert_eq!((get("d"), get("x")), (None, None));
+    }
 
     fn text(src: &str, label: &str) -> Option<String> {
         targets(&parse(src)).get(label).map(|t| t.text.clone())

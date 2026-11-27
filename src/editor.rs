@@ -690,8 +690,13 @@ impl Editor {
             let numbering = refs::numbering(&self.doc);
             // What references read as may have changed anywhere. (Block
             // numbers are part of each piece's cache key.)
-            if numbering.targets != self.numbering.targets || numbering.cites != self.numbering.cites {
+            let (new, old) = (&numbering.footnotes, &self.numbering.footnotes);
+            let renumbered = new.len() != old.len() || new.iter().any(|(k, v)| old.get(k).map(|o| o.0) != Some(v.0));
+            if numbering.targets != self.numbering.targets || numbering.cites != self.numbering.cites || renumbered {
                 self.piece_cache.clear();
+            } else if numbering.footnotes != self.numbering.footnotes {
+                // Only a note's text changed: redraw what refers to notes.
+                self.piece_cache.retain(|k, _| !k.1.contains("[^"));
             }
             self.numbering = numbering;
             let anchors = outline::anchors(&self.doc);
@@ -1491,6 +1496,10 @@ impl Resources for Lookup<'_> {
             None if self.numbering.cites => RefTarget::Unknown,
             None => RefTarget::Missing,
         }
+    }
+
+    fn footnote(&self, id: &str) -> Option<(usize, String)> {
+        self.numbering.footnotes.get(id).cloned()
     }
 
     fn math_svg(&self, math: &str, display: bool) -> Option<String> {

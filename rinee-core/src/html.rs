@@ -39,6 +39,11 @@ pub trait Resources {
         RefTarget::Unknown
     }
 
+    /// The number of footnote `id` and its text, when it has a definition.
+    fn footnote(&self, _id: &str) -> Option<(usize, String)> {
+        None
+    }
+
     /// Whether a heading has `anchor` as its label or slug, for `#anchor`
     /// links (see `outline::anchors`).
     fn has_anchor(&self, _anchor: &str) -> bool {
@@ -585,7 +590,20 @@ impl Renderer<'_> {
                     self.out.push_str("</span>");
                 }
             },
-            InlineKind::FootnoteRef(_) => self.run(span, "fnref"),
+            // Away from the caret it reads as its number, its text on hover.
+            InlineKind::FootnoteRef(id) => match self.res.footnote(id) {
+                Some((n, text)) => {
+                    let _ = write!(
+                        self.out,
+                        "<span class=\"i fnref{}\" data-ref=\"{n}\" title=\"{}\">",
+                        self.on(&span),
+                        escape(&text)
+                    );
+                    self.run(span, "mk");
+                    self.out.push_str("</span>");
+                }
+                None => self.run(span, "fnref"),
+            },
         }
     }
 }
@@ -734,6 +752,9 @@ mod tests {
         fn number(&self, start: usize) -> Option<String> {
             Some(format!("N{start}"))
         }
+        fn footnote(&self, id: &str) -> Option<(usize, String)> {
+            (id == "1").then(|| (1, "Foot & \"more\"".into()))
+        }
         fn reference(&self, label: &str) -> RefTarget {
             match label {
                 "h" => RefTarget::Text("Section 1".into()),
@@ -807,6 +828,23 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<span class=\"i link\" data-href=\"https://x.org/#gone\">"), "{html}");
+    }
+
+    #[test]
+    fn footnote_references_read_as_their_number() {
+        let src = "A[^1] b[^none].\n\n[^1]: Foot\n";
+        let away = render(src, &parse(src), src.len()..src.len(), &All);
+        assert!(
+            away[0].html.contains(
+                "<span class=\"i fnref\" data-ref=\"1\" title=\"Foot &amp; &quot;more&quot;\"><span class=\"mk\" data-o=\"1\">[^1]</span></span>"
+            ),
+            "{}",
+            away[0].html
+        );
+        // Without a definition it stays as written.
+        assert!(away[0].html.contains("<span class=\"fnref\" data-o=\"7\">[^none]</span>"), "{}", away[0].html);
+        let near = render(src, &parse(src), 2..2, &All);
+        assert!(near[0].html.contains("<span class=\"i fnref on\" data-ref=\"1\""), "{}", near[0].html);
     }
 
     #[test]

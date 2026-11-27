@@ -30,7 +30,7 @@ in place.
 | Figures | `![Caption](image.png){width=60% #fig-x}` alone in a paragraph; the size and the label are both optional |
 | Callouts | `::: note`, `tip`, `warning`, `important`, with an optional title: `::: tip Recommendation` … `:::` |
 | Environments | `::: theorem`, `lemma`, `definition`, `proof`, `example`, numbered and referenceable |
-| Footnotes | `[^id]` in text, `[^id]: …` anywhere |
+| Footnotes | `[^id]` in text, `[^id]: …` anywhere; away from the caret the reference reads as its number, as in the PDF, and shows the note on hover |
 | Task lists | `- [ ] todo`, `- [x] done` |
 | Page breaks | `\newpage` (or `\pagebreak`) on a line of its own starts a new page in the PDF and Word file; the editor shows a dashed line |
 | Code | fenced blocks with a language |

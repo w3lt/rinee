@@ -278,6 +278,11 @@ pub fn plain_text(inlines: &[Inline]) -> String {
 /// The text a reader sees, one block a line: no markup, front matter or
 /// formulas set apart. Words and characters are counted in it.
 pub fn readable_text(doc: &Document) -> String {
+    readable_blocks(&doc.blocks)
+}
+
+/// The text a reader sees in `bs`, as `readable_text`.
+pub fn readable_blocks(bs: &[Block]) -> String {
     fn blocks(bs: &[Block], out: &mut Vec<String>) {
         for b in bs {
             match &b.kind {
@@ -302,7 +307,7 @@ pub fn readable_text(doc: &Document) -> String {
         }
     }
     let mut out = Vec::new();
-    blocks(&doc.blocks, &mut out);
+    blocks(bs, &mut out);
     out.retain(|l| !l.trim().is_empty());
     out.join("\n")
 }
