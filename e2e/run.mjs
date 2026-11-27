@@ -269,6 +269,11 @@ try {
     await key("Backspace");
     await type("(x");
   }, "See [docs](x|)");
+  await test("option-arrows move list items", "- a\n- b\n- c|", async () => {
+    await key("ArrowUp", { alt: true });
+    await key("ArrowUp", { alt: true });
+    await key("ArrowDown", { alt: true });
+  }, "- a\n- c|\n- b");
   await test("types across highlighted code", "```js\nlet a| = \"s\";\n```", async () => {
     await type("b");
     for (let i = 0; i < 3; i++) await key("ArrowRight");
