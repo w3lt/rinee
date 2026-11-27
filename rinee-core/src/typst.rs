@@ -95,6 +95,9 @@ struct Writer<'a> {
     out: String,
     settings: Settings,
     footnotes: HashMap<&'a str, &'a [Block]>,
+    /// The footnotes being written, inside each other: one citing itself,
+    /// or one around it, is left out so the export ends.
+    open_notes: Vec<&'a str>,
     /// What references can point to.
     targets: HashMap<String, Target>,
     doc: &'a Document,
@@ -115,6 +118,7 @@ impl<'a> Writer<'a> {
             out: String::new(),
             settings: Settings::from(doc.front_matter.as_ref()),
             footnotes: HashMap::new(),
+            open_notes: Vec::new(),
             targets: refs::targets(doc),
             doc,
             label_spots: HashMap::new(),
@@ -465,10 +469,14 @@ impl<'a> Writer<'a> {
             }
             InlineKind::Ref(label) => self.reference(label),
             InlineKind::FootnoteRef(id) => {
-                if let Some(blocks) = self.footnotes.get(id.as_str()).copied() {
+                if let Some((&name, &blocks)) = self.footnotes.get_key_value(id.as_str())
+                    && !self.open_notes.contains(&name)
+                {
+                    self.open_notes.push(name);
                     self.out.push_str("#footnote[");
                     self.blocks_content(blocks);
                     self.out.push_str("];");
+                    self.open_notes.pop();
                 }
             }
         }
@@ -807,6 +815,12 @@ mod tests {
     #[test]
     fn footnotes_are_inlined() {
         assert_eq!(body("Claim[^1].\n\n[^1]: Source."), "Claim#footnote[Source.];.");
+    }
+
+    #[test]
+    fn footnotes_citing_each_other_end() {
+        assert_eq!(body("A[^a].\n\n[^a]: See[^a]."), "A#footnote[See.];.");
+        assert_eq!(body("A[^a].\n\n[^a]: See[^b].\n\n[^b]: And[^a]."), "A#footnote[See#footnote[And.];.];.");
     }
 
     #[test]
