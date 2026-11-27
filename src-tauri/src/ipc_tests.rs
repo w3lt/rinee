@@ -142,14 +142,19 @@ fn export_docx_writes_a_file() {
 #[test]
 fn dirty_flag_and_pending_open() {
     let (app, w) = app();
-    call(&w, "set_dirty", json!({ "dirty": true })).unwrap();
+    call(&w, "set_document", json!({ "dirty": true })).unwrap();
     // Each window has its own unsaved changes.
     let other = WebviewWindowBuilder::new(&app, "w2", Default::default()).build().expect("window");
     let dirty = || app.state::<AppState>().dirty.lock().unwrap().clone();
     assert_eq!(dirty(), ["main".to_owned()].into());
-    call(&other, "set_dirty", json!({ "dirty": true })).unwrap();
-    call(&w, "set_dirty", json!({ "dirty": false })).unwrap();
+    call(&other, "set_document", json!({ "dirty": true, "path": "/d/a.md" })).unwrap();
+    call(&w, "set_document", json!({ "dirty": false })).unwrap();
     assert_eq!(dirty(), ["w2".to_owned()].into());
+    // A file already showing in a window brings that window forward.
+    assert_eq!(call(&w, "show_document", json!({ "path": "/d/a.md" })).unwrap(), json!(true));
+    assert_eq!(call(&w, "show_document", json!({ "path": "/d/b.md" })).unwrap(), json!(false));
+    call(&other, "set_document", json!({ "dirty": true, "path": null })).unwrap();
+    assert_eq!(call(&w, "show_document", json!({ "path": "/d/a.md" })).unwrap(), json!(false));
     assert_eq!(call(&w, "take_pending_open", json!({})).unwrap(), Value::Null);
     call(&w, "set_title", json!({ "title": "doc.md — rinee" })).unwrap();
 }

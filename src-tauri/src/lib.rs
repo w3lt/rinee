@@ -22,6 +22,8 @@ const MATH_CACHE_LIMIT: usize = 4000;
 struct AppState {
     /// The windows with unsaved changes, by label: closing one asks first.
     dirty: Mutex<std::collections::HashSet<String>>,
+    /// The file each window shows, by label, for those with one.
+    paths: Mutex<HashMap<String, String>>,
     math_cache: Mutex<HashMap<(String, bool), Result<String, String>>>,
     /// Files for windows to open once their frontend asks, by label: the
     /// file the app was launched with, or one sent to a new window.
@@ -344,14 +346,32 @@ fn clear_recovery<R: Runtime>(app: tauri::AppHandle<R>, window: tauri::Window<R>
     }
 }
 
+/// What the window shows: whether it has unsaved changes, and its file.
 #[tauri::command]
-fn set_dirty<R: Runtime>(state: State<'_, AppState>, window: tauri::Window<R>, dirty: bool) {
+fn set_document<R: Runtime>(state: State<'_, AppState>, window: tauri::Window<R>, dirty: bool, path: Option<String>) {
+    let label = window.label().to_owned();
     let mut set = state.dirty.lock().unwrap();
     if dirty {
-        set.insert(window.label().to_owned());
+        set.insert(label.clone());
     } else {
-        set.remove(window.label());
+        set.remove(&label);
     }
+    let mut paths = state.paths.lock().unwrap();
+    match path {
+        Some(path) => paths.insert(label, path),
+        None => paths.remove(&label),
+    };
+}
+
+/// Brings forward the window showing the file at `path`; false if none does.
+#[tauri::command]
+fn show_document<R: Runtime>(app: tauri::AppHandle<R>, state: State<'_, AppState>, path: String) -> bool {
+    let canonical = |p: &str| std::fs::canonicalize(p).ok();
+    let same = |p: &str| p == path || canonical(p).is_some_and(|c| Some(c) == canonical(&path));
+    let label = state.paths.lock().unwrap().iter().find(|(_, p)| same(p)).map(|(l, _)| l.clone());
+    let Some(window) = label.and_then(|l| app.get_webview_window(&l)) else { return false };
+    let _ = window.unminimize();
+    window.set_focus().is_ok()
 }
 
 #[tauri::command]
@@ -363,6 +383,7 @@ fn set_title<R: Runtime>(window: tauri::Window<R>, title: String) -> Result<(), 
 #[tauri::command]
 fn close_window<R: Runtime>(state: State<'_, AppState>, window: tauri::Window<R>) -> Result<(), String> {
     state.dirty.lock().unwrap().remove(window.label());
+    state.paths.lock().unwrap().remove(window.label());
     window.close().map_err(|e| e.to_string())
 }
 
@@ -415,7 +436,8 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         save_recovery,
         take_recovery,
         clear_recovery,
-        set_dirty,
+        set_document,
+        show_document,
         set_title,
         close_window,
         take_pending_open,
@@ -474,6 +496,7 @@ pub fn run() {
                 let state = window.state::<AppState>();
                 state.pending_open.lock().unwrap().remove(window.label());
                 state.dirty.lock().unwrap().remove(window.label());
+                state.paths.lock().unwrap().remove(window.label());
             }
             _ => {}
         })

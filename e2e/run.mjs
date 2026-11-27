@@ -654,6 +654,7 @@ try {
         if (cmd === "save_image") return "assets/" + args.name;
         if (cmd === "import_image") return args.path.split("/").pop();
         if (cmd === "take_recovery") return preset("recovery", null);
+        if (cmd === "show_document") return preset("shown", false);
         if (cmd === "read_file") return { path: args.path, text: preset("disk", ""), modified: preset("modified", 1) };
         if (cmd === "file_modified") return preset("modified", 1);
         if (cmd === "write_file") {
@@ -777,6 +778,16 @@ try {
     const ok = text === "mine" && args === JSON.stringify({ path: "/docs/b.md" }) && !(await evaluate("__calls.includes('read_file')"));
     results.push(ok);
     console.log(ok ? "  ok  a file opened from outside gets its own window when this one is in use" : `FAIL  a file opened from outside gets its own window (${JSON.stringify(text)}, ${args})`);
+  }
+  {
+    // A file another window already shows is brought forward, not reopened.
+    await reloadApp({ disk: "other", shown: true });
+    await openFile("/docs/b.md");
+    const calls = await evaluate("JSON.stringify(__calls.filter(c => ['read_file', 'open_in_new_window'].includes(c)))");
+    const asked = await evaluate("JSON.stringify(__args.show_document)");
+    const ok = calls === "[]" && asked === JSON.stringify({ path: "/docs/b.md" });
+    results.push(ok);
+    console.log(ok ? "  ok  a file already open in a window brings that window forward" : `FAIL  a file already open brings its window forward (${calls}, ${asked})`);
   }
 
   console.log("insert menu");

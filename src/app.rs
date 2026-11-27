@@ -298,9 +298,17 @@ async fn open_path(path: String) {
     }
 }
 
-/// Opens a file sent by the system or chosen from Open Recent: in this
+/// Opens a file sent by the system or chosen from Open Recent: brings
+/// forward the window already showing it, if any, or opens it in this
 /// window if it holds only a blank, untitled document, else in a new one.
 async fn open_here_or_new_window(path: String) {
+    #[derive(Serialize)]
+    struct Args {
+        path: String,
+    }
+    if tauri::invoke::<_, bool>("show_document", &Args { path: path.clone() }).await == Ok(true) {
+        return;
+    }
     let blank = editor().is_none_or(|ed| {
         let ed = ed.borrow();
         ed.path().is_none() && ed.text().trim().is_empty()
@@ -308,10 +316,6 @@ async fn open_here_or_new_window(path: String) {
     if blank {
         open_path(path).await;
         return;
-    }
-    #[derive(Serialize)]
-    struct Args {
-        path: String,
     }
     if let Err(e) = tauri::invoke::<_, ()>("open_in_new_window", &Args { path }).await {
         tauri::show_error("Cannot open a new window", &e).await;
@@ -1157,14 +1161,15 @@ pub fn App() -> impl IntoView {
                     spawn_local(refresh_citations());
                 }
                 set_title(ui, key.1.as_deref(), key.0);
-                let dirty = key.0;
+                let (dirty, path) = key.clone();
                 *last.borrow_mut() = Some(key);
                 spawn_local(async move {
                     #[derive(Serialize)]
                     struct Args {
                         dirty: bool,
+                        path: Option<String>,
                     }
-                    let _: Result<(), _> = tauri::invoke("set_dirty", &Args { dirty }).await;
+                    let _: Result<(), _> = tauri::invoke("set_document", &Args { dirty, path }).await;
                 });
             }
             ui.status.set(s);
