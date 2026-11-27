@@ -878,19 +878,23 @@ try {
     await load("# A\n\na\n\n# B\n\nb\n\n# C\n\nc", 0);
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_outline" })`);
     await sleep(100);
-    // Drags entry `from` over `to` ("end": below the last), then drops it;
-    // returns whether the drop place was shown.
+    // Drags entry `from` with the mouse over `to` ("end": below the last),
+    // then lets go; returns whether the drop place was shown.
     const drag = async (from, to) => {
-      await evaluate(`(() => {
-        const items = [...document.querySelectorAll('.outline-item')];
-        window.__target = ${JSON.stringify(to)} === "end" ? document.querySelector('.outline-end') : items.find(i => i.textContent.endsWith(${JSON.stringify(to)}));
-        window.__dt = new DataTransfer();
-        items.find(i => i.textContent.endsWith(${JSON.stringify(from)})).dispatchEvent(new DragEvent("dragstart", { dataTransfer: __dt, bubbles: true }));
-        __target.dispatchEvent(new DragEvent("dragover", { dataTransfer: __dt, bubbles: true, cancelable: true }));
+      const centre = (sel) => evaluate(`(() => {
+        const el = ${JSON.stringify(sel)} === "end" ? document.querySelector('.outline-end')
+          : [...document.querySelectorAll('.outline-item')].find(i => i.textContent.endsWith(${JSON.stringify(sel)}));
+        const r = el.getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + Math.min(r.height / 2, 8)];
       })()`);
+      const [x0, y0] = await centre(from);
+      const [x1, y1] = await centre(to);
+      const mouse = (type, x, y) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+      await mouse("mousePressed", x0, y0);
+      for (let k = 1; k <= 5; k++) await mouse("mouseMoved", x0 + (x1 - x0) * k / 5, y0 + (y1 - y0) * k / 5);
       await sleep(30);
-      const marked = await evaluate("__target.classList.contains('drop-before')");
-      await evaluate(`__target.dispatchEvent(new DragEvent("drop", { dataTransfer: __dt, bubbles: true, cancelable: true }))`);
+      const marked = await evaluate("!!document.querySelector('.outline .drop-before')");
+      await mouse("mouseReleased", x1, y1);
       return marked;
     };
     const marked = await drag("C", "A");
@@ -900,10 +904,15 @@ try {
     await sleep(50);
     const end = await evaluate("wasmBindings.rinee_text()");
     const order = await evaluate("[...document.querySelectorAll('.outline-item')].map(i => i.textContent.slice(-1)).join('')");
+    // A press and release without moving is still a click: it goes there.
+    const [cx, cy] = await evaluate("(() => { const r = [...document.querySelectorAll('.outline-item')][1].getBoundingClientRect(); return [r.left + 20, r.top + 8]; })()");
+    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: cx, y: cy, button: "left", clickCount: 1 });
+    await sleep(50);
+    const current = await evaluate("document.querySelector('.outline-item.current')?.textContent.slice(-1)");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_outline" })`);
-    const ok = marked && up === "# C\n\nc\n\n# A\n\na\n\n# B\n\nb" && end === "# A\n\na\n\n# B\n\nb\n\n# C\n\nc" && order === "ABC";
+    const ok = marked && up === "# C\n\nc\n\n# A\n\na\n\n# B\n\nb" && end === "# A\n\na\n\n# B\n\nb\n\n# C\n\nc" && order === "ABC" && current === "B";
     results.push(ok);
-    console.log(ok ? "  ok  dragging outline entries reorders sections" : `FAIL  outline drag (${marked} ${JSON.stringify(up)} ${JSON.stringify(end)} ${order})`);
+    console.log(ok ? "  ok  dragging outline entries reorders sections" : `FAIL  outline drag (${marked} ${JSON.stringify(up)} ${JSON.stringify(end)} ${order} ${current})`);
   }
 
   console.log("help");
