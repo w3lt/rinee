@@ -20,6 +20,9 @@ pub fn to_typst(doc: &Document) -> String {
     for b in &doc.blocks {
         w.block(b);
     }
+    if let Some(path) = &w.settings.bibliography {
+        let _ = writeln!(w.out, "#bibliography({})", string(path));
+    }
     w.out
 }
 
@@ -35,6 +38,9 @@ struct Settings {
     lang: String,
     font: Option<String>,
     font_size: String,
+    /// The bibliography file (BibTeX or Hayagriva YAML), relative to the
+    /// document; `@key` cites its entries.
+    bibliography: Option<String>,
 }
 
 impl Settings {
@@ -67,6 +73,7 @@ impl Settings {
             lang,
             font: get("font").map(str::to_owned),
             font_size,
+            bibliography: get("bibliography").map(str::to_owned),
         }
     }
 }
@@ -428,6 +435,10 @@ impl<'a> Writer<'a> {
 
     fn reference(&mut self, label: &str) {
         match self.targets.get(label) {
+            // Not a label here: an entry of the bibliography.
+            None if self.settings.bibliography.is_some() => {
+                let _ = write!(self.out, "#cite(<{label}>);");
+            }
             // A dangling reference would fail the whole build; show it instead.
             None => {
                 let _ = write!(self.out, "#text(fill: red)[\\@{}];", escape_text(label, false));
@@ -700,6 +711,12 @@ mod tests {
             "#text(fill: rgb(\"#ff0000\"))[hot]; #highlight(fill: rgb(\"#ffff00\"), extent: 1pt)[warm];"
         );
         assert_eq!(body("`a\"b` and $x^2$"), "#raw(\"a\\\"b\");and $x^2$".replace(";and", "; and"));
+    }
+
+    #[test]
+    fn unknown_refs_cite_the_bibliography() {
+        let b = body("---\nbibliography: refs.bib\n---\n# A {#a}\n\nsee @a and @knuth:84");
+        assert!(b.ends_with("see #ref(<a>); and #cite(<knuth:84>);\n\n#bibliography(\"refs.bib\")"), "{b}");
     }
 
     #[test]
