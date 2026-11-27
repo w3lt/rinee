@@ -122,6 +122,8 @@ pub struct Editor {
     piece_cache: HashMap<PieceKey, String>,
     /// Block numbers and what references point to, for showing them.
     numbering: refs::Numbering,
+    /// The names `#anchor` links can use.
+    anchors: std::collections::HashSet<String>,
     /// The section last reported to the status listener.
     section: std::cell::Cell<Option<usize>>,
     /// The selected word count last reported to the status listener.
@@ -178,6 +180,7 @@ impl Editor {
                 images: HashMap::new(),
                 piece_cache: HashMap::new(),
                 numbering: refs::Numbering::default(),
+                anchors: Default::default(),
                 section: Default::default(),
                 selected_words: Default::default(),
                 completion: None,
@@ -655,6 +658,12 @@ impl Editor {
                 self.piece_cache.clear();
             }
             self.numbering = numbering;
+            let anchors = outline::anchors(&self.doc);
+            // A heading renamed anywhere changes which links reach one.
+            if anchors != self.anchors {
+                self.piece_cache.clear();
+                self.anchors = anchors;
+            }
         }
     }
 
@@ -669,6 +678,7 @@ impl Editor {
             missing_math: Default::default(),
             missing_images: Default::default(),
             uncited: &self.citations.missing,
+            anchors: &self.anchors,
         };
         let text = self.buf.text();
         let sel = self.buf.selection().range();
@@ -1382,11 +1392,16 @@ struct Lookup<'a> {
     missing_images: RefCell<Vec<String>>,
     /// Cited keys the bibliography lacks.
     uncited: &'a [String],
+    anchors: &'a std::collections::HashSet<String>,
 }
 
 impl Resources for Lookup<'_> {
     fn number(&self, start: usize) -> Option<String> {
         self.numbering.blocks.get(&start).cloned()
+    }
+
+    fn has_anchor(&self, anchor: &str) -> bool {
+        self.anchors.contains(anchor)
     }
 
     fn reference(&self, label: &str) -> RefTarget {
