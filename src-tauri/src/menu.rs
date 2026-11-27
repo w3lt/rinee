@@ -113,6 +113,7 @@ pub fn build<R: Runtime>(
 
     let window =
         SubmenuBuilder::new(app, "Window").minimize().item(&PredefinedMenuItem::fullscreen(app, None)?).build()?;
+    let help = SubmenuBuilder::new(app, "Help").item(&item("help_guide", "Markdown Guide", None)?).build()?;
 
     let insert = |name: &str, text: &str| item(&format!("insert:{name}"), text, None);
     let callouts = SubmenuBuilder::new(app, "Callout")
@@ -152,7 +153,7 @@ pub fn build<R: Runtime>(
         .item(&item("zoom_reset", "Actual Size", Some("CmdOrCtrl+Shift+0"))?)
         .build()?;
 
-    Menu::with_items(app, &[&app_menu, &file, &edit, &format, &insert_menu, &view, &window])
+    Menu::with_items(app, &[&app_menu, &file, &edit, &format, &insert_menu, &view, &window, &help])
 }
 
 fn open_recent<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result<Submenu<R>> {
