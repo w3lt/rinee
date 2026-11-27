@@ -31,6 +31,10 @@ pub fn export(src: &str, doc: &Document, image_url: &dyn Fn(&str) -> String) -> 
         }
     });
     w.blocks(&doc.blocks, &mut edits);
+    if let Some(toc) = w.contents() {
+        let at = doc.front_matter.as_ref().map_or(0, |f| f.span.end);
+        edits.push((at..at, toc));
+    }
     let mut out = apply(src, 0..src.len(), edits);
     // Notes written in place, as footnotes at the end.
     let notes = w.notes.into_inner();
@@ -98,6 +102,28 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
+    /// With `toc: true`, as the PDF has: a list linking to the headings,
+    /// numbered, under the document language's "Contents".
+    fn contents(&self) -> Option<String> {
+        let fm = self.doc.front_matter.as_ref()?;
+        let on = fm.get("toc").map(|v| v.trim().to_ascii_lowercase());
+        if !matches!(on.as_deref(), Some("true" | "yes" | "on" | "1")) {
+            return None;
+        }
+        let entries = crate::outline::outline(self.doc, &self.numbering);
+        let top = entries.iter().map(|e| e.level).min()?;
+        // After the front matter's closing `---`, which ends its span.
+        let mut out = format!("\n\n**{}**\n\n", crate::locale::of(self.doc).outline);
+        for e in &entries {
+            let indent = "  ".repeat(usize::from(e.level - top));
+            let text = e.number.as_ref().map_or(e.title.clone(), |n| format!("{n} {}", e.title));
+            let text = text.replace('[', "\\[").replace(']', "\\]");
+            let slug = self.slugs.get(&e.start).cloned().unwrap_or_default();
+            out.push_str(&format!("{indent}- [{text}](#{slug})\n"));
+        }
+        Some(out)
+    }
+
     /// Rewrites of rinee's own block syntax: labels, callouts and
     /// theorem-like environments, page breaks.
     fn blocks(&self, blocks: &[Block], edits: &mut Vec<(Span, String)>) {
@@ -474,5 +500,19 @@ mod tests {
         assert_eq!(md("Area $pi r^2$ and $foo(x)$.\n"), "Area $`\\pi r^{2}`$ and $foo(x)$.\n");
         assert_eq!(md("$$\nsum_(i=1)^n i\n$$\n"), "```math\n\\sum_{i=1}^{n} i\n```\n");
         assert_eq!(md("> $$ a/b $$\n"), "> $$\\frac{a}{b}$$\n");
+    }
+
+    #[test]
+    fn a_table_of_contents_when_asked_for() {
+        let src = "---\ntoc: true\n---\n# Intro\n\n## Scope [draft]\n\nText\n\n# End\n";
+        assert_eq!(
+            md(src),
+            "---\ntoc: true\n---\n\n**Contents**\n\n- [1 Intro](#1-intro)\n  - [1.1 Scope \\[draft\\]](#11-scope-draft)\n- [2 End](#2-end)\n\n# 1 Intro\n\n## 1.1 Scope [draft]\n\nText\n\n# 2 End\n"
+        );
+        assert!(
+            md("---\nlang: de\ntoc: yes\nnumbering: false\n---\n# Einleitung\n")
+                .contains("**Inhaltsverzeichnis**\n\n- [Einleitung](#einleitung)\n")
+        );
+        assert!(!md("---\ntitle: T\n---\n# Intro\n").contains("**Contents**"));
     }
 }
