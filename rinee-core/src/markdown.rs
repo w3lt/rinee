@@ -27,6 +27,11 @@ pub fn export(src: &str, doc: &Document) -> String {
     apply(src, 0..src.len(), edits)
 }
 
+/// Text for an HTML attribute value.
+fn attr(s: &str) -> String {
+    s.replace('&', "&amp;").replace('"', "&quot;")
+}
+
 /// `src[range]` with `edits` (spans inside it, none overlapping) made.
 fn apply(src: &str, range: Span, mut edits: Vec<(Span, String)>) -> String {
     edits.sort_by_key(|(span, _)| span.start);
@@ -64,6 +69,8 @@ impl Writer<'_> {
                     edits.retain(|(s, _)| !(b.span.start <= s.start && s.end <= b.span.end));
                     edits.push((b.span.clone(), text));
                 }
+                BlockKind::Figure { image, .. } => edits.push((b.span.clone(), self.figure(b, image))),
+                BlockKind::Table(t) => self.table(b, t, edits),
                 BlockKind::PageBreak => {
                     // Its line, and the blank one after it.
                     let rest = &self.src[b.span.end..];
@@ -129,6 +136,41 @@ impl Writer<'_> {
         quoted
     }
 
+    /// A figure as an image (sized with HTML when it has a width), its
+    /// caption under it numbered as in the PDF.
+    fn figure(&self, b: &Block, image: &Inline) -> String {
+        let InlineKind::Image { alt, .. } = &image.kind else { return self.src[b.span.clone()].to_owned() };
+        let img = self.inline(image);
+        let alt = alt.trim();
+        if alt.is_empty() {
+            return img;
+        }
+        match self.numbering.blocks.get(&b.span.start) {
+            Some(n) => format!("{img}\n\n*{n}: {alt}*"),
+            None => format!("{img}\n\n*{alt}*"),
+        }
+    }
+
+    /// A table's caption as a line after it, numbered as in the PDF, and
+    /// its merged cells empty.
+    fn table(&self, b: &Block, t: &crate::ast::Table, edits: &mut Vec<(Span, String)>) {
+        for c in t.rows.iter().flatten().chain(&t.header) {
+            if c.merge != crate::ast::Merge::None {
+                edits.push((c.span.clone(), String::new()));
+            }
+        }
+        let Some(caption) = &t.caption else { return };
+        let text = &self.src[b.span.clone()];
+        let Some(line) = text.trim_end().rfind('\n').map(|i| i + 1) else { return };
+        let caption = self.children(caption);
+        let caption = match self.numbering.blocks.get(&b.span.start) {
+            Some(n) => format!("{n}: {caption}"),
+            None => caption,
+        };
+        let end = b.span.start + text.trim_end().len();
+        edits.push((b.span.start + line..end, format!("\n*{caption}*")));
+    }
+
     /// Where a block's `{#label}` is written, with the spaces before it.
     fn label_span(&self, b: &Block, label: &str) -> Option<Span> {
         let text = &self.src[b.span.clone()];
@@ -147,6 +189,21 @@ impl Writer<'_> {
     fn inline(&self, i: &Inline) -> String {
         let tag = |name: &str, attrs: &str, c: &[Inline]| format!("<{name}{attrs}>{}</{name}>", self.children(c));
         match &i.kind {
+            // Sized with HTML; a label or other attributes dropped.
+            InlineKind::Image { url, alt, attrs, .. } => {
+                let width = attrs
+                    .iter()
+                    .find(|(k, v)| k == "width" && v.trim_end_matches('%').parse::<f32>().is_ok())
+                    .map(|(_, v)| v);
+                match width {
+                    Some(w) => format!("<img src=\"{}\" alt=\"{}\" width=\"{w}\">", attr(url), attr(alt)),
+                    None if self.src[i.span.clone()].ends_with('}') => {
+                        let url = if url.contains(' ') { format!("<{url}>") } else { url.clone() };
+                        format!("![{alt}]({url})")
+                    }
+                    None => self.src[i.span.clone()].to_owned(),
+                }
+            }
             InlineKind::Highlight(c) => tag("mark", "", c),
             InlineKind::Sub(c) => tag("sub", "", c),
             InlineKind::Sup(c) => tag("sup", "", c),
@@ -260,5 +317,24 @@ mod tests {
         );
         assert_eq!(md("::: proof\nClear.\n:::\n"), "> *Proof.*\n>\n> Clear. ∎\n");
         assert_eq!(md("One.\n\n\\newpage\n\nTwo.\n"), "One.\n\nTwo.\n");
+    }
+
+    #[test]
+    fn figures_and_tables_get_numbered_captions() {
+        assert_eq!(
+            md("![A plot](p.png){width=60% #fig-a}\n"),
+            "<img src=\"p.png\" alt=\"A plot\" width=\"60%\">\n\n*Figure 1: A plot*\n"
+        );
+        assert_eq!(md("![A plot](p.png)\n"), "![A plot](p.png)\n\n*Figure 1: A plot*\n");
+        assert_eq!(md("![A plot](<my p.png>){#fig-p}\n"), "![A plot](<my p.png>)\n\n*Figure 1: A plot*\n");
+        // In a paragraph, as written unless it has attributes.
+        assert_eq!(
+            md("An ![icon](i.png){width=5%} and ![dot](<d o.png> \"Dot\").\n"),
+            "An <img src=\"i.png\" alt=\"icon\" width=\"5%\"> and ![dot](<d o.png> \"Dot\").\n"
+        );
+        assert_eq!(
+            md("| a | b |\n|---|---|\n| 1 | < |\n: ==Fast== speeds {#tbl-s}\n\nSee @tbl-s.\n"),
+            "| a | b |\n|---|---|\n| 1 |  |\n\n*Table 1: <mark>Fast</mark> speeds*\n\nSee Table 1.\n"
+        );
     }
 }
