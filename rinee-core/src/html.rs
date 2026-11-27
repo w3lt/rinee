@@ -24,6 +24,11 @@ pub trait Resources {
         None
     }
 
+    /// Why a formula failed to render, if it did.
+    fn math_error(&self, _math: &str, _display: bool) -> Option<String> {
+        None
+    }
+
     /// A URL the webview can load for an image path, if available.
     fn image_src(&self, _url: &str) -> Option<String> {
         None
@@ -309,7 +314,14 @@ impl Renderer<'_> {
                         self.out.push_str(&svg);
                         self.out.push_str("</span>");
                     }
-                    None => self.run(b.span.clone(), "src"),
+                    None => match (!self.active(&b.span)).then(|| self.res.math_error(math, true)).flatten() {
+                        Some(error) => {
+                            let _ = write!(self.out, "<span class=\"math-error\" title=\"{}\">", escape(&error));
+                            self.run(b.span.clone(), "src");
+                            self.out.push_str("</span>");
+                        }
+                        None => self.run(b.span.clone(), "src"),
+                    },
                 }
             }
             BlockKind::Quote(blocks) => self.blocks(blocks, b.span.clone(), Gap::Marker),
@@ -485,6 +497,12 @@ impl Renderer<'_> {
                 if let Some(svg) = svg {
                     self.widget_open("span", "math", &span);
                     self.out.push_str(&svg);
+                    self.out.push_str("</span>");
+                } else if let Some(error) = (!self.active(&span)).then(|| self.res.math_error(math, false)).flatten() {
+                    let _ = write!(self.out, "<span class=\"i mathsrc math-error\" title=\"{}\">", escape(&error));
+                    self.run(span.start..content.start, "mk");
+                    self.run(content.clone(), "");
+                    self.run(content.end..span.end, "mk");
                     self.out.push_str("</span>");
                 } else {
                     let _ = write!(self.out, "<span class=\"i mathsrc{}\">", self.on(&span));
@@ -696,6 +714,25 @@ mod tests {
                 _ => RefTarget::Missing,
             }
         }
+    }
+
+    #[test]
+    fn failed_formulas_say_why() {
+        struct Broken;
+        impl Resources for Broken {
+            fn math_error(&self, math: &str, _: bool) -> Option<String> {
+                Some(format!("bad <{math}>"))
+            }
+        }
+        let src = "See $\\alpha$ here.\n\n$$ \\beta $$";
+        let html: String =
+            render(src, &parse(src), src.len()..src.len(), &Broken).into_iter().map(|b| b.html).collect();
+        assert!(html.contains("class=\"i mathsrc math-error\" title=\"bad &lt;\\alpha&gt;\""), "{html}");
+        // The block holding the caret is being edited: no complaint yet.
+        assert!(!html.contains("\\beta&gt;"), "{html}");
+        let html: String = render(src, &parse(src), 0..0, &Broken).into_iter().map(|b| b.html).collect();
+        assert!(html.contains("<span class=\"math-error\" title=\"bad &lt;\\beta&gt;\">"), "{html}");
+        assert_tiles(src, 0..0, &Broken);
     }
 
     #[test]
