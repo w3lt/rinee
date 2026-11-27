@@ -120,6 +120,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result
 
     let view = SubmenuBuilder::new(app, "View")
         .item(&item("toggle_outline", "Outline", Some("CmdOrCtrl+Shift+O"))?)
+        .item(&item("toggle_spellcheck", "Check Spelling", None)?)
         .separator()
         .item(&item("zoom_in", "Zoom In", Some("CmdOrCtrl+="))?)
         .item(&item("zoom_out", "Zoom Out", Some("CmdOrCtrl+-"))?)
