@@ -2,6 +2,7 @@
 //! color picker around the editor.
 
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use leptos::prelude::*;
@@ -348,11 +349,78 @@ async fn open_path(path: String) {
 }
 
 /// A folder's folders and documents, as the Files panel lists them.
-#[derive(serde::Deserialize, Default)]
+#[derive(serde::Deserialize, Default, Clone)]
 struct Folder {
-    #[allow(dead_code)]
     folders: Vec<String>,
     documents: Vec<String>,
+}
+
+/// What the Files panel shows: the open document's folder (`root`), the
+/// folders read so far, and those opened in it.
+#[derive(Clone, Default)]
+struct FileTree {
+    root: Option<String>,
+    current: Option<String>,
+    folders: HashMap<String, Folder>,
+    open: HashSet<String>,
+}
+
+/// Opens or closes folder `dir` in the Files panel, reading it to open it.
+fn toggle_folder(files: RwSignal<FileTree>, dir: String) {
+    if files.with_untracked(|t| t.open.contains(&dir)) {
+        files.update(|t| {
+            t.open.remove(&dir);
+        });
+        return;
+    }
+    spawn_local(async move {
+        let folder = list_folder(&dir).await;
+        files.update(|t| {
+            t.folders.insert(dir.clone(), folder);
+            t.open.insert(dir);
+        });
+    });
+}
+
+/// The entries of folder `dir` in the Files panel, nested `depth` deep:
+/// its folders (with those opened, their entries) and its documents.
+fn folder_view(tree: &FileTree, dir: &str, depth: usize, files: RwSignal<FileTree>) -> AnyView {
+    let Some(folder) = tree.folders.get(dir) else { return ().into_any() };
+    let indent = format!("padding-left:{}px", 10 + 14 * depth);
+    if depth > 0 && folder.folders.is_empty() && folder.documents.is_empty() {
+        return view! { <p class="outline-empty" style=indent>"No documents"</p> }.into_any();
+    }
+    let folders = folder
+        .folders
+        .iter()
+        .map(|sub| {
+            let open = tree.open.contains(sub);
+            let target = sub.clone();
+            view! {
+                <button class="outline-item folder" style=indent.clone() title=sub.clone()
+                    aria-expanded=open.to_string() on:click=move |_| toggle_folder(files, target.clone())>
+                    {if open { "▾ " } else { "▸ " }}
+                    {file_name(Some(sub))}
+                </button>
+                {open.then(|| folder_view(tree, sub, depth + 1, files))}
+            }
+        })
+        .collect_view();
+    let documents = folder
+        .documents
+        .iter()
+        .map(|path| {
+            let here = tree.current.as_deref() == Some(path.as_str());
+            let target = path.clone();
+            view! {
+                <button class="outline-item" class:current=here style=indent.clone() title=path.clone()
+                    on:click=move |_| if !here { spawn_local(switch_to(target.clone())) }>
+                    {file_name(Some(path))}
+                </button>
+            }
+        })
+        .collect_view();
+    view! { {folders}{documents} }.into_any()
 }
 
 async fn list_folder(dir: &str) -> Folder {
@@ -1304,7 +1372,7 @@ pub fn App() -> impl IntoView {
     // The documents beside this one, and this one's path, for the Files
     // panel: read again when it opens and when the document is saved or
     // another opened.
-    let files = RwSignal::new((Vec::<String>::new(), None::<String>));
+    let files = RwSignal::new(FileTree::default());
     // Bumped when the window comes back, where files may have been added.
     let files_stale = RwSignal::new(0u32);
     Effect::new(move |_| {
@@ -1315,11 +1383,23 @@ pub fn App() -> impl IntoView {
         files_stale.track();
         let path = editor().and_then(|ed| ed.borrow().path().map(str::to_owned));
         spawn_local(async move {
-            let docs = match path.as_deref().map(parent_folder) {
-                Some(dir) => list_folder(&dir).await.documents,
-                None => Vec::new(),
+            let Some(path_str) = path.as_deref() else { return files.set(FileTree::default()) };
+            // A document opened from a folder within the tree keeps the
+            // tree; another gets its own folder's.
+            let within = |root: &String| {
+                path_str.strip_prefix(root.as_str()).is_some_and(|rest| rest.starts_with(['/', '\\'])) || root == "/"
             };
-            files.set((docs, path));
+            let root =
+                files.with_untracked(|t| t.root.clone().filter(within)).unwrap_or_else(|| parent_folder(path_str));
+            // Folders opened stay open, and are read again, while the root
+            // is the same.
+            let open =
+                files.with_untracked(|t| if t.root.as_ref() == Some(&root) { t.open.clone() } else { HashSet::new() });
+            let mut folders = HashMap::new();
+            for dir in std::iter::once(&root).chain(&open) {
+                folders.insert(dir.clone(), list_folder(dir).await);
+            }
+            files.set(FileTree { root: Some(root), current: path, folders, open });
         });
     });
     apply_zoom(saved_zoom());
@@ -1523,24 +1603,11 @@ pub fn App() -> impl IntoView {
                 <Show when=move || ui.files_open.get()>
                     <nav class="outline files" aria-label="Files">
                         {move || {
-                            let (docs, current) = files.get();
-                            if current.is_none() {
-                                return view! { <p class="outline-empty">"Save the document to see the files beside it."</p> }.into_any();
+                            let tree = files.get();
+                            match &tree.root {
+                                Some(root) => folder_view(&tree, root, 0, files),
+                                None => view! { <p class="outline-empty">"Save the document to see the files beside it."</p> }.into_any(),
                             }
-                            docs.into_iter()
-                                .map(|path| {
-                                    let here = current.as_deref() == Some(path.as_str());
-                                    let name = file_name(Some(&path));
-                                    let open = path.clone();
-                                    view! {
-                                        <button class="outline-item" class:current=here title=path.clone()
-                                            on:click=move |_| if !here { spawn_local(switch_to(open.clone())) }>
-                                            {name}
-                                        </button>
-                                    }
-                                })
-                                .collect_view()
-                                .into_any()
                         }}
                     </nav>
                 </Show>

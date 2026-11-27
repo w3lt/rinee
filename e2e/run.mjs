@@ -1355,6 +1355,33 @@ try {
     console.log(ok ? "  ok  the Files panel lists the documents beside this one and opens them" : `FAIL  Files panel (${JSON.stringify(items)}, ${read}, ${JSON.stringify(now)})`);
   }
   {
+    await reloadApp({ disk: "Text" });
+    await evaluate(`window.__folders = {
+      "/docs": { folders: ["/docs/notes"], documents: ["/docs/a.md"] },
+      "/docs/notes": { folders: [], documents: ["/docs/notes/c.md"] },
+    }`);
+    await openFile("/docs/a.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
+    await sleep(100);
+    const entries = `[...document.querySelectorAll(".files .outline-item")].map(b => b.textContent.trim() + "@" + b.style.paddingLeft).join(" ")`;
+    const closed = await evaluate(entries);
+    await evaluate(`document.querySelector(".files .folder").click()`);
+    await sleep(100);
+    const opened = await evaluate(entries);
+    await evaluate(`[...document.querySelectorAll(".files .outline-item")].find(b => b.textContent.includes("c.md")).click()`);
+    await sleep(150);
+    const read = await evaluate("__args.read_file?.path");
+    const after = await evaluate(entries);
+    await evaluate(`document.querySelector(".files .folder").click()`);
+    await sleep(100);
+    const shut = await evaluate(entries);
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); window.__folders = null`);
+    const ok = closed === "▸ notes@10px a.md@10px" && opened === "▾ notes@10px c.md@24px a.md@10px"
+      && read === "/docs/notes/c.md" && after === opened && shut === closed;
+    results.push(ok);
+    console.log(ok ? "  ok  the Files panel opens folders and their documents" : `FAIL  Files folders (${closed} | ${opened} | ${read} | ${after} | ${shut})`);
+  }
+  {
     await reloadApp({ disk: "Chart: ![](img/a.png)", savePath: "/docs/site/page.html" });
     await openFile("/docs/notes/plan.md");
     await evaluate(`__listeners["menu"][0]({ payload: "export_html" })`);
