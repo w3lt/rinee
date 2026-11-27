@@ -39,6 +39,12 @@ pub trait Resources {
         RefTarget::Unknown
     }
 
+    /// Whether a heading has `anchor` as its label or slug, for `#anchor`
+    /// links (see `outline::anchors`).
+    fn has_anchor(&self, _anchor: &str) -> bool {
+        true
+    }
+
     /// How the numbered block starting at `start` is labeled ("1.2",
     /// "Table 1", "(3)"; see `refs::Numbering`), if numbers are shown.
     fn number(&self, _start: usize) -> Option<String> {
@@ -536,8 +542,14 @@ impl Renderer<'_> {
                 self.element("span", "color", i, &style);
             }
             InlineKind::Link { url, .. } => {
-                let extra = format!(" data-href=\"{}\"", escape(url));
-                self.element("span", "link", i, &extra);
+                let missing = url.strip_prefix('#').is_some_and(|a| !self.res.has_anchor(a));
+                let (class, title) = if missing {
+                    ("link missing", format!(" title=\"No heading named {}\"", escape(url)))
+                } else {
+                    ("link", String::new())
+                };
+                let extra = format!(" data-href=\"{}\"{title}", escape(url));
+                self.element("span", class, i, &extra);
             }
             InlineKind::Image { url, alt, attrs, .. } => {
                 let src = (!self.active(&span)).then(|| self.res.image_src(url)).flatten();
@@ -709,6 +721,9 @@ mod tests {
 
     struct All;
     impl Resources for All {
+        fn has_anchor(&self, anchor: &str) -> bool {
+            anchor == "plan"
+        }
         fn math_svg(&self, _: &str, _: bool) -> Option<String> {
             Some("<svg></svg>".into())
         }
@@ -779,6 +794,18 @@ mod tests {
         assert!(html.contains("<span class=\"caption\" data-num=\"N20\">"));
         assert!(html.contains("<div class=\"b mathblock\" data-num=\"N43\" spellcheck=\"false\">"));
         assert!(html.contains("<span class=\"chead untitled\" data-name=\"N57\">"));
+    }
+
+    #[test]
+    fn links_to_no_heading_are_marked() {
+        let src = "[a](#plan) [b](#gone) [c](https://x.org/#gone)";
+        let html = &render(src, &parse(src), 0..0, &All)[0].html;
+        assert!(html.contains("<span class=\"i link on\" data-href=\"#plan\">"), "{html}");
+        assert!(
+            html.contains("<span class=\"i link missing\" data-href=\"#gone\" title=\"No heading named #gone\">"),
+            "{html}"
+        );
+        assert!(html.contains("<span class=\"i link\" data-href=\"https://x.org/#gone\">"), "{html}");
     }
 
     #[test]
