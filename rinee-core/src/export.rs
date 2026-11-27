@@ -42,6 +42,8 @@ pub struct Citations {
     pub entries: Vec<String>,
     /// Cited keys the bibliography has no entry for.
     pub missing: Vec<String>,
+    /// Every key of the bibliography, with how its entry reads in short.
+    pub available: Vec<(String, String)>,
 }
 
 /// Formulas as source and image paths as written, citing `citations`;

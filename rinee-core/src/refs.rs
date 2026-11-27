@@ -130,23 +130,31 @@ impl<'a> Cited<'a> {
 
 /// Labels to complete `prefix` with, and how each reads: those starting
 /// with it first, then those containing it, ignoring case.
-pub fn suggestions(targets: &HashMap<String, Target>, prefix: &str) -> Vec<(String, String)> {
+/// Bibliography keys in `cites` (key, how the entry reads) are offered too,
+/// unless a label has the same name.
+pub fn suggestions(
+    targets: &HashMap<String, Target>,
+    cites: &[(String, String)],
+    prefix: &str,
+) -> Vec<(String, String)> {
     let prefix = prefix.to_ascii_lowercase();
-    let mut found: Vec<(bool, &String, &Target)> = targets
-        .iter()
-        .filter_map(|(label, t)| {
+    let labels = targets.iter().map(|(l, t)| (l, &t.text));
+    let keys = cites.iter().filter(|(k, _)| !targets.contains_key(k)).map(|(k, d)| (k, d));
+    let mut found: Vec<(bool, &String, &String)> = labels
+        .chain(keys)
+        .filter_map(|(label, reads)| {
             let l = label.to_ascii_lowercase();
             if l.starts_with(&prefix) {
-                Some((false, label, t))
+                Some((false, label, reads))
             } else if l.contains(&prefix) {
-                Some((true, label, t))
+                Some((true, label, reads))
             } else {
                 None
             }
         })
         .collect();
     found.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
-    found.into_iter().map(|(_, l, t)| (l.clone(), t.text.clone())).collect()
+    found.into_iter().map(|(_, l, r)| (l.clone(), r.clone())).collect()
 }
 
 #[derive(Default)]
@@ -310,11 +318,17 @@ mod tests {
     #[test]
     fn suggests_labels_starting_with_then_containing() {
         let t = targets(&parse(DOC));
-        let s = suggestions(&t, "THM");
+        let s = suggestions(&t, &[], "THM");
         assert_eq!(s, [("thm-a".into(), "Theorem 1".into()), ("thm-b".into(), "Theorem 2".into())]);
-        let a: Vec<String> = suggestions(&t, "-a").into_iter().map(|(l, _)| l).collect();
+        let a: Vec<String> = suggestions(&t, &[], "-a").into_iter().map(|(l, _)| l).collect();
         assert_eq!(a, ["eq-a", "fig-a", "lem-a", "tbl-a", "thm-a"]);
-        assert_eq!(suggestions(&t, "").len(), t.len());
+        assert_eq!(suggestions(&t, &[], "").len(), t.len());
+        // Bibliography keys come too, but a label wins over a key of its name.
+        let cites =
+            [("thm-a", "Not this"), ("thmison:99", "Thmison 1999 · T")].map(|(k, d)| (k.to_owned(), d.to_owned()));
+        let s = suggestions(&t, &cites, "thm");
+        assert!(s.contains(&("thmison:99".to_owned(), "Thmison 1999 · T".to_owned())), "{s:?}");
+        assert!(!s.iter().any(|(_, r)| r == "Not this"), "{s:?}");
     }
 
     #[test]
