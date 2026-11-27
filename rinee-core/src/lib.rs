@@ -13,6 +13,7 @@ pub mod inline;
 pub mod locale;
 pub mod outline;
 pub mod refs;
+pub mod starters;
 pub mod templates;
 pub mod typst;
 
