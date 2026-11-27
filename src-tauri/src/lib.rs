@@ -20,8 +20,8 @@ const MATH_CACHE_LIMIT: usize = 4000;
 
 #[derive(Default)]
 struct AppState {
-    /// Unsaved changes: closing the window asks first.
-    dirty: Mutex<bool>,
+    /// The windows with unsaved changes, by label: closing one asks first.
+    dirty: Mutex<std::collections::HashSet<String>>,
     math_cache: Mutex<HashMap<(String, bool), Result<String, String>>>,
     /// A file to open that arrived before the frontend asked for it.
     pending_open: Mutex<Option<String>>,
@@ -284,8 +284,13 @@ fn clear_recovery<R: Runtime>(app: tauri::AppHandle<R>) {
 }
 
 #[tauri::command]
-fn set_dirty(state: State<'_, AppState>, dirty: bool) {
-    *state.dirty.lock().unwrap() = dirty;
+fn set_dirty<R: Runtime>(state: State<'_, AppState>, window: tauri::Window<R>, dirty: bool) {
+    let mut set = state.dirty.lock().unwrap();
+    if dirty {
+        set.insert(window.label().to_owned());
+    } else {
+        set.remove(window.label());
+    }
 }
 
 #[tauri::command]
@@ -296,7 +301,7 @@ fn set_title<R: Runtime>(window: tauri::Window<R>, title: String) -> Result<(), 
 /// Closes the window, assuming the frontend already resolved unsaved changes.
 #[tauri::command]
 fn close_window<R: Runtime>(state: State<'_, AppState>, window: tauri::Window<R>) -> Result<(), String> {
-    *state.dirty.lock().unwrap() = false;
+    state.dirty.lock().unwrap().remove(window.label());
     window.close().map_err(|e| e.to_string())
 }
 
@@ -363,7 +368,7 @@ pub fn run() {
         .on_menu_event(|app, event| on_menu(app, event.id().0.as_str()))
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let dirty = *window.state::<AppState>().dirty.lock().unwrap();
+                let dirty = window.state::<AppState>().dirty.lock().unwrap().contains(window.label());
                 if dirty {
                     api.prevent_close();
                     let _ = window.emit_to(window.label(), "close-requested", ());

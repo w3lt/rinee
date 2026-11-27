@@ -143,7 +143,13 @@ fn export_docx_writes_a_file() {
 fn dirty_flag_and_pending_open() {
     let (app, w) = app();
     call(&w, "set_dirty", json!({ "dirty": true })).unwrap();
-    assert!(*app.state::<AppState>().dirty.lock().unwrap());
+    // Each window has its own unsaved changes.
+    let other = WebviewWindowBuilder::new(&app, "w2", Default::default()).build().expect("window");
+    let dirty = || app.state::<AppState>().dirty.lock().unwrap().clone();
+    assert_eq!(dirty(), ["main".to_owned()].into());
+    call(&other, "set_dirty", json!({ "dirty": true })).unwrap();
+    call(&w, "set_dirty", json!({ "dirty": false })).unwrap();
+    assert_eq!(dirty(), ["w2".to_owned()].into());
     assert_eq!(call(&w, "take_pending_open", json!({})).unwrap(), Value::Null);
     call(&w, "set_title", json!({ "title": "doc.md — rinee" })).unwrap();
 }
