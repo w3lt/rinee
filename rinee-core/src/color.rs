@@ -1,6 +1,9 @@
 //! Colors in rinee color tags: CSS names, `#rgb`, `#rgba`, `#rrggbb`,
 //! `#rrggbbaa`, `rgb(r, g, b)` and `rgba(r, g, b, a)`.
 
+/// Text on a dark background (`Color::is_dark`).
+pub const LIGHT_TEXT: &str = "#f6f8fa";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Color {
     pub r: u8,
@@ -34,14 +37,28 @@ impl Color {
         if self.a < 128 {
             return None;
         }
+        Some(if self.is_dark() { LIGHT_TEXT } else { "#1f2328" })
+    }
+
+    /// Whether this is an opaque background light text reads better on.
+    pub fn is_dark(self) -> bool {
         // Relative luminance (WCAG); the midpoint of contrast with black
         // and with white is about 0.18.
         let lin = |c: u8| {
             let c = f32::from(c) / 255.0;
             if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
         };
-        let l = 0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b);
-        Some(if l > 0.18 { "#1f2328" } else { "#f6f8fa" })
+        self.a >= 128 && 0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b) <= 0.18
+    }
+
+    /// The CSS for this as text or `background` color on a light page:
+    /// text on a dark background is made light.
+    pub fn export_css(self, background: bool) -> String {
+        match (background, self.is_dark()) {
+            (true, true) => format!("background-color:{};color:{LIGHT_TEXT}", self.to_hex()),
+            (true, false) => format!("background-color:{}", self.to_hex()),
+            (false, _) => format!("color:{}", self.to_hex()),
+        }
     }
 
     /// `#rrggbb`, or `#rrggbbaa` when not opaque.
@@ -265,6 +282,11 @@ mod tests {
         assert_eq!(on("navy"), Some("#f6f8fa"));
         assert_eq!(on("#ff0000"), Some("#1f2328"));
         assert_eq!(on("#00000040"), None);
+        let css = |s: &str, bg| Color::parse(s).unwrap().export_css(bg);
+        assert_eq!(css("navy", true), "background-color:#000080;color:#f6f8fa");
+        assert_eq!(css("yellow", true), "background-color:#ffff00");
+        assert_eq!(css("#00008040", true), "background-color:#00008040");
+        assert_eq!(css("navy", false), "color:#000080");
     }
 
     #[test]

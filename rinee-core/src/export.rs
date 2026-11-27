@@ -582,8 +582,7 @@ impl Writer<'_> {
             InlineKind::Sub(c) => self.element("sub", "", c),
             InlineKind::Sup(c) => self.element("sup", "", c),
             InlineKind::Color { color, background, children } => {
-                let prop = if *background { "background-color" } else { "color" };
-                self.element("span", &format!(" style=\"{prop}:{}\"", color.to_hex()), children);
+                self.element("span", &format!(" style=\"{}\"", color.export_css(*background)), children);
             }
             InlineKind::Link { url, children } => {
                 // `#anchor` goes to the heading the editor goes to.

@@ -307,8 +307,7 @@ impl Writer<'_> {
             InlineKind::Sub(c) => tag("sub", "", c),
             InlineKind::Sup(c) => tag("sup", "", c),
             InlineKind::Color { color, background, children: c } => {
-                let prop = if *background { "background-color" } else { "color" };
-                tag("span", &format!(" style=\"{prop}:{}\"", color.to_hex()), c)
+                tag("span", &format!(" style=\"{}\"", color.export_css(*background)), c)
             }
             // A reference reads as in the PDF; one to a section links to it.
             InlineKind::Ref(label) => match self.numbering.targets.get(label) {
@@ -394,6 +393,7 @@ mod tests {
             md("{red}stop{/} {bg:yellow}here{/}"),
             "<span style=\"color:#ff0000\">stop</span> <span style=\"background-color:#ffff00\">here</span>"
         );
+        assert_eq!(md("{bg:navy}night{/}"), "<span style=\"background-color:#000080;color:#f6f8fa\">night</span>");
         // Nested, and inside standard syntax.
         assert_eq!(md("**a ==b ^c^==**"), "**a <mark>b <sup>c</sup></mark>**");
         assert_eq!(md("| ==x== |\n|---|\n"), "| <mark>x</mark> |\n|---|\n");
