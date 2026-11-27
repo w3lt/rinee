@@ -19,6 +19,9 @@ pub struct Citations {
     pub entries: Vec<String>,
     /// Cited keys the bibliography has no entry for.
     pub missing: Vec<String>,
+    /// Every key of the bibliography, with how its entry reads in short
+    /// ("Knuth 1984 · The TeXbook"), for suggestions.
+    pub available: Vec<(String, String)>,
 }
 
 /// Formats the citations of `keys`, in the order the text cites them, from
@@ -61,7 +64,9 @@ pub fn format_citations(
         order.push(key.clone());
     }
     let rendered = driver.finish(BibliographyRequest { style: &style, locale, locale_files: &locales });
-    let mut out = Citations { missing, ..Citations::default() };
+    let mut available: Vec<(String, String)> = library.iter().map(|e| (e.key().to_owned(), short(e))).collect();
+    available.sort();
+    let mut out = Citations { missing, available, ..Citations::default() };
     for (key, cite) in order.into_iter().zip(rendered.citations) {
         out.cites.entry(key).or_insert_with(|| html(&cite.citation));
     }
@@ -70,6 +75,23 @@ pub fn format_citations(
         out.entries.push(first.unwrap_or_default() + &html(&item.content));
     }
     Ok(out)
+}
+
+/// An entry in a few words: first author, year and title.
+fn short(e: &hayagriva::Entry) -> String {
+    let authors = e.authors().unwrap_or_default();
+    let who = match authors {
+        [] => String::new(),
+        [one] => one.name.clone(),
+        [first, ..] => format!("{} et al.", first.name),
+    };
+    let year = e.date().map(|d| d.year.to_string()).unwrap_or_default();
+    let head = [who, year].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+    match e.title().map(|t| t.value.to_string()) {
+        Some(t) if head.is_empty() => t,
+        Some(t) => format!("{head} · {t}"),
+        None => head,
+    }
 }
 
 /// HTML for rendered text whose words, taken from the bibliography file,
@@ -169,6 +191,11 @@ mod tests {
         let keys = ["nobody", "knuth:84", "nobody"].map(str::to_owned);
         let c = format_citations(&root, "refs.bib", None, "en", &keys).unwrap();
         assert_eq!((c.missing, c.cites["knuth:84"].as_str()), (vec!["nobody".to_owned()], "[1]"));
+        assert_eq!(
+            c.available,
+            [("knuth:84", "Knuth 1984 · The TeXbook"), ("lamport:86", "Lamport 1986 · LaTeX")]
+                .map(|(k, d)| (k.to_owned(), d.to_owned()))
+        );
         assert!(err(format_citations(&root, "refs.bib", Some("apaa"), "en", &[])).contains("unknown style: apaa"));
         assert!(err(format_citations(&root, "../refs.bib", None, "en", &[])).contains("outside"));
         assert!(err(format_citations(&root, "none.bib", None, "en", &[])).starts_with("none.bib:"));
