@@ -92,6 +92,8 @@ pub fn build<R: Runtime>(
         .separator()
         .item(&item("move_line_up", "Move Line Up", Some("Alt+Up"))?)
         .item(&item("move_line_down", "Move Line Down", Some("Alt+Down"))?)
+        .item(&item("move_section_up", "Move Section Up", Some("CmdOrCtrl+Alt+Up"))?)
+        .item(&item("move_section_down", "Move Section Down", Some("CmdOrCtrl+Alt+Down"))?)
         .separator()
         .item(&setting("toggle_pair_brackets", "Pair Brackets", None)?)
         .build()?;
