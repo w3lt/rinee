@@ -59,6 +59,27 @@ impl Compiler {
 }
 
 /// The baseline of the first line in a frame, measured from its top.
+impl Compiler {
+    /// Typst math (`display` for a block equation) as a MathML `<math>`
+    /// element, laid out by Typst's own rules.
+    pub fn math_mathml(&self, math: &str, display: bool) -> Result<String, String> {
+        let body = math.trim();
+        if body.is_empty() {
+            return Err("empty formula".into());
+        }
+        let equation = if display { format!("$ {body} $") } else { format!("${body}$") };
+        let world = self.world(&equation, std::path::Path::new("/"));
+        let doc = typst::compile::<typst_html::HtmlDocument>(&world)
+            .output
+            .map_err(|errs| errs.iter().map(|e| e.message.to_string()).collect::<Vec<_>>().join("; "))?;
+        let html = typst_html::html(&doc, &typst_html::HtmlOptions::default())
+            .map_err(|errs| errs.iter().map(|e| e.message.to_string()).collect::<Vec<_>>().join("; "))?;
+        let start = html.find("<math").ok_or("no MathML")?;
+        let end = html.rfind("</math>").ok_or("no MathML")? + "</math>".len();
+        Ok(html[start..end].to_owned())
+    }
+}
+
 fn find_baseline(frame: &Frame, offset: Abs) -> Option<Abs> {
     for (pos, item) in frame.items() {
         if let FrameItem::Group(g) = item {
@@ -98,6 +119,15 @@ mod tests {
             ),
             "{e}"
         );
+    }
+
+    #[test]
+    fn formulas_as_mathml() {
+        let c = Compiler::embedded_fonts_only();
+        assert_eq!(c.math_mathml("a/b", false).unwrap(), "<math><mfrac><mi>𝑎</mi><mi>𝑏</mi></mfrac></math>");
+        assert!(c.math_mathml("x^2", true).unwrap().starts_with("<math display=\"block\"><msup>"));
+        assert!(c.math_mathml("frac(a", false).is_err());
+        assert!(c.math_mathml(" ", false).is_err());
     }
 
     #[test]

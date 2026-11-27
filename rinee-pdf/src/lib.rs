@@ -77,7 +77,9 @@ impl Compiler {
     }
 
     fn with_fonts(fonts: FontStore) -> Self {
-        Self { library: LazyHash::new(Library::default()), fonts }
+        // HTML too, for formulas as MathML.
+        let library = Library::builder().with_features([typst::Feature::Html].into_iter().collect()).build();
+        Self { library: LazyHash::new(library), fonts }
     }
 
     /// Compiles rinee Markdown to PDF. Relative image paths resolve against
