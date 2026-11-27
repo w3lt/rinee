@@ -21,6 +21,7 @@ pub mod quotes;
 pub mod refs;
 pub mod starters;
 pub mod templates;
+pub mod to_latex;
 pub mod typst;
 
 pub use block::parse;
