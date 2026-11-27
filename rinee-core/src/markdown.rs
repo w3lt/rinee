@@ -1,19 +1,29 @@
 //! Standard Markdown for other tools: the source as written, with rinee's
 //! own syntax rewritten as what GitHub-flavored Markdown reads.
 
-use crate::ast::{Document, Inline, InlineKind};
+use std::collections::HashMap;
+
+use crate::ast::{Block, BlockKind, Document, Inline, InlineKind, Span};
+use crate::refs::Numbering;
 
 /// The document as Markdown other tools read.
 pub fn export(src: &str, doc: &Document) -> String {
-    let mut edits: Vec<(crate::ast::Span, String)> = Vec::new();
+    let w = Writer {
+        src,
+        doc,
+        numbering: crate::refs::numbering(doc),
+        slugs: crate::outline::slugs(doc).into_iter().collect(),
+    };
+    let mut edits: Vec<(Span, String)> = Vec::new();
     crate::edit::each_inlines(&doc.blocks, &mut |inl| {
         for i in inl {
-            let out = inline(src, i);
+            let out = w.inline(i);
             if out != src[i.span.clone()] {
                 edits.push((i.span.clone(), out));
             }
         }
     });
+    w.blocks(&doc.blocks, &mut edits);
     edits.sort_by_key(|(span, _)| span.start);
     let mut out = String::with_capacity(src.len());
     let mut at = 0;
@@ -29,44 +39,111 @@ pub fn export(src: &str, doc: &Document) -> String {
     out
 }
 
-/// An inline's source, its own syntax rewritten.
-fn inline(src: &str, i: &Inline) -> String {
-    let tag = |name: &str, attrs: &str, c: &[Inline]| format!("<{name}{attrs}>{}</{name}>", children(src, c));
-    match &i.kind {
-        InlineKind::Highlight(c) => tag("mark", "", c),
-        InlineKind::Sub(c) => tag("sub", "", c),
-        InlineKind::Sup(c) => tag("sup", "", c),
-        InlineKind::Color { color, background, children: c } => {
-            let prop = if *background { "background-color" } else { "color" };
-            tag("span", &format!(" style=\"{prop}:{}\"", color.to_hex()), c)
-        }
-        _ => {
-            // The inline as written, its children rewritten in place.
-            let mut out = String::new();
-            let mut at = i.span.start;
-            for c in i.children() {
-                out.push_str(&src[at..c.span.start]);
-                out.push_str(&inline(src, c));
-                at = c.span.end;
-            }
-            out.push_str(&src[at..i.span.end]);
-            out
-        }
-    }
+struct Writer<'a> {
+    src: &'a str,
+    doc: &'a Document,
+    numbering: Numbering,
+    /// Each heading's GitHub anchor, by where it starts.
+    slugs: HashMap<usize, String>,
 }
 
-/// Inlines in a row, rewritten, with what lies between them as written.
-fn children(src: &str, c: &[Inline]) -> String {
-    let (Some(first), Some(last)) = (c.first(), c.last()) else { return String::new() };
-    let mut out = String::new();
-    let mut at = first.span.start;
-    for i in c {
-        out.push_str(&src[at..i.span.start]);
-        out.push_str(&inline(src, i));
-        at = i.span.end;
+impl Writer<'_> {
+    /// Rewrites of rinee's own block syntax: labels.
+    fn blocks(&self, blocks: &[Block], edits: &mut Vec<(Span, String)>) {
+        for b in blocks {
+            match &b.kind {
+                BlockKind::Heading { label: Some(label), .. } => {
+                    if let Some(span) = self.label_span(b, label) {
+                        edits.push((span, String::new()));
+                    }
+                }
+                BlockKind::Quote(bs)
+                | BlockKind::FootnoteDef { blocks: bs, .. }
+                | BlockKind::Container { blocks: bs, .. } => self.blocks(bs, edits),
+                BlockKind::List(l) => l.items.iter().for_each(|it| self.blocks(&it.blocks, edits)),
+                _ => {}
+            }
+        }
     }
-    out.push_str(&src[at..last.span.end]);
-    out
+
+    /// Where a block's `{#label}` is written, with the spaces before it.
+    fn label_span(&self, b: &Block, label: &str) -> Option<Span> {
+        let text = &self.src[b.span.clone()];
+        let at = text.rfind(&format!("{{#{label}}}"))?;
+        let start = text[..at].trim_end_matches([' ', '\t']).len();
+        Some(b.span.start + start..b.span.start + at + label.len() + 3)
+    }
+
+    /// The anchor GitHub gives the heading a `#label` link names.
+    fn heading_anchor(&self, anchor: &str) -> Option<&str> {
+        let start = crate::outline::anchor_target(self.doc, anchor)?;
+        self.slugs.get(&start).map(String::as_str)
+    }
+
+    /// An inline's source, its own syntax rewritten.
+    fn inline(&self, i: &Inline) -> String {
+        let tag = |name: &str, attrs: &str, c: &[Inline]| format!("<{name}{attrs}>{}</{name}>", self.children(c));
+        match &i.kind {
+            InlineKind::Highlight(c) => tag("mark", "", c),
+            InlineKind::Sub(c) => tag("sub", "", c),
+            InlineKind::Sup(c) => tag("sup", "", c),
+            InlineKind::Color { color, background, children: c } => {
+                let prop = if *background { "background-color" } else { "color" };
+                tag("span", &format!(" style=\"{prop}:{}\"", color.to_hex()), c)
+            }
+            // A reference reads as in the PDF; one to a section links to it.
+            InlineKind::Ref(label) => match self.numbering.targets.get(label) {
+                Some(t) => match self.labelled_heading(label) {
+                    Some(slug) => format!("[{}](#{slug})", t.text),
+                    None => t.text.clone(),
+                },
+                None => self.src[i.span.clone()].to_owned(),
+            },
+            // A link to a heading's label goes to its GitHub anchor.
+            InlineKind::Link { url, children: c }
+                if url.starts_with('#') && self.heading_anchor(url).is_some_and(|s| s != &url[1..]) =>
+            {
+                format!("[{}](#{})", self.children(c), self.heading_anchor(url).unwrap_or_default())
+            }
+            _ => {
+                // The inline as written, its children rewritten in place.
+                let mut out = String::new();
+                let mut at = i.span.start;
+                for c in i.children() {
+                    out.push_str(&self.src[at..c.span.start]);
+                    out.push_str(&self.inline(c));
+                    at = c.span.end;
+                }
+                out.push_str(&self.src[at..i.span.end]);
+                out
+            }
+        }
+    }
+
+    /// The anchor of the heading labelled `label`, if one is.
+    fn labelled_heading(&self, label: &str) -> Option<&str> {
+        fn find(blocks: &[Block], label: &str) -> Option<usize> {
+            blocks.iter().find_map(|b| match &b.kind {
+                BlockKind::Heading { label: Some(l), .. } if l == label => Some(b.span.start),
+                _ => None,
+            })
+        }
+        self.slugs.get(&find(&self.doc.blocks, label)?).map(String::as_str)
+    }
+
+    /// Inlines in a row, rewritten, with what lies between them as written.
+    fn children(&self, c: &[Inline]) -> String {
+        let (Some(first), Some(last)) = (c.first(), c.last()) else { return String::new() };
+        let mut out = String::new();
+        let mut at = first.span.start;
+        for i in c {
+            out.push_str(&self.src[at..i.span.start]);
+            out.push_str(&self.inline(i));
+            at = i.span.end;
+        }
+        out.push_str(&self.src[at..last.span.end]);
+        out
+    }
 }
 
 #[cfg(test)]
@@ -94,5 +171,16 @@ mod tests {
         // Nested, and inside standard syntax.
         assert_eq!(md("**a ==b ^c^==**"), "**a <mark>b <sup>c</sup></mark>**");
         assert_eq!(md("| ==x== |\n|---|\n"), "| <mark>x</mark> |\n|---|\n");
+    }
+
+    #[test]
+    fn references_read_as_in_the_pdf_and_labels_go() {
+        let src = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\nSee @sec-intro, [back](#sec-intro), @fig-a and @nobody.\n\n![A plot](p.png){#fig-a}\n";
+        let out = md(src);
+        assert!(out.contains("# Intro\n"), "{out}");
+        assert!(out.contains("See [Section 1](#intro), [back](#intro), Figure 1 and @nobody."), "{out}");
+        // A figure's label that happens to be a heading's anchor stays a figure.
+        let out = md("# Fig A\n\nSee @fig-a.\n\n![A plot](p.png){#fig-a}\n");
+        assert!(out.contains("See Figure 1."), "{out}");
     }
 }

@@ -103,7 +103,7 @@ pub fn heading_ids(doc: &Document) -> Vec<(usize, String)> {
 }
 
 /// Each top-level heading's slug, made unique as GitHub does.
-fn slugs(doc: &Document) -> Vec<(usize, String)> {
+pub(crate) fn slugs(doc: &Document) -> Vec<(usize, String)> {
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     doc.blocks
         .iter()
