@@ -277,6 +277,8 @@ try {
   await test("types inside bold", "a **b|**", () => type("c"), "a **bc|**");
   await test("backspace", "abc|", () => key("Backspace"), "ab|");
   await test("backspace emoji", "a😀|", () => key("Backspace"), "a|");
+  await test("deleting all of a bold word's text takes its markers", "one two **|three|**", () => key("Backspace"), "one two |");
+  await test("deleting a line takes the markers of what it empties", "a\n\none **two**|", () => key("Backspace", { cmd: true, commands: ["DeleteToBeginningOfLine"] }), "a\n\n|");
   await test("delete forward", "a|bc", () => key("Delete"), "a|c");
 
   console.log("enter");

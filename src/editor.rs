@@ -1115,6 +1115,12 @@ impl Editor {
                 self.parse();
                 edit::newline(&mut self.buf, &self.doc, kind == "insertLineBreak");
             }
+            "deleteContentBackward" | "deleteContentForward" if !self.buf.selection().is_empty() => {
+                self.parse();
+                let r = edit::widen_deletion(&self.doc, self.buf.selection().range());
+                let start = r.start;
+                self.buf.replace_with_selection(r, "", Selection::caret(start), EditKind::Other);
+            }
             "deleteContentBackward" => {
                 if !(self.pair_brackets && edit::delete_pair(&mut self.buf)) {
                     self.buf.delete_backward();
@@ -1123,6 +1129,8 @@ impl Editor {
             "deleteContentForward" => self.buf.delete_forward(),
             k if k.starts_with("delete") => match target {
                 Some(r) if !r.is_empty() => {
+                    self.parse();
+                    let r = edit::widen_deletion(&self.doc, r);
                     let start = r.start;
                     self.buf.replace_with_selection(r, "", Selection::caret(start), EditKind::Other);
                 }

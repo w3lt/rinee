@@ -768,6 +768,80 @@ fn formulas(src: &str, blocks: &[Block], out: &mut Vec<Formula>) {
     }
 }
 
+/// Each run of inlines in `blocks`: paragraphs, headings, titles, cells.
+fn each_inlines<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a [Inline])) {
+    for b in blocks {
+        match &b.kind {
+            BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => f(i),
+            BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => each_inlines(bs, f),
+            BlockKind::Container { title, blocks: bs, .. } => {
+                f(title);
+                each_inlines(bs, f);
+            }
+            BlockKind::List(l) => l.items.iter().for_each(|it| each_inlines(&it.blocks, f)),
+            BlockKind::DefList(items) => {
+                items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| each_inlines(bs, f))
+            }
+            BlockKind::Table(t) => {
+                t.header.iter().chain(t.rows.iter().flatten()).for_each(|c| f(&c.content));
+                if let Some(c) = &t.caption {
+                    f(c);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A deletion of `range` widened over the markers of any styled text,
+/// code, formula or link whose text it all deletes, so no empty `****`
+/// or `$$` is left behind (the markers are hidden, so the browser deletes
+/// only the text it shows).
+pub fn widen_deletion(doc: &Document, range: Range<usize>) -> Range<usize> {
+    fn content(i: &Inline) -> Option<Range<usize>> {
+        match &i.kind {
+            InlineKind::Code { content, .. } | InlineKind::Math { content, .. } => Some(content.clone()),
+            InlineKind::Emph(c)
+            | InlineKind::Strong(c)
+            | InlineKind::Strike(c)
+            | InlineKind::Highlight(c)
+            | InlineKind::Sub(c)
+            | InlineKind::Sup(c)
+            | InlineKind::Color { children: c, .. }
+            | InlineKind::Link { children: c, .. } => match (c.first(), c.last()) {
+                (Some(first), Some(last)) => Some(first.span.start..last.span.end),
+                _ => {
+                    let mid = (i.span.start + i.span.end) / 2;
+                    Some(mid..mid)
+                }
+            },
+            _ => None,
+        }
+    }
+    fn widen(inl: &[Inline], r: &mut Range<usize>) {
+        for i in inl {
+            widen(i.children(), r);
+            if let Some(c) = content(i)
+                && r.start <= c.start
+                && c.end <= r.end
+                && r.start <= i.span.end
+                && i.span.start <= r.end
+            {
+                r.start = r.start.min(i.span.start);
+                r.end = r.end.max(i.span.end);
+            }
+        }
+    }
+    let mut r = range;
+    loop {
+        let before = r.clone();
+        each_inlines(&doc.blocks, &mut |inl| widen(inl, &mut r));
+        if r == before {
+            return r;
+        }
+    }
+}
+
 /// Rewrites formulas written in LaTeX as Typst math: those the selection
 /// touches, else the one at the caret, else all. One undo step. Returns how
 /// many were converted and the commands that kept others from being.
@@ -1333,6 +1407,23 @@ mod tests {
     #[test]
     fn rules_are_not_list_items() {
         assert_eq!(enter("---|"), "---\n\n|");
+    }
+
+    #[test]
+    fn deleting_all_of_a_styled_text_takes_its_markers() {
+        let w = |src: &str, r: Range<usize>| {
+            let r = widen_deletion(&parse(src), r);
+            format!("{}[{}]{}", &src[..r.start], &src[r.clone()], &src[r.end..])
+        };
+        // All of `three` (as Option+Backspace deletes it): the `**` go too.
+        assert_eq!(w("one two **three**", 10..15), "one two [**three**]");
+        // Nested, and with the text before.
+        assert_eq!(w("one ***two***", 0..10), "[one ***two***]");
+        assert_eq!(w("a `code` and $x$ b", 3..7), "a [`code`] and $x$ b");
+        assert_eq!(w("a [link](u) b", 3..7), "a [[link](u)] b");
+        // Part of the text: the markers stay.
+        assert_eq!(w("**three**", 2..4), "**[th]ree**");
+        assert_eq!(w("a **b** c", 7..9), "a **b**[ c]");
     }
 
     #[test]
