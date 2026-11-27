@@ -11,8 +11,9 @@ pub const RECENT: &str = "recent:";
 pub const CLEAR_RECENT: &str = "clear_recent";
 
 /// Settings shown with a check mark; they are on unless `checked` says
-/// otherwise.
-pub const SETTINGS: [&str; 2] = ["toggle_pair_brackets", "toggle_spellcheck"];
+/// otherwise, except those in `OFF_BY_DEFAULT`.
+pub const SETTINGS: [&str; 3] = ["toggle_auto_save", "toggle_pair_brackets", "toggle_spellcheck"];
+pub const OFF_BY_DEFAULT: [&str; 1] = ["toggle_auto_save"];
 
 /// The menu bar, with `recent` documents under File > Open Recent and the
 /// `SETTINGS` checked as `checked` says.
@@ -29,7 +30,8 @@ pub fn build<R: Runtime>(
         b.build(app)
     };
     let setting = |id: &str, text: &str| {
-        CheckMenuItemBuilder::with_id(id, text).checked(checked.get(id).copied().unwrap_or(true)).build(app)
+        let default = !OFF_BY_DEFAULT.contains(&id);
+        CheckMenuItemBuilder::with_id(id, text).checked(checked.get(id).copied().unwrap_or(default)).build(app)
     };
 
     let app_menu = SubmenuBuilder::new(app, "rinee")
@@ -53,6 +55,7 @@ pub fn build<R: Runtime>(
         .separator()
         .item(&item("save", "Save", Some("CmdOrCtrl+S"))?)
         .item(&item("save_as", "Save As…", Some("CmdOrCtrl+Shift+S"))?)
+        .item(&setting("toggle_auto_save", "Auto Save")?)
         .separator()
         .item(&item("export_pdf", "Export PDF…", Some("CmdOrCtrl+Shift+E"))?)
         .item(&item("export_pdf_again", "Export PDF Again", Some("CmdOrCtrl+Alt+E"))?)

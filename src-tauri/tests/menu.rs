@@ -86,15 +86,31 @@ fn main() {
     templates.sort();
     assert_eq!(inserts, templates);
 
-    // Settings show as checked unless turned off.
-    let mut on = checks(menu.items().unwrap());
-    on.sort();
-    let all_on: Vec<(String, bool)> = rinee_lib::menu::SETTINGS.iter().map(|id| (id.to_string(), true)).collect();
-    assert_eq!(on, all_on);
-    let off = HashMap::from([("toggle_spellcheck".to_owned(), false)]);
-    let menu = rinee_lib::menu::build(app.handle(), &[], &off).expect("menu");
+    // Settings show as checked unless turned off; auto save starts off.
     let mut shown = checks(menu.items().unwrap());
     shown.sort();
-    assert_eq!(shown, [("toggle_pair_brackets".to_owned(), true), ("toggle_spellcheck".to_owned(), false)]);
+    assert_eq!(
+        shown,
+        [
+            ("toggle_auto_save".to_owned(), false),
+            ("toggle_pair_brackets".to_owned(), true),
+            ("toggle_spellcheck".to_owned(), true)
+        ]
+    );
+    let mut ids: Vec<String> = shown.into_iter().map(|(id, _)| id).collect();
+    ids.sort();
+    assert_eq!(ids, rinee_lib::menu::SETTINGS);
+    let set = HashMap::from([("toggle_spellcheck".to_owned(), false), ("toggle_auto_save".to_owned(), true)]);
+    let menu = rinee_lib::menu::build(app.handle(), &[], &set).expect("menu");
+    let mut shown = checks(menu.items().unwrap());
+    shown.sort();
+    assert_eq!(
+        shown,
+        [
+            ("toggle_auto_save".to_owned(), true),
+            ("toggle_pair_brackets".to_owned(), true),
+            ("toggle_spellcheck".to_owned(), false)
+        ]
+    );
     println!("menu: ok");
 }
