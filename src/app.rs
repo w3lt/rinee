@@ -1169,6 +1169,7 @@ fn on_menu(ui: Ui, id: &str) {
         "insert_footnote" => ed.borrow_mut().insert_footnote(),
         "document_info" => ed.borrow_mut().document_info(&today()),
         t if t.starts_with("insert:") => ed.borrow_mut().insert_template(&t["insert:".len()..]),
+        "clear_formatting" => ed.borrow_mut().clear_formatting(),
         "quote" => ed.borrow_mut().line_marker(rinee_core::edit::LineMarker::Quote),
         "bullet_list" => ed.borrow_mut().line_marker(rinee_core::edit::LineMarker::Bullet),
         "numbered_list" => ed.borrow_mut().line_marker(rinee_core::edit::LineMarker::Numbered),

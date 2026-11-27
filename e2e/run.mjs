@@ -862,6 +862,10 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "subscript" })`);
     await sleep(30);
   }, "CO|2|");
+  await test("Format › Clear Formatting unstyles the selection", "|**bold**, ==hi== and [*link*](u)|", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "clear_formatting" })`);
+    await sleep(30);
+  }, "|bold, hi and [link](u)|");
   await test("Format › Numbered List numbers the selected lines", "|one\ntwo|\n\nafter", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "numbered_list" })`);
     await sleep(30);

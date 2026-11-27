@@ -379,6 +379,14 @@ impl Editor {
         self.after_edit();
     }
 
+    /// Takes the styling off the selection, or the text at the caret.
+    pub fn clear_formatting(&mut self) {
+        self.sync_selection();
+        self.parse();
+        edit::clear_formatting(&mut self.buf, &self.doc);
+        self.after_edit();
+    }
+
     /// Toggles `marker` on the lines the selection touches.
     pub fn line_marker(&mut self, marker: edit::LineMarker) {
         self.sync_selection();

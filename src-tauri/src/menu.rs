@@ -173,6 +173,7 @@ pub fn build<R: Runtime>(
         .item(&item("link", "Link", Some("CmdOrCtrl+K"))?)
         .separator()
         .item(&item("color", "Text Color…", Some("CmdOrCtrl+Shift+C"))?)
+        .item(&item("clear_formatting", "Clear Formatting", Some("CmdOrCtrl+\\"))?)
         .separator()
         .item(&table)
         .separator()
