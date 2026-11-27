@@ -450,7 +450,7 @@ try {
         return null;
       } },
       event: { listen: async (name, cb) => { (__listeners[name] ??= []).push(cb); return () => {}; } },
-      dialog: { save: async () => { __calls.push("dialog_save"); return "/docs/report.md"; }, open: async () => null, message: async () => preset("answer", "Ok") },
+      dialog: { save: async () => { __calls.push("dialog_save"); return preset("savePath", "/docs/report.md"); }, open: async () => null, message: async () => preset("answer", "Ok") },
       opener: { openUrl: async () => {} },
     };` });
   async function reloadApp(presets = {}) {
@@ -644,6 +644,16 @@ try {
       && a.text.includes('<p>Ship <strong>today</strong>, <svg class="drawn"></svg> and <code class="math">raw</code>.</p>');
     results.push(ok);
     console.log(ok ? "  ok  export HTML saves a web page" : `FAIL  export HTML (${JSON.stringify(a)?.slice(0, 200)})`);
+  }
+  {
+    await reloadApp({ disk: "Chart: ![](img/a.png)", savePath: "/docs/site/page.html" });
+    await openFile("/docs/notes/plan.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "export_html" })`);
+    await sleep(100);
+    const a = await evaluate("__args.write_file");
+    const ok = a?.path === "/docs/site/page.html" && a.text.includes('<img src="../notes/img/a.png" alt="">');
+    results.push(ok);
+    console.log(ok ? "  ok  an exported page finds the document's images" : `FAIL  export HTML images (${a?.text?.match(/<img[^>]*>/)})`);
   }
 
   console.log("recent documents");
