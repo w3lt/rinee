@@ -9,13 +9,27 @@ use crate::ast::{Block, BlockKind, ContainerKind, Document, Inline, InlineKind, 
 use crate::html::escape;
 use crate::refs::{Numbering, numbering};
 
-/// Rendered markup (SVG) for a formula, `true` for a display one, when
-/// available; formulas without it are written as their source.
-pub type MathRenderer<'a> = &'a dyn Fn(&str, bool) -> Option<String>;
+/// What an exported page draws with.
+pub trait PageResources {
+    /// Rendered markup (SVG) for a formula, `true` for a display one, when
+    /// available; formulas without it are written as their source.
+    fn math(&self, _math: &str, _display: bool) -> Option<String> {
+        None
+    }
+
+    /// Where the page finds the image the document calls `url`.
+    fn image_url(&self, url: &str) -> String {
+        url.to_owned()
+    }
+}
+
+/// Formulas as source, image paths as written.
+struct Plain;
+impl PageResources for Plain {}
 
 /// The document's body as an HTML fragment.
 pub fn to_html(doc: &Document) -> String {
-    write_html(doc, numbering(doc), doc, &|_, _| None)
+    write_html(doc, numbering(doc), doc, &Plain)
 }
 
 /// HTML for `part`, the text of `whole` from byte `offset` on (a copied
@@ -23,20 +37,19 @@ pub fn to_html(doc: &Document) -> String {
 pub fn to_html_part(whole: &Document, offset: usize, part: &Document) -> String {
     let mut n = numbering(whole);
     n.blocks = n.blocks.into_iter().filter_map(|(at, label)| Some((at.checked_sub(offset)?, label))).collect();
-    write_html(part, n, whole, &|_, _| None)
+    write_html(part, n, whole, &Plain)
 }
 
-fn write_html(doc: &Document, numbering: Numbering, footnotes_from: &Document, math: MathRenderer) -> String {
-    let mut w = Writer { numbering, math, footnotes: Vec::new(), defs: HashMap::new(), out: String::new() };
+fn write_html(doc: &Document, numbering: Numbering, footnotes_from: &Document, res: &dyn PageResources) -> String {
+    let mut w = Writer { numbering, res, footnotes: Vec::new(), defs: HashMap::new(), out: String::new() };
     collect_footnotes(&footnotes_from.blocks, &mut w.defs);
     w.blocks(&doc.blocks);
     w.footnotes();
     w.out
 }
 
-/// A standalone web page holding the document, its formulas drawn by
-/// `math` where it can.
-pub fn to_html_page(doc: &Document, math: MathRenderer) -> String {
+/// A standalone web page holding the document, drawn with `res`.
+pub fn to_html_page(doc: &Document, res: &dyn PageResources) -> String {
     let fm = doc.front_matter.as_ref();
     let title = fm.and_then(|f| f.get("title")).unwrap_or("Untitled");
     let lang = fm.and_then(|f| f.get("lang")).unwrap_or("en");
@@ -56,8 +69,48 @@ pub fn to_html_page(doc: &Document, math: MathRenderer) -> String {
          <style>{PAGE_CSS}</style>\n</head>\n<body>\n{head}{}</body>\n</html>\n",
         escape(lang),
         escape(title),
-        write_html(doc, numbering(doc), doc, math)
+        write_html(doc, numbering(doc), doc, res)
     )
+}
+
+/// `url`, an image path in the document at `doc_path`, as a path from a
+/// page saved at `out_path`. URLs and absolute paths are kept.
+pub fn rebase_image(url: &str, doc_path: &str, out_path: &str) -> String {
+    let has_scheme = url.split_once(':').is_some_and(|(s, _)| s.len() > 1 && s.chars().all(char::is_alphanumeric));
+    let is_drive = url.as_bytes().get(1) == Some(&b':');
+    if has_scheme || is_drive || url.starts_with(['/', '\\']) {
+        return url.to_owned();
+    }
+    let parts = |p: &str| -> Vec<String> { p.split(['/', '\\']).map(str::to_owned).collect() };
+    let dir = |p: &str| {
+        let mut v = parts(p);
+        v.pop();
+        v
+    };
+    let mut target = dir(doc_path);
+    for part in parts(url) {
+        match part.as_str() {
+            "." | "" => {}
+            ".." if target.len() > 1 => {
+                target.pop();
+            }
+            _ => target.push(part),
+        }
+    }
+    let from = dir(out_path);
+    let common = from.iter().zip(&target).take_while(|(a, b)| a == b).count();
+    // Nothing shared, as on another drive: only the full path works.
+    if common == 0 {
+        return target.join("/");
+    }
+    let mut rel = vec![".."; from.len() - common].join("/");
+    for part in &target[common..] {
+        if !rel.is_empty() {
+            rel.push('/');
+        }
+        rel.push_str(part);
+    }
+    rel
 }
 
 const PAGE_CSS: &str = "body{max-width:46rem;margin:3rem auto;padding:0 1.5rem;\
@@ -68,7 +121,7 @@ img{max-width:100%}";
 
 struct Writer<'a> {
     numbering: Numbering,
-    math: MathRenderer<'a>,
+    res: &'a dyn PageResources,
     /// Footnote ids in the order first referenced.
     footnotes: Vec<String>,
     defs: HashMap<String, Vec<Block>>,
@@ -141,7 +194,7 @@ impl Writer<'_> {
             BlockKind::MathBlock { math, label } => {
                 let id = label.as_ref().map(|l| format!(" id=\"{}\"", escape(l))).unwrap_or_default();
                 let n = num.map(|n| format!(" <span>{}</span>", escape(&n))).unwrap_or_default();
-                let body = (self.math)(math, true).unwrap_or_else(|| format!("<code>{}</code>", escape(math.trim())));
+                let body = self.res.math(math, true).unwrap_or_else(|| format!("<code>{}</code>", escape(math.trim())));
                 let _ = writeln!(self.out, "<p{id} class=\"math\" style=\"text-align:center\">{body}{n}</p>");
             }
             BlockKind::Quote(inner) => {
@@ -296,7 +349,7 @@ impl Writer<'_> {
             InlineKind::Code { code, .. } => {
                 let _ = write!(self.out, "<code>{}</code>", escape(code));
             }
-            InlineKind::Math { math, .. } => match (self.math)(math, false) {
+            InlineKind::Math { math, .. } => match self.res.math(math, false) {
                 Some(svg) => self.out.push_str(&svg),
                 None => {
                     let _ = write!(self.out, "<code class=\"math\">{}</code>", escape(math));
@@ -319,7 +372,8 @@ impl Writer<'_> {
                     .find(|(k, _)| k == "width")
                     .map(|(_, v)| format!(" style=\"width:{}\"", escape(v)))
                     .unwrap_or_default();
-                let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{width}>", escape(url), escape(alt));
+                let src = self.res.image_url(url);
+                let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{width}>", escape(&src), escape(alt));
             }
             InlineKind::Ref(label) => match self.numbering.targets.get(label) {
                 Some(t) => {
@@ -408,15 +462,39 @@ mod tests {
 
     #[test]
     fn pages_draw_the_formulas_they_can() {
-        let svg = |m: &str, display: bool| (m == "x").then(|| format!("<svg d={display}/>"));
-        let page = to_html_page(&parse("A $x$ and $y$.\n\n$$ x $$"), &svg);
-        assert!(page.contains("<p>A <svg d=false/> and <code class=\"math\">y</code>.</p>"), "{page}");
+        struct Svg;
+        impl PageResources for Svg {
+            fn math(&self, m: &str, display: bool) -> Option<String> {
+                (m == "x").then(|| format!("<svg d={display}/>"))
+            }
+            fn image_url(&self, url: &str) -> String {
+                format!("../{url}")
+            }
+        }
+        let page = to_html_page(&parse("A $x$ and $y$ ![](a.png).\n\n$$ x $$"), &Svg);
+        assert!(page.contains("<img src=\"../a.png\" alt=\"\">"), "{page}");
+        assert!(page.contains("<p>A <svg d=false/> and <code class=\"math\">y</code> <img"), "{page}");
         assert!(page.contains("<p class=\"math\" style=\"text-align:center\"><svg d=true/></p>"), "{page}");
     }
 
     #[test]
+    fn image_paths_follow_the_page() {
+        let r = |url| rebase_image(url, "/home/me/docs/report.md", "/home/me/site/out/report.html");
+        assert_eq!(r("assets/shot 1.png"), "../../docs/assets/shot 1.png");
+        assert_eq!(r("./a.png"), "../../docs/a.png");
+        assert_eq!(r("../pics/a.png"), "../../pics/a.png");
+        assert_eq!(rebase_image("a.png", "/d/r.md", "/d/r.html"), "a.png");
+        assert_eq!(rebase_image("img/a.png", "/d/r.md", "/d/sub/r.html"), "../img/a.png");
+        for kept in ["https://x.io/a.png", "data:image/png;base64,AA", "/abs/a.png", "C:\\a.png"] {
+            assert_eq!(r(kept), kept);
+        }
+        assert_eq!(rebase_image("a.png", "C:\\docs\\r.md", "D:\\out\\r.html"), "C:/docs/a.png");
+        assert_eq!(rebase_image("a.png", "C:\\docs\\r.md", "C:\\out\\r.html"), "../docs/a.png");
+    }
+
+    #[test]
     fn pages_carry_the_front_matter() {
-        let page = to_html_page(&parse("---\ntitle: Q4 <Report>\nauthor: Me\n---\nBody"), &|_, _| None);
+        let page = to_html_page(&parse("---\ntitle: Q4 <Report>\nauthor: Me\n---\nBody"), &Plain);
         assert!(page.starts_with("<!doctype html>"));
         assert!(page.contains("<title>Q4 &lt;Report&gt;</title>"), "{page}");
         assert!(page.contains("<p class=\"byline\">Me</p>"), "{page}");

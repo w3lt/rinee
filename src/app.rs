@@ -478,17 +478,33 @@ async fn export_pdf(ui: Ui, again: bool) {
     }
 }
 
-/// Saves the document as a standalone web page, its formulas drawn. Images
-/// keep their paths, so they show when the page sits next to the document.
+/// Saves the document as a standalone web page, its formulas drawn and its
+/// images found from wherever the page is saved.
 async fn export_html(ui: Ui) {
-    let Some(ed) = editor() else { return };
-    let html = {
-        let ed = ed.borrow();
+    struct Page<'a> {
+        ed: &'a crate::editor::Editor,
+        out: &'a str,
+    }
+    impl rinee_core::export::PageResources for Page<'_> {
         // Formulas as the editor drew them; any not drawn yet stay source.
-        rinee_core::export::to_html_page(&rinee_core::parse(ed.text()), &|m, d| ed.rendered_math(m, d))
-    };
+        fn math(&self, math: &str, display: bool) -> Option<String> {
+            self.ed.rendered_math(math, display)
+        }
+        // Images are found from wherever the page is saved.
+        fn image_url(&self, url: &str) -> String {
+            match self.ed.path() {
+                Some(doc) => rinee_core::export::rebase_image(url, doc, self.out),
+                None => url.to_owned(),
+            }
+        }
+    }
+    let Some(ed) = editor() else { return };
     let Some(out) = tauri::pick_save(tauri::HTML, Some(current_default_name(".html")), "Export HTML").await else {
         return;
+    };
+    let html = {
+        let ed = ed.borrow();
+        rinee_core::export::to_html_page(&rinee_core::parse(ed.text()), &Page { ed: &ed, out: &out })
     };
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
