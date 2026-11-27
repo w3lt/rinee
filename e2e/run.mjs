@@ -284,6 +284,30 @@ try {
     await expectEq("getComputedStyle(document.querySelector('.mathblock'), '::after').content", '"(1)"');
   }, "# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$ x $$ {#e}\n\nend‸");
 
+  const refDoc = "# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n$$ x $$ {#eq-t}\n\nSee ";
+  await test("typing @ suggests labels, Enter takes one", refDoc + "‸", async () => {
+    await type("@t");
+    await sleep(80);
+    // Just below the caret, even though the table above was re-laid out.
+    const gap = await evaluate("document.querySelector('.completion').getBoundingClientRect().top - getSelection().getRangeAt(0).getBoundingClientRect().bottom");
+    if (Math.abs(gap - 4) > 1) throw new Error(`popup is ${gap}px below the caret`);
+    await expectEq(
+      "[...document.querySelectorAll('.completion li')].map(li => [...li.children].map(c => c.textContent).join(' ')).join(' / ')",
+      "tbl-speed Table 1 / eq-t Equation 1 / sec-intro Section 1",
+    );
+    await key("Enter");
+    await sleep(30);
+    await expectEq("document.querySelectorAll('.completion').length", 0);
+  }, refDoc + "@tbl-speed‸");
+  await test("arrows pick a suggestion, Escape closes", refDoc + "‸", async () => {
+    await type("@");
+    await key("ArrowDown");
+    await key("Escape");
+    await expectEq("document.querySelectorAll('.completion').length", 0);
+    await type("e");
+    await key("Tab");
+  }, refDoc + "@eq-t‸");
+
   console.log("outline");
   await test("the outline lists sections and jumps to them", "# A\n\ntext\n\n## B\n\nmore|", async () => {
     await key("o", { cmd: true, shift: true });
