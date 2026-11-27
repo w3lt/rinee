@@ -31,8 +31,9 @@ pub fn has_formatting(nodes: &[Node]) -> bool {
         Node::Element { tag, attrs, children } => {
             let marked = match tag.as_str() {
                 "b" | "strong" => !style_says(attrs, "font-weight", &["normal", "400"]),
-                "em" | "i" | "a" | "code" | "pre" | "ul" | "ol" | "table" | "blockquote" | "del" | "s" | "strike"
-                | "mark" | "sub" | "sup" | "hr" | "img" | "math" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => true,
+                "em" | "i" | "a" | "code" | "pre" | "ul" | "ol" | "dl" | "table" | "blockquote" | "del" | "s"
+                | "strike" | "mark" | "sub" | "sup" | "hr" | "img" | "math" | "h1" | "h2" | "h3" | "h4" | "h5"
+                | "h6" => true,
                 _ => bold(attrs) || italic(attrs),
             };
             marked || has_formatting(children)
@@ -190,7 +191,7 @@ impl Blocks {
             match tag.as_str() {
                 "script" | "style" | "head" | "title" | "meta" | "link" | "template" => {}
                 "p" | "div" | "section" | "article" | "header" | "footer" | "main" | "body" | "html" | "center"
-                | "figure" | "figcaption" | "dl" | "dd" | "dt" => {
+                | "figure" | "figcaption" | "dd" | "dt" => {
                     flush(&mut run, out);
                     self.collect(children, out);
                 }
@@ -200,6 +201,13 @@ impl Blocks {
                     let text = single_line(&inline_of(&children.iter().collect::<Vec<_>>()));
                     if !text.is_empty() {
                         out.push(format!("{} {text}", "#".repeat(level)));
+                    }
+                }
+                "dl" => {
+                    flush(&mut run, out);
+                    match self.definitions(children) {
+                        Some(list) => out.push(list),
+                        None => self.collect(children, out),
                     }
                 }
                 "ul" | "ol" => {
@@ -241,6 +249,44 @@ impl Blocks {
             }
         }
         flush(&mut run, out);
+    }
+
+    /// A `<dl>` as a definition list: each term on its line, then its
+    /// definitions after `: `, their further lines indented 4 spaces. None
+    /// unless it has a term and a definition for it.
+    fn definitions(&self, children: &[Node]) -> Option<String> {
+        let mut items: Vec<(String, Vec<String>)> = Vec::new();
+        for n in children {
+            let Node::Element { tag, children, .. } = n else { continue };
+            match tag.as_str() {
+                "dt" => {
+                    let term = line_start(&single_line(&inline_of(&children.iter().collect::<Vec<_>>())));
+                    match items.last_mut() {
+                        // Terms sharing definitions go on one line.
+                        Some((t, defs)) if defs.is_empty() => *t = format!("{t}, {term}"),
+                        _ => items.push((term, Vec::new())),
+                    }
+                }
+                "dd" => {
+                    let mut inner = Vec::new();
+                    self.collect(children, &mut inner);
+                    let body = inner.join("\n\n");
+                    let lines: Vec<String> = (body.lines().enumerate())
+                        .map(|(i, l)| match i {
+                            0 => format!(": {l}"),
+                            _ if l.is_empty() => String::new(),
+                            _ => format!("    {l}"),
+                        })
+                        .collect();
+                    let (_, defs) = items.last_mut()?;
+                    defs.push(if lines.is_empty() { ":".to_owned() } else { lines.join("\n") });
+                }
+                _ => {}
+            }
+        }
+        let complete = |(t, defs): &(String, Vec<String>)| !t.is_empty() && !defs.is_empty();
+        (!items.is_empty() && items.iter().all(complete))
+            .then(|| items.iter().map(|(t, defs)| format!("{t}\n{}", defs.join("\n"))).collect::<Vec<_>>().join("\n\n"))
     }
 
     fn list(&self, ordered: bool, attrs: &[(String, String)], items: &[Node]) -> String {
@@ -648,6 +694,27 @@ mod tests {
             el("hr", vec![]),
         ];
         assert_eq!(to_markdown(&html), "## Plan\n\n- one\n- two\n\n  3. deep\n\n> Quoted\n>\n> twice\n\n---");
+    }
+
+    #[test]
+    fn definition_lists() {
+        let html = [el(
+            "dl",
+            vec![
+                el("dt", vec![el("b", vec![t("API")])]),
+                el("dd", vec![t("Interface.")]),
+                el("dd", vec![el("p", vec![t("Also")]), el("p", vec![t("a word.")])]),
+                el("dt", vec![t("SLA")]),
+                el("dt", vec![t("SLO")]),
+                el("dd", vec![t("Service level.")]),
+            ],
+        )];
+        let md = to_markdown(&html);
+        assert_eq!(md, "**API**\n: Interface.\n: Also\n\n    a word.\n\nSLA, SLO\n: Service level.");
+        let crate::ast::BlockKind::DefList(items) = &crate::parse(&md).blocks[0].kind else { panic!("{md}") };
+        assert_eq!(items.iter().map(|it| it.defs.len()).collect::<Vec<_>>(), [2, 1]);
+        // Without terms, just the text.
+        assert_eq!(to_markdown(&[el("dl", vec![el("dd", vec![t("Alone.")])])]), "Alone.");
     }
 
     #[test]
