@@ -574,9 +574,7 @@ fn rows_of(nodes: &[Node], rows: &mut Vec<Vec<String>>) {
                     .iter()
                     .filter(|c| matches!(c, Node::Element { tag, .. } if tag == "td" || tag == "th"))
                     .map(|c| match c {
-                        Node::Element { children, .. } => {
-                            single_line(&inline_of(&children.iter().collect::<Vec<_>>())).replace('|', "\\|")
-                        }
+                        Node::Element { children, .. } => cell(children),
                         Node::Text(_) => String::new(),
                     })
                     .collect();
@@ -586,6 +584,37 @@ fn rows_of(nodes: &[Node], rows: &mut Vec<Vec<String>>) {
             _ => {}
         }
     }
+}
+
+/// A table cell's Markdown on one line: its paragraphs and line breaks
+/// (as word processors put them in cells) kept apart by `<br>`.
+fn cell(children: &[Node]) -> String {
+    fn lines(nodes: &[Node], out: &mut Vec<String>) {
+        let mut run: Vec<&Node> = Vec::new();
+        let flush = |run: &mut Vec<&Node>, out: &mut Vec<String>| {
+            out.extend(inline_of(run).split('\n').map(|l| l.trim().to_owned()));
+            run.clear();
+        };
+        for n in nodes {
+            match n {
+                Node::Element { tag, children, .. }
+                    if matches!(
+                        tag.as_str(),
+                        "p" | "div" | "li" | "ul" | "ol" | "blockquote" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                    ) =>
+                {
+                    flush(&mut run, out);
+                    lines(children, out);
+                }
+                _ => run.push(n),
+            }
+        }
+        flush(&mut run, out);
+    }
+    let mut out = Vec::new();
+    lines(children, &mut out);
+    out.retain(|l| !l.is_empty());
+    out.join("<br>").replace('|', "\\|")
 }
 
 fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -733,6 +762,26 @@ mod tests {
             )],
         );
         assert_eq!(to_markdown(&[table]), "| Tool | Time |\n| --- | --- |\n| **Ours** | 1.2s \\| fast |");
+        // Paragraphs and line breaks in a cell, as word processors write
+        // them, stay apart.
+        let table = el(
+            "table",
+            vec![
+                el("tr", vec![el("th", vec![t("Step")])]),
+                el(
+                    "tr",
+                    vec![el(
+                        "td",
+                        vec![el("p", vec![t("Run setup")]), el("p", vec![t("then "), el("em", vec![t("restart")])])],
+                    )],
+                ),
+                el("tr", vec![el("td", vec![t("one"), el("br", vec![]), t("two")])]),
+            ],
+        );
+        let md = to_markdown(&[table]);
+        assert_eq!(md, "| Step |\n| --- |\n| Run setup<br>then *restart* |\n| one<br>two |");
+        let crate::ast::BlockKind::Table(t) = &crate::parse(&md).blocks[0].kind else { panic!("{md}") };
+        assert!(matches!(t.rows[0][0].content[1].kind, crate::ast::InlineKind::HardBreak));
     }
 
     #[test]
