@@ -25,7 +25,7 @@ in place.
 | Highlight, strike | `==text==`, `~~text~~` |
 | Math | `$x^2$` inline; `$$ … $$` blocks, numbered with `{#eq-label}` (Typst math syntax: `alpha`, `frac(a, b)`, not LaTeX's `\alpha`; a formula that fails is underlined in red and its tooltip says why) |
 | Labels and references | `{#label}` after a heading, caption or `$$` block; `@label` to refer to it |
-| Links to headings | `[see the plan](#next-steps)` goes to `## Next steps` (its words, lower case, hyphens for spaces, `-1` for a repeat) or to the heading labelled `{#next-steps}`; ⌘-click follows it, and HTML and PDF exports link to it |
+| Links to headings | `[see the plan](#next-steps)` goes to `## Next steps` (its words, lower case, hyphens for spaces, `-1` for a repeat) or to the heading labelled `{#next-steps}`; ⌘-click follows it, and HTML and PDF exports link to it. A link to no heading is underlined in red, so renaming a heading shows the links it breaks |
 | Tables | pipe tables with `:--`, `:-:`, `--:` alignment; `<` merges a cell into its left neighbor, `^` into the one above; `: Caption {#tbl-x}` on the line after |
 | Figures | `![Caption](image.png){width=60%}` alone in a paragraph, optional `{#fig-x}` |
 | Callouts | `::: note`, `tip`, `warning`, `important`, with an optional title: `::: tip Recommendation` … `:::` |
