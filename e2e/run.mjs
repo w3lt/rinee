@@ -543,8 +543,9 @@ try {
         }
         if (cmd === "export_pdf") return [];
         if (cmd === "format_citations") {
-          if (args.keys.includes("nobody")) throw "refs.bib has no entry nobody";
-          return { cites: Object.fromEntries(args.keys.map((k, i) => [k, "[" + (i + 1) + "]"])), entries: args.keys.map((k, i) => "[" + (i + 1) + "] " + k) };
+          if (args.bibliography === "gone.bib") throw "gone.bib: not found";
+          const keys = args.keys.filter(k => k !== "nobody");
+          return { cites: Object.fromEntries(keys.map((k, i) => [k, "[" + (i + 1) + "]"])), entries: keys.map((k, i) => "[" + (i + 1) + "] " + k), missing: args.keys.includes("nobody") ? ["nobody"] : [] };
         }
         if (cmd === "render_math" && args.math.includes("\\\\")) throw "unknown variable: lpha. LaTeX hint";
         if (cmd === "render_math" && args.math.trim() === "drawn") return '<svg class="drawn"></svg>';
@@ -747,6 +748,20 @@ try {
     const ok = !!c?.html.includes('As <span class="cite">[1]</span> shows.') && c.html.includes("<li>[1] knuth</li>");
     results.push(ok);
     console.log(ok ? "  ok  a rich copy cites the bibliography" : `FAIL  rich copy citations (${JSON.stringify(c)})`);
+  }
+  {
+    await reloadApp();
+    await load("---\nbibliography: refs.bib\n---\nAs @knuth and @nobody show");
+    await type(".");
+    await sleep(2400);
+    const marked = await evaluate(`[...document.querySelectorAll('.ref.missing')].map(e => e.textContent + ":" + e.title).join()`);
+    await load("---\nbibliography: gone.bib\n---\nAs @knuth shows");
+    await type(".");
+    await sleep(2400);
+    const gone = await evaluate(`[...document.querySelectorAll('.ref.missing')].map(e => e.textContent).join()`);
+    const ok = marked === "@nobody:Not in the bibliography" && gone === "@knuth";
+    results.push(ok);
+    console.log(ok ? "  ok  citations the bibliography lacks are marked as you type" : `FAIL  uncited marks (${marked} / ${gone})`);
   }
 
   console.log("export");
