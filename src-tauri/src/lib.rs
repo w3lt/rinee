@@ -64,6 +64,14 @@ fn write_file(path: String, text: String, expected_modified: Option<u64>) -> Res
 }
 
 /// When a file was last modified, if it exists.
+/// The clipboard's text, for Paste as Plain Text: the webview can only
+/// read the clipboard in a paste event, which brings its formatting.
+#[tauri::command]
+fn clipboard_text<R: Runtime>(app: tauri::AppHandle<R>) -> Result<String, String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    app.clipboard().read_text().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn file_modified(path: String) -> Option<u64> {
     files::modified_ms(Path::new(&path))
@@ -274,6 +282,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         set_menu_checked,
         write_file,
         file_modified,
+        clipboard_text,
         export_pdf,
         format_citations,
         render_math,
@@ -307,6 +316,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         // Reopen the window where and as large as it was.
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(state)

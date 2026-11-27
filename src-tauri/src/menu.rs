@@ -83,6 +83,7 @@ pub fn build<R: Runtime>(
         .copy()
         .item(&item("copy_rich", "Copy as Rich Text", Some("CmdOrCtrl+Alt+C"))?)
         .paste()
+        .item(&item("paste_plain", "Paste as Plain Text", Some("CmdOrCtrl+Shift+V"))?)
         .select_all()
         .separator()
         .item(&item("find", "Find…", Some("CmdOrCtrl+F"))?)
