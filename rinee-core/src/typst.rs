@@ -20,6 +20,14 @@ pub fn to_typst(doc: &Document) -> String {
     for b in &doc.blocks {
         w.block(b);
     }
+    // Labels for the headings `#anchor` links go to, last first so the
+    // earlier spots stay put.
+    let mut spots: Vec<(usize, usize)> =
+        w.linked.iter().filter_map(|at| Some((*w.label_spots.get(at)?, *at))).collect();
+    spots.sort_unstable_by(|a, b| b.cmp(a));
+    for (pos, at) in spots {
+        w.out.insert_str(pos, &format!(" <{}>", heading_label(at)));
+    }
     if let Some(path) = &w.settings.bibliography {
         let style = w.settings.citation_style.as_deref().map(|s| format!(", style: {}", string(s))).unwrap_or_default();
         let _ = writeln!(w.out, "#bibliography({}{style})", string(path));
@@ -89,6 +97,16 @@ struct Writer<'a> {
     footnotes: HashMap<&'a str, &'a [Block]>,
     /// What references can point to.
     targets: HashMap<String, Target>,
+    doc: &'a Document,
+    /// Where each unlabelled heading's label would go in `out`.
+    label_spots: HashMap<usize, usize>,
+    /// Unlabelled headings that `#anchor` links go to.
+    linked: std::collections::BTreeSet<usize>,
+}
+
+/// The label given to an unlabelled heading a link goes to.
+fn heading_label(at: usize) -> String {
+    format!("rinee-h-{at}")
 }
 
 impl<'a> Writer<'a> {
@@ -98,6 +116,9 @@ impl<'a> Writer<'a> {
             settings: Settings::from(doc.front_matter.as_ref()),
             footnotes: HashMap::new(),
             targets: refs::targets(doc),
+            doc,
+            label_spots: HashMap::new(),
+            linked: std::collections::BTreeSet::new(),
         };
         w.collect(&doc.blocks);
         w
@@ -189,6 +210,9 @@ impl<'a> Writer<'a> {
                 }
                 self.out.push(' ');
                 self.inlines(content);
+                if label.is_none() {
+                    self.label_spots.insert(b.span.start, self.out.len());
+                }
                 self.label(label);
                 self.out.push_str("\n\n");
             }
@@ -413,6 +437,24 @@ impl<'a> Writer<'a> {
                     format!("#text(fill: {})[", color(*col))
                 };
                 self.wrap(&open, children);
+            }
+            // A link within the document goes to its heading, or is text
+            // when there is none.
+            InlineKind::Link { url, children } if url.starts_with('#') => {
+                match crate::outline::anchor_target(self.doc, url) {
+                    Some(at) => {
+                        let own = self.doc.blocks.iter().find_map(|b| match &b.kind {
+                            BlockKind::Heading { label, .. } if b.span.start == at => Some(label.clone()),
+                            _ => None,
+                        });
+                        let label = own.flatten().unwrap_or_else(|| {
+                            self.linked.insert(at);
+                            heading_label(at)
+                        });
+                        self.wrap(&format!("#link(<{label}>)["), children);
+                    }
+                    None => self.inlines(children),
+                }
             }
             InlineKind::Link { url, children } => {
                 let open = format!("#link({})[", string(url));
@@ -716,6 +758,16 @@ mod tests {
             "#text(fill: rgb(\"#ff0000\"))[hot]; #highlight(fill: rgb(\"#ffff00\"), extent: 1pt)[warm];"
         );
         assert_eq!(body("`a\"b` and $x^2$"), "#raw(\"a\\\"b\");and $x^2$".replace(";and", "; and"));
+    }
+
+    #[test]
+    fn anchor_links_go_to_their_heading() {
+        let src = "[a](#next-steps), [b](#gone), [c](#sc)\n\n# Next steps\n\n## Scope {#sc}\n\n# Other\n";
+        let t = to_typst(&parse(src));
+        let at = src.find("# Next").unwrap();
+        assert!(t.contains(&format!("#link(<rinee-h-{at}>)[a];, b, #link(<sc>)[c];")), "{t}");
+        assert!(t.contains(&format!("= Next steps <rinee-h-{at}>\n")), "{t}");
+        assert!(t.contains("== Scope <sc>\n") && t.contains("= Other\n"), "{t}");
     }
 
     #[test]
