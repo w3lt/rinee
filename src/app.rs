@@ -932,7 +932,12 @@ pub fn App() -> impl IntoView {
     });
     let find = ui.find;
 
-    let _focus = window_event_listener(leptos::ev::focus, move |_| spawn_local(check_disk(ui)));
+    let _focus = window_event_listener(leptos::ev::focus, move |_| {
+        spawn_local(check_disk(ui));
+        // The bibliography may have been edited elsewhere: read it again.
+        CITED.set(None);
+        spawn_local(refresh_citations());
+    });
 
     // Outside the app (in a browser) no native menu provides these.
     let _keys = window_event_listener(leptos::ev::keydown, move |e| {
