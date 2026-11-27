@@ -593,8 +593,11 @@ impl Renderer<'_> {
             InlineKind::Sub(_) => self.element("sub", "", i, ""),
             InlineKind::Sup(_) => self.element("sup", "", i, ""),
             InlineKind::Color { color, background, .. } => {
+                // An opaque background brings its own text color, to read on
+                // it in either theme.
                 let style = if *background {
-                    format!(" style=\"background-color:{}\"", color.to_hex())
+                    let text = color.text_on().map_or(String::new(), |c| format!(";color:{c}"));
+                    format!(" style=\"background-color:{}{text}\"", color.to_hex())
                 } else {
                     format!(" style=\"color:{}\"", color.to_hex())
                 };
@@ -838,6 +841,15 @@ mod tests {
                 _ => RefTarget::Missing,
             }
         }
+    }
+
+    #[test]
+    fn backgrounds_bring_a_readable_text_color() {
+        let html =
+            |src: &str| render(src, &parse(src), 0..0, &NoResources).into_iter().map(|v| v.html).collect::<String>();
+        assert!(html("a {bg:#d4f7d4}b{/}").contains("background-color:#d4f7d4;color:#1f2328\""));
+        assert!(html("a {bg:navy}b{/}").contains("background-color:#000080;color:#f6f8fa\""));
+        assert!(html("a {bg:#ffff0033}b{/}").contains("background-color:#ffff0033\""));
     }
 
     #[test]

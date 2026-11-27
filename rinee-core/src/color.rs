@@ -27,6 +27,23 @@ impl Color {
         named(&lower)
     }
 
+    /// Text that reads on this as a background: dark on a light color,
+    /// light on a dark one. `None` for a mostly see-through color, which
+    /// takes the page's look.
+    pub fn text_on(self) -> Option<&'static str> {
+        if self.a < 128 {
+            return None;
+        }
+        // Relative luminance (WCAG); the midpoint of contrast with black
+        // and with white is about 0.18.
+        let lin = |c: u8| {
+            let c = f32::from(c) / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        let l = 0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b);
+        Some(if l > 0.18 { "#1f2328" } else { "#f6f8fa" })
+    }
+
     /// `#rrggbb`, or `#rrggbbaa` when not opaque.
     pub fn to_hex(self) -> String {
         if self.a == 255 {
@@ -239,6 +256,16 @@ const NAMED: &[(&str, u32)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_reads_on_any_background() {
+        let on = |s: &str| Color::parse(s).unwrap().text_on();
+        assert_eq!(on("#d4f7d4"), Some("#1f2328"));
+        assert_eq!(on("yellow"), Some("#1f2328"));
+        assert_eq!(on("navy"), Some("#f6f8fa"));
+        assert_eq!(on("#ff0000"), Some("#1f2328"));
+        assert_eq!(on("#00000040"), None);
+    }
 
     #[test]
     fn named_colors_are_sorted() {
