@@ -90,6 +90,8 @@ async fn export_pdf(markdown: String, doc_path: Option<String>, out_path: String
 struct Citations {
     cites: HashMap<String, String>,
     entries: Vec<String>,
+    /// Cited keys the bibliography has no entry for.
+    missing: Vec<String>,
 }
 
 #[tauri::command]
@@ -103,7 +105,7 @@ async fn format_citations(
     tauri::async_runtime::spawn_blocking(move || {
         let root = files::document_root(doc_path.as_deref());
         let c = rinee_pdf::format_citations(&root, &bibliography, style.as_deref(), &lang, &keys)?;
-        Ok(Citations { cites: c.cites, entries: c.entries })
+        Ok(Citations { cites: c.cites, entries: c.entries, missing: c.missing })
     })
     .await
     .map_err(|e| e.to_string())?

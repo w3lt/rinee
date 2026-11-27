@@ -190,7 +190,10 @@ fn citations_are_formatted_from_the_documents_folder() {
     let c = call(&w, "format_citations", args(json!(["k"]))).unwrap();
     assert_eq!(c["cites"]["k"], "(Knuth, 1984)");
     assert_eq!(c["entries"].as_array().map(Vec::len), Some(1));
-    let err = call(&w, "format_citations", args(json!(["nobody"]))).unwrap_err();
-    assert!(err.as_str().is_some_and(|e| e.contains("no entry nobody")), "{err}");
+    let c = call(&w, "format_citations", args(json!(["nobody", "k"]))).unwrap();
+    assert_eq!(c["missing"], json!(["nobody"]));
+    let mut gone = args(json!(["k"]));
+    gone["bibliography"] = json!("none.bib");
+    assert!(call(&w, "format_citations", gone).is_err());
     std::fs::remove_dir_all(dir).ok();
 }
