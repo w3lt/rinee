@@ -13,7 +13,9 @@ cross-references and callouts. The files stay plain text.
 ## The dialect
 
 CommonMark-style Markdown, plus what follows. **Help › Markdown Guide** opens
-a document showing all of it, rendered.
+a document showing all of it, rendered, and **File › New from Template**
+starts a technical report, a proposal or math notes with the usual sections
+in place.
 
 | Feature | Syntax |
 |---|---|
