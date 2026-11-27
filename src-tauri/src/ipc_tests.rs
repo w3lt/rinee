@@ -168,3 +168,13 @@ fn recent_documents() {
     assert_eq!(std::fs::read_to_string(dir.join("recent.json")).unwrap(), "[]");
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn menu_settings_are_remembered_for_rebuilds() {
+    let dir = temp_dir("checked");
+    let (app, w) = app_in(dir.clone());
+    call(&w, "set_menu_checked", json!({ "id": "toggle_spellcheck", "checked": false })).unwrap();
+    let checked = app.state::<AppState>().checked.lock().unwrap().clone();
+    assert_eq!(checked.get("toggle_spellcheck"), Some(&false));
+    std::fs::remove_dir_all(dir).ok();
+}

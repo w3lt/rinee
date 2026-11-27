@@ -1,21 +1,35 @@
 //! The native menu. Custom items emit a `menu` event carrying their id;
 //! the frontend acts on it.
 
-use tauri::menu::{Menu, MenuItemBuilder, PredefinedMenuItem, Submenu, SubmenuBuilder};
+use std::collections::HashMap;
+
+use tauri::menu::{CheckMenuItemBuilder, Menu, MenuItemBuilder, PredefinedMenuItem, Submenu, SubmenuBuilder};
 use tauri::{AppHandle, Runtime};
 
 /// Ids of File > Open Recent items: this prefix and the index in the list.
 pub const RECENT: &str = "recent:";
 pub const CLEAR_RECENT: &str = "clear_recent";
 
-/// The menu bar, with `recent` documents under File > Open Recent.
-pub fn build<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result<Menu<R>> {
+/// Settings shown with a check mark; they are on unless `checked` says
+/// otherwise.
+pub const SETTINGS: [&str; 2] = ["toggle_pair_brackets", "toggle_spellcheck"];
+
+/// The menu bar, with `recent` documents under File > Open Recent and the
+/// `SETTINGS` checked as `checked` says.
+pub fn build<R: Runtime>(
+    app: &AppHandle<R>,
+    recent: &[String],
+    checked: &HashMap<String, bool>,
+) -> tauri::Result<Menu<R>> {
     let item = |id: &str, text: &str, accel: Option<&str>| {
         let mut b = MenuItemBuilder::with_id(id, text);
         if let Some(a) = accel {
             b = b.accelerator(a);
         }
         b.build(app)
+    };
+    let setting = |id: &str, text: &str| {
+        CheckMenuItemBuilder::with_id(id, text).checked(checked.get(id).copied().unwrap_or(true)).build(app)
     };
 
     let app_menu = SubmenuBuilder::new(app, "rinee")
@@ -62,7 +76,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result
         .item(&item("find_previous", "Find Previous", Some("CmdOrCtrl+Shift+G"))?)
         .item(&item("replace", "Replace…", Some("CmdOrCtrl+Alt+F"))?)
         .separator()
-        .item(&item("toggle_pair_brackets", "Pair Brackets", None)?)
+        .item(&setting("toggle_pair_brackets", "Pair Brackets")?)
         .build()?;
 
     let mut headings = SubmenuBuilder::new(app, "Heading");
@@ -124,7 +138,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result
 
     let view = SubmenuBuilder::new(app, "View")
         .item(&item("toggle_outline", "Outline", Some("CmdOrCtrl+Shift+O"))?)
-        .item(&item("toggle_spellcheck", "Check Spelling", None)?)
+        .item(&setting("toggle_spellcheck", "Check Spelling")?)
         .separator()
         .item(&item("zoom_in", "Zoom In", Some("CmdOrCtrl+="))?)
         .item(&item("zoom_out", "Zoom Out", Some("CmdOrCtrl+-"))?)

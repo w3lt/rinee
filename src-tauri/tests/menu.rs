@@ -2,6 +2,8 @@
 //! thread, so this test runs without the test harness (which runs tests on
 //! other threads).
 
+use std::collections::HashMap;
+
 use tauri::menu::{MenuItemKind, Submenu};
 use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
 
@@ -17,7 +19,7 @@ fn submenu(items: Vec<MenuItemKind<MockRuntime>>, name: &str) -> Submenu<MockRun
 
 /// (id, label, enabled) of each item under File > Open Recent.
 fn open_recent(app: &tauri::App<MockRuntime>, recent: &[String]) -> Vec<(String, String, bool)> {
-    let menu = rinee_lib::menu::build(app.handle(), recent).expect("menu");
+    let menu = rinee_lib::menu::build(app.handle(), recent, &HashMap::new()).expect("menu");
     let file = submenu(menu.items().unwrap(), "File");
     submenu(file.items().unwrap(), "Open Recent")
         .items()
@@ -26,6 +28,18 @@ fn open_recent(app: &tauri::App<MockRuntime>, recent: &[String]) -> Vec<(String,
         .filter_map(|i| match i {
             MenuItemKind::MenuItem(m) => Some((m.id().0.clone(), m.text().unwrap(), m.is_enabled().unwrap())),
             _ => None,
+        })
+        .collect()
+}
+
+/// (id, checked) of every check item under `menu`, nested ones included.
+fn checks(items: Vec<MenuItemKind<MockRuntime>>) -> Vec<(String, bool)> {
+    items
+        .into_iter()
+        .flat_map(|i| match i {
+            MenuItemKind::Check(c) => vec![(c.id().0.clone(), c.is_checked().unwrap())],
+            MenuItemKind::Submenu(s) => checks(s.items().unwrap()),
+            _ => Vec::new(),
         })
         .collect()
 }
@@ -62,7 +76,7 @@ fn main() {
     );
 
     // Insert lists each block template exactly once.
-    let menu = rinee_lib::menu::build(app.handle(), &[]).expect("menu");
+    let menu = rinee_lib::menu::build(app.handle(), &[], &HashMap::new()).expect("menu");
     let mut inserts: Vec<String> = ids(submenu(menu.items().unwrap(), "Insert").items().unwrap())
         .into_iter()
         .filter_map(|id| id.strip_prefix("insert:").map(str::to_owned))
@@ -71,5 +85,16 @@ fn main() {
     inserts.sort();
     templates.sort();
     assert_eq!(inserts, templates);
+
+    // Settings show as checked unless turned off.
+    let mut on = checks(menu.items().unwrap());
+    on.sort();
+    let all_on: Vec<(String, bool)> = rinee_lib::menu::SETTINGS.iter().map(|id| (id.to_string(), true)).collect();
+    assert_eq!(on, all_on);
+    let off = HashMap::from([("toggle_spellcheck".to_owned(), false)]);
+    let menu = rinee_lib::menu::build(app.handle(), &[], &off).expect("menu");
+    let mut shown = checks(menu.items().unwrap());
+    shown.sort();
+    assert_eq!(shown, [("toggle_pair_brackets".to_owned(), true), ("toggle_spellcheck".to_owned(), false)]);
     println!("menu: ok");
 }

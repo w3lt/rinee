@@ -25,6 +25,8 @@ struct AppState {
     math_cache: Mutex<HashMap<(String, bool), Result<String, String>>>,
     /// A file to open that arrived before the frontend asked for it.
     pending_open: Mutex<Option<String>>,
+    /// Which settings the menu shows checked (see `menu::SETTINGS`).
+    checked: Mutex<HashMap<String, bool>>,
     /// Recently opened documents, as File > Open Recent lists them.
     recent: Mutex<Vec<String>>,
 }
@@ -161,12 +163,28 @@ fn add_recent<R: Runtime>(app: tauri::AppHandle<R>, state: State<'_, AppState>, 
 fn set_recent<R: Runtime>(app: &tauri::AppHandle<R>, list: Vec<String>) -> Result<(), String> {
     *app.state::<AppState>().recent.lock().unwrap() = list.clone();
     recent::save(&data_dir(app)?, &list)?;
+    rebuild_menu(app)
+}
+
+/// Shows a setting the frontend keeps, such as spell checking, as checked
+/// or not in the menu.
+#[tauri::command]
+fn set_menu_checked<R: Runtime>(app: tauri::AppHandle<R>, id: String, checked: bool) -> Result<(), String> {
+    let changed = app.state::<AppState>().checked.lock().unwrap().insert(id, checked) != Some(checked);
+    if changed { rebuild_menu(&app) } else { Ok(()) }
+}
+
+/// Builds the menu again from the app's state.
+fn rebuild_menu<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
     // Menus can only be built on the main thread; commands and menu
     // events may run elsewhere.
     if app.menu().is_some() {
         let handle = app.clone();
         app.run_on_main_thread(move || {
-            if let Ok(menu) = menu::build(&handle, &list) {
+            let state = handle.state::<AppState>();
+            let recent = state.recent.lock().unwrap().clone();
+            let checked = state.checked.lock().unwrap().clone();
+            if let Ok(menu) = menu::build(&handle, &recent, &checked) {
                 let _ = handle.set_menu(menu);
             }
         })
@@ -224,6 +242,7 @@ fn take_pending_open(state: State<'_, AppState>) -> Option<String> {
 fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         read_file,
+        set_menu_checked,
         write_file,
         file_modified,
         export_pdf,
@@ -264,7 +283,7 @@ pub fn run() {
         .setup(|app| {
             std::thread::spawn(|| LazyLock::force(&COMPILER));
             let recent = data_dir(app.handle()).map(|d| recent::load(&d)).unwrap_or_default();
-            app.set_menu(menu::build(app.handle(), &recent)?)?;
+            app.set_menu(menu::build(app.handle(), &recent, &HashMap::new())?)?;
             *app.state::<AppState>().recent.lock().unwrap() = recent;
             Ok(())
         })
