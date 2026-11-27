@@ -90,7 +90,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **File › Export HTML…** saves the document as a single web page, formulas drawn. Image paths are rewritten to point from wherever you save it, and `toc: true` adds a linked table of contents as in the PDF.
 - The **Insert** menu adds tables, math and code blocks, footnotes, callouts and theorem-like environments, with the caret placed inside. **Insert › Document Info** starts the file with a title, author and today's date.
 - **⌘⇧O** shows the outline; drag an entry to move its section. Sections, figures, tables and equations are numbered as in the PDF, and references read as what they point to ("Table 2"). A reference to a missing label is underlined in red. Typing **@** suggests the document's labels, and its bibliography's keys: **↑/↓** pick, **Enter** or **Tab** takes one.
-- Code blocks are highlighted for Rust, Python, JavaScript/TypeScript, C-family languages, Go, Java, shell, SQL, JSON, YAML and TOML.
+- Code blocks are highlighted for Rust, Python, JavaScript/TypeScript, C-family languages, Go, Java, shell, SQL, R, MATLAB/Octave, Julia, JSON, YAML and TOML, in the editor and in HTML and rich copies.
 - Paste a screenshot, drop image files or use **Insert › Image…** (⇧⌘I) to add figures. They are stored in an `assets` folder next to the document (files already beside it are linked in place). Dropping a Markdown file opens it.
 - **⌘⇧E** exports to PDF; **⌘⌥E** exports again to the same file without asking.
 - **File › Auto Save** saves a document that already has a file after each pause in typing. It is off until you turn it on.
