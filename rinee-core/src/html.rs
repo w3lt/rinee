@@ -363,9 +363,17 @@ impl Renderer<'_> {
             BlockKind::Container { kind, title, blocks, .. } => {
                 self.container(*kind, title, blocks, &b.span, num.as_deref())
             }
-            BlockKind::FootnoteDef { blocks, .. } => {
+            BlockKind::FootnoteDef { id, blocks } => {
                 let body_start = blocks.first().map_or(b.span.end, |f| f.span.start);
-                self.run(b.span.start..body_start, "fnlabel");
+                // Away from the note its label reads as its number.
+                match self.res.footnote(id) {
+                    Some((n, _)) => {
+                        let _ = write!(self.out, "<span class=\"i fnlabel{}\" data-ref=\"{n}.\">", self.on(&b.span));
+                        self.run(b.span.start..body_start, "mk");
+                        self.out.push_str("</span>");
+                    }
+                    None => self.run(b.span.start..body_start, "fnlabel"),
+                }
                 self.blocks(blocks, body_start..b.span.end, Gap::Plain);
             }
             BlockKind::ThematicBreak | BlockKind::PageBreak => self.run(b.span.clone(), "rule"),
@@ -841,6 +849,7 @@ mod tests {
             "{}",
             away[0].html
         );
+        assert!(away[2].html.contains("<span class=\"i fnlabel\" data-ref=\"1.\"><span class=\"mk\" data-o=\"0\">[^1]: </span></span>"), "{}", away[2].html);
         // Without a definition it stays as written.
         assert!(away[0].html.contains("<span class=\"fnref\" data-o=\"7\">[^none]</span>"), "{}", away[0].html);
         let near = render(src, &parse(src), 2..2, &All);

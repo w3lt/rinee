@@ -310,7 +310,8 @@ code.i {
 }
 /* Away from the caret a reference reads as what it points to. */
 .i.ref[data-ref]:not(.on)::before,
-.i.fnref[data-ref]:not(.on)::before {
+.i.fnref[data-ref]:not(.on)::before,
+.i.fnlabel[data-ref]:not(.on)::before {
   content: attr(data-ref);
 }
 .i.ref.missing,
@@ -521,6 +522,9 @@ code.i {
 .b.fndef {
   font-size: 0.88em;
   color: color-mix(in srgb, var(--fg) 80%, var(--bg));
+}
+.i.fnlabel[data-ref]:not(.on)::before {
+  margin-right: 0.45em;
 }
 .fnlabel {
   color: var(--muted);
