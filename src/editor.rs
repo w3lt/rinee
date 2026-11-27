@@ -1199,6 +1199,16 @@ impl Editor {
             }
             return;
         }
+        // Enter here rather than by its input event: WebKit reports Shift+Enter
+        // as a new paragraph, losing the line break it asks for.
+        if key == "Enter" && !cmd {
+            e.prevent_default();
+            self.sync_selection();
+            self.parse();
+            edit::newline(&mut self.buf, &self.doc, e.shift_key());
+            self.after_edit();
+            return;
+        }
         // Inside the app the native menu owns these shortcuts.
         if !cmd || tauri::available() {
             return;
