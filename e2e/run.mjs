@@ -592,6 +592,12 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  spell checking is on and can be turned off" : `FAIL  spellcheck (${before}, ${off}, ${on})`);
   }
+  await test("bracket pairing can be turned off", "See |", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
+    await type("(x");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
+    await type(" [");
+  }, "See (x [|]");
 
   {
     const src = "# Plan\n\nShip **today**.";
