@@ -291,6 +291,56 @@ pub fn move_section(buf: &mut Buffer, doc: &Document, up: bool) -> bool {
     true
 }
 
+/// Moves the section whose heading starts at `from` (with its subsections)
+/// to just before the heading starting at `to`, or to the end when `to` is
+/// the text's length: an outline dragged into a new order. The caret goes
+/// to the moved heading. False when `from` is no heading or `to` lies in
+/// the section itself.
+pub fn move_section_to(buf: &mut Buffer, doc: &Document, from: usize, to: usize) -> bool {
+    let src = buf.text();
+    let heads: Vec<(usize, u8)> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.kind {
+            BlockKind::Heading { level, .. } => Some((b.span.start, *level)),
+            _ => None,
+        })
+        .collect();
+    let Some(i) = heads.iter().position(|h| h.0 == from) else { return false };
+    let end = heads[i + 1..].iter().find(|h| h.1 <= heads[i].1).map_or(src.len(), |h| h.0);
+    if (from..=end).contains(&to) || !(to == src.len() || heads.iter().any(|h| h.0 == to)) {
+        return false;
+    }
+    let newlines = |s: &str| s.len() - s.trim_end_matches('\n').len();
+    let section = src[from..end].trim_end_matches('\n');
+    let mut out = String::with_capacity(src.len() + 2);
+    let caret;
+    if to < from {
+        out.push_str(&src[..to]);
+        caret = out.len();
+        out.push_str(section);
+        out.push_str("\n\n");
+        out.push_str(&src[to..from]);
+        out.push_str(&src[end..]);
+    } else {
+        out.push_str(&src[..from]);
+        out.push_str(&src[end..to]);
+        if to == src.len() {
+            out.truncate(out.trim_end_matches('\n').len());
+            out.push_str("\n\n");
+        }
+        caret = out.len();
+        out.push_str(section);
+        out.push_str(if to == src.len() { "" } else { "\n\n" });
+        out.push_str(&src[to..]);
+    }
+    // End the text as it ended before.
+    out.truncate(out.trim_end_matches('\n').len());
+    out.push_str(&"\n".repeat(newlines(src)));
+    buf.replace_with_selection(0..src.len(), &out, Selection::caret(caret), EditKind::Other);
+    true
+}
+
 /// Whether `line` is a table's `| --- | :-: |` line.
 fn is_delimiter_row(line: &str) -> bool {
     let t = line.trim();
@@ -991,6 +1041,35 @@ mod tests {
         // A heading-like line in code is not a heading.
         let code = "# A\n\n```\n# not\n```\n\n# B‸\n";
         assert_eq!(up(code), "# B|\n\n# A\n\n```\n# not\n```\n");
+    }
+
+    #[test]
+    fn sections_are_dropped_where_the_outline_says() {
+        let src = "Intro\n\n# A\n\na\n\n## A1\n\nx\n\n# B\n\nb\n\n# C\n\nc\n";
+        let at = |h: &str| src.find(h).unwrap();
+        let drop = |from: usize, to: usize| {
+            let mut buf = Buffer::new(src.to_owned());
+            let ok = move_section_to(&mut buf, &crate::parse(src), from, to);
+            let mut out = buf.text().to_owned();
+            if ok {
+                out.insert(buf.selection().head, '|');
+            }
+            out
+        };
+        // Up, with its subsection.
+        assert_eq!(drop(at("# C"), at("# A")), "Intro\n\n|# C\n\nc\n\n# A\n\na\n\n## A1\n\nx\n\n# B\n\nb\n");
+        // Down, to the end.
+        assert_eq!(drop(at("# A"), src.len()), "Intro\n\n# B\n\nb\n\n# C\n\nc\n\n|# A\n\na\n\n## A1\n\nx\n");
+        // A subsection into another section.
+        assert_eq!(drop(at("## A1"), at("# C")), "Intro\n\n# A\n\na\n\n# B\n\nb\n\n|## A1\n\nx\n\n# C\n\nc\n");
+        // A document without a final newline keeps it that way.
+        let mut buf = Buffer::new("# A\n\na\n\n# B\n\nb".to_owned());
+        assert!(move_section_to(&mut buf, &crate::parse("# A\n\na\n\n# B\n\nb"), 8, 0));
+        assert_eq!(buf.text(), "# B\n\nb\n\n# A\n\na");
+        // Into itself, onto itself, or from no heading: nothing.
+        for (from, to) in [(at("# A"), at("## A1")), (at("# B"), at("# B")), (at("# B"), at("# C")), (0, at("# C"))] {
+            assert_eq!(drop(from, to), src, "{from} -> {to}");
+        }
     }
 
     #[test]
