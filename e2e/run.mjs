@@ -351,6 +351,11 @@ try {
     await key("ArrowUp", { alt: true });
     await key("ArrowDown", { alt: true });
   }, "- a\n- c|\n- b");
+  await test("cmd-option-arrows move sections", "# A\n\na\n\n# B\n\nb|\n\n# C\n\nc", async () => {
+    await key("ArrowUp", { cmd: true, alt: true });
+    await key("ArrowDown", { cmd: true, alt: true });
+    await key("ArrowDown", { cmd: true, alt: true });
+  }, "# A\n\na\n\n# C\n\nc\n\n# B\n\nb|");
   {
     await load("See $x^2$ here.\n\nEnd");
     await sleep(100);
