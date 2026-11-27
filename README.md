@@ -86,7 +86,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **Enter** continues lists, quotes, definitions and table rows; on an empty item it ends the list. **Shift+Enter** inserts a line break (`<br>` in a table cell).
 - **Tab** / **Shift+Tab** indent and outdent list items.
 - **⌥↑** / **⌥↓** move the current line, or the selected lines, up or down: reorder list items, tasks and table rows (a table's header stays in place). **⌥⌘↑** / **⌥⌘↓** move the whole section around the caret, subsections included, past the one beside it.
-- Drag selected text to move it; a dragged word brings one of its spaces along. A bold word, link or formula whose text you select and drag, cut or delete takes its hidden markers with it.
+- Drag selected text to move it, or hold **⌥** to copy it; a dragged word brings one of its spaces along. Text dragged in from another app lands where you drop it. A bold word, link or formula whose text you select and drag, cut or delete takes its hidden markers with it.
 - Typing `(`, `[` or `{` adds its closer, which you can type over; with text selected it wraps the selection. Backspace in an empty pair removes both. **Edit › Pair Brackets** turns this off.
 - **⌘B / ⌘I / ⌘E / ⌘M / ⌘K** toggle bold, italic, code, math and links; **⌘⇧X** and **⌘⇧H** strike through and highlight; **Format › Subscript** and **Superscript** wrap the selection. **⌘⇧C** colors the selection. **⌘1–6** set a heading level and **⌘0** clears it.
 - **⌘-click** opens a link, or goes to the heading a `#` link names; clicking a checkbox toggles the task. Pasting a URL over selected text links it.
