@@ -625,6 +625,17 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  exporting again reuses the last PDF's path" : `FAIL  export again (${seen}, ${out})`);
   }
+  {
+    await reloadApp();
+    await load("---\ntitle: Q4 plan\n---\nShip **today**.");
+    await evaluate(`__listeners["menu"][0]({ payload: "export_html" })`);
+    await sleep(100);
+    const a = await evaluate("__args.write_file");
+    const ok = !!a && a.path === "/docs/report.md" && a.text.startsWith("<!doctype html>")
+      && a.text.includes("<title>Q4 plan</title>") && a.text.includes("<p>Ship <strong>today</strong>.</p>");
+    results.push(ok);
+    console.log(ok ? "  ok  export HTML saves a web page" : `FAIL  export HTML (${JSON.stringify(a)?.slice(0, 200)})`);
+  }
 
   console.log("recent documents");
   {
