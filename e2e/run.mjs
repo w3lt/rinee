@@ -351,6 +351,13 @@ try {
   await test("a code editor's colours paste as plain text", "‸", async () => {
     await pasteHtml('<div style="white-space: pre;"><span style="color: #569cd6;">let</span> x = *p;</div>', "let x = *p;");
   }, "let x = *p;‸");
+  const cmdClick = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent("click", { metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }))`);
+  await test("cmd-clicking a #link goes to its heading", "See [the plan](#next-steps).\n\n# Intro\n\n## Next steps\n\nDo it.‸", async () => {
+    await cmdClick('[data-href="#next-steps"]');
+  }, "See [the plan](#next-steps).\n\n# Intro\n\n## ‸Next steps\n\nDo it.");
+  await test("a #link to no heading goes nowhere", "See [x](#nowhere).\n\nEnd‸", async () => {
+    await cmdClick('[data-href="#nowhere"]');
+  }, "See [x](#nowhere).\n\nEnd‸");
   await test("a spelling correction replaces its word", "The reprot is ready.|", async () => {
     await evaluate(`(() => {
       const ed = document.querySelector(".editor");
