@@ -9,6 +9,37 @@ use crate::buffer::{Buffer, EditKind, Selection};
 pub struct FindOptions {
     pub case_sensitive: bool,
     pub whole_word: bool,
+    /// The query is a regular expression; replacements may use `$1` and
+    /// `${name}` for what its groups matched.
+    pub regex: bool,
+}
+
+/// The regular expression `query` stands for, with the options applied.
+fn compile(query: &str, opts: FindOptions) -> Result<regex_lite::Regex, regex_lite::Error> {
+    let flags = if opts.case_sensitive { "(?m)" } else { "(?mi)" };
+    let body = if opts.whole_word { format!(r"\b(?:{query})\b") } else { query.to_owned() };
+    regex_lite::Regex::new(&format!("{flags}{body}"))
+}
+
+/// Why `query` can't be searched for: an invalid regular expression.
+pub fn query_error(query: &str, opts: FindOptions) -> Option<String> {
+    if !opts.regex || query.is_empty() {
+        return None;
+    }
+    compile(query, opts).err().map(|e| e.to_string().lines().last().unwrap_or("invalid pattern").trim().to_owned())
+}
+
+/// What replaces match `m` of `query` in `text`: `replacement`, with the
+/// groups of a regular expression filled in.
+pub fn expand(text: &str, m: Range<usize>, query: &str, replacement: &str, opts: FindOptions) -> String {
+    let Some(caps) =
+        opts.regex.then(|| compile(query, opts).ok()).flatten().and_then(|re| re.captures_at(text, m.start))
+    else {
+        return replacement.to_owned();
+    };
+    let mut out = String::new();
+    caps.expand(replacement, &mut out);
+    out
 }
 
 /// The byte ranges of all non-overlapping matches of `query` in `text`.
@@ -16,6 +47,12 @@ pub fn find_all(text: &str, query: &str, opts: FindOptions) -> Vec<Range<usize>>
     let mut out = Vec::new();
     if query.is_empty() {
         return out;
+    }
+    if opts.regex {
+        // Empty matches would replace between every character.
+        return compile(query, opts)
+            .map(|re| re.find_iter(text).filter(|m| !m.is_empty()).map(|m| m.range()).collect())
+            .unwrap_or_default();
     }
     let fold = |c: char| if opts.case_sensitive { c } else { fold_case(c) };
     let needle: Vec<char> = query.chars().map(fold).collect();
@@ -55,7 +92,7 @@ pub fn replace_all(buf: &mut Buffer, query: &str, replacement: &str, opts: FindO
     let mut pos = span.start;
     for m in &matches {
         text.push_str(&buf.text()[pos..m.start]);
-        text.push_str(replacement);
+        text.push_str(&expand(buf.text(), m.clone(), query, replacement, opts));
         pos = m.end;
     }
     let caret = span.start + text.len();
@@ -99,7 +136,36 @@ fn is_word_boundary(text: &str, pos: usize) -> bool {
 mod tests {
     use super::*;
 
-    const CI: FindOptions = FindOptions { case_sensitive: false, whole_word: false };
+    const CI: FindOptions = FindOptions { case_sensitive: false, whole_word: false, regex: false };
+    const RE: FindOptions = FindOptions { regex: true, ..CI };
+
+    #[test]
+    fn regular_expressions() {
+        assert_eq!(find_all("Fig. 3 and fig. 12", r"fig\. (\d+)", RE), vec![0..6, 11..18]);
+        let cs = FindOptions { case_sensitive: true, ..RE };
+        assert_eq!(find_all("Fig. 3 and fig. 12", r"fig\. \d+", cs), vec![11..18]);
+        // Lines start and end where the text's do; empty matches are skipped.
+        assert_eq!(find_all("# a\ntext\n# b", "^# ", RE), vec![0..2, 9..11]);
+        assert!(find_all("abc", "x*", RE).is_empty());
+        let ww = FindOptions { whole_word: true, ..RE };
+        assert_eq!(find_all("cat concat", "c.t", ww), vec![0..3]);
+        // A bad pattern finds nothing, and says why.
+        assert!(find_all("a(b", "(", RE).is_empty());
+        assert_eq!(query_error("(", RE).as_deref(), Some("found open group without closing ')'"));
+        assert_eq!(query_error("(", CI), None);
+    }
+
+    #[test]
+    fn replacements_fill_in_groups() {
+        let mut buf = Buffer::new("See Fig. 3 and Fig. 12.".to_owned());
+        assert_eq!(replace_all(&mut buf, r"Fig\. (\d+)", "@fig-$1", RE), 2);
+        assert_eq!(buf.text(), "See @fig-3 and @fig-12.");
+        let text = "Ada Lovelace";
+        let q = r"(?<first>\w+) (?<last>\w+)";
+        assert_eq!(expand(text, 0..12, q, "${last}, ${first}", RE), "Lovelace, Ada");
+        // Without regular expressions, `$1` is just text.
+        assert_eq!(expand(text, 0..3, "Ada", "$1", CI), "$1");
+    }
 
     #[test]
     fn finds_case_insensitively() {
