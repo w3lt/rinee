@@ -872,7 +872,7 @@ impl Editor {
         let range = sel.is_empty().then(|| edit::reference_prefix(self.buf.text(), &self.doc, sel.head)).flatten();
         self.completion = range.and_then(|range| {
             let prefix = &self.buf.text()[range.clone()];
-            let items = refs::suggestions(&self.numbering.targets, prefix);
+            let items = refs::suggestions(&self.numbering.targets, &self.citations.available, prefix);
             // Nothing to offer, or the label is complete.
             if items.is_empty() || items.iter().any(|(l, _)| l == prefix) {
                 return None;

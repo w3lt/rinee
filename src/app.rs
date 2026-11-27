@@ -560,9 +560,10 @@ async fn format_citations(req: &CiteRequest) -> Result<Citations, String> {
         cites: std::collections::HashMap<String, String>,
         entries: Vec<String>,
         missing: Vec<String>,
+        available: Vec<(String, String)>,
     }
     let f = tauri::invoke::<_, Formatted>("format_citations", req).await?;
-    Ok(Citations { cites: f.cites, entries: f.entries, missing: f.missing })
+    Ok(Citations { cites: f.cites, entries: f.entries, missing: f.missing, available: f.available })
 }
 
 thread_local! {
