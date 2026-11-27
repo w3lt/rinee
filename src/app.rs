@@ -796,6 +796,36 @@ async fn export_docx(ui: Ui) {
     }
 }
 
+/// Saves the Typst source the PDF is made from, to go on in Typst.
+async fn export_typst(ui: Ui) {
+    let Some(ed) = editor() else { return };
+    let Some(out) = tauri::pick_save(tauri::TYPST, Some(current_default_name(".typ")), "Export Typst").await else {
+        return;
+    };
+    let (markdown, doc_path) = {
+        let ed = ed.borrow();
+        (ed.text().to_owned(), ed.path().map(str::to_owned))
+    };
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Args {
+        markdown: String,
+        out_path: String,
+    }
+    if let Err(e) = tauri::invoke::<_, ()>("export_typst", &Args { markdown, out_path: out.clone() }).await {
+        return tauri::show_error("Typst export failed", &e).await;
+    }
+    // Images and the bibliography are named relative to the document.
+    let folder = |p: &str| p.rfind(['/', '\\']).map(|i| p[..i].to_owned());
+    let message = match doc_path.as_deref() {
+        Some(doc) if folder(doc) != folder(&out) => {
+            format!("Exported {}: keep it beside the document to find its images", file_name(Some(&out)))
+        }
+        _ => format!("Exported {}", file_name(Some(&out))),
+    };
+    flash(ui, message);
+}
+
 /// An image to add to the document.
 enum ImageSource {
     /// Pasted bytes.
@@ -965,6 +995,7 @@ fn on_menu(ui: Ui, id: &str) {
         "revert" => spawn_local(revert(ui)),
         "export_docx" => spawn_local(export_docx(ui)),
         "print" => spawn_local(print(ui)),
+        "export_typst" => spawn_local(export_typst(ui)),
         // Closing the only window quits.
         "quit" => spawn_local(close_window()),
         "undo" => ed.borrow_mut().undo(),

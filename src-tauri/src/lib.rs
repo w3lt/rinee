@@ -112,6 +112,13 @@ async fn export_pdf(markdown: String, doc_path: Option<String>, out_path: String
     .map_err(|e| vec![e.to_string()])?
 }
 
+/// Writes the Typst source the PDF is made from.
+#[tauri::command]
+fn export_typst(markdown: String, out_path: String) -> Result<(), String> {
+    let source = rinee_pdf::markdown_to_typst(&markdown);
+    files::write_atomic(Path::new(&out_path), source.as_bytes())
+}
+
 /// Prints the document as its PDF; returns the warnings, or the errors
 /// when it can't be made.
 #[tauri::command]
@@ -474,6 +481,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         file_modified,
         show_in_folder,
         print_pdf,
+        export_typst,
         clipboard_text,
         write_clipboard_html,
         export_pdf,

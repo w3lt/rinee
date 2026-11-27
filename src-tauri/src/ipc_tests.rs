@@ -110,6 +110,19 @@ fn pasted_and_dropped_images() {
 }
 
 #[test]
+fn export_typst_writes_the_source() {
+    let (_app, w) = app();
+    let dir = temp_dir("typ");
+    let out = dir.join("out.typ");
+    call(&w, "export_typst", json!({ "markdown": "# Title\r\n\nH~2~O and $x$.", "outPath": out })).unwrap();
+    let source = std::fs::read_to_string(&out).unwrap();
+    assert!(source.contains("= Title") && source.contains("H#sub[2];O and $x$."), "{source}");
+    // It compiles as it is.
+    rinee_pdf::Compiler::new().typst_to_pdf(&source, &dir).unwrap();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn export_pdf_writes_a_file() {
     let (_app, w) = app();
     let dir = temp_dir("pdf");

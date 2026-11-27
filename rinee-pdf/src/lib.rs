@@ -234,6 +234,12 @@ pub(crate) fn latex_hint(math: &str) -> Option<String> {
     })
 }
 
+/// The Typst source the PDF of rinee Markdown is made from (without the
+/// placeholders the PDF puts in for images it can't read).
+pub fn markdown_to_typst(markdown: &str) -> String {
+    rinee_core::to_typst(&rinee_core::parse(&normalize_newlines(markdown)))
+}
+
 fn normalize_newlines(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
 }
