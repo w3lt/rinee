@@ -330,11 +330,11 @@ struct Writer<'a> {
     in_note: bool,
 }
 
-/// Bullets and numbers for every level, and one instance per list, so
-/// each numbered list counts from its own start.
+/// Bullets or numbers for every level, one definition per list, so each
+/// numbered list counts from its own start in every reader.
 fn numbering_part(lists: &[(bool, u64, usize)]) -> String {
     let mut s = format!("{XML}<w:numbering xmlns:w=\"{W}\">");
-    for (id, ordered) in [(0, false), (1, true)] {
+    for (id, &(ordered, start, level)) in lists.iter().enumerate() {
         let _ = write!(s, "<w:abstractNum w:abstractNumId=\"{id}\"><w:multiLevelType w:val=\"multilevel\"/>");
         for lvl in 0..9 {
             let (fmt, text) = if ordered {
@@ -342,9 +342,10 @@ fn numbering_part(lists: &[(bool, u64, usize)]) -> String {
             } else {
                 ("bullet", ["•", "◦", "▪"][lvl % 3].to_owned())
             };
+            let start = if ordered && lvl == level { start } else { 1 };
             let _ = write!(
                 s,
-                "<w:lvl w:ilvl=\"{lvl}\"><w:start w:val=\"1\"/><w:numFmt w:val=\"{fmt}\"/>\
+                "<w:lvl w:ilvl=\"{lvl}\"><w:start w:val=\"{start}\"/><w:numFmt w:val=\"{fmt}\"/>\
                  <w:lvlText w:val=\"{text}\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"{}\" \
                  w:hanging=\"360\"/></w:pPr></w:lvl>",
                 720 * (lvl + 1)
@@ -352,14 +353,8 @@ fn numbering_part(lists: &[(bool, u64, usize)]) -> String {
         }
         s.push_str("</w:abstractNum>");
     }
-    for (i, (ordered, start, level)) in lists.iter().enumerate() {
-        let _ = write!(
-            s,
-            "<w:num w:numId=\"{}\"><w:abstractNumId w:val=\"{}\"/><w:lvlOverride w:ilvl=\"{level}\">\
-             <w:startOverride w:val=\"{start}\"/></w:lvlOverride></w:num>",
-            i + 1,
-            u8::from(*ordered)
-        );
+    for id in 0..lists.len() {
+        let _ = write!(s, "<w:num w:numId=\"{}\"><w:abstractNumId w:val=\"{id}\"/></w:num>", id + 1);
     }
     s.push_str("</w:numbering>");
     s
@@ -1063,8 +1058,16 @@ mod tests {
         let quoted = document("- > a\n  >\n  > b\n");
         assert_eq!(quoted.matches("<w:numPr>").count(), 1, "{quoted}");
         let n = part("word/numbering.xml");
-        assert!(n.contains("<w:num w:numId=\"3\"><w:abstractNumId w:val=\"1\"/><w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"3\"/>"), "{n}");
-        assert!(n.contains("<w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/><w:lvlOverride w:ilvl=\"1\">"), "{n}");
+        // Each list has its own definition, holding its start, which
+        // readers ignoring Word's start overrides (Apple's) still count from.
+        let def = |id: usize| {
+            let from = n.find(&format!("<w:abstractNum w:abstractNumId=\"{id}\">")).unwrap();
+            &n[from..from + n[from..].find("</w:abstractNum>").unwrap()]
+        };
+        assert!(n.contains("<w:num w:numId=\"3\"><w:abstractNumId w:val=\"2\"/></w:num>"), "{n}");
+        assert!(def(2).contains("<w:lvl w:ilvl=\"0\"><w:start w:val=\"3\"/><w:numFmt w:val=\"decimal\"/>"), "{n}");
+        assert!(def(1).contains("<w:lvl w:ilvl=\"1\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/>"), "{n}");
+        assert!(!n.contains("Override"), "{n}");
         assert!(part("[Content_Types].xml").contains("/word/numbering.xml"));
         assert!(part("word/_rels/document.xml.rels").contains("Target=\"numbering.xml\""));
     }
