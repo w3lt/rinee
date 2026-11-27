@@ -26,6 +26,21 @@ pub const SETTINGS: [&str; 6] = [
 pub const OFF_BY_DEFAULT: [&str; 4] =
     ["toggle_auto_save", "toggle_focus_mode", "toggle_source_mode", "toggle_typewriter_mode"];
 
+/// Makes `menu` the menu bar. On macOS its Window menu then lists the open
+/// windows, to switch between them.
+pub fn install<R: Runtime>(app: &AppHandle<R>, menu: Menu<R>) -> tauri::Result<()> {
+    app.set_menu(menu.clone())?;
+    #[cfg(target_os = "macos")]
+    for item in menu.items()? {
+        if let tauri::menu::MenuItemKind::Submenu(s) = item
+            && s.text()? == "Window"
+        {
+            s.set_as_windows_menu_for_nsapp()?;
+        }
+    }
+    Ok(())
+}
+
 /// The menu bar, with `recent` documents under File > Open Recent and the
 /// `SETTINGS` checked as `checked` says.
 pub fn build<R: Runtime>(
@@ -152,8 +167,12 @@ pub fn build<R: Runtime>(
         .item(&headings)
         .build()?;
 
-    let window =
-        SubmenuBuilder::new(app, "Window").minimize().item(&PredefinedMenuItem::fullscreen(app, None)?).build()?;
+    let window = SubmenuBuilder::new(app, "Window")
+        .minimize()
+        .item(&PredefinedMenuItem::fullscreen(app, None)?)
+        .separator()
+        .bring_all_to_front()
+        .build()?;
     let help = SubmenuBuilder::new(app, "Help").item(&item("help_guide", "Markdown Guide", None)?).build()?;
 
     let insert = |name: &str, text: &str| item(&format!("insert:{name}"), text, None);

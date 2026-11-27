@@ -253,7 +253,7 @@ fn rebuild_menu<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
             let recent = state.recent.lock().unwrap().clone();
             let checked = state.checked.lock().unwrap().clone();
             if let Ok(menu) = menu::build(&handle, &recent, &checked) {
-                let _ = handle.set_menu(menu);
+                let _ = menu::install(&handle, menu);
             }
         })
         .map_err(|e| e.to_string())?;
@@ -473,7 +473,7 @@ pub fn run() {
             std::thread::spawn(|| LazyLock::force(&COMPILER));
             let dir = data_dir(app.handle());
             let recent = dir.as_ref().map(|d| recent::load(d)).unwrap_or_default();
-            app.set_menu(menu::build(app.handle(), &recent, &HashMap::new())?)?;
+            menu::install(app.handle(), menu::build(app.handle(), &recent, &HashMap::new())?)?;
             *app.state::<AppState>().recent.lock().unwrap() = recent;
             // Windows that closed with unsaved work, in a crash or a forced
             // quit, come back to offer it.
