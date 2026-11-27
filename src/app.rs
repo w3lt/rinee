@@ -58,10 +58,32 @@ fn today() -> String {
 const SPELL_KEY: &str = "rinee.spellcheck";
 /// Where the bracket pairing setting is remembered.
 const PAIR_KEY: &str = "rinee.pairBrackets";
+/// Where the auto save setting is remembered; unlike the others, it is
+/// off until turned on.
+const AUTOSAVE_KEY: &str = "rinee.autoSave";
 
-/// Whether a remembered setting is on: on unless turned off.
+/// Whether a remembered setting is on: on unless turned off, except auto
+/// save, which is off unless turned on.
 fn setting_on(key: &str) -> bool {
-    local_storage().and_then(|s| s.get_item(key).ok().flatten()).as_deref() != Some("0")
+    let stored = local_storage().and_then(|s| s.get_item(key).ok().flatten());
+    match stored.as_deref() {
+        Some(v) => v != "0",
+        None => key != AUTOSAVE_KEY,
+    }
+}
+
+thread_local! {
+    /// Set when an automatic save failed, so it does not ask again after
+    /// every pause; a save by hand clears it.
+    static AUTOSAVE_PAUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Saves a document that has a file, when auto save is on.
+async fn auto_save() {
+    let has_file = editor().is_some_and(|e| e.borrow().is_dirty() && e.borrow().path().is_some());
+    if has_file && setting_on(AUTOSAVE_KEY) && !AUTOSAVE_PAUSED.get() && !save(false).await {
+        AUTOSAVE_PAUSED.set(true);
+    }
 }
 
 /// Shows the setting toggled by menu item `id` as on or off there.
@@ -656,11 +678,21 @@ fn on_menu(ui: Ui, id: &str) {
             }
         }),
         "save" => spawn_local(async move {
-            save(false).await;
+            if save(false).await {
+                AUTOSAVE_PAUSED.set(false);
+            }
         }),
         "save_as" => spawn_local(async move {
-            save(true).await;
+            if save(true).await {
+                AUTOSAVE_PAUSED.set(false);
+            }
         }),
+        "toggle_auto_save" => {
+            let on = toggle_setting(AUTOSAVE_KEY);
+            AUTOSAVE_PAUSED.set(false);
+            show_setting("toggle_auto_save", on);
+            flash(ui, if on { "Auto save on" } else { "Auto save off" }.to_owned());
+        }
         "export_pdf" => spawn_local(export_pdf(ui, false)),
         "export_pdf_again" => spawn_local(export_pdf(ui, true)),
         "export_html" => spawn_local(export_html(ui)),
@@ -808,6 +840,7 @@ pub fn App() -> impl IntoView {
         ed.borrow_mut().set_pair_brackets(setting_on(PAIR_KEY));
         show_setting("toggle_spellcheck", setting_on(SPELL_KEY));
         show_setting("toggle_pair_brackets", setting_on(PAIR_KEY));
+        show_setting("toggle_auto_save", setting_on(AUTOSAVE_KEY));
         // Called while the editor is borrowed: must not touch it.
         let last = Rc::new(RefCell::new(None::<(bool, Option<String>)>));
         let recovered = Rc::new(RefCell::new(String::new()));
@@ -823,6 +856,7 @@ pub fn App() -> impl IntoView {
                     move || {
                         if pending.get() == generation {
                             spawn_local(save_recovery(recovered));
+                            spawn_local(auto_save());
                         }
                     },
                     RECOVERY_DELAY,
