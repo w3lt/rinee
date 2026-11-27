@@ -547,10 +547,7 @@ impl<'a> BlockParser<'a> {
             } else if l.indent() >= 4 {
                 last_blank = false;
                 inner.push(l.dedent(4));
-            } else if !last_blank
-                && !self.interrupts(l)
-                && def_marker(l).is_none()
-                && lines.get(j + 1).is_none_or(|n| def_marker(*n).is_none())
+            } else if !last_blank && !self.interrupts(l) && def_marker(l).is_none() && self.term_at(lines, j).is_none()
             {
                 // A lazy line, unless it is the next term.
                 inner.push(l);
@@ -984,6 +981,7 @@ mod tests {
 
         // Compact, one term after another.
         assert_eq!(def_items(&blocks("a\n: 1\nb\n: 2")[0]), vec![(s("a"), vec![s("1")]), (s("b"), vec![s("2")])]);
+        assert_eq!(def_items(&blocks("a\n: 1\nb\n\n: 2")[0]), vec![(s("a"), vec![s("1")]), (s("b"), vec![s("2")])]);
         // Not definitions: a container, `:` without a space, a term two lines long.
         for src in ["a\n::: note\nx\n:::", "a\n:b", "a\nb\n: c", "- a\n: b"] {
             assert!(!blocks(src).iter().any(|b| matches!(b.kind, BlockKind::DefList(_))), "{src}");
