@@ -1458,8 +1458,14 @@ pub fn App() -> impl IntoView {
                 files.with_untracked(|t| t.root.clone().filter(within)).unwrap_or_else(|| parent_folder(path_str));
             // Folders opened stay open, and are read again, while the root
             // is the same.
-            let open =
+            let mut open =
                 files.with_untracked(|t| if t.root.as_ref() == Some(&root) { t.open.clone() } else { HashSet::new() });
+            // The folders down to this document open, to show it.
+            let mut dir = parent_folder(path_str);
+            while dir.len() > root.len() && dir.starts_with(root.as_str()) {
+                let up = parent_folder(&dir);
+                open.insert(std::mem::replace(&mut dir, up));
+            }
             let mut folders = HashMap::new();
             for dir in std::iter::once(&root).chain(&open) {
                 folders.insert(dir.clone(), list_folder(dir).await);

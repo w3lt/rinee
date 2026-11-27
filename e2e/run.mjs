@@ -1384,7 +1384,27 @@ try {
   }
   {
     await reloadApp({ disk: "Text" });
-    await evaluate(`window.__under = ["/docs/a.md", "/docs/q4/report.md", "/docs/old/reports.rin", "/docs/plan.md"]`);
+    await evaluate(`window.__folders = {
+      "/docs": { folders: ["/docs/notes"], documents: ["/docs/a.md"] },
+      "/docs/notes": { folders: [], documents: ["/docs/notes/c.md"] },
+    }`);
+    await openFile("/docs/a.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
+    await sleep(100);
+    await evaluate(`window.__under = ["/docs/notes/c.md"]; __listeners["menu"][0]({ payload: "quick_open" })`);
+    await sleep(100);
+    await key("Enter");
+    await sleep(200);
+    await evaluate("window.__under = null");
+    const shown = await evaluate(`[...document.querySelectorAll(".files .outline-item")].map(b => b.textContent.trim() + (b.classList.contains("current") ? "*" : "")).join(" ")`);
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); window.__folders = null`);
+    const ok = shown === "▾ notes c.md* a.md";
+    results.push(ok);
+    console.log(ok ? "  ok  the Files panel opens the folders down to the document" : `FAIL  Files reveal (${shown})`);
+  }
+  {
+    await reloadApp({ disk: "Text" });
+    await evaluate(`window.__under =["/docs/a.md", "/docs/q4/report.md", "/docs/old/reports.rin", "/docs/plan.md"]`);
     await openFile("/docs/a.md");
     await evaluate(`__listeners["menu"][0]({ payload: "quick_open" })`);
     await sleep(100);
