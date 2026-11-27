@@ -50,6 +50,24 @@ fn windows_1252(bytes: &[u8]) -> String {
 }
 
 /// When a file was last modified, in milliseconds since the Unix epoch.
+/// The documents (`.rin`, `.md`, `.markdown`) in the folder holding
+/// `doc_path`, by name as people sort them; hidden files are left out.
+pub fn documents_beside(doc_path: &Path) -> Vec<PathBuf> {
+    let Some(dir) = doc_path.parent() else { return Vec::new() };
+    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+    let mut docs: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            let hidden = p.file_name().and_then(|n| n.to_str()).is_none_or(|n| n.starts_with('.'));
+            let ext = p.extension().and_then(|e| e.to_str()).map(str::to_lowercase);
+            !hidden && matches!(ext.as_deref(), Some("rin" | "md" | "markdown")) && p.is_file()
+        })
+        .collect();
+    docs.sort_by_cached_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    docs
+}
+
 pub fn modified_ms(path: &Path) -> Option<u64> {
     let t = fs::metadata(path).ok()?.modified().ok()?;
     Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
@@ -289,6 +307,22 @@ mod tests {
         let d = std::env::temp_dir().join(format!("rinee-files-{name}-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn lists_the_documents_beside_one() {
+        let d = temp_dir("beside");
+        for name in ["b.md", "A.rin", "c.markdown", "notes.TXT", ".hidden.md", "img.png", "Z.MD"] {
+            fs::write(d.join(name), "x").unwrap();
+        }
+        fs::create_dir_all(d.join("folder.md")).unwrap();
+        let names: Vec<String> = documents_beside(&d.join("b.md"))
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["A.rin", "b.md", "c.markdown", "Z.MD"]);
+        assert!(documents_beside(&d.join("missing/x.md")).is_empty());
+        fs::remove_dir_all(d).ok();
     }
 
     #[test]
