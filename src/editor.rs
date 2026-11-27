@@ -1391,7 +1391,8 @@ fn pasted_markdown(html: &str) -> Option<String> {
 
 fn paste_nodes(parent: &web_sys::Node) -> Vec<rinee_core::paste::Node> {
     use rinee_core::paste::Node;
-    const ATTRS: [&str; 8] = ["href", "src", "alt", "start", "class", "style", "name", "content"];
+    const ATTRS: [&str; 11] =
+        ["href", "src", "alt", "start", "class", "style", "name", "content", "alttext", "encoding", "display"];
     let list = parent.child_nodes();
     (0..list.length())
         .filter_map(|i| list.get(i))
