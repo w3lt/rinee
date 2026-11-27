@@ -259,7 +259,7 @@ impl Renderer<'_> {
     }
 
     fn front_matter(&mut self, span: &Span) {
-        let _ = write!(self.out, "<div class=\"b frontmatter{}\">", self.on(span));
+        let _ = write!(self.out, "<div class=\"b frontmatter{}\" spellcheck=\"false\">", self.on(span));
         self.run(span.clone(), "");
         self.out.push_str("</div>");
     }
@@ -294,7 +294,12 @@ impl Renderer<'_> {
             },
             _ => String::new(),
         };
-        let _ = write!(self.out, "<{tag} class=\"{base} {class}{}\"{extra}>", self.on(&b.span));
+        // Code and math are not prose to spell-check.
+        let spell = match b.kind {
+            BlockKind::CodeBlock { .. } | BlockKind::MathBlock { .. } => " spellcheck=\"false\"",
+            _ => "",
+        };
+        let _ = write!(self.out, "<{tag} class=\"{base} {class}{}\"{extra}{spell}>", self.on(&b.span));
         match &b.kind {
             BlockKind::Paragraph(inl) | BlockKind::Heading { content: inl, .. } => {
                 self.inlines(inl, b.span.clone(), Gap::Marker);
@@ -486,7 +491,7 @@ impl Renderer<'_> {
                 self.out.push_str("</span>");
             }
             InlineKind::Code { content, .. } => {
-                let _ = write!(self.out, "<code class=\"i{}\">", self.on(&span));
+                let _ = write!(self.out, "<code class=\"i{}\" spellcheck=\"false\">", self.on(&span));
                 self.run(span.start..content.start, "mk");
                 self.run(content.clone(), "");
                 self.run(content.end..span.end, "mk");
@@ -499,13 +504,17 @@ impl Renderer<'_> {
                     self.out.push_str(&svg);
                     self.out.push_str("</span>");
                 } else if let Some(error) = (!self.active(&span)).then(|| self.res.math_error(math, false)).flatten() {
-                    let _ = write!(self.out, "<span class=\"i mathsrc math-error\" title=\"{}\">", escape(&error));
+                    let _ = write!(
+                        self.out,
+                        "<span class=\"i mathsrc math-error\" title=\"{}\" spellcheck=\"false\">",
+                        escape(&error)
+                    );
                     self.run(span.start..content.start, "mk");
                     self.run(content.clone(), "");
                     self.run(content.end..span.end, "mk");
                     self.out.push_str("</span>");
                 } else {
-                    let _ = write!(self.out, "<span class=\"i mathsrc{}\">", self.on(&span));
+                    let _ = write!(self.out, "<span class=\"i mathsrc{}\" spellcheck=\"false\">", self.on(&span));
                     self.run(span.start..content.start, "mk");
                     self.run(content.clone(), "");
                     self.run(content.end..span.end, "mk");
@@ -717,6 +726,17 @@ mod tests {
     }
 
     #[test]
+    fn code_and_math_are_not_spell_checked() {
+        let src = "Prose `code` and $x$.\n\n```\nfn\n```\n\n$$ y $$\n\nMore prose.";
+        let view = render(src, &parse(src), src.len()..src.len(), &NoResources);
+        let off = |text: &str| {
+            let b = view.iter().find(|b| b.html.contains(text)).unwrap();
+            b.html.matches("spellcheck=\"false\"").count()
+        };
+        assert_eq!((off("Prose"), off("fn"), off(" y "), off("More")), (2, 1, 1, 0));
+    }
+
+    #[test]
     fn failed_formulas_say_why() {
         struct Broken;
         impl Resources for Broken {
@@ -754,7 +774,7 @@ mod tests {
         assert!(html.contains("<div class=\"b h h1 on\" data-num=\"N0\">"), "{html}");
         assert!(html.contains("<div class=\"b figure\" data-cap=\"N5: Cap\">"));
         assert!(html.contains("<span class=\"caption\" data-num=\"N20\">"));
-        assert!(html.contains("<div class=\"b mathblock\" data-num=\"N43\">"));
+        assert!(html.contains("<div class=\"b mathblock\" data-num=\"N43\" spellcheck=\"false\">"));
         assert!(html.contains("<span class=\"chead untitled\" data-name=\"N57\">"));
     }
 
