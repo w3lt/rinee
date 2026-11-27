@@ -807,6 +807,10 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "table_column_after" })`);
     await type("x");
   }, "| Tool |     | Time |\n| ---- | --- | ---- |\n| Ours | x‸    | 1.2s |");
+  await test("Format > Table inserts a row above", "| Tool | Time |\n|---|---|\n| Ours‸ | 1.2s |", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "table_row_above" })`);
+    await type("New");
+  }, "| Tool | Time |\n| ---- | ---- |\n| New‸     |      |\n| Ours | 1.2s |");
   await test("Format > Table deletes a column", "| Tool | Time |\n|---|---|\n| Ours‸ | 1.2s |\n| Other | 2.8s |", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "table_delete_column" })`);
   }, "| Time |\n| ---- |\n| ‸1.2s |\n| 2.8s |");
