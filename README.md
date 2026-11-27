@@ -93,6 +93,7 @@ By @thm-conv and @eq-geom, the series converges.
 - Code blocks are highlighted for Rust, Python, JavaScript/TypeScript, C-family languages, Go, Java, shell, SQL, R, MATLAB/Octave, Julia, JSON, YAML and TOML, in the editor and in HTML and rich copies.
 - Paste a screenshot, drop image files or use **Insert › Image…** (⇧⌘I) to add figures. They are stored in an `assets` folder next to the document (files already beside it are linked in place). Dropping a Markdown file opens it.
 - **⌘⇧E** exports to PDF; **⌘⌥E** exports again to the same file without asking.
+- **File › Export Word…** saves a `.docx` with Word's own heading, list, quote, caption and footnote styles, so its navigation pane and table of contents work: numbering, references, tables (merged and shaded cells included), links to pages and to headings, and footnotes come through. Formulas are written as their source, and images as their alt text.
 - **File › Auto Save** saves a document that already has a file after each pause in typing. It is off until you turn it on.
 - Unsaved work is kept aside as you type. If rinee closes without saving, it offers to restore that work at the next launch.
 - If another program changes the open file, rinee reloads it when there are no unsaved changes. Otherwise saving asks before replacing the other version.

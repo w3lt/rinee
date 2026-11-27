@@ -92,6 +92,17 @@ async fn export_pdf(markdown: String, doc_path: Option<String>, out_path: String
     .map_err(|e| vec![e.to_string()])?
 }
 
+/// Writes the document as a Word file.
+#[tauri::command]
+async fn export_docx(markdown: String, out_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let docx = rinee_core::docx::to_docx(&rinee_core::parse(&markdown));
+        files::write_atomic(Path::new(&out_path), &docx)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Citations of `keys` (in the order the text cites them) and the
 /// bibliography, as HTML, for an export other than PDF.
 #[derive(Serialize)]
@@ -284,6 +295,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         file_modified,
         clipboard_text,
         export_pdf,
+        export_docx,
         format_citations,
         render_math,
         image_src,

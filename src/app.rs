@@ -667,6 +667,25 @@ async fn export_html(ui: Ui) {
     }
 }
 
+/// Saves the document as a Word file.
+async fn export_docx(ui: Ui) {
+    let Some(ed) = editor() else { return };
+    let Some(out) = tauri::pick_save(tauri::DOCX, Some(current_default_name(".docx")), "Export Word").await else {
+        return;
+    };
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Args<'a> {
+        markdown: &'a str,
+        out_path: &'a str,
+    }
+    let markdown = ed.borrow().text().to_owned();
+    match tauri::invoke::<_, ()>("export_docx", &Args { markdown: &markdown, out_path: &out }).await {
+        Ok(()) => flash(ui, format!("Exported {}", file_name(Some(&out)))),
+        Err(e) => tauri::show_error("Word export failed", &e).await,
+    }
+}
+
 /// An image to add to the document.
 enum ImageSource {
     /// Pasted bytes.
@@ -829,6 +848,7 @@ fn on_menu(ui: Ui, id: &str) {
         "export_pdf" => spawn_local(export_pdf(ui, false)),
         "export_pdf_again" => spawn_local(export_pdf(ui, true)),
         "export_html" => spawn_local(export_html(ui)),
+        "export_docx" => spawn_local(export_docx(ui)),
         // Closing the only window quits.
         "quit" => spawn_local(close_window()),
         "undo" => ed.borrow_mut().undo(),
