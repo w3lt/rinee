@@ -909,14 +909,26 @@ impl Editor {
 
     // ---- reference completion ----
 
-    /// Offers labels when the caret ends a reference being typed.
+    /// Offers labels when the caret ends a reference being typed, and
+    /// headings when it ends a `#` link.
     fn update_completion(&mut self) {
         let sel = self.buf.selection();
         self.parse();
-        let range = sel.is_empty().then(|| edit::reference_prefix(self.buf.text(), &self.doc, sel.head)).flatten();
-        self.completion = range.and_then(|range| {
+        let text = self.buf.text();
+        let found = sel.is_empty().then(|| {
+            let reference = edit::reference_prefix(text, &self.doc, sel.head).map(|r| {
+                let items = refs::suggestions(&self.numbering.targets, &self.citations.available, &text[r.clone()]);
+                (r, items)
+            });
+            // After `](#`, the headings a link can go to.
+            reference.or_else(|| {
+                let r = edit::anchor_prefix(text, &self.doc, sel.head)?;
+                let items = outline::anchor_suggestions(&self.doc, &text[r.clone()]);
+                Some((r, items))
+            })
+        });
+        self.completion = found.flatten().and_then(|(range, items)| {
             let prefix = &self.buf.text()[range.clone()];
-            let items = refs::suggestions(&self.numbering.targets, &self.citations.available, prefix);
             // Nothing to offer, or the label is complete.
             if items.is_empty() || items.iter().any(|(l, _)| l == prefix) {
                 return None;

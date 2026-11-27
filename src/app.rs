@@ -1281,7 +1281,7 @@ pub fn App() -> impl IntoView {
                 completion.get().map(|c| {
                     let style = format!("left:{x}px;top:{}px", y + 4.0);
                     view! {
-                        <ul class="completion" style=style role="listbox" aria-label="References">
+                        <ul class="completion" style=style role="listbox" aria-label="Suggestions">
                             {c.items
                                 .into_iter()
                                 .enumerate()
