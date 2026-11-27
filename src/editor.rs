@@ -126,6 +126,8 @@ pub struct Editor {
     numbering: refs::Numbering,
     /// The names `#anchor` links can use.
     anchors: std::collections::HashSet<String>,
+    /// The link definitions, `[label]: url`, which reference links anywhere follow.
+    link_defs: Vec<(String, String)>,
     /// The section last reported to the status listener.
     section: std::cell::Cell<Option<usize>>,
     /// The selected word count last reported to the status listener.
@@ -189,6 +191,7 @@ impl Editor {
                 piece_cache: HashMap::new(),
                 numbering: refs::Numbering::default(),
                 anchors: Default::default(),
+                link_defs: Vec::new(),
                 section: Default::default(),
                 selected_words: Default::default(),
                 completion: None,
@@ -708,6 +711,17 @@ impl Editor {
             if anchors != self.anchors {
                 self.piece_cache.clear();
                 self.anchors = anchors;
+            }
+            let link_defs: Vec<(String, String)> = (self.doc.blocks.iter())
+                .filter_map(|b| match &b.kind {
+                    rinee_core::ast::BlockKind::LinkDef { label, url } => Some((label.clone(), url.clone())),
+                    _ => None,
+                })
+                .collect();
+            // A definition changed anywhere changes what links elsewhere are.
+            if link_defs != self.link_defs {
+                self.piece_cache.clear();
+                self.link_defs = link_defs;
             }
         }
     }

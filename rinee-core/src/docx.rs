@@ -691,6 +691,7 @@ impl<'a> Writer<'a> {
                  w:color=\"D0D7DE\"/></w:pBdr></w:pPr></w:p>",
             ),
             BlockKind::PageBreak => self.body.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"),
+            BlockKind::LinkDef { .. } => {}
             BlockKind::FootnoteDef { .. } => {}
         }
     }

@@ -563,6 +563,15 @@ try {
     await type("SLA");
   }, "API\n: Interface.\n: Also a word.\nSLA|");
 
+  await test("a reference link goes where its definition says, once it has one", "See [the docs][d].\n\n|", async () => {
+    const href = "document.querySelector('.link')?.dataset.href ?? 'text'";
+    await expectEq(href, "text");
+    await type("[D]: https://d.example");
+    await sleep(30);
+    await expectEq(href, "https://d.example");
+    await expectEq("document.querySelector('.b.linkdef')?.textContent", "[D]: https://d.example");
+  }, "See [the docs][d].\n\n[D]: https://d.example|");
+
   await test("a footnote with no note is marked, until it has one", "See[^n].\n\n|", async () => {
     const title = "document.querySelector('.i.fnref')?.title";
     await expectEq(title, "No such footnote");

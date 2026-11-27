@@ -26,6 +26,7 @@ in place.
 | Subscript, superscript | `H~2~O`, `m^2^` (no spaces inside) |
 | Math | `$x^2$` inline; `$$ … $$` blocks, numbered with `{#eq-label}` (Typst math syntax: `alpha`, `frac(a, b)`, not LaTeX's `\alpha`; a formula that fails is underlined in red and its tooltip says why). **Format › Convert LaTeX Math** rewrites LaTeX formulas as Typst — the selected ones, the one at the caret, or all — including `\frac`, `\sqrt[n]`, `\mathbb`, `\text`, `\left…\right`, matrices, `cases` and `aligned`; commands it doesn't know are left as written and named |
 | Labels and references | `{#label}` after a heading, caption or `$$` block; `@label` to refer to it |
+| Reference links | `[text][label]`, `[label][]` or just `[label]`, with `[label]: url` on a line of its own anywhere (any case); the definition lines don't appear in exports |
 | Links to headings | `[see the plan](#next-steps)` goes to `## Next steps` (its words, lower case, hyphens for spaces, `-1` for a repeat) or to the heading labelled `{#next-steps}`; ⌘-click follows it, and HTML and PDF exports link to it. Typing `](#` suggests the headings. A link to no heading is underlined in red, so renaming a heading shows the links it breaks |
 | Tables | pipe tables with `:--`, `:-:`, `--:` alignment; `<` merges a cell into its left neighbor, `^` into the one above; `: Caption {#tbl-x}` on the line after |
 | Figures | `![Caption](image.png){width=60% #fig-x}` alone in a paragraph; the size and the label are both optional |

@@ -402,6 +402,7 @@ impl Writer<'_> {
             BlockKind::FootnoteDef { .. } => {}
             BlockKind::ThematicBreak => self.out.push_str("<hr>\n"),
             BlockKind::PageBreak => self.out.push_str("<div style=\"break-after:page\"></div>\n"),
+            BlockKind::LinkDef { .. } => {}
         }
     }
 

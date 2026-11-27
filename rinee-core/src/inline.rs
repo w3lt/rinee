@@ -11,6 +11,21 @@ use crate::color::Color;
 
 /// Parses the inline content made of `segments` of `src`.
 pub fn parse_inlines(src: &str, segments: &[Span]) -> Vec<Inline> {
+    parse_inlines_with(src, segments, &LinkDefs::new())
+}
+
+/// Link reference definitions: `[label]: url`, by `link_label`.
+pub type LinkDefs = std::collections::HashMap<String, String>;
+
+/// A link label as definitions and references match it: without case or
+/// extra spaces.
+pub fn link_label(label: &str) -> String {
+    label.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// As `parse_inlines`, `[text][label]`, `[label][]` and `[label]` linking to
+/// what `defs` give for their label.
+pub fn parse_inlines_with(src: &str, segments: &[Span], defs: &LinkDefs) -> Vec<Inline> {
     let mapper = Mapper::new(segments);
     let text: String = {
         let mut t = String::new();
@@ -22,7 +37,7 @@ pub fn parse_inlines(src: &str, segments: &[Span]) -> Vec<Inline> {
         }
         t
     };
-    let mut inlines = Parser { v: &text, toks: Vec::new() }.run(0);
+    let mut inlines = Parser { v: &text, toks: Vec::new(), defs }.run(0);
     for i in &mut inlines {
         mapper.map_inline(i);
     }
@@ -129,6 +144,7 @@ enum Tok {
 struct Parser<'a> {
     v: &'a str,
     toks: Vec<Tok>,
+    defs: &'a LinkDefs,
 }
 
 const SPECIAL: &[u8] = b"\\\n`$*_~=^{![]<@";
@@ -365,7 +381,7 @@ impl<'a> Parser<'a> {
             self.text(i..i + 1);
             return i + 1;
         }
-        let content = Parser { v: &self.v[..j], toks: Vec::new() }.run(i + 2);
+        let content = Parser { v: &self.v[..j], toks: Vec::new(), defs: self.defs }.run(i + 2);
         self.node(InlineKind::Note { id: String::new(), content }, i..j + 1);
         j + 1
     }
@@ -392,7 +408,8 @@ impl<'a> Parser<'a> {
         };
         let Tok::BracketOpen { span: open, image, active } = &self.toks[o] else { unreachable!() };
         let (open, image, active) = (open.clone(), *image, *active);
-        let dest = if active { parse_destination(self.v, i + 1) } else { None };
+        let dest =
+            if active { parse_destination(self.v, i + 1).or_else(|| self.reference_link(open.end, i)) } else { None };
         let Some((url, mut end)) = dest else {
             // Not a link: the opener becomes literal text.
             self.toks[o] = Tok::Text(open);
@@ -422,6 +439,21 @@ impl<'a> Parser<'a> {
             self.node(InlineKind::Link { url, children }, open.start..end);
         }
         end
+    }
+
+    /// The URL a reference link whose text ends at `close` points to, and
+    /// where it ends: `[text][label]`, `[label][]` or `[label]`.
+    fn reference_link(&self, text_start: usize, close: usize) -> Option<(String, usize)> {
+        if self.defs.is_empty() {
+            return None;
+        }
+        let rest = &self.v[close + 1..];
+        let (label, end) = match rest.strip_prefix('[').and_then(|r| r.find(']').map(|p| &r[..p])) {
+            Some("") => (&self.v[text_start..close], close + 3),
+            Some(l) if !l.contains('[') => (l, close + 3 + l.len()),
+            _ => (&self.v[text_start..close], close + 1),
+        };
+        self.defs.get(&link_label(label)).map(|url| (url.clone(), end))
     }
 
     fn autolink(&mut self, i: usize) -> usize {

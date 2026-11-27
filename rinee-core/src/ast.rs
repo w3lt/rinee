@@ -76,6 +76,11 @@ pub enum BlockKind {
     ThematicBreak,
     /// `\newpage` (or `\pagebreak`) on a line of its own.
     PageBreak,
+    /// `[label]: url`, where `[text][label]` links go. Not shown in output.
+    LinkDef {
+        label: String,
+        url: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -363,7 +368,10 @@ pub fn readable_blocks(bs: &[Block]) -> String {
                     out.push(plain_text(title));
                     blocks(inner, out);
                 }
-                BlockKind::MathBlock { .. } | BlockKind::ThematicBreak | BlockKind::PageBreak => {}
+                BlockKind::MathBlock { .. }
+                | BlockKind::ThematicBreak
+                | BlockKind::PageBreak
+                | BlockKind::LinkDef { .. } => {}
             }
         }
     }

@@ -141,7 +141,8 @@ impl<'a> Cited<'a> {
                 | BlockKind::CodeBlock { .. }
                 | BlockKind::MathBlock { .. }
                 | BlockKind::ThematicBreak
-                | BlockKind::PageBreak => {}
+                | BlockKind::PageBreak
+                | BlockKind::LinkDef { .. } => {}
             }
         }
     }

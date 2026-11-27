@@ -302,6 +302,7 @@ impl<'a> Writer<'a> {
             BlockKind::ThematicBreak => self.out.push_str("#rinee-rule();\n\n"),
             // Weak: none at the top of a page, as after the contents.
             BlockKind::PageBreak => self.out.push_str("#pagebreak(weak: true)\n\n"),
+            BlockKind::LinkDef { .. } => {}
         }
     }
 

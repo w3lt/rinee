@@ -8,13 +8,14 @@
 //! original text.
 
 use crate::ast::*;
-use crate::inline::{is_label_byte, parse_attrs, parse_inlines};
+use crate::inline::{LinkDefs, is_label_byte, link_label, parse_attrs, parse_inlines_with};
 
 /// Parses a whole document. Line endings must be `\n`.
 pub fn parse(src: &str) -> Document {
     let lines = split_lines(src);
     let (front_matter, first) = front_matter(src, &lines);
-    let mut blocks = BlockParser { src }.blocks(&lines[first..]);
+    let defs = link_defs(&lines[first..]);
+    let mut blocks = BlockParser { src, defs: &defs }.blocks(&lines[first..]);
     number_notes(&mut blocks, &mut 0);
     Document { front_matter, blocks }
 }
@@ -166,6 +167,61 @@ fn front_matter(src: &str, lines: &[Line]) -> (Option<FrontMatter>, usize) {
 
 struct BlockParser<'a> {
     src: &'a str,
+    defs: &'a LinkDefs,
+}
+
+/// The document's link reference definitions, the first for each label:
+/// lines `[label]: url` not inside code and not continuing a paragraph.
+fn link_defs(lines: &[Line]) -> LinkDefs {
+    let mut defs = LinkDefs::new();
+    let mut fenced: Option<(char, usize)> = None;
+    let mut may_start = true;
+    for &line in lines {
+        let t = line.text.trim_start();
+        if let Some((ch, n)) = fence(t) {
+            fenced = match fenced {
+                Some((c, m)) if c == ch && n >= m && t.trim_end().bytes().all(|b| b == ch as u8) => None,
+                None => Some((ch, n)),
+                open => open,
+            };
+            may_start = fenced.is_none();
+            continue;
+        }
+        if fenced.is_some() {
+            continue;
+        }
+        match link_def(line) {
+            Some((label, url)) if may_start => {
+                defs.entry(label).or_insert(url);
+            }
+            _ => may_start = line.is_blank(),
+        }
+    }
+    defs
+}
+
+/// `[label]: url`, optionally with a quoted title: the label as references
+/// match it, and the URL.
+fn link_def(line: Line) -> Option<(String, String)> {
+    let t = line.block_start()?.text;
+    let rest = t.strip_prefix('[').filter(|r| !r.starts_with('^'))?;
+    let close = rest.find(']')?;
+    let label = &rest[..close];
+    let after = rest[close + 1..].strip_prefix(':')?.trim();
+    if label.trim().is_empty() || label.contains('[') || after.is_empty() {
+        return None;
+    }
+    // `<…>` may hold spaces.
+    let (url, title) = match after.strip_prefix('<').and_then(|a| a.split_once('>')) {
+        Some((url, title)) => (url, title),
+        None => after.split_once(char::is_whitespace).unwrap_or((after, "")),
+    };
+    let title = title.trim();
+    let quoted = |o: char, c: char| title.len() >= 2 && title.starts_with(o) && title.ends_with(c);
+    if !(title.is_empty() || quoted('"', '"') || quoted('\'', '\'') || quoted('(', ')')) {
+        return None;
+    }
+    Some((link_label(label), url.to_owned()))
 }
 
 impl<'a> BlockParser<'a> {
@@ -195,12 +251,13 @@ impl<'a> BlockParser<'a> {
             .or_else(|| self.list(lines, i))
             .or_else(|| self.footnote_def(lines, i))
             .or_else(|| self.table(lines, i))
+            .or_else(|| self.link_def(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| self.def_list(lines, i))
             .unwrap_or_else(|| self.paragraph(lines, i))
     }
 
     fn inlines(&self, segments: &[Span]) -> Vec<Inline> {
-        parse_inlines(self.src, segments)
+        parse_inlines_with(self.src, segments, self.defs)
     }
 
     fn fenced_code(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
@@ -488,6 +545,14 @@ impl<'a> BlockParser<'a> {
         let blocks = self.blocks(&inner);
         let span = lines[i].start..inner.last().map_or(lines[i].end(), |l| l.end());
         Some((Block { kind: BlockKind::FootnoteDef { id, blocks }, span }, j))
+    }
+
+    /// A link reference definition, if `defs` took it (so it starts no
+    /// paragraph).
+    fn link_def(&self, line: Line<'a>) -> Option<Block> {
+        let (label, url) = link_def(line)?;
+        let span = line.start..line.end();
+        self.defs.contains_key(&label).then_some(Block { kind: BlockKind::LinkDef { label, url }, span })
     }
 
     /// Where the definitions of a term on line `i` start: the next line, or
@@ -986,6 +1051,45 @@ mod tests {
         for src in ["a\n::: note\nx\n:::", "a\n:b", "a\nb\n: c", "- a\n: b"] {
             assert!(!blocks(src).iter().any(|b| matches!(b.kind, BlockKind::DefList(_))), "{src}");
         }
+    }
+
+    #[test]
+    fn reference_links() {
+        let src = "See [the docs][Docs], [Docs][] and [docs], not [missing] or [x][nope].\n\n\
+                   [docs]: https://d.example \"Title\"\n[DOCS]: https://other.example\n[pic]: <a b.png>\n\n\
+                   ![Logo][pic]\n\n```\n[code]: https://no.example\n```\n\nText\n[para]: https://no.example\n\n[code] [para]";
+        let b = blocks(src);
+        let BlockKind::Paragraph(p) = &b[0].kind else { panic!() };
+        let links: Vec<(String, String, String)> = p
+            .iter()
+            .filter_map(|i| match &i.kind {
+                InlineKind::Link { url, children } => {
+                    Some((url.clone(), text_of(children), src[i.span.clone()].to_owned()))
+                }
+                _ => None,
+            })
+            .collect();
+        let s = |a: &str, b: &str, c: &str| (a.to_owned(), b.to_owned(), c.to_owned());
+        assert_eq!(
+            links,
+            [
+                s("https://d.example", "the docs", "[the docs][Docs]"),
+                s("https://d.example", "Docs", "[Docs][]"),
+                s("https://d.example", "docs", "[docs]"),
+            ]
+        );
+        assert!(text_of(p).contains("not [missing] or [x][nope]."), "{}", text_of(p));
+        // The definitions are blocks of their own, the first for a label winning.
+        assert!(
+            matches!(&b[1].kind, BlockKind::LinkDef { label, url } if label == "docs" && url == "https://d.example")
+        );
+        assert!(matches!(&b[2].kind, BlockKind::LinkDef { url, .. } if url == "https://other.example"));
+        let BlockKind::Figure { image, .. } = &b[4].kind else { panic!("{:?}", b[4]) };
+        assert!(matches!(&image.kind, InlineKind::Image { url, alt, .. } if url == "a b.png" && alt == "Logo"));
+        // Not definitions: in code, or continuing a paragraph.
+        let BlockKind::Paragraph(last) = &b.last().unwrap().kind else { panic!() };
+        assert_eq!(text_of(last), "[code] [para]");
+        assert!(matches!(&b[6].kind, BlockKind::Paragraph(_)));
     }
 
     #[test]
