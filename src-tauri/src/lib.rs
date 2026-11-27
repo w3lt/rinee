@@ -6,6 +6,7 @@ pub mod menu;
 mod print;
 mod recent;
 mod recovery;
+mod theme;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -97,11 +98,12 @@ async fn documents_beside(path: String) -> Vec<String> {
 /// included); `None` follows the system.
 #[tauri::command]
 fn set_theme<R: Runtime>(app: tauri::AppHandle<R>, theme: Option<String>) {
-    app.set_theme(match theme.as_deref() {
-        Some("light") => Some(tauri::Theme::Light),
-        Some("dark") => Some(tauri::Theme::Dark),
-        _ => None,
-    });
+    // Remembered for the next launch's windows; failing that, they only
+    // take it once their page has loaded.
+    if let Ok(dir) = data_dir(&app) {
+        let _ = theme::save(&dir, theme.as_deref());
+    }
+    app.set_theme(theme::parse(theme.as_deref()));
 }
 
 #[tauri::command]
@@ -552,6 +554,9 @@ pub fn run() {
         .setup(|app| {
             std::thread::spawn(|| LazyLock::force(&COMPILER));
             let dir = data_dir(app.handle());
+            if let Some(look) = dir.as_ref().ok().and_then(|d| theme::load(d)) {
+                app.set_theme(Some(look));
+            }
             let recent = dir.as_ref().map(|d| recent::load(d)).unwrap_or_default();
             menu::install(app.handle(), menu::build(app.handle(), &recent, &HashMap::new())?)?;
             *app.state::<AppState>().recent.lock().unwrap() = recent;
