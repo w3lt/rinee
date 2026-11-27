@@ -113,6 +113,27 @@ fn write_html(
     w.out
 }
 
+/// Escaped code, colored as the editor colors it, with inline styles that
+/// survive pasting into an email or a word processor.
+fn highlighted(lang: &str, code: &str) -> String {
+    use crate::highlight::Token;
+    let mut out = String::with_capacity(code.len());
+    let mut pos = 0;
+    for (r, token) in crate::highlight::highlight(lang, code) {
+        out.push_str(&escape(&code[pos..r.start]));
+        let style = match token {
+            Token::Keyword => "color:#a626a4",
+            Token::String => "color:#2f7d32",
+            Token::Number => "color:#b45309",
+            Token::Comment => "color:#8b949e;font-style:italic",
+        };
+        let _ = write!(out, "<span style=\"{style}\">{}</span>", escape(&code[r.clone()]));
+        pos = r.end;
+    }
+    out.push_str(&escape(&code[pos..]));
+    out
+}
+
 /// A standalone web page holding the document, drawn with `res`.
 pub fn to_html_page(doc: &Document, res: &dyn PageResources) -> String {
     let fm = doc.front_matter.as_ref();
@@ -292,7 +313,7 @@ impl Writer<'_> {
                     self.out,
                     "<pre style=\"background:#f4f4f2;padding:12px 16px;border-radius:6px;overflow:auto\">\
                      <code{class}>{}</code></pre>",
-                    escape(code.trim_end_matches('\n'))
+                    highlighted(lang, code.trim_end_matches('\n'))
                 );
             }
             BlockKind::MathBlock { math, label } => {
@@ -572,7 +593,10 @@ mod tests {
     #[test]
     fn code_and_math_are_escaped() {
         let out = html("```rust\nlet a = b < c;\n```\n\n$$ x < y $$ {#eq-1}");
-        assert!(out.contains("<code class=\"language-rust\">let a = b &lt; c;</code>"), "{out}");
+        assert!(
+            out.contains("<code class=\"language-rust\"><span style=\"color:#a626a4\">let</span> a = b &lt; c;</code>"),
+            "{out}"
+        );
         assert!(
             out.contains(
                 "<p id=\"eq-1\" class=\"math\" style=\"text-align:center\"><code>x &lt; y</code> <span>(1)</span></p>"
@@ -635,6 +659,20 @@ mod tests {
         // Without `toc`, headings still have ids, for links to reach.
         let page = to_html_page(&parse("# Intro"), &Plain);
         assert!(!page.contains("class=\"toc\"") && page.contains("<h1 id=\"intro\">1 Intro</h1>"), "{page}");
+    }
+
+    #[test]
+    fn code_keeps_its_colors() {
+        let page = to_html_page(&parse("```rust\nlet s = \"<a>\"; // 1 < 2\n```\n\n```\nlet x\n```"), &Plain);
+        assert!(
+            page.contains(
+                "<code class=\"language-rust\"><span style=\"color:#a626a4\">let</span> s = \
+                 <span style=\"color:#2f7d32\">&quot;&lt;a&gt;&quot;</span>; \
+                 <span style=\"color:#8b949e;font-style:italic\">// 1 &lt; 2</span></code>"
+            ),
+            "{page}"
+        );
+        assert!(page.contains("<code>let x</code>"), "{page}");
     }
 
     #[test]
