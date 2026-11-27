@@ -14,7 +14,13 @@ use crate::refs::{self, Target};
 
 /// Converts a parsed document to a complete Typst source file.
 pub fn to_typst(doc: &Document) -> String {
-    let mut w = Writer::new(doc);
+    to_typst_with(doc, &|_| true)
+}
+
+/// As `to_typst`, an image for which `image_ok` is false (one Typst could
+/// not read) drawn as a placeholder naming it instead.
+pub fn to_typst_with(doc: &Document, image_ok: &dyn Fn(&str) -> bool) -> String {
+    let mut w = Writer::new(doc, image_ok);
     w.preamble();
     w.title_block();
     for b in &doc.blocks {
@@ -105,6 +111,7 @@ struct Writer<'a> {
     label_spots: HashMap<usize, usize>,
     /// Unlabelled headings that `#anchor` links go to.
     linked: std::collections::BTreeSet<usize>,
+    image_ok: &'a dyn Fn(&str) -> bool,
 }
 
 /// The label given to an unlabelled heading a link goes to.
@@ -113,7 +120,7 @@ fn heading_label(at: usize) -> String {
 }
 
 impl<'a> Writer<'a> {
-    fn new(doc: &'a Document) -> Self {
+    fn new(doc: &'a Document, image_ok: &'a dyn Fn(&str) -> bool) -> Self {
         let mut w = Self {
             out: String::new(),
             settings: Settings::from(doc.front_matter.as_ref()),
@@ -123,6 +130,7 @@ impl<'a> Writer<'a> {
             doc,
             label_spots: HashMap::new(),
             linked: std::collections::BTreeSet::new(),
+            image_ok,
         };
         w.collect(&doc.blocks);
         w
@@ -222,7 +230,8 @@ impl<'a> Writer<'a> {
             }
             BlockKind::Figure { image, label } => {
                 let InlineKind::Image { url, alt, attrs, .. } = &image.kind else { return };
-                let _ = write!(self.out, "#figure({}", image_call(url, attrs));
+                // Its kind said outright: a placeholder is no image to Typst.
+                let _ = write!(self.out, "#figure({}, kind: image", image_call(url, attrs, (self.image_ok)(url)));
                 if !alt.trim().is_empty() {
                     let _ = write!(self.out, ", caption: [{}]", escape_text(alt, true));
                 }
@@ -468,7 +477,7 @@ impl<'a> Writer<'a> {
                 self.wrap(&open, children);
             }
             InlineKind::Image { url, attrs, .. } => {
-                let _ = write!(self.out, "#box({});", image_call(url, attrs));
+                let _ = write!(self.out, "#box({});", image_call(url, attrs, (self.image_ok)(url)));
             }
             InlineKind::Ref(label) => self.reference(label),
             InlineKind::FootnoteRef(id) => {
@@ -529,8 +538,9 @@ fn cell_fill(content: &[Inline]) -> (Option<Color>, &[Inline]) {
     (None, content)
 }
 
-fn image_call(url: &str, attrs: &[(String, String)]) -> String {
-    let mut call = format!("image({}", string(url));
+/// The image, or when it can't be read (not `ok`), a placeholder its size.
+fn image_call(url: &str, attrs: &[(String, String)], ok: bool) -> String {
+    let mut call = format!("{}({}", if ok { "image" } else { "rinee-missing" }, string(url));
     for (k, v) in attrs {
         if matches!(k.as_str(), "width" | "height")
             && let Some(len) = length(v)
@@ -635,6 +645,10 @@ const BODY_MARKER: &str = "\n// Document\n";
 
 /// Helper definitions every generated document starts with.
 const PREAMBLE: &str = r##"#set par(justify: true, leading: 0.7em, spacing: 1.2em)
+#let rinee-missing(name, width: auto, height: auto) = box(
+  width: width, height: height, inset: 6pt, stroke: 0.6pt + rgb("#d1242f"),
+  text(size: 0.85em, fill: rgb("#d1242f"))[Missing image: #text(font: "DejaVu Sans Mono", name)],
+)
 #set list(indent: 0.6em)
 #set enum(indent: 0.6em)
 #set table(
@@ -854,5 +868,14 @@ mod tests {
     fn page_breaks() {
         let t = to_typst(&parse("Cover\n\n\\newpage\n\n# One"));
         assert!(t.contains("Cover\n\n#pagebreak(weak: true)\n\n"), "{t}");
+    }
+
+    #[test]
+    fn missing_images_have_a_placeholder() {
+        let doc = parse("![Chart](gone.png){width=60% #fig-c}\n\nInline ![x](ok.png) and ![y](gone.png).");
+        let t = to_typst_with(&doc, &|url| url != "gone.png");
+        assert!(t.contains("#figure(rinee-missing(\"gone.png\", width: 60%), kind: image, caption: [Chart])"), "{t}");
+        assert!(t.contains("#box(image(\"ok.png\"));") && t.contains("#box(rinee-missing(\"gone.png\"));"), "{t}");
+        assert!(t.contains("#let rinee-missing("), "{t}");
     }
 }

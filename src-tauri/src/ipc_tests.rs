@@ -119,7 +119,10 @@ fn export_pdf_writes_a_file() {
             .unwrap();
     assert_eq!(warnings, json!([]));
     assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF"));
-    let errors = call(&w, "export_pdf", json!({ "markdown": "![](missing.png)", "docPath": null, "outPath": out }));
+    // A missing image is a warning; the PDF has a placeholder.
+    let warned = call(&w, "export_pdf", json!({ "markdown": "![](missing.png)", "docPath": null, "outPath": out }));
+    assert!(warned.unwrap()[0].as_str().is_some_and(|w| w.contains("missing.png was not found")));
+    let errors = call(&w, "export_pdf", json!({ "markdown": "$$ frac(a $$", "docPath": null, "outPath": out }));
     assert!(errors.unwrap_err().as_array().is_some_and(|e| !e.is_empty()));
     std::fs::remove_dir_all(dir).ok();
 }

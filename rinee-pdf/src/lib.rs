@@ -92,8 +92,27 @@ impl Compiler {
             locate_in_markdown(&mut d, &markdown);
             d
         };
-        match self.typst_to_pdf(&rinee_core::to_typst(&doc), root) {
-            Ok(pdf) => Ok(Pdf { warnings: pdf.warnings.into_iter().map(locate).collect(), ..pdf }),
+        // An image Typst can't read would fail the whole export: it gets a
+        // placeholder, and a warning saying why.
+        let problems = std::cell::RefCell::new(Vec::<(String, &str)>::new());
+        let image_ok = |url: &str| {
+            let Some(why) = image_problem(url, root) else { return true };
+            let mut problems = problems.borrow_mut();
+            if !problems.iter().any(|(u, _)| u == url) {
+                problems.push((url.to_owned(), why));
+            }
+            false
+        };
+        let source = rinee_core::to_typst_with(&doc, &image_ok);
+        let missing = problems.into_inner().into_iter().map(|(url, why)| Diagnostic {
+            error: false,
+            message: format!("image {url} {why}; a placeholder stands in"),
+            hints: Vec::new(),
+            line: None,
+            snippet: Some(url),
+        });
+        match self.typst_to_pdf(&source, root) {
+            Ok(pdf) => Ok(Pdf { warnings: missing.chain(pdf.warnings).map(locate).collect(), ..pdf }),
             Err(errors) => Err(errors.into_iter().map(locate).collect()),
         }
     }
@@ -161,6 +180,24 @@ impl rinee_core::docx::DocxResources for DocxParts<'_> {
         let image = RasterImage::plain(Bytes::new(data.clone()), detected).ok()?;
         Some(rinee_core::docx::DocxImage { bytes: data, format, width: image.width(), height: image.height() })
     }
+}
+
+/// Why Typst can't read the image the document calls `url`, if it can't:
+/// it reads files inside `root` that hold a picture, not web addresses.
+fn image_problem(url: &str, root: &Path) -> Option<&'static str> {
+    if url.contains("://") {
+        return Some("is on the web, which the PDF doesn't download");
+    }
+    let not_found = Some("was not found next to the document");
+    let Some(path) = VirtualPath::new(format!("/{url}")).ok().and_then(|p| p.realize(root).ok()) else {
+        return not_found;
+    };
+    let Ok(data) = std::fs::read(&path) else { return not_found };
+    let vector = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "svg" | "svgz" | "pdf"));
+    (!vector && typst::visualize::ExchangeFormat::detect(&data).is_none()).then_some("is not a picture")
 }
 
 impl Default for Compiler {
@@ -316,6 +353,33 @@ mod tests {
         let start = text.find("<w:document").unwrap();
         let end = text.find("</w:document>").unwrap();
         text[start..end].to_owned()
+    }
+
+    #[test]
+    fn missing_images_still_export() {
+        let dir = std::env::temp_dir().join(format!("rinee-missing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("here.png"), png(4, 3)).unwrap();
+        std::fs::write(dir.join("notes.txt"), "not an image").unwrap();
+        let md = "# R\n\n![Chart](gone.png){#fig-c}\n\n![a](here.png) ![b](notes.txt) ![c](https://x.org/c.png) ![d](../out.png)\n";
+        let pdf = COMPILER.markdown_to_pdf(md, &dir).unwrap_or_else(|e| panic!("{e:?}"));
+        let warnings: Vec<String> = pdf.warnings.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            warnings,
+            [
+                "line 3: warning: image gone.png was not found next to the document; a placeholder stands in",
+                "line 5: warning: image notes.txt is not a picture; a placeholder stands in",
+                "line 5: warning: image https://x.org/c.png is on the web, which the PDF doesn't download; a placeholder stands in",
+                "line 5: warning: image ../out.png was not found next to the document; a placeholder stands in",
+            ]
+        );
+        // Still a figure, as the editor numbers it.
+        let source = rinee_core::to_typst_with(&rinee_core::parse(md), &|url| url == "here.png");
+        let paged = COMPILER.compile_paged(&source, &dir).unwrap();
+        let mut runs = Vec::new();
+        texts(&paged.pages()[0].frame, &mut runs);
+        assert!(runs.join(" ").replace('\u{a0}', " ").contains("Figure 1: Chart"), "{runs:?}");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
@@ -657,8 +721,8 @@ mod tests {
         assert!(e.hints[0].starts_with("`\\alpha` is LaTeX; Typst math writes `alpha`. Format › Convert"), "{e}");
         assert!(e.to_string().starts_with("line 5: error: unknown variable: lpha"), "{e}");
 
-        let errs = COMPILER.markdown_to_pdf("Intro\n\n![x](nope.png)\n", Path::new("/nonexistent-root")).err().unwrap();
-        assert_eq!(errs[0].line, Some(3), "{}", errs[0]);
+        let pdf = COMPILER.markdown_to_pdf("Intro\n\n![x](nope.png)\n", Path::new("/nonexistent-root")).unwrap();
+        assert_eq!(pdf.warnings[0].line, Some(3), "{}", pdf.warnings[0]);
 
         // Text found twice gives no line rather than maybe the wrong one.
         let errs = COMPILER.markdown_to_pdf("lpha\n\n$\\alpha$\n", Path::new("/nonexistent-root")).err().unwrap();
@@ -666,12 +730,13 @@ mod tests {
     }
 
     #[test]
-    fn missing_image_is_an_error_not_a_panic() {
-        let errs = COMPILER
-            .markdown_to_pdf("![x](definitely-missing-file.png)", Path::new("/nonexistent-root"))
-            .err()
-            .expect("should fail");
+    fn a_corrupt_image_is_an_error_not_a_panic() {
+        let dir = std::env::temp_dir().join(format!("rinee-corrupt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("bad.svg"), "not an svg").unwrap();
+        let errs = COMPILER.markdown_to_pdf("![x](bad.svg)", &dir).err().expect("should fail");
         assert!(errs.iter().any(|e| e.error));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

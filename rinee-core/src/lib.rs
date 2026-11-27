@@ -24,7 +24,7 @@ pub mod typst;
 pub use block::parse;
 pub use buffer::{Buffer, EditKind, Selection};
 pub use color::Color;
-pub use typst::to_typst;
+pub use typst::{to_typst, to_typst_with};
 
 /// A document showing rinee's Markdown, for the Help menu.
 pub const GUIDE: &str = include_str!("guide.md");
