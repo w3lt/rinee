@@ -2,6 +2,7 @@ mod files;
 #[cfg(test)]
 mod ipc_tests;
 pub mod menu;
+mod print;
 mod recent;
 mod recovery;
 
@@ -109,6 +110,27 @@ async fn export_pdf(markdown: String, doc_path: Option<String>, out_path: String
     })
     .await
     .map_err(|e| vec![e.to_string()])?
+}
+
+/// Prints the document as its PDF; returns the warnings, or the errors
+/// when it can't be made.
+#[tauri::command]
+async fn print_pdf<R: Runtime>(
+    window: tauri::Window<R>,
+    markdown: String,
+    doc_path: Option<String>,
+    title: String,
+) -> Result<Vec<String>, Vec<String>> {
+    let pdf = tauri::async_runtime::spawn_blocking(move || {
+        let root = files::document_root(doc_path.as_deref());
+        COMPILER
+            .markdown_to_pdf(&markdown, &root)
+            .map_err(|errs| errs.iter().map(ToString::to_string).collect::<Vec<_>>())
+    })
+    .await
+    .map_err(|e| vec![e.to_string()])??;
+    print::print(&window, pdf.bytes, title).map_err(|e| vec![e])?;
+    Ok(pdf.warnings.iter().map(ToString::to_string).collect())
 }
 
 /// Writes the document as a Word file, its formulas as Word equations and
@@ -451,6 +473,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         write_file,
         file_modified,
         show_in_folder,
+        print_pdf,
         clipboard_text,
         write_clipboard_html,
         export_pdf,

@@ -105,6 +105,8 @@ pub fn build<R: Runtime>(
         .item(&item("export_html", "Export HTML…", None)?)
         .item(&item("export_docx", "Export Word…", None)?)
         .separator()
+        .item(&item("print", "Print…", Some("CmdOrCtrl+P"))?)
+        .separator()
         .close_window()
         .build()?;
 

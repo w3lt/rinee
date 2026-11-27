@@ -617,6 +617,31 @@ async fn export_pdf(ui: Ui, again: bool) {
     }
 }
 
+/// Prints the document as its PDF export.
+async fn print(ui: Ui) {
+    let Some(ed) = editor() else { return };
+    let (markdown, doc_path) = {
+        let ed = ed.borrow();
+        (ed.text().to_owned(), ed.path().map(str::to_owned))
+    };
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Args {
+        markdown: String,
+        doc_path: Option<String>,
+        title: String,
+    }
+    let title = file_name(doc_path.as_deref());
+    ui.busy.set(true);
+    let result: Result<Vec<String>, String> = tauri::invoke("print_pdf", &Args { markdown, doc_path, title }).await;
+    ui.busy.set(false);
+    match result {
+        Ok(warnings) if warnings.is_empty() => {}
+        Ok(warnings) => flash(ui, format!("Printing with {} warning(s): {}", warnings.len(), warnings.join("; "))),
+        Err(e) => tauri::show_error("Cannot print", &e).await,
+    }
+}
+
 /// Saves the document as a standalone web page, its formulas drawn and its
 /// images found from wherever the page is saved.
 /// What to format the citations of a document from: none without a
@@ -939,6 +964,7 @@ fn on_menu(ui: Ui, id: &str) {
         "show_in_folder" => spawn_local(show_in_folder(ui)),
         "revert" => spawn_local(revert(ui)),
         "export_docx" => spawn_local(export_docx(ui)),
+        "print" => spawn_local(print(ui)),
         // Closing the only window quits.
         "quit" => spawn_local(close_window()),
         "undo" => ed.borrow_mut().undo(),
