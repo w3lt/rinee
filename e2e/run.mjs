@@ -146,6 +146,7 @@ const KEYS = {
   a: { code: "KeyA", keyCode: 65 },
   f: { code: "KeyF", keyCode: 70 },
   g: { code: "KeyG", keyCode: 71 },
+  x: { code: "KeyX", keyCode: 88 },
   z: { code: "KeyZ", keyCode: 90 },
   o: { code: "KeyO", keyCode: 79 },
   t: { code: "KeyT", keyCode: 84 },
@@ -278,6 +279,7 @@ try {
   await test("backspace", "abc|", () => key("Backspace"), "ab|");
   await test("backspace emoji", "a😀|", () => key("Backspace"), "a|");
   await test("deleting all of a bold word's text takes its markers", "one two **|three|**", () => key("Backspace"), "one two |");
+  await test("cutting all of a bold word's text takes its markers", "one **|three|** two", () => key("x", { cmd: true, commands: ["Cut"] }), "one | two");
   await test("deleting a line takes the markers of what it empties", "a\n\none **two**|", () => key("Backspace", { cmd: true, commands: ["DeleteToBeginningOfLine"] }), "a\n\n|");
   await test("delete forward", "a|bc", () => key("Delete"), "a|c");
 

@@ -1412,16 +1412,20 @@ impl Editor {
             }
             return;
         }
-        let text = self.selected_text();
-        if text.is_empty() {
+        self.sync_selection();
+        if self.buf.selection().is_empty() {
             return;
         }
+        // All of a bold word's text is the bold word: its hidden markers
+        // come along, so it pastes bold and leaves no empty `****`.
+        self.parse();
+        let r = edit::widen_deletion(&self.doc, self.buf.selection().range());
+        let text = self.buf.text()[r.clone()].to_owned();
         e.prevent_default();
         if let Some(dt) = e.clipboard_data() {
             let _ = dt.set_data("text/plain", &text);
         }
         if cut {
-            let r = self.buf.selection().range();
             let start = r.start;
             self.buf.replace_with_selection(r, "", Selection::caret(start), EditKind::Other);
             self.after_edit();
