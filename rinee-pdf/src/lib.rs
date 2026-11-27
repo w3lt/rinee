@@ -16,7 +16,10 @@ use typst_kit::fonts::FontStore;
 use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
 
+mod cite;
 mod math;
+
+pub use cite::{Citations, format_citations};
 
 pub use math::MathSvg;
 
