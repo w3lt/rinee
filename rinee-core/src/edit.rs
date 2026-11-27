@@ -741,7 +741,10 @@ pub fn insert_column(buf: &mut Buffer, doc: &Document, before: bool) -> bool {
     let at = if before { t.col } else { t.col + 1 };
     for row in &mut t.rows {
         row.resize(t.aligns.len(), String::new());
-        row.insert(at, String::new());
+        // Inside a merged span (`<` joins the cell on its left) the new
+        // cell joins it too.
+        let inside = at > 0 && row.get(at).is_some_and(|c| c.trim() == "<");
+        row.insert(at, if inside { "<".to_owned() } else { String::new() });
     }
     t.aligns.insert(at, Align::None);
     let row = t.row;
@@ -757,7 +760,14 @@ pub fn delete_column(buf: &mut Buffer, doc: &Document) -> bool {
     }
     for row in &mut t.rows {
         row.resize(t.aligns.len(), String::new());
-        row.remove(t.col);
+        let gone = row.remove(t.col);
+        // A span started by the removed cell now starts at its next cell.
+        if gone.trim() != "<"
+            && let Some(next) = row.get_mut(t.col)
+            && next.trim() == "<"
+        {
+            *next = gone;
+        }
     }
     t.aligns.remove(t.col);
     let (row, col) = (t.row, t.col.min(t.aligns.len() - 1));
@@ -771,7 +781,15 @@ pub fn delete_row(buf: &mut Buffer, doc: &Document) -> bool {
     if t.row == 0 || t.rows.len() < 2 {
         return false;
     }
-    t.rows.remove(t.row);
+    let gone = t.rows.remove(t.row);
+    // Cells joining the removed row from below (`^`) take its text.
+    if let Some(next) = t.rows.get_mut(t.row) {
+        for (cell, text) in next.iter_mut().zip(gone) {
+            if cell.trim() == "^" && text.trim() != "^" {
+                *cell = text;
+            }
+        }
+    }
     let (row, col) = (t.row.min(t.rows.len() - 1), t.col);
     write_table(buf, &t, row, col);
     true
@@ -865,6 +883,14 @@ mod tests {
         assert!(insert_column(&mut buf, &crate::parse(t), false));
         buf.undo();
         assert_eq!(buf.text(), t);
+        // Merged cells keep spanning what they spanned.
+        let merged = "| a | < | c |\n|---|---|---|\n| 1‸ | 2 | 3 |";
+        assert!(run(merged, |b, d| assert!(insert_column(b, d, false))).starts_with("| a   | <   | <   | c   |"));
+        let m = run(&merged.replace("1‸", "1").replacen("| a ", "| a‸ ", 1), |b, d| assert!(delete_column(b, d)));
+        assert!(m.starts_with("| |a   | c   |"), "{m}");
+        let down = "| h | i |\n|---|---|\n| x‸ | y |\n| ^ | z |";
+        let m = run(down, |b, d| assert!(delete_row(b, d)));
+        assert!(m.ends_with("| |x   | z   |"), "{m}");
         // The header row stays; so does a lone column.
         assert_eq!(run(&at("| Tool"), |b, d| assert!(!delete_row(b, d))), at("| Tool").replace('‸', "|"));
         let one = "| a‸ |\n|---|\n| 1 |";
