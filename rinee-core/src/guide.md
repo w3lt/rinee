@@ -6,7 +6,8 @@ toc: true
 # Writing {#sec-writing}
 
 Formatting shows as you type; its marks come back when the caret is near.
-Write **bold**, *italic*, `code`, ~~struck~~ and ==highlighted== text, or a
+Write **bold**, *italic*, `code`, ~~struck~~ and ==highlighted== text,
+subscripts and superscripts such as H~2~O and 12 m^2^ (no spaces inside), or a
 [link](https://typst.app) (⌘-click opens it). A link to `#` and a heading's
 label or words goes to that heading: [math](#sec-math), [tables](#tables-and-figures);
 typing `](#` suggests them.

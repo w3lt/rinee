@@ -564,6 +564,8 @@ impl Renderer<'_> {
             InlineKind::Strong(_) => self.element("strong", "", i, ""),
             InlineKind::Strike(_) => self.element("s", "", i, ""),
             InlineKind::Highlight(_) => self.element("mark", "", i, ""),
+            InlineKind::Sub(_) => self.element("sub", "", i, ""),
+            InlineKind::Sup(_) => self.element("sup", "", i, ""),
             InlineKind::Color { color, background, .. } => {
                 let style = if *background {
                     format!(" style=\"background-color:{}\"", color.to_hex())
@@ -779,7 +781,7 @@ mod tests {
         }
     }
 
-    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== `c` $x^2$ {red}r{/} [l](u) ![a](i.png){width=50%} @h [^1] \\* end  \nbreak\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n::: note Title\nInside\n\nTwo\n:::\n\n::: proof\nP\n:::\n\n```rs\ncode\n```\n\n$$\ny\n$$ {#eq}\n\n---\n\n[^1]: Foot\n";
+    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) ![a](i.png){width=50%} @h [^1] \\* end  \nbreak\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n::: note Title\nInside\n\nTwo\n:::\n\n::: proof\nP\n:::\n\n```rs\ncode\n```\n\n$$\ny\n$$ {#eq}\n\n---\n\n[^1]: Foot\n";
 
     struct All;
     impl Resources for All {

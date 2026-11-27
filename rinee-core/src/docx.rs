@@ -344,6 +344,8 @@ struct Fmt {
     color: Option<String>,
     highlight: bool,
     shade: Option<String>,
+    /// `subscript` or `superscript`.
+    vert: Option<&'static str>,
 }
 
 struct Writer<'a> {
@@ -817,6 +819,8 @@ impl<'a> Writer<'a> {
             InlineKind::Strong(c) => self.inlines(c, &with(&|f| f.bold = true)),
             InlineKind::Strike(c) => self.inlines(c, &with(&|f| f.strike = true)),
             InlineKind::Highlight(c) => self.inlines(c, &with(&|f| f.highlight = true)),
+            InlineKind::Sub(c) => self.inlines(c, &with(&|f| f.vert = Some("subscript"))),
+            InlineKind::Sup(c) => self.inlines(c, &with(&|f| f.vert = Some("superscript"))),
             InlineKind::Color { color, background, children } => {
                 let hex = color.to_hex().trim_start_matches('#').to_ascii_uppercase();
                 let f = if *background {
@@ -951,6 +955,9 @@ fn run(out: &mut String, text: &str, fmt: &Fmt) {
     }
     if let Some(c) = &fmt.shade {
         let _ = write!(props, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{c}\"/>");
+    }
+    if let Some(v) = fmt.vert {
+        let _ = write!(props, "<w:vertAlign w:val=\"{v}\"/>");
     }
     if !props.is_empty() {
         let _ = write!(out, "<w:rPr>{props}</w:rPr>");
@@ -1121,6 +1128,15 @@ mod tests {
         );
         assert!(d.contains("<w:highlight w:val=\"yellow\"/></w:rPr><w:t xml:space=\"preserve\">now</w:t>"), "{d}");
         assert!(d.contains("<w:color w:val=\"FF0000\"/></w:rPr><w:t xml:space=\"preserve\">red</w:t>"), "{d}");
+        let s = document("H~2~O, m^2^");
+        assert!(
+            s.contains("<w:rPr><w:vertAlign w:val=\"subscript\"/></w:rPr><w:t xml:space=\"preserve\">2</w:t>"),
+            "{s}"
+        );
+        assert!(
+            s.contains("<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t xml:space=\"preserve\">2</w:t>"),
+            "{s}"
+        );
         assert!(d.contains("Section 1.1"), "{d}");
         assert!(d.contains("<w:pgSz w:w=\"11906\" w:h=\"16838\"/>"), "{d}");
     }

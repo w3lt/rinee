@@ -446,6 +446,8 @@ impl<'a> Writer<'a> {
             InlineKind::Strong(c) => self.wrap("#strong[", c),
             InlineKind::Strike(c) => self.wrap("#strike[", c),
             InlineKind::Highlight(c) => self.wrap("#highlight(fill: rgb(\"#fff3a3\"))[", c),
+            InlineKind::Sub(c) => self.wrap("#sub[", c),
+            InlineKind::Sup(c) => self.wrap("#super[", c),
             InlineKind::Color { color: col, background, children } => {
                 let open = if *background {
                     format!("#highlight(fill: {}, extent: 1pt)[", color(*col))
@@ -783,6 +785,7 @@ mod tests {
             "#text(fill: rgb(\"#ff0000\"))[hot]; #highlight(fill: rgb(\"#ffff00\"), extent: 1pt)[warm];"
         );
         assert_eq!(body("`a\"b` and $x^2$"), "#raw(\"a\\\"b\");and $x^2$".replace(";and", "; and"));
+        assert_eq!(body("H~2~O, m^2^"), "H#sub[2];O, m#super[2];");
     }
 
     #[test]

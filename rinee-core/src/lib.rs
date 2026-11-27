@@ -38,11 +38,7 @@ mod guide_tests {
             for x in i {
                 match &x.kind {
                     InlineKind::Ref(l) => out.push(l.clone()),
-                    InlineKind::Emph(c) | InlineKind::Strong(c) | InlineKind::Strike(c) | InlineKind::Highlight(c) => {
-                        inl(c, out)
-                    }
-                    InlineKind::Color { children, .. } | InlineKind::Link { children, .. } => inl(children, out),
-                    _ => {}
+                    _ => inl(x.children(), out),
                 }
             }
         }

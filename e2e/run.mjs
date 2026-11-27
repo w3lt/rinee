@@ -423,6 +423,12 @@ try {
     if (got !== want) throw new Error(`${expr} = ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
   };
 
+  await test("typed sub- and superscripts render once the caret leaves", "Water is |", async () => {
+    await type("H~2~O, m^2^ ");
+    await expectEq("[...document.querySelectorAll('.editor sub, .editor sup')].map(e => e.tagName + ':' + e.innerText).join()", "SUB:2,SUP:2");
+    await expectEq("document.querySelector('.editor sub .mk').getClientRects().length", 0);
+  }, "Water is H~2~O, m^2^ |");
+
   console.log("references");
   await test("renaming a heading marks the links it loses", "See [the plan](#plan).\n\n# Plan‸", async () => {
     await expectEq("document.querySelectorAll('.link.missing').length", 0);

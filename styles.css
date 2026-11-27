@@ -292,6 +292,12 @@ body {
 .i.link:not(.on) {
   cursor: pointer;
 }
+/* Sub- and superscripts don't push the lines apart. */
+sub.i,
+sup.i {
+  line-height: 0;
+}
+
 mark.i {
   background: var(--mark);
   color: inherit;

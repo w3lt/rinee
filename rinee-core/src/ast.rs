@@ -218,6 +218,10 @@ pub enum InlineKind {
     Strong(Vec<Inline>),
     Strike(Vec<Inline>),
     Highlight(Vec<Inline>),
+    /// `~sub~`
+    Sub(Vec<Inline>),
+    /// `^sup^`
+    Sup(Vec<Inline>),
     Color {
         color: Color,
         background: bool,
@@ -246,6 +250,8 @@ impl Inline {
             | InlineKind::Strong(c)
             | InlineKind::Strike(c)
             | InlineKind::Highlight(c)
+            | InlineKind::Sub(c)
+            | InlineKind::Sup(c)
             | InlineKind::Color { children: c, .. }
             | InlineKind::Link { children: c, .. } => c,
             _ => &[],

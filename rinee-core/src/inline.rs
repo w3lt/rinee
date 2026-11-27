@@ -89,6 +89,8 @@ impl Mapper {
             | InlineKind::Strong(c)
             | InlineKind::Strike(c)
             | InlineKind::Highlight(c)
+            | InlineKind::Sub(c)
+            | InlineKind::Sup(c)
             | InlineKind::Color { children: c, .. }
             | InlineKind::Link { children: c, .. } => {
                 for child in c {
@@ -124,7 +126,7 @@ struct Parser<'a> {
     toks: Vec<Tok>,
 }
 
-const SPECIAL: &[u8] = b"\\\n`$*_~={![]<@";
+const SPECIAL: &[u8] = b"\\\n`$*_~=^{![]<@";
 
 impl<'a> Parser<'a> {
     fn run(mut self) -> Vec<Inline> {
@@ -136,7 +138,7 @@ impl<'a> Parser<'a> {
                 b'\n' => self.newline(i),
                 b'`' => self.code(i),
                 b'$' => self.math(i),
-                b'*' | b'_' | b'~' | b'=' => self.delim(i),
+                b'*' | b'_' | b'~' | b'=' | b'^' => self.delim(i),
                 b'{' => self.brace(i),
                 b'!' if b.get(i + 1) == Some(&b'[') => {
                     self.toks.push(Tok::BracketOpen { span: i..i + 2, image: true, active: true });
@@ -266,7 +268,14 @@ impl<'a> Parser<'a> {
         let b = self.v.as_bytes();
         let ch = b[i];
         let n = run_len(b, i, ch);
-        if matches!(ch, b'~' | b'=') && n != 2 {
+        // `~~strike~~` and `==mark==`; single `~sub~` and `^sup^`.
+        let fits = match ch {
+            b'=' => n == 2,
+            b'~' => n <= 2,
+            b'^' => n == 1,
+            _ => true,
+        };
+        if !fits {
             self.text(i..i + n);
             return i + n;
         }
@@ -274,10 +283,11 @@ impl<'a> Parser<'a> {
         let after = self.v[i + n..].chars().next().unwrap_or(' ');
         let left = !after.is_whitespace() && (!is_punct(after) || before.is_whitespace() || is_punct(before));
         let right = !before.is_whitespace() && (!is_punct(before) || after.is_whitespace() || is_punct(after));
-        let (can_open, can_close) = if ch == b'_' {
-            (left && (!right || is_punct(before)), right && (!left || is_punct(after)))
-        } else {
-            (left, right)
+        let (can_open, can_close) = match ch {
+            b'_' => (left && (!right || is_punct(before)), right && (!left || is_punct(after))),
+            // Sub- and superscripts hold no spaces, and sit inside words.
+            b'~' | b'^' if n == 1 => (!after.is_whitespace(), !before.is_whitespace()),
+            _ => (left, right),
         };
         self.toks.push(Tok::Delim(Delim { ch, start: i, len: n, orig: n, can_open, can_close }));
         i + n
@@ -537,12 +547,13 @@ fn unescape(s: &str) -> String {
     out
 }
 
-/// The CommonMark "process emphasis" procedure, extended with `~~` and `==`.
+/// The CommonMark "process emphasis" procedure, extended with `~~`, `==`,
+/// `~` and `^`.
 fn process_emphasis(toks: &mut Vec<Tok>, bottom: usize, v: &str) {
     let mut c = bottom;
     while c < toks.len() {
-        let (ch, c_len, c_orig, c_can_open) = match &toks[c] {
-            Tok::Delim(d) if d.can_close && d.len > 0 => (d.ch, d.len, d.orig, d.can_open),
+        let (ch, c_len, c_orig, c_can_open, c_start) = match &toks[c] {
+            Tok::Delim(d) if d.can_close && d.len > 0 => (d.ch, d.len, d.orig, d.can_open, d.start),
             _ => {
                 c += 1;
                 continue;
@@ -550,8 +561,9 @@ fn process_emphasis(toks: &mut Vec<Tok>, bottom: usize, v: &str) {
         };
         let opener = (bottom..c).rev().find(|&o| match &toks[o] {
             Tok::Delim(d) if d.ch == ch && d.can_open && d.len > 0 => {
-                if matches!(ch, b'~' | b'=') {
-                    return d.len == 2 && c_len == 2;
+                if matches!(ch, b'~' | b'=' | b'^') {
+                    let inside = &v[d.start + d.len..c_start];
+                    return d.len == c_len && (d.len == 2 || !inside.contains(char::is_whitespace));
                 }
                 let odd_match =
                     (d.can_close || c_can_open) && (d.orig + c_orig) % 3 == 0 && !(d.orig % 3 == 0 && c_orig % 3 == 0);
@@ -564,7 +576,13 @@ fn process_emphasis(toks: &mut Vec<Tok>, bottom: usize, v: &str) {
             continue;
         };
         let Tok::Delim(od) = &toks[o] else { unreachable!() };
-        let k = if matches!(ch, b'~' | b'=') || (od.len >= 2 && c_len >= 2) { 2 } else { 1 };
+        let k = if matches!(ch, b'~' | b'=' | b'^') {
+            c_len
+        } else if od.len >= 2 && c_len >= 2 {
+            2
+        } else {
+            1
+        };
         let children = to_inlines(toks.drain(o + 1..c).collect(), v);
         let Tok::Delim(od) = &mut toks[o] else { unreachable!() };
         od.len -= k;
@@ -576,8 +594,10 @@ fn process_emphasis(toks: &mut Vec<Tok>, bottom: usize, v: &str) {
         cd.len -= k;
         let closer_empty = cd.len == 0;
         let kind = match (ch, k) {
+            (b'~', 1) => InlineKind::Sub(children),
             (b'~', _) => InlineKind::Strike(children),
             (b'=', _) => InlineKind::Highlight(children),
+            (b'^', _) => InlineKind::Sup(children),
             (_, 1) => InlineKind::Emph(children),
             _ => InlineKind::Strong(children),
         };
@@ -643,6 +663,8 @@ mod tests {
                 Strong(c) => format!("<strong {}>", show(c)),
                 Strike(c) => format!("<del {}>", show(c)),
                 Highlight(c) => format!("<mark {}>", show(c)),
+                Sub(c) => format!("<sub {}>", show(c)),
+                Sup(c) => format!("<sup {}>", show(c)),
                 InlineKind::Color { color, background, children } => {
                     format!("<{} {} {}>", if *background { "bg" } else { "fg" }, color.to_hex(), show(children))
                 }
@@ -683,7 +705,20 @@ mod tests {
     fn strike_and_highlight() {
         assert_eq!(show(&parse("~~gone~~ ==hot==")), "<del gone> <mark hot>");
         assert_eq!(show(&parse("a == b")), "a == b");
-        assert_eq!(show(&parse("~x~")), "~x~");
+        assert_eq!(show(&parse("~~a~")), "~~a~");
+    }
+
+    #[test]
+    fn subscript_and_superscript() {
+        assert_eq!(show(&parse("H~2~O and E = mc^2^")), "H<sub 2>O and E = mc<sup 2>");
+        assert_eq!(show(&parse("~x~ ^*y*^")), "<sub x> <sup <em y>>");
+        assert_eq!(show(&parse("~~gone~~ and ~sub~")), "<del gone> and <sub sub>");
+        // No spaces inside, nothing empty, and lone markers stay text.
+        assert_eq!(show(&parse("about ~5 to ~10 min")), "about ~5 to ~10 min");
+        assert_eq!(show(&parse("a ~b c~ d ^e f^")), "a ~b c~ d ^e f^");
+        assert_eq!(show(&parse("2^n and x^^y")), "2^n and x^^y");
+        assert_eq!(show(&parse("note[^1] here^")), "note<fn 1> here^");
+        assert_eq!(show(&parse("`a^b^` $x^2^y$")), "<code a^b^> <math x^2^y>");
     }
 
     #[test]

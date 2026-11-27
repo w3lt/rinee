@@ -515,6 +515,8 @@ impl Writer<'_> {
             InlineKind::Strong(c) => self.element("strong", "", c),
             InlineKind::Strike(c) => self.element("s", "", c),
             InlineKind::Highlight(c) => self.element("mark", "", c),
+            InlineKind::Sub(c) => self.element("sub", "", c),
+            InlineKind::Sup(c) => self.element("sup", "", c),
             InlineKind::Color { color, background, children } => {
                 let prop = if *background { "background-color" } else { "color" };
                 self.element("span", &format!(" style=\"{prop}:{}\"", color.to_hex()), children);
@@ -581,6 +583,7 @@ mod tests {
             "<p>A <strong>bold</strong> <em>move</em> with <span style=\"color:#ff0000\">color</span>, \
              <code>code</code> and <a href=\"https://x.io\">a link</a>.</p>\n"
         );
+        assert_eq!(html("H~2~O, m^2^"), "<p>H<sub>2</sub>O, m<sup>2</sup></p>\n");
     }
 
     #[test]
