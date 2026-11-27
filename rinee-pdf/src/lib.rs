@@ -250,6 +250,40 @@ mod tests {
 
     static COMPILER: LazyLock<Compiler> = LazyLock::new(Compiler::embedded_fonts_only);
 
+    /// The text laid out in `frame`, one string per run.
+    fn texts(frame: &typst::layout::Frame, out: &mut Vec<String>) {
+        for (_, item) in frame.items() {
+            match item {
+                typst::layout::FrameItem::Text(t) => out.push(t.text.to_string()),
+                typst::layout::FrameItem::Group(g) => texts(&g.frame, out),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn references_read_as_the_editor_shows_them() {
+        for lang in ["en", "de"] {
+            let md = format!(
+                "---\nlang: {lang}\n---\n# Intro {{#sec-i}}\n\n| a |\n|---|\n| 1 |\n: T {{#tbl-t}}\n\nSee @sec-i, @tbl-t.\n"
+            );
+            let doc = rinee_core::parse(&md);
+            let paged = COMPILER
+                .compile_paged(&rinee_core::to_typst(&doc), Path::new("/nonexistent-root"))
+                .unwrap_or_else(|e| panic!("{}", e.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")));
+            let mut runs = Vec::new();
+            for page in paged.pages() {
+                texts(&page.frame, &mut runs);
+            }
+            let text = runs.join(" ").replace('\u{a0}', " ");
+            let targets = rinee_core::refs::targets(&doc);
+            for label in ["sec-i", "tbl-t"] {
+                let want = &targets[label].text;
+                assert!(text.contains(want.as_str()), "{lang}: PDF lacks {want:?} in {text:?}");
+            }
+        }
+    }
+
     fn compile(md: &str) -> Pdf {
         let dir = std::env::temp_dir();
         match COMPILER.markdown_to_pdf(md, &dir) {
