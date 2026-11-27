@@ -72,7 +72,7 @@ pub fn to_docx_with(doc: &Document, res: &dyn DocxResources) -> Vec<u8> {
     w.blocks(&doc.blocks, Context::default());
     let lang = fm.and_then(|f| f.get("lang")).unwrap_or("en");
     let document = format!(
-        "{XML}<w:document xmlns:w=\"{W}\" xmlns:r=\"{R}\" xmlns:m=\"{M}\" xmlns:wp=\"{WP}\"><w:body>{}<w:sectPr><w:pgSz w:w=\"{width}\" \
+        "{XML}<w:document xmlns:w=\"{W}\" xmlns:r=\"{R}\" xmlns:m=\"{M}\" xmlns:wp=\"{WP}\"><w:body>{}<w:sectPr><w:footerReference w:type=\"default\" r:id=\"rIdFooter\"/><w:pgSz w:w=\"{width}\" \
          w:h=\"{height}\"/><w:pgMar w:top=\"1361\" w:right=\"1247\" w:bottom=\"1361\" w:left=\"1247\" \
          w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>",
         w.body
@@ -103,6 +103,7 @@ pub fn to_docx_with(doc: &Document, res: &dyn DocxResources) -> Vec<u8> {
         ("word/footnotes.xml", notes.as_bytes()),
         ("word/styles.xml", styles.as_bytes()),
         ("word/numbering.xml", lists.as_bytes()),
+        ("word/footer1.xml", FOOTER.as_bytes()),
         ("word/document.xml", document.as_bytes()),
     ];
     for (name, (_, img)) in media.iter().zip(&w.images) {
@@ -116,6 +117,13 @@ const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const M: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 const WP: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+
+/// The page number, centered at the foot of every page as in the PDF.
+const FOOTER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
+<w:ftr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>\
+<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> PAGE </w:instrText></w:r>\
+<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>\
+</w:p></w:ftr>";
 
 /// Where image `i` is stored in the package.
 fn media_name(i: usize, img: &DocxImage) -> String {
@@ -135,6 +143,8 @@ ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>\
 <Override PartName=\"/word/footnotes.xml\" \
 ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml\"/>\
+<Override PartName=\"/word/footer1.xml\" \
+ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>\
 <Override PartName=\"/word/numbering.xml\" \
 ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>\
 <Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>\
@@ -161,7 +171,8 @@ fn document_rels(links: &[String], images: &[(String, DocxImage)], main: bool) -
             s,
             "<Relationship Id=\"rIdStyles\" Type=\"{rel}/styles\" Target=\"styles.xml\"/>\
              <Relationship Id=\"rIdNumbering\" Type=\"{rel}/numbering\" Target=\"numbering.xml\"/>\
-             <Relationship Id=\"rIdFootnotes\" Type=\"{rel}/footnotes\" Target=\"footnotes.xml\"/>"
+             <Relationship Id=\"rIdFootnotes\" Type=\"{rel}/footnotes\" Target=\"footnotes.xml\"/>\
+             <Relationship Id=\"rIdFooter\" Type=\"{rel}/footer\" Target=\"footer1.xml\"/>"
         );
     }
     for (i, url) in links.iter().enumerate() {
@@ -1076,9 +1087,19 @@ mod tests {
                 "word/footnotes.xml",
                 "word/styles.xml",
                 "word/numbering.xml",
+                "word/footer1.xml",
                 "word/document.xml"
             ]
         );
+        // Pages are numbered at the foot, as in the PDF.
+        let part = |name: &str| part_of("Hi", name);
+        assert!(part("word/footer1.xml").contains("<w:instrText xml:space=\"preserve\"> PAGE </w:instrText>"));
+        assert!(
+            part("word/document.xml")
+                .contains("<w:sectPr><w:footerReference w:type=\"default\" r:id=\"rIdFooter\"/><w:pgSz")
+        );
+        assert!(part("word/_rels/document.xml.rels").contains("Id=\"rIdFooter\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\""));
+        assert!(part("[Content_Types].xml").contains("<Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>"));
     }
 
     #[test]
