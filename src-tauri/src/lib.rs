@@ -269,13 +269,37 @@ fn active_window<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<String> {
 fn new_window<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<String, String> {
     let windows = app.webview_windows();
     let label = (2..).map(|n| format!("doc-{n}")).find(|l| !windows.contains_key(l)).unwrap_or_default();
-    tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::default())
+    let mut builder = tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::default())
         .title("rinee")
         .inner_size(1000.0, 820.0)
-        .min_inner_size(480.0, 360.0)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .min_inner_size(480.0, 360.0);
+    if let Some((x, y, width, height)) = active_window(app).and_then(|l| windows.get(&l).and_then(cascade)) {
+        builder = builder.position(x, y).inner_size(width, height);
+    }
+    builder.build().map_err(|e| e.to_string())?;
     Ok(label)
+}
+
+/// Where a window opened from `from` goes, in logical units: the same size,
+/// a step down and to the right, or back at the top left of the screen when
+/// that step would run off its right side or take the title bar more than a
+/// third of the way down. (Windows may hang off the bottom, as tall ones do.)
+fn cascade<R: Runtime>(from: &tauri::WebviewWindow<R>) -> Option<(f64, f64, f64, f64)> {
+    const STEP: f64 = 28.0;
+    let scale = from.scale_factor().ok()?;
+    let at = from.outer_position().ok()?.to_logical::<f64>(scale);
+    let outer = from.outer_size().ok()?.to_logical::<f64>(scale);
+    let inner = from.inner_size().ok()?.to_logical::<f64>(scale);
+    let (mut x, mut y) = (at.x + STEP, at.y + STEP);
+    if let Some(screen) = from.current_monitor().ok().flatten() {
+        let area = screen.work_area();
+        let origin = area.position.to_logical::<f64>(scale);
+        let size = area.size.to_logical::<f64>(scale);
+        if x + outer.width > origin.x + size.width || y > origin.y + size.height / 3.0 {
+            (x, y) = (origin.x + STEP, origin.y + STEP);
+        }
+    }
+    Some((x, y, inner.width, inner.height))
 }
 
 /// Menu items that the app handles itself rather than the frontend; the
@@ -381,7 +405,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         // Reopen the window where and as large as it was.
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        // Only the first window comes back where it was; the others cascade
+        // from whichever window opened them.
+        .plugin(tauri_plugin_window_state::Builder::default().with_filter(|label| label == "main").build())
         .manage(state)
         .setup(|app| {
             std::thread::spawn(|| LazyLock::force(&COMPILER));
