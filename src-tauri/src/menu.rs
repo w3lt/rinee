@@ -106,6 +106,9 @@ pub fn build<R: Runtime>(
         .item(&item("table_column_before", "Insert Column Before", None)?)
         .item(&item("table_column_after", "Insert Column After", None)?)
         .item(&item("table_delete_column", "Delete Column", None)?)
+        .separator()
+        .item(&item("table_row_above", "Insert Row Above", None)?)
+        .item(&item("table_row_below", "Insert Row Below", None)?)
         .item(&item("table_delete_row", "Delete Row", None)?)
         .build()?;
 
