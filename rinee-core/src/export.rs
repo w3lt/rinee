@@ -52,7 +52,7 @@ fn write_html(
         Writer { numbering, res, heading_ids: toc, footnotes: Vec::new(), defs: HashMap::new(), out: String::new() };
     collect_footnotes(&footnotes_from.blocks, &mut w.defs);
     if toc {
-        w.toc(&doc.blocks);
+        w.toc(&doc.blocks, crate::locale::of(doc).outline);
     }
     w.blocks(&doc.blocks);
     w.footnotes();
@@ -164,9 +164,12 @@ impl Writer<'_> {
         label.clone().or_else(|| self.heading_ids.then(|| format!("h-{}", b.span.start)))
     }
 
-    fn toc(&mut self, blocks: &[Block]) {
-        self.out.push_str(
-            "<nav class=\"toc\"><p><strong>Contents</strong></p>\n<ul style=\"list-style:none;padding:0\">\n",
+    /// A list linking to each top-level heading, under `title`.
+    fn toc(&mut self, blocks: &[Block], title: &str) {
+        let _ = write!(
+            self.out,
+            "<nav class=\"toc\"><p><strong>{}</strong></p>\n<ul style=\"list-style:none;padding:0\">\n",
+            escape(title)
         );
         for b in blocks {
             let BlockKind::Heading { level, content, label } = &b.kind else { continue };
@@ -543,6 +546,8 @@ mod tests {
         assert!(page.contains("<li style=\"margin-left:0em\"><a href=\"#h-17\">1 Intro</a></li>"), "{page}");
         assert!(page.contains("<li style=\"margin-left:1.5em\"><a href=\"#sec-scope\">1.1 Scope</a></li>"), "{page}");
         assert!(page.contains("<h1 id=\"h-17\">1 Intro</h1>"), "{page}");
+        let page = to_html_page(&parse("---\ntoc: yes\nlang: de\n---\n# Einleitung"), &Plain);
+        assert!(page.contains("<strong>Inhaltsverzeichnis</strong>"), "{page}");
         // Without `toc`, headings keep only their own labels.
         let page = to_html_page(&parse("# Intro"), &Plain);
         assert!(!page.contains("class=\"toc\"") && page.contains("<h1>1 Intro</h1>"), "{page}");
