@@ -72,6 +72,32 @@ pub fn folder_entries(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     (folders, docs)
 }
 
+/// The documents in `dir` and the folders under it, for Quick Open: at
+/// most `limit` of them, nearer ones first, hidden folders and files left
+/// out, and no deeper than 8 folders.
+pub fn documents_under(dir: &Path, limit: usize) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut level = vec![dir.to_path_buf()];
+    for _ in 0..=8 {
+        let mut next = Vec::new();
+        for d in &level {
+            let (folders, docs) = folder_entries(d);
+            for doc in docs {
+                if found.len() == limit {
+                    return found;
+                }
+                found.push(doc);
+            }
+            next.extend(folders);
+        }
+        if next.is_empty() {
+            break;
+        }
+        level = next;
+    }
+    found
+}
+
 pub fn modified_ms(path: &Path) -> Option<u64> {
     let t = fs::metadata(path).ok()?.modified().ok()?;
     Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
@@ -329,6 +355,22 @@ mod tests {
         assert_eq!(names(folders), ["assets", "folder.md", "Notes"]);
         assert_eq!(names(docs), ["A.rin", "b.md", "c.markdown", "Z.MD"]);
         assert_eq!(folder_entries(&d.join("missing")), (Vec::new(), Vec::new()));
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn finds_documents_in_folders_below() {
+        let d = temp_dir("under");
+        for f in ["a.md", "x/b.md", "x/y/c.rin", ".hidden/d.md", "x/notes.txt"] {
+            let p = d.join(f);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, "x").unwrap();
+        }
+        let rel = |l: Vec<PathBuf>| -> Vec<String> {
+            l.iter().map(|p| p.strip_prefix(&d).unwrap().to_string_lossy().replace('\\', "/")).collect()
+        };
+        assert_eq!(rel(documents_under(&d, 10)), ["a.md", "x/b.md", "x/y/c.rin"]);
+        assert_eq!(rel(documents_under(&d, 2)), ["a.md", "x/b.md"]);
         fs::remove_dir_all(d).ok();
     }
 

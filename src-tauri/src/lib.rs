@@ -93,6 +93,13 @@ struct Folder {
     documents: Vec<String>,
 }
 
+/// The documents in `dir` and below it, for Quick Open.
+#[tauri::command]
+async fn documents_under(dir: String) -> Vec<String> {
+    let docs = tauri::async_runtime::spawn_blocking(move || files::documents_under(Path::new(&dir), 5000));
+    docs.await.unwrap_or_default().into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
+}
+
 /// The folders and documents in `dir`, for the Files panel.
 #[tauri::command]
 async fn list_folder(dir: String) -> Folder {
@@ -511,6 +518,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         file_modified,
         set_theme,
         list_folder,
+        documents_under,
         show_in_folder,
         print_pdf,
         export_typst,
