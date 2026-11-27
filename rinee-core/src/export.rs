@@ -9,9 +9,13 @@ use crate::ast::{Block, BlockKind, ContainerKind, Document, Inline, InlineKind, 
 use crate::html::escape;
 use crate::refs::{Numbering, numbering};
 
+/// Rendered markup (SVG) for a formula, `true` for a display one, when
+/// available; formulas without it are written as their source.
+pub type MathRenderer<'a> = &'a dyn Fn(&str, bool) -> Option<String>;
+
 /// The document's body as an HTML fragment.
 pub fn to_html(doc: &Document) -> String {
-    write_html(doc, numbering(doc), doc)
+    write_html(doc, numbering(doc), doc, &|_, _| None)
 }
 
 /// HTML for `part`, the text of `whole` from byte `offset` on (a copied
@@ -19,19 +23,20 @@ pub fn to_html(doc: &Document) -> String {
 pub fn to_html_part(whole: &Document, offset: usize, part: &Document) -> String {
     let mut n = numbering(whole);
     n.blocks = n.blocks.into_iter().filter_map(|(at, label)| Some((at.checked_sub(offset)?, label))).collect();
-    write_html(part, n, whole)
+    write_html(part, n, whole, &|_, _| None)
 }
 
-fn write_html(doc: &Document, numbering: Numbering, footnotes_from: &Document) -> String {
-    let mut w = Writer { numbering, footnotes: Vec::new(), defs: HashMap::new(), out: String::new() };
+fn write_html(doc: &Document, numbering: Numbering, footnotes_from: &Document, math: MathRenderer) -> String {
+    let mut w = Writer { numbering, math, footnotes: Vec::new(), defs: HashMap::new(), out: String::new() };
     collect_footnotes(&footnotes_from.blocks, &mut w.defs);
     w.blocks(&doc.blocks);
     w.footnotes();
     w.out
 }
 
-/// A standalone web page holding the document.
-pub fn to_html_page(doc: &Document) -> String {
+/// A standalone web page holding the document, its formulas drawn by
+/// `math` where it can.
+pub fn to_html_page(doc: &Document, math: MathRenderer) -> String {
     let fm = doc.front_matter.as_ref();
     let title = fm.and_then(|f| f.get("title")).unwrap_or("Untitled");
     let lang = fm.and_then(|f| f.get("lang")).unwrap_or("en");
@@ -51,7 +56,7 @@ pub fn to_html_page(doc: &Document) -> String {
          <style>{PAGE_CSS}</style>\n</head>\n<body>\n{head}{}</body>\n</html>\n",
         escape(lang),
         escape(title),
-        to_html(doc)
+        write_html(doc, numbering(doc), doc, math)
     )
 }
 
@@ -61,8 +66,9 @@ font:17px/1.6 'Iowan Old Style',Charter,Georgia,serif;color:#24292f}\
 code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em}\
 img{max-width:100%}";
 
-struct Writer {
+struct Writer<'a> {
     numbering: Numbering,
+    math: MathRenderer<'a>,
     /// Footnote ids in the order first referenced.
     footnotes: Vec<String>,
     defs: HashMap<String, Vec<Block>>,
@@ -82,7 +88,7 @@ fn collect_footnotes(blocks: &[Block], defs: &mut HashMap<String, Vec<Block>>) {
     }
 }
 
-impl Writer {
+impl Writer<'_> {
     fn blocks(&mut self, blocks: &[Block]) {
         for b in blocks {
             self.block(b, false);
@@ -135,11 +141,8 @@ impl Writer {
             BlockKind::MathBlock { math, label } => {
                 let id = label.as_ref().map(|l| format!(" id=\"{}\"", escape(l))).unwrap_or_default();
                 let n = num.map(|n| format!(" <span>{}</span>", escape(&n))).unwrap_or_default();
-                let _ = writeln!(
-                    self.out,
-                    "<p{id} class=\"math\" style=\"text-align:center\"><code>{}</code>{n}</p>",
-                    escape(math.trim())
-                );
+                let body = (self.math)(math, true).unwrap_or_else(|| format!("<code>{}</code>", escape(math.trim())));
+                let _ = writeln!(self.out, "<p{id} class=\"math\" style=\"text-align:center\">{body}{n}</p>");
             }
             BlockKind::Quote(inner) => {
                 self.out.push_str(
@@ -293,9 +296,12 @@ impl Writer {
             InlineKind::Code { code, .. } => {
                 let _ = write!(self.out, "<code>{}</code>", escape(code));
             }
-            InlineKind::Math { math, .. } => {
-                let _ = write!(self.out, "<code class=\"math\">{}</code>", escape(math));
-            }
+            InlineKind::Math { math, .. } => match (self.math)(math, false) {
+                Some(svg) => self.out.push_str(&svg),
+                None => {
+                    let _ = write!(self.out, "<code class=\"math\">{}</code>", escape(math));
+                }
+            },
             InlineKind::Emph(c) => self.element("em", "", c),
             InlineKind::Strong(c) => self.element("strong", "", c),
             InlineKind::Strike(c) => self.element("s", "", c),
@@ -401,8 +407,16 @@ mod tests {
     }
 
     #[test]
+    fn pages_draw_the_formulas_they_can() {
+        let svg = |m: &str, display: bool| (m == "x").then(|| format!("<svg d={display}/>"));
+        let page = to_html_page(&parse("A $x$ and $y$.\n\n$$ x $$"), &svg);
+        assert!(page.contains("<p>A <svg d=false/> and <code class=\"math\">y</code>.</p>"), "{page}");
+        assert!(page.contains("<p class=\"math\" style=\"text-align:center\"><svg d=true/></p>"), "{page}");
+    }
+
+    #[test]
     fn pages_carry_the_front_matter() {
-        let page = to_html_page(&parse("---\ntitle: Q4 <Report>\nauthor: Me\n---\nBody"));
+        let page = to_html_page(&parse("---\ntitle: Q4 <Report>\nauthor: Me\n---\nBody"), &|_, _| None);
         assert!(page.starts_with("<!doctype html>"));
         assert!(page.contains("<title>Q4 &lt;Report&gt;</title>"), "{page}");
         assert!(page.contains("<p class=\"byline\">Me</p>"), "{page}");

@@ -1100,6 +1100,14 @@ impl Editor {
         self.buf.text()[self.buf.selection().range()].to_owned()
     }
 
+    /// A formula's SVG, if the editor has already rendered it.
+    pub fn rendered_math(&self, math: &str, display: bool) -> Option<String> {
+        match self.math.get(&(math.to_owned(), display)) {
+            Some(Res::Ready(svg)) => Some(svg.clone()),
+            _ => None,
+        }
+    }
+
     /// Copies the selection, or the whole document when nothing is
     /// selected, as formatted text for mail and word processors (with
     /// the Markdown as plain text). False when the copy failed.

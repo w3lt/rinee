@@ -478,11 +478,15 @@ async fn export_pdf(ui: Ui, again: bool) {
     }
 }
 
-/// Saves the document as a standalone web page. Images keep their paths,
-/// so they show when the page sits next to the document.
+/// Saves the document as a standalone web page, its formulas drawn. Images
+/// keep their paths, so they show when the page sits next to the document.
 async fn export_html(ui: Ui) {
     let Some(ed) = editor() else { return };
-    let html = rinee_core::export::to_html_page(&rinee_core::parse(ed.borrow().text()));
+    let html = {
+        let ed = ed.borrow();
+        // Formulas as the editor drew them; any not drawn yet stay source.
+        rinee_core::export::to_html_page(&rinee_core::parse(ed.text()), &|m, d| ed.rendered_math(m, d))
+    };
     let Some(out) = tauri::pick_save(tauri::HTML, Some(current_default_name(".html")), "Export HTML").await else {
         return;
     };
