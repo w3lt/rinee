@@ -47,7 +47,7 @@ An image alone in a paragraph is a numbered figure; paste or drop one, or
 use Insert › Image:
 
 ```markdown
-![Throughput by tool](assets/chart.png){width=60%} {#fig-chart}
+![Throughput by tool](assets/chart.png){width=60% #fig-chart}
 ```
 
 # Structure {#sec-structure}

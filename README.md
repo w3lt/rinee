@@ -27,7 +27,7 @@ in place.
 | Labels and references | `{#label}` after a heading, caption or `$$` block; `@label` to refer to it |
 | Links to headings | `[see the plan](#next-steps)` goes to `## Next steps` (its words, lower case, hyphens for spaces, `-1` for a repeat) or to the heading labelled `{#next-steps}`; ⌘-click follows it, and HTML and PDF exports link to it. Typing `](#` suggests the headings. A link to no heading is underlined in red, so renaming a heading shows the links it breaks |
 | Tables | pipe tables with `:--`, `:-:`, `--:` alignment; `<` merges a cell into its left neighbor, `^` into the one above; `: Caption {#tbl-x}` on the line after |
-| Figures | `![Caption](image.png){width=60%}` alone in a paragraph, optional `{#fig-x}` |
+| Figures | `![Caption](image.png){width=60% #fig-x}` alone in a paragraph; the size and the label are both optional |
 | Callouts | `::: note`, `tip`, `warning`, `important`, with an optional title: `::: tip Recommendation` … `:::` |
 | Environments | `::: theorem`, `lemma`, `definition`, `proof`, `example`, numbered and referenceable |
 | Footnotes | `[^id]` in text, `[^id]: …` anywhere |
