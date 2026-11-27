@@ -24,7 +24,8 @@ Color text with {red}a name{/}, {#2563eb}a hex code{/} or
 # Math {#sec-math}
 
 Formulas use Typst syntax: $alpha + beta$, $x^2$, $frac(a, b)$, not LaTeX's
-backslashes. A labeled block is numbered:
+backslashes. Pasted LaTeX, like `\frac{a}{b}`, turns into Typst with
+**Format › Convert LaTeX Math**. A labeled block is numbered:
 
 $$ sum_(n=0)^oo r^n = 1 / (1 - r) $$ {#eq-geom}
 
