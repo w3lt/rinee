@@ -6,7 +6,7 @@
 
 use std::fmt::Write;
 
-use crate::ast::{Block, BlockKind, Document, Inline, InlineKind};
+use crate::ast::{Align, Block, BlockKind, Cell, Document, Inline, InlineKind, Merge, Table};
 use crate::refs::{Numbering, numbering};
 
 /// The document as a .docx file.
@@ -128,6 +128,13 @@ fn styles(lang: &str) -> String {
         "<w:pBdr><w:left w:val=\"single\" w:sz=\"18\" w:space=\"8\" w:color=\"D0D7DE\"/></w:pBdr>\
          <w:ind w:left=\"360\"/>",
         "<w:i/><w:iCs/><w:color w:val=\"404040\"/>",
+    );
+    para(
+        &mut s,
+        "Caption",
+        "Caption",
+        "<w:spacing w:before=\"120\" w:after=\"80\"/>",
+        "<w:color w:val=\"404040\"/><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/>",
     );
     para(
         &mut s,
@@ -296,19 +303,8 @@ impl Writer {
                     }
                 }
             }
+            BlockKind::Table(t) => self.table(t, self.numbering.blocks.get(&b.span.start).cloned()),
             // Until they have Word forms of their own: their text.
-            BlockKind::Table(t) => {
-                for row in std::iter::once(&t.header).chain(&t.rows) {
-                    self.body.push_str("<w:p>");
-                    for (i, cell) in row.iter().enumerate() {
-                        if i > 0 {
-                            self.body.push_str("<w:r><w:tab/></w:r>");
-                        }
-                        self.inlines(&cell.content, &Fmt::default());
-                    }
-                    self.body.push_str("</w:p>");
-                }
-            }
             BlockKind::Figure { image, .. } => {
                 if let InlineKind::Image { alt, .. } = &image.kind {
                     self.text_paragraph("Normal", alt);
@@ -320,6 +316,95 @@ impl Writer {
             ),
             BlockKind::FootnoteDef { .. } => {}
         }
+    }
+
+    /// A Word table: rules above, below and under the header (which
+    /// repeats on each page), merged cells, shaded cells, and the caption
+    /// above it.
+    fn table(&mut self, t: &Table, num: Option<String>) {
+        if t.caption.is_some() || num.is_some() {
+            self.body.push_str("<w:p><w:pPr><w:pStyle w:val=\"Caption\"/><w:keepNext/></w:pPr>");
+            if let Some(n) = &num {
+                let sep = if t.caption.is_some() { ": " } else { "" };
+                run(&mut self.body, &format!("{n}{sep}"), &Fmt { bold: true, ..Fmt::default() });
+            }
+            if let Some(c) = &t.caption {
+                self.inlines(c, &Fmt::default());
+            }
+            self.body.push_str("</w:p>");
+        }
+        let cols = t.aligns.len().max(1);
+        // The text width of an A4 page with rinee's margins, in twips.
+        let col = 9412 / cols;
+        let rule = |side: &str, size: u8| {
+            format!("<w:{side} w:val=\"single\" w:sz=\"{size}\" w:space=\"0\" w:color=\"000000\"/>")
+        };
+        let _ = write!(
+            self.body,
+            "<w:tbl><w:tblPr><w:tblW w:w=\"5000\" w:type=\"pct\"/><w:tblBorders>{}{}</w:tblBorders>\
+             <w:tblCellMar><w:top w:w=\"60\" w:type=\"dxa\"/><w:left w:w=\"108\" w:type=\"dxa\"/>\
+             <w:bottom w:w=\"60\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/></w:tblCellMar>\
+             </w:tblPr><w:tblGrid>",
+            rule("top", 8),
+            rule("bottom", 8)
+        );
+        for _ in 0..cols {
+            let _ = write!(self.body, "<w:gridCol w:w=\"{col}\"/>");
+        }
+        self.body.push_str("</w:tblGrid>");
+        let mut rows: Vec<&[Cell]> = vec![&t.header];
+        rows.extend(t.rows.iter().map(Vec::as_slice));
+        for (r, row) in rows.iter().enumerate() {
+            self.body.push_str("<w:tr>");
+            if r == 0 {
+                self.body.push_str("<w:trPr><w:tblHeader/></w:trPr>");
+            }
+            for (c, cell) in row.iter().enumerate() {
+                if cell.merge == Merge::Left {
+                    continue;
+                }
+                let span = 1 + row[c + 1..].iter().take_while(|x| x.merge == Merge::Left).count();
+                // Spans down end at the header, as in the PDF.
+                let origin = (0..=r).rev().find(|&o| rows[o].get(c).is_none_or(|x| x.merge != Merge::Up)).unwrap_or(r);
+                let continues = cell.merge == Merge::Up && origin > 0;
+                let starts = r > 0
+                    && cell.merge != Merge::Up
+                    && rows.get(r + 1).and_then(|n| n.get(c)).is_some_and(|x| x.merge == Merge::Up);
+                let (fill, content) = cell_fill(&cell.content);
+                let mut tcpr = format!("<w:tcW w:w=\"{}\" w:type=\"dxa\"/>", col * span);
+                if span > 1 {
+                    let _ = write!(tcpr, "<w:gridSpan w:val=\"{span}\"/>");
+                }
+                if continues {
+                    tcpr.push_str("<w:vMerge/>");
+                } else if starts {
+                    tcpr.push_str("<w:vMerge w:val=\"restart\"/>");
+                }
+                if r == 0 {
+                    let _ = write!(tcpr, "<w:tcBorders>{}</w:tcBorders>", rule("bottom", 4));
+                }
+                if let Some(f) = fill {
+                    let _ = write!(tcpr, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{f}\"/>");
+                }
+                let jc = match t.aligns.get(c) {
+                    Some(Align::Center) => "center",
+                    Some(Align::Right) => "right",
+                    _ => "left",
+                };
+                let _ = write!(
+                    self.body,
+                    "<w:tc><w:tcPr>{tcpr}</w:tcPr><w:p><w:pPr><w:spacing w:after=\"0\"/><w:jc w:val=\"{jc}\"/>\
+                     </w:pPr>"
+                );
+                if !continues && cell.merge != Merge::Up {
+                    self.inlines(content, &Fmt { bold: r == 0, ..Fmt::default() });
+                }
+                self.body.push_str("</w:p></w:tc>");
+            }
+            self.body.push_str("</w:tr>");
+        }
+        // Word needs a paragraph between a table and what follows.
+        self.body.push_str("</w:tbl><w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr></w:p>");
     }
 
     fn paragraph(&mut self, style: Option<&str>, inl: &[Inline], cx: Context) {
@@ -392,6 +477,17 @@ impl Writer {
             InlineKind::FootnoteRef(_) => {}
         }
     }
+}
+
+/// A cell whose content is all one background color: that color as the
+/// cell's fill (Word's hex), and what it colors.
+fn cell_fill(content: &[Inline]) -> (Option<String>, &[Inline]) {
+    let non_space: Vec<&Inline> =
+        content.iter().filter(|i| !matches!(&i.kind, InlineKind::Text(t) if t.trim().is_empty())).collect();
+    if let [Inline { kind: InlineKind::Color { color, background: true, children }, .. }] = non_space.as_slice() {
+        return (Some(color.to_hex().trim_start_matches('#').to_ascii_uppercase()), children);
+    }
+    (None, content)
 }
 
 /// A run of `text` formatted as `fmt`.
@@ -612,6 +708,36 @@ mod tests {
         assert!(n.contains("<w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/><w:lvlOverride w:ilvl=\"1\">"), "{n}");
         assert!(part("[Content_Types].xml").contains("/word/numbering.xml"));
         assert!(part("word/_rels/document.xml.rels").contains("Target=\"numbering.xml\""));
+    }
+
+    #[test]
+    fn tables_are_word_tables() {
+        let md = "| A | B | C |\n|:--|:-:|--:|\n| 1 | < | {bg:yellow}x{/} |\n| 2 | 3 | 4 |\n| ^ | 5 | 6 |\n: Speeds {#tbl-s}\n";
+        let d = document(md);
+        assert!(d.contains("<w:pStyle w:val=\"Caption\"/><w:keepNext/></w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">Table 1: </w:t></w:r><w:r><w:t xml:space=\"preserve\">Speeds"), "{d}");
+        assert_eq!(d.matches("<w:gridCol w:w=\"3137\"/>").count(), 3, "{d}");
+        assert!(d.contains("<w:trPr><w:tblHeader/></w:trPr>"), "{d}");
+        assert!(
+            d.contains(
+                "<w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">C"
+            ),
+            "{d}"
+        );
+        // `1 <` spans two columns; `x` fills its cell.
+        assert!(d.contains("<w:tcW w:w=\"6274\" w:type=\"dxa\"/><w:gridSpan w:val=\"2\"/></w:tcPr>"), "{d}");
+        assert!(d.contains("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"FFFF00\"/></w:tcPr>"), "{d}");
+        // `2` spans down into the `^` below it.
+        assert!(d.contains("<w:vMerge w:val=\"restart\"/></w:tcPr><w:p><w:pPr><w:spacing w:after=\"0\"/><w:jc w:val=\"left\"/></w:pPr><w:r><w:t xml:space=\"preserve\">2"), "{d}");
+        assert_eq!(d.matches("<w:vMerge/>").count(), 1, "{d}");
+        // Every row has a cell per column, counting spans.
+        for row in d.split("<w:tr>").skip(1) {
+            let spans: usize = row
+                .split("<w:tc>")
+                .skip(1)
+                .map(|c| c.split("<w:gridSpan w:val=\"").nth(1).map_or(1, |v| v[..1].parse().unwrap()))
+                .sum();
+            assert_eq!(spans, 3, "{row}");
+        }
     }
 
     #[test]
