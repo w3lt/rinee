@@ -30,6 +30,9 @@ struct Lang {
     /// Quotes that open strings; strings in backquotes and triple quotes may
     /// span lines, others end at the line.
     quotes: &'static [&'static str],
+    /// Whether other strings may span lines too (Rust, shell, SQL): when
+    /// closed on a later line; unclosed, they still end at theirs.
+    spanning: bool,
     keywords: &'static [&'static str],
     case_insensitive: bool,
 }
@@ -279,10 +282,12 @@ fn lang(name: &str) -> Option<Lang> {
         block_comment: block,
         quotes,
         keywords,
+        spanning: false,
         case_insensitive: false,
     };
+    let spanning = |l: Lang| Lang { spanning: true, ..l };
     Some(match name.to_ascii_lowercase().as_str() {
-        "rust" | "rs" => l(&["//"], Some(("/*", "*/")), &["\""], RUST),
+        "rust" | "rs" => spanning(l(&["//"], Some(("/*", "*/")), &["\""], RUST)),
         "python" | "py" => l(&["#"], None, &["\"\"\"", "'''", "\"", "'"], PYTHON),
         "javascript" | "js" | "jsx" | "typescript" | "ts" | "tsx" | "mjs" => {
             l(&["//"], Some(("/*", "*/")), &["`", "\"", "'"], JS)
@@ -290,12 +295,12 @@ fn lang(name: &str) -> Option<Lang> {
         "c" | "h" | "cpp" | "c++" | "cc" | "hpp" | "java" | "go" | "cs" | "csharp" | "kotlin" | "kt" | "swift" => {
             l(&["//"], Some(("/*", "*/")), &["\"", "'"], C_LIKE)
         }
-        "bash" | "sh" | "shell" | "zsh" | "console" => l(&["#"], None, &["\"", "'"], SHELL),
-        "sql" => Lang { case_insensitive: true, ..l(&["--"], Some(("/*", "*/")), &["'", "\""], SQL) },
-        "r" => l(&["#"], None, &["\"", "'"], R),
+        "bash" | "sh" | "shell" | "zsh" | "console" => spanning(l(&["#"], None, &["\"", "'"], SHELL)),
+        "sql" => Lang { case_insensitive: true, ..spanning(l(&["--"], Some(("/*", "*/")), &["'", "\""], SQL)) },
+        "r" => spanning(l(&["#"], None, &["\"", "'"], R)),
         // `'` is also MATLAB's transpose (`A'`): only `"` opens a string.
         "matlab" | "octave" => l(&["%"], Some(("%{", "%}")), &["\""], MATLAB),
-        "julia" | "jl" => l(&["#"], Some(("#=", "=#")), &["\"\"\"", "\""], JULIA),
+        "julia" | "jl" => spanning(l(&["#"], Some(("#=", "=#")), &["\"\"\"", "\""], JULIA)),
         "json" | "jsonc" => l(&["//"], None, &["\""], LITERALS),
         "yaml" | "yml" | "toml" | "ini" => l(&["#"], None, &["\"", "'"], LITERALS),
         "mermaid" => l(&["%%"], None, &["\""], MERMAID),
@@ -380,7 +385,13 @@ pub fn highlight(lang_name: &str, code: &str) -> Vec<(Range<usize>, Token)> {
         }
         if let Some(q) = lang.quotes.iter().find(|q| rest.starts_with(**q)) {
             let multiline = q.len() == 3 || *q == "`";
-            let end = string_end(code, i + q.len(), q, multiline);
+            let mut end = string_end(code, i + q.len(), q, multiline);
+            if !multiline && lang.spanning && !b[..end].ends_with(q.as_bytes()) {
+                let further = string_end(code, i + q.len(), q, true);
+                if b[..further].ends_with(q.as_bytes()) {
+                    end = further;
+                }
+            }
             out.push((i..end, Token::String));
             i = end;
             continue;
@@ -492,6 +503,25 @@ mod tests {
                 ("tk-str", "\"s\"".into()),
                 ("tk-kw", "end".into())
             ]
+        );
+    }
+
+    #[test]
+    fn strings_span_lines_where_the_language_allows() {
+        assert_eq!(
+            show("rust", "let s = \"one\ntwo\"; x"),
+            [("tk-kw", "let".into()), ("tk-str", "\"one\ntwo\"".into())]
+        );
+        assert_eq!(show("sql", "SELECT 'a\nb'"), [("tk-kw", "SELECT".into()), ("tk-str", "'a\nb'".into())]);
+        // Unclosed, to the line's end only, so typing a quote recolors no more.
+        assert_eq!(
+            show("rust", "let s = \"one\nlet t"),
+            [("tk-kw", "let".into()), ("tk-str", "\"one".into()), ("tk-kw", "let".into())]
+        );
+        // Not in C or JavaScript, where it can't.
+        assert_eq!(
+            show("c", "\"a\nint b\""),
+            [("tk-str", "\"a".into()), ("tk-kw", "int".into()), ("tk-str", "\"".into())]
         );
     }
 
