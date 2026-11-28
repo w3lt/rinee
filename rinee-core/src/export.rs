@@ -587,6 +587,7 @@ impl Writer<'_> {
             InlineKind::Strong(c) => self.element("strong", "", c),
             InlineKind::Strike(c) => self.element("s", "", c),
             InlineKind::Highlight(c) => self.element("mark", "", c),
+            InlineKind::Underline(c) => self.element("u", "", c),
             InlineKind::Sub(c) => self.element("sub", "", c),
             InlineKind::Sup(c) => self.element("sup", "", c),
             InlineKind::Color { color, background, children } => {
@@ -759,6 +760,8 @@ mod tests {
         assert!(page.contains("<p>Shipped 🎉</p>"), "{page}");
         let page = to_html_page(&parse("<b>Bold</b> H<sub>2</sub>O"), &Plain);
         assert!(page.contains("<p><strong>Bold</strong> H<sub>2</sub>O</p>"), "{page}");
+        let page = to_html_page(&parse("<u>Under</u>"), &Plain);
+        assert!(page.contains("<p><u>Under</u></p>"), "{page}");
     }
 
     #[test]

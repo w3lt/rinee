@@ -243,6 +243,7 @@ pub fn clear_formatting(buf: &mut Buffer, doc: &Document) {
                 | InlineKind::Strong(c)
                 | InlineKind::Strike(c)
                 | InlineKind::Highlight(c)
+                | InlineKind::Underline(c)
                 | InlineKind::Sub(c)
                 | InlineKind::Sup(c)
                 | InlineKind::Color { children: c, .. } => {
@@ -1030,6 +1031,7 @@ pub fn widen_deletion(doc: &Document, range: Range<usize>) -> Range<usize> {
             | InlineKind::Strong(c)
             | InlineKind::Strike(c)
             | InlineKind::Highlight(c)
+            | InlineKind::Underline(c)
             | InlineKind::Sub(c)
             | InlineKind::Sup(c)
             | InlineKind::Color { children: c, .. }

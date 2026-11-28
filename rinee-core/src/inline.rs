@@ -109,6 +109,7 @@ impl Mapper {
             | InlineKind::Strong(c)
             | InlineKind::Strike(c)
             | InlineKind::Highlight(c)
+            | InlineKind::Underline(c)
             | InlineKind::Sub(c)
             | InlineKind::Sup(c)
             | InlineKind::Color { children: c, .. }
@@ -502,6 +503,7 @@ impl<'a> Parser<'a> {
             "i" | "em" => InlineKind::Emph,
             "s" | "del" | "strike" => InlineKind::Strike,
             "mark" => InlineKind::Highlight,
+            "u" | "ins" => InlineKind::Underline,
             "sub" => InlineKind::Sub,
             "sup" => InlineKind::Sup,
             _ => return None,
@@ -812,6 +814,7 @@ mod tests {
                 Strong(c) => format!("<strong {}>", show(c)),
                 Strike(c) => format!("<del {}>", show(c)),
                 Highlight(c) => format!("<mark {}>", show(c)),
+                Underline(c) => format!("<u {}>", show(c)),
                 Sub(c) => format!("<sub {}>", show(c)),
                 Sup(c) => format!("<sup {}>", show(c)),
                 InlineKind::Color { color, background, children } => {
@@ -914,7 +917,8 @@ mod tests {
         );
         // Unclosed, empty, unknown or with attributes: text.
         assert_eq!(show(&parse("a <b>open")), "a <b>open");
-        assert_eq!(show(&parse("<b></b> <u>x</u> <b class=y>z</b>")), "<b></b> <u>x</u> <b class=y>z</b>");
+        assert_eq!(show(&parse("<b></b> <kbd>x</kbd> <b class=y>z</b>")), "<b></b> <kbd>x</kbd> <b class=y>z</b>");
+        assert_eq!(show(&parse("<u>under</u> and <ins>*new*</ins>")), "<u under> and <u <em new>>");
         assert_eq!(show(&parse("`<b>x</b>` <https://a.org>")), "<code <b>x</b>> <a https://a.org https://a.org>");
     }
 

@@ -630,6 +630,7 @@ impl Renderer<'_> {
             InlineKind::Strong(_) => self.element("strong", "", i, ""),
             InlineKind::Strike(_) => self.element("s", "", i, ""),
             InlineKind::Highlight(_) => self.element("mark", "", i, ""),
+            InlineKind::Underline(_) => self.element("u", "", i, ""),
             InlineKind::Sub(_) => self.element("sub", "", i, ""),
             InlineKind::Sup(_) => self.element("sup", "", i, ""),
             InlineKind::Color { color, background, .. } => {

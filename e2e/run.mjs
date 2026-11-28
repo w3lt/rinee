@@ -552,6 +552,8 @@ try {
 
   await test("HTML tags style their text, shown by the caret", "a <b>bold</b> and H<sub>2</sub>O\n\nnext|", async () => {
     await expectEq("[...document.querySelectorAll('.editor strong, .editor sub')].map(e => e.tagName + ':' + e.innerText).join(' ')", "STRONG:bold SUB:2");
+    await load("<u>under</u>\n\nnext");
+    await expectEq("getComputedStyle(document.querySelector('.editor u')).textDecorationLine + ':' + document.querySelector('.editor u').innerText", "underline:under");
     await load("a <b>bold</b> and H<sub>2</sub>O\n\nnext", 6);
     await expectEq("document.querySelector('.editor strong').innerText", "<b>bold</b>");
     await type("!");

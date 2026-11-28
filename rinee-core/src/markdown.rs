@@ -340,6 +340,7 @@ impl Writer<'_> {
                 None => self.src[i.span.clone()].to_owned(),
             },
             InlineKind::Highlight(c) => tag("mark", "", c),
+            InlineKind::Underline(c) => tag("u", "", c),
             InlineKind::Sub(c) => tag("sub", "", c),
             InlineKind::Sup(c) => tag("sup", "", c),
             InlineKind::Color { color, background, children: c } => {

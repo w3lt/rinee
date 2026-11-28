@@ -363,6 +363,7 @@ struct Fmt {
     strike: bool,
     color: Option<String>,
     highlight: bool,
+    underline: bool,
     shade: Option<String>,
     /// `subscript` or `superscript`.
     vert: Option<&'static str>,
@@ -905,6 +906,7 @@ impl<'a> Writer<'a> {
             InlineKind::Strong(c) => self.inlines(c, &with(&|f| f.bold = true)),
             InlineKind::Strike(c) => self.inlines(c, &with(&|f| f.strike = true)),
             InlineKind::Highlight(c) => self.inlines(c, &with(&|f| f.highlight = true)),
+            InlineKind::Underline(c) => self.inlines(c, &with(&|f| f.underline = true)),
             InlineKind::Sub(c) => self.inlines(c, &with(&|f| f.vert = Some("subscript"))),
             InlineKind::Sup(c) => self.inlines(c, &with(&|f| f.vert = Some("superscript"))),
             InlineKind::Color { color, background, children } => {
@@ -1058,6 +1060,10 @@ fn run(out: &mut String, text: &str, fmt: &Fmt) {
     }
     if fmt.highlight {
         props.push_str("<w:highlight w:val=\"yellow\"/>");
+    }
+    // After the highlight and before the shading, as Word's schema orders them.
+    if fmt.underline {
+        props.push_str("<w:u w:val=\"single\"/>");
     }
     if let Some(c) = &fmt.shade {
         let _ = write!(props, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{c}\"/>");
@@ -1363,6 +1369,9 @@ mod tests {
 
     #[test]
     fn emoji_shortcodes_become_emoji() {
+        let u = document("<u>Under</u> <mark>both <ins>x</ins></mark>\n");
+        assert!(u.contains("<w:rPr><w:u w:val=\"single\"/></w:rPr><w:t xml:space=\"preserve\">Under</w:t>"), "{u}");
+        assert!(u.contains("<w:highlight w:val=\"yellow\"/><w:u w:val=\"single\"/>"), "{u}");
         let d = document("Shipped :tada:\n");
         assert!(d.contains("<w:t xml:space=\"preserve\">🎉</w:t>") && !d.contains(":tada:"), "{d}");
     }

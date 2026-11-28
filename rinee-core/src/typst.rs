@@ -492,6 +492,7 @@ impl<'a> Writer<'a> {
             InlineKind::Strong(c) => self.wrap("#strong[", c),
             InlineKind::Strike(c) => self.wrap("#strike[", c),
             InlineKind::Highlight(c) => self.wrap("#highlight(fill: rgb(\"#fff3a3\"))[", c),
+            InlineKind::Underline(c) => self.wrap("#underline[", c),
             InlineKind::Sub(c) => self.wrap("#sub[", c),
             InlineKind::Sup(c) => self.wrap("#super[", c),
             InlineKind::Color { color: col, background, children } => {
@@ -950,6 +951,8 @@ mod tests {
         assert!(t.contains("#rinee-toc();"));
         let t = to_typst(&parse("# A\n\n[TOC]\n\nText"));
         assert!(t.contains("#outline(indent: auto)\n\n") && !t.contains("TOC"), "{t}");
+        let t = to_typst(&parse("<u>Under</u>"));
+        assert!(t.contains("#underline[Under]"), "{t}");
         let t = to_typst(&parse("Shipped :tada:"));
         assert!(t.contains("Shipped 🎉") && !t.contains(":tada:"), "{t}");
         let t = to_typst(&parse("---\nabstract: We *test* it.\nlang: de\n---\nx"));

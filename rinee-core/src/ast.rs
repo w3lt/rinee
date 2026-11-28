@@ -260,6 +260,8 @@ pub enum InlineKind {
     Strong(Vec<Inline>),
     Strike(Vec<Inline>),
     Highlight(Vec<Inline>),
+    /// `<u>` or `<ins>`, which Markdown has no marker for.
+    Underline(Vec<Inline>),
     /// `~sub~`
     Sub(Vec<Inline>),
     /// `^sup^`
@@ -298,6 +300,7 @@ impl Inline {
             | InlineKind::Strong(c)
             | InlineKind::Strike(c)
             | InlineKind::Highlight(c)
+            | InlineKind::Underline(c)
             | InlineKind::Sub(c)
             | InlineKind::Sup(c)
             | InlineKind::Color { children: c, .. }
@@ -313,6 +316,7 @@ impl Inline {
             | InlineKind::Strong(c)
             | InlineKind::Strike(c)
             | InlineKind::Highlight(c)
+            | InlineKind::Underline(c)
             | InlineKind::Sub(c)
             | InlineKind::Sup(c)
             | InlineKind::Color { children: c, .. }
