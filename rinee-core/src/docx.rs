@@ -551,9 +551,17 @@ impl<'a> Writer<'a> {
     }
 
     fn blocks(&mut self, blocks: &[Block], cx: Context) {
+        const CALLOUT_GAP: &str =
+            "<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"120\" w:lineRule=\"exact\"/></w:pPr></w:p>";
+        let callout = |b: &Block| matches!(&b.kind, BlockKind::Container { kind, .. } if kind.is_callout());
         for (k, b) in blocks.iter().enumerate() {
             // A list item's number goes on its first paragraph only.
             let cx = if k == 0 { cx } else { Context { item: None, task: None, ..cx } };
+            // Word joins the shading and rule of paragraphs alike: callouts
+            // one after another are kept apart by a short empty line.
+            if k > 0 && callout(b) && callout(&blocks[k - 1]) {
+                self.body.push_str(CALLOUT_GAP);
+            }
             self.block(b, cx);
         }
     }
@@ -1020,11 +1028,13 @@ fn paragraph_props(style: Option<&str>, cx: Context, keep_next: bool) -> String 
         let _ = write!(ppr, "<w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{id}\"/></w:numPr>");
     }
     if let Some(color) = cx.callout {
-        // Borders and shading join across the callout's paragraphs.
+        // Borders and shading join across the callout's paragraphs; tinted
+        // with its color, as in the PDF.
         let _ = write!(
             ppr,
             "<w:pBdr><w:left w:val=\"single\" w:sz=\"24\" w:space=\"8\" w:color=\"{color}\"/></w:pBdr>\
-             <w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F6F8FA\"/>"
+             <w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>",
+            tint(color)
         );
     }
     if cx.tight {
@@ -1035,6 +1045,16 @@ fn paragraph_props(style: Option<&str>, cx: Context, keep_next: bool) -> String 
         let _ = write!(ppr, "<w:ind w:left=\"{}\"/>", 720 * cx.depth);
     }
     ppr
+}
+
+/// `hex` (`RRGGBB`) at 7% on white: a callout's background.
+fn tint(hex: &str) -> String {
+    (0..3)
+        .map(|i| {
+            let c = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap_or(255);
+            format!("{:02X}", (255.0 - 0.07 * f64::from(255 - c)).round() as u8)
+        })
+        .collect()
 }
 
 /// A length the document gives (`60%` of `full`, `5cm`, `2in`, `120pt`,
@@ -1519,10 +1539,17 @@ mod tests {
             "::: theorem Convergence {#thm-c}\nIt *converges*.\n:::\n\n::: tip Speed\nCache it.\n:::\n\n::: proof\nClear.\n:::\n",
         );
         assert!(d.contains("<w:p><w:pPr><w:keepNext/></w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">Theorem 1</w:t></w:r><w:r><w:t xml:space=\"preserve\"> (</w:t></w:r><w:r><w:t xml:space=\"preserve\">Convergence</w:t></w:r><w:r><w:t xml:space=\"preserve\">)</w:t>"), "{d}");
-        let tip = "<w:pBdr><w:left w:val=\"single\" w:sz=\"24\" w:space=\"8\" w:color=\"059669\"/></w:pBdr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F6F8FA\"/>";
+        let tip = "<w:pBdr><w:left w:val=\"single\" w:sz=\"24\" w:space=\"8\" w:color=\"059669\"/></w:pBdr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"EEF8F5\"/>";
         assert!(d.contains(&format!("<w:keepNext/>{tip}</w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">Tip</w:t></w:r><w:r><w:t xml:space=\"preserve\">: </w:t></w:r><w:r><w:t xml:space=\"preserve\">Speed")), "{d}");
         assert!(d.contains(&format!("<w:pPr>{tip}</w:pPr><w:r><w:t xml:space=\"preserve\">Cache it.")), "{d}");
         assert!(d.contains("<w:t xml:space=\"preserve\">Proof</w:t></w:r></w:p>"), "{d}");
+        // Callouts one after another stay two boxes: an empty line between.
+        let two = document("::: note\nA.\n:::\n\n::: note\nB.\n:::\n\nText.");
+        assert_eq!(two.matches("w:lineRule=\"exact\"/></w:pPr></w:p>").count(), 1, "{two}");
+        assert_eq!(
+            document("::: note\nA.\n:::\n\nText.\n\n::: tip\nB.\n:::").matches("w:lineRule=\"exact\"").count(),
+            0
+        );
     }
 
     struct Fake;
