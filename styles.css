@@ -217,6 +217,10 @@ body {
   background: var(--accent);
   opacity: 0.6;
 }
+/* A sidebar that will be hidden when the drag lets go. */
+.app.collapsing .outline:has(+ .sidebar-edge.active) {
+  opacity: 0.4;
+}
 .app.resizing,
 .app.resizing * {
   cursor: col-resize !important;

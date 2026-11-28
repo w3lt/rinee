@@ -2046,15 +2046,29 @@ try {
     const reset = await width();
     // Never narrower than it can show its entries.
     await mouse("mousePressed", ex);
-    await mouse("mouseMoved", 0);
-    await mouse("mouseReleased", 0);
+    await mouse("mouseMoved", ex - 100);
+    await mouse("mouseReleased", ex - 100);
     await sleep(50);
     const narrowest = await width();
+    // Dragged on, to the window's edge, it is dimmed, then hidden, and
+    // opens again at the width it had.
+    const edgeX = await evaluate("(r => r.left + r.width / 2)(document.querySelector('.sidebar-edge').getBoundingClientRect())");
+    await mouse("mousePressed", edgeX);
+    await mouse("mouseMoved", 10);
+    await sleep(30);
+    const dimmed = await evaluate("getComputedStyle(document.querySelector('nav.outline')).opacity");
+    await mouse("mouseReleased", 10);
+    await sleep(50);
+    const hidden = await evaluate("!document.querySelector('nav.outline') && localStorage.getItem('rinee.outline')");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_outline" })`);
+    await sleep(50);
+    const reopened = await width();
     await evaluate("localStorage.removeItem('rinee.outline.width')");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_outline" })`);
-    const ok = w0 === 240 && dragged === 300 && saved === "300" && arrowed === 284 && reset === 240 && narrowest === 160;
+    const ok = w0 === 240 && dragged === 300 && saved === "300" && arrowed === 284 && reset === 240 && narrowest === 160
+      && dimmed === "0.4" && hidden === "0" && reopened === 160;
     results.push(ok);
-    console.log(ok ? "  ok  a sidebar's edge drags to another width, remembered" : `FAIL  sidebar width (${[w0, dragged, saved, arrowed, reset, narrowest]})`);
+    console.log(ok ? "  ok  a sidebar's edge drags to another width, remembered, or hides it" : `FAIL  sidebar width (${[w0, dragged, saved, arrowed, reset, narrowest, dimmed, hidden, reopened]})`);
   }
   {
     // The status bar's button shows and hides the Files sidebar, its state told.

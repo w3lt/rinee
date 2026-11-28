@@ -218,6 +218,8 @@ const OUTLINE_WIDTH_KEY: &str = "rinee.outline.width";
 const SIDEBAR_WIDTH: f64 = 240.0;
 const SIDEBAR_MIN: f64 = 160.0;
 const SIDEBAR_MAX: f64 = 480.0;
+/// Dragged narrower than this, a sidebar is hidden instead.
+const SIDEBAR_COLLAPSE: f64 = 80.0;
 
 /// A sidebar's width as last dragged, or the usual one.
 fn saved_width(key: &str) -> f64 {
@@ -1911,13 +1913,25 @@ pub fn App() -> impl IntoView {
     let files_width = RwSignal::new(saved_width(FILES_WIDTH_KEY));
     let outline_width = RwSignal::new(saved_width(OUTLINE_WIDTH_KEY));
     let resizing = RwSignal::new(None::<(RwSignal<f64>, &'static str, f64, f64)>);
+    // Dragged well past its narrowest, a sidebar is hidden on letting go,
+    // dimmed until then.
+    let collapsing = RwSignal::new(false);
     let _resize_move = window_event_listener(leptos::ev::mousemove, move |ev| {
         let Some((width, _, x0, w0)) = resizing.get_untracked() else { return };
-        width.set((w0 + f64::from(ev.client_x()) - x0).clamp(SIDEBAR_MIN, SIDEBAR_MAX).round());
+        let wanted = w0 + f64::from(ev.client_x()) - x0;
+        collapsing.set(wanted < SIDEBAR_COLLAPSE);
+        width.set(wanted.clamp(SIDEBAR_MIN, SIDEBAR_MAX).round());
     });
     let _resize_end = window_event_listener(leptos::ev::mouseup, move |_| {
-        let Some((width, key, ..)) = resizing.get_untracked() else { return };
+        let Some((width, key, _, w0)) = resizing.get_untracked() else { return };
         resizing.set(None);
+        if collapsing.get_untracked() {
+            // Hidden, as its menu command does, to open at its width before.
+            collapsing.set(false);
+            width.set(w0);
+            on_menu(ui, if key == FILES_WIDTH_KEY { "toggle_files" } else { "toggle_outline" });
+            return;
+        }
         set_width(width, key, width.get_untracked());
     });
     // A sidebar's right edge: dragged, or with the arrow keys, it sets the
@@ -1925,7 +1939,7 @@ pub fn App() -> impl IntoView {
     let edge = move |width: RwSignal<f64>, key: &'static str, label: &'static str| {
         view! {
             <div class="sidebar-edge" role="separator" aria-orientation="vertical" aria-label=label tabindex="0"
-                title="Drag to resize. Double-click for the usual width."
+                title="Drag to resize, or to the left to hide. Double-click for the usual width."
                 aria-valuemin=SIDEBAR_MIN aria-valuemax=SIDEBAR_MAX aria-valuenow=move || width.get()
                 class:active=move || resizing.with(|r| r.is_some_and(|r| r.0 == width))
                 on:mousedown=move |ev| {
@@ -2129,7 +2143,7 @@ pub fn App() -> impl IntoView {
     };
 
     view! {
-        <div class="app" class:resizing=move || resizing.with(Option::is_some)>
+        <div class="app" class:resizing=move || resizing.with(Option::is_some) class:collapsing=move || collapsing.get()>
             <div class="main">
                 <Show when=move || ui.files_open.get()>
                     <nav class="outline files" aria-label="Files" style=move || format!("width:{}px", files_width.get())
