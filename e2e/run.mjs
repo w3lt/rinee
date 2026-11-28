@@ -1352,9 +1352,14 @@ try {
     await load(code, 5);
     await sleep(150);
     const source = await evaluate("document.querySelectorAll('.editor .w.diagram').length");
-    const ok = drawn === "AB" && failed === "unexpected token" && source === 0;
+    await evaluate(`__listeners["menu"][0]({ payload: "export_html" })`);
+    await sleep(100);
+    const page = await evaluate("__args.write_file?.text ?? ''");
+    const exported = page.includes('<div class="diagram"><svg class="drawn"><text>A</text><text>B</text></svg></div>')
+      && page.includes('<code class="language-mermaid">flowchart LR');
+    const ok = drawn === "AB" && failed === "unexpected token" && source === 0 && exported;
     results.push(ok);
-    console.log(ok ? "  ok  a mermaid block draws its diagram, its source by the caret" : `FAIL  diagram (${drawn}, ${failed}, ${source})`);
+    console.log(ok ? "  ok  a mermaid block draws its diagram, its source by the caret" : `FAIL  diagram (${drawn}, ${failed}, ${source}, ${exported})`);
   }
   {
     await reloadApp({ disk: "# Plan {#sec-plan}\n\nA ==key== point, see @sec-plan.\n\n![Chart](img/a.png)\n", savePath: "/docs/out/plan.md" });

@@ -1137,6 +1137,10 @@ async fn export_html(ui: Ui) {
         fn math(&self, math: &str, display: bool) -> Option<String> {
             self.ed.rendered_math(math, display)
         }
+        // Diagrams as the editor drew them.
+        fn diagram(&self, code: &str) -> Option<String> {
+            self.ed.rendered_diagram(code)
+        }
         // Images are found from wherever the page is saved.
         fn image_url(&self, url: &str) -> String {
             match self.ed.path() {

@@ -1474,6 +1474,14 @@ impl Editor {
         self.buf.text()[self.buf.selection().range()].to_owned()
     }
 
+    /// A diagram's SVG, if the editor has already drawn it.
+    pub fn rendered_diagram(&self, code: &str) -> Option<String> {
+        match self.diagrams.get(code) {
+            Some(Res::Ready(svg)) => Some(svg.clone()),
+            _ => None,
+        }
+    }
+
     /// A formula's SVG, if the editor has already rendered it.
     pub fn rendered_math(&self, math: &str, display: bool) -> Option<String> {
         match self.math.get(&(math.to_owned(), display)) {

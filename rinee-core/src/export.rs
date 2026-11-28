@@ -18,6 +18,11 @@ pub trait PageResources {
         None
     }
 
+    /// A Mermaid diagram's SVG, when drawn; without it the code is written.
+    fn diagram(&self, _code: &str) -> Option<String> {
+        None
+    }
+
     /// Where the page finds the image the document calls `url`.
     fn image_url(&self, url: &str) -> String {
         url.to_owned()
@@ -234,6 +239,7 @@ font:17px/1.6 'Iowan Old Style',Charter,Georgia,serif;color:#24292f}\
 .title{margin-bottom:.2em}.byline{color:#6e7781;margin-top:0}\
 .abstract{margin:1.5em 2em;font-size:.95em}.abstract-name{font-weight:bold;text-align:center;margin-bottom:.3em}\
 code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em}\
+.diagram{text-align:center;margin:1em 0}.diagram svg{max-width:100%;height:auto}\
 kbd{font:.8em ui-monospace,Menlo,Consolas,monospace;padding:.1em .4em;border:1px solid #d0d7de;\
 border-bottom-width:2px;border-radius:4px;background:#f6f8fa;color:#24292f}\
 img{max-width:100%}";
@@ -342,6 +348,11 @@ impl Writer<'_> {
                     let _ = write!(self.out, "<figcaption>{}</figcaption>", escape(&caption));
                 }
                 self.out.push_str("</figure>\n");
+            }
+            BlockKind::CodeBlock { code, lang, .. }
+                if let Some(svg) = crate::diagram::is_diagram(lang).then(|| self.res.diagram(code)).flatten() =>
+            {
+                let _ = writeln!(self.out, "<div class=\"diagram\">{svg}</div>");
             }
             BlockKind::CodeBlock { code, lang, .. } => {
                 let class =
@@ -736,8 +747,16 @@ mod tests {
             fn image_url(&self, url: &str) -> String {
                 format!("../{url}")
             }
+            fn diagram(&self, code: &str) -> Option<String> {
+                (code == "A").then(|| "<svg m/>".to_owned())
+            }
         }
-        let page = to_html_page(&parse("A $x$ and $y$ ![](a.png).\n\n$$ x $$"), &Svg);
+        let page = to_html_page(
+            &parse("A $x$ and $y$ ![](a.png).\n\n$$ x $$\n\n```mermaid\nA\n```\n\n```mermaid\nB\n```"),
+            &Svg,
+        );
+        assert!(page.contains("<div class=\"diagram\"><svg m/></div>"), "{page}");
+        assert!(page.contains("<code class=\"language-mermaid\">B</code>"), "{page}");
         assert!(page.contains("<img src=\"../a.png\" alt=\"\">"), "{page}");
         assert!(page.contains("<p>A <svg d=false/> and <code class=\"math\">y</code> <img"), "{page}");
         assert!(page.contains("<p class=\"math\" style=\"text-align:center\"><svg d=true/></p>"), "{page}");
