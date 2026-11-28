@@ -343,6 +343,7 @@ impl Renderer<'_> {
             BlockKind::CodeBlock { .. } => "code".to_owned(),
             BlockKind::MathBlock { .. } => "mathblock".to_owned(),
             BlockKind::Quote(_) => "quote".to_owned(),
+            BlockKind::Aligned { .. } => "aligned".to_owned(),
             BlockKind::List(l) => if l.ordered { "list ol" } else { "list ul" }.to_owned(),
             BlockKind::DefList(_) => "dl".to_owned(),
             BlockKind::Table(_) => "table".to_owned(),
@@ -367,6 +368,7 @@ impl Renderer<'_> {
                 }
                 _ => String::new(),
             },
+            (BlockKind::Aligned { align, .. }, _) => format!(" style=\"text-align:{}\"", align.name()),
             _ => String::new(),
         };
         // Code and math are not prose to spell-check.
@@ -425,6 +427,14 @@ impl Renderer<'_> {
                 }
             }
             BlockKind::Quote(blocks) => self.blocks(blocks, b.span.clone(), Gap::Marker),
+            // Its tags, on lines of their own or around the text, are markers.
+            BlockKind::Aligned { blocks, .. } => {
+                let first = blocks.first().map_or(b.span.end, |f| f.span.start);
+                let last = blocks.last().map_or(first, |l| l.span.end);
+                self.gap(b.span.start..first, Gap::MarkerLines);
+                self.blocks(blocks, first..last, Gap::Plain);
+                self.gap(last..b.span.end, Gap::MarkerLines);
+            }
             BlockKind::List(l) => {
                 let mut pos = b.span.start;
                 for item in &l.items {
@@ -1126,6 +1136,9 @@ mod tests {
             "> [!TIP] Better {#tip-a}\n> a\nlazy",
             "> [!WARNING]",
             "x\n\n> [!caution]\n> - a\n",
+            "<p align=\"center\">\n  <img src=\"a.png\">\n  <b>x</b>\n</p>\n\nz",
+            "<p align=\"right\">*Signed*</p>",
+            "<div align=\"center\">\n\n# T\n\n- a\n\n</div>",
         ] {
             let mut positions: Vec<usize> = src.char_indices().map(|(i, _)| i).collect();
             positions.push(src.len());
@@ -1135,6 +1148,9 @@ mod tests {
         }
         let view = render("> [!TIP]\n> a", &parse("> [!TIP]\n> a"), 0..0, &NoResources);
         assert!(view[0].html.contains("callout tip"), "{}", view[0].html);
+        let src = "<p align=\"center\">Hi</p>";
+        let view = render(src, &parse(src), src.len()..src.len(), &NoResources);
+        assert!(view[0].html.contains("class=\"b aligned on\" style=\"text-align:center\""), "{}", view[0].html);
     }
 
     #[test]

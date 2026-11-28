@@ -654,7 +654,7 @@ fn img_tag(s: &str) -> Option<(usize, InlineKind)> {
 /// The opening tag `<name …>` (or `<name …/>`) starting `s`, any case: its
 /// length and its attributes, names lower-cased, values quoted either way
 /// or bare.
-fn open_tag(s: &str, name: &str) -> Option<(usize, Vec<(String, String)>)> {
+pub(crate) fn open_tag(s: &str, name: &str) -> Option<(usize, Vec<(String, String)>)> {
     let b = s.as_bytes();
     let n = name.len();
     if b.len() < n + 2 || b[0] != b'<' || !b[1..=n].eq_ignore_ascii_case(name.as_bytes()) {

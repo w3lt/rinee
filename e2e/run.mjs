@@ -369,6 +369,10 @@ try {
     const shown = await evaluate("(b => b && b.innerText.trim())(document.querySelector('.editor .b.callout.details'))");
     if (shown !== "How to install\n\nRun it.") throw new Error(`shown as ${JSON.stringify(shown)}`);
   }, "<details>\n<summary>How to *install*</summary>\n\nRun it.\n</details>\n\nEnd|");
+  await test("<p align> centers what it holds, its tags hidden", "<p align=\"center\">\n  <b>Hi</b>\n</p>\n\nEnd|", async () => {
+    const shown = await evaluate("(b => b && [b.innerText.trim(), getComputedStyle(b).textAlign].join('|'))(document.querySelector('.editor .b.aligned'))");
+    if (shown !== "Hi|center") throw new Error(`shown as ${JSON.stringify(shown)}`);
+  }, "<p align=\"center\">\n  <b>Hi</b>\n</p>\n\nEnd|");
   await test("tab walks table cells and adds a row", "| a‸ | b |\n|---|---|\n| 1 | 2 |", async () => {
     await key("Tab");
     await type("B");

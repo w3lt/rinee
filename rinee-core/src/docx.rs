@@ -349,6 +349,8 @@ fn styles(lang: &str, font: &str, size: u32) -> String {
 #[derive(Clone, Copy, Default)]
 struct Context {
     quote: bool,
+    /// Set by `<p align="…">`.
+    align: Option<Align>,
     footnote: bool,
     /// How deep in lists.
     depth: usize,
@@ -440,7 +442,9 @@ impl<'a> Writer<'a> {
     fn collect(&mut self, blocks: &'a [Block]) {
         for b in blocks {
             match &b.kind {
-                BlockKind::Container { blocks, .. } | BlockKind::Quote(blocks) => self.collect(blocks),
+                BlockKind::Container { blocks, .. } | BlockKind::Quote(blocks) | BlockKind::Aligned { blocks, .. } => {
+                    self.collect(blocks)
+                }
                 BlockKind::List(l) => {
                     for it in &l.items {
                         self.collect(&it.blocks);
@@ -639,6 +643,7 @@ impl<'a> Writer<'a> {
                 self.body.push_str("</w:p>");
             }
             BlockKind::Quote(inner) => self.blocks(inner, Context { quote: true, ..cx }),
+            BlockKind::Aligned { align, blocks } => self.blocks(blocks, Context { align: Some(*align), ..cx }),
             BlockKind::Container { kind, title, blocks, .. } => {
                 // Named as in the PDF: "Theorem 2 (Title)", "Tip: Title". A
                 // callout is a one-cell table, ruled at the left and tinted,
@@ -1132,6 +1137,9 @@ fn paragraph_props(style: Option<&str>, cx: Context, keep_next: bool) -> String 
         let hang = if cx.task.is_some() { " w:hanging=\"360\"" } else { "" };
         let _ = write!(ppr, "<w:ind w:left=\"{}\"{hang}/>", 720 * cx.depth);
     }
+    if let Some(a) = cx.align {
+        let _ = write!(ppr, "<w:jc w:val=\"{}\"/>", a.name());
+    }
     ppr
 }
 
@@ -1387,6 +1395,8 @@ mod tests {
 
     #[test]
     fn headings_paragraphs_and_formatting() {
+        let c = document("<div align=\"center\">\n\nHi\n\n</div>");
+        assert!(c.contains("<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Hi"), "{c}");
         let d = document(
             "---\ntitle: Q4 <Plan>\nauthor: Me\n---\n# Goals\n\nShip **bold** *it* `x<y` ==now==, {red}red{/}.\n\nSee @sec-g.\n\n## Next {#sec-g}\n",
         );

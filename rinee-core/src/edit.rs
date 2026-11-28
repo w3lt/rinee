@@ -756,6 +756,7 @@ fn context(blocks: &[Block], caret: usize) -> Option<Ctx> {
             BlockKind::MathBlock { .. } if caret > b.span.start => Some(Ctx::Math),
             BlockKind::Table(_) => Some(Ctx::Table),
             BlockKind::Quote(inner) => context(inner, caret).or(Some(Ctx::Continuation)),
+            BlockKind::Aligned { blocks, .. } => context(blocks, caret),
             // Lines go on with `> ` in an alert.
             BlockKind::Container { blocks, fence: crate::ast::Fence::Alert, .. } => {
                 context(blocks, caret).or(Some(Ctx::Continuation))
@@ -1010,7 +1011,9 @@ fn formulas(src: &str, blocks: &[Block], out: &mut Vec<Formula>) {
                     }
                 }
             }
-            BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => formulas(src, bs, out),
+            BlockKind::Quote(bs)
+            | BlockKind::FootnoteDef { blocks: bs, .. }
+            | BlockKind::Aligned { blocks: bs, .. } => formulas(src, bs, out),
             BlockKind::Container { title, blocks: bs, .. } => {
                 inlines(title, out);
                 formulas(src, bs, out);
@@ -1035,7 +1038,9 @@ pub(crate) fn each_inlines<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a [Inlin
     for b in blocks {
         match &b.kind {
             BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => f(i),
-            BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => each_inlines(bs, f),
+            BlockKind::Quote(bs)
+            | BlockKind::FootnoteDef { blocks: bs, .. }
+            | BlockKind::Aligned { blocks: bs, .. } => each_inlines(bs, f),
             BlockKind::Container { title, blocks: bs, .. } => {
                 f(title);
                 each_inlines(bs, f);

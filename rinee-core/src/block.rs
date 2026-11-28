@@ -26,7 +26,9 @@ fn number_notes(blocks: &mut [Block], n: &mut usize) {
         match &mut b.kind {
             BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => number_inline_notes(i, n),
             BlockKind::Figure { image, .. } => number_inline_notes(std::slice::from_mut(image), n),
-            BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => number_notes(bs, n),
+            BlockKind::Quote(bs)
+            | BlockKind::FootnoteDef { blocks: bs, .. }
+            | BlockKind::Aligned { blocks: bs, .. } => number_notes(bs, n),
             BlockKind::Container { title, blocks: bs, .. } => {
                 number_inline_notes(title, n);
                 number_notes(bs, n);
@@ -245,6 +247,7 @@ impl<'a> BlockParser<'a> {
             .or_else(|| self.math_block(lines, i))
             .or_else(|| self.container(lines, i))
             .or_else(|| self.details(lines, i))
+            .or_else(|| self.aligned(lines, i))
             .or_else(|| self.heading(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| thematic_break(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| page_break(lines[i]).map(|b| (b, i + 1)))
@@ -487,6 +490,85 @@ impl<'a> BlockParser<'a> {
         let kind =
             BlockKind::Container { kind: ContainerKind::Details, title, label: None, blocks, fence: Fence::Details };
         Some((Block { kind, span: lines[i].start..lines[close].end() }, close + 1))
+    }
+
+    /// `<p align="center">…</p>` or `<div align="center">…</div>` (or
+    /// `right`, `left`, or a `text-align` style). A `<p>` holds a paragraph,
+    /// closed before a blank line; a `<div>` holds blocks, to the
+    /// `</div>` line that matches, or a paragraph closed on its own line.
+    /// Otherwise it is text.
+    fn aligned(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let open = lines[i].block_start()?;
+        let (tag, (open_len, attrs)) =
+            ["p", "div"].into_iter().find_map(|t| crate::inline::open_tag(open.text, t).map(|o| (t, o)))?;
+        let align = attrs.iter().find_map(|(k, v)| {
+            let v = v.to_ascii_lowercase();
+            match k.as_str() {
+                "align" => Some(v.trim().to_owned()),
+                "style" => {
+                    let at = v.find("text-align")?;
+                    let rest = v[at + 10..].trim_start().strip_prefix(':')?;
+                    Some(rest.split(';').next()?.trim().to_owned())
+                }
+                _ => None,
+            }
+        })?;
+        let align = match align.as_str() {
+            "center" => Align::Center,
+            "right" => Align::Right,
+            "left" => Align::Left,
+            _ => return None,
+        };
+        let close = format!("</{tag}>");
+        let rest = open.skip(open_len);
+        // Where `close` ends `line`, if it does: the span before it.
+        let before_close = |line: Line<'a>| -> Option<Span> {
+            let t = line.text.trim_end().to_ascii_lowercase();
+            t.ends_with(&close).then(|| line.start..line.start + t.len() - close.len())
+        };
+        let trim = |s: Span| Line { start: s.start, text: &self.src[s] }.trimmed_span();
+        let mut pieces = Vec::new();
+        let end = if let Some(s) = before_close(rest) {
+            pieces.push(trim(s));
+            i
+        } else if tag == "div" && rest.is_blank() {
+            let mut depth = 0usize;
+            let close_at = (i + 1..lines.len()).find(|&j| {
+                let t = lines[j].text.trim().to_ascii_lowercase();
+                if t.starts_with("<div") {
+                    depth += 1;
+                } else if t == "</div>" {
+                    if depth == 0 {
+                        return true;
+                    }
+                    depth -= 1;
+                }
+                false
+            })?;
+            let blocks = self.blocks(&lines[i + 1..close_at]);
+            let kind = BlockKind::Aligned { align, blocks };
+            return Some((Block { kind, span: lines[i].start..lines[close_at].end() }, close_at + 1));
+        } else {
+            pieces.push(rest.trimmed_span());
+            let mut j = i + 1;
+            loop {
+                let line = *lines.get(j)?;
+                if line.is_blank() {
+                    return None;
+                }
+                if let Some(s) = before_close(line) {
+                    pieces.push(trim(s));
+                    break j;
+                }
+                pieces.push(line.trimmed_span());
+                j += 1;
+            }
+        };
+        pieces.retain(|s| !s.is_empty());
+        let (first, last) = (pieces.first()?.start, pieces.last()?.end);
+        let para = Block { kind: BlockKind::Paragraph(self.inlines(&pieces)), span: first..last };
+        let kind = BlockKind::Aligned { align, blocks: vec![para] };
+        Some((Block { kind, span: lines[i].start..lines[end].end() }, end + 1))
     }
 
     /// A quote's first line `[!NOTE]` (`TIP`, `IMPORTANT`, `WARNING`,
@@ -1226,6 +1308,46 @@ mod tests {
             ["<details>\n<summary>x</summary>\nno end", "<detailsx>\n</details>", "<details> trailing\n</details>"]
         {
             assert_eq!(summary(src), None, "{src}");
+        }
+    }
+
+    #[test]
+    fn html_alignment_holds_its_content() {
+        // Its alignment, and the kinds of the blocks it holds.
+        let aligned = |src: &str| match &blocks(src)[0].kind {
+            BlockKind::Aligned { align, blocks: inner } => Some((
+                *align,
+                inner.iter().map(|b| format!("{:?}", b.kind).split([' ', '(']).next().unwrap().to_owned()).collect(),
+            )),
+            _ => None,
+        };
+        let a = |align, kinds: &[&str]| Some((align, kinds.iter().map(|k| k.to_string()).collect::<Vec<_>>()));
+        let logo = "<p align=\"center\">\n  <img src=\"logo.png\" width=\"200\">\n</p>\n\nAfter";
+        assert_eq!(aligned(logo), a(Align::Center, &["Paragraph"]));
+        let b = blocks(logo);
+        assert_eq!((b.len(), &logo[b[0].span.clone()]), (2, &logo[..logo.find("\n\n").unwrap()]));
+        let BlockKind::Aligned { blocks: inner, .. } = &b[0].kind else { panic!() };
+        assert_eq!(&logo[inner[0].span.clone()], "<img src=\"logo.png\" width=\"200\">");
+        assert_eq!(aligned("<p align=right>Signed, *me*</p>"), a(Align::Right, &["Paragraph"]));
+        assert_eq!(
+            aligned("<P ALIGN=\"Center\"><a href=\"x\">a</a>\n<a href=\"y\">b</a></P>"),
+            a(Align::Center, &["Paragraph"])
+        );
+        assert_eq!(
+            aligned("<div align=\"center\">\n\n# Title\n\nText\n\n<div>\n</div>\n</div>\nx"),
+            a(Align::Center, &["Heading", "Paragraph", "Paragraph"])
+        );
+        assert_eq!(aligned("<div style=\"color: red; text-align: center\">x</div>"), a(Align::Center, &["Paragraph"]));
+        // No alignment, unclosed, closed after a blank line: text.
+        for src in [
+            "<p>x</p>",
+            "<p align=\"justify\">x</p>",
+            "<p align=\"center\">\nx",
+            "<p align=\"center\">\nx\n\ny</p>",
+            "<div align=\"center\">\nno end",
+            "<p align=\"center\"></p>",
+        ] {
+            assert_eq!(aligned(src), None, "{src}");
         }
     }
 

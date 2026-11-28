@@ -63,6 +63,12 @@ pub enum BlockKind {
     /// Terms, each on a line of its own, and their `: ` definitions.
     DefList(Vec<DefItem>),
     Table(Table),
+    /// `<p align="center">` or `<div align="center">` (or `right`), as
+    /// READMEs center a logo and badges: what it holds, so aligned.
+    Aligned {
+        align: Align,
+        blocks: Vec<Block>,
+    },
     Container {
         kind: ContainerKind,
         title: Vec<Inline>,
@@ -161,6 +167,17 @@ pub struct Cell {
     pub span: Span,
     pub content: Vec<Inline>,
     pub merge: Merge,
+}
+
+impl Align {
+    /// As CSS and Typst name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Align::None | Align::Left => "left",
+            Align::Center => "center",
+            Align::Right => "right",
+        }
+    }
 }
 
 /// Merged cells: a cell holding only `<` joins the cell on its left, a cell
@@ -395,7 +412,9 @@ pub fn readable_blocks(bs: &[Block]) -> String {
                 BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => out.push(plain_text(i)),
                 BlockKind::Figure { image, .. } => out.push(plain_text(std::slice::from_ref(image))),
                 BlockKind::CodeBlock { code, .. } => out.push(code.trim_end().to_owned()),
-                BlockKind::Quote(inner) | BlockKind::FootnoteDef { blocks: inner, .. } => blocks(inner, out),
+                BlockKind::Quote(inner)
+                | BlockKind::FootnoteDef { blocks: inner, .. }
+                | BlockKind::Aligned { blocks: inner, .. } => blocks(inner, out),
                 BlockKind::List(l) => l.items.iter().for_each(|it| blocks(&it.blocks, out)),
                 BlockKind::DefList(items) => items.iter().flat_map(DefItem::parts).for_each(|bs| blocks(bs, out)),
                 BlockKind::Table(t) => {

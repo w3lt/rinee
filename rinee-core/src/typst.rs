@@ -150,7 +150,9 @@ impl<'a> Writer<'a> {
     fn collect(&mut self, blocks: &'a [Block]) {
         for b in blocks {
             match &b.kind {
-                BlockKind::Container { blocks, .. } | BlockKind::Quote(blocks) => self.collect(blocks),
+                BlockKind::Container { blocks, .. } | BlockKind::Quote(blocks) | BlockKind::Aligned { blocks, .. } => {
+                    self.collect(blocks)
+                }
                 BlockKind::List(l) => {
                     for it in &l.items {
                         self.collect(&it.blocks);
@@ -284,6 +286,11 @@ impl<'a> Writer<'a> {
                 } else {
                     let _ = write!(self.out, "$ {body} $\n\n");
                 }
+            }
+            BlockKind::Aligned { align, blocks } => {
+                let _ = write!(self.out, "#align({})[", align.name());
+                self.blocks_content(blocks);
+                self.out.push_str("];\n\n");
             }
             BlockKind::Quote(blocks) => {
                 self.out.push_str("#quote(block: true)[");
@@ -979,6 +986,7 @@ mod tests {
 
     #[test]
     fn lists_use_functions() {
+        assert_eq!(body("<p align=\"right\">*Me*</p>"), "#align(right)[#emph[Me];];");
         assert_eq!(
             body("- a\n- [x] b\n  - c\n  - [ ] d"),
             "#list(tight: true, marker: [], [#rinee-bullet(0); a], [#rinee-task(true); b\n\n#list(tight: true, \

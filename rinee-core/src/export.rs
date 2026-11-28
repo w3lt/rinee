@@ -268,7 +268,9 @@ fn collect_footnotes(blocks: &[Block], defs: &mut HashMap<String, Vec<Block>>) {
             BlockKind::FootnoteDef { id, blocks } => {
                 defs.entry(id.clone()).or_insert_with(|| blocks.clone());
             }
-            BlockKind::Quote(inner) | BlockKind::Container { blocks: inner, .. } => collect_footnotes(inner, defs),
+            BlockKind::Quote(inner)
+            | BlockKind::Container { blocks: inner, .. }
+            | BlockKind::Aligned { blocks: inner, .. } => collect_footnotes(inner, defs),
             BlockKind::List(l) => l.items.iter().for_each(|i| collect_footnotes(&i.blocks, defs)),
             BlockKind::DefList(items) => {
                 items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| collect_footnotes(bs, defs))
@@ -369,6 +371,11 @@ impl Writer<'_> {
                 let n = num.map(|n| format!(" <span>{}</span>", escape(&n))).unwrap_or_default();
                 let body = self.res.math(math, true).unwrap_or_else(|| format!("<code>{}</code>", escape(math.trim())));
                 let _ = writeln!(self.out, "<p{id} class=\"math\" style=\"text-align:center\">{body}{n}</p>");
+            }
+            BlockKind::Aligned { align, blocks } => {
+                let _ = writeln!(self.out, "<div style=\"text-align:{}\">", align.name());
+                self.blocks(blocks);
+                self.out.push_str("</div>\n");
             }
             BlockKind::Quote(inner) => {
                 self.out.push_str(
@@ -737,6 +744,11 @@ mod tests {
 
     #[test]
     fn lists_callouts_and_footnotes() {
+        let centered = html("<p align=\"center\">\n  <b>Hi</b>\n</p>");
+        assert!(
+            centered.contains("<div style=\"text-align:center\">\n<p><strong>Hi</strong></p>\n</div>"),
+            "{centered}"
+        );
         let out = html("- [x] done\n- two\n\n::: tip Ship it\nNow[^a].\n:::\n\n[^a]: Really.\n");
         assert!(
             out.contains(
