@@ -334,7 +334,8 @@ impl<'a> BlockParser<'a> {
         if ch == '`' && info.contains('`') {
             return None;
         }
-        let lang = info.split_whitespace().next().unwrap_or("").to_owned();
+        // Escapes and entities read, as CommonMark has it: `c\+\+` is `c++`.
+        let lang = crate::inline::url_text(info.split_whitespace().next().unwrap_or(""));
         let mut j = i + 1;
         let mut end = open.end();
         let mut code_lines = Vec::new();
@@ -1723,6 +1724,15 @@ mod tests {
         assert_eq!((lang.as_str(), code.as_str()), ("rust", "fn main() {}"));
         assert_eq!(&src[code_span.clone()], "fn main() {}");
         assert_eq!(b.len(), 2);
+        let b = blocks("``` c\\+\\+ x\nint\n```\n\n~~~ f&ouml;o\ny\n~~~");
+        let langs: Vec<_> = b
+            .iter()
+            .map(|b| match &b.kind {
+                BlockKind::CodeBlock { lang, .. } => lang.as_str(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(langs, ["c++", "föo"]);
     }
 
     #[test]
