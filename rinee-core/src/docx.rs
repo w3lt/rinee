@@ -800,6 +800,8 @@ impl<'a> Writer<'a> {
             }
             self.body.push_str("</w:p>");
         }
+        // Centered when a figure, with its caption, as in the PDF.
+        let jc = if t.caption.is_some() || num.is_some() { "<w:jc w:val=\"center\"/>" } else { "" };
         let widths = column_widths(t, self.font_size, self.text_width);
         let total: i32 = widths.iter().sum();
         let rule = |side: &str, size: u8| {
@@ -807,7 +809,7 @@ impl<'a> Writer<'a> {
         };
         let _ = write!(
             self.body,
-            "<w:tbl><w:tblPr><w:tblW w:w=\"{total}\" w:type=\"dxa\"/><w:jc w:val=\"center\"/>\
+            "<w:tbl><w:tblPr><w:tblW w:w=\"{total}\" w:type=\"dxa\"/>{jc}\
              <w:tblBorders>{}{}</w:tblBorders>\
              <w:tblCellMar><w:top w:w=\"60\" w:type=\"dxa\"/><w:left w:w=\"108\" w:type=\"dxa\"/>\
              <w:bottom w:w=\"60\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/></w:tblCellMar>\
@@ -1510,7 +1512,7 @@ mod tests {
         // one has the rest.
         let long = "x ".repeat(200);
         let w = document(&format!("| N | Text |\n|---|---|\n| 1 | {long} |\n"));
-        assert!(w.contains("<w:tblW w:w=\"9412\" w:type=\"dxa\"/>"), "{w}");
+        assert!(w.contains("<w:tblW w:w=\"9412\" w:type=\"dxa\"/><w:tblBorders>"), "{w}");
         assert!(w.contains("<w:gridCol w:w=\"579\"/><w:gridCol w:w=\"8833\"/>"), "{w}");
         // In a callout, as wide as the box.
         let w = document(&format!("::: note\n| N | Text |\n|---|---|\n| 1 | {long} |\n:::\n"));
