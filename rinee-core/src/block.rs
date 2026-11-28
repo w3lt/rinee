@@ -670,9 +670,9 @@ impl<'a> BlockParser<'a> {
             let (marker_len, _) = crate::inline::open_tag(&self.src[at + s..at + next], "li")?;
             let from = s + marker_len;
             let to = top_level(&lower, from..next, "</li>").first().copied().unwrap_or(next);
-            if to < next && !lower[to + "</li>".len()..next].trim().is_empty() {
-                return None;
-            }
+            // Text typed after its `</li>` (at the end of its line) is its
+            // too, as a browser shows it there.
+            let after = if to < next { to + "</li>".len() } else { next };
             // Its text, line by line, trimmed, a paragraph; a list, a list.
             let mut blocks = Vec::new();
             let mut pos = from;
@@ -680,13 +680,19 @@ impl<'a> BlockParser<'a> {
                 let nested =
                     top_level(&lower, pos..to, "<ul").into_iter().chain(top_level(&lower, pos..to, "<ol")).min();
                 let mut pieces = Vec::new();
-                let mut start = at + pos;
-                for part in self.src[at + pos..at + nested.unwrap_or(to)].split('\n') {
-                    let span = Line { start, text: part }.trimmed_span();
-                    if !span.is_empty() {
-                        pieces.push(span);
+                let ranges = match nested {
+                    Some(n) => [pos..n, n..n],
+                    None => [pos..to, after..next],
+                };
+                for range in ranges {
+                    let mut start = at + range.start;
+                    for part in self.src[at + range.start..at + range.end].split('\n') {
+                        let span = Line { start, text: part }.trimmed_span();
+                        if !span.is_empty() {
+                            pieces.push(span);
+                        }
+                        start += part.len() + 1;
                     }
-                    start += part.len() + 1;
                 }
                 if let (Some(f), Some(l)) = (pieces.first(), pieces.last()) {
                     let span = f.start..l.end;
@@ -1829,6 +1835,12 @@ mod tests {
         assert!(inner.ordered && inner.items.len() == 2);
         assert!(matches!(inner.items[1].blocks[1].kind, BlockKind::List(_)));
         assert_eq!(&src[outer.items[1].blocks[0].span.clone()], "Two");
+        // Text after an item's </li>, as typed at the end of its line, is its.
+        let typed = "<ul>\n  <li>one</li>X\n  <li>two</li>\n</ul>";
+        let BlockKind::List(t) = &blocks(typed)[0].kind else { panic!("{typed}") };
+        let BlockKind::Paragraph(p) = &t.items[0].blocks[0].kind else { panic!() };
+        // (A line of its own after the tag, so joined by a space.)
+        assert_eq!(crate::ast::plain_text(p), "one X");
         // Unclosed, or with text outside the items: text.
         for src in [
             "<ul>\n<li>a",

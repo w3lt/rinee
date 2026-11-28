@@ -721,6 +721,14 @@ impl Renderer<'_> {
                 self.run(span, "mk");
                 self.out.push_str("</span>");
             }
+            // Between two pieces of text on one line (an HTML item's text
+            // and what was typed after its `</li>`), the break is part of
+            // the tag between: hidden with it, a space as exports have.
+            InlineKind::SoftBreak if &self.src[span.clone()] != "\n" => {
+                let _ = write!(self.out, "<span class=\"i ent{}\" data-char=\" \">", self.on(&span));
+                self.run(span, "mk");
+                self.out.push_str("</span>");
+            }
             InlineKind::Text(_) | InlineKind::SoftBreak => self.run(span, ""),
             // The shortcode by the caret, else the emoji (drawn from the
             // attribute, the source kept in the view).
@@ -1251,6 +1259,7 @@ mod tests {
             "<table>\n<tr><th>A</th><th>B</th></tr>\n<tr><td colspan=2>*x*</td></tr>\n</table>\n\nz",
             "<center>\n\n**c**\n\n</center>\n\n<center>x</center>",
             "<dl>\n  <dt>T *t*</dt>\n  <dd>d</dd>\n  <dd></dd>\n<dt></dt>\n</dl>",
+            "<ul>\n  <li>one</li> more\n  <li>two</li>\n</ul>",
             "<ol start=2>\n  <li>a *b*</li>\n  <li>\n    c\n  </li>\n</ol>\n\n<ul><li>x</li><li></li></ul>",
             "<ul>\n  <li>a\n    <ul>\n      <li>b</li>\n    </ul>\n  </li>\n</ul>",
             "<blockquote>\n\n> q\n\n- l\n\n</blockquote>\n\n<blockquote>one\ntwo</blockquote>",
