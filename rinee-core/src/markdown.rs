@@ -427,6 +427,13 @@ mod tests {
     }
 
     #[test]
+    fn escaped_pipes_in_tables_are_kept() {
+        // GitHub needs the backslash, in code too.
+        let src = "| a | b |\n|---|---|\n| `x \\| y` | p \\| q |\n";
+        assert_eq!(md(src), src);
+    }
+
+    #[test]
     fn image_paths_are_rewritten() {
         let src = "![A](a.png)\n\nSee ![b](b.png) here.\n";
         let out = export(src, &crate::parse(src), &|u| format!("../doc/{u}"));
