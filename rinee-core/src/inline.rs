@@ -469,8 +469,15 @@ impl<'a> Parser<'a> {
             return end;
         }
         if let Some(len) = self.v[i..].strip_prefix("<!--").and_then(|r| r.find("-->")) {
-            self.node(InlineKind::Comment, i..i + len + 7);
-            return i + len + 7;
+            // Between spaces, or first on its line, it takes the space after
+            // it, so leaving it out leaves one space, not two.
+            let b = self.v.as_bytes();
+            let mut end = i + len + 7;
+            if b.get(end) == Some(&b' ') && (i == 0 || matches!(b[i - 1], b' ' | b'\n')) {
+                end += 1;
+            }
+            self.node(InlineKind::Comment, i..end);
+            return end;
         }
         let rest = &self.v[i + 1..];
         if let Some(p) = rest.find(['>', '<', ' ', '\n']).filter(|&p| rest.as_bytes()[p] == b'>') {
@@ -917,7 +924,9 @@ mod tests {
 
     #[test]
     fn comments_in_text() {
-        assert_eq!(show(&parse("a <!-- note *x* --> b<!---->c")), "a <!> b<!>c");
+        assert_eq!(show(&parse("a <!-- note *x* --> b<!---->c")), "a <!>b<!>c");
+        assert_eq!(show(&parse("<!-- x --> a <!-- y -->")), "<!>a <!>");
+        assert_eq!(show(&parse("a<!-- x --> b")), "a<!> b");
         assert_eq!(show(&parse("a <!-- open")), "a <!-- open");
         assert_eq!(show(&parse("`<!-- x -->`")), "<code <!-- x -->>");
     }

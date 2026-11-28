@@ -1377,7 +1377,7 @@ mod tests {
     #[test]
     fn emoji_shortcodes_become_emoji() {
         let c = document("A\n\n<!-- secret -->\n\nB <!-- secret --> C\n");
-        assert!(!c.contains("secret"), "{c}");
+        assert!(!c.contains("secret") && !c.contains("B  C") && !c.contains("> C<"), "{c}");
         let k = document("<kbd>S</kbd>\n");
         assert!(k.contains("<w:bdr w:val=\"single\" w:sz=\"4\" w:space=\"1\" w:color=\"A0A0A0\"/>"), "{k}");
         let u = document("<u>Under</u> <mark>both <ins>x</ins></mark>\n");
