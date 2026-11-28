@@ -537,10 +537,15 @@ impl Writer<'_> {
             let id = self.footnotes[i].clone();
             let _ = write!(self.out, "<li id=\"fn-{}\">", escape(&id));
             if let Some(blocks) = self.defs.get(&id).cloned() {
+                // A note of paragraphs keeps them apart.
                 for b in &blocks {
-                    self.block(b, true);
+                    self.block(b, blocks.len() == 1);
                 }
             }
+            // Back to the text, at the end of its last paragraph.
+            let back = format!(" <a href=\"#fnref-{}\" class=\"footnote-back\">↩</a>", escape(&id));
+            let end = ["</p>\n", "\n"].iter().find(|e| self.out.ends_with(*e)).map_or(0, |e| e.len());
+            self.out.insert_str(self.out.len() - end, &back);
             self.out.push_str("</li>\n");
             i += 1;
         }
@@ -656,14 +661,15 @@ impl Writer<'_> {
                     let note = Block { kind: BlockKind::Paragraph(content.clone()), span: i.span.clone() };
                     self.defs.entry(id.clone()).or_insert_with(|| vec![note]);
                 }
-                let n = match self.footnotes.iter().position(|f| f == id) {
-                    Some(n) => n + 1,
+                // The first reference is where the note's ↩ leads back to.
+                let (n, back) = match self.footnotes.iter().position(|f| f == id) {
+                    Some(n) => (n + 1, String::new()),
                     None => {
                         self.footnotes.push(id.clone());
-                        self.footnotes.len()
+                        (self.footnotes.len(), format!(" id=\"fnref-{}\"", escape(id)))
                     }
                 };
-                let _ = write!(self.out, "<sup><a href=\"#fn-{}\">{n}</a></sup>", escape(id));
+                let _ = write!(self.out, "<sup{back}><a href=\"#fn-{}\">{n}</a></sup>", escape(id));
             }
         }
     }
@@ -699,7 +705,7 @@ mod tests {
             "<p>He said “it’s <em>fine</em>” and <code>'x'</code>, &quot;so&quot;.</p>\n"
         );
         let out = html("Fast^[In *tests*.] code.");
-        assert!(out.starts_with("<p>Fast<sup><a href=\"#fn-^1\">1</a></sup> code.</p>"), "{out}");
+        assert!(out.starts_with("<p>Fast<sup id=\"fnref-^1\"><a href=\"#fn-^1\">1</a></sup> code.</p>"), "{out}");
         assert!(out.contains("<li id=\"fn-^1\">In <em>tests</em>."), "{out}");
     }
 
@@ -721,8 +727,16 @@ mod tests {
         let out = html("- [x] done\n- two\n\n::: tip Ship it\nNow[^a].\n:::\n\n[^a]: Really.\n");
         assert!(out.contains("<ul>\n<li>☑ done\n</li>\n<li>two\n</li>\n</ul>"), "{out}");
         assert!(out.contains("<p><strong>Tip</strong>: Ship it</p>"), "{out}");
-        assert!(out.contains("Now<sup><a href=\"#fn-a\">1</a></sup>."), "{out}");
-        assert!(out.ends_with("<li id=\"fn-a\">Really.\n</li>\n</ol>\n"), "{out}");
+        assert!(out.contains("Now<sup id=\"fnref-a\"><a href=\"#fn-a\">1</a></sup>."), "{out}");
+        assert!(
+            out.ends_with("<li id=\"fn-a\">Really. <a href=\"#fnref-a\" class=\"footnote-back\">↩</a>\n</li>\n</ol>\n"),
+            "{out}"
+        );
+        // Referenced again: only the first reference is returned to; a
+        // note of paragraphs ends its last one with the way back.
+        let again = html("A[^b] and B[^b].\n\n[^b]: One.\n\n    Two.");
+        assert_eq!(again.matches("id=\"fnref-b\"").count(), 1, "{again}");
+        assert!(again.contains("<p>Two. <a href=\"#fnref-b\" class=\"footnote-back\">↩</a></p>\n</li>"), "{again}");
     }
 
     #[test]
@@ -747,8 +761,11 @@ mod tests {
         let to = src.find("# Three").unwrap();
         let out = to_html_part(&parse(src), from, &parse(&src[from..to]));
         assert!(out.starts_with("<h1 id=\"sec-two\">2 Two</h1>"), "{out}");
-        assert!(out.contains("See <a href=\"#tbl-t\">Table 1</a><sup>"), "{out}");
-        assert!(out.contains("<li id=\"fn-n\">Note.\n</li>"), "{out}");
+        assert!(out.contains("See <a href=\"#tbl-t\">Table 1</a><sup id=\"fnref-n\">"), "{out}");
+        assert!(
+            out.contains("<li id=\"fn-n\">Note. <a href=\"#fnref-n\" class=\"footnote-back\">↩</a>\n</li>"),
+            "{out}"
+        );
     }
 
     #[test]
