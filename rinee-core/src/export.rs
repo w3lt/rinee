@@ -294,7 +294,7 @@ impl Writer<'_> {
             escape(title)
         );
         for b in blocks {
-            let BlockKind::Heading { level, content, label } = &b.kind else { continue };
+            let BlockKind::Heading { level, content, label, .. } = &b.kind else { continue };
             let Some(id) = self.heading_id(b, label) else { continue };
             let indent = f32::from(level.saturating_sub(1)) * 1.5;
             let number =
@@ -323,13 +323,17 @@ impl Writer<'_> {
                 self.out.push('\n');
             }
             BlockKind::Paragraph(inl) => self.wrap("p", "", inl),
-            BlockKind::Heading { level, content, label } => {
+            BlockKind::Heading { level, content, label, align } => {
                 let level = (*level).clamp(1, 6);
                 let id = match self.heading_id(b, label) {
                     Some(id) => format!(" id=\"{}\"", escape(&id)),
                     None => String::new(),
                 };
-                let _ = write!(self.out, "<h{level}{id}>");
+                let style = match align {
+                    crate::ast::Align::None => String::new(),
+                    a => format!(" style=\"text-align:{}\"", a.name()),
+                };
+                let _ = write!(self.out, "<h{level}{id}{style}>");
                 if let Some(n) = &num {
                     let _ = write!(self.out, "{} ", escape(n));
                 }
@@ -744,6 +748,8 @@ mod tests {
 
     #[test]
     fn lists_callouts_and_footnotes() {
+        let head = html("<h1 align=\"center\">App</h1>");
+        assert!(head.contains("<h1 id=\"app\" style=\"text-align:center\">1 App</h1>"), "{head}");
         let centered = html("<p align=\"center\">\n  <b>Hi</b>\n</p>");
         assert!(
             centered.contains("<div style=\"text-align:center\">\n<p><strong>Hi</strong></p>\n</div>"),

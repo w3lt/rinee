@@ -368,8 +368,13 @@ impl Renderer<'_> {
                 }
                 _ => String::new(),
             },
-            (BlockKind::Aligned { align, .. }, _) => format!(" style=\"text-align:{}\"", align.name()),
             _ => String::new(),
+        };
+        let extra = match &b.kind {
+            BlockKind::Aligned { align, .. } | BlockKind::Heading { align, .. } if *align != Align::None => {
+                format!("{extra} style=\"text-align:{}\"", align.name())
+            }
+            _ => extra,
         };
         // Code and math are not prose to spell-check.
         let spell = match b.kind {
@@ -1138,6 +1143,7 @@ mod tests {
             "x\n\n> [!caution]\n> - a\n",
             "<p align=\"center\">\n  <img src=\"a.png\">\n  <b>x</b>\n</p>\n\nz",
             "<p align=\"right\">*Signed*</p>",
+            "<h1 align=\"center\">My *App*</h1>\n\nx",
             "<div align=\"center\">\n\n# T\n\n- a\n\n</div>",
         ] {
             let mut positions: Vec<usize> = src.char_indices().map(|(i, _)| i).collect();
@@ -1148,6 +1154,9 @@ mod tests {
         }
         let view = render("> [!TIP]\n> a", &parse("> [!TIP]\n> a"), 0..0, &NoResources);
         assert!(view[0].html.contains("callout tip"), "{}", view[0].html);
+        let src = "<h2 align=\"right\">Hi</h2>";
+        let view = render(src, &parse(src), 0..0, &NoResources);
+        assert!(view[0].html.contains("class=\"b h h2 on\" style=\"text-align:right\""), "{}", view[0].html);
         let src = "<p align=\"center\">Hi</p>";
         let view = render(src, &parse(src), src.len()..src.len(), &NoResources);
         assert!(view[0].html.contains("class=\"b aligned on\" style=\"text-align:center\""), "{}", view[0].html);

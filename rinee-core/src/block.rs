@@ -249,6 +249,7 @@ impl<'a> BlockParser<'a> {
             .or_else(|| self.details(lines, i))
             .or_else(|| self.aligned(lines, i))
             .or_else(|| self.heading(lines[i]).map(|b| (b, i + 1)))
+            .or_else(|| self.html_heading(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| thematic_break(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| page_break(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| contents(lines[i]).map(|b| (b, i + 1)))
@@ -397,7 +398,7 @@ impl<'a> BlockParser<'a> {
         }
         let (span, label) = split_label(span, self.src);
         let content = if span.is_empty() { Vec::new() } else { self.inlines(&[span]) };
-        let kind = BlockKind::Heading { level: level as u8, content, label };
+        let kind = BlockKind::Heading { level: level as u8, content, label, align: Align::None };
         Some(Block { kind, span: line.start..line.end() })
     }
 
@@ -501,24 +502,7 @@ impl<'a> BlockParser<'a> {
         let open = lines[i].block_start()?;
         let (tag, (open_len, attrs)) =
             ["p", "div"].into_iter().find_map(|t| crate::inline::open_tag(open.text, t).map(|o| (t, o)))?;
-        let align = attrs.iter().find_map(|(k, v)| {
-            let v = v.to_ascii_lowercase();
-            match k.as_str() {
-                "align" => Some(v.trim().to_owned()),
-                "style" => {
-                    let at = v.find("text-align")?;
-                    let rest = v[at + 10..].trim_start().strip_prefix(':')?;
-                    Some(rest.split(';').next()?.trim().to_owned())
-                }
-                _ => None,
-            }
-        })?;
-        let align = match align.as_str() {
-            "center" => Align::Center,
-            "right" => Align::Right,
-            "left" => Align::Left,
-            _ => return None,
-        };
+        let align = html_align(&attrs)?;
         let close = format!("</{tag}>");
         let rest = open.skip(open_len);
         // Where `close` ends `line`, if it does: the span before it.
@@ -569,6 +553,33 @@ impl<'a> BlockParser<'a> {
         let para = Block { kind: BlockKind::Paragraph(self.inlines(&pieces)), span: first..last };
         let kind = BlockKind::Aligned { align, blocks: vec![para] };
         Some((Block { kind, span: lines[i].start..lines[end].end() }, end + 1))
+    }
+
+    /// `<h1>…</h1>` to `<h6>`, on a line of its own, as READMEs head
+    /// themselves `<h1 align="center">`: a heading, so aligned.
+    fn html_heading(&self, line: Line<'a>) -> Option<Block> {
+        let l = line.block_start()?;
+        let level = match l.text.as_bytes().get(..3)? {
+            [b'<', b'h' | b'H', d @ b'1'..=b'6'] => d - b'0',
+            _ => return None,
+        };
+        let tag = format!("h{level}");
+        let (open_len, attrs) = crate::inline::open_tag(l.text, &tag)?;
+        let t = l.text.trim_end();
+        let close = format!("</{tag}>");
+        if t.len() < open_len + close.len()
+            || !t.as_bytes()[t.len() - close.len()..].eq_ignore_ascii_case(close.as_bytes())
+        {
+            return None;
+        }
+        let inner = Line { start: l.start + open_len, text: &t[open_len..t.len() - close.len()] }.trimmed_span();
+        if inner.is_empty() {
+            return None;
+        }
+        let align =
+            if attrs.iter().any(|(k, _)| k == "align" || k == "style") { html_align(&attrs)? } else { Align::None };
+        let kind = BlockKind::Heading { level, content: self.inlines(&[inner]), label: None, align };
+        Some(Block { kind, span: line.start..line.end() })
     }
 
     /// A quote's first line `[!NOTE]` (`TIP`, `IMPORTANT`, `WARNING`,
@@ -1127,6 +1138,28 @@ fn trailing_label_all(after: &str) -> Option<Option<String>> {
     }
 }
 
+/// The alignment `align="…"` or a `text-align` style sets, among `attrs`.
+fn html_align(attrs: &[(String, String)]) -> Option<Align> {
+    let align = attrs.iter().find_map(|(k, v)| {
+        let v = v.to_ascii_lowercase();
+        match k.as_str() {
+            "align" => Some(v.trim().to_owned()),
+            "style" => {
+                let at = v.find("text-align")?;
+                let rest = v[at + 10..].trim_start().strip_prefix(':')?;
+                Some(rest.split(';').next()?.trim().to_owned())
+            }
+            _ => None,
+        }
+    })?;
+    match align.as_str() {
+        "center" => Some(Align::Center),
+        "right" => Some(Align::Right),
+        "left" => Some(Align::Left),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1152,7 +1185,7 @@ mod tests {
     #[test]
     fn headings_with_labels() {
         let b = blocks("## Results {#sec-results}\n#nope\n# Title ##");
-        let BlockKind::Heading { level, content, label } = &b[0].kind else { panic!() };
+        let BlockKind::Heading { level, content, label, .. } = &b[0].kind else { panic!() };
         assert_eq!((*level, text_of(content).as_str(), label.as_deref()), (2, "Results", Some("sec-results")));
         assert!(matches!(&b[1].kind, BlockKind::Paragraph(_)));
         let BlockKind::Heading { content, .. } = &b[2].kind else { panic!() };
@@ -1349,6 +1382,33 @@ mod tests {
         ] {
             assert_eq!(aligned(src), None, "{src}");
         }
+    }
+
+    #[test]
+    fn html_headings_are_headings() {
+        let h = |src: &str| match &blocks(src)[0].kind {
+            BlockKind::Heading { level, content, align, label } => {
+                Some((*level, plain_text(content), *align, label.clone()))
+            }
+            _ => None,
+        };
+        assert_eq!(h("<h1 align=\"center\">My *App*</h1>\n"), Some((1, "My App".into(), Align::Center, None)));
+        assert_eq!(h("<H2>Plain</H2>"), Some((2, "Plain".into(), Align::None, None)));
+        assert_eq!(h("<h3 style=\"text-align:right\"> R </h3>"), Some((3, "R".into(), Align::Right, None)));
+        for src in [
+            "<h1>日本</h1x日",
+            "<h1 align=\"center\">no close",
+            "<h1></h1>",
+            "<h7>x</h7>",
+            "<h1 align=\"justify\">x</h1>",
+            "<h1>a</h2>",
+        ] {
+            assert_eq!(h(src), None, "{src}");
+        }
+        assert_eq!(
+            crate::outline::title(&crate::parse("<h1 align=\"center\">Rinee</h1>\n\nText")).as_deref(),
+            Some("Rinee")
+        );
     }
 
     #[test]

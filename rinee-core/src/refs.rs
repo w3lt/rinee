@@ -221,7 +221,7 @@ impl Counters {
     fn walk(&mut self, blocks: &[Block]) {
         for b in blocks {
             match &b.kind {
-                BlockKind::Heading { level, content, label } => {
+                BlockKind::Heading { level, content, label, .. } => {
                     let level = usize::from(*level).max(self.top) - self.top + 1;
                     self.headings.resize(level, 0);
                     self.headings[level - 1] += 1;

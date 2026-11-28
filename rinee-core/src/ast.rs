@@ -42,6 +42,8 @@ pub enum BlockKind {
         level: u8,
         content: Vec<Inline>,
         label: Option<String>,
+        /// `None` but for `<h1 align="center">` and the like.
+        align: Align,
     },
     /// A paragraph holding a single image: a numbered figure.
     Figure {

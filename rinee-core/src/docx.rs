@@ -587,9 +587,13 @@ impl<'a> Writer<'a> {
         };
         match &b.kind {
             BlockKind::Paragraph(inl) => self.paragraph(style, inl, cx),
-            BlockKind::Heading { level, content, .. } => {
+            BlockKind::Heading { level, content, align, .. } => {
                 let style = format!("Heading{}", level.clamp(&1, &6));
-                let _ = write!(self.body, "<w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr>");
+                let jc = match align {
+                    Align::None => String::new(),
+                    a => format!("<w:jc w:val=\"{}\"/>", a.name()),
+                };
+                let _ = write!(self.body, "<w:p><w:pPr><w:pStyle w:val=\"{style}\"/>{jc}</w:pPr>");
                 // A hidden bookmark, for `#anchor` links to go to.
                 let id = b.span.start;
                 let _ = write!(self.body, "<w:bookmarkStart w:id=\"{id}\" w:name=\"{}\"/>", bookmark(id));
@@ -1395,6 +1399,8 @@ mod tests {
 
     #[test]
     fn headings_paragraphs_and_formatting() {
+        let h = document("<h1 align=\"center\">App</h1>");
+        assert!(h.contains("<w:pStyle w:val=\"Heading1\"/><w:jc w:val=\"center\"/></w:pPr>"), "{h}");
         let c = document("<div align=\"center\">\n\nHi\n\n</div>");
         assert!(c.contains("<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Hi"), "{c}");
         let d = document(

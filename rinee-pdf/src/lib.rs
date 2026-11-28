@@ -797,7 +797,7 @@ mod tests {
             "$$\na^2 + b^2 = c^2\n$$ {#eq-p}\n\n$$ sum_(k=1)^n k = (n(n+1))/2 $$\n\nBy @eq-p.",
             "| Tool | Word | Excel |\n|:--|--:|:-:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | < |\n| ^ | 3 | 4 |\n: Task time {#tbl-t}\n\nSee @tbl-t.",
             "| a | b |\n|---|---|\n| 1 | 2 |",
-            "::: note\nA note.\n:::\n\n::: warning Careful\nHot.\n:::\n\n::: tip\nx\n:::\n\n::: important\ny\n:::\n\n> [!CAUTION]\n> Hot.\n\n<details>\n<summary>More *here*</summary>\n\nHidden.\n</details>",
+            "::: note\nA note.\n:::\n\n::: warning Careful\nHot.\n:::\n\n::: tip\nx\n:::\n\n::: important\ny\n:::\n\n> [!CAUTION]\n> Hot.\n\n<details>\n<summary>More *here*</summary>\n\nHidden.\n</details>\n\n<h2 align=\"center\">Centered</h2>\n\n<p align=\"right\">Right</p>",
             "::: theorem Pythagoras {#thm-p}\nFor right triangles $a^2 + b^2 = c^2$.\n:::\n\n::: proof\nDraw squares.\n:::\n\n::: definition\nA *prime* is ...\n:::\n\n::: lemma\nL\n:::\n\n::: example\nE\n:::\n\nBy @thm-p.",
             "Claim[^1] and[^2].\n\n[^1]: A source.\n[^2]: Another *one*.\n\n    And a second paragraph.",
             "---\n\n***",

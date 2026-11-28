@@ -239,7 +239,10 @@ impl<'a> Writer<'a> {
                 self.inlines(inl);
                 self.out.push_str("\n\n");
             }
-            BlockKind::Heading { level, content, label } => {
+            BlockKind::Heading { level, content, label, align } => {
+                if *align != Align::None {
+                    let _ = writeln!(self.out, "#align({})[", align.name());
+                }
                 for _ in 0..*level {
                     self.out.push('=');
                 }
@@ -249,6 +252,9 @@ impl<'a> Writer<'a> {
                     self.label_spots.insert(b.span.start, self.out.len());
                 }
                 self.label(label);
+                if *align != Align::None {
+                    self.out.push_str("\n];");
+                }
                 self.out.push_str("\n\n");
             }
             BlockKind::Figure { image, label } => {
@@ -987,6 +993,7 @@ mod tests {
     #[test]
     fn lists_use_functions() {
         assert_eq!(body("<p align=\"right\">*Me*</p>"), "#align(right)[#emph[Me];];");
+        assert_eq!(body("<h1 align=\"center\">App</h1>"), "#align(center)[\n= App\n];");
         assert_eq!(
             body("- a\n- [x] b\n  - c\n  - [ ] d"),
             "#list(tight: true, marker: [], [#rinee-bullet(0); a], [#rinee-task(true); b\n\n#list(tight: true, \
