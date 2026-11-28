@@ -1446,6 +1446,24 @@ try {
     console.log(ok ? "  ok  <span style=color> and <font color> color their text" : `FAIL  color tags (${shown})`);
   }
 
+  {
+    // Increase Contrast and Reduce Motion, in both themes.
+    const muted = "getComputedStyle(document.documentElement).getPropertyValue('--muted').trim()";
+    const plain = await evaluate(muted);
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-contrast", value: "more" }, { name: "prefers-reduced-motion", value: "reduce" }] });
+    const light = await evaluate(muted);
+    await evaluate("document.documentElement.setAttribute('data-theme', 'dark')");
+    const dark = await evaluate(muted);
+    await evaluate("document.documentElement.removeAttribute('data-theme')");
+    const fade = "(e => { e.classList.add('focus'); const t = getComputedStyle(e.querySelector('.b')).transitionDuration; e.classList.remove('focus'); return t; })(document.querySelector('.editor'))";
+    const still = await evaluate(fade);
+    await send("Emulation.setEmulatedMedia", { features: [] });
+    const fades = await evaluate(fade);
+    const ok = plain === "#8b949e" && light === "#57606a" && dark === "#adb5bd" && still === "0s" && fades === "0.2s";
+    results.push(ok);
+    console.log(ok ? "  ok  Increase Contrast strengthens faint text; Reduce Motion stops the fade" : `FAIL  contrast/motion (${plain} ${light} ${dark} ${still} ${fades})`);
+  }
+
   console.log("export");
   {
     await reloadApp();

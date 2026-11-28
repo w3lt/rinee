@@ -69,6 +69,25 @@
   --diagram-filter: invert(0.88) hue-rotate(180deg);
 }
 
+/* Increase Contrast (macOS) or a high-contrast preference: markers,
+   placeholders and the status bar read at 6:1 or better, and lines at 3:1. */
+@media (prefers-contrast: more) {
+  :root {
+    --muted: #57606a;
+    --faint: #8c959f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --muted: #adb5bd;
+      --faint: #6e7681;
+    }
+  }
+  :root[data-theme="dark"] {
+    --muted: #adb5bd;
+    --faint: #6e7681;
+  }
+}
+
 * {
   box-sizing: border-box;
 }
@@ -119,6 +138,12 @@ body {
 }
 .editor.focus > .b:not(.on) {
   opacity: 0.3;
+}
+/* Reduce Motion: it dims at once instead of fading. */
+@media (prefers-reduced-motion: reduce) {
+  .editor.focus > .b {
+    transition: none;
+  }
 }
 
 /* ---- reference completion ---- */
