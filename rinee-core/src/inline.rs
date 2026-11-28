@@ -493,7 +493,9 @@ impl<'a> Parser<'a> {
             return end;
         }
         // A <span> that colors is a color, else plain.
-        if let Some(end) = self.color_tag(i).or_else(|| self.link_tag(i)).or_else(|| self.plain_tag(i)) {
+        if let Some(end) =
+            self.color_tag(i).or_else(|| self.link_tag(i)).or_else(|| self.plain_tag(i)).or_else(|| self.q_tag(i))
+        {
             return end;
         }
         if let Some((len, image)) = img_tag(&self.v[i..]).or_else(|| picture_tag(&self.v[i..])) {
@@ -621,6 +623,22 @@ impl<'a> Parser<'a> {
         }
         self.node(InlineKind::Tag, to..to + close.len());
         Some(to + close.len())
+    }
+
+    /// `<q>…</q>`: what it holds, in the quotation marks a browser draws
+    /// for its tags. Unclosed, the tag is text.
+    fn q_tag(&mut self, i: usize) -> Option<usize> {
+        let (open_len, _) = open_tag(&self.v[i..], "q")?;
+        let from = i + open_len;
+        // Lowercasing ASCII keeps every byte where it was.
+        let to = from + self.v[from..].to_ascii_lowercase().find("</q>")?;
+        let content = Parser { v: &self.v[..to], toks: Vec::new(), defs: self.defs }.run(from);
+        self.node(InlineKind::Emoji("\u{201c}".to_owned()), i..from);
+        for inline in content {
+            self.node(inline.kind, inline.span);
+        }
+        self.node(InlineKind::Emoji("\u{201d}".to_owned()), to..to + 4);
+        Some(to + 4)
     }
 
     /// `<a href="…">…</a>`, as READMEs link: a link to its `href`.
@@ -1328,6 +1346,15 @@ mod tests {
         // A colored span stays a color; unclosed, a tag is text.
         assert!(matches!(parse("<span style=\"color:red\">r</span>")[0].kind, InlineKind::Color { .. }));
         assert_eq!(crate::ast::plain_text(&parse("<small>x")), "<small>x");
+    }
+
+    #[test]
+    fn q_tags_are_quoted() {
+        assert_eq!(show(&parse("He said <q>go *now*</q>.")), "He said <emoji “>go <em now><emoji ”>.");
+        assert_eq!(show(&parse("<Q cite=\"u\">x</Q>")), "<emoji “>x<emoji ”>");
+        // Unclosed, or a longer name: text.
+        assert_eq!(show(&parse("<q>x")), "<q>x");
+        assert!(!show(&parse("<quote>x</quote>")).contains("emoji"));
     }
 
     #[test]

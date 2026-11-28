@@ -1154,6 +1154,7 @@ mod tests {
             "<table>\n<tr><th>A</th><th>B</th></tr>\n<tr><td colspan=2>*x*</td></tr>\n</table>\n\nz",
             "<center>\n\n**c**\n\n</center>\n\n<center>x</center>",
             "<pre>\n  a &lt; b\n</pre>\n\n<pre><code>x</code></pre>",
+            "<q>a **b**</q> <q>",
             "<abbr title=\"t\">A</abbr> <small>**b**</small> <span>",
             "Tom &amp; Jerry&nbsp;&copy; &bogus; <code>&lt;a&gt;</code> <code>",
             "<picture>\n  <source srcset=\"d.png\">\n  <img alt=\"L\" src=\"l.png\">\n</picture>\n\nx <picture><img src=\"a.png\"></picture> y",

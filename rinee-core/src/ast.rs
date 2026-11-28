@@ -294,7 +294,8 @@ pub enum InlineKind {
     Text(String),
     /// A backslash escape; the span covers the backslash too.
     Escape(char),
-    /// `:tada:`, a GitHub emoji shortcode: the emoji it names.
+    /// `:tada:`, a GitHub emoji shortcode: the emoji it names. Also the
+    /// tags of a `<q>`: the quotation marks a browser draws for them.
     Emoji(String),
     /// `<a name="x"></a>` (or `id`), as READMEs mark a place for `#x`
     /// links: nothing to see; the links go to its heading.
