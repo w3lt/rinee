@@ -355,6 +355,16 @@ try {
   await test("types after math", "$x$|", () => type(" y"), "$x$ y|");
   await test("types in table source", "| a |\n|---|\n| 1‸ |", () => type("2"), "| a |\n|---|\n| 12‸ |");
   await test("types in callout", "::: note\nab|\n:::", () => type("c"), "::: note\nabc|\n:::");
+  await test("a GitHub alert is a callout; Enter goes on with its >", "> [!TIP]\n> Use *this*.\n>\n> Two.\n\nEnd|", async () => {
+    // Away from the caret, its markers are hidden and its name shown.
+    const shown = await evaluate("(b => b && [b.innerText.trim(), getComputedStyle(b.querySelector('.chead'), '::before').content].join('|'))(document.querySelector('.editor .b.callout.tip'))");
+    if (shown !== 'Use this.\n\nTwo.|"Tip"') throw new Error(`shown as ${JSON.stringify(shown)}`);
+    await key("ArrowUp");
+    await key("ArrowUp");
+    await key("End");
+    await key("Enter");
+    await type("x");
+  }, "> [!TIP]\n> Use *this*.\n>\n> Two.\n> x|\n\nEnd");
   await test("tab walks table cells and adds a row", "| a‸ | b |\n|---|---|\n| 1 | 2 |", async () => {
     await key("Tab");
     await type("B");

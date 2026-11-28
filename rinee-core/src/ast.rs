@@ -68,6 +68,8 @@ pub enum BlockKind {
         title: Vec<Inline>,
         label: Option<String>,
         blocks: Vec<Block>,
+        /// Written as a GitHub alert, `> [!NOTE]`, each line a quote's.
+        alert: bool,
     },
     FootnoteDef {
         id: String,

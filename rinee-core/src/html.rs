@@ -458,8 +458,8 @@ impl Renderer<'_> {
                     self.table(t, &b.span, num.as_deref());
                 }
             }
-            BlockKind::Container { kind, title, blocks, .. } => {
-                self.container(*kind, title, blocks, &b.span, num.as_deref())
+            BlockKind::Container { kind, title, blocks, alert, .. } => {
+                self.container(*kind, title, blocks, &b.span, num.as_deref(), *alert)
             }
             BlockKind::FootnoteDef { id, blocks } => {
                 let body_start = blocks.first().map_or(b.span.end, |f| f.span.start);
@@ -506,7 +506,17 @@ impl Renderer<'_> {
         self.out.push_str("</span>");
     }
 
-    fn container(&mut self, kind: ContainerKind, title: &[Inline], blocks: &[Block], span: &Span, num: Option<&str>) {
+    /// A `:::` container, or an `alert` (`> [!NOTE]`), whose lines' `>`
+    /// are markers as in a quote and which has no closing line.
+    fn container(
+        &mut self,
+        kind: ContainerKind,
+        title: &[Inline],
+        blocks: &[Block],
+        span: &Span,
+        num: Option<&str>,
+        alert: bool,
+    ) {
         let open_end = self.src[span.start..span.end].find('\n').map_or(span.end, |p| span.start + p);
         // The closing `:::` line, with the newline before it.
         let close_start = self.src[span.start..span.end]
@@ -514,7 +524,8 @@ impl Renderer<'_> {
             .map(|p| span.start + p)
             .filter(|&p| {
                 let last = self.src[p + 1..span.end].trim();
-                p >= open_end && last.len() >= 3 && last.bytes().all(|c| c == b':')
+                // An alert ends with its last line.
+                !alert && p >= open_end && last.len() >= 3 && last.bytes().all(|c| c == b':')
             })
             .unwrap_or(span.end);
         let name = escape(num.unwrap_or(kind.display_name()));
@@ -526,8 +537,9 @@ impl Renderer<'_> {
         self.inlines(title, span.start..open_end, Gap::Marker);
         self.out.push_str("</span>");
         let body_end = blocks.last().map_or(open_end, |b| b.span.end).max(open_end).min(close_start);
-        self.blocks(blocks, open_end..body_end, Gap::Plain);
-        self.gap(body_end..close_start, Gap::Plain);
+        let body = if alert { Gap::Marker } else { Gap::Plain };
+        self.blocks(blocks, open_end..body_end, body);
+        self.gap(body_end..close_start, body);
         self.gap(close_start..span.end, Gap::MarkerLines);
     }
 
@@ -1088,6 +1100,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn alerts_tile_and_are_callouts() {
+        for src in [
+            "> [!NOTE]\n> Use *this*.\n>\n> Two.",
+            "> [!TIP] Better {#tip-a}\n> a\nlazy",
+            "> [!WARNING]",
+            "x\n\n> [!caution]\n> - a\n",
+        ] {
+            let mut positions: Vec<usize> = src.char_indices().map(|(i, _)| i).collect();
+            positions.push(src.len());
+            for p in positions {
+                assert_tiles(src, p..p, &All);
+            }
+        }
+        let view = render("> [!TIP]\n> a", &parse("> [!TIP]\n> a"), 0..0, &NoResources);
+        assert!(view[0].html.contains("callout tip"), "{}", view[0].html);
     }
 
     #[test]

@@ -410,7 +410,7 @@ impl Writer<'_> {
                 self.out.push_str("</dl>\n");
             }
             BlockKind::Table(t) => self.table(t, num.as_deref()),
-            BlockKind::Container { kind, title, label, blocks } => self.container(*kind, title, label, blocks, num),
+            BlockKind::Container { kind, title, label, blocks, .. } => self.container(*kind, title, label, blocks, num),
             // Written at the end, in reference order.
             BlockKind::FootnoteDef { .. } => {}
             BlockKind::ThematicBreak => self.out.push_str("<hr>\n"),

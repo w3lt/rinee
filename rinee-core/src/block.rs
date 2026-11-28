@@ -370,7 +370,7 @@ impl<'a> BlockParser<'a> {
             None => (lines.len(), lines.len(), lines.last().map_or(open.end(), |l| l.end())),
         };
         let blocks = self.blocks(&lines[i + 1..inner_end]);
-        let kind = BlockKind::Container { kind, title, label, blocks };
+        let kind = BlockKind::Container { kind, title, label, blocks, alert: false };
         Some((Block { kind, span: open.start..end }, next))
     }
 
@@ -420,9 +420,33 @@ impl<'a> BlockParser<'a> {
             }
             j += 1;
         }
-        let blocks = self.blocks(&inner);
         let span = lines[i].start..lines[j - 1].end();
+        if let Some((kind, title, label)) = inner.first().and_then(|l| self.alert_head(*l)) {
+            let blocks = self.blocks(&inner[1..]);
+            let kind = BlockKind::Container { kind, title, label, blocks, alert: true };
+            return Some((Block { kind, span }, j));
+        }
+        let blocks = self.blocks(&inner);
         Some((Block { kind: BlockKind::Quote(blocks), span }, j))
+    }
+
+    /// A quote's first line `[!NOTE]` (`TIP`, `IMPORTANT`, `WARNING`, or
+    /// `CAUTION`, a warning), as GitHub marks an alert: the callout's kind,
+    /// and the title and label written after it, as Obsidian allows.
+    fn alert_head(&self, line: Line<'a>) -> Option<(ContainerKind, Vec<Inline>, Option<String>)> {
+        let t = line.text.trim_start();
+        let lead = line.text.len() - t.len();
+        let rest = t.strip_prefix("[!")?;
+        let close = rest.find(']')?;
+        let name = &rest[..close];
+        let kind = if name.eq_ignore_ascii_case("caution") {
+            ContainerKind::Warning
+        } else {
+            ContainerKind::from_name(name).filter(|k| k.is_callout())?
+        };
+        let (title_span, label) = split_label(line.skip(lead + 2 + close + 1).trimmed_span(), self.src);
+        let title = if title_span.is_empty() { Vec::new() } else { self.inlines(&[title_span]) };
+        Some((kind, title, label))
     }
 
     fn list(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
@@ -1029,7 +1053,7 @@ mod tests {
     #[test]
     fn containers_nest() {
         let b = blocks("::: theorem Pythagoras {#thm-p}\nText\n::: proof\nObvious.\n:::\n:::\nafter");
-        let BlockKind::Container { kind, title, label, blocks } = &b[0].kind else { panic!() };
+        let BlockKind::Container { kind, title, label, blocks, .. } = &b[0].kind else { panic!() };
         assert_eq!(*kind, ContainerKind::Theorem);
         assert_eq!(text_of(title), "Pythagoras");
         assert_eq!(label.as_deref(), Some("thm-p"));
@@ -1122,6 +1146,25 @@ mod tests {
         let BlockKind::Paragraph(last) = &b.last().unwrap().kind else { panic!() };
         assert_eq!(text_of(last), "[code] [para]");
         assert!(matches!(&b[6].kind, BlockKind::Paragraph(_)));
+    }
+
+    #[test]
+    fn github_alerts_are_callouts() {
+        let b = blocks("> [!NOTE]\n> Use *this*.\n>\n> Two.\n\nAfter");
+        let BlockKind::Container { kind, title, blocks: inner, alert, .. } = &b[0].kind else { panic!("{b:?}") };
+        assert!(*alert && *kind == ContainerKind::Note && title.is_empty() && inner.len() == 2, "{b:?}");
+        assert_eq!(b[0].span, 0..32);
+        // A title and label after it; CAUTION is a warning; any case.
+        let b = blocks("> [!caution] Hot {#w-hot}\n> Careful.");
+        let BlockKind::Container { kind, title, label, .. } = &b[0].kind else { panic!("{b:?}") };
+        assert_eq!(
+            (*kind, plain_text(title), label.as_deref()),
+            (ContainerKind::Warning, "Hot".to_owned(), Some("w-hot"))
+        );
+        // Not an alert: other names, theorem kinds, not on the first line.
+        for src in ["> [!FOO]\n> a", "> [!THEOREM]\n> a", "> a\n> [!NOTE]", "> [NOTE]"] {
+            assert!(matches!(blocks(src)[0].kind, BlockKind::Quote(_)), "{src}");
+        }
     }
 
     #[test]

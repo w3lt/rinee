@@ -309,7 +309,7 @@ impl<'a> Writer<'a> {
                 self.out.push_str(");\n\n");
             }
             BlockKind::Table(t) => self.table(t),
-            BlockKind::Container { kind, title, label, blocks } => self.container(*kind, title, label, blocks),
+            BlockKind::Container { kind, title, label, blocks, .. } => self.container(*kind, title, label, blocks),
             BlockKind::FootnoteDef { .. } => {}
             BlockKind::ThematicBreak => self.out.push_str("#rinee-rule();\n\n"),
             // Weak: none at the top of a page, as after the contents.

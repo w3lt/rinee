@@ -135,6 +135,8 @@ impl Writer<'_> {
     fn blocks(&self, blocks: &[Block], edits: &mut Vec<(Span, String)>) {
         for b in blocks {
             match &b.kind {
+                // Already one: as written.
+                BlockKind::Container { blocks: inner, alert: true, .. } => self.blocks(inner, edits),
                 BlockKind::Container { kind, title, blocks: inner, .. } => {
                     self.blocks(inner, edits);
                     let text = self.container(b, *kind, title, inner, edits);
@@ -470,6 +472,8 @@ mod tests {
             "> **Theorem 1 (Pythagoras).**\n>\n> $`a^{2} + b^{2} = c^{2}`$\n\nBy Theorem 1.\n"
         );
         assert_eq!(md("::: proof\nClear.\n:::\n"), "> *Proof.*\n>\n> Clear. ∎\n");
+        // One written as an alert stays as written.
+        assert_eq!(md("> [!NOTE]\n> Use ==this==.\n"), "> [!NOTE]\n> Use <mark>this</mark>.\n");
         assert_eq!(md("One.\n\n\\newpage\n\nTwo.\n"), "One.\n\nTwo.\n");
     }
 

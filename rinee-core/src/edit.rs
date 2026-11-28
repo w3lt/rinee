@@ -756,6 +756,8 @@ fn context(blocks: &[Block], caret: usize) -> Option<Ctx> {
             BlockKind::MathBlock { .. } if caret > b.span.start => Some(Ctx::Math),
             BlockKind::Table(_) => Some(Ctx::Table),
             BlockKind::Quote(inner) => context(inner, caret).or(Some(Ctx::Continuation)),
+            // Lines go on with `> ` in an alert.
+            BlockKind::Container { blocks, alert: true, .. } => context(blocks, caret).or(Some(Ctx::Continuation)),
             BlockKind::Container { blocks, .. } | BlockKind::FootnoteDef { blocks, .. } => context(blocks, caret),
             BlockKind::List(l) => l
                 .items
@@ -1998,6 +2000,9 @@ mod tests {
         assert_eq!(enter("\n\n>|"), "\n\n|");
         assert_eq!(enter(">é|"), ">é\n> |");
         assert_eq!(enter(">a|"), ">a\n> |");
+        // In a GitHub alert too.
+        assert_eq!(enter("> [!NOTE]\n> a|"), "> [!NOTE]\n> a\n> |");
+        assert_eq!(enter("> [!NOTE]\n> a\n> |"), "> [!NOTE]\n> a\n|");
     }
 
     #[test]
