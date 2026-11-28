@@ -244,6 +244,7 @@ impl<'a> BlockParser<'a> {
         self.fenced_code(lines, i)
             .or_else(|| self.math_block(lines, i))
             .or_else(|| self.container(lines, i))
+            .or_else(|| self.details(lines, i))
             .or_else(|| self.heading(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| thematic_break(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| page_break(lines[i]).map(|b| (b, i + 1)))
@@ -370,7 +371,7 @@ impl<'a> BlockParser<'a> {
             None => (lines.len(), lines.len(), lines.last().map_or(open.end(), |l| l.end())),
         };
         let blocks = self.blocks(&lines[i + 1..inner_end]);
-        let kind = BlockKind::Container { kind, title, label, blocks, alert: false };
+        let kind = BlockKind::Container { kind, title, label, blocks, fence: Fence::Colons };
         Some((Block { kind, span: open.start..end }, next))
     }
 
@@ -423,11 +424,69 @@ impl<'a> BlockParser<'a> {
         let span = lines[i].start..lines[j - 1].end();
         if let Some((kind, title, label)) = inner.first().and_then(|l| self.alert_head(*l)) {
             let blocks = self.blocks(&inner[1..]);
-            let kind = BlockKind::Container { kind, title, label, blocks, alert: true };
+            let kind = BlockKind::Container { kind, title, label, blocks, fence: Fence::Alert };
             return Some((Block { kind, span }, j));
         }
         let blocks = self.blocks(&inner);
         Some((Block { kind: BlockKind::Quote(blocks), span }, j))
+    }
+
+    /// `<details>` (or `<details open>`), as READMEs fold a section away:
+    /// its `<summary>`, on that line or the next, is the title, and it ends
+    /// at the `</details>` line that matches. Unclosed, it is text.
+    fn details(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let open = lines[i].block_start()?;
+        let lower = open.text.to_ascii_lowercase();
+        let after = if lower.starts_with("<details>") {
+            9
+        } else if lower.starts_with("<details ") {
+            lower.find('>')? + 1
+        } else {
+            return None;
+        };
+        let mut depth = 0usize;
+        let close = (i + 1..lines.len()).find(|&j| {
+            let t = lines[j].text.trim().to_ascii_lowercase();
+            if t.starts_with("<details") {
+                depth += 1;
+            } else if t == "</details>" {
+                if depth == 0 {
+                    return true;
+                }
+                depth -= 1;
+            }
+            false
+        })?;
+        // The summary: after `<details>`, or alone on the next line.
+        let summary = |line: Line<'a>| -> Option<Span> {
+            let t = line.text.trim_start();
+            let lead = line.text.len() - t.len();
+            let lower = t.to_ascii_lowercase();
+            let rest = lower.strip_prefix("<summary>")?;
+            let end = rest.find("</summary>")?;
+            rest[end + 10..].trim().is_empty().then_some(())?;
+            Some(line.skip(lead + 9).start..line.start + lead + 9 + end)
+        };
+        let (title_span, body_from) = match summary(open.skip(after)) {
+            Some(s) => (Some(s), i + 1),
+            None if open.text[after..].trim().is_empty() => match lines.get(i + 1).filter(|_| i + 1 < close) {
+                Some(&next) => summary(next).map_or((None, i + 1), |s| (Some(s), i + 2)),
+                None => (None, i + 1),
+            },
+            None => return None,
+        };
+        let title = match title_span {
+            Some(s) => {
+                let t = &self.src[s.clone()];
+                let s = s.start + (t.len() - t.trim_start().len())..s.end - (t.len() - t.trim_end().len());
+                if s.is_empty() { Vec::new() } else { self.inlines(&[s]) }
+            }
+            None => Vec::new(),
+        };
+        let blocks = self.blocks(&lines[body_from..close]);
+        let kind =
+            BlockKind::Container { kind: ContainerKind::Details, title, label: None, blocks, fence: Fence::Details };
+        Some((Block { kind, span: lines[i].start..lines[close].end() }, close + 1))
     }
 
     /// A quote's first line `[!NOTE]` (`TIP`, `IMPORTANT`, `WARNING`,
@@ -439,7 +498,7 @@ impl<'a> BlockParser<'a> {
         let rest = t.strip_prefix("[!")?;
         let close = rest.find(']')?;
         let name = &rest[..close];
-        let kind = ContainerKind::from_name(name).filter(|k| k.is_callout())?;
+        let kind = ContainerKind::from_name(name).filter(|k| k.is_callout() && *k != ContainerKind::Details)?;
         let (title_span, label) = split_label(line.skip(lead + 2 + close + 1).trimmed_span(), self.src);
         let title = if title_span.is_empty() { Vec::new() } else { self.inlines(&[title_span]) };
         Some((kind, title, label))
@@ -1145,10 +1204,39 @@ mod tests {
     }
 
     #[test]
+    fn details_fold_a_section() {
+        let summary = |src: &str| match &blocks(src)[0].kind {
+            BlockKind::Container {
+                kind: ContainerKind::Details, title, blocks: inner, fence: Fence::Details, ..
+            } => Some((plain_text(title), inner.len())),
+            _ => None,
+        };
+        let s = |t: &str, n| Some((t.to_owned(), n));
+        assert_eq!(
+            summary("<details>\n<summary>How to *install*</summary>\n\nRun it.\n\n- a\n</details>"),
+            s("How to install", 2)
+        );
+        assert_eq!(summary("<details open><summary>Inline</summary>\nBody\n</details>\n\nAfter"), s("Inline", 1));
+        assert_eq!(summary("<DETAILS>\nNo summary.\n</DETAILS>"), s("", 1));
+        // A nested one closes first.
+        let b = blocks("<details>\n<summary>Out</summary>\n<details>\nIn\n</details>\n</details>\nAfter");
+        assert_eq!((b.len(), b[0].span.end), (2, 67));
+        // Unclosed, or not a details tag: text.
+        for src in
+            ["<details>\n<summary>x</summary>\nno end", "<detailsx>\n</details>", "<details> trailing\n</details>"]
+        {
+            assert_eq!(summary(src), None, "{src}");
+        }
+    }
+
+    #[test]
     fn github_alerts_are_callouts() {
         let b = blocks("> [!NOTE]\n> Use *this*.\n>\n> Two.\n\nAfter");
-        let BlockKind::Container { kind, title, blocks: inner, alert, .. } = &b[0].kind else { panic!("{b:?}") };
-        assert!(*alert && *kind == ContainerKind::Note && title.is_empty() && inner.len() == 2, "{b:?}");
+        let BlockKind::Container { kind, title, blocks: inner, fence, .. } = &b[0].kind else { panic!("{b:?}") };
+        assert!(
+            *fence == Fence::Alert && *kind == ContainerKind::Note && title.is_empty() && inner.len() == 2,
+            "{b:?}"
+        );
         assert_eq!(b[0].span, 0..32);
         // A title and label after it; any case.
         let b = blocks("> [!caution] Hot {#w-hot}\n> Careful.");

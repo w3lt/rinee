@@ -639,14 +639,20 @@ impl<'a> Writer<'a> {
                     ContainerKind::Tip => "059669",
                     ContainerKind::Warning => "D97706",
                     ContainerKind::Caution => "DC2626",
+                    ContainerKind::Details => "57606A",
                     _ => "7C3AED",
                 });
                 let cx = Context { callout: callout.or(cx.callout), ..cx };
                 let _ = write!(self.body, "<w:p><w:pPr>{}</w:pPr>", paragraph_props(style, cx, true));
                 let name = self.numbering.blocks.get(&b.span.start).cloned();
                 let name = name.unwrap_or_else(|| kind.display_name().to_owned());
-                run(&mut self.body, &name, &Fmt { bold: true, ..Fmt::default() });
-                if !title.is_empty() {
+                if *kind == ContainerKind::Details && !title.is_empty() {
+                    // Headed by its summary alone.
+                    self.inlines(title, &Fmt { bold: true, ..Fmt::default() });
+                } else {
+                    run(&mut self.body, &name, &Fmt { bold: true, ..Fmt::default() });
+                }
+                if !title.is_empty() && *kind != ContainerKind::Details {
                     run(&mut self.body, if callout.is_some() { ": " } else { " (" }, &Fmt::default());
                     self.inlines(title, &Fmt::default());
                     if callout.is_none() {
@@ -1543,6 +1549,12 @@ mod tests {
         assert!(d.contains(&format!("<w:keepNext/>{tip}</w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">Tip</w:t></w:r><w:r><w:t xml:space=\"preserve\">: </w:t></w:r><w:r><w:t xml:space=\"preserve\">Speed")), "{d}");
         assert!(d.contains(&format!("<w:pPr>{tip}</w:pPr><w:r><w:t xml:space=\"preserve\">Cache it.")), "{d}");
         assert!(d.contains("<w:t xml:space=\"preserve\">Proof</w:t></w:r></w:p>"), "{d}");
+        // A `<details>` is headed by its summary alone.
+        let folded = document("<details>\n<summary>More</summary>\n\nText.\n</details>");
+        assert!(
+            folded.contains("<w:t xml:space=\"preserve\">More</w:t></w:r></w:p>") && !folded.contains(">Details<"),
+            "{folded}"
+        );
         // Callouts one after another stay two boxes: an empty line between.
         let two = document("::: note\nA.\n:::\n\n::: note\nB.\n:::\n\nText.");
         assert_eq!(two.matches("w:lineRule=\"exact\"/></w:pPr></w:p>").count(), 1, "{two}");

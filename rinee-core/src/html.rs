@@ -458,8 +458,8 @@ impl Renderer<'_> {
                     self.table(t, &b.span, num.as_deref());
                 }
             }
-            BlockKind::Container { kind, title, blocks, alert, .. } => {
-                self.container(*kind, title, blocks, &b.span, num.as_deref(), *alert)
+            BlockKind::Container { kind, title, blocks, fence, .. } => {
+                self.container(*kind, title, blocks, &b.span, num.as_deref(), *fence)
             }
             BlockKind::FootnoteDef { id, blocks } => {
                 let body_start = blocks.first().map_or(b.span.end, |f| f.span.start);
@@ -507,7 +507,8 @@ impl Renderer<'_> {
     }
 
     /// A `:::` container, or an `alert` (`> [!NOTE]`), whose lines' `>`
-    /// are markers as in a quote and which has no closing line.
+    /// are markers as in a quote and which has no closing line, or a
+    /// `<details>`, headed by its summary.
     fn container(
         &mut self,
         kind: ContainerKind,
@@ -515,17 +516,29 @@ impl Renderer<'_> {
         blocks: &[Block],
         span: &Span,
         num: Option<&str>,
-        alert: bool,
+        fence: Fence,
     ) {
-        let open_end = self.src[span.start..span.end].find('\n').map_or(span.end, |p| span.start + p);
-        // The closing `:::` line, with the newline before it.
+        let line_end = |p: usize| self.src[p..span.end].find('\n').map_or(span.end, |q| p + q);
+        // The head: the first line, or a `<details>`' summary line too.
+        let (head_start, open_end) = match (fence, title.first(), title.last()) {
+            (Fence::Details, Some(first), Some(last)) => {
+                (self.src[..first.span.start].rfind('\n').map_or(0, |q| q + 1).max(span.start), line_end(last.span.end))
+            }
+            _ => (span.start, line_end(span.start)),
+        };
+        // The closing `:::` or `</details>` line, with the newline before it.
         let close_start = self.src[span.start..span.end]
             .rfind('\n')
             .map(|p| span.start + p)
             .filter(|&p| {
                 let last = self.src[p + 1..span.end].trim();
-                // An alert ends with its last line.
-                !alert && p >= open_end && last.len() >= 3 && last.bytes().all(|c| c == b':')
+                p >= open_end
+                    && match fence {
+                        Fence::Colons => last.len() >= 3 && last.bytes().all(|c| c == b':'),
+                        // An alert ends with its last line.
+                        Fence::Alert => false,
+                        Fence::Details => last.eq_ignore_ascii_case("</details>"),
+                    }
             })
             .unwrap_or(span.end);
         let name = escape(num.unwrap_or(kind.display_name()));
@@ -534,10 +547,11 @@ impl Renderer<'_> {
             "<span class=\"chead{}\" data-name=\"{name}\">",
             if title.is_empty() { " untitled" } else { "" }
         );
-        self.inlines(title, span.start..open_end, Gap::Marker);
+        self.gap(span.start..head_start, Gap::MarkerLines);
+        self.inlines(title, head_start..open_end, Gap::Marker);
         self.out.push_str("</span>");
         let body_end = blocks.last().map_or(open_end, |b| b.span.end).max(open_end).min(close_start);
-        let body = if alert { Gap::Marker } else { Gap::Plain };
+        let body = if fence == Fence::Alert { Gap::Marker } else { Gap::Plain };
         self.blocks(blocks, open_end..body_end, body);
         self.gap(body_end..close_start, body);
         self.gap(close_start..span.end, Gap::MarkerLines);
@@ -1105,6 +1119,9 @@ mod tests {
     #[test]
     fn alerts_tile_and_are_callouts() {
         for src in [
+            "<details>\n<summary>How *to*</summary>\n\nRun.\n</details>",
+            "<details open><summary>S</summary>\nB\n</details>\n\nx",
+            "<details>\nNo summary.\n</details>",
             "> [!NOTE]\n> Use *this*.\n>\n> Two.",
             "> [!TIP] Better {#tip-a}\n> a\nlazy",
             "> [!WARNING]",

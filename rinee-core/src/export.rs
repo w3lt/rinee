@@ -432,6 +432,19 @@ impl Writer<'_> {
         num: Option<String>,
     ) {
         let id = label.as_ref().map(|l| format!(" id=\"{}\"", escape(l))).unwrap_or_default();
+        if kind == ContainerKind::Details {
+            // Folded, as on GitHub.
+            let _ = write!(self.out, "<details{id}><summary>");
+            if title.is_empty() {
+                self.out.push_str(kind.display_name());
+            } else {
+                self.inlines(title);
+            }
+            self.out.push_str("</summary>\n");
+            self.blocks(blocks);
+            self.out.push_str("</details>\n");
+            return;
+        }
         let color = match kind {
             ContainerKind::Note => "#2563eb",
             ContainerKind::Tip => "#059669",
@@ -832,6 +845,18 @@ mod tests {
         let page = to_html_page(&parse("[a](#next-steps) [b](#plan) [c](#gone)\n\n# Next steps {#plan}\n"), &Plain);
         assert!(page.contains("<a href=\"#plan\">a</a> <a href=\"#plan\">b</a> <a href=\"#gone\">c</a>"), "{page}");
         assert!(page.contains("<h1 id=\"plan\">"), "{page}");
+    }
+
+    #[test]
+    fn details_stay_folded() {
+        let html = to_html(&parse(
+            "<details>\n<summary>How to *install*</summary>\n\nRun it.\n</details>\n\n<details>\nX\n</details>",
+        ));
+        assert!(
+            html.contains("<details><summary>How to <em>install</em></summary>\n<p>Run it.</p>\n</details>"),
+            "{html}"
+        );
+        assert!(html.contains("<details><summary>Details</summary>"), "{html}");
     }
 
     #[test]

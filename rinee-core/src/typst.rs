@@ -799,9 +799,9 @@ const PREAMBLE: &str = r##"#set par(justify: true, leading: 0.7em, spacing: 1.2e
 
 #let rinee-callout-colors = (
   note: rgb("#2563eb"), tip: rgb("#059669"), warning: rgb("#d97706"), important: rgb("#7c3aed"),
-  caution: rgb("#dc2626"),
+  caution: rgb("#dc2626"), details: rgb("#57606a"),
 )
-#let rinee-callout-names = (note: "Note", tip: "Tip", warning: "Warning", important: "Important", caution: "Caution")
+#let rinee-callout-names = (note: "Note", tip: "Tip", warning: "Warning", important: "Important", caution: "Caution", details: "Details")
 
 #let rinee-callout(kind, title, body) = {
   let c = rinee-callout-colors.at(kind)

@@ -571,6 +571,7 @@ kbd.i {
 .b.callout.warning { border-color: var(--warning); background: color-mix(in srgb, var(--warning) 8%, var(--bg)); }
 .b.callout.important { border-color: var(--important); background: color-mix(in srgb, var(--important) 7%, var(--bg)); }
 .b.callout.caution { border-color: var(--caution); background: color-mix(in srgb, var(--caution) 7%, var(--bg)); }
+.b.callout.details { border-color: var(--muted); background: color-mix(in srgb, var(--muted) 8%, var(--bg)); }
 .callout > .chead {
   font-weight: 700;
   color: var(--note);
@@ -579,6 +580,7 @@ kbd.i {
 .callout.warning > .chead { color: var(--warning); }
 .callout.important > .chead { color: var(--important); }
 .callout.caution > .chead { color: var(--caution); }
+.callout.details > .chead { color: var(--fg); }
 .b:not(.on) > .chead.untitled::before {
   content: attr(data-name);
 }

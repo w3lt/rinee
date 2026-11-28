@@ -757,7 +757,9 @@ fn context(blocks: &[Block], caret: usize) -> Option<Ctx> {
             BlockKind::Table(_) => Some(Ctx::Table),
             BlockKind::Quote(inner) => context(inner, caret).or(Some(Ctx::Continuation)),
             // Lines go on with `> ` in an alert.
-            BlockKind::Container { blocks, alert: true, .. } => context(blocks, caret).or(Some(Ctx::Continuation)),
+            BlockKind::Container { blocks, fence: crate::ast::Fence::Alert, .. } => {
+                context(blocks, caret).or(Some(Ctx::Continuation))
+            }
             BlockKind::Container { blocks, .. } | BlockKind::FootnoteDef { blocks, .. } => context(blocks, caret),
             BlockKind::List(l) => l
                 .items

@@ -68,8 +68,8 @@ pub enum BlockKind {
         title: Vec<Inline>,
         label: Option<String>,
         blocks: Vec<Block>,
-        /// Written as a GitHub alert, `> [!NOTE]`, each line a quote's.
-        alert: bool,
+        /// How it is written.
+        fence: Fence,
     },
     FootnoteDef {
         id: String,
@@ -172,6 +172,17 @@ pub enum Merge {
     Up,
 }
 
+/// How a container is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fence {
+    /// `::: note` … `:::`.
+    Colons,
+    /// A GitHub alert, `> [!NOTE]`, each line a quote's.
+    Alert,
+    /// HTML's `<details>`, with an optional `<summary>`, to `</details>`.
+    Details,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ContainerKind {
     Note,
@@ -179,6 +190,8 @@ pub enum ContainerKind {
     Warning,
     Important,
     Caution,
+    /// A section a reader can fold away: `<details>`.
+    Details,
     Theorem,
     Lemma,
     Definition,
@@ -187,12 +200,13 @@ pub enum ContainerKind {
 }
 
 impl ContainerKind {
-    pub const ALL: [ContainerKind; 10] = [
+    pub const ALL: [ContainerKind; 11] = [
         Self::Note,
         Self::Tip,
         Self::Warning,
         Self::Important,
         Self::Caution,
+        Self::Details,
         Self::Theorem,
         Self::Lemma,
         Self::Definition,
@@ -207,6 +221,7 @@ impl ContainerKind {
             Self::Warning => "warning",
             Self::Important => "important",
             Self::Caution => "caution",
+            Self::Details => "details",
             Self::Theorem => "theorem",
             Self::Lemma => "lemma",
             Self::Definition => "definition",
@@ -227,6 +242,7 @@ impl ContainerKind {
             Self::Warning => "Warning",
             Self::Important => "Important",
             Self::Caution => "Caution",
+            Self::Details => "Details",
             Self::Theorem => "Theorem",
             Self::Lemma => "Lemma",
             Self::Definition => "Definition",
@@ -238,7 +254,7 @@ impl ContainerKind {
     /// Callouts are boxes; the rest are numbered math environments
     /// (except proofs, which are unnumbered).
     pub fn is_callout(self) -> bool {
-        matches!(self, Self::Note | Self::Tip | Self::Warning | Self::Important | Self::Caution)
+        matches!(self, Self::Note | Self::Tip | Self::Warning | Self::Important | Self::Caution | Self::Details)
     }
 }
 
