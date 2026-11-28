@@ -1,4 +1,5 @@
-//! Exports a rinee Markdown file to PDF: `cargo run -p rinee-pdf --example export -- in.md out.pdf`
+//! Exports a rinee Markdown file to PDF, or to Word when the output ends
+//! in `.docx`: `cargo run -p rinee-pdf --example export -- in.md out.pdf`
 
 use std::path::Path;
 
@@ -11,6 +12,10 @@ fn main() {
     let markdown = std::fs::read_to_string(input).expect("cannot read input");
     let root = Path::new(input).parent().unwrap_or(Path::new("."));
     let compiler = rinee_pdf::Compiler::new();
+    if output.ends_with(".docx") {
+        std::fs::write(output, compiler.markdown_to_docx(&markdown, root)).expect("cannot write output");
+        return;
+    }
     match compiler.markdown_to_pdf(&markdown, root) {
         Ok(pdf) => {
             for w in &pdf.warnings {
