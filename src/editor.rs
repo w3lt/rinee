@@ -99,6 +99,7 @@ pub enum TableOp {
 pub enum Format {
     Bold,
     Italic,
+    Underline,
     Strike,
     Highlight,
     Subscript,
@@ -363,6 +364,7 @@ impl Editor {
         match f {
             Format::Bold => edit::toggle_wrap(&mut self.buf, "**", "**"),
             Format::Italic => edit::toggle_wrap(&mut self.buf, "*", "*"),
+            Format::Underline => edit::toggle_wrap(&mut self.buf, "<u>", "</u>"),
             Format::Strike => edit::toggle_wrap(&mut self.buf, "~~", "~~"),
             Format::Highlight => edit::toggle_wrap(&mut self.buf, "==", "=="),
             Format::Subscript => edit::toggle_wrap(&mut self.buf, "~", "~"),
@@ -1318,6 +1320,10 @@ impl Editor {
             }
             ("i", false) => {
                 self.format(Format::Italic);
+                true
+            }
+            ("u", false) => {
+                self.format(Format::Underline);
                 true
             }
             ("e", false) => {

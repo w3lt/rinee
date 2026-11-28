@@ -1471,6 +1471,7 @@ fn on_menu(ui: Ui, id: &str) {
         "redo" => ed.borrow_mut().redo(),
         "bold" => fmt(Format::Bold),
         "italic" => fmt(Format::Italic),
+        "underline" => fmt(Format::Underline),
         "strike" => fmt(Format::Strike),
         "highlight" => fmt(Format::Highlight),
         "subscript" => fmt(Format::Subscript),

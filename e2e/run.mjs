@@ -152,6 +152,7 @@ const KEYS = {
   z: { code: "KeyZ", keyCode: 90 },
   o: { code: "KeyO", keyCode: 79 },
   t: { code: "KeyT", keyCode: 84 },
+  u: { code: "KeyU", keyCode: 85 },
   "=": { code: "Equal", keyCode: 187 },
   "0": { code: "Digit0", keyCode: 48 },
 };
@@ -278,6 +279,8 @@ try {
   await test("types unicode", "|", () => type("héllo 世界 😀"), "héllo 世界 😀|");
   await test("types inside a word", "ab|cd", () => type("X"), "abX|cd");
   await test("types after bold", "a **b**|", () => type("c"), "a **b**c|");
+  await test("⌘U underlines the selection", "a |word| b", () => key("u", { cmd: true }), "a <u>|word|</u> b");
+  await test("⌘U again takes the underline off", "a <u>|word|</u> b", () => key("u", { cmd: true }), "a |word| b");
   await test("types inside bold", "a **b|**", () => type("c"), "a **bc|**");
   await test("backspace", "abc|", () => key("Backspace"), "ab|");
   await test("backspace emoji", "a😀|", () => key("Backspace"), "a|");
