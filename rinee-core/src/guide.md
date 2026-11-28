@@ -8,7 +8,9 @@ toc: true
 Formatting shows as you type; its marks come back when the caret is near.
 Write **bold**, *italic*, `code`, ~~struck~~ and ==highlighted== text,
 subscripts and superscripts such as H~2~O and 12 m^2^ (no spaces inside), or a
-[link](https://typst.app) (⌘-click opens it). A link to `#` and a heading's
+[link](https://typst.app "Typst's site") (⌘-click opens it; its title shows on
+hover). An address written out, like https://typst.app or you@example.com, is a
+link too. A link to `#` and a heading's
 label or words goes to that heading: [math](#sec-math), [tables](#tables-and-figures);
 typing `](#` suggests them.
 
