@@ -723,8 +723,16 @@ try {
   }, "x cats|");
   await test("match case", "Cat cat|", async () => {
     await find("cat");
+    const pressed = "document.querySelector('.find-opt[aria-label=\"Match case\"]').getAttribute('aria-pressed')";
+    await expectEq(pressed, "false");
     await evaluate("document.querySelector('.find-opt[title=\"Match case\"]').click()");
     await expectEq("document.querySelector('.find-count').textContent", "1 of 1");
+    // A screen reader hears the toggle's state, the count, and what the
+    // arrow buttons do.
+    await expectEq(pressed, "true");
+    await expectEq("document.querySelector('.find-count').getAttribute('aria-live')", "polite");
+    await expectEq("[...document.querySelectorAll('.findbar [aria-label]')].map(e => e.getAttribute('aria-label')).join(',')",
+      "Find,Match case,Whole word,Regular expression,Previous match,Next match,Close Find,Replace with,Replace all");
     await key("Escape");
   }, "Cat |cat|");
   await test("replace one, then the next is selected", "|a cat and a cat", async () => {

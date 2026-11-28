@@ -2219,16 +2219,17 @@ pub fn App() -> impl IntoView {
                 </div>
             </Show>
             <Show when=move || find.open.get()>
-                <div class="findbar">
+                <div class="findbar" role="search">
                     <div class="find-row">
-                        <input class="find-input" placeholder="Find" node_ref=find.query_input
+                        <input class="find-input" placeholder="Find" aria-label="Find" node_ref=find.query_input
                             autocomplete="off" autocapitalize="off" spellcheck="false" use:no_autocorrect
                             prop:value=move || find.query.get()
                             on:input=move |e| { find.query.set(event_target_value(&e)); find.run(); }
                             on:keydown=move |e: web_sys::KeyboardEvent| {
                                 if e.key() == "Enter" { e.prevent_default(); find.step(e.shift_key()); }
                             }/>
-                        <span class="find-count">
+                        // Read out as it changes: the count, or why the query is wrong.
+                        <span class="find-count" role="status" aria-live="polite">
                             {move || {
                                 let s = ui.status.get().find;
                                 let opts = FindOptions { regex: find.regex.get(), ..find.options() };
@@ -2243,19 +2244,24 @@ pub fn App() -> impl IntoView {
                                 }
                             }}
                         </span>
-                        <button class="find-opt" title="Match case" class:active=move || find.case_sensitive.get()
+                        <button class="find-opt" title="Match case" aria-label="Match case"
+                            aria-pressed=move || find.case_sensitive.get().to_string()
+                            class:active=move || find.case_sensitive.get()
                             on:click=move |_| { find.case_sensitive.update(|v| *v = !*v); find.run(); }>"Aa"</button>
-                        <button class="find-opt" title="Whole word" class:active=move || find.whole_word.get()
+                        <button class="find-opt" title="Whole word" aria-label="Whole word"
+                            aria-pressed=move || find.whole_word.get().to_string()
+                            class:active=move || find.whole_word.get()
                             on:click=move |_| { find.whole_word.update(|v| *v = !*v); find.run(); }>"W"</button>
                         <button class="find-opt" title="Regular expression: replace with $1 for a group"
+                            aria-label="Regular expression" aria-pressed=move || find.regex.get().to_string()
                             class:active=move || find.regex.get()
                             on:click=move |_| { find.regex.update(|v| *v = !*v); find.run(); }>".*"</button>
-                        <button class="find-btn" title="Previous (⇧⏎)" on:click=move |_| find.step(true)>"↑"</button>
-                        <button class="find-btn" title="Next (⏎)" on:click=move |_| find.step(false)>"↓"</button>
-                        <button class="find-btn" title="Close (Esc)" on:click=move |_| find.close()>"×"</button>
+                        <button class="find-btn" title="Previous (⇧⏎)" aria-label="Previous match" on:click=move |_| find.step(true)>"↑"</button>
+                        <button class="find-btn" title="Next (⏎)" aria-label="Next match" on:click=move |_| find.step(false)>"↓"</button>
+                        <button class="find-btn" title="Close (Esc)" aria-label="Close Find" on:click=move |_| find.close()>"×"</button>
                     </div>
                     <div class="find-row">
-                        <input class="find-input" placeholder="Replace" node_ref=find.replace_input
+                        <input class="find-input" placeholder="Replace" aria-label="Replace with" node_ref=find.replace_input
                             autocomplete="off" autocapitalize="off" spellcheck="false" use:no_autocorrect
                             prop:value=move || find.replacement.get()
                             on:input=move |e| find.replacement.set(event_target_value(&e))
@@ -2276,7 +2282,7 @@ pub fn App() -> impl IntoView {
                         <button class="find-btn wide" on:click=move |_| {
                             if let Some(ed) = editor() { ed.borrow_mut().replace_match(&find.replacement.get_untracked()); }
                         }>"Replace"</button>
-                        <button class="find-btn wide" title="Replace all (⌘⏎)" on:click=move |_| {
+                        <button class="find-btn wide" title="Replace all (⌘⏎)" aria-label="Replace all" on:click=move |_| {
                             if let Some(ed) = editor() {
                                 let n = ed.borrow_mut().replace_all(&find.replacement.get_untracked());
                                 flash(ui, format!("Replaced {n}"));
