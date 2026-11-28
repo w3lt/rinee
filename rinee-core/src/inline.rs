@@ -660,7 +660,7 @@ pub(crate) fn open_tag(s: &str, name: &str) -> Option<(usize, Vec<(String, Strin
     if b.len() < n + 2 || b[0] != b'<' || !b[1..=n].eq_ignore_ascii_case(name.as_bytes()) {
         return None;
     }
-    if !(b[n + 1].is_ascii_whitespace() || b[n + 1] == b'>') {
+    if !(b[n + 1].is_ascii_whitespace() || b[n + 1] == b'>' || b[n + 1..].starts_with(b"/>")) {
         return None;
     }
     let mut attrs = Vec::new();

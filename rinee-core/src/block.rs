@@ -930,6 +930,10 @@ fn def_marker(line: Line) -> Option<usize> {
 
 fn thematic_break(line: Line) -> Option<Block> {
     let l = line.block_start()?;
+    // Or HTML's `<hr>`, as READMEs write it, attributes and all.
+    if crate::inline::open_tag(l.text.trim_end(), "hr").is_some_and(|(n, _)| n == l.text.trim_end().len()) {
+        return Some(Block { kind: BlockKind::ThematicBreak, span: line.start..line.end() });
+    }
     let mut chars = l.text.chars().filter(|c| !c.is_whitespace());
     let first = chars.next()?;
     if !matches!(first, '-' | '*' | '_') {
@@ -1488,9 +1492,13 @@ mod tests {
 
     #[test]
     fn thematic_breaks() {
-        let b = blocks("a\n\n---\n\n* * *");
-        assert!(matches!(b[1].kind, BlockKind::ThematicBreak));
-        assert!(matches!(b[2].kind, BlockKind::ThematicBreak));
+        let b = blocks("a\n\n---\n\n* * *\n\n<hr>\n<HR/>\n<hr class=\"x\" />\ntext\n<hr>");
+        assert!(b[1..6].iter().all(|b| matches!(b.kind, BlockKind::ThematicBreak)), "{b:?}");
+        assert!(matches!(b[6].kind, BlockKind::Paragraph(_)), "{b:?}");
+        assert!(matches!(b[7].kind, BlockKind::ThematicBreak), "{b:?}");
+        // Not alone on its line: text.
+        assert!(matches!(blocks("<hr> a")[0].kind, BlockKind::Paragraph(_)));
+        assert!(matches!(blocks("<hrx>")[0].kind, BlockKind::Paragraph(_)));
     }
 
     #[test]
