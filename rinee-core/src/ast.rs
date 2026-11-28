@@ -76,6 +76,8 @@ pub enum BlockKind {
     ThematicBreak,
     /// `\newpage` (or `\pagebreak`) on a line of its own.
     PageBreak,
+    /// `[TOC]` on a line of its own: a table of contents, as Typora has.
+    Contents,
     /// `[label]: url`, where `[text][label]` links go. Not shown in output.
     LinkDef {
         label: String,
@@ -371,6 +373,7 @@ pub fn readable_blocks(bs: &[Block]) -> String {
                 BlockKind::MathBlock { .. }
                 | BlockKind::ThematicBreak
                 | BlockKind::PageBreak
+                | BlockKind::Contents
                 | BlockKind::LinkDef { .. } => {}
             }
         }

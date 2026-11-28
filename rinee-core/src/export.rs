@@ -402,6 +402,10 @@ impl Writer<'_> {
             BlockKind::FootnoteDef { .. } => {}
             BlockKind::ThematicBreak => self.out.push_str("<hr>\n"),
             BlockKind::PageBreak => self.out.push_str("<div style=\"break-after:page\"></div>\n"),
+            BlockKind::Contents => {
+                let doc = self.doc;
+                self.toc(&doc.blocks, crate::locale::of(doc).outline);
+            }
             BlockKind::LinkDef { .. } => {}
         }
     }
@@ -743,6 +747,14 @@ mod tests {
         }
         assert_eq!(rebase_image("a.png", "C:\\docs\\r.md", "D:\\out\\r.html"), "C:/docs/a.png");
         assert_eq!(rebase_image("a.png", "C:\\docs\\r.md", "C:\\out\\r.html"), "../docs/a.png");
+    }
+
+    #[test]
+    fn toc_lines_become_tables_of_contents() {
+        let page = to_html_page(&parse("# Intro\n\n[TOC]\n\n## Scope"), &Plain);
+        let toc = page.find("<nav class=\"toc\">").expect(&page);
+        assert!(page.find("<h1").unwrap() < toc && toc < page.find("<h2").unwrap(), "{page}");
+        assert!(page.contains("<a href=\"#scope\">1.1 Scope</a>") && !page.contains("[TOC]"), "{page}");
     }
 
     #[test]

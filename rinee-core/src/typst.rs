@@ -302,6 +302,7 @@ impl<'a> Writer<'a> {
             BlockKind::ThematicBreak => self.out.push_str("#rinee-rule();\n\n"),
             // Weak: none at the top of a page, as after the contents.
             BlockKind::PageBreak => self.out.push_str("#pagebreak(weak: true)\n\n"),
+            BlockKind::Contents => self.out.push_str("#outline(indent: auto)\n\n"),
             BlockKind::LinkDef { .. } => {}
         }
     }
@@ -946,6 +947,8 @@ mod tests {
         assert!(t.contains("#set document(title: \"Bench\", author: \"Me\")"));
         assert!(t.contains("#rinee-title([Bench], none, [Me], none, none, [Abstract]);"));
         assert!(t.contains("#rinee-toc();"));
+        let t = to_typst(&parse("# A\n\n[TOC]\n\nText"));
+        assert!(t.contains("#outline(indent: auto)\n\n") && !t.contains("TOC"), "{t}");
         let t = to_typst(&parse("---\nabstract: We *test* it.\nlang: de\n---\nx"));
         assert!(t.contains("#rinee-title(none, none, none, none, [We \\*test\\* it.], [Zusammenfassung]);"), "{t}");
     }

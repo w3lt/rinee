@@ -692,6 +692,7 @@ impl<'a> Writer<'a> {
                  w:color=\"D0D7DE\"/></w:pBdr></w:pPr></w:p>",
             ),
             BlockKind::PageBreak => self.body.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"),
+            BlockKind::Contents => self.toc(self.doc),
             BlockKind::LinkDef { .. } => {}
             BlockKind::FootnoteDef { .. } => {}
         }
@@ -1354,6 +1355,14 @@ mod tests {
         // As the PDF: sizes beyond 6 to 24pt are ignored.
         let plain = styles("---\nfontsize: 40pt\n---\nx");
         assert!(plain.contains("w:ascii=\"Calibri\"") && plain.contains("<w:sz w:val=\"22\"/>"), "{plain}");
+    }
+
+    #[test]
+    fn toc_lines_become_tables_of_contents() {
+        let d = document("# Intro\n\n[TOC]\n\n## Sub\n");
+        let toc = d.find("<w:sdt>").expect(&d);
+        assert!(d.find("Heading1").unwrap() < toc && toc < d.find("Heading2").unwrap(), "{d}");
+        assert!(!d.contains("[TOC]"), "{d}");
     }
 
     #[test]

@@ -312,6 +312,7 @@ impl Renderer<'_> {
             BlockKind::FootnoteDef { .. } => "fndef".to_owned(),
             BlockKind::ThematicBreak => "hr".to_owned(),
             BlockKind::PageBreak => "pagebreak".to_owned(),
+            BlockKind::Contents => "toc".to_owned(),
             BlockKind::LinkDef { .. } => "linkdef".to_owned(),
         };
         let num = self.res.number(b.span.start);
@@ -413,6 +414,7 @@ impl Renderer<'_> {
                 self.blocks(blocks, body_start..b.span.end, Gap::Plain);
             }
             BlockKind::ThematicBreak | BlockKind::PageBreak => self.run(b.span.clone(), "rule"),
+            BlockKind::Contents => self.run(b.span.clone(), ""),
             BlockKind::LinkDef { .. } => self.run(b.span.clone(), ""),
         }
         let _ = write!(self.out, "</{tag}>");

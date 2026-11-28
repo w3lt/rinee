@@ -110,10 +110,16 @@ impl Writer<'_> {
         if !matches!(on.as_deref(), Some("true" | "yes" | "on" | "1")) {
             return None;
         }
+        // After the front matter's closing `---`, which ends its span.
+        Some(format!("\n\n{}", self.contents_list()?))
+    }
+
+    /// The headings, numbered and linked, under the document language's
+    /// "Contents"; `None` without headings.
+    fn contents_list(&self) -> Option<String> {
         let entries = crate::outline::outline(self.doc, &self.numbering);
         let top = entries.iter().map(|e| e.level).min()?;
-        // After the front matter's closing `---`, which ends its span.
-        let mut out = format!("\n\n**{}**\n\n", crate::locale::of(self.doc).outline);
+        let mut out = format!("**{}**\n\n", crate::locale::of(self.doc).outline);
         for e in &entries {
             let indent = "  ".repeat(usize::from(e.level - top));
             let text = e.number.as_ref().map_or(e.title.clone(), |n| format!("{n} {}", e.title));
@@ -137,6 +143,10 @@ impl Writer<'_> {
                 }
                 BlockKind::Figure { image, .. } => edits.push((b.span.clone(), self.figure(b, image))),
                 BlockKind::Table(t) => self.table(b, t, edits),
+                BlockKind::Contents => {
+                    let list = self.contents_list().unwrap_or_default();
+                    edits.push((b.span.clone(), list.trim_end().to_owned()));
+                }
                 BlockKind::PageBreak => {
                     // Its line, and the blank one after it.
                     let rest = &self.src[b.span.end..];
@@ -500,6 +510,14 @@ mod tests {
         assert_eq!(md("Area $pi r^2$ and $foo(x)$.\n"), "Area $`\\pi r^{2}`$ and $foo(x)$.\n");
         assert_eq!(md("$$\nsum_(i=1)^n i\n$$\n"), "```math\n\\sum_{i=1}^{n} i\n```\n");
         assert_eq!(md("> $$ a/b $$\n"), "> $$\\frac{a}{b}$$\n");
+    }
+
+    #[test]
+    fn toc_lines_become_contents_lists() {
+        assert_eq!(
+            md("# Intro\n\n[TOC]\n\n## Scope\n"),
+            "# 1 Intro\n\n**Contents**\n\n- [1 Intro](#1-intro)\n  - [1.1 Scope](#11-scope)\n\n## 1.1 Scope\n"
+        );
     }
 
     #[test]

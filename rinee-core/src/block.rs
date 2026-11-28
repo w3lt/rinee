@@ -247,6 +247,7 @@ impl<'a> BlockParser<'a> {
             .or_else(|| self.heading(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| thematic_break(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| page_break(lines[i]).map(|b| (b, i + 1)))
+            .or_else(|| contents(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| self.quote(lines, i))
             .or_else(|| self.list(lines, i))
             .or_else(|| self.footnote_def(lines, i))
@@ -778,6 +779,15 @@ fn page_break(line: Line) -> Option<Block> {
         .then(|| Block { kind: BlockKind::PageBreak, span: line.start..line.end() })
 }
 
+/// `[TOC]`, any case, as Typora writes a table of contents.
+fn contents(line: Line) -> Option<Block> {
+    let l = line.block_start()?;
+    l.text
+        .trim_end()
+        .eq_ignore_ascii_case("[toc]")
+        .then(|| Block { kind: BlockKind::Contents, span: line.start..line.end() })
+}
+
 fn fence(t: &str) -> Option<(char, usize)> {
     let ch = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let n = t.bytes().take_while(|&b| b == ch as u8).count();
@@ -1137,6 +1147,16 @@ mod tests {
         let b = blocks("a\n\n---\n\n* * *");
         assert!(matches!(b[1].kind, BlockKind::ThematicBreak));
         assert!(matches!(b[2].kind, BlockKind::ThematicBreak));
+    }
+
+    #[test]
+    fn tables_of_contents() {
+        let b = blocks("# A\n\n[TOC]\n\n [toc] \n\nSee [TOC] here\n\n[TOC]: https://x.org");
+        assert!(matches!(b[1].kind, BlockKind::Contents));
+        assert!(matches!(b[2].kind, BlockKind::Contents));
+        assert!(matches!(b[3].kind, BlockKind::Paragraph(_)));
+        assert!(matches!(b[4].kind, BlockKind::LinkDef { .. }));
+        assert_eq!(b.len(), 5);
     }
 
     #[test]
