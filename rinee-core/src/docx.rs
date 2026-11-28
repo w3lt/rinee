@@ -888,6 +888,7 @@ impl<'a> Writer<'a> {
                 self.quoter.skip(e.chars().next_back());
                 run(&mut self.body, e, fmt);
             }
+            InlineKind::Comment => {}
             InlineKind::SoftBreak => {
                 self.quoter.skip(Some(' '));
                 run(&mut self.body, " ", fmt);
@@ -1375,7 +1376,7 @@ mod tests {
 
     #[test]
     fn emoji_shortcodes_become_emoji() {
-        let c = document("A\n\n<!-- secret -->\n\nB\n");
+        let c = document("A\n\n<!-- secret -->\n\nB <!-- secret --> C\n");
         assert!(!c.contains("secret"), "{c}");
         let k = document("<kbd>S</kbd>\n");
         assert!(k.contains("<w:bdr w:val=\"single\" w:sz=\"4\" w:space=\"1\" w:color=\"A0A0A0\"/>"), "{k}");

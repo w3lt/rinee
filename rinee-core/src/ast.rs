@@ -267,6 +267,8 @@ pub enum InlineKind {
     Underline(Vec<Inline>),
     /// `<kbd>`: a key to press.
     Kbd(Vec<Inline>),
+    /// `<!-- … -->` in running text: a note to the writer, not exported.
+    Comment,
     /// `~sub~`
     Sub(Vec<Inline>),
     /// `^sup^`
@@ -341,6 +343,7 @@ pub fn plain_text(inlines: &[Inline]) -> String {
             InlineKind::Text(t) => out.push_str(t),
             InlineKind::Escape(c) => out.push(*c),
             InlineKind::Emoji(e) => out.push_str(e),
+            InlineKind::Comment => {}
             InlineKind::SoftBreak | InlineKind::HardBreak => out.push(' '),
             InlineKind::Code { code, .. } => out.push_str(code),
             InlineKind::Math { math, .. } => out.push_str(math),

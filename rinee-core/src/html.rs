@@ -578,6 +578,11 @@ impl Renderer<'_> {
                 self.run(span, "mk");
                 self.out.push_str("</span>");
             }
+            InlineKind::Comment => {
+                self.out.push_str("<span class=\"i comment\">");
+                self.run(span, "");
+                self.out.push_str("</span>");
+            }
             InlineKind::Escape(_) => {
                 let _ = write!(self.out, "<span class=\"i esc{}\">", self.on(&span));
                 self.run(span.start..span.start + 1, "mk");

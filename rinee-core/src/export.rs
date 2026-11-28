@@ -567,6 +567,7 @@ impl Writer<'_> {
                 self.quoter.skip(e.chars().next_back());
                 self.out.push_str(e);
             }
+            InlineKind::Comment => {}
             InlineKind::SoftBreak => {
                 self.quoter.skip(Some(' '));
                 self.out.push('\n');
@@ -765,6 +766,8 @@ mod tests {
         assert!(page.contains("<p><strong>Bold</strong> H<sub>2</sub>O</p>"), "{page}");
         let page = to_html_page(&parse("A\n\n<!-- secret\nnote -->\n\nB"), &Plain);
         assert!(!page.contains("secret") && page.contains("<p>A</p>\n<p>B</p>"), "{page}");
+        let page = to_html_page(&parse("A <!-- secret --> B"), &Plain);
+        assert!(page.contains("<p>A  B</p>"), "{page}");
         let page = to_html_page(&parse("<u>Under</u> <kbd>S</kbd>"), &Plain);
         assert!(page.contains("<p><u>Under</u> <kbd>S</kbd></p>") && page.contains("kbd{"), "{page}");
     }

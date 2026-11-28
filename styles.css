@@ -581,7 +581,8 @@ kbd.i {
 }
 
 /* Comments: notes to the writer, not exported. */
-.b.comment {
+.b.comment,
+.i.comment {
   color: var(--muted);
   font-size: 0.88em;
 }

@@ -413,6 +413,7 @@ mod tests {
     #[test]
     fn comments_are_kept() {
         assert_eq!(md("A\n\n<!-- note\nhere -->\n\nB\n"), "A\n\n<!-- note\nhere -->\n\nB\n");
+        assert_eq!(md("A <!-- *x* --> B\n"), "A <!-- *x* --> B\n");
     }
 
     #[test]

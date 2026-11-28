@@ -480,6 +480,7 @@ impl<'a> Writer<'a> {
                 self.out.push_str(&escape_text(c.encode_utf8(&mut b), at_start));
             }
             InlineKind::Emoji(e) => self.out.push_str(e),
+            InlineKind::Comment => {}
             InlineKind::SoftBreak => self.out.push(' '),
             InlineKind::HardBreak => self.out.push_str("#linebreak();"),
             InlineKind::Code { code, .. } => {
@@ -961,7 +962,7 @@ mod tests {
         assert!(t.contains("#rinee-toc();"));
         let t = to_typst(&parse("# A\n\n[TOC]\n\nText"));
         assert!(t.contains("#outline(indent: auto)\n\n") && !t.contains("TOC"), "{t}");
-        let t = to_typst(&parse("A\n\n<!-- secret -->\n\nB"));
+        let t = to_typst(&parse("A\n\n<!-- secret -->\n\nB <!-- secret --> C"));
         assert!(!t.contains("secret"), "{t}");
         let t = to_typst(&parse("<u>Under</u> <kbd>S</kbd>"));
         assert!(t.contains("#underline[Under]") && t.contains("#rinee-kbd[S]"), "{t}");

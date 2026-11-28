@@ -468,6 +468,10 @@ impl<'a> Parser<'a> {
         if let Some(end) = self.html_tag(i) {
             return end;
         }
+        if let Some(len) = self.v[i..].strip_prefix("<!--").and_then(|r| r.find("-->")) {
+            self.node(InlineKind::Comment, i..i + len + 7);
+            return i + len + 7;
+        }
         let rest = &self.v[i + 1..];
         if let Some(p) = rest.find(['>', '<', ' ', '\n']).filter(|&p| rest.as_bytes()[p] == b'>') {
             let inner = &rest[..p];
@@ -818,6 +822,7 @@ mod tests {
                 Highlight(c) => format!("<mark {}>", show(c)),
                 Underline(c) => format!("<u {}>", show(c)),
                 Kbd(c) => format!("<kbd {}>", show(c)),
+                Comment => "<!>".to_owned(),
                 Sub(c) => format!("<sub {}>", show(c)),
                 Sup(c) => format!("<sup {}>", show(c)),
                 InlineKind::Color { color, background, children } => {
@@ -908,6 +913,13 @@ mod tests {
         assert_eq!(show(&parse("so $x^2 + 1$ holds")), "so <math x^2 + 1> holds");
         assert_eq!(show(&parse("costs $5 and $6")), "costs $5 and $6");
         assert_eq!(show(&parse("$a*b*c$")), "<math a*b*c>");
+    }
+
+    #[test]
+    fn comments_in_text() {
+        assert_eq!(show(&parse("a <!-- note *x* --> b<!---->c")), "a <!> b<!>c");
+        assert_eq!(show(&parse("a <!-- open")), "a <!-- open");
+        assert_eq!(show(&parse("`<!-- x -->`")), "<code <!-- x -->>");
     }
 
     #[test]
