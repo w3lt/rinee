@@ -34,6 +34,25 @@ pub fn rank(query: &str, paths: &[String], root: &str) -> Vec<usize> {
     scored.into_iter().map(|(.., i)| i).collect()
 }
 
+/// Documents under folder `dir` a link being given `typed` could go to:
+/// each as the link writes it (relative, `/` between folders, spaces as
+/// `%20`) and its name. None for a web address.
+pub fn link_suggestions(typed: &str, paths: &[String], dir: &str) -> Vec<(String, String)> {
+    if typed.contains(':') {
+        return Vec::new();
+    }
+    let query = typed.replace("%20", " ");
+    rank(&query, paths, dir)
+        .into_iter()
+        .take(12)
+        .map(|i| {
+            let rel = relative(&paths[i], dir).replace('\\', "/");
+            let name = rel.rsplit('/').next().unwrap_or(&rel).to_owned();
+            (rel.replace(' ', "%20"), name)
+        })
+        .collect()
+}
+
 /// `path` as seen from folder `root`.
 pub fn relative<'a>(path: &'a str, root: &str) -> &'a str {
     path.strip_prefix(root).map_or(path, |rest| rest.trim_start_matches(['/', '\\']))
@@ -64,5 +83,15 @@ mod tests {
         assert_eq!(names("zzz"), Vec::<&str>::new());
         assert_eq!(rank("", &paths, "/w"), [0, 1, 2, 3, 4]);
         assert_eq!(relative("C:\\w\\a.md", "C:\\w"), "a.md");
+    }
+
+    #[test]
+    fn links_to_documents_nearby() {
+        let paths = ["/d/ideas.md", "/d/sub/old notes.md", "/d/plan.md"].map(str::to_owned);
+        let s = |t: &str| link_suggestions(t, &paths, "/d").into_iter().map(|(l, _)| l).collect::<Vec<_>>();
+        assert_eq!(s(""), ["ideas.md", "sub/old%20notes.md", "plan.md"]);
+        assert_eq!(s("old%20n"), ["sub/old%20notes.md"]);
+        assert_eq!(link_suggestions("pl", &paths, "/d"), [("plan.md".to_owned(), "plan.md".to_owned())]);
+        assert!(s("https:").is_empty());
     }
 }

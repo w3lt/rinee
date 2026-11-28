@@ -137,6 +137,9 @@ pub struct Editor {
     /// The selected word count last reported to the status listener.
     selected_words: std::cell::Cell<usize>,
     completion: Option<Completion>,
+    /// The documents under this one's folder, for links being typed: the
+    /// folder, and its documents once listed. Dropped when no link is.
+    nearby: Option<(String, Option<Vec<String>>)>,
     doc_path: Option<String>,
     saved_text: String,
     /// The selection when an IME composition started.
@@ -205,6 +208,7 @@ impl Editor {
                 section: Default::default(),
                 selected_words: Default::default(),
                 completion: None,
+                nearby: None,
                 doc_path: None,
                 saved_text: String::new(),
                 composing: None,
@@ -1074,6 +1078,13 @@ impl Editor {
     fn update_completion(&mut self) {
         let sel = self.buf.selection();
         self.parse();
+        // A link's path being typed: list the documents nearby, once.
+        let path_typed = sel.is_empty() && edit::path_prefix(self.buf.text(), &self.doc, sel.head).is_some();
+        let dir = self.doc_path.as_deref().and_then(|p| p.rsplit_once(['/', '\\'])).map(|(d, _)| d.to_owned());
+        match dir.filter(|_| path_typed) {
+            Some(dir) => self.fetch_nearby(dir),
+            None => self.nearby = None,
+        }
         let text = self.buf.text();
         let found = sel.is_empty().then(|| {
             let reference = edit::reference_prefix(text, &self.doc, sel.head).map(|r| {
@@ -1086,6 +1097,13 @@ impl Editor {
                     let r = edit::anchor_prefix(text, &self.doc, sel.head)?;
                     let items = outline::anchor_suggestions(&self.doc, &text[r.clone()]);
                     Some((r, items))
+                })
+                .or_else(|| {
+                    let r = edit::path_prefix(text, &self.doc, sel.head)?;
+                    let (dir, Some(paths)) = self.nearby.as_ref()? else { return None };
+                    let others: Vec<String> =
+                        paths.iter().filter(|p| Some(p.as_str()) != self.doc_path.as_deref()).cloned().collect();
+                    Some((r.clone(), rinee_core::quick_open::link_suggestions(&text[r], &others, dir)))
                 })
                 .or_else(|| {
                     // Replaced, colon and all, by the emoji itself.
@@ -1101,6 +1119,32 @@ impl Editor {
             }
             let selected = self.completion.as_ref().filter(|c| c.range.start == range.start).map_or(0, |c| c.selected);
             Some(Completion { selected: selected.min(items.len() - 1), range, items })
+        });
+    }
+
+    /// Lists the documents under `dir` for link completion, unless listed
+    /// (or being listed) already.
+    fn fetch_nearby(&mut self, dir: String) {
+        if !tauri::available() || self.nearby.as_ref().is_some_and(|(d, _)| *d == dir) {
+            return;
+        }
+        self.nearby = Some((dir.clone(), None));
+        let me = self.me.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            #[derive(Serialize)]
+            struct Args<'a> {
+                dir: &'a str,
+            }
+            let paths: Vec<String> = tauri::invoke("documents_under", &Args { dir: &dir }).await.unwrap_or_default();
+            if let Some(ed) = me.upgrade() {
+                let mut ed = ed.borrow_mut();
+                // Still wanted: the link is still being typed.
+                if ed.nearby.as_ref().is_some_and(|(d, _)| *d == dir) {
+                    ed.nearby = Some((dir, Some(paths)));
+                    ed.update_completion();
+                    ed.notify();
+                }
+            }
         });
     }
 

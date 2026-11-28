@@ -1316,6 +1316,26 @@ try {
     await key("Enter");
   }, "---\nbibliography: refs.bib\n---\nSee @knuth:84.\n\nAs @knuth:84‸");
 
+  {
+    await reloadApp({ disk: "See [the ideas]" });
+    await openFile("/docs/notes/plan.md");
+    await evaluate(`window.__under = ["/docs/notes/plan.md", "/docs/notes/ideas.md", "/docs/notes/old/team notes.md"]`);
+    await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(15, 15)");
+    await type("(");
+    await sleep(80);
+    const all = await evaluate("[...document.querySelectorAll('.completion li .completion-label')].map(l => l.textContent).join(' / ')");
+    await type("te");
+    await sleep(80);
+    const some = await evaluate("[...document.querySelectorAll('.completion li .completion-label')].map(l => l.textContent).join(' / ')");
+    await key("Enter");
+    const s = await state();
+    await evaluate("window.__under = null");
+    const ok = all === "ideas.md / old/team%20notes.md" && some === "old/team%20notes.md"
+      && s.text === "See [the ideas](old/team%20notes.md)";
+    results.push(ok);
+    console.log(ok ? "  ok  a link's path suggests the documents nearby" : `FAIL  link paths (${all} | ${some} | ${JSON.stringify(s)})`);
+  }
+
   console.log("export");
   {
     await reloadApp();

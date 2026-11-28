@@ -926,18 +926,7 @@ pub fn reference_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range
 /// go. Not in code, math or the front matter, nor after a letter or digit
 /// (`10:30`, `a:b`).
 pub fn emoji_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usize>> {
-    fn literal(inl: &[Inline], caret: usize) -> bool {
-        inl.iter().any(|i| match &i.kind {
-            InlineKind::Code { .. } | InlineKind::Math { .. } => i.span.start < caret && caret < i.span.end,
-            _ => literal(i.children(), caret),
-        })
-    }
-    let mut in_literal = false;
-    each_inlines(&doc.blocks, &mut |inl| in_literal |= literal(inl, caret));
-    if in_literal
-        || doc.front_matter.as_ref().is_some_and(|f| caret <= f.span.end)
-        || matches!(context(&doc.blocks, caret), Some(Ctx::Code | Ctx::Math))
-    {
+    if in_literal(doc, caret) {
         return None;
     }
     let b = src.as_bytes();
@@ -1242,6 +1231,33 @@ pub fn anchor_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<us
     let typed = src[..caret].bytes().rev().take_while(|c| !b" \t\n()[]#".contains(c)).count();
     let start = caret - typed;
     src[..start].ends_with("](#").then_some(start..caret)
+}
+
+/// Whether `caret` is in code or math, inline or a block, or the front
+/// matter: text taken as written.
+fn in_literal(doc: &Document, caret: usize) -> bool {
+    fn literal(inl: &[Inline], caret: usize) -> bool {
+        inl.iter().any(|i| match &i.kind {
+            InlineKind::Code { .. } | InlineKind::Math { .. } => i.span.start < caret && caret < i.span.end,
+            _ => literal(i.children(), caret),
+        })
+    }
+    let mut found = false;
+    each_inlines(&doc.blocks, &mut |inl| found |= literal(inl, caret));
+    found
+        || doc.front_matter.as_ref().is_some_and(|f| caret <= f.span.end)
+        || matches!(context(&doc.blocks, caret), Some(Ctx::Code | Ctx::Math))
+}
+
+/// The path being typed as a link's or image's destination, right after
+/// `](` up to `caret` (empty there), outside code and math.
+pub fn path_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usize>> {
+    if in_literal(doc, caret) {
+        return None;
+    }
+    let typed = src[..caret].bytes().rev().take_while(|c| !b" \t\n()[]#<>".contains(c)).count();
+    let start = caret - typed;
+    src[..start].ends_with("](").then_some(start..caret)
 }
 
 /// Adds a footnote: a `[^n]` marker after the selection, with `n` the next
@@ -1701,6 +1717,21 @@ mod tests {
         assert_eq!(typed("‸word", "("), "(|word");
         // A closer nothing on the line opened is typed.
         assert_eq!(typed("a‸)", ")"), "a)|)");
+    }
+
+    #[test]
+    fn paths_in_link_destinations() {
+        let at = |s: &str| {
+            let caret = s.find('‸').unwrap();
+            let src = s.replace('‸', "");
+            path_prefix(&src, &crate::parse(&src), caret).map(|r| src[r].to_owned())
+        };
+        assert_eq!(at("See [a](‸)").as_deref(), Some(""));
+        assert_eq!(at("See [a](notes/id‸)").as_deref(), Some("notes/id"));
+        assert_eq!(at("![b](img‸)").as_deref(), Some("img"));
+        assert_eq!(at("See [a](#se‸)"), None);
+        assert_eq!(at("See (a‸)"), None);
+        assert_eq!(at("`[a](b‸)`"), None);
     }
 
     #[test]
