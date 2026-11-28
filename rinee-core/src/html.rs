@@ -448,11 +448,25 @@ impl Renderer<'_> {
                 self.blocks(blocks, first..last, Gap::Plain);
                 self.gap(last..b.span.end, Gap::MarkerLines);
             }
+            // Written with tags: those hidden, each item's drawn as a
+            // bullet or its number.
+            BlockKind::List(l) if self.src[b.span.clone()].trim_start().starts_with('<') => {
+                let first = l.items.first().map_or(b.span.end, |i| i.span.start);
+                self.gap(b.span.start..first, Gap::MarkerLines);
+                let mut pos = first;
+                for (n, item) in l.items.iter().enumerate() {
+                    self.gap(pos..item.span.start, Gap::Marker);
+                    let mark = if l.ordered { format!("{}.", l.start + n as u64) } else { "•".to_owned() };
+                    self.list_item(item, l.ordered, Some(&mark));
+                    pos = item.span.end;
+                }
+                self.gap(pos..b.span.end, Gap::MarkerLines);
+            }
             BlockKind::List(l) => {
                 let mut pos = b.span.start;
                 for item in &l.items {
                     self.gap(pos..item.span.start, Gap::Plain);
-                    self.list_item(item, l.ordered);
+                    self.list_item(item, l.ordered, None);
                     pos = item.span.end;
                 }
                 self.gap(pos..b.span.end, Gap::Plain);
@@ -516,8 +530,18 @@ impl Renderer<'_> {
         self.gap(pos..span.end, gap);
     }
 
-    fn list_item(&mut self, item: &ListItem, ordered: bool) {
+    /// An item, its marker drawn as `tag_mark` when that is an `<li>`.
+    fn list_item(&mut self, item: &ListItem, ordered: bool, tag_mark: Option<&str>) {
         let _ = write!(self.out, "<span class=\"li{}\">", self.on(&item.span));
+        if let Some(mark) = tag_mark {
+            let text = escape(&self.src[item.marker.clone()]);
+            let o = self.rel(item.marker.start);
+            let _ =
+                write!(self.out, "<span class=\"lm tag\" data-mark=\"{}\" data-o=\"{o}\">{text}</span>", escape(mark));
+            self.blocks(&item.blocks, item.marker.end..item.span.end, Gap::Plain);
+            self.out.push_str("</span>");
+            return;
+        }
         let class = match item.task {
             Some(true) => "lm task done",
             Some(false) => "lm task",
@@ -1161,6 +1185,7 @@ mod tests {
             "<a name=\"top\"></a>\n\n## <a id=\"i\"></a>In\n\n[up](#top)",
             "<table>\n<tr><th>A</th><th>B</th></tr>\n<tr><td colspan=2>*x*</td></tr>\n</table>\n\nz",
             "<center>\n\n**c**\n\n</center>\n\n<center>x</center>",
+            "<ol start=2>\n  <li>a *b*</li>\n  <li>\n    c\n  </li>\n</ol>\n\n<ul><li>x</li><li></li></ul>",
             "<blockquote>\n\n> q\n\n- l\n\n</blockquote>\n\n<blockquote>one\ntwo</blockquote>",
             "<pre>\n  a &lt; b\n</pre>\n\n<pre><code>x</code></pre>",
             "<q>a **b**</q> <q>",

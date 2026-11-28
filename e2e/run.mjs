@@ -373,6 +373,11 @@ try {
     const shown = await evaluate("(b => b && [b.innerText.trim(), getComputedStyle(b).textAlign].join('|'))(document.querySelector('.editor .b.aligned'))");
     if (shown !== "Hi|center") throw new Error(`shown as ${JSON.stringify(shown)}`);
   }, "<p align=\"center\">\n  <b>Hi</b>\n</p>\n\nEnd|");
+  await test("<ol> items are numbered, their tags hidden", "<ol start=\"2\">\n  <li>One</li>\n  <li>Two</li>\n</ol>\n\nEnd|", async () => {
+    const shown = await evaluate(`(b => b && JSON.stringify([b.innerText.trim(), getComputedStyle(b.querySelector('.lm.tag'), '::before').content, b.querySelector('.lm.tag').getBoundingClientRect().width < 30]))(document.querySelector('.editor .b.list'))`);
+    // The <li> is there at no size (as a task box's source is); the rest hidden.
+    if (shown !== JSON.stringify(["<li>One\n<li>Two", '"2."', true])) throw new Error(`shown as ${shown}`);
+  }, "<ol start=\"2\">\n  <li>One</li>\n  <li>Two</li>\n</ol>\n\nEnd|");
   await test("<a name> anchors are hidden away from the caret", "<a name=\"top\"></a>\n\n# Title\n\nEnd|", async () => {
     const shown = await evaluate("(a => a && a.getBoundingClientRect().width)(document.querySelector('.editor .i.anchor'))");
     if (shown !== 0) throw new Error(`anchor drawn ${JSON.stringify(shown)} wide`);

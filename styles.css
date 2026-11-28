@@ -501,6 +501,19 @@ kbd.i {
   position: absolute;
   left: 0;
 }
+/* An <li>: its bullet or number, drawn. */
+.lm.tag {
+  color: var(--muted);
+}
+.li:not(.on) > .lm.tag {
+  font-size: 0;
+}
+.li:not(.on) > .lm.tag::before {
+  content: attr(data-mark);
+  font-size: calc(1rem * var(--zoom, 1));
+  color: var(--fg);
+  margin-right: 0.45em;
+}
 .li:not(.on) > .lm.task {
   font-size: 0;
 }
