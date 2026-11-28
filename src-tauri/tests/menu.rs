@@ -149,6 +149,9 @@ fn main() {
         ]
     );
     let folder = items(rinee_lib::menu::file_menu(app.handle(), "/w/notes", false).expect("folder menu"));
-    assert_eq!(folder, [("reveal:/w/notes".to_owned(), reveal.to_owned())]);
+    assert_eq!(
+        folder,
+        [("new_in:/w/notes".to_owned(), "New Document".to_owned()), ("reveal:/w/notes".to_owned(), reveal.to_owned())]
+    );
     println!("menu: ok");
 }

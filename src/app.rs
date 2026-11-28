@@ -1790,6 +1790,8 @@ fn on_menu(ui: Ui, id: &str) {
                 ed.borrow_mut().heading(level);
             }
         }
+        // A folder's New Document, from its right click in the Files panel.
+        id if let Some(dir) = id.strip_prefix("new_in:") => spawn_local(new_document_in(ui, dir.to_owned())),
         _ => {}
     }
 }

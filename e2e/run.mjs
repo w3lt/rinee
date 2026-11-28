@@ -1858,6 +1858,20 @@ try {
     console.log(ok ? `  ok  New Document in the Files panel, unsaved changes answered ${answer}` : `FAIL  New Document, ${answer} (${made} | ${read} | ${naming})`);
   }
   {
+    // A folder's New Document, from its right click's menu, makes one there.
+    await reloadApp({ disk: "Text" });
+    await openFile("/docs/a.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "new_in:/docs/notes" })`);
+    await sleep(200);
+    const made = await evaluate("JSON.stringify(__args.create_document ?? null)");
+    const read = await evaluate("__args.read_file?.path");
+    const naming = await evaluate(`(i => i && i.value)(document.querySelector(".rename-input"))`);
+    if (naming) await key("Escape");
+    const ok = made === JSON.stringify({ dir: "/docs/notes" }) && read === "/docs/notes/Untitled.rin" && naming === "Untitled.rin";
+    results.push(ok);
+    console.log(ok ? "  ok  a folder's New Document makes one in that folder" : `FAIL  folder New Document (${made} | ${read} | ${naming})`);
+  }
+  {
     await reloadApp({ disk: "budget notes\n\nThe Budget is set." });
     await evaluate(`window.__hits = [
       { path: "/docs/x/b.md", line: 3, text: "The Budget is set." },
