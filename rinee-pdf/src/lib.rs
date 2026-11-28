@@ -813,6 +813,15 @@ mod tests {
     }
 
     #[test]
+    fn an_untitled_document_takes_its_first_heading_as_title() {
+        let pdf =
+            COMPILER.markdown_to_pdf("# Quarterly Plan\n\nText.", Path::new("/")).unwrap_or_else(|e| panic!("{e:?}"));
+        let has = |s: &[u8]| pdf.bytes.windows(s.len()).any(|w| w == s);
+        // In the document info and its XMP metadata, where readers look.
+        assert!(has(b"/Title(Quarterly Plan)") && has(b"Quarterly Plan</rdf:li>"), "no title");
+    }
+
+    #[test]
     fn errors_point_at_the_markdown_line() {
         let errs = COMPILER
             .markdown_to_pdf("# T\n\nText.\n\n$$ x = \\alpha $$\n", Path::new("/nonexistent-root"))

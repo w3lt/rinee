@@ -164,7 +164,7 @@ pub fn to_html_page(doc: &Document, res: &dyn PageResources) -> String {
     let toc = fm
         .and_then(|f| f.get("toc"))
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1"));
-    let title = fm.and_then(|f| f.get("title")).unwrap_or("Untitled");
+    let title = crate::outline::title(doc).unwrap_or_else(|| "Untitled".to_owned());
     let lang = fm.and_then(|f| f.get("lang")).unwrap_or("en");
     let mut head = String::new();
     if let Some(f) = fm {
@@ -189,7 +189,7 @@ pub fn to_html_page(doc: &Document, res: &dyn PageResources) -> String {
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n\
          <style>{PAGE_CSS}</style>\n</head>\n<body>\n{head}{}</body>\n</html>\n",
         escape(lang),
-        escape(title),
+        escape(&title),
         write_html(doc, numbering(doc), doc, res, toc)
     )
 }
@@ -838,6 +838,9 @@ mod tests {
         let page = to_html_page(&parse("---\ntitle: Q4 <Report>\nauthor: Me\n---\nBody"), &Plain);
         assert!(page.starts_with("<!doctype html>"));
         assert!(page.contains("<title>Q4 &lt;Report&gt;</title>"), "{page}");
+        let untitled = to_html_page(&parse("# Plan & *Budget*\n\nBody"), &Plain);
+        assert!(untitled.contains("<title>Plan &amp; Budget</title>"), "{untitled}");
+        assert!(to_html_page(&parse("Body"), &Plain).contains("<title>Untitled</title>"));
         assert!(page.contains("<p class=\"byline\">Me</p>"), "{page}");
         assert!(page.contains("<p>Body</p>"), "{page}");
         let page = to_html_page(&parse("---\nabstract: We find <b>.\nlang: fr\n---\nBody"), &Plain);

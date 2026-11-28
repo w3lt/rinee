@@ -91,7 +91,7 @@ pub fn to_docx_with(doc: &Document, res: &dyn DocxResources) -> Vec<u8> {
         "{XML}<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" \
          xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title><dc:creator>{}</dc:creator>\
          </cp:coreProperties>",
-        escape(get("title")),
+        escape(&crate::outline::title(doc).unwrap_or_default()),
         escape(get("author"))
     );
     let (doc_rels, note_rels) = (document_rels(&w.links, &w.images, true), document_rels(&w.links, &w.images, false));
@@ -1230,6 +1230,17 @@ mod tests {
     fn crc_matches_the_standard() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
         assert_eq!(crc32(b""), 0);
+    }
+
+    #[test]
+    fn the_title_is_the_front_matter_or_first_heading() {
+        let core = |src: &str| {
+            let files = unzip(&to_docx(&parse(src)));
+            files.into_iter().find(|(n, _)| n == "docProps/core.xml").unwrap().1
+        };
+        assert!(core("---\ntitle: Q4\n---\n# Intro").contains("<dc:title>Q4</dc:title>"));
+        assert!(core("Text\n\n# Plan & *Budget*").contains("<dc:title>Plan &amp; Budget</dc:title>"));
+        assert!(core("Text").contains("<dc:title></dc:title>"));
     }
 
     #[test]

@@ -147,18 +147,24 @@ pub fn current(entries: &[Entry], pos: usize) -> Option<usize> {
     entries.iter().rposition(|e| e.start <= pos)
 }
 
-/// A file name (without extension) for a document that has none yet: its
-/// front matter `title`, else its first heading, made safe for any file
-/// system and kept short.
-pub fn file_name(doc: &Document) -> Option<String> {
-    let title = doc.front_matter.as_ref().and_then(|f| f.get("title")).map(str::to_owned);
+/// The document's title: its front matter `title`, else its first heading;
+/// what exports name it as (a PDF's title is what a screen reader says
+/// first).
+pub fn title(doc: &Document) -> Option<String> {
+    let title = doc.front_matter.as_ref().and_then(|f| f.get("title")).map(|t| t.trim().to_owned());
     let heading = || {
         doc.blocks.iter().find_map(|b| match &b.kind {
-            BlockKind::Heading { content, .. } => Some(plain_text(content)),
+            BlockKind::Heading { content, .. } => Some(plain_text(content).trim().to_owned()),
             _ => None,
         })
     };
-    let raw = title.filter(|t| !t.trim().is_empty()).or_else(heading)?;
+    title.filter(|t| !t.is_empty()).or_else(heading).filter(|t| !t.is_empty())
+}
+
+/// A file name (without extension) for a document that has none yet: its
+/// [`title`], made safe for any file system and kept short.
+pub fn file_name(doc: &Document) -> Option<String> {
+    let raw = title(doc)?;
     let cleaned: String =
         raw.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect();
     let mut name = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
