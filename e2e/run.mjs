@@ -515,8 +515,14 @@ try {
   await test("arrows pick a suggestion, Escape closes", refDoc + "‸", async () => {
     await type("@");
     await key("ArrowDown");
+    await sleep(50);
+    // The editor points a screen reader at the picked suggestion, and stops
+    // once the list closes.
+    const pointed = "(e => [e.getAttribute('aria-controls'), document.getElementById(e.getAttribute('aria-activedescendant'))?.firstElementChild?.textContent].join(','))(document.querySelector('.editor'))";
+    await expectEq(pointed, "completion-list,sec-intro");
     await key("Escape");
     await expectEq("document.querySelectorAll('.completion').length", 0);
+    await expectEq(pointed, ",");
     await type("e");
     await key("Tab");
   }, refDoc + "@eq-t‸");

@@ -1833,6 +1833,22 @@ pub fn App() -> impl IntoView {
             completion_at.set(None);
         }
     });
+    // A screen reader in the editor hears the picked suggestion as the
+    // arrows move: the editor points at it while the list is shown.
+    Effect::new(move |_| {
+        let picked = completion_at.get().and(completion.with(|c| c.as_ref().map(|c| c.selected)));
+        let Some(el) = document().query_selector(".editor").ok().flatten() else { return };
+        match picked {
+            Some(i) => {
+                el.set_attribute("aria-controls", "completion-list").ok();
+                el.set_attribute("aria-activedescendant", &format!("completion-item-{i}")).ok();
+            }
+            None => {
+                el.remove_attribute("aria-controls").ok();
+                el.remove_attribute("aria-activedescendant").ok();
+            }
+        }
+    });
     let find = ui.find;
 
     let _focus = window_event_listener(leptos::ev::focus, move |_| {
@@ -2302,13 +2318,13 @@ pub fn App() -> impl IntoView {
                 completion.get().map(|c| {
                     let style = format!("left:{x}px;top:{}px", y + 4.0);
                     view! {
-                        <ul class="completion" style=style role="listbox" aria-label="Suggestions">
+                        <ul class="completion" id="completion-list" style=style role="listbox" aria-label="Suggestions">
                             {c.items
                                 .into_iter()
                                 .enumerate()
                                 .map(|(i, (label, text))| {
                                     view! {
-                                        <li role="option" class:selected=i == c.selected aria-selected=(i == c.selected).to_string()
+                                        <li role="option" id=format!("completion-item-{i}") class:selected=i == c.selected aria-selected=(i == c.selected).to_string()
                                             on:mousedown=move |ev| {
                                                 ev.prevent_default();
                                                 if let Some(ed) = editor() {
