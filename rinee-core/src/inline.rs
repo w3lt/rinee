@@ -547,7 +547,8 @@ impl<'a> Parser<'a> {
         let name = rest[..name_len].to_ascii_lowercase();
         let kind: fn(Vec<Inline>) -> InlineKind = match name.as_str() {
             "b" | "strong" => InlineKind::Strong,
-            "i" | "em" => InlineKind::Emph,
+            // Browsers set titles, terms and variables in italics.
+            "i" | "em" | "cite" | "dfn" | "var" => InlineKind::Emph,
             "s" | "del" | "strike" => InlineKind::Strike,
             "mark" => InlineKind::Highlight,
             "u" | "ins" => InlineKind::Underline,
@@ -583,20 +584,22 @@ impl<'a> Parser<'a> {
     }
 
     /// `<code>…</code>`, as READMEs write code where a backtick can't go
-    /// (in an HTML table): code, its entities the characters they name.
-    /// Holding tags of its own, it stays as written.
+    /// (in an HTML table), or `<tt>` or `<samp>`: code, its entities the
+    /// characters they name. Holding tags of its own, it stays as written.
     fn code_tag(&mut self, i: usize) -> Option<usize> {
-        let (open_len, _) = open_tag(&self.v[i..], "code")?;
+        let (tag, (open_len, _)) =
+            ["code", "tt", "samp"].into_iter().find_map(|t| open_tag(&self.v[i..], t).map(|o| (t, o)))?;
+        let close = format!("</{tag}>");
         let from = i + open_len;
         // Lowercasing ASCII keeps every byte where it was.
-        let to = from + self.v[from..].to_ascii_lowercase().find("</code>")?;
+        let to = from + self.v[from..].to_ascii_lowercase().find(&close)?;
         let raw = &self.v[from..to];
         if raw.trim().is_empty() || raw.contains('<') {
             return None;
         }
         let code = html_escape::decode_html_entities(raw).split_whitespace().collect::<Vec<_>>().join(" ");
-        self.node(InlineKind::Code { code, content: from..to }, i..to + "</code>".len());
-        Some(to + "</code>".len())
+        self.node(InlineKind::Code { code, content: from..to }, i..to + close.len());
+        Some(to + close.len())
     }
 
     /// `<a href="…">…</a>`, as READMEs link: a link to its `href`.
@@ -1285,8 +1288,10 @@ mod tests {
         assert_eq!(show(&parse("<CODE class=\"x\">&lt;div&gt; *a*</CODE>")), "<code <div> *a*>");
         let src = "a <code>x</code> b";
         assert_eq!(parse(src)[1].span, 2..src.len() - 2);
+        assert_eq!(show(&parse("<tt>a</tt> <SAMP>b</SAMP>")), "<code a> <code b>");
+        assert_eq!(show(&parse("<cite>Dune</cite>, <dfn>x</dfn>, <var>n</var>")), "<em Dune>, <em x>, <em n>");
         // Empty, unclosed or holding tags: as written.
-        for src in ["<code></code>", "<code>x", "<code><b>x</b></code>"] {
+        for src in ["<code></code>", "<code>x", "<code><b>x</b></code>", "<tt>x</code>"] {
             assert!(!show(&parse(src)).contains("<code "), "{src}");
         }
     }
