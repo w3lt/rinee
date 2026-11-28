@@ -1357,9 +1357,17 @@ try {
     const page = await evaluate("__args.write_file?.text ?? ''");
     const exported = page.includes('<div class="diagram"><svg class="drawn"><text>A</text><text>B</text></svg></div>')
       && page.includes('<code class="language-mermaid">flowchart LR');
-    const ok = drawn === "AB" && failed === "unexpected token" && source === 0 && exported;
+    await load(code);
+    await sleep(100);
+    await evaluate("document.documentElement.setAttribute('data-theme', 'light')");
+    const light = await evaluate("getComputedStyle(document.querySelector('.editor .w.diagram svg')).filter");
+    await evaluate("document.documentElement.setAttribute('data-theme', 'dark')");
+    const dark = await evaluate("getComputedStyle(document.querySelector('.editor .w.diagram svg')).filter");
+    await evaluate("document.documentElement.removeAttribute('data-theme')");
+    const themed = light === "none" && dark.startsWith("invert(0.88)");
+    const ok = drawn === "AB" && failed === "unexpected token" && source === 0 && exported && themed;
     results.push(ok);
-    console.log(ok ? "  ok  a mermaid block draws its diagram, its source by the caret" : `FAIL  diagram (${drawn}, ${failed}, ${source}, ${exported})`);
+    console.log(ok ? "  ok  a mermaid block draws its diagram, its source by the caret" : `FAIL  diagram (${drawn}, ${failed}, ${source}, ${exported}, ${light}, ${dark})`);
   }
   {
     await reloadApp({ disk: "# Plan {#sec-plan}\n\nA ==key== point, see @sec-plan.\n\n![Chart](img/a.png)\n", savePath: "/docs/out/plan.md" });

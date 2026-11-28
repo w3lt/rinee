@@ -5,6 +5,8 @@
  */
 
 :root {
+  /* Diagrams are drawn light: dark themes turn them dark, hues kept. */
+  --diagram-filter: none;
   --fg: #24292f;
   --muted: #8b949e;
   --faint: #d0d7de;
@@ -48,6 +50,7 @@
     --tk-kw: #d199e6;
     --tk-str: #98c379;
     --tk-num: #e5a46b;
+    --diagram-filter: invert(0.88) hue-rotate(180deg);
   }
 }
 :root[data-theme="dark"] {
@@ -63,6 +66,7 @@
   --tk-kw: #d199e6;
   --tk-str: #98c379;
   --tk-num: #e5a46b;
+  --diagram-filter: invert(0.88) hue-rotate(180deg);
 }
 
 * {
@@ -379,6 +383,7 @@ kbd.i {
   text-align: center;
 }
 .w.diagram svg {
+  filter: var(--diagram-filter);
   max-width: 100%;
   height: auto;
   border-radius: 6px;
