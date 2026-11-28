@@ -2053,8 +2053,8 @@ pub fn App() -> impl IntoView {
                 </div>
             </div>
             <Show when=move || ui.rename.with(Option::is_some)>
-                <div class="picker quick">
-                    <input class="picker-hex quick-input rename-input" node_ref=rename_input
+                <div class="picker quick" role="dialog" aria-label="Rename">
+                    <input class="picker-hex quick-input rename-input" aria-label="New name" node_ref=rename_input
                         autocomplete="off" autocapitalize="off" spellcheck="false" use:no_autocorrect
                         prop:value=move || ui.rename.with(|r| r.as_ref().map(|r| r.name.clone()).unwrap_or_default())
                         on:input=move |e| {
@@ -2067,13 +2067,15 @@ pub fn App() -> impl IntoView {
                             _ => {}
                         }/>
                     {move || ui.rename.with(|r| r.as_ref().and_then(|r| r.error.clone())).map(|e| view! {
-                        <p class="quick-empty rename-error">{e}</p>
+                        <p class="quick-empty rename-error" role="alert">{e}</p>
                     })}
                 </div>
             </Show>
             <Show when=move || ui.search.with(Option::is_some)>
-                <div class="picker quick">
+                <div class="picker quick" role="dialog" aria-label="Find in Folder">
                     <input class="picker-hex quick-input search-input" placeholder="Find in this folder" node_ref=search_input
+                        role="combobox" aria-label="Find in this folder" aria-expanded="true" aria-controls="search-list"
+                        aria-activedescendant=move || ui.search.with(|s| s.as_ref().filter(|s| !s.hits.is_empty()).map(|s| format!("search-item-{}", s.pick)))
                         autocomplete="off" autocapitalize="off" spellcheck="false" use:no_autocorrect
                         prop:value=move || ui.search.with(|s| s.as_ref().map(|s| s.query.clone()).unwrap_or_default())
                         on:input=move |e| {
@@ -2104,7 +2106,7 @@ pub fn App() -> impl IntoView {
                                 _ => {}
                             }
                         }/>
-                    <div class="quick-list">
+                    <div class="quick-list" id="search-list" role="listbox" aria-label="Lines found">
                         {move || {
                             let Some(s) = ui.search.get() else { return ().into_any() };
                             match s.searched.as_deref() {
@@ -2120,6 +2122,7 @@ pub fn App() -> impl IntoView {
                                 let text = hit.text.clone();
                                 view! {
                                     <button class="quick-item search-hit" class:picked=i == s.pick title=hit.path.clone()
+                                        id=format!("search-item-{i}") role="option" aria-selected=(i == s.pick).to_string()
                                         on:mousedown=|e| e.prevent_default()
                                         on:click=move |_| close_folder_search(ui, Some(hit.clone()))>
                                         <span class="search-place">{place}</span>
@@ -2132,8 +2135,10 @@ pub fn App() -> impl IntoView {
                 </div>
             </Show>
             <Show when=move || ui.quick.with(Option::is_some)>
-                <div class="picker quick">
+                <div class="picker quick" role="dialog" aria-label="Quick Open">
                     <input class="picker-hex quick-input" placeholder="Open a document by name" node_ref=quick_input
+                        role="combobox" aria-label="Open a document by name" aria-expanded="true" aria-controls="quick-list"
+                        aria-activedescendant=move || ui.quick.with(|q| q.as_ref().filter(|q| !q.matches().is_empty()).map(|q| format!("quick-item-{}", q.pick)))
                         autocomplete="off" autocapitalize="off" spellcheck="false" use:no_autocorrect
                         prop:value=move || ui.quick.with(|q| q.as_ref().map(|q| q.query.clone()).unwrap_or_default())
                         on:input=move |e| {
@@ -2160,7 +2165,7 @@ pub fn App() -> impl IntoView {
                                 _ => {}
                             }
                         }/>
-                    <div class="quick-list">
+                    <div class="quick-list" id="quick-list" role="listbox" aria-label="Documents">
                         {move || {
                             let Some(q) = ui.quick.get() else { return ().into_any() };
                             let shown = q.matches();
@@ -2171,6 +2176,7 @@ pub fn App() -> impl IntoView {
                                 let rel = rinee_core::quick_open::relative(&path, &q.root).to_owned();
                                 view! {
                                     <button class="quick-item" class:picked=i == q.pick title=path.clone()
+                                        id=format!("quick-item-{i}") role="option" aria-selected=(i == q.pick).to_string()
                                         on:mousedown=|e| e.prevent_default()
                                         on:click=move |_| close_quick_open(ui, Some(path.clone()))>
                                         {rel}
@@ -2182,7 +2188,7 @@ pub fn App() -> impl IntoView {
                 </div>
             </Show>
             <Show when=move || ui.picker.get()>
-                <div class="picker" on:mousedown=|e| {
+                <div class="picker" role="dialog" aria-label="Text Color" on:mousedown=|e| {
                     // Keep the editor's selection while picking.
                     let tag = event_target::<web_sys::Element>(&e).tag_name();
                     if tag != "INPUT" { e.prevent_default(); }
@@ -2192,7 +2198,7 @@ pub fn App() -> impl IntoView {
                             let value = value.to_string();
                             let style = format!("background:{value}");
                             view! {
-                                <button class="swatch" title=*name style=style
+                                <button class="swatch" title=*name aria-label=*name style=style
                                     on:click=move |_| apply_color(value.clone())></button>
                             }
                         }).collect_view()}
@@ -2203,7 +2209,7 @@ pub fn App() -> impl IntoView {
                                 on:change=move |e| background.set(event_target_checked(&e))/>
                             " Background"
                         </label>
-                        <input class="picker-hex" placeholder="#hex, rgb(), name"
+                        <input class="picker-hex" placeholder="#hex, rgb(), name" aria-label="Color"
                             autocomplete="off" autocapitalize="off" spellcheck="false" use:no_autocorrect
                             prop:value=move || hex.get()
                             on:input=move |e| hex.set(event_target_value(&e))

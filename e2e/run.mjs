@@ -1724,14 +1724,17 @@ try {
     await sleep(50);
     const shown = await evaluate(`[...document.querySelectorAll(".quick-item")].map(b => b.textContent + (b.classList.contains("picked") ? "*" : "")).join(" ")`);
     await key("ArrowDown");
+    // A screen reader hears the picked document as the arrows move.
+    const announced = await evaluate(`(() => { const i = document.querySelector(".quick-input"); const p = document.getElementById(i.getAttribute("aria-activedescendant")); return [i.getAttribute("role"), p?.textContent, p?.getAttribute("aria-selected"), p?.getAttribute("role")].join(","); })()`);
     await key("Enter");
     await sleep(150);
     const read = await evaluate("__args.read_file?.path");
     const closed = await evaluate(`!document.querySelector(".quick")`);
     await evaluate("window.__under = null");
-    const ok = focused?.includes("quick-input") && shown === "q4/report.md* old/reports.rin" && read === "/docs/old/reports.rin" && closed;
+    const ok = focused?.includes("quick-input") && shown === "q4/report.md* old/reports.rin" && read === "/docs/old/reports.rin" && closed
+      && announced === "combobox,old/reports.rin,true,option";
     results.push(ok);
-    console.log(ok ? "  ok  Quick Open finds a document by name and opens it" : `FAIL  Quick Open (${focused} | ${shown} | ${read} | ${closed})`);
+    console.log(ok ? "  ok  Quick Open finds a document by name and opens it" : `FAIL  Quick Open (${focused} | ${shown} | ${read} | ${closed} | ${announced})`);
   }
   {
     await reloadApp({ disk: "Chart: ![](img/a.png)", savePath: "/docs/site/page.html" });
