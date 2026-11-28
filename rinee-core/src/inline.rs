@@ -177,6 +177,15 @@ impl<'a> Parser<'a> {
     fn run(mut self, mut i: usize) -> Vec<Inline> {
         let b = self.v.as_bytes();
         while i < b.len() {
+            if url_may_start(b, i)
+                && let Some((end, url)) = bare_url(self.v, i)
+                && !self.toks.iter().any(|t| matches!(t, Tok::BracketOpen { image: false, active: true, .. }))
+            {
+                let child = Inline { kind: InlineKind::Text(self.v[i..end].to_owned()), span: i..end };
+                self.node(InlineKind::Link { url, title: None, children: vec![child] }, i..end);
+                i = end;
+                continue;
+            }
             i = match b[i] {
                 b'\\' => self.backslash(i),
                 b'\n' => self.newline(i),
@@ -197,6 +206,8 @@ impl<'a> Parser<'a> {
                 b'&' => self.entity(i),
                 _ => {
                     let end = b[i + 1..].iter().position(|c| SPECIAL.contains(c)).map_or(b.len(), |p| i + 1 + p);
+                    // Up to a word that may be a bare URL.
+                    let end = (i + 1..end).find(|&p| url_may_start(b, p)).unwrap_or(end);
                     self.text(i..end);
                     end
                 }
@@ -873,6 +884,54 @@ pub(crate) fn is_label_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || b"_-:.".contains(&c)
 }
 
+/// Whether a bare URL may start at `i`: `h` or `w` starting a word.
+fn url_may_start(b: &[u8], i: usize) -> bool {
+    matches!(b[i] | 0x20, b'h' | b'w')
+        && (i == 0 || b[i - 1].is_ascii_whitespace() || matches!(b[i - 1], b'(' | b'*' | b'_' | b'~'))
+}
+
+/// A bare URL at `i`, as GitHub links one: `https://`, `http://` or
+/// `www.` and a domain with a dot, then anything up to a space or `<`,
+/// less trailing punctuation, an unmatched `)` or an entity. Where it ends
+/// and what it links to (`www.` on `http://`).
+fn bare_url(v: &str, i: usize) -> Option<(usize, String)> {
+    let rest = &v[i..];
+    let starts = |p: &str| rest.get(..p.len()).is_some_and(|s| s.eq_ignore_ascii_case(p));
+    let (host, prefix) = if starts("https://") {
+        (8, "")
+    } else if starts("http://") {
+        (7, "")
+    } else if starts("www.") {
+        (0, "http://")
+    } else {
+        return None;
+    };
+    let b = rest.as_bytes();
+    let domain_end = host + b[host..].iter().take_while(|c| c.is_ascii_alphanumeric() || b"-_.".contains(c)).count();
+    let mut end = domain_end + b[domain_end..].iter().take_while(|c| !c.is_ascii_whitespace() && **c != b'<').count();
+    loop {
+        let s = &rest[..end];
+        match s.as_bytes().last() {
+            Some(b'?' | b'!' | b'.' | b',' | b':' | b'*' | b'_' | b'~' | b'\'' | b'"') => end -= 1,
+            Some(b')') if s.matches('(').count() < s.matches(')').count() => end -= 1,
+            Some(b';') => match s
+                .rfind('&')
+                .filter(|&a| a + 2 < end && s[a + 1..end - 1].bytes().all(|c| c.is_ascii_alphanumeric()))
+            {
+                Some(a) => end = a,
+                None => break,
+            },
+            _ => break,
+        }
+    }
+    let domain = &rest[host..domain_end.min(end)];
+    let parts: Vec<&str> = domain.split('.').collect();
+    let valid = parts.len() >= 2
+        && parts.iter().all(|p| !p.is_empty())
+        && parts[parts.len() - 2..].iter().all(|p| !p.contains('_'));
+    valid.then(|| (i + end, format!("{prefix}{}", &rest[..end])))
+}
+
 /// Parses `(url "title")` starting at `i` (or `'title'`, `(title)`);
 /// returns the url, the title and the end offset.
 fn parse_destination(v: &str, i: usize) -> Option<(String, Option<String>, usize)> {
@@ -1445,6 +1504,19 @@ mod tests {
         assert_eq!(show(&parse("![P](p.png 'A pic')")), "<img p.png \"A pic\" P [] None>");
         assert_eq!(show(&parse("<img src=\"p.png\" title=\"T\">")), "<img p.png \"T\"  [] None>");
         assert_eq!(show(&parse("<https://a.b>")), "<a https://a.b https://a.b>");
+        // Bare URLs, as GitHub links them.
+        assert_eq!(
+            show(&parse("See https://x.org/a_b?q=1, www.y.com. (http://z.io/w(1)) or *https://e.io*!")),
+            "See <a https://x.org/a_b?q=1 https://x.org/a_b?q=1>, <a http://www.y.com www.y.com>. \
+             (<a http://z.io/w(1) http://z.io/w(1)>) or <em <a https://e.io https://e.io>>!"
+        );
+        assert_eq!(show(&parse("go https://a.b/c&amp; now")), "go <a https://a.b/c https://a.b/c>& now");
+        // Not one: in a word, without a dot, with `_` near its end, or in a link.
+        for src in ["xhttps://a.b", "https://localhost", "www.a_b.c_d", "http://"] {
+            assert_eq!(show(&parse(src)), src);
+        }
+        assert_eq!(show(&parse("[https://a.b](u)")), "<a u https://a.b>");
+        assert_eq!(show(&parse("`https://a.b`")), "<code https://a.b>");
         assert_eq!(show(&parse("<me@x.io>")), "<a mailto:me@x.io me@x.io>");
     }
 

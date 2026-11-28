@@ -1540,6 +1540,17 @@ try {
   }
 
   {
+    // A bare URL is a link, as on GitHub.
+    const src = "Visit https://x.org/a, www.y.com or me.\n\nend";
+    await load(src, src.length);
+    await sleep(50);
+    const shown = await evaluate("[...document.querySelectorAll('.editor .link')].map(l => l.dataset.href + '=' + l.innerText).join('|')");
+    const ok = shown === "https://x.org/a=https://x.org/a|http://www.y.com=www.y.com";
+    results.push(ok);
+    console.log(ok ? "  ok  a bare URL is a link" : `FAIL  bare URL (${shown})`);
+  }
+
+  {
     // A link's title is its tooltip.
     const src = '[site](https://x.org "The site") and [ref][r]\n\n[r]: https://y.org (Ref)\n\nend';
     await load(src, src.length);
