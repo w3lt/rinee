@@ -218,27 +218,34 @@ fn atx_heading_line(line: Line) -> bool {
 /// The definition at line `i`, its title on the next line if not on its
 /// own (as CommonMark allows): label, URL, title and the lines it takes.
 fn link_def_at(lines: &[Line], i: usize) -> Option<(String, String, Option<String>, usize)> {
-    let (label, url, title) = link_def(lines[i])?;
+    let (label, url, title, used) = link_def(lines[i], lines.get(i + 1).copied())?;
     let next = || {
-        let t = lines.get(i + 1)?.block_start()?.text.trim();
+        // Indented as much as it likes, as the definition goes on.
+        let t = lines.get(i + used)?.text.trim();
         let quoted = |o: char, c: char| t.len() >= 2 && t.starts_with(o) && t.ends_with(c);
         (quoted('"', '"') || quoted('\'', '\'') || quoted('(', ')'))
             .then(|| crate::inline::url_text(&t[1..t.len() - 1]))
     };
     match title {
-        None if let Some(t) = next() => Some((label, url, Some(t), 2)),
-        title => Some((label, url, title, 1)),
+        None if let Some(t) = next() => Some((label, url, Some(t), used + 1)),
+        title => Some((label, url, title, used)),
     }
 }
 
-/// `[label]: url`, optionally with a quoted title: the label as references
-/// match it, the URL and the title.
-fn link_def(line: Line) -> Option<(String, String, Option<String>)> {
+/// `[label]: url`, optionally with a quoted title, the URL on the `next`
+/// line if none follows the colon: the label as references match it, the
+/// URL, the title and the lines it takes.
+fn link_def(line: Line, next: Option<Line>) -> Option<(String, String, Option<String>, usize)> {
     let t = line.block_start()?.text;
     let rest = t.strip_prefix('[').filter(|r| !r.starts_with('^'))?;
     let close = rest.find(']')?;
     let label = &rest[..close];
-    let after = rest[close + 1..].strip_prefix(':')?.trim();
+    let mut after = rest[close + 1..].strip_prefix(':')?.trim();
+    let mut used = 1;
+    if after.is_empty() {
+        after = next?.text.trim();
+        used = 2;
+    }
     if label.trim().is_empty() || label.contains('[') || after.is_empty() {
         return None;
     }
@@ -253,7 +260,7 @@ fn link_def(line: Line) -> Option<(String, String, Option<String>)> {
         return None;
     }
     let title = (!title.is_empty()).then(|| crate::inline::url_text(&title[1..title.len() - 1]));
-    Some((link_label(label), crate::inline::url_text(url), title))
+    Some((link_label(label), crate::inline::url_text(url), title, used))
 }
 
 impl<'a> BlockParser<'a> {
@@ -2153,6 +2160,19 @@ mod tests {
         assert!(matches!(&b[4].kind, BlockKind::LinkDef { label, .. } if label == "bar"));
         // After a paragraph's text it is text.
         assert!(matches!(&b[5].kind, BlockKind::Paragraph(_)) && b.len() == 6);
+    }
+
+    #[test]
+    fn link_definition_urls_on_the_next_line() {
+        let src = "[foo]:\n    https://example.com/a/very/long/path\n    \"Title\"\n[bar]:\n\n[foo] [bar]";
+        let b = blocks(src);
+        assert_eq!(&src[b[0].span.clone()], "[foo]:\n    https://example.com/a/very/long/path\n    \"Title\"");
+        // With nothing on the next line, it is text.
+        let BlockKind::Paragraph(p) = &b[1].kind else { panic!("{:?}", b[1].kind) };
+        assert_eq!(plain_text(p), "[bar]:");
+        let BlockKind::Paragraph(p) = &b[2].kind else { panic!() };
+        assert!(matches!(&p[0].kind, InlineKind::Link { url, title: Some(t), .. }
+            if url == "https://example.com/a/very/long/path" && t == "Title"));
     }
 
     #[test]
