@@ -86,6 +86,47 @@ impl Compiler {
     /// `root`, normally the folder holding the document; files outside it
     /// cannot be read.
     pub fn markdown_to_pdf(&self, markdown: &str, root: &Path) -> Result<Pdf, Vec<Diagnostic>> {
+        self.export(markdown, root, |source| self.typst_to_pdf(source, root))
+    }
+
+    /// rinee Markdown as one tall PNG image (in `Pdf::bytes`): the PDF's
+    /// layout without page ends, at twice its size for sharpness; a page
+    /// break starts a new stretch below the last.
+    pub fn markdown_to_png(&self, markdown: &str, root: &Path) -> Result<Pdf, Vec<Diagnostic>> {
+        self.export(markdown, root, |source| {
+            // After the template's page settings, which it overrides.
+            let tall = "#set page(height: auto, numbering: none)\n";
+            let source = match source.find("#set page(").and_then(|p| source[p..].find('\n').map(|n| p + n + 1)) {
+                Some(at) => format!("{}{tall}{}", &source[..at], &source[at..]),
+                None => format!("{tall}{source}"),
+            };
+            let world = self.world(&source, root);
+            let warned = typst::compile::<PagedDocument>(&world);
+            let warnings = convert(&world, &warned.warnings);
+            let document = warned.output.map_err(|errs| convert(&world, errs.as_slice()))?;
+            let white = Some(typst::visualize::Color::WHITE);
+            let pixmap = typst_render::render_merged(
+                &document,
+                &typst_render::RenderOptions::default(),
+                typst::layout::Abs::zero(),
+                white,
+            );
+            let bytes = pixmap.encode_png().map_err(|e| {
+                vec![Diagnostic { error: true, message: e.to_string(), hints: Vec::new(), line: None, snippet: None }]
+            })?;
+            Ok(Pdf { bytes, warnings })
+        })
+    }
+
+    /// Exports rinee Markdown through `finish`, which takes its Typst
+    /// source: images Typst can't read get placeholders and warnings, and
+    /// every message points into the Markdown.
+    fn export(
+        &self,
+        markdown: &str,
+        root: &Path,
+        finish: impl FnOnce(&str) -> Result<Pdf, Vec<Diagnostic>>,
+    ) -> Result<Pdf, Vec<Diagnostic>> {
         let markdown = normalize_newlines(markdown);
         let doc = rinee_core::parse(&markdown);
         let locate = |mut d: Diagnostic| {
@@ -111,7 +152,7 @@ impl Compiler {
             line: None,
             snippet: Some(url),
         });
-        match self.typst_to_pdf(&source, root) {
+        match finish(&source) {
             Ok(pdf) => Ok(Pdf { warnings: missing.chain(pdf.warnings).map(locate).collect(), ..pdf }),
             Err(errors) => Err(errors.into_iter().map(locate).collect()),
         }
@@ -411,6 +452,22 @@ mod tests {
         texts(&paged.pages()[0].frame, &mut runs);
         assert!(runs.join(" ").replace('\u{a0}', " ").contains("Figure 1: Chart"), "{runs:?}");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn one_tall_image() {
+        let md = "# Long\n\n".to_owned() + &"A paragraph of text.\n\n".repeat(80) + "\\newpage\n\nAfter\n";
+        let png = COMPILER.markdown_to_png(&md, Path::new("/")).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(png.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let (w, h) = (
+            u32::from_be_bytes(png.bytes[16..20].try_into().unwrap()),
+            u32::from_be_bytes(png.bytes[20..24].try_into().unwrap()),
+        );
+        // A4's width at twice its size, and taller than two of its pages.
+        assert_eq!(w, (595.28_f64 * 2.0).round() as u32);
+        assert!(h > 2 * 1684, "{h}");
+        let missing = COMPILER.markdown_to_png("![x](gone.png)\n", Path::new("/")).unwrap();
+        assert_eq!(missing.warnings.len(), 1);
     }
 
     #[test]

@@ -116,6 +116,7 @@ pub fn build<R: Runtime>(
         .item(&item("export_html", "Export HTML…", None)?)
         .item(&item("export_markdown", "Export Markdown…", None)?)
         .item(&item("export_docx", "Export Word…", None)?)
+        .item(&item("export_image", "Export Image…", None)?)
         .item(&item("export_typst", "Export Typst…", None)?)
         .separator()
         .item(&item("print", "Print…", Some("CmdOrCtrl+P"))?)

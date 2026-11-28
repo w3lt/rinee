@@ -1654,6 +1654,17 @@ try {
     console.log(ok ? "  ok  File > Export Word sends the document to be written" : `FAIL  export Word (${JSON.stringify(a)})`);
   }
   {
+    await reloadApp({ disk: "# Plan\n\nShip it.", savePath: "/docs/out/plan.png" });
+    await openFile("/docs/notes/plan.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "export_image" })`);
+    await sleep(100);
+    const a = await evaluate("__args.export_png");
+    const ok = a?.outPath === "/docs/out/plan.png" && a.markdown === "# Plan\n\nShip it."
+      && a.docPath === "/docs/notes/plan.md";
+    results.push(ok);
+    console.log(ok ? "  ok  File > Export Image sends the document to be drawn" : `FAIL  export image (${JSON.stringify(a)})`);
+  }
+  {
     await reloadApp();
     await load("Old notes", 0);
     await evaluate(`__listeners["menu"][0]({ payload: "new_from:proposal" })`);
