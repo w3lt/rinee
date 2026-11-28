@@ -25,6 +25,11 @@ pub trait DocxResources {
     fn image(&self, _url: &str) -> Option<DocxImage> {
         None
     }
+
+    /// A Mermaid diagram, drawn as a picture.
+    fn diagram(&self, _code: &str) -> Option<DocxImage> {
+        None
+    }
 }
 
 /// An image file to embed.
@@ -575,6 +580,13 @@ impl<'a> Writer<'a> {
                 self.inlines(content, &Fmt::default());
                 let _ = write!(self.body, "<w:bookmarkEnd w:id=\"{id}\"/></w:p>");
             }
+            // A diagram, centered, as a picture; one that can't be drawn
+            // stays code.
+            BlockKind::CodeBlock { lang, code, .. }
+                if let Some(drawing) = crate::diagram::is_diagram(lang).then(|| self.diagram(code)).flatten() =>
+            {
+                let _ = write!(self.body, "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>{drawing}</w:p>");
+            }
             BlockKind::CodeBlock { code, .. } => {
                 for line in code.trim_end_matches('\n').split('\n') {
                     self.text_paragraph("Code", line);
@@ -803,6 +815,26 @@ impl<'a> Writer<'a> {
                 self.images.len() - 1
             }
         };
+        Some(self.drawing(index, alt, attrs))
+    }
+
+    /// A run holding diagram `code`'s picture, at its own size.
+    fn diagram(&mut self, code: &str) -> Option<String> {
+        // Kept with the images, under a name no URL has.
+        let key = format!("\0diagram {code}");
+        let index = match self.images.iter().position(|(u, _)| *u == key) {
+            Some(i) => i,
+            None => {
+                let img = self.res.diagram(code).filter(|i| i.width > 0 && i.height > 0)?;
+                self.images.push((key, img));
+                self.images.len() - 1
+            }
+        };
+        Some(self.drawing(index, "Diagram", &[]))
+    }
+
+    /// The run drawing image `index`.
+    fn drawing(&mut self, index: usize, alt: &str, attrs: &[(String, String)]) -> String {
         let img = &self.images[index].1;
         let full = i64::from(self.text_width) * 635;
         let attr = |k: &str| attrs.iter().find(|(a, _)| a == k).and_then(|(_, v)| length_emu(v, full));
@@ -820,7 +852,7 @@ impl<'a> Writer<'a> {
         // Each drawing needs its own id.
         self.pictures += 1;
         let id = self.pictures;
-        Some(format!(
+        format!(
             "<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" \
              cy=\"{cy}\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"/>\
              <a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
@@ -832,7 +864,7 @@ impl<'a> Writer<'a> {
              </a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
             index + 1,
             alt = escape(alt)
-        ))
+        )
     }
 
     fn paragraph(&mut self, style: Option<&str>, inl: &[Inline], cx: Context) {

@@ -180,6 +180,31 @@ impl rinee_core::docx::DocxResources for DocxParts<'_> {
         let image = RasterImage::plain(Bytes::new(data.clone()), detected).ok()?;
         Some(rinee_core::docx::DocxImage { bytes: data, format, width: image.width(), height: image.height() })
     }
+
+    fn diagram(&self, code: &str) -> Option<rinee_core::docx::DocxImage> {
+        self.diagram_png(code)
+    }
+}
+
+impl DocxParts<'_> {
+    /// Diagram `code` as a PNG, drawn by Typst at twice its size for
+    /// sharpness and shown at its own.
+    fn diagram_png(&self, code: &str) -> Option<rinee_core::docx::DocxImage> {
+        let svg = rinee_core::diagram::svg(code).ok()?;
+        let literal = svg.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+        let source = format!("#set page(width: auto, height: auto, margin: 0pt)\n#image(bytes(\"{literal}\"))\n");
+        let doc = self.compiler.compile_paged(&source, self.root).ok()?;
+        let page = doc.pages().first()?;
+        let size = page.frame.size();
+        let png = typst_render::render(page, &typst_render::RenderOptions::default()).encode_png().ok()?;
+        let px = |pt: f64| (pt * 96.0 / 72.0).round() as u32;
+        Some(rinee_core::docx::DocxImage {
+            bytes: png,
+            format: "png",
+            width: px(size.x.to_pt()),
+            height: px(size.y.to_pt()),
+        })
+    }
 }
 
 /// Why Typst can't read the image the document calls `url`, if it can't:
@@ -386,6 +411,20 @@ mod tests {
         texts(&paged.pages()[0].frame, &mut runs);
         assert!(runs.join(" ").replace('\u{a0}', " ").contains("Figure 1: Chart"), "{runs:?}");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn word_draws_diagrams() {
+        let md = "```mermaid\nflowchart LR\n  A --> B\n```\n\n```mermaid\nnot one\n```\n";
+        let docx = COMPILER.markdown_to_docx(md, Path::new("/"));
+        let d = docx_document(&docx);
+        assert_eq!(d.matches("<w:drawing>").count(), 1, "{d}");
+        assert!(d.contains("descr=\"Diagram\"") && d.contains(">not one<"), "{d}");
+        // A PNG of the diagram, sized as drawn (wider than tall).
+        assert!(docx.windows(8).any(|w| w == b"\x89PNG\r\n\x1a\n"));
+        let cx: i64 = d.split("<wp:extent cx=\"").nth(1).unwrap().split('"').next().unwrap().parse().unwrap();
+        let cy: i64 = d.split("cy=\"").nth(1).unwrap().split('"').next().unwrap().parse().unwrap();
+        assert!(cx > 2 * cy && cy > 0, "{cx} {cy}");
     }
 
     #[test]
