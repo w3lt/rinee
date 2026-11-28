@@ -1531,6 +1531,23 @@ try {
   }
 
   {
+    // A setext heading: its underline hidden away from the caret, shown by it.
+    const h1 = "(h => h.tagName + ':' + h.innerText.trim() + ':' + Math.round(h.getBoundingClientRect().height))(document.querySelector('.editor .h1'))";
+    await load("# Title\n\nnext", 13);
+    await sleep(50);
+    const atx = await evaluate(h1);
+    await load("Title\n=====\n\nnext", 17);
+    await sleep(50);
+    const away = await evaluate(h1);
+    await load("Title\n=====\n\nnext", 2);
+    await sleep(50);
+    const by = await evaluate("document.querySelector('.editor .h1').innerText.replace(/\\s+/g, ' ').trim()");
+    const ok = away === atx && atx.startsWith("DIV:Title:") && by === "Title =====";
+    results.push(ok);
+    console.log(ok ? "  ok  a setext heading hides its underline away from the caret" : `FAIL  setext (${atx} | ${away} | ${by})`);
+  }
+
+  {
     await load('A <span style="color:red">red *word*</span> and <font color="#0000ff">blue</font>.\n\nEnd', 0);
     await sleep(50);
     const shown = await evaluate("[...document.querySelectorAll('.editor .b.p span.color')].map(e => e.innerText + ':' + getComputedStyle(e).color).join('|')");

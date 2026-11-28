@@ -401,6 +401,15 @@ impl Renderer<'_> {
         };
         let _ = write!(self.out, "<{tag} class=\"{base} {class}{}\"{extra}{spell}>", self.on(&b.span));
         match &b.kind {
+            // A setext heading's underline, a line of its own, is hidden
+            // with the break before it.
+            BlockKind::Heading { content: inl, .. }
+                if let Some(under) =
+                    inl.last().and_then(|i| self.src[i.span.end..b.span.end].find('\n').map(|n| i.span.end + n)) =>
+            {
+                self.inlines(inl, b.span.start..under, Gap::Marker);
+                self.gap(under..b.span.end, Gap::MarkerLines);
+            }
             BlockKind::Paragraph(inl) | BlockKind::Heading { content: inl, .. } => {
                 self.inlines(inl, b.span.clone(), Gap::Marker);
             }
@@ -1260,6 +1269,7 @@ mod tests {
             "<center>\n\n**c**\n\n</center>\n\n<center>x</center>",
             "<dl>\n  <dt>T *t*</dt>\n  <dd>d</dd>\n  <dd></dd>\n<dt></dt>\n</dl>",
             "<ul>\n  <li>one</li> more\n  <li>two</li>\n</ul>",
+            "Title\n=====\n\nTwo *lines*\nof it {#sec}\n---\n\n- a\n  --",
             "<ol start=2>\n  <li>a *b*</li>\n  <li>\n    c\n  </li>\n</ol>\n\n<ul><li>x</li><li></li></ul>",
             "<ul>\n  <li>a\n    <ul>\n      <li>b</li>\n    </ul>\n  </li>\n</ul>",
             "<blockquote>\n\n> q\n\n- l\n\n</blockquote>\n\n<blockquote>one\ntwo</blockquote>",

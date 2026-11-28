@@ -1193,7 +1193,15 @@ impl<'a> BlockParser<'a> {
 
     fn paragraph(&self, lines: &[Line<'a>], i: usize) -> (Block, usize) {
         let mut j = i + 1;
-        while j < lines.len() && !lines[j].is_blank() && !self.interrupts(lines[j]) {
+        while j < lines.len() && !lines[j].is_blank() {
+            // Underlined with `===` or `---`: a heading (before `---` can
+            // be a rule).
+            if let Some(level) = setext_underline(lines[j]) {
+                return (self.setext_heading(&lines[i..j], lines[j], level), j + 1);
+            }
+            if self.interrupts(lines[j]) {
+                break;
+            }
             j += 1;
         }
         let mut segments: Vec<Span> = lines[i..j]
@@ -1218,6 +1226,16 @@ impl<'a> BlockParser<'a> {
         (Block { kind, span }, j)
     }
 
+    /// A heading written as the `lines` of text over an `underline`.
+    fn setext_heading(&self, lines: &[Line<'a>], underline: Line<'a>, level: u8) -> Block {
+        let mut segments: Vec<Span> = lines.iter().map(|l| l.trimmed_span()).collect();
+        let (last, label) = split_label(segments.pop().unwrap_or_default(), self.src);
+        segments.push(last);
+        let content = self.inlines(&segments);
+        let kind = BlockKind::Heading { level, content, label, align: Align::None };
+        Block { kind, span: lines[0].start..underline.end() }
+    }
+
     /// Whether `line` starts a block that ends a running paragraph.
     fn interrupts(&self, line: Line<'a>) -> bool {
         let Some(l) = line.block_start() else { return false };
@@ -1232,6 +1250,17 @@ impl<'a> BlockParser<'a> {
             || t.starts_with('>')
             // The marker's offset counts from `line`, indentation and all.
             || list_marker(line).is_some_and(|m| (!m.ordered || m.number == 1) && !line.skip(m.content_offset).is_blank())
+    }
+}
+
+/// The level of the heading `line` underlines, if it is a setext one: `=`
+/// (1) or `-` (2) alone, indented at most 3 columns.
+fn setext_underline(line: Line) -> Option<u8> {
+    let t = line.block_start()?.text.trim_end();
+    match t.as_bytes().first()? {
+        b'=' if t.bytes().all(|c| c == b'=') => Some(1),
+        b'-' if t.bytes().all(|c| c == b'-') => Some(2),
+        _ => None,
     }
 }
 
@@ -1568,6 +1597,37 @@ mod tests {
         assert!(matches!(&b[1].kind, BlockKind::Paragraph(_)));
         let BlockKind::Heading { content, .. } = &b[2].kind else { panic!() };
         assert_eq!(text_of(content), "Title");
+    }
+
+    #[test]
+    fn setext_headings() {
+        let src = "Title\n=====\n\nTwo lines\nof it {#sec}\n---\n\nText\n\n---\n\n- a\n  b\n  --";
+        let b = blocks(src);
+        let heads: Vec<_> = b
+            .iter()
+            .filter_map(|b| match &b.kind {
+                BlockKind::Heading { level, content, label, .. } => {
+                    Some((*level, text_of(content), label.clone(), &src[b.span.clone()]))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            heads,
+            [
+                (1, "Title".to_owned(), None, "Title\n====="),
+                (2, "Two lines of it".to_owned(), Some("sec".to_owned()), "Two lines\nof it {#sec}\n---")
+            ]
+        );
+        // After a blank line `---` is still a rule; in a list item it
+        // underlines the item's text.
+        assert!(matches!(b[3].kind, BlockKind::ThematicBreak));
+        let BlockKind::List(l) = &b[4].kind else { panic!("{:?}", b[4].kind) };
+        assert!(matches!(&l.items[0].blocks[0].kind, BlockKind::Heading { level: 2, .. }));
+        // Indented four columns, or with other characters, it is text.
+        for src in ["a\n    ===", "a\n= =", "a\n==-"] {
+            assert!(matches!(blocks(src)[0].kind, BlockKind::Paragraph(_)), "{src}");
+        }
     }
 
     #[test]
