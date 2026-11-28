@@ -431,6 +431,27 @@ fn folder_view(tree: &FileTree, dir: &str, depth: usize, files: RwSignal<FileTre
     view! { {folders}{documents} }.into_any()
 }
 
+/// Opens a new, empty document made in `dir`, ready to be named.
+async fn new_document_in(ui: Ui, dir: String) {
+    // Asked first, so no document is made for nothing.
+    if !confirm_discard().await {
+        return;
+    }
+    #[derive(Serialize)]
+    struct Args<'a> {
+        dir: &'a str,
+    }
+    match tauri::invoke::<_, String>("create_document", &Args { dir: &dir }).await {
+        Ok(path) => {
+            open_path(path.clone()).await;
+            if editor().is_some_and(|ed| ed.borrow().path() == Some(path.as_str())) {
+                show_rename(ui);
+            }
+        }
+        Err(e) => tauri::show_error("Cannot create a document", &e).await,
+    }
+}
+
 async fn list_folder(dir: &str) -> Folder {
     #[derive(Serialize)]
     struct Args<'a> {
@@ -1898,7 +1919,16 @@ pub fn App() -> impl IntoView {
                         {move || {
                             let tree = files.get();
                             match &tree.root {
-                                Some(root) => folder_view(&tree, root, 0, files),
+                                Some(root) => {
+                                    let dir = root.clone();
+                                    view! {
+                                        {folder_view(&tree, root, 0, files)}
+                                        <button class="files-new" title="A new document in this folder"
+                                            on:click=move |_| spawn_local(new_document_in(ui, dir.clone()))>
+                                            "+ New Document"
+                                        </button>
+                                    }.into_any()
+                                }
                                 None => view! { <p class="outline-empty">"Save the document to see the files beside it."</p> }.into_any(),
                             }
                         }}

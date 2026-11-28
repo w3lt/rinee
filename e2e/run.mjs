@@ -754,6 +754,7 @@ try {
         if (cmd === "clipboard_text") return "<b>bold</b> *as typed*";
         if (cmd === "documents_under") return window.__under ?? [];
         if (cmd === "search_folder") return window.__hits ?? [];
+        if (cmd === "create_document") return args.dir + "/Untitled.rin";
         if (cmd === "rename_document") {
           if (args.name.includes("/")) throw "“" + args.name + "” cannot be a file name.";
           return args.path.replace(/[^/]*$/, args.name.includes(".") ? args.name : args.name + ".md");
@@ -1445,6 +1446,25 @@ try {
       && status === "final.md • edited" && closed && refused === "“a/b” cannot be a file name.";
     results.push(ok);
     console.log(ok ? "  ok  File › Rename… renames the document, unsaved changes kept" : `FAIL  Rename (${picked} | ${asked} | ${status} | ${closed} | ${refused})`);
+  }
+  for (const answer of ["Cancel", "Don't Save"]) {
+    await reloadApp({ disk: "Text", answer });
+    await openFile("/docs/a.md");
+    await type("!");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
+    await sleep(100);
+    await evaluate(`document.querySelector(".files-new").click()`);
+    await sleep(200);
+    const made = await evaluate("JSON.stringify(__args.create_document ?? null)");
+    const read = await evaluate("__args.read_file?.path");
+    const naming = await evaluate(`(i => i && i.value.slice(i.selectionStart, i.selectionEnd))(document.querySelector(".rename-input"))`);
+    if (naming) await key("Escape");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
+    const ok = answer === "Cancel"
+      ? made === "null" && read === "/docs/a.md" && naming === null
+      : made === JSON.stringify({ dir: "/docs" }) && read === "/docs/Untitled.rin" && naming === "Untitled";
+    results.push(ok);
+    console.log(ok ? `  ok  New Document in the Files panel, unsaved changes answered ${answer}` : `FAIL  New Document, ${answer} (${made} | ${read} | ${naming})`);
   }
   {
     await reloadApp({ disk: "budget notes\n\nThe Budget is set." });
