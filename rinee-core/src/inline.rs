@@ -1064,8 +1064,10 @@ fn to_inlines(toks: Vec<Tok>, v: &str) -> Vec<Inline> {
         if span.is_empty() {
             return;
         }
+        // Not into an entity's text, which is shorter than its source.
         if let Some(Inline { kind: InlineKind::Text(t), span: prev }) = out.last_mut()
             && prev.end == span.start
+            && t.len() == prev.len()
         {
             t.push_str(&v[span.clone()]);
             prev.end = span.end;
@@ -1327,6 +1329,9 @@ mod tests {
         assert_eq!(show(&parse(src)), "a\u{a0}b © ©© <3 &lt;");
         // Each covers its source, to edit as written.
         assert_eq!(parse("&nbsp;")[0].span, 0..6);
+        // Each its own, not run into the text after it, to draw as its character.
+        let spans: Vec<_> = parse("a&copy;b").into_iter().map(|i| i.span).collect();
+        assert_eq!(spans, [0..1, 1..7, 7..8]);
         // Unknown, unended or spaced: as written; in code: as written.
         for src in ["&bogus; AT&T &#0; & amp; &nbsp", "&a b;", "&#xZZ;"] {
             assert_eq!(show(&parse(src)), src);

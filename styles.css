@@ -395,6 +395,10 @@ kbd.i {
 .i.emoji:not(.on)::after {
   content: attr(data-emoji);
 }
+/* `&copy;`: ©, by its source by the caret. */
+.i.ent:not(.on)::after {
+  content: attr(data-char);
+}
 
 /* Math */
 .i.mathsrc {

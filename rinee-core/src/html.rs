@@ -691,6 +691,12 @@ impl Renderer<'_> {
     fn inline(&mut self, i: &Inline) {
         let span = i.span.clone();
         match &i.kind {
+            // An entity: its character, away from the caret.
+            InlineKind::Text(t) if t.len() != span.len() => {
+                let _ = write!(self.out, "<span class=\"i ent{}\" data-char=\"{}\">", self.on(&span), escape(t));
+                self.run(span, "mk");
+                self.out.push_str("</span>");
+            }
             InlineKind::Text(_) | InlineKind::SoftBreak => self.run(span, ""),
             // The shortcode by the caret, else the emoji (drawn from the
             // attribute, the source kept in the view).
