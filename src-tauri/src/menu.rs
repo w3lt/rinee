@@ -246,6 +246,8 @@ pub fn build<R: Runtime>(
         .item(&setting("theme_system", "System", None)?)
         .item(&setting("theme_light", "Light", None)?)
         .item(&setting("theme_dark", "Dark", None)?)
+        .separator()
+        .item(&item("open_custom_css", "Custom CSS…", None)?)
         .build()?;
     let view = SubmenuBuilder::new(app, "View")
         .item(&item("toggle_files", "Files", Some("CmdOrCtrl+Shift+F"))?)

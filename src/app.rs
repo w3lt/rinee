@@ -1511,6 +1511,11 @@ fn on_menu(ui: Ui, id: &str) {
         "revert" => spawn_local(revert(ui)),
         "export_docx" => spawn_local(export_docx(ui)),
         "export_image" => spawn_local(export_image(ui)),
+        "open_custom_css" => spawn_local(async {
+            if let Err(e) = tauri::invoke::<_, ()>("open_custom_css", &()).await {
+                tauri::show_error("Cannot open custom.css", &e).await;
+            }
+        }),
         "print" => spawn_local(print(ui)),
         "export_typst" => spawn_local(export_typst(ui)),
         // Closing the only window quits.

@@ -323,6 +323,41 @@ fn custom_css<R: Runtime>(app: tauri::AppHandle<R>) -> String {
     }
 }
 
+/// What a new `custom.css` starts as.
+const CUSTOM_CSS_STARTER: &str = "/* Your own look for rinee, laid over its styles in each window opened
+   after this file is saved. Some places to start: */
+
+/* :root {
+  --font-text: Georgia, serif;
+  --accent: #b0413e;
+} */
+
+/* .editor { max-width: 52em; } */
+";
+
+/// `custom.css`, created with a starter when there is none (never written
+/// over), for View › Appearance › Custom CSS to open.
+fn ensure_custom_css(dir: &Path) -> Result<PathBuf, String> {
+    let path = dir.join("custom.css");
+    std::fs::create_dir_all(dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(mut f) => {
+            use std::io::Write;
+            f.write_all(CUSTOM_CSS_STARTER.as_bytes()).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("Cannot create {}: {e}", path.display())),
+    }
+    Ok(path)
+}
+
+/// Opens `custom.css` in the app that edits CSS, starting one if needed.
+#[tauri::command]
+fn open_custom_css<R: Runtime>(app: tauri::AppHandle<R>) -> Result<(), String> {
+    let path = ensure_custom_css(&data_dir(&app)?)?;
+    tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|e| format!("Cannot open {}: {e}", path.display()))
+}
+
 /// Keeps a copy of unsaved work (see `recovery`).
 #[tauri::command]
 async fn save_recovery<R: Runtime>(
@@ -617,6 +652,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         import_image,
         save_recovery,
         custom_css,
+        open_custom_css,
         take_recovery,
         clear_recovery,
         set_document,

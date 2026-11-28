@@ -222,6 +222,12 @@ fn custom_stylesheet() {
     assert_eq!(call(&w, "custom_css", json!({})).unwrap(), "");
     std::fs::write(dir.join("custom.css"), ".editor { color: teal }").unwrap();
     assert_eq!(call(&w, "custom_css", json!({})).unwrap(), ".editor { color: teal }");
+    // A starter is written only where there is none.
+    assert_eq!(crate::ensure_custom_css(&dir).unwrap(), dir.join("custom.css"));
+    assert_eq!(std::fs::read_to_string(dir.join("custom.css")).unwrap(), ".editor { color: teal }");
+    let fresh = dir.join("fresh");
+    let made = crate::ensure_custom_css(&fresh).unwrap();
+    assert!(std::fs::read_to_string(made).unwrap().starts_with("/* Your own look"));
     std::fs::remove_dir_all(dir).ok();
 }
 

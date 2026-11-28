@@ -1371,9 +1371,12 @@ try {
     const tags = await evaluate("document.querySelectorAll('style#custom-css').length");
     await reloadApp();
     const none = await evaluate("document.querySelectorAll('style#custom-css').length");
-    const ok = color === "rgb(0, 128, 128)" && tags === 1 && none === 0;
+    await evaluate(`__listeners["menu"][0]({ payload: "open_custom_css" })`);
+    await sleep(50);
+    const opened = await evaluate("__calls.includes('open_custom_css')");
+    const ok = color === "rgb(0, 128, 128)" && tags === 1 && none === 0 && opened;
     results.push(ok);
-    console.log(ok ? "  ok  custom.css restyles the editor" : `FAIL  custom css (${color}, ${tags}, ${none})`);
+    console.log(ok ? "  ok  custom.css restyles the editor" : `FAIL  custom css (${color}, ${tags}, ${none}, ${opened})`);
   }
 
   console.log("export");
