@@ -474,10 +474,14 @@ impl<'a> Parser<'a> {
         }
         if let Some(len) = self.v[i..].strip_prefix("<!--").and_then(|r| r.find("-->")) {
             // Between spaces, or first on its line, it takes the space after
-            // it, so leaving it out leaves one space, not two.
+            // it, so leaving it out leaves one space, not two; not one of the
+            // spaces ending a line, which break it.
             let b = self.v.as_bytes();
             let mut end = i + len + 7;
-            if b.get(end) == Some(&b' ') && (i == 0 || matches!(b[i - 1], b' ' | b'\n')) {
+            if b.get(end) == Some(&b' ')
+                && !matches!(b.get(end + 1), Some(b' ' | b'\n' | b'\r'))
+                && (i == 0 || matches!(b[i - 1], b' ' | b'\n'))
+            {
                 end += 1;
             }
             self.node(InlineKind::Comment, i..end);
@@ -992,6 +996,15 @@ mod tests {
         assert_eq!(show(&parse("a<!-- x --> b")), "a<!> b");
         assert_eq!(show(&parse("a <!-- open")), "a <!-- open");
         assert_eq!(show(&parse("`<!-- x -->`")), "<code <!-- x -->>");
+        // The spaces ending a line belong to its break, not to the comment
+        // before them: the two once overlapped, and drawing them crashed.
+        let src = "|\n<!---->  \n)";
+        let doc = crate::parse(src);
+        let crate::ast::BlockKind::Paragraph(inlines) = &doc.blocks[0].kind else { panic!() };
+        assert!(inlines.windows(2).all(|w| w[0].span.end <= w[1].span.start), "{inlines:?}");
+        for caret in 0..=src.len() {
+            crate::html::render(src, &doc, caret..caret, &crate::html::NoResources);
+        }
     }
 
     #[test]
