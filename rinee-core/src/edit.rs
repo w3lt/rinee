@@ -469,7 +469,11 @@ pub fn move_lines(buf: &mut Buffer, up: bool) -> bool {
     if is_delimiter_row(other) || lines.lines().any(is_delimiter_row) {
         return false;
     }
-    let moved = |p: usize| p.saturating_add_signed(shift);
+    // A selection ending at the next line's start keeps ending at the start
+    // of the line after the moved ones (that line itself doesn't move).
+    let len = src.len();
+    let shifted = |p: usize| p.saturating_add_signed(shift);
+    let moved = |p: usize| if p <= end { shifted(p) } else { (shifted(end) + 1).min(len) };
     let after = Selection::new(moved(sel.anchor), moved(sel.head));
     buf.replace_with_selection(range, &text, after, EditKind::Other);
     true
@@ -1745,6 +1749,18 @@ mod tests {
         buf.set_selection(Selection::new(5, 10));
         assert!(move_lines(&mut buf, false));
         assert_eq!((buf.text(), buf.selection().range()), ("one\nfour\ntwo\nthree", 10..15));
+        // Ending at the next line's start, it keeps ending at a line start,
+        // never past the text or inside a letter (once a crash).
+        for (text, up, (a, h), moved, sel) in [
+            ("one\ntwo\nthree", false, (0, 4), "two\none\nthree", 4..8),
+            ("one\n…two", false, (0, 4), "…two\none", 7..10),
+            ("one\ntwo\nthree", true, (4, 8), "two\none\nthree", 0..4),
+        ] {
+            let mut buf = Buffer::new(text.to_owned());
+            buf.set_selection(Selection::new(a, h));
+            assert!(move_lines(&mut buf, up));
+            assert_eq!((buf.text(), buf.selection().range()), (moved, sel), "{text:?}");
+        }
         // Table headers stay put; body rows move among themselves.
         let table = "| h |\n|---|\n| 1 |\n| 2 |";
         assert_eq!(run("| h‸ |\n|---|\n| 1 |", |b, _| assert!(!move_lines(b, false))), "| h| |\n|---|\n| 1 |");
