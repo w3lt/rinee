@@ -944,11 +944,22 @@ async fn save_recovery(last: Rc<RefCell<String>>) {
     }
 }
 
-/// Lays the user's `custom.css` over rinee's own look, as Typora's themes.
+/// Lays the user's `custom.css` over rinee's own look, as Typora's themes:
+/// at the start and on each return to the window, so edits show.
 async fn load_custom_css() {
     let Ok(css) = tauri::invoke::<_, String>("custom_css", &()).await else { return };
     let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
+    let current = doc.get_element_by_id("custom-css");
     if css.trim().is_empty() {
+        if let Some(style) = current {
+            style.remove();
+        }
+        return;
+    }
+    if let Some(style) = &current {
+        if style.text_content().as_deref() != Some(css.as_str()) {
+            style.set_text_content(Some(&css));
+        }
         return;
     }
     let Some(head) = doc.head() else { return };
@@ -1820,6 +1831,7 @@ pub fn App() -> impl IntoView {
         // The bibliography may have been edited elsewhere: read it again.
         CITED.set(None);
         spawn_local(refresh_citations());
+        spawn_local(load_custom_css());
     });
 
     // Outside the app (in a browser) no native menu provides these.

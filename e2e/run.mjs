@@ -1369,14 +1369,21 @@ try {
     await load("Teal");
     const color = await evaluate("getComputedStyle(document.querySelector('.editor')).color");
     const tags = await evaluate("document.querySelectorAll('style#custom-css').length");
+    // Edited while away: returning to the window shows it.
+    await evaluate(`sessionStorage.setItem("css", JSON.stringify(".editor { color: rgb(128, 0, 0) }")); dispatchEvent(new Event("focus"))`);
+    await sleep(80);
+    const edited = await evaluate("getComputedStyle(document.querySelector('.editor')).color");
+    await evaluate(`sessionStorage.setItem("css", JSON.stringify("")); dispatchEvent(new Event("focus"))`);
+    await sleep(80);
+    const removed = await evaluate("document.querySelectorAll('style#custom-css').length");
     await reloadApp();
     const none = await evaluate("document.querySelectorAll('style#custom-css').length");
     await evaluate(`__listeners["menu"][0]({ payload: "open_custom_css" })`);
     await sleep(50);
     const opened = await evaluate("__calls.includes('open_custom_css')");
-    const ok = color === "rgb(0, 128, 128)" && tags === 1 && none === 0 && opened;
+    const ok = color === "rgb(0, 128, 128)" && tags === 1 && edited === "rgb(128, 0, 0)" && removed === 0 && none === 0 && opened;
     results.push(ok);
-    console.log(ok ? "  ok  custom.css restyles the editor" : `FAIL  custom css (${color}, ${tags}, ${none}, ${opened})`);
+    console.log(ok ? "  ok  custom.css restyles the editor, again on returning to it" : `FAIL  custom css (${color}, ${tags}, ${edited}, ${removed}, ${none}, ${opened})`);
   }
 
   console.log("export");

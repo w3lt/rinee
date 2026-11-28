@@ -324,8 +324,8 @@ fn custom_css<R: Runtime>(app: tauri::AppHandle<R>) -> String {
 }
 
 /// What a new `custom.css` starts as.
-const CUSTOM_CSS_STARTER: &str = "/* Your own look for rinee, laid over its styles in each window opened
-   after this file is saved. Some places to start: */
+const CUSTOM_CSS_STARTER: &str = "/* Your own look for rinee, laid over its styles: save, then return to
+   a rinee window to see it. Some places to start: */
 
 /* :root {
   --font-text: Georgia, serif;
