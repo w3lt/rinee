@@ -131,6 +131,7 @@ pub fn build<R: Runtime>(
         .cut()
         .copy()
         .item(&item("copy_rich", "Copy as Rich Text", Some("CmdOrCtrl+Alt+C"))?)
+        .item(&item("copy_html", "Copy as HTML Code", None)?)
         .paste()
         .item(&item("paste_plain", "Paste as Plain Text", Some("CmdOrCtrl+Shift+V"))?)
         // The native item, so ⌘A also works in dialogs and panels; the

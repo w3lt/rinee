@@ -156,7 +156,8 @@ pub struct Editor {
     /// The DOM selection as last read or set; a different one means a
     /// `selectionchange` is still on its way.
     dom_selection: std::cell::RefCell<Option<DomSelection>>,
-    /// HTML and Markdown for the copy that `copy_rich` triggers.
+    /// HTML (empty for none) and plain text for the copy that `copy_rich`
+    /// triggers.
     rich_copy: Option<(String, String)>,
     /// Citations as formatted for the bibliography, for rich copies.
     citations: rinee_core::export::Citations,
@@ -1559,8 +1560,10 @@ impl Editor {
     /// Copies the selection, or the whole document, as formatted text.
     /// When the webview won't copy (WebKit only copies in a user gesture,
     /// which a menu command sent to the page isn't), gives back the HTML
-    /// and text to put on the clipboard another way.
-    pub fn copy_rich(ed: &Handle) -> Result<(), (String, String)> {
+    /// and text to put on the clipboard another way. With `as_code`, the
+    /// HTML goes as plain text, its source (Copy as HTML Code), with
+    /// images at their own paths.
+    pub fn copy_rich(ed: &Handle, as_code: bool) -> Result<(), (String, String)> {
         let root = {
             let mut ed = ed.borrow_mut();
             let range = {
@@ -1571,7 +1574,7 @@ impl Editor {
             // Pasted elsewhere, a path from the document finds nothing:
             // images go as the data the editor shows.
             let images = |url: &str| match ed.images.get(url) {
-                Some(Res::Ready(src)) => Some(src.clone()),
+                Some(Res::Ready(src)) if !as_code => Some(src.clone()),
                 _ => None,
             };
             let (html, text) = if range.is_empty() {
@@ -1581,7 +1584,7 @@ impl Editor {
                 let part = rinee_core::parse(&text);
                 (rinee_core::export::to_html_part_cited(&ed.doc, range.start, &part, &ed.citations, &images), text)
             };
-            ed.rich_copy = Some((html, text));
+            ed.rich_copy = Some(if as_code { (String::new(), html) } else { (format!("{RINEE_HTML}{html}"), text) });
             ed.root.clone()
         };
         // Copying fires the copy event, which needs the editor unborrowed.
@@ -1596,7 +1599,7 @@ impl Editor {
         match ed.borrow_mut().rich_copy.take() {
             None if copied => Ok(()),
             None => Err((String::new(), String::new())),
-            Some((html, text)) => Err((format!("{RINEE_HTML}{html}"), text)),
+            Some(left) => Err(left),
         }
     }
 
@@ -1604,7 +1607,9 @@ impl Editor {
         if let Some((html, text)) = self.rich_copy.take() {
             e.prevent_default();
             if let Some(dt) = e.clipboard_data() {
-                let _ = dt.set_data("text/html", &format!("{RINEE_HTML}{html}"));
+                if !html.is_empty() {
+                    let _ = dt.set_data("text/html", &html);
+                }
                 let _ = dt.set_data("text/plain", &text);
             }
             return;

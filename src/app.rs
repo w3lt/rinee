@@ -1623,16 +1623,20 @@ fn on_menu(ui: Ui, id: &str) {
         "replace" => ui.find.show(true),
         "find_next" => ui.find.step(false),
         "find_previous" => ui.find.step(true),
-        "copy_rich" => {
-            if let Err((html, text)) = Editor::copy_rich(&ed) {
+        "copy_rich" | "copy_html" => {
+            if let Err((html, text)) = Editor::copy_rich(&ed, id == "copy_html") {
                 spawn_local(async move {
                     #[derive(Serialize)]
                     struct Args {
                         html: String,
                         text: String,
                     }
-                    let written = !html.is_empty()
-                        && tauri::invoke::<_, ()>("write_clipboard_html", &Args { html, text }).await.is_ok();
+                    let written = if !html.is_empty() {
+                        tauri::invoke::<_, ()>("write_clipboard_html", &Args { html, text }).await.is_ok()
+                    } else {
+                        !text.is_empty()
+                            && tauri::invoke::<_, ()>("write_clipboard_text", &Args { html, text }).await.is_ok()
+                    };
                     if !written {
                         flash(ui, "Couldn't copy.".to_owned());
                     }

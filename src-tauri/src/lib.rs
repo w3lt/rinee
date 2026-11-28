@@ -88,6 +88,14 @@ fn write_clipboard_html<R: Runtime>(app: tauri::AppHandle<R>, html: String, text
     app.clipboard().write_html(html, Some(text)).map_err(|e| e.to_string())
 }
 
+/// Puts plain text on the clipboard: Copy as HTML Code, outside a user
+/// gesture.
+#[tauri::command]
+fn write_clipboard_text<R: Runtime>(app: tauri::AppHandle<R>, text: String) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    app.clipboard().write_text(text).map_err(|e| e.to_string())
+}
+
 #[derive(Serialize, Default)]
 struct Folder {
     folders: Vec<String>,
@@ -640,6 +648,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         export_typst,
         clipboard_text,
         write_clipboard_html,
+        write_clipboard_text,
         export_pdf,
         export_docx,
         export_png,

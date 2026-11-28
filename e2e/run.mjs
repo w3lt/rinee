@@ -1226,6 +1226,24 @@ try {
     console.log(ok ? "  ok  copy as rich text puts formatted HTML on the clipboard" : `FAIL  rich copy (${JSON.stringify(c)})`);
   }
   {
+    const src = "# Plan\n\nShip **today**. ![logo](img/logo.png)";
+    await load(src, src.length);
+    await evaluate(`document.addEventListener("copy", e => {
+      window.__copied = { html: e.clipboardData.getData("text/html"), text: e.clipboardData.getData("text/plain") };
+    }, { once: true })`);
+    await send("Runtime.evaluate", { expression: `__listeners["menu"][0]({ payload: "copy_html" })`, userGesture: true });
+    const c = await evaluate("window.__copied");
+    // Without a gesture (as in the app) the backend writes it as text.
+    await evaluate(`document.addEventListener("copy", e => e.stopImmediatePropagation(), { capture: true, once: true })`);
+    await evaluate(`__listeners["menu"][0]({ payload: "copy_html" })`);
+    await sleep(50);
+    const a = await evaluate("__args.write_clipboard_text");
+    const ok = c?.html === "" && c.text.startsWith('<h1 id="plan">1 Plan</h1>') && c.text.includes('src="img/logo.png"')
+      && !c.text.includes("rinee") && a?.text === c.text;
+    results.push(ok);
+    console.log(ok ? "  ok  copy as HTML code puts the HTML source on the clipboard as text" : `FAIL  html copy (${JSON.stringify(c)}, ${JSON.stringify(a)})`);
+  }
+  {
     // Select All (the native one, as in the app) takes the syntax hidden
     // at either end of the document.
     const src = "## Results\n\nWe were **faster**\n";
