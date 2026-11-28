@@ -1944,7 +1944,14 @@ pub fn App() -> impl IntoView {
                 class:active=move || resizing.with(|r| r.is_some_and(|r| r.0 == width))
                 on:mousedown=move |ev| {
                     ev.prevent_default();
-                    resizing.set(Some((width, key, f64::from(ev.client_x()), width.get_untracked())));
+                    // From the width it shows, which a narrow window may
+                    // have made less than its own.
+                    let shown = ev
+                        .current_target()
+                        .and_then(|t| wasm_bindgen::JsCast::dyn_into::<web_sys::Element>(t).ok())
+                        .and_then(|edge| edge.previous_element_sibling())
+                        .map_or_else(|| width.get_untracked(), |nav| nav.get_bounding_client_rect().width().round());
+                    resizing.set(Some((width, key, f64::from(ev.client_x()), shown)));
                 }
                 on:dblclick=move |_| set_width(width, key, SIDEBAR_WIDTH)
                 on:keydown=move |ev: web_sys::KeyboardEvent| {

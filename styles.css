@@ -114,10 +114,13 @@ body {
 
 .scroller {
   flex: 1;
-  /* Room for the document however wide the sidebars, which give way. */
+  /* Room for the document however wide the sidebars (see .outline). */
   min-width: 280px;
   overflow-y: auto;
   overflow-x: hidden;
+}
+.main:has(> .outline + .sidebar-edge + .outline) > .outline {
+  max-width: calc(50vw - 140px);
 }
 
 /* A formula Typst could not render, or an image that could not be loaded;
@@ -193,7 +196,11 @@ body {
 
 .outline {
   width: 240px;
+  flex-shrink: 0;
   min-width: 100px;
+  /* Never so wide the document has less than 280px (see .scroller); with
+     both sidebars open, each half of what that leaves. */
+  max-width: calc(100vw - 280px);
   overflow-y: auto;
   padding: 20px 8px;
   border-right: 1px solid var(--faint);

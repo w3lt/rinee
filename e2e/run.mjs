@@ -2074,14 +2074,22 @@ try {
     // In a narrow window the sidebars give way, the document keeping room.
     await reloadApp();
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); __listeners["menu"][0]({ payload: "toggle_outline" })`);
-    await send("Emulation.setDeviceMetricsOverride", { width: 600, height: 600, deviceScaleFactor: 1, mobile: false });
+    await send("Emulation.setDeviceMetricsOverride", { width: 700, height: 600, deviceScaleFactor: 1, mobile: false });
     await sleep(100);
-    const widths = await evaluate("[...document.querySelectorAll('nav.outline, .scroller')].map(e => Math.round(e.getBoundingClientRect().width)).join() + ':' + (document.documentElement.scrollWidth <= 600)");
+    const widths = await evaluate("[...document.querySelectorAll('nav.outline, .scroller')].map(e => Math.round(e.getBoundingClientRect().width)).join() + ':' + (document.documentElement.scrollWidth <= 700)");
+    // Its edge dragged goes on from the width shown, not the one it would have.
+    const [ex, ey] = await evaluate("(r => [r.left + r.width / 2, r.top + 100])(document.querySelector('.sidebar-edge').getBoundingClientRect())");
+    const mouse = (type, x) => send("Input.dispatchMouseEvent", { type, x, y: ey, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+    await mouse("mousePressed", ex);
+    await mouse("mouseMoved", ex - 20);
+    const dragged = await evaluate("Math.round(document.querySelector('nav.files').getBoundingClientRect().width)");
+    await mouse("mouseReleased", ex - 20);
+    await evaluate("localStorage.removeItem('rinee.files.width')");
     await send("Emulation.clearDeviceMetricsOverride", {});
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); __listeners["menu"][0]({ payload: "toggle_outline" })`);
-    const ok = widths === "160,160,280:true";
+    const ok = widths === "210,210,280:true" && dragged === 190;
     results.push(ok);
-    console.log(ok ? "  ok  in a narrow window the sidebars give way to the document" : `FAIL  narrow window (${widths})`);
+    console.log(ok ? "  ok  in a narrow window the sidebars give way to the document" : `FAIL  narrow window (${widths} ${dragged})`);
   }
   {
     // The status bar's button shows and hides the Files sidebar, its state told.
