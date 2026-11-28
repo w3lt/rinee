@@ -71,6 +71,8 @@ const PIECES: &[&str] = &[
     "<tr><td colspan=2>",
     "<td rowspan=3>",
     "&nbsp;",
+    "<code>",
+    "</code>",
     "&#x1F600;",
     "&amp",
     "</td><th>",

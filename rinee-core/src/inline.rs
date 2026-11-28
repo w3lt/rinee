@@ -489,6 +489,9 @@ impl<'a> Parser<'a> {
         if let Some(end) = self.html_tag(i) {
             return end;
         }
+        if let Some(end) = self.code_tag(i) {
+            return end;
+        }
         if let Some(end) = self.color_tag(i).or_else(|| self.link_tag(i)) {
             return end;
         }
@@ -577,6 +580,23 @@ impl<'a> Parser<'a> {
         let (children, end) = self.tag_content(tag, i + open_len)?;
         self.node(InlineKind::Color { color, background, children }, i..end);
         Some(end)
+    }
+
+    /// `<code>…</code>`, as READMEs write code where a backtick can't go
+    /// (in an HTML table): code, its entities the characters they name.
+    /// Holding tags of its own, it stays as written.
+    fn code_tag(&mut self, i: usize) -> Option<usize> {
+        let (open_len, _) = open_tag(&self.v[i..], "code")?;
+        let from = i + open_len;
+        // Lowercasing ASCII keeps every byte where it was.
+        let to = from + self.v[from..].to_ascii_lowercase().find("</code>")?;
+        let raw = &self.v[from..to];
+        if raw.trim().is_empty() || raw.contains('<') {
+            return None;
+        }
+        let code = html_escape::decode_html_entities(raw).split_whitespace().collect::<Vec<_>>().join(" ");
+        self.node(InlineKind::Code { code, content: from..to }, i..to + "</code>".len());
+        Some(to + "</code>".len())
     }
 
     /// `<a href="…">…</a>`, as READMEs link: a link to its `href`.
@@ -1257,6 +1277,18 @@ mod tests {
             assert_eq!(show(&parse(src)), src);
         }
         assert_eq!(show(&parse("`&amp;`")), "<code &amp;>");
+    }
+
+    #[test]
+    fn code_tags_are_code() {
+        assert_eq!(show(&parse("Run <code>cargo  test</code>!")), "Run <code cargo test>!");
+        assert_eq!(show(&parse("<CODE class=\"x\">&lt;div&gt; *a*</CODE>")), "<code <div> *a*>");
+        let src = "a <code>x</code> b";
+        assert_eq!(parse(src)[1].span, 2..src.len() - 2);
+        // Empty, unclosed or holding tags: as written.
+        for src in ["<code></code>", "<code>x", "<code><b>x</b></code>"] {
+            assert!(!show(&parse(src)).contains("<code "), "{src}");
+        }
     }
 
     #[test]
