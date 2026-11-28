@@ -758,10 +758,17 @@ impl Renderer<'_> {
                 self.run(span.end - 1..span.end, "");
                 self.out.push_str("</span>");
             }
-            InlineKind::Code { content, .. } => {
+            InlineKind::Code { content, code } => {
                 let _ = write!(self.out, "<code class=\"i{}\" spellcheck=\"false\">", self.on(&span));
                 self.run(span.start..content.start, "mk");
-                self.run(content.clone(), "");
+                // `<code>&lt;div&gt;</code>`: `<div>`, away from the caret.
+                if self.src[span.clone()].starts_with('<') && *code != self.src[content.clone()] {
+                    let _ = write!(self.out, "<span class=\"i ent{}\" data-char=\"{}\">", self.on(&span), escape(code));
+                    self.run(content.clone(), "mk");
+                    self.out.push_str("</span>");
+                } else {
+                    self.run(content.clone(), "");
+                }
                 self.run(content.end..span.end, "mk");
                 self.out.push_str("</code>");
             }

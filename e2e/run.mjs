@@ -393,6 +393,10 @@ try {
     const shown = await evaluate(`JSON.stringify([...document.querySelectorAll('.editor .i.ent')].map(e => [getComputedStyle(e, '::after').content, getComputedStyle(e.querySelector('.mk')).display]))`);
     if (shown !== JSON.stringify([['"&"', "none"], ['"©"', "none"]])) throw new Error(`shown as ${shown}`);
   }, "Tom &amp; Jerry &copy; 2024|");
+  await test("<code> shows its entities as characters away from the caret", "Use <code>&lt;div&gt;</code> here|", async () => {
+    const shown = await evaluate(`(e => e && getComputedStyle(e, '::after').content)(document.querySelector('.editor code .i.ent'))`);
+    if (shown !== '"<div>"') throw new Error(`shown as ${shown}`);
+  }, "Use <code>&lt;div&gt;</code> here|");
   await test("<a name> anchors are hidden away from the caret", "<a name=\"top\"></a>\n\n# Title\n\nEnd|", async () => {
     const shown = await evaluate("(a => a && a.getBoundingClientRect().width)(document.querySelector('.editor .i.anchor'))");
     if (shown !== 0) throw new Error(`anchor drawn ${JSON.stringify(shown)} wide`);
