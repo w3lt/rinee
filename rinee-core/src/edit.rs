@@ -567,8 +567,12 @@ fn is_delimiter_row(line: &str) -> bool {
 /// Brackets typed in pairs.
 const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
 
-/// Types a bracket the way editors pair them: an opener over a one-line
-/// selection wraps it; an opener before whitespace, a closer or the end
+/// Markers that wrap a one-line selection typed over it: twice for bold,
+/// strike or highlight.
+const MARKS: [char; 6] = ['*', '_', '`', '~', '=', '$'];
+
+/// Types a bracket the way editors pair them: an opener, or a Markdown
+/// marker, over a one-line selection wraps it; an opener before whitespace, a closer or the end
 /// adds its closer; a closer just before the same closer, left open on its
 /// line, steps over it. False when `text` is not handled here.
 pub fn type_bracket(buf: &mut Buffer, text: &str) -> bool {
@@ -577,6 +581,12 @@ pub fn type_bracket(buf: &mut Buffer, text: &str) -> bool {
     let sel = buf.selection().range();
     let src = buf.text();
     let after = src[sel.end..].chars().next();
+    if MARKS.contains(&c) && !sel.is_empty() && !src[sel.clone()].contains('\n') {
+        let wrapped = format!("{c}{}{c}", &src[sel.clone()]);
+        let inside = Selection::new(sel.start + 1, sel.end + 1);
+        buf.replace_with_selection(sel, &wrapped, inside, EditKind::Other);
+        return true;
+    }
     if let Some(&(open, close)) = PAIRS.iter().find(|p| p.0 == c) {
         if !sel.is_empty() {
             let inner = &src[sel.clone()];
@@ -1699,6 +1709,15 @@ mod tests {
         buf.set_selection(Selection::new(2, 6));
         assert!(type_bracket(&mut buf, "["));
         assert_eq!((buf.text(), buf.selection().range()), ("a [word] here", 3..7));
+        // Markers too: twice makes bold.
+        assert!(type_bracket(&mut buf, "*") && type_bracket(&mut buf, "*"));
+        assert_eq!((buf.text(), buf.selection().range()), ("a [**word**] here", 5..9));
+        // Not with nothing selected, nor over lines.
+        buf.set_selection(Selection::caret(0));
+        assert!(!type_bracket(&mut buf, "="));
+        buf = Buffer::new("a\nb".to_owned());
+        buf.set_selection(Selection::new(0, 3));
+        assert!(!type_bracket(&mut buf, "`"));
     }
 
     #[test]

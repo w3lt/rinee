@@ -279,6 +279,7 @@ try {
   await test("types unicode", "|", () => type("héllo 世界 😀"), "héllo 世界 😀|");
   await test("types inside a word", "ab|cd", () => type("X"), "abX|cd");
   await test("types after bold", "a **b**|", () => type("c"), "a **b**c|");
+  await test("typing ~ twice over a selection strikes it", "a |word| b", () => type("~~"), "a ~~|word|~~ b");
   await test("⌘U underlines the selection", "a |word| b", () => key("u", { cmd: true }), "a <u>|word|</u> b");
   await test("⌘U again takes the underline off", "a <u>|word|</u> b", () => key("u", { cmd: true }), "a |word| b");
   await test("types inside bold", "a **b|**", () => type("c"), "a **bc|**");
