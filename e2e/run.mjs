@@ -373,6 +373,10 @@ try {
     const shown = await evaluate("(b => b && [b.innerText.trim(), getComputedStyle(b).textAlign].join('|'))(document.querySelector('.editor .b.aligned'))");
     if (shown !== "Hi|center") throw new Error(`shown as ${JSON.stringify(shown)}`);
   }, "<p align=\"center\">\n  <b>Hi</b>\n</p>\n\nEnd|");
+  await test("<a name> anchors are hidden away from the caret", "<a name=\"top\"></a>\n\n# Title\n\nEnd|", async () => {
+    const shown = await evaluate("(a => a && a.getBoundingClientRect().width)(document.querySelector('.editor .i.anchor'))");
+    if (shown !== 0) throw new Error(`anchor drawn ${JSON.stringify(shown)} wide`);
+  }, "<a name=\"top\"></a>\n\n# Title\n\nEnd|");
   await test("tab walks table cells and adds a row", "| a‸ | b |\n|---|---|\n| 1 | 2 |", async () => {
     await key("Tab");
     await type("B");

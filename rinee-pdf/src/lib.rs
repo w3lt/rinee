@@ -716,6 +716,10 @@ mod tests {
         let raw = String::from_utf8_lossy(&pdf.bytes);
         assert_eq!(raw.matches("/Subtype/Link").count(), 2);
         assert!(raw.contains("/Dest(sc)") && raw.contains("/Dest(rinee-h-"));
+        // An HTML anchor's link goes to its heading.
+        let pdf = compile("<a name=\"top\"></a>\n\n# Title\n\n[Back to top](#top)\n");
+        assert!(pdf.warnings.is_empty());
+        assert_eq!(String::from_utf8_lossy(&pdf.bytes).matches("/Subtype/Link").count(), 1);
     }
 
     #[test]

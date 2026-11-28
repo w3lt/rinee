@@ -999,7 +999,7 @@ impl<'a> Writer<'a> {
                 self.quoter.skip(e.chars().next_back());
                 run(&mut self.body, e, fmt);
             }
-            InlineKind::Comment => {}
+            InlineKind::Comment | InlineKind::Anchor(_) => {}
             InlineKind::SoftBreak => {
                 self.quoter.skip(Some(' '));
                 run(&mut self.body, " ", fmt);

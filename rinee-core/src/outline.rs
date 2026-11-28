@@ -1,6 +1,6 @@
 //! The document's outline: its top-level headings.
 
-use crate::ast::{BlockKind, Document, plain_text};
+use crate::ast::{BlockKind, Document, Inline, InlineKind, plain_text};
 use crate::refs::Numbering;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +41,35 @@ pub fn anchor_target(doc: &Document, anchor: &str) -> Option<usize> {
         BlockKind::Heading { label: Some(l), .. } if l == anchor => Some(b.span.start),
         _ => None,
     });
-    labelled.or_else(|| slugs(doc).into_iter().find(|(_, s)| s == anchor).map(|(start, _)| start))
+    labelled
+        .or_else(|| slugs(doc).into_iter().find(|(_, s)| s == anchor).map(|(start, _)| start))
+        .or_else(|| html_anchors(doc).into_iter().find(|(_, n)| n == anchor).map(|(start, _)| start))
+}
+
+/// Each `<a name="…"></a>`, and the heading a link to it goes to: the
+/// one it is in, or else the next, as a reader sees it there.
+fn html_anchors(doc: &Document) -> Vec<(usize, String)> {
+    fn names(inlines: &[Inline], out: &mut Vec<String>) {
+        for i in inlines {
+            match &i.kind {
+                InlineKind::Anchor(name) => out.push(name.clone()),
+                _ => names(i.children(), out),
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for (n, b) in doc.blocks.iter().enumerate() {
+        let mut here = Vec::new();
+        crate::edit::each_inlines(std::slice::from_ref(b), &mut |i| names(i, &mut here));
+        if here.is_empty() {
+            continue;
+        }
+        let heading = doc.blocks[n..].iter().find(|b| matches!(b.kind, BlockKind::Heading { .. }));
+        if let Some(h) = heading {
+            found.extend(here.into_iter().map(|name| (h.span.start, name)));
+        }
+    }
+    found
 }
 
 /// Every name a `#anchor` link can use: the headings' labels and slugs.
@@ -50,7 +78,7 @@ pub fn anchors(doc: &Document) -> std::collections::HashSet<String> {
         BlockKind::Heading { label: Some(l), .. } => Some(l.clone()),
         _ => None,
     });
-    labels.chain(slugs(doc).into_iter().map(|(_, s)| s)).collect()
+    labels.chain(slugs(doc).into_iter().map(|(_, s)| s)).chain(html_anchors(doc).into_iter().map(|(_, n)| n)).collect()
 }
 
 /// Headings to offer for a `#` link being typed: their name (label or
@@ -209,6 +237,13 @@ mod tests {
         assert_eq!(anchor_target(&doc, "#größe--maße"), Some(at("# Größe")));
         assert_eq!(anchor_target(&doc, "#missing"), None);
         assert_eq!(anchor_target(&doc, "intro"), None);
+        // An HTML anchor: its heading, or the next one.
+        let src = "<a name=\"top\"></a>\n\n# Title\n\n## <a id=\"inst\"></a>Install\n\n<a name=\"end\"></a>";
+        let hd = crate::parse(src);
+        assert_eq!(anchor_target(&hd, "#top"), src.find("# Title"));
+        assert_eq!(anchor_target(&hd, "#inst"), src.find("## "));
+        assert_eq!(anchor_target(&hd, "#end"), None);
+        assert!(anchors(&hd).contains("top") && !anchors(&hd).contains("end"));
         let ids: Vec<String> = heading_ids(&doc).into_iter().map(|(_, id)| id).collect();
         assert_eq!(ids, ["i", "next-steps-now", "next-steps-now-1", "größe--maße"]);
         let names = anchors(&doc);

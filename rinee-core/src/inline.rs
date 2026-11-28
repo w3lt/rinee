@@ -561,6 +561,17 @@ impl<'a> Parser<'a> {
     /// `<a href="…">…</a>`, as READMEs link: a link to its `href`.
     fn link_tag(&mut self, i: usize) -> Option<usize> {
         let (open_len, attrs) = open_tag(&self.v[i..], "a")?;
+        let name = attrs.iter().find(|(n, v)| (n == "name" || n == "id") && !v.trim().is_empty());
+        if let Some((_, name)) = name
+            && !attrs.iter().any(|(n, _)| n == "href")
+        {
+            // An empty anchor: a place, not a link.
+            let after = i + open_len;
+            let rest = self.v.as_bytes().get(after..after + 4)?;
+            rest.eq_ignore_ascii_case(b"</a>").then_some(())?;
+            self.node(InlineKind::Anchor(name.trim().to_owned()), i..after + 4);
+            return Some(after + 4);
+        }
         let url = attrs.into_iter().find(|(n, v)| n == "href" && !v.trim().is_empty())?.1.trim().to_owned();
         let (children, end) = self.tag_content("a", i + open_len)?;
         self.node(InlineKind::Link { url, children }, i..end);
@@ -982,6 +993,7 @@ mod tests {
                 Underline(c) => format!("<u {}>", show(c)),
                 Kbd(c) => format!("<kbd {}>", show(c)),
                 Comment => "<!>".to_owned(),
+                Anchor(n) => format!("<anchor {n}>"),
                 Sub(c) => format!("<sub {}>", show(c)),
                 Sup(c) => format!("<sup {}>", show(c)),
                 InlineKind::Color { color, background, children } => {
@@ -1094,6 +1106,10 @@ mod tests {
 
     #[test]
     fn html_tags_style_their_text() {
+        // An empty anchor is a place; one with text or a link stays as is.
+        assert_eq!(show(&parse("<a name=\"top\"></a>Hi")), "<anchor top>Hi");
+        assert_eq!(show(&parse("<A ID='x'></A>")), "<anchor x>");
+        assert_eq!(show(&parse("<a name=\"top\">")), "<a name=\"top\">");
         assert_eq!(
             show(&parse(
                 "<b>bold</b>, <EM>it *x*</EM>, <del>gone</del>, <mark>hi</mark>, H<sub>2</sub>O, x<sup>2</sup>"

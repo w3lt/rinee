@@ -66,6 +66,8 @@ const PIECES: &[&str] = &[
     "</p>",
     "<div align=\"right\">\n",
     "<h1 align=\"center\">",
+    "<a name=\"top\"></a>",
+    "](#top)",
     "</h1>\n",
     "</div>\n",
     "> [!NOTE]\n",

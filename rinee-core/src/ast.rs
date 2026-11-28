@@ -291,6 +291,9 @@ pub enum InlineKind {
     Escape(char),
     /// `:tada:`, a GitHub emoji shortcode: the emoji it names.
     Emoji(String),
+    /// `<a name="x"></a>` (or `id`), as READMEs mark a place for `#x`
+    /// links: nothing to see; the links go to its heading.
+    Anchor(String),
     SoftBreak,
     HardBreak,
     Code {
@@ -385,7 +388,7 @@ pub fn plain_text(inlines: &[Inline]) -> String {
             InlineKind::Text(t) => out.push_str(t),
             InlineKind::Escape(c) => out.push(*c),
             InlineKind::Emoji(e) => out.push_str(e),
-            InlineKind::Comment => {}
+            InlineKind::Comment | InlineKind::Anchor(_) => {}
             InlineKind::SoftBreak | InlineKind::HardBreak => out.push(' '),
             InlineKind::Code { code, .. } => out.push_str(code),
             InlineKind::Math { math, .. } => out.push_str(math),

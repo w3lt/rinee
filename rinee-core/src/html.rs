@@ -649,6 +649,12 @@ impl Renderer<'_> {
                 self.run(span, "mk");
                 self.out.push_str("</span>");
             }
+            // Its tag, a marker away from the caret.
+            InlineKind::Anchor(_) => {
+                let _ = write!(self.out, "<span class=\"i anchor{}\">", self.on(&span));
+                self.run(span, "mk");
+                self.out.push_str("</span>");
+            }
             InlineKind::Comment => {
                 self.out.push_str("<span class=\"i comment\">");
                 self.run(span, "");
@@ -1144,6 +1150,7 @@ mod tests {
             "<p align=\"center\">\n  <img src=\"a.png\">\n  <b>x</b>\n</p>\n\nz",
             "<p align=\"right\">*Signed*</p>",
             "<h1 align=\"center\">My *App*</h1>\n\nx",
+            "<a name=\"top\"></a>\n\n## <a id=\"i\"></a>In\n\n[up](#top)",
             "<div align=\"center\">\n\n# T\n\n- a\n\n</div>",
         ] {
             let mut positions: Vec<usize> = src.char_indices().map(|(i, _)| i).collect();
