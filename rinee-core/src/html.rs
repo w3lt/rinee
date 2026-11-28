@@ -261,19 +261,48 @@ impl Renderer<'_> {
     }
 
     /// Code in a `class` wrapper, one run per highlighted token.
+    /// Code at `span`, highlighted as `lang`. In a quote or list, each line
+    /// after the first starts with the container's `> ` or indentation, as
+    /// the first does before `span`: that is syntax, hidden as such, and
+    /// read as spaces when highlighting.
     fn code(&mut self, span: Span, lang: &str, class: &str) {
         if span.is_empty() {
             return;
         }
+        let line = self.src[..span.start].rfind('\n').map_or(0, |n| n + 1);
+        let inset = &self.src.as_bytes()[line..span.start];
+        let mut text = self.src[span.clone()].to_owned();
+        let mut hidden = Vec::new();
+        if !inset.is_empty() {
+            let bytes = self.src.as_bytes();
+            for (i, _) in self.src[span.clone()].match_indices('\n') {
+                let start = span.start + i + 1;
+                let n = inset.iter().zip(&bytes[start..span.end]).take_while(|(a, b)| a == b && a.is_ascii()).count();
+                if n > 0 {
+                    text.replace_range(start - span.start..start - span.start + n, &" ".repeat(n));
+                    hidden.push(start..start + n);
+                }
+            }
+        }
         let _ = write!(self.out, "<span class=\"{class}\">");
         let mut pos = span.start;
-        for (r, token) in crate::highlight::highlight(lang, &self.src[span.clone()]) {
+        let mut runs = Vec::new();
+        for (r, token) in crate::highlight::highlight(lang, &text) {
             let r = span.start + r.start..span.start + r.end;
-            self.run(pos..r.start, "");
+            runs.push((pos..r.start, ""));
             pos = r.end;
-            self.run(r, token.class());
+            runs.push((r, token.class()));
         }
-        self.run(pos..span.end, "");
+        runs.push((pos..span.end, ""));
+        for (r, class) in runs {
+            let mut pos = r.start;
+            for h in hidden.iter().filter(|h| h.start < r.end && h.end > r.start) {
+                self.run(pos..h.start.max(pos), class);
+                pos = h.end.min(r.end);
+                self.run(h.start.max(r.start)..pos, "mk");
+            }
+            self.run(pos..r.end, class);
+        }
         self.out.push_str("</span>");
     }
 
@@ -1154,6 +1183,36 @@ mod tests {
         assert!(html.contains("<span class=\"tk-com\" data-o=\"22\">// hi</span>"), "{html}");
         assert_tiles(src, 0..0, &NoResources);
         assert_tiles(src, 10..10, &NoResources);
+    }
+
+    #[test]
+    fn code_in_a_quote_or_list_hides_their_insets() {
+        // Each line's `> ` is syntax, as the paragraph's would be.
+        let src = "> ```\n> one\n>\n> two\n> ```";
+        let html: String = render(src, &parse(src), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
+        assert!(
+            html.contains(
+                "<span class=\"src\"><span data-o=\"8\">one\n</span><span class=\"mk\" data-o=\"12\">&gt;</span>\
+                 <span data-o=\"13\">\n</span><span class=\"mk\" data-o=\"14\">&gt; </span><span data-o=\"16\">two</span>"
+            ),
+            "{html}"
+        );
+        // A list item's indentation too, highlighted as if spaces.
+        let src = "- ```rust\n  let a;\n  let b;\n  ```";
+        let html: String = render(src, &parse(src), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
+        assert!(
+            html.contains("<span class=\"mk\" data-o=\"19\">  </span><span class=\"tk-kw\" data-o=\"21\">let</span>"),
+            "{html}"
+        );
+        // Top-level code keeps its indentation.
+        let src = "```\na\n  b\n```";
+        let html: String = render(src, &parse(src), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
+        assert!(html.contains("<span data-o=\"4\">a\n  b</span>"), "{html}");
+        for src in ["> ```\n> one\n>\n> two\n> ```", "- ```rust\n  let a;\n  let b;\n  ```"] {
+            for at in [0, 9, 14, src.len()] {
+                assert_tiles(src, at..at, &NoResources);
+            }
+        }
     }
 
     #[test]
