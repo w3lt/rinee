@@ -137,9 +137,10 @@ pub struct Editor {
     /// The selected word count last reported to the status listener.
     selected_words: std::cell::Cell<usize>,
     completion: Option<Completion>,
-    /// The documents under this one's folder, for links being typed: the
-    /// folder, and its documents once listed. Dropped when no link is.
-    nearby: Option<(String, Option<Vec<String>>)>,
+    /// The documents (or, for an image, the pictures) under this one's
+    /// folder, for an address being typed: the folder, whether pictures,
+    /// and the files once listed. Dropped when no address is.
+    nearby: Option<(String, bool, Option<Vec<String>>)>,
     doc_path: Option<String>,
     saved_text: String,
     /// The selection when an IME composition started.
@@ -1079,11 +1080,11 @@ impl Editor {
         let sel = self.buf.selection();
         self.parse();
         // A link's path being typed: list the documents nearby, once.
-        let path_typed = sel.is_empty() && edit::path_prefix(self.buf.text(), &self.doc, sel.head).is_some();
+        let typed = sel.is_empty().then(|| edit::path_prefix(self.buf.text(), &self.doc, sel.head)).flatten();
         let dir = self.doc_path.as_deref().and_then(|p| p.rsplit_once(['/', '\\'])).map(|(d, _)| d.to_owned());
-        match dir.filter(|_| path_typed) {
-            Some(dir) => self.fetch_nearby(dir),
-            None => self.nearby = None,
+        match (dir, typed) {
+            (Some(dir), Some((_, images))) => self.fetch_nearby(dir, images),
+            _ => self.nearby = None,
         }
         let text = self.buf.text();
         let found = sel.is_empty().then(|| {
@@ -1099,8 +1100,11 @@ impl Editor {
                     Some((r, items))
                 })
                 .or_else(|| {
-                    let r = edit::path_prefix(text, &self.doc, sel.head)?;
-                    let (dir, Some(paths)) = self.nearby.as_ref()? else { return None };
+                    let (r, images) = edit::path_prefix(text, &self.doc, sel.head)?;
+                    let (dir, listed, Some(paths)) = self.nearby.as_ref()? else { return None };
+                    if *listed != images {
+                        return None;
+                    }
                     let others: Vec<String> =
                         paths.iter().filter(|p| Some(p.as_str()) != self.doc_path.as_deref()).cloned().collect();
                     Some((r.clone(), rinee_core::quick_open::link_suggestions(&text[r], &others, dir)))
@@ -1122,25 +1126,26 @@ impl Editor {
         });
     }
 
-    /// Lists the documents under `dir` for link completion, unless listed
-    /// (or being listed) already.
-    fn fetch_nearby(&mut self, dir: String) {
-        if !tauri::available() || self.nearby.as_ref().is_some_and(|(d, _)| *d == dir) {
+    /// Lists the documents (or pictures) under `dir` for address
+    /// completion, unless listed (or being listed) already.
+    fn fetch_nearby(&mut self, dir: String, images: bool) {
+        if !tauri::available() || self.nearby.as_ref().is_some_and(|(d, i, _)| *d == dir && *i == images) {
             return;
         }
-        self.nearby = Some((dir.clone(), None));
+        self.nearby = Some((dir.clone(), images, None));
         let me = self.me.clone();
         wasm_bindgen_futures::spawn_local(async move {
             #[derive(Serialize)]
             struct Args<'a> {
                 dir: &'a str,
             }
-            let paths: Vec<String> = tauri::invoke("documents_under", &Args { dir: &dir }).await.unwrap_or_default();
+            let command = if images { "images_under" } else { "documents_under" };
+            let paths: Vec<String> = tauri::invoke(command, &Args { dir: &dir }).await.unwrap_or_default();
             if let Some(ed) = me.upgrade() {
                 let mut ed = ed.borrow_mut();
-                // Still wanted: the link is still being typed.
-                if ed.nearby.as_ref().is_some_and(|(d, _)| *d == dir) {
-                    ed.nearby = Some((dir, Some(paths)));
+                // Still wanted: the address is still being typed.
+                if ed.nearby.as_ref().is_some_and(|(d, i, _)| *d == dir && *i == images) {
+                    ed.nearby = Some((dir, images, Some(paths)));
                     ed.update_completion();
                     ed.notify();
                 }

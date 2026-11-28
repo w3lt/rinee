@@ -1250,14 +1250,19 @@ fn in_literal(doc: &Document, caret: usize) -> bool {
 }
 
 /// The path being typed as a link's or image's destination, right after
-/// `](` up to `caret` (empty there), outside code and math.
-pub fn path_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usize>> {
+/// `](` up to `caret` (empty there), outside code and math; and whether
+/// it is an image's (`![…](`).
+pub fn path_prefix(src: &str, doc: &Document, caret: usize) -> Option<(Range<usize>, bool)> {
     if in_literal(doc, caret) {
         return None;
     }
     let typed = src[..caret].bytes().rev().take_while(|c| !b" \t\n()[]#<>".contains(c)).count();
     let start = caret - typed;
-    src[..start].ends_with("](").then_some(start..caret)
+    if !src[..start].ends_with("](") {
+        return None;
+    }
+    let image = src[..start - 2].rfind('[').is_some_and(|b| src[..b].ends_with('!'));
+    Some((start..caret, image))
 }
 
 /// Adds a footnote: a `[^n]` marker after the selection, with `n` the next
@@ -1724,11 +1729,13 @@ mod tests {
         let at = |s: &str| {
             let caret = s.find('‸').unwrap();
             let src = s.replace('‸', "");
-            path_prefix(&src, &crate::parse(&src), caret).map(|r| src[r].to_owned())
+            path_prefix(&src, &crate::parse(&src), caret)
+                .map(|(r, image)| format!("{}{}", src[r].to_owned(), if image { " (image)" } else { "" }))
         };
         assert_eq!(at("See [a](‸)").as_deref(), Some(""));
         assert_eq!(at("See [a](notes/id‸)").as_deref(), Some("notes/id"));
-        assert_eq!(at("![b](img‸)").as_deref(), Some("img"));
+        assert_eq!(at("![b](img‸)").as_deref(), Some("img (image)"));
+        assert_eq!(at("![b](a.png) [c](d‸)").as_deref(), Some("d"));
         assert_eq!(at("See [a](#se‸)"), None);
         assert_eq!(at("See (a‸)"), None);
         assert_eq!(at("`[a](b‸)`"), None);

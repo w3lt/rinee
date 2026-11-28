@@ -796,6 +796,7 @@ try {
         if (cmd === "print_pdf") return preset("printWarnings", []);
         if (cmd === "clipboard_text") return "<b>bold</b> *as typed*";
         if (cmd === "documents_under") return window.__under ?? [];
+        if (cmd === "images_under") return window.__images ?? [];
         if (cmd === "search_folder") return window.__hits ?? [];
         if (cmd === "create_document") return args.dir + "/Untitled.rin";
         if (cmd === "rename_document") {
@@ -1334,6 +1335,21 @@ try {
       && s.text === "See [the ideas](old/team%20notes.md)";
     results.push(ok);
     console.log(ok ? "  ok  a link's path suggests the documents nearby" : `FAIL  link paths (${all} | ${some} | ${JSON.stringify(s)})`);
+  }
+  {
+    await reloadApp({ disk: "A chart: ![chart]" });
+    await openFile("/docs/notes/plan.md");
+    await evaluate(`window.__under = ["/docs/notes/ideas.md"]; window.__images = ["/docs/notes/assets/chart.png", "/docs/notes/logo.svg"]`);
+    await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(17, 17)");
+    await type("(ch");
+    await sleep(80);
+    const shown = await evaluate("[...document.querySelectorAll('.completion li .completion-label')].map(l => l.textContent).join(' / ')");
+    await key("Enter");
+    const s = await state();
+    await evaluate("window.__under = null; window.__images = null");
+    const ok = shown === "assets/chart.png" && s.text === "A chart: ![chart](assets/chart.png)";
+    results.push(ok);
+    console.log(ok ? "  ok  an image's path suggests the pictures nearby" : `FAIL  image paths (${shown} | ${JSON.stringify(s)})`);
   }
 
   console.log("export");

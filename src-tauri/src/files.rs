@@ -53,6 +53,12 @@ fn windows_1252(bytes: &[u8]) -> String {
 /// The folders and the documents (`.rin`, `.md`, `.markdown`) in `dir`,
 /// each by name as people sort them; hidden ones are left out.
 pub fn folder_entries(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    entries(dir, &|ext| matches!(ext, "rin" | "md" | "markdown"))
+}
+
+/// The folders in `dir` and its files whose (lowercase) extension `keep`
+/// takes, each sorted by name, hidden ones left out.
+fn entries(dir: &Path, keep: &dyn Fn(&str) -> bool) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else { return (Vec::new(), Vec::new()) };
     let (mut folders, mut docs) = (Vec::new(), Vec::new());
     for p in entries.filter_map(Result::ok).map(|e| e.path()) {
@@ -62,7 +68,7 @@ pub fn folder_entries(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
         let ext = p.extension().and_then(|e| e.to_str()).map(str::to_lowercase);
         if p.is_dir() {
             folders.push(p);
-        } else if matches!(ext.as_deref(), Some("rin" | "md" | "markdown")) && p.is_file() {
+        } else if ext.as_deref().is_some_and(keep) && p.is_file() {
             docs.push(p);
         }
     }
@@ -76,12 +82,22 @@ pub fn folder_entries(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
 /// most `limit` of them, nearer ones first, hidden folders and files left
 /// out, and no deeper than 8 folders.
 pub fn documents_under(dir: &Path, limit: usize) -> Vec<PathBuf> {
+    files_under(dir, limit, &|ext| matches!(ext, "rin" | "md" | "markdown"))
+}
+
+/// The pictures in `dir` and the folders under it, as `documents_under`
+/// finds documents, for an image's address.
+pub fn images_under(dir: &Path, limit: usize) -> Vec<PathBuf> {
+    files_under(dir, limit, &|ext| matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp"))
+}
+
+fn files_under(dir: &Path, limit: usize, keep: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut level = vec![dir.to_path_buf()];
     for _ in 0..=8 {
         let mut next = Vec::new();
         for d in &level {
-            let (folders, docs) = folder_entries(d);
+            let (folders, docs) = entries(d, keep);
             for doc in docs {
                 if found.len() == limit {
                     return found;
@@ -439,7 +455,7 @@ mod tests {
     #[test]
     fn finds_documents_in_folders_below() {
         let d = temp_dir("under");
-        for f in ["a.md", "x/b.md", "x/y/c.rin", ".hidden/d.md", "x/notes.txt"] {
+        for f in ["a.md", "x/b.md", "x/y/c.rin", ".hidden/d.md", "x/notes.txt", "x/Shot.PNG", "img/a.svg"] {
             let p = d.join(f);
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, "x").unwrap();
@@ -449,6 +465,7 @@ mod tests {
         };
         assert_eq!(rel(documents_under(&d, 10)), ["a.md", "x/b.md", "x/y/c.rin"]);
         assert_eq!(rel(documents_under(&d, 2)), ["a.md", "x/b.md"]);
+        assert_eq!(rel(images_under(&d, 10)), ["img/a.svg", "x/Shot.PNG"]);
         fs::remove_dir_all(d).ok();
     }
 
