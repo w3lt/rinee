@@ -1378,10 +1378,6 @@ pub fn format_table(buf: &mut Buffer, doc: &Document) -> bool {
     let mut out = String::new();
     let mut moved: Option<usize> = None;
     for (r, row) in rows.iter().enumerate() {
-        if r == 1 {
-            let delims: Vec<String> = t.aligns.iter().zip(&widths).map(|(a, &w)| delimiter(*a, w)).collect();
-            out.push_str(&format!("| {} |\n", delims.join(" | ")));
-        }
         out.push_str("| ");
         for (c, cell) in row.iter().enumerate() {
             if c > 0 {
@@ -1395,13 +1391,26 @@ pub fn format_table(buf: &mut Buffer, doc: &Document) -> bool {
             out.push_str(&padded);
         }
         out.push_str(" |\n");
+        // Under the header, even with no rows below it.
+        if r == 0 {
+            let delims: Vec<String> = t.aligns.iter().zip(&widths).map(|(a, &w)| delimiter(*a, w)).collect();
+            out.push_str(&format!("| {} |\n", delims.join(" | ")));
+        }
     }
     out.pop();
     let end = line_end(n - 1);
     if src[span.start..end] == out {
         return true;
     }
-    let caret = moved.unwrap_or(span.start + (caret - span.start).min(out.len()));
+    // Outside a cell (on a `|`), the same offset into the table, never
+    // inside a letter the new spacing moved under it.
+    let caret = moved.unwrap_or_else(|| {
+        let mut at = (caret - span.start).min(out.len());
+        while !out.is_char_boundary(at) {
+            at -= 1;
+        }
+        span.start + at
+    });
     buf.replace_with_selection(span.start..end, &out, Selection::caret(caret), EditKind::Other);
     true
 }
@@ -2348,6 +2357,18 @@ mod tests {
         buf.set_selection(Selection::caret(at));
         assert!(format_table(&mut buf, &parse(&text)));
         assert!(!buf.can_undo());
+    }
+
+    #[test]
+    fn a_caret_outside_the_cells_stays_off_letters() {
+        // On the `|` after "é" the old offset lands inside the "é" that the
+        // new spacing moves under it (once a crash). A table of only a header
+        // keeps its `|---|` line (once dropped).
+        let src = "aé|b\n-|-\n";
+        let (ok, text, at) = format(src, src.find('|').unwrap());
+        assert!(ok);
+        assert_eq!(text, "| aé  | b   |\n| --- | --- |\n");
+        assert!(text.is_char_boundary(at), "{at}");
     }
 
     #[test]
