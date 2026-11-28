@@ -799,7 +799,7 @@ mod tests {
             "| a | b |\n|---|---|\n| 1 | 2 |",
             "::: note\nA note.\n:::\n\n::: warning Careful\nHot.\n:::\n\n::: tip\nx\n:::\n\n::: important\ny\n:::\n\n> [!CAUTION]\n> Hot.\n\n<details>\n<summary>More *here*</summary>\n\nHidden.\n</details>",
             "::: theorem Pythagoras {#thm-p}\nFor right triangles $a^2 + b^2 = c^2$.\n:::\n\n::: proof\nDraw squares.\n:::\n\n::: definition\nA *prime* is ...\n:::\n\n::: lemma\nL\n:::\n\n::: example\nE\n:::\n\nBy @thm-p.",
-            "Claim[^1] and[^2].\n\n[^1]: A source.\n[^2]: Another *one*.",
+            "Claim[^1] and[^2].\n\n[^1]: A source.\n[^2]: Another *one*.\n\n    And a second paragraph.",
             "---\n\n***",
             "- not a list *really*\n\n1. x\n\n\\- escaped \\# hash \\$ dollar \\{red}",
             "Weird: a--b, a - b, 5 * 3, 2 < 3 > 1, @ alone, #tag, // comment, /* c */, [bracket], ~tilde, = eq, + plus",

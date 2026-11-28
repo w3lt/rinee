@@ -727,6 +727,9 @@ const BODY_MARKER: &str = "\n// Document\n";
 
 /// Helper definitions every generated document starts with.
 const PREAMBLE: &str = r##"#set par(justify: true, leading: 0.7em, spacing: 1.2em)
+// A note's later paragraphs indented past its text, so they read as the
+// note's, not the page's.
+#show footnote.entry: set par(spacing: 0.7em, first-line-indent: 2em)
 #let rinee-missing(name, width: auto, height: auto) = box(
   width: width, height: height, inset: 6pt, stroke: 0.6pt + rgb("#d1242f"),
   text(size: 0.85em, fill: rgb("#d1242f"))[Missing image: #text(font: "DejaVu Sans Mono", name)],
