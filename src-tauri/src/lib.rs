@@ -227,6 +227,15 @@ async fn format_citations(
     .map_err(|e| e.to_string())?
 }
 
+/// A Mermaid diagram as SVG, drawn off the main thread (a panic in the
+/// renderer comes back as an error).
+#[tauri::command]
+async fn render_diagram(code: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || rinee_core::diagram::svg(&code))
+        .await
+        .map_err(|_| "the diagram could not be drawn".to_owned())?
+}
+
 #[tauri::command]
 async fn render_math(state: State<'_, AppState>, math: String, display: bool) -> Result<String, String> {
     let key = (math, display);
@@ -566,6 +575,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         export_docx,
         format_citations,
         render_math,
+        render_diagram,
         image_src,
         save_image,
         import_image,

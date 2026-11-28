@@ -811,6 +811,10 @@ try {
         }
         if (cmd === "render_math" && args.math.includes("\\\\")) throw "unknown variable: lpha. LaTeX hint";
         if (cmd === "render_math" && args.math.trim() === "drawn") return '<svg class="drawn"></svg>';
+        if (cmd === "render_diagram") {
+          if (args.code.includes("A --> B")) return '<svg class="drawn"><text>A</text><text>B</text></svg>';
+          throw "unexpected token";
+        }
         if (cmd === "render_math" || cmd === "image_src") throw "unavailable";
         return null;
       } },
@@ -1337,6 +1341,20 @@ try {
       && a.text.includes('<p>Ship <strong>today</strong>, <svg class="drawn"></svg> and <code class="math">raw</code>.</p>');
     results.push(ok);
     console.log(ok ? "  ok  export HTML saves a web page" : `FAIL  export HTML (${JSON.stringify(a)?.slice(0, 200)})`);
+  }
+  {
+    await reloadApp();
+    const code = "```mermaid\nflowchart LR\n  A --> B\n```\n\n```mermaid\nflowchart LR\n  A -->\n```\n\nnext";
+    await load(code);
+    await sleep(150);
+    const drawn = await evaluate("(s => s && s.textContent)(document.querySelector('.editor .w.diagram svg'))");
+    const failed = await evaluate("document.querySelector('.editor .math-error')?.title");
+    await load(code, 5);
+    await sleep(150);
+    const source = await evaluate("document.querySelectorAll('.editor .w.diagram').length");
+    const ok = drawn === "AB" && failed === "unexpected token" && source === 0;
+    results.push(ok);
+    console.log(ok ? "  ok  a mermaid block draws its diagram, its source by the caret" : `FAIL  diagram (${drawn}, ${failed}, ${source})`);
   }
   {
     await reloadApp({ disk: "# Plan {#sec-plan}\n\nA ==key== point, see @sec-plan.\n\n![Chart](img/a.png)\n", savePath: "/docs/out/plan.md" });

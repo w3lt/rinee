@@ -88,6 +88,9 @@ fn images_and_math() {
     let svg = call(&w, "render_math", json!({ "math": "x^2", "display": false })).unwrap();
     assert!(svg.as_str().unwrap().starts_with("<svg"));
     assert!(call(&w, "render_math", json!({ "math": "frac(", "display": true })).is_err());
+    let svg = call(&w, "render_diagram", json!({ "code": "flowchart LR\n  A --> B" })).unwrap();
+    assert!(svg.as_str().unwrap().starts_with("<svg"));
+    assert!(call(&w, "render_diagram", json!({ "code": "flowchart LR\n  A -->" })).is_err());
     std::fs::remove_dir_all(dir).ok();
 }
 
