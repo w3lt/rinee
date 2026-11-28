@@ -909,6 +909,33 @@ pub fn reference_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range
     (before.is_none_or(|c| !c.is_alphanumeric() && c != '_') && first_ok).then_some(start..caret)
 }
 
+/// The `:shortcode` being typed that ends at `caret`, colon included, at
+/// least two characters after the colon: where completing an emoji would
+/// go. Not in code, math or the front matter, nor after a letter or digit
+/// (`10:30`, `a:b`).
+pub fn emoji_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usize>> {
+    fn literal(inl: &[Inline], caret: usize) -> bool {
+        inl.iter().any(|i| match &i.kind {
+            InlineKind::Code { .. } | InlineKind::Math { .. } => i.span.start < caret && caret < i.span.end,
+            _ => literal(i.children(), caret),
+        })
+    }
+    let mut in_literal = false;
+    each_inlines(&doc.blocks, &mut |inl| in_literal |= literal(inl, caret));
+    if in_literal
+        || doc.front_matter.as_ref().is_some_and(|f| caret <= f.span.end)
+        || matches!(context(&doc.blocks, caret), Some(Ctx::Code | Ctx::Math))
+    {
+        return None;
+    }
+    let b = src.as_bytes();
+    let code =
+        b[..caret].iter().rev().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'+' | b'-')).count();
+    let colon = (caret - code).checked_sub(1)?;
+    let before = src[..colon].chars().next_back();
+    (code >= 2 && b[colon] == b':' && before.is_none_or(|c| !c.is_alphanumeric() && c != ':')).then_some(colon..caret)
+}
+
 /// A formula in the source: all of it (with its `$`s), and the math.
 struct Formula {
     whole: Range<usize>,
@@ -2096,6 +2123,25 @@ mod tests {
         assert_eq!(at("See tbl|"), None);
         assert_eq!(at("```\n@x|\n```"), None);
         assert_eq!(at("$$\n@x|\n$$"), None);
+    }
+
+    #[test]
+    fn finds_the_emoji_shortcode_being_typed() {
+        let at = |t: &str| {
+            let c = t.find('|').unwrap();
+            let src = t.replacen('|', "", 1);
+            emoji_prefix(&src, &crate::parse(&src), c).map(|r| src[r].to_owned())
+        };
+        assert_eq!(at("Done :ta|").as_deref(), Some(":ta"));
+        assert_eq!(at(":+1|").as_deref(), Some(":+1"));
+        assert_eq!(at("(:smile_c|").as_deref(), Some(":smile_c"));
+        assert_eq!(at("Done :t|"), None);
+        assert_eq!(at("At 10:30|"), None);
+        assert_eq!(at("a:bc|"), None);
+        assert_eq!(at("Done :tada: |"), None);
+        assert_eq!(at("`x :ta|`"), None);
+        assert_eq!(at("$x :ta|$"), None);
+        assert_eq!(at("---\ntitle: x :ta|\n---\nText"), None);
     }
 
     #[test]

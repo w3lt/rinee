@@ -6,6 +6,7 @@ pub mod buffer;
 pub mod color;
 pub mod docx;
 pub mod edit;
+pub mod emoji;
 pub mod export;
 pub mod find;
 pub mod highlight;
