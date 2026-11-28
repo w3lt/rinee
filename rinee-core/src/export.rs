@@ -149,6 +149,8 @@ fn highlighted(lang: &str, code: &str) -> String {
             Token::String => "color:#2f7d32",
             Token::Number => "color:#b45309",
             Token::Comment => "color:#8b949e;font-style:italic",
+            Token::Inserted => "color:#2f7d32",
+            Token::Deleted => "color:#c62828",
         };
         let _ = write!(out, "<span style=\"{style}\">{}</span>", escape(&code[r.clone()]));
         pos = r.end;

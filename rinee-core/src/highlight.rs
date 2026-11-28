@@ -10,6 +10,10 @@ pub enum Token {
     String,
     Comment,
     Number,
+    /// A diff's added line.
+    Inserted,
+    /// A diff's removed line.
+    Deleted,
 }
 
 impl Token {
@@ -20,6 +24,8 @@ impl Token {
             Token::String => "tk-str",
             Token::Comment => "tk-com",
             Token::Number => "tk-num",
+            Token::Inserted => "tk-ins",
+            Token::Deleted => "tk-del",
         }
     }
 }
@@ -329,6 +335,7 @@ const LANGUAGES: &[(&str, &str)] = &[
     ("json", "JSON"),
     ("yaml", "YAML"),
     ("toml", "TOML"),
+    ("diff", "Changes (diff)"),
     ("mermaid", "Mermaid diagram"),
 ];
 
@@ -337,7 +344,7 @@ const LANGUAGES: &[(&str, &str)] = &[
 /// Enter after it starts the code.
 pub fn language_suggestions(typed: &str) -> Vec<(String, String)> {
     let t = typed.to_lowercase();
-    if t.is_empty() || lang(&t).is_some() {
+    if t.is_empty() || known(&t) {
         return Vec::new();
     }
     let mut found: Vec<(bool, &(&str, &str))> = LANGUAGES
@@ -357,9 +364,21 @@ pub fn language_suggestions(typed: &str) -> Vec<(String, String)> {
     found.into_iter().take(8).map(|(_, (n, c))| ((*n).to_owned(), (*c).to_owned())).collect()
 }
 
+/// Whether code named `name` is highlighted.
+fn known(name: &str) -> bool {
+    is_diff(name) || lang(name).is_some()
+}
+
+fn is_diff(name: &str) -> bool {
+    name.eq_ignore_ascii_case("diff") || name.eq_ignore_ascii_case("patch")
+}
+
 /// The highlighted ranges of `code` (byte offsets), in order; text between
 /// them is plain. Unknown languages get none.
 pub fn highlight(lang_name: &str, code: &str) -> Vec<(Range<usize>, Token)> {
+    if is_diff(lang_name) {
+        return diff(code);
+    }
     let Some(lang) = lang(lang_name) else { return Vec::new() };
     let b = code.as_bytes();
     let mut out = Vec::new();
@@ -418,6 +437,29 @@ pub fn highlight(lang_name: &str, code: &str) -> Vec<(Range<usize>, Token)> {
             continue;
         }
         i += rest.chars().next().map_or(1, char::len_utf8);
+    }
+    out
+}
+
+/// A diff's lines: added, removed, its hunks' `@@` and its files' names.
+fn diff(code: &str) -> Vec<(Range<usize>, Token)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for line in code.split('\n') {
+        let r = start..start + line.len();
+        start = r.end + 1;
+        let token = if ["+++ ", "--- ", "diff ", "index "].iter().any(|h| line.starts_with(h)) {
+            Token::Comment
+        } else if line.starts_with("@@") {
+            Token::Keyword
+        } else if line.starts_with('+') {
+            Token::Inserted
+        } else if line.starts_with('-') {
+            Token::Deleted
+        } else {
+            continue;
+        };
+        out.push((r, token));
     }
     out
 }
@@ -526,6 +568,24 @@ mod tests {
     }
 
     #[test]
+    fn diffs() {
+        let code = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n--\n";
+        assert_eq!(
+            highlight("Diff", code).into_iter().map(|(r, t)| (t.class(), &code[r])).collect::<Vec<_>>(),
+            [
+                ("tk-com", "diff --git a/x b/x"),
+                ("tk-com", "--- a/x"),
+                ("tk-com", "+++ b/x"),
+                ("tk-kw", "@@ -1,2 +1,2 @@"),
+                ("tk-del", "-old"),
+                ("tk-ins", "+new"),
+                ("tk-del", "--"),
+            ]
+        );
+        assert_eq!(highlight("patch", "+a").len(), 1);
+    }
+
+    #[test]
     fn unclosed_strings_end_at_the_line() {
         assert_eq!(
             show("js", "const a = 'oops\nlet b"),
@@ -541,7 +601,8 @@ mod tests {
         assert_eq!(names("merm"), ["mermaid"]);
         // A name already known (short ones too) wants nothing more.
         assert!(names("py").is_empty() && names("sh").is_empty() && names("").is_empty());
-        assert!(LANGUAGES.iter().all(|(n, _)| lang(n).is_some()), "every name highlights");
+        assert!(names("diff").is_empty() && names("patch").is_empty());
+        assert!(LANGUAGES.iter().all(|(n, _)| known(n)), "every name highlights");
     }
 
     #[test]
