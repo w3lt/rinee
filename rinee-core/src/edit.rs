@@ -197,12 +197,48 @@ pub fn link(buf: &mut Buffer) {
     buf.replace_with_selection(r, &replacement, Selection::caret(caret), EditKind::Other);
 }
 
+/// `<h1 …>…</h1>` to `<h6>` filling `line`: its level, and where its
+/// text starts and ends.
+fn html_heading(line: &str) -> Option<(u8, usize, usize)> {
+    let b = line.as_bytes();
+    if b.len() < 4 || b[0] != b'<' || !b[1].eq_ignore_ascii_case(&b'h') || !(b'1'..=b'6').contains(&b[2]) {
+        return None;
+    }
+    if !(b[3] == b'>' || b[3].is_ascii_whitespace()) {
+        return None;
+    }
+    let level = b[2] - b'0';
+    let open = line.find('>')? + 1;
+    let t = line.trim_end();
+    let close = format!("</h{level}>");
+    let ends =
+        t.len() >= open + close.len() && t.as_bytes()[t.len() - close.len()..].eq_ignore_ascii_case(close.as_bytes());
+    ends.then_some((level, open, t.len() - close.len()))
+}
+
 /// Makes the caret's line a heading of `level` (0 for a paragraph).
 pub fn set_heading(buf: &mut Buffer, level: u8) {
     let sel = buf.selection();
     let src = buf.text();
     let ls = line_start(src, sel.head);
     let line = &src[ls..line_end(src, sel.head)];
+    if let Some((_, open, close)) = html_heading(line) {
+        // Its tags renamed, their attributes kept; an aligned one made a
+        // paragraph stays aligned.
+        let attrs = &line[3..open - 1];
+        let (new_open, new_close) = match level.min(6) {
+            0 if attrs.trim().is_empty() => (String::new(), String::new()),
+            0 => (format!("<p{attrs}>"), "</p>".to_owned()),
+            n => (format!("<h{n}{attrs}>"), format!("</h{n}>")),
+        };
+        let text = &line[open..close];
+        let end = line.trim_end().len();
+        let replacement = format!("{new_open}{text}{new_close}");
+        let shift = |p: usize| ls + new_open.len() + (p - ls).clamp(open, close) - open;
+        let new_sel = Selection::new(shift(sel.anchor.max(ls)), shift(sel.head));
+        buf.replace_with_selection(ls..ls + end, &replacement, new_sel, EditKind::Other);
+        return;
+    }
     let hashes = line.bytes().take_while(|&c| c == b'#').count();
     let old_prefix = if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
         hashes + 1
@@ -229,7 +265,7 @@ pub fn shift_heading(buf: &mut Buffer, up: bool) {
     let level = if (1..=6).contains(&hashes) && (line.len() == hashes || line[hashes..].starts_with(' ')) {
         hashes as u8
     } else {
-        0
+        html_heading(line).map_or(0, |(level, ..)| level)
     };
     let to = match (level, up) {
         (1, true) | (0, false) => return,
@@ -2118,6 +2154,15 @@ mod tests {
         assert_eq!(run("## tit|le", |b, _| shift_heading(b, false)), "### tit|le");
         assert_eq!(run("###### tit|le", |b, _| shift_heading(b, false)), "tit|le");
         assert_eq!(run("tit|le", |b, _| shift_heading(b, false)), "tit|le");
+        // An HTML heading keeps its tags and attributes; a paragraph keeps
+        // its alignment.
+        let h = "<h1 align=\"center\">tit|le</h1>";
+        assert_eq!(run(h, |b, _| set_heading(b, 3)), "<h3 align=\"center\">tit|le</h3>");
+        assert_eq!(run(h, |b, _| shift_heading(b, false)), "<h2 align=\"center\">tit|le</h2>");
+        assert_eq!(run(h, |b, _| set_heading(b, 0)), "<p align=\"center\">tit|le</p>");
+        assert_eq!(run("<H2>a|b</H2>", |b, _| set_heading(b, 0)), "a|b");
+        assert_eq!(run("|<h2>ab</h2>", |b, _| set_heading(b, 1)), "<h1>|ab</h1>");
+        assert_eq!(run("<h6>a|b</h6>", |b, _| shift_heading(b, false)), "a|b");
         assert_eq!(run("#hashtag| here", |b, _| shift_heading(b, true)), "###### #hashtag| here");
     }
 
