@@ -1726,6 +1726,28 @@ try {
     console.log(ok ? "  ok  a right click in the Files panel asks for the file's menu" : `FAIL  Files menu (${docPrevented} ${doc} ${folder})`);
   }
   {
+    // A long list: the document open is scrolled into sight, once.
+    await reloadApp({ disk: "Text" });
+    await evaluate(`window.__docs = Array.from({ length: 60 }, (_, i) => "/docs/d" + i + ".md")`);
+    await openFile("/docs/d50.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
+    await sleep(200);
+    const inSight = () => evaluate(`(() => {
+      const nav = document.querySelector("nav.files").getBoundingClientRect();
+      const at = document.querySelector("nav.files .current").getBoundingClientRect();
+      return at.top >= nav.top && at.bottom <= nav.bottom;
+    })()`);
+    const shown = await inSight();
+    await evaluate(`document.querySelector("nav.files").scrollTop = 0`);
+    await evaluate(`window.dispatchEvent(new Event("focus"))`);
+    await sleep(200);
+    const kept = await evaluate(`document.querySelector("nav.files").scrollTop`);
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); window.__docs = null`);
+    const ok = shown && kept === 0;
+    results.push(ok);
+    console.log(ok ? "  ok  the Files panel scrolls to the document open" : `FAIL  Files scroll (${shown} ${kept})`);
+  }
+  {
     // The Files panel from the keyboard: arrows move and open, Home and End.
     await reloadApp({ disk: "Text" });
     await evaluate(`window.__folders = {

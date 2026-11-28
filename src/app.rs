@@ -419,6 +419,18 @@ fn toggle_folder(files: RwSignal<FileTree>, dir: String) {
     });
 }
 
+/// Scrolls the Files panel to the document open, if it is out of sight.
+fn reveal_current_file() {
+    let Some(nav) = document().query_selector("nav.files").ok().flatten() else { return };
+    let Some(el) = nav.query_selector(".outline-item.current").ok().flatten() else { return };
+    let (box_, at) = (nav.get_bounding_client_rect(), el.get_bounding_client_rect());
+    if at.top() < box_.top() {
+        el.scroll_into_view_with_bool(true);
+    } else if at.bottom() > box_.bottom() {
+        el.scroll_into_view_with_bool(false);
+    }
+}
+
 /// Shows the menu for the document (or folder) at `path` that the Files
 /// panel was right-clicked on: Open in New Window, Show in Finder.
 fn file_menu(ev: &web_sys::MouseEvent, path: String, document: bool) {
@@ -1732,6 +1744,9 @@ fn on_menu(ui: Ui, id: &str) {
             let open = !ui.files_open.get_untracked();
             ui.files_open.set(open);
             show_setting("toggle_files", open);
+            if open {
+                request_animation_frame(reveal_current_file);
+            }
             if let Some(store) = local_storage() {
                 let _ = store.set_item(FILES_KEY, if open { "1" } else { "0" });
             }
@@ -1918,7 +1933,12 @@ pub fn App() -> impl IntoView {
             for dir in std::iter::once(&root).chain(&open) {
                 folders.insert(dir.clone(), list_folder(dir).await);
             }
+            // Another document: shown in the panel, if it is out of sight.
+            let moved = files.with_untracked(|t| t.current != path);
             files.set(FileTree { root: Some(root), current: path, folders, open });
+            if moved {
+                request_animation_frame(reveal_current_file);
+            }
         });
     });
     apply_zoom(saved_zoom());
