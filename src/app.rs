@@ -1696,6 +1696,7 @@ fn on_menu(ui: Ui, id: &str) {
         "toggle_files" => {
             let open = !ui.files_open.get_untracked();
             ui.files_open.set(open);
+            show_setting("toggle_files", open);
             if let Some(store) = local_storage() {
                 let _ = store.set_item(FILES_KEY, if open { "1" } else { "0" });
             }
@@ -1703,6 +1704,7 @@ fn on_menu(ui: Ui, id: &str) {
         "toggle_outline" => {
             let open = !ui.outline_open.get_untracked();
             ui.outline_open.set(open);
+            show_setting("toggle_outline", open);
             if let Some(store) = local_storage() {
                 let _ = store.set_item(OUTLINE_KEY, if open { "1" } else { "0" });
             }
@@ -1996,7 +1998,14 @@ pub fn App() -> impl IntoView {
     });
     let find = ui.find;
 
+    // The menu ticks the sidebars this window shows, once it is in front.
+    let show_sidebars = move || {
+        show_setting("toggle_files", ui.files_open.get_untracked());
+        show_setting("toggle_outline", ui.outline_open.get_untracked());
+    };
+    show_sidebars();
     let _focus = window_event_listener(leptos::ev::focus, move |_| {
+        show_sidebars();
         spawn_local(check_disk(ui));
         files_stale.update(|n| *n += 1);
         // The bibliography may have been edited elsewhere: read it again.

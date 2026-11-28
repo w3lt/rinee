@@ -2099,12 +2099,14 @@ try {
     await sleep(50);
     const shown = await state();
     const remembered = await evaluate("localStorage.getItem('rinee.files')");
+    const ticked = await evaluate("JSON.stringify(__args.set_menu_checked)");
     await evaluate("document.querySelector('.status-sidebar').click()");
     await sleep(50);
     const hidden = await state();
-    const ok = before === '[false,"false"]' && shown === '[true,"true"]' && remembered === "1" && hidden === '[false,"false"]';
+    const ok = before === '[false,"false"]' && shown === '[true,"true"]' && remembered === "1" && hidden === '[false,"false"]'
+      && ticked === '{"id":"toggle_files","checked":true}';
     results.push(ok);
-    console.log(ok ? "  ok  the status bar's button shows and hides the Files sidebar" : `FAIL  sidebar button (${[before, shown, remembered, hidden]})`);
+    console.log(ok ? "  ok  the status bar's button shows and hides the Files sidebar" : `FAIL  sidebar button (${[before, shown, remembered, hidden, ticked]})`);
   }
 
   console.log("help");
