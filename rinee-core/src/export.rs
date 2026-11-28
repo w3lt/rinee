@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use crate::ast::{Block, BlockKind, ContainerKind, Document, Inline, InlineKind, Table};
+use crate::ast::{Block, BlockKind, Cell, ContainerKind, Document, Inline, InlineKind, Merge, Table};
 use crate::html::escape;
 use crate::quotes::{Quoter, Quotes};
 use crate::refs::{Numbering, numbering};
@@ -509,28 +509,44 @@ impl Writer<'_> {
             self.inlines(caption);
             self.out.push_str("</caption>\n");
         }
-        let cell = |w: &mut Self, tag: &str, align: crate::ast::Align, content: &[Inline]| {
+        let cell = |w: &mut Self, tag: &str, align: crate::ast::Align, content: &[Inline], spans: (usize, usize)| {
             let align = match align {
                 crate::ast::Align::Left => "text-align:left;",
                 crate::ast::Align::Center => "text-align:center;",
                 crate::ast::Align::Right => "text-align:right;",
                 crate::ast::Align::None => "",
             };
-            let _ = write!(w.out, "<{tag} style=\"{align}border:1px solid #d0d7de;padding:4px 10px\">");
+            let mut span = String::new();
+            if spans.0 > 1 {
+                let _ = write!(span, " colspan=\"{}\"", spans.0);
+            }
+            if spans.1 > 1 {
+                let _ = write!(span, " rowspan=\"{}\"", spans.1);
+            }
+            let _ = write!(w.out, "<{tag}{span} style=\"{align}border:1px solid #d0d7de;padding:4px 10px\">");
             w.inlines(content);
             let _ = write!(w.out, "</{tag}>");
         };
-        self.out.push_str("<thead><tr>");
-        for (c, h) in t.header.iter().enumerate() {
-            cell(self, "th", t.aligns[c], &h.content);
-        }
-        self.out.push_str("</tr></thead>\n<tbody>\n");
-        for row in &t.rows {
-            self.out.push_str("<tr>");
+        let mut rows: Vec<&[Cell]> = vec![&t.header];
+        rows.extend(t.rows.iter().map(Vec::as_slice));
+        for (r, row) in rows.iter().enumerate() {
+            self.out.push_str(if r == 0 { "<thead><tr>" } else { "<tr>" });
             for (c, d) in row.iter().enumerate() {
-                cell(self, "td", t.aligns[c], &d.content);
+                // Merged cells: the one they join spans them.
+                if d.merge != Merge::None {
+                    continue;
+                }
+                let colspan = 1 + row[c + 1..].iter().take_while(|x| x.merge == Merge::Left).count();
+                let rowspan = if r == 0 {
+                    1
+                } else {
+                    1 + rows[r + 1..].iter().take_while(|row| row.get(c).is_some_and(|x| x.merge == Merge::Up)).count()
+                };
+                let tag = if r == 0 { "th" } else { "td" };
+                let align = t.aligns.get(c).copied().unwrap_or(crate::ast::Align::None);
+                cell(self, tag, align, &d.content, (colspan, rowspan));
             }
-            self.out.push_str("</tr>\n");
+            self.out.push_str(if r == 0 { "</tr></thead>\n<tbody>\n" } else { "</tr>\n" });
         }
         self.out.push_str("</tbody>\n</table>\n");
     }
@@ -870,6 +886,26 @@ mod tests {
         assert!(page.contains("<p>A B</p>"), "{page}");
         let page = to_html_page(&parse("<u>Under</u> <kbd>S</kbd>"), &Plain);
         assert!(page.contains("<p><u>Under</u> <kbd>S</kbd></p>") && page.contains("kbd{"), "{page}");
+    }
+
+    #[test]
+    fn tables_keep_merged_cells() {
+        let out = html("| A | B | C |\n|---|:-:|---|\n| 1 | < | 2 |\n| 3 | 4 | ^ |\n");
+        let cell = "border:1px solid #d0d7de;padding:4px 10px\"";
+        assert!(
+            out.contains(&format!("<thead><tr><th style=\"{cell}>A</th><th style=\"text-align:center;{cell}>B</th>")),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!(
+                "<tr><td colspan=\"2\" style=\"{cell}>1</td><td rowspan=\"2\" style=\"{cell}>2</td></tr>"
+            )),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!("<tr><td style=\"{cell}>3</td><td style=\"text-align:center;{cell}>4</td></tr>")),
+            "{out}"
+        );
     }
 
     #[test]
