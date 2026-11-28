@@ -471,11 +471,19 @@ impl<'a> BlockParser<'a> {
         let mut inner = Vec::new();
         let mut j = i;
         let mut last_blank = false;
+        // Whether it may hold code, which a line without `>` can't continue.
+        let mut may_code = false;
         while j < lines.len() {
             if let Some(l) = strip(&lines[j]) {
                 last_blank = l.is_blank();
+                may_code |= !last_blank && l.block_start().is_none_or(|s| fence(s.text).is_some());
                 inner.push(l);
-            } else if !lines[j].is_blank() && !last_blank && !self.interrupts(lines[j]) {
+            } else if !lines[j].is_blank()
+                && !last_blank
+                && !self.interrupts(lines[j])
+                && (!may_code
+                    || !matches!(self.blocks(&inner).last().map(|b| &b.kind), Some(BlockKind::CodeBlock { .. })))
+            {
                 // Lazy paragraph continuation.
                 inner.push(lines[j]);
             } else {
@@ -2152,6 +2160,13 @@ mod tests {
             })
             .collect();
         assert_eq!(titles, [Some("foo".to_owned()), Some("bar".to_owned()), None]);
+    }
+
+    #[test]
+    fn code_in_a_quote_has_no_lazy_lines() {
+        for (src, rest) in [("> ```\nfoo\n```", 2), (">     foo\n    bar", 1), ("> a\nb", 0)] {
+            assert_eq!(blocks(src).len(), 1 + rest, "{src}");
+        }
     }
 
     #[test]
