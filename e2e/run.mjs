@@ -1541,11 +1541,11 @@ try {
 
   {
     // A bare URL is a link, as on GitHub.
-    const src = "Visit https://x.org/a, www.y.com or me.\n\nend";
+    const src = "Visit https://x.org/a, www.y.com or me@z.io.\n\nend";
     await load(src, src.length);
     await sleep(50);
     const shown = await evaluate("[...document.querySelectorAll('.editor .link')].map(l => l.dataset.href + '=' + l.innerText).join('|')");
-    const ok = shown === "https://x.org/a=https://x.org/a|http://www.y.com=www.y.com";
+    const ok = shown === "https://x.org/a=https://x.org/a|http://www.y.com=www.y.com|mailto:me@z.io=me@z.io";
     results.push(ok);
     console.log(ok ? "  ok  a bare URL is a link" : `FAIL  bare URL (${shown})`);
   }

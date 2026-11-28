@@ -32,7 +32,7 @@ in place.
 | Figures | `![Caption](image.png){width=60% #fig-x}` alone in a paragraph; the size and the label are both optional |
 | HTML images | `<img src="logo.png" alt="Logo" width="120">`, as in GitHub READMEs: an image with its `width` and `height` (alone in a paragraph, a figure) |
 | HTML colors | `<span style="color:red">text</span>` (as Typora writes it; `background-color` too) and `<font color="blue">`: the same as rinee's color tags |
-| Bare links | `https://…`, `http://…` and `www.…` in text are links, as on GitHub (trailing punctuation left out) |
+| Bare links | `https://…`, `http://…`, `www.…` and email addresses in text are links, as on GitHub (trailing punctuation left out) |
 | HTML links | `<a href="https://…">text</a>`, as in GitHub READMEs (a badge `<img>` inside too): an ordinary link |
 | Aligned HTML | `<p align="center">`, `<div align="center">` and `<h1 align="center">` to `<h6>` (or `right`), as READMEs center a title, logo and badges: what they hold, so aligned, the tags hidden away from the caret; `<center>` centers what it holds, `<blockquote>` quotes it, `<ul>` and `<ol>` of `<li>` items are lists (lists in them too), a `<dl>` is a definition list, a plain `<p>` or `<div>` shows what it holds, `<hr>` is a rule, `<pre>` is a code block, a `<picture>` is its `<img>`, a `<table>` is a table (a first row of `<th>` its header), and a link to an `<a name="…"></a>` goes to its heading |
 | Entities | `&nbsp;`, `&copy;`, `&#169;` and `&#xA9;`, every HTML name and number: the character, in the editor (its source by the caret) and every export; in code, as written |

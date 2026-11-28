@@ -734,7 +734,45 @@ impl<'a> Parser<'a> {
         i + 1
     }
 
+    /// An email address whose `@` is at `i`, as GitHub links one: its
+    /// name, just written as text, and a domain with a dot. Where it ends.
+    fn email(&mut self, i: usize) -> Option<usize> {
+        let b = self.v.as_bytes();
+        let Some(Tok::Text(prev)) = self.toks.last() else { return None };
+        let name =
+            (prev.start..i).rev().take_while(|&p| b[p].is_ascii_alphanumeric() || b".+_-".contains(&b[p])).count();
+        if prev.end != i
+            || name == 0
+            || self.toks.iter().any(|t| matches!(t, Tok::BracketOpen { image: false, active: true, .. }))
+        {
+            return None;
+        }
+        let mut end = i + 1 + b[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric() || b"-_.".contains(c)).count();
+        while b[end - 1] == b'.' {
+            end -= 1;
+        }
+        let domain = &self.v[i + 1..end];
+        let parts: Vec<&str> = domain.split('.').collect();
+        if parts.len() < 2 || parts.iter().any(|p| p.is_empty()) || domain.ends_with(['-', '_']) {
+            return None;
+        }
+        let start = i - name;
+        if let Some(Tok::Text(prev)) = self.toks.last_mut() {
+            prev.end = start;
+            if prev.start == prev.end {
+                self.toks.pop();
+            }
+        }
+        let text = self.v[start..end].to_owned();
+        let child = Inline { kind: InlineKind::Text(text.clone()), span: start..end };
+        self.node(InlineKind::Link { url: format!("mailto:{text}"), title: None, children: vec![child] }, start..end);
+        Some(end)
+    }
+
     fn reference(&mut self, i: usize) -> usize {
+        if let Some(end) = self.email(i) {
+            return end;
+        }
         let before = self.v[..i].chars().next_back();
         let b = self.v.as_bytes();
         if before.is_none_or(|c| !c.is_alphanumeric() && c != '_')
@@ -1516,6 +1554,14 @@ mod tests {
             assert_eq!(show(&parse(src)), src);
         }
         assert_eq!(show(&parse("[https://a.b](u)")), "<a u https://a.b>");
+        // Email addresses too; `@label` stays a reference.
+        assert_eq!(
+            show(&parse("Mail me.x+y@a-b.co.uk. See @fig-x.")),
+            "Mail <a mailto:me.x+y@a-b.co.uk me.x+y@a-b.co.uk>. See <ref fig-x>."
+        );
+        for src in ["a@b", "a@b.c-", "@x.io", "[a@b.c]"] {
+            assert!(!show(&parse(src)).contains("mailto"), "{src}");
+        }
         assert_eq!(show(&parse("`https://a.b`")), "<code https://a.b>");
         assert_eq!(show(&parse("<me@x.io>")), "<a mailto:me@x.io me@x.io>");
     }
@@ -1523,7 +1569,8 @@ mod tests {
     #[test]
     fn references_and_footnotes() {
         assert_eq!(show(&parse("see @tbl-speed.")), "see <ref tbl-speed>.");
-        assert_eq!(show(&parse("mail a@b.c")), "mail a@b.c");
+        // An address is a link, not a reference.
+        assert_eq!(show(&parse("mail a@b.c")), "mail <a mailto:a@b.c a@b.c>");
         assert_eq!(show(&parse("claim[^1] here")), "claim<fn 1> here");
     }
 
