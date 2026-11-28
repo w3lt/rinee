@@ -1182,7 +1182,9 @@ impl<'a> BlockParser<'a> {
                     let content = if span.is_empty() || merge != Merge::None {
                         Vec::new()
                     } else {
-                        self.inlines(std::slice::from_ref(span))
+                        let mut content = self.inlines(std::slice::from_ref(span));
+                        unescape_pipes(&mut content);
+                        content
                     };
                     Cell { span: span.clone(), content, merge }
                 }
@@ -1443,6 +1445,17 @@ fn split_cells(line: Line) -> Vec<Span> {
         spans.pop();
     }
     spans
+}
+
+/// GitHub's `\|` in a table cell is a `|`, in code too, where a
+/// backslash otherwise stays.
+fn unescape_pipes(inlines: &mut [Inline]) {
+    for i in inlines {
+        match &mut i.kind {
+            InlineKind::Code { code, .. } if code.contains("\\|") => *code = code.replace("\\|", "|"),
+            _ => unescape_pipes(i.children_mut()),
+        }
+    }
 }
 
 fn delim_align(cell: &str) -> Option<Align> {
@@ -2111,6 +2124,20 @@ mod tests {
         assert_eq!(t.label.as_deref(), Some("tbl-speed"));
         assert_eq!(text_of(t.caption.as_ref().unwrap()), "Times");
         assert_eq!(b.len(), 1);
+    }
+
+    #[test]
+    fn escaped_pipes_in_table_code() {
+        let b = blocks("| a | b |\n|---|---|\n| `x \\| y` | `\\n` |\n\n`p \\| q`");
+        let BlockKind::Table(t) = &b[0].kind else { panic!() };
+        let code = |c: &Cell| match &c.content[0].kind {
+            InlineKind::Code { code, .. } => code.clone(),
+            k => panic!("{k:?}"),
+        };
+        assert_eq!((code(&t.rows[0][0]).as_str(), code(&t.rows[0][1]).as_str()), ("x | y", "\\n"));
+        // Outside a table the backslash stays, as in CommonMark.
+        let BlockKind::Paragraph(p) = &b[1].kind else { panic!() };
+        assert!(matches!(&p[0].kind, InlineKind::Code { code, .. } if code == "p \\| q"));
     }
 
     #[test]

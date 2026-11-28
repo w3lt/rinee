@@ -1540,6 +1540,17 @@ try {
   }
 
   {
+    // A table's `\|` in code reads as `|` away from the caret.
+    const piped = "| a | b |\n|---|---|\n| `x \\| y` | z |\n\nend";
+    await load(piped, piped.length);
+    await sleep(50);
+    const shown = await evaluate("document.querySelector('.editor .table code').innerText");
+    const ok = shown === "x | y";
+    results.push(ok);
+    console.log(ok ? "  ok  a table's escaped pipe in code reads as a pipe" : `FAIL  table pipe (${shown})`);
+  }
+
+  {
     // A setext heading: its underline hidden away from the caret, shown by it.
     const h1 = "(h => h.tagName + ':' + h.innerText.trim() + ':' + Math.round(h.getBoundingClientRect().height))(document.querySelector('.editor .h1'))";
     await load("# Title\n\nnext", 13);

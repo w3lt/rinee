@@ -783,6 +783,15 @@ impl Renderer<'_> {
                     let _ = write!(self.out, "<span class=\"i ent{}\" data-char=\"{}\">", self.on(&span), escape(code));
                     self.run(content.clone(), "mk");
                     self.out.push_str("</span>");
+                } else if *code != self.src[content.clone()] && *code == self.src[content.clone()].replace("\\|", "|") {
+                    // A table's `\|`: its backslash a marker.
+                    let mut at = content.start;
+                    for (i, _) in self.src[content.clone()].match_indices("\\|") {
+                        self.run(at..content.start + i, "");
+                        self.run(content.start + i..content.start + i + 1, "mk");
+                        at = content.start + i + 1;
+                    }
+                    self.run(at..content.end, "");
                 } else {
                     self.run(content.clone(), "");
                 }
@@ -1270,6 +1279,7 @@ mod tests {
             "<dl>\n  <dt>T *t*</dt>\n  <dd>d</dd>\n  <dd></dd>\n<dt></dt>\n</dl>",
             "<ul>\n  <li>one</li> more\n  <li>two</li>\n</ul>",
             "Title\n=====\n\nTwo *lines*\nof it {#sec}\n---\n\n- a\n  --",
+            "| a | b |\n|---|---|\n| `x \\| y \\|` | z |",
             "<ol start=2>\n  <li>a *b*</li>\n  <li>\n    c\n  </li>\n</ol>\n\n<ul><li>x</li><li></li></ul>",
             "<ul>\n  <li>a\n    <ul>\n      <li>b</li>\n    </ul>\n  </li>\n</ul>",
             "<blockquote>\n\n> q\n\n- l\n\n</blockquote>\n\n<blockquote>one\ntwo</blockquote>",
