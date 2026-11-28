@@ -381,6 +381,13 @@ try {
   await test("a list in an <li> is drawn inside it", "<ul>\n  <li>Install\n    <ol>\n      <li>Download</li>\n      <li>Run</li>\n    </ol>\n  </li>\n  <li>Use</li>\n</ul>\n\nEnd|", async () => {
     const marks = await evaluate(`JSON.stringify([...document.querySelectorAll('.editor .lm.tag')].map(m => getComputedStyle(m, '::before').content))`);
     if (marks !== JSON.stringify(['"•"', '"1."', '"2."', '"•"'])) throw new Error(`marks ${marks}`);
+    // Inner items indented alike, the outer at the margin, the source's spaces hidden.
+    const lefts = await evaluate(`JSON.stringify([...document.querySelectorAll('.editor .lm.tag')].map(m => Math.round(m.getBoundingClientRect().left)))`);
+    const [a, b, c, d] = JSON.parse(lefts);
+    if (!(a === d && b === c && b > a + 10)) throw new Error(`marks at ${lefts}`);
+    // No blank line where the inner list's tags were.
+    const text = await evaluate("document.querySelector('.editor .b.list').innerText");
+    if (/\n\s*\n/.test(text.trim())) throw new Error(`blank line in ${JSON.stringify(text)}`);
   }, "<ul>\n  <li>Install\n    <ol>\n      <li>Download</li>\n      <li>Run</li>\n    </ol>\n  </li>\n  <li>Use</li>\n</ul>\n\nEnd|");
   await test("an entity shows as its character away from the caret", "Tom &amp; Jerry &copy; 2024|", async () => {
     const shown = await evaluate(`JSON.stringify([...document.querySelectorAll('.editor .i.ent')].map(e => [getComputedStyle(e, '::after').content, getComputedStyle(e.querySelector('.mk')).display]))`);

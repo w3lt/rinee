@@ -152,7 +152,7 @@ pub fn layout(src: &str, doc: &Document) -> Vec<Piece> {
 /// Renders one piece. Offsets inside are relative to the piece start, so a
 /// piece renders identically wherever it is in the document.
 pub fn render_piece(src: &str, doc: &Document, piece: &Piece, sel: Range<usize>, res: &dyn Resources) -> String {
-    let mut r = Renderer { src, doc, base: piece.span.start, sel, res, out: String::new() };
+    let mut r = Renderer { src, doc, base: piece.span.start, sel, res, out: String::new(), html_lists: 0 };
     match piece.kind {
         PieceKind::Block(i) => r.block(&doc.blocks[i], true),
         PieceKind::FrontMatter => r.front_matter(&piece.span),
@@ -217,6 +217,8 @@ struct Renderer<'a> {
     sel: Range<usize>,
     res: &'a dyn Resources,
     out: String,
+    /// How many HTML lists the one drawn is in, to indent its items.
+    html_lists: usize,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -227,6 +229,9 @@ enum Gap {
     MarkerLines,
     /// Visible text (indentation, newlines).
     Plain,
+    /// Between HTML tags: all hidden but a newline ending a line with
+    /// text, so lines of tags alone and indentation take no room.
+    Html,
 }
 
 impl Renderer<'_> {
@@ -276,6 +281,19 @@ impl Renderer<'_> {
         match kind {
             Gap::Plain => self.run(span, ""),
             Gap::MarkerLines => self.run(span, "mk"),
+            Gap::Html => {
+                let mut start = span.start;
+                for (i, c) in self.src[span.clone()].char_indices() {
+                    let nl = span.start + i;
+                    let line = &self.src[self.src[..nl].rfind('\n').map_or(0, |p| p + 1)..nl];
+                    if c == '\n' && !tags_only(line) {
+                        self.run(start..nl, "mk");
+                        self.run(nl..nl + 1, "");
+                        start = nl + 1;
+                    }
+                }
+                self.run(start..span.end, "mk");
+            }
             Gap::Marker => {
                 let mut start = span.start;
                 for (i, c) in self.src[span.clone()].char_indices() {
@@ -451,16 +469,16 @@ impl Renderer<'_> {
             // Written with tags: those hidden, each item's drawn as a
             // bullet or its number.
             BlockKind::List(l) if self.src[b.span.clone()].trim_start().starts_with('<') => {
-                let first = l.items.first().map_or(b.span.end, |i| i.span.start);
-                self.gap(b.span.start..first, Gap::MarkerLines);
-                let mut pos = first;
+                let mut pos = b.span.start;
+                self.html_lists += 1;
                 for (n, item) in l.items.iter().enumerate() {
-                    self.gap(pos..item.span.start, Gap::Marker);
+                    self.gap(pos..item.span.start, Gap::Html);
                     let mark = if l.ordered { format!("{}.", l.start + n as u64) } else { "•".to_owned() };
                     self.list_item(item, l.ordered, Some(&mark));
                     pos = item.span.end;
                 }
-                self.gap(pos..b.span.end, Gap::MarkerLines);
+                self.html_lists -= 1;
+                self.gap(pos..b.span.end, Gap::Html);
             }
             BlockKind::List(l) => {
                 let mut pos = b.span.start;
@@ -554,9 +572,15 @@ impl Renderer<'_> {
         if let Some(mark) = tag_mark {
             let text = escape(&self.src[item.marker.clone()]);
             let o = self.rel(item.marker.start);
-            let _ =
-                write!(self.out, "<span class=\"lm tag\" data-mark=\"{}\" data-o=\"{o}\">{text}</span>", escape(mark));
-            self.blocks(&item.blocks, item.marker.end..item.span.end, Gap::Plain);
+            // Indented by how deep it is, its source's spaces hidden (in
+            // rem: away from the caret the marker's own font size is 0).
+            let indent = 1.5 * (self.html_lists - 1) as f32;
+            let _ = write!(
+                self.out,
+                "<span class=\"lm tag\" style=\"margin-left:calc({indent}rem * var(--zoom, 1))\" data-mark=\"{}\" data-o=\"{o}\">{text}</span>",
+                escape(mark)
+            );
+            self.blocks(&item.blocks, item.marker.end..item.span.end, Gap::Html);
             self.out.push_str("</span>");
             return;
         }
@@ -861,6 +885,16 @@ impl Renderer<'_> {
             },
         }
     }
+}
+
+/// Whether `line` holds only HTML tags (or nothing).
+fn tags_only(line: &str) -> bool {
+    let mut rest = line.trim();
+    while let Some(after) = rest.strip_prefix('<') {
+        let Some(end) = after.find('>') else { return false };
+        rest = after[end + 1..].trim_start();
+    }
+    rest.is_empty()
 }
 
 /// A CSS length for a user width (`60%`, `300px`, `5cm`, or a bare number of
