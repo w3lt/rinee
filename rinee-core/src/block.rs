@@ -248,6 +248,7 @@ impl<'a> BlockParser<'a> {
             .or_else(|| self.container(lines, i))
             .or_else(|| self.details(lines, i))
             .or_else(|| self.aligned(lines, i))
+            .or_else(|| self.html_table(lines, i))
             .or_else(|| self.heading(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| self.html_heading(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| thematic_break(lines[i]).map(|b| (b, i + 1)))
@@ -555,6 +556,101 @@ impl<'a> BlockParser<'a> {
         Some((Block { kind, span: lines[i].start..lines[end].end() }, end + 1))
     }
 
+    /// An HTML `<table>`, as READMEs lay out a grid: its `<tr>` rows of
+    /// `<td>` and `<th>` cells, the first row the header, a cell's
+    /// `colspan` and `align` kept. It ends at the line `</table>` ends;
+    /// unclosed, or with a table inside, it is text.
+    fn html_table(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let open = lines[i].block_start()?;
+        crate::inline::open_tag(open.text, "table")?;
+        let close = (i..lines.len()).find(|&j| lines[j].text.trim_end().to_ascii_lowercase().ends_with("</table>"))?;
+        let start = open.start;
+        let end = lines[close].start + lines[close].text.trim_end().len();
+        // Lowercasing ASCII keeps every byte where it was.
+        let lower = self.src[start..end].to_ascii_lowercase();
+        if lower[1..].contains("<table") {
+            return None;
+        }
+        let at = |p: usize| start + p;
+        // Where each tag `<name` (not a longer name) starts, from `from`.
+        let find_tag = |name: &str, from: usize, to: usize| -> Option<usize> {
+            let mut p = from;
+            while let Some(q) = lower[p..to].find(name) {
+                let q = p + q;
+                let next = lower.as_bytes().get(q + name.len()).copied().unwrap_or(b'>');
+                if next == b'>' || next == b'/' || next.is_ascii_whitespace() {
+                    return Some(q);
+                }
+                p = q + 1;
+            }
+            None
+        };
+        let mut rows: Vec<Vec<Cell>> = Vec::new();
+        let mut aligns: Vec<Align> = Vec::new();
+        let mut p = 0;
+        while let Some(tr) = find_tag("<tr", p, lower.len()) {
+            let row_end = lower[tr..].find("</tr>").map(|e| tr + e).or_else(|| find_tag("<tr", tr + 3, lower.len()));
+            let row_end = row_end.unwrap_or(lower.len());
+            let mut row = Vec::new();
+            let mut c = tr;
+            loop {
+                let td = find_tag("<td", c, row_end);
+                let th = find_tag("<th", c, row_end);
+                let Some(cell) = td.into_iter().chain(th).min() else { break };
+                let name = if Some(cell) == td { "td" } else { "th" };
+                let (open_len, attrs) = crate::inline::open_tag(&self.src[at(cell)..at(row_end)], name)?;
+                let from = cell + open_len;
+                let close_tag = format!("</{name}>");
+                let next = [find_tag("<td", from, row_end), find_tag("<th", from, row_end)].into_iter().flatten().min();
+                let to = lower[from..row_end]
+                    .find(&close_tag)
+                    .map(|e| from + e)
+                    .into_iter()
+                    .chain(next)
+                    .min()
+                    .unwrap_or(row_end);
+                // Its text, line by line, trimmed.
+                let mut pieces = Vec::new();
+                let mut s = at(from);
+                for part in self.src[at(from)..at(to)].split('\n') {
+                    let span = Line { start: s, text: part }.trimmed_span();
+                    if !span.is_empty() {
+                        pieces.push(span);
+                    }
+                    s += part.len() + 1;
+                }
+                let span = pieces.first().map_or(at(from)..at(from), |f| f.start..pieces.last().unwrap().end);
+                let content = if pieces.is_empty() { Vec::new() } else { self.inlines(&pieces) };
+                let col = row.len();
+                if let Some(a) = html_align(&attrs) {
+                    aligns.resize(aligns.len().max(col + 1), Align::None);
+                    if aligns[col] == Align::None {
+                        aligns[col] = a;
+                    }
+                }
+                row.push(Cell { span: span.clone(), content, merge: Merge::None });
+                let spans: usize =
+                    attrs.iter().find(|(k, _)| k == "colspan").and_then(|(_, v)| v.trim().parse().ok()).unwrap_or(1);
+                for _ in 1..spans.clamp(1, 64) {
+                    row.push(Cell { span: span.end..span.end, content: Vec::new(), merge: Merge::Left });
+                }
+                c = if to < row_end && lower[to..].starts_with(&close_tag) { to + close_tag.len() } else { to };
+            }
+            if !row.is_empty() {
+                rows.push(row);
+            }
+            p = row_end.max(tr + 3);
+        }
+        if rows.is_empty() {
+            return None;
+        }
+        let cols = rows.iter().map(Vec::len).max().unwrap_or(1);
+        aligns.resize(cols, Align::None);
+        let header = rows.remove(0);
+        let table = Table { aligns, header, rows, caption: None, label: None, html: true };
+        Some((Block { kind: BlockKind::Table(table), span: lines[i].start..lines[close].end() }, close + 1))
+    }
+
     /// `<h1>…</h1>` to `<h6>`, on a line of its own, as READMEs head
     /// themselves `<h1 align="center">`: a heading, so aligned.
     fn html_heading(&self, line: Line<'a>) -> Option<Block> {
@@ -849,7 +945,7 @@ impl<'a> BlockParser<'a> {
                 j += 1;
             }
         }
-        let table = Table { aligns, header, rows, caption, label };
+        let table = Table { aligns, header, rows, caption, label, html: false };
         Some((Block { kind: BlockKind::Table(table), span: lines[i].start..end }, j))
     }
 
@@ -1387,6 +1483,28 @@ mod tests {
             "<p align=\"center\"></p>",
         ] {
             assert_eq!(aligned(src), None, "{src}");
+        }
+    }
+
+    #[test]
+    fn html_tables_are_tables() {
+        let src = "<table>\n  <thead>\n  <tr><th>Name</th><th align=\"right\">Size</th></tr>\n  </thead>\n  <tr><td><b>a</b></td><td>1</td></tr>\n  <tr>\n    <td colspan=\"2\">\n      <img src=\"x.png\">\n    </td>\n  </tr>\n</table>\nAfter";
+        let b = blocks(src);
+        assert_eq!(b.len(), 2, "{b:?}");
+        let BlockKind::Table(t) = &b[0].kind else { panic!("{b:?}") };
+        let text = |row: &[Cell]| row.iter().map(|c| plain_text(&c.content)).collect::<Vec<_>>();
+        assert_eq!(text(&t.header), ["Name", "Size"]);
+        assert_eq!(t.aligns, [Align::None, Align::Right]);
+        assert_eq!(text(&t.rows[0]), ["a", "1"]);
+        assert!(matches!(t.rows[0][0].content[0].kind, InlineKind::Strong(_)));
+        assert_eq!(&src[t.rows[1][0].span.clone()], "<img src=\"x.png\">");
+        assert_eq!(t.rows[1][1].merge, Merge::Left);
+        assert!(t.html && src[b[0].span.clone()] == src[..src.find("\nAfter").unwrap()]);
+        // Unclosed, rowless, or holding a table: text.
+        for src in
+            ["<table>\n<tr><td>a</td></tr>", "<table>\n</table>", "<table><tr><td><table></table></td></tr></table>"]
+        {
+            assert!(!matches!(blocks(src)[0].kind, BlockKind::Table(_)), "{src}");
         }
     }
 

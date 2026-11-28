@@ -790,7 +790,7 @@ fn context(blocks: &[Block], caret: usize) -> Option<Ctx> {
         return match &b.kind {
             BlockKind::CodeBlock { .. } if caret > b.span.start => Some(Ctx::Code),
             BlockKind::MathBlock { .. } if caret > b.span.start => Some(Ctx::Math),
-            BlockKind::Table(_) => Some(Ctx::Table),
+            BlockKind::Table(t) if !t.html => Some(Ctx::Table),
             BlockKind::Quote(inner) => context(inner, caret).or(Some(Ctx::Continuation)),
             BlockKind::Aligned { blocks, .. } => context(blocks, caret),
             // Lines go on with `> ` in an alert.
@@ -915,7 +915,7 @@ fn quote_prefix(line: &str) -> Option<(String, usize)> {
 fn table_tab(buf: &mut Buffer, doc: &Document, back: bool) -> bool {
     let caret = buf.selection().head;
     let Some(t) = doc.blocks.iter().find_map(|b| match &b.kind {
-        BlockKind::Table(t) if b.span.start <= caret && caret <= b.span.end => Some(t),
+        BlockKind::Table(t) if !t.html && b.span.start <= caret && caret <= b.span.end => Some(t),
         _ => None,
     }) else {
         return false;
@@ -1391,7 +1391,7 @@ pub fn format_table(buf: &mut Buffer, doc: &Document) -> bool {
     let src = buf.text();
     let caret = buf.selection().head;
     let Some((span, t)) = doc.blocks.iter().find_map(|b| match &b.kind {
-        BlockKind::Table(t) if b.span.start <= caret && caret <= b.span.end => Some((b.span.clone(), t)),
+        BlockKind::Table(t) if !t.html && b.span.start <= caret && caret <= b.span.end => Some((b.span.clone(), t)),
         _ => None,
     }) else {
         return false;
@@ -1479,7 +1479,7 @@ fn table_text(buf: &Buffer, doc: &Document) -> Option<TableText> {
     let src = buf.text();
     let caret = buf.selection().head;
     let (span, t) = doc.blocks.iter().find_map(|b| match &b.kind {
-        BlockKind::Table(t) if b.span.start <= caret && caret <= b.span.end => Some((b.span.clone(), t)),
+        BlockKind::Table(t) if !t.html && b.span.start <= caret && caret <= b.span.end => Some((b.span.clone(), t)),
         _ => None,
     })?;
     let lines = 2 + t.rows.len();
@@ -2438,6 +2438,10 @@ mod tests {
         buf.set_selection(Selection::caret(at));
         assert!(format_table(&mut buf, &parse(&text)));
         assert!(!buf.can_undo());
+        // An HTML table is no pipe table to line up, nor Enter a new row.
+        let html = "<table>\n<tr><td>a</td><td>b</td></tr>\n</table>";
+        assert_eq!(format(html, 12), (false, html.to_owned(), 12));
+        assert!(!matches!(context(&parse(html).blocks, 12), Some(Ctx::Table)));
     }
 
     #[test]

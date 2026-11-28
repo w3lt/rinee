@@ -163,6 +163,8 @@ pub struct Table {
     pub rows: Vec<Vec<Cell>>,
     pub caption: Option<Vec<Inline>>,
     pub label: Option<String>,
+    /// Written as an HTML `<table>`, which the pipe-table commands leave be.
+    pub html: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

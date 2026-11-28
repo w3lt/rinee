@@ -33,7 +33,7 @@ in place.
 | HTML images | `<img src="logo.png" alt="Logo" width="120">`, as in GitHub READMEs: an image with its `width` and `height` (alone in a paragraph, a figure) |
 | HTML colors | `<span style="color:red">text</span>` (as Typora writes it; `background-color` too) and `<font color="blue">`: the same as rinee's color tags |
 | HTML links | `<a href="https://…">text</a>`, as in GitHub READMEs (a badge `<img>` inside too): an ordinary link |
-| Aligned HTML | `<p align="center">`, `<div align="center">` and `<h1 align="center">` to `<h6>` (or `right`), as READMEs center a title, logo and badges: what they hold, so aligned, the tags hidden away from the caret; a plain `<p>` or `<div>` shows what it holds, `<hr>` is a rule, a `<picture>` is its `<img>`, and a link to an `<a name="…"></a>` goes to its heading |
+| Aligned HTML | `<p align="center">`, `<div align="center">` and `<h1 align="center">` to `<h6>` (or `right`), as READMEs center a title, logo and badges: what they hold, so aligned, the tags hidden away from the caret; a plain `<p>` or `<div>` shows what it holds, `<hr>` is a rule, a `<picture>` is its `<img>`, a `<table>` is a table (its first row the header), and a link to an `<a name="…"></a>` goes to its heading |
 | Folded sections | `<details>` with a `<summary>` line, as READMEs fold one away: a box headed by its summary; folded in HTML exports, open in PDF and Word |
 | Callouts | `::: note`, `tip`, `warning`, `important`, `caution`, with an optional title: `::: tip Recommendation` … `:::`; or as GitHub writes them, a quote starting `> [!NOTE]` (`TIP`, `IMPORTANT`, `WARNING`, `CAUTION`), a title after it if you like |
 | Environments | `::: theorem`, `lemma`, `definition`, `proof`, `example`, numbered and referenceable |
