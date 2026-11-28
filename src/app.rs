@@ -944,6 +944,21 @@ async fn save_recovery(last: Rc<RefCell<String>>) {
     }
 }
 
+/// Lays the user's `custom.css` over rinee's own look, as Typora's themes.
+async fn load_custom_css() {
+    let Ok(css) = tauri::invoke::<_, String>("custom_css", &()).await else { return };
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
+    if css.trim().is_empty() {
+        return;
+    }
+    let Some(head) = doc.head() else { return };
+    let Ok(style) = doc.create_element("style") else { return };
+    style.set_id("custom-css");
+    style.set_text_content(Some(&css));
+    // Last, so it wins over rinee's own rules of the same weight.
+    let _ = head.append_child(&style);
+}
+
 /// Offers to restore the work a previous run left unsaved.
 async fn restore_recovery() {
     #[derive(serde::Deserialize)]
@@ -1841,6 +1856,7 @@ pub fn App() -> impl IntoView {
         ed.borrow().set_spellcheck(setting_on(SPELL_KEY));
         ed.borrow_mut().set_pair_brackets(setting_on(PAIR_KEY));
         apply_theme(saved_theme());
+        spawn_local(load_custom_css());
         show_setting("toggle_spellcheck", setting_on(SPELL_KEY));
         show_setting("toggle_pair_brackets", setting_on(PAIR_KEY));
         show_setting("toggle_auto_save", setting_on(AUTOSAVE_KEY));

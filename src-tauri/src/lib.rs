@@ -312,6 +312,17 @@ fn data_dir<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
     }
 }
 
+/// The user's own stylesheet, `custom.css` in the app's data folder, laid
+/// over rinee's look: empty when there is none (or it is over 1 MB).
+#[tauri::command]
+fn custom_css<R: Runtime>(app: tauri::AppHandle<R>) -> String {
+    let Ok(path) = data_dir(&app).map(|d| d.join("custom.css")) else { return String::new() };
+    match std::fs::metadata(&path) {
+        Ok(m) if m.len() <= 1 << 20 => std::fs::read_to_string(path).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
 /// Keeps a copy of unsaved work (see `recovery`).
 #[tauri::command]
 async fn save_recovery<R: Runtime>(
@@ -605,6 +616,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         save_image,
         import_image,
         save_recovery,
+        custom_css,
         take_recovery,
         clear_recovery,
         set_document,

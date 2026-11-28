@@ -795,6 +795,7 @@ try {
         if (cmd === "save_image") return "assets/" + args.name;
         if (cmd === "import_image") return args.path.split("/").pop();
         if (cmd === "take_recovery") return preset("recovery", null);
+        if (cmd === "custom_css") return preset("css", "");
         if (cmd === "show_document") return preset("shown", false);
         if (cmd === "read_file") return { path: args.path, text: preset("disk", ""), modified: preset("modified", 1) };
         if (cmd === "file_modified") return preset("modified", 1);
@@ -1361,6 +1362,18 @@ try {
     const ok = shown === "assets/chart.png" && s.text === "A chart: ![chart](assets/chart.png)";
     results.push(ok);
     console.log(ok ? "  ok  an image's path suggests the pictures nearby" : `FAIL  image paths (${shown} | ${JSON.stringify(s)})`);
+  }
+
+  {
+    await reloadApp({ css: ".editor { color: rgb(0, 128, 128) }" });
+    await load("Teal");
+    const color = await evaluate("getComputedStyle(document.querySelector('.editor')).color");
+    const tags = await evaluate("document.querySelectorAll('style#custom-css').length");
+    await reloadApp();
+    const none = await evaluate("document.querySelectorAll('style#custom-css').length");
+    const ok = color === "rgb(0, 128, 128)" && tags === 1 && none === 0;
+    results.push(ok);
+    console.log(ok ? "  ok  custom.css restyles the editor" : `FAIL  custom css (${color}, ${tags}, ${none})`);
   }
 
   console.log("export");

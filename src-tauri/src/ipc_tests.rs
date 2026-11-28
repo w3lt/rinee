@@ -216,6 +216,16 @@ fn recovery_round_trip() {
 }
 
 #[test]
+fn custom_stylesheet() {
+    let dir = temp_dir("css");
+    let (_app, w) = app_in(dir.clone());
+    assert_eq!(call(&w, "custom_css", json!({})).unwrap(), "");
+    std::fs::write(dir.join("custom.css"), ".editor { color: teal }").unwrap();
+    assert_eq!(call(&w, "custom_css", json!({})).unwrap(), ".editor { color: teal }");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn recent_documents() {
     let dir = temp_dir("recent");
     let (app, w) = app_in(dir.clone());
