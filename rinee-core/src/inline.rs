@@ -14,8 +14,9 @@ pub fn parse_inlines(src: &str, segments: &[Span]) -> Vec<Inline> {
     parse_inlines_with(src, segments, &LinkDefs::new())
 }
 
-/// Link reference definitions: `[label]: url`, by `link_label`.
-pub type LinkDefs = std::collections::HashMap<String, String>;
+/// Link reference definitions: `[label]: url "title"`, the URL and
+/// title by `link_label`.
+pub type LinkDefs = std::collections::HashMap<String, (String, Option<String>)>;
 
 /// A link label as definitions and references match it: without case or
 /// extra spaces.
@@ -434,7 +435,7 @@ impl<'a> Parser<'a> {
         let (open, image, active) = (open.clone(), *image, *active);
         let dest =
             if active { parse_destination(self.v, i + 1).or_else(|| self.reference_link(open.end, i)) } else { None };
-        let Some((url, mut end)) = dest else {
+        let Some((url, title, mut end)) = dest else {
             // Not a link: the opener becomes literal text.
             self.toks[o] = Tok::Text(open);
             self.text(i..i + 1);
@@ -460,14 +461,14 @@ impl<'a> Parser<'a> {
                     *active = false;
                 }
             }
-            self.node(InlineKind::Link { url, children }, open.start..end);
+            self.node(InlineKind::Link { url, title, children }, open.start..end);
         }
         end
     }
 
-    /// The URL a reference link whose text ends at `close` points to, and
-    /// where it ends: `[text][label]`, `[label][]` or `[label]`.
-    fn reference_link(&self, text_start: usize, close: usize) -> Option<(String, usize)> {
+    /// The URL and title a reference link whose text ends at `close`
+    /// points to, and where it ends: `[text][label]`, `[label][]` or `[label]`.
+    fn reference_link(&self, text_start: usize, close: usize) -> Option<(String, Option<String>, usize)> {
         if self.defs.is_empty() {
             return None;
         }
@@ -477,7 +478,7 @@ impl<'a> Parser<'a> {
             Some(l) if !l.contains('[') => (l, close + 3 + l.len()),
             _ => (&self.v[text_start..close], close + 1),
         };
-        self.defs.get(&link_label(label)).map(|url| (url.clone(), end))
+        self.defs.get(&link_label(label)).map(|(url, title)| (url.clone(), title.clone(), end))
     }
 
     fn autolink(&mut self, i: usize) -> usize {
@@ -530,7 +531,7 @@ impl<'a> Parser<'a> {
                 let content = i + 1..i + 1 + p;
                 let url = if is_email { format!("mailto:{inner}") } else { inner.to_owned() };
                 let child = Inline { kind: InlineKind::Text(inner.to_owned()), span: content };
-                self.node(InlineKind::Link { url, children: vec![child] }, i..i + p + 2);
+                self.node(InlineKind::Link { url, title: None, children: vec![child] }, i..i + p + 2);
                 return i + p + 2;
             }
         }
@@ -655,9 +656,10 @@ impl<'a> Parser<'a> {
             self.node(InlineKind::Anchor(name.trim().to_owned()), i..after + 4);
             return Some(after + 4);
         }
+        let title = attrs.iter().find(|(n, v)| n == "title" && !v.trim().is_empty()).map(|(_, v)| v.clone());
         let url = attrs.into_iter().find(|(n, v)| n == "href" && !v.trim().is_empty())?.1.trim().to_owned();
         let (children, end) = self.tag_content("a", i + open_len)?;
-        self.node(InlineKind::Link { url, children }, i..end);
+        self.node(InlineKind::Link { url, title, children }, i..end);
         Some(end)
     }
 
@@ -870,8 +872,9 @@ pub(crate) fn is_label_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || b"_-:.".contains(&c)
 }
 
-/// Parses `(url "title")` starting at `i`; returns the url and the end offset.
-fn parse_destination(v: &str, i: usize) -> Option<(String, usize)> {
+/// Parses `(url "title")` starting at `i` (or `'title'`, `(title)`);
+/// returns the url, the title and the end offset.
+fn parse_destination(v: &str, i: usize) -> Option<(String, Option<String>, usize)> {
     let b = v.as_bytes();
     if b.get(i) != Some(&b'(') {
         return None;
@@ -912,13 +915,22 @@ fn parse_destination(v: &str, i: usize) -> Option<(String, usize)> {
         }
         url = url_text(&v[start..j]);
     }
+    let before = j;
     skip_ws(&mut j);
-    if let Some(&q) = b.get(j).filter(|c| matches!(c, b'"' | b'\'')) {
-        let p = v[j + 1..].find(q as char)?;
-        j += p + 2;
+    let mut title = None;
+    if let Some(&q) = b.get(j).filter(|c| matches!(c, b'"' | b'\'' | b'('))
+        && j > before
+    {
+        let close = if q == b'(' { b')' } else { q };
+        let mut k = j + 1;
+        while *b.get(k)? != close {
+            k += if b[k] == b'\\' { 2 } else { 1 };
+        }
+        title = Some(url_text(&v[j + 1..k]));
+        j = k + 1;
         skip_ws(&mut j);
     }
-    (b.get(j) == Some(&b')')).then(|| (url, j + 1))
+    (b.get(j) == Some(&b')')).then(|| (url, title, j + 1))
 }
 
 /// Parses `{#id key=value key="quoted value"}` at `i`.
@@ -1120,7 +1132,10 @@ mod tests {
                 InlineKind::Color { color, background, children } => {
                     format!("<{} {} {}>", if *background { "bg" } else { "fg" }, color.to_hex(), show(children))
                 }
-                Link { url, children } => format!("<a {url} {}>", show(children)),
+                Link { url, title, children } => {
+                    let title = title.as_ref().map(|t| format!(" \"{t}\"")).unwrap_or_default();
+                    format!("<a {url}{title} {}>", show(children))
+                }
                 Image { url, alt, attrs, id } => format!("<img {url} {alt} {attrs:?} {id:?}>"),
                 Ref(l) => format!("<ref {l}>"),
                 FootnoteRef(id) => format!("<fn {id}>"),
@@ -1411,7 +1426,13 @@ mod tests {
     #[test]
     fn links_and_images() {
         assert_eq!(show(&parse("[a *b*](http://x.y)")), "<a http://x.y a <em b>>");
-        assert_eq!(show(&parse("[t](<a b> \"title\")")), "<a a b t>");
+        assert_eq!(show(&parse("[t](<a b> \"title\")")), "<a a b \"title\" t>");
+        // Titles in single quotes or parentheses, escapes and entities read.
+        assert_eq!(show(&parse("[t](u 'it\\'s')")), "<a u \"it's\" t>");
+        assert_eq!(show(&parse("[t](u (A &amp; B))")), "<a u \"A & B\" t>");
+        // A quote right after the URL is part of it.
+        assert_eq!(show(&parse("[t](u\"x\")")), "<a u\"x\" t>");
+        assert_eq!(show(&parse("<a href=\"u\" title=\"T\">t</a>")), "<a u \"T\" t>");
         assert_eq!(show(&parse("[not a link]")), "[not a link]");
         assert_eq!(
             show(&parse("![Speed](img/s.png){width=60% #fig-speed}")),

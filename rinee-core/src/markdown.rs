@@ -366,7 +366,7 @@ impl Writer<'_> {
                 None => self.src[i.span.clone()].to_owned(),
             },
             // A link to a heading's label goes to its GitHub anchor.
-            InlineKind::Link { url, children: c }
+            InlineKind::Link { url, children: c, .. }
                 if url.starts_with('#') && self.heading_anchor(url).is_some_and(|s| s != &url[1..]) =>
             {
                 format!("[{}](#{})", self.children(c), self.heading_anchor(url).unwrap_or_default())

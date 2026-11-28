@@ -1540,6 +1540,17 @@ try {
   }
 
   {
+    // A link's title is its tooltip.
+    const src = '[site](https://x.org "The site") and [ref][r]\n\n[r]: https://y.org (Ref)\n\nend';
+    await load(src, src.length);
+    await sleep(50);
+    const shown = await evaluate("[...document.querySelectorAll('.editor .link')].map(l => l.title).join('|')");
+    const ok = shown === "The site|Ref";
+    results.push(ok);
+    console.log(ok ? "  ok  a link's title is its tooltip" : `FAIL  link title (${shown})`);
+  }
+
+  {
     // Text indented 4 spaces after a blank line is a code block.
     const src = "Intro\n\n    let x = 1;\n    x\n\nend";
     await load(src, src.length);

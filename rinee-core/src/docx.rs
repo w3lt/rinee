@@ -1043,7 +1043,7 @@ impl<'a> Writer<'a> {
                 };
                 self.inlines(children, &f);
             }
-            InlineKind::Link { url, children } => {
+            InlineKind::Link { url, title, children } => {
                 let target = if url.starts_with('#') {
                     // The heading the editor goes to; text when there is none.
                     match crate::outline::anchor_target(self.doc, url) {
@@ -1054,7 +1054,9 @@ impl<'a> Writer<'a> {
                     self.links.push(url.clone());
                     format!(" r:id=\"rIdL{}\"", self.links.len())
                 };
-                let _ = write!(self.body, "<w:hyperlink{target}>");
+                // Word shows the title as the link's ScreenTip.
+                let tip = title.as_ref().map(|t| format!(" w:tooltip=\"{}\"", escape(t))).unwrap_or_default();
+                let _ = write!(self.body, "<w:hyperlink{target}{tip}>");
                 let linked = if fmt.style.is_some() { fmt.clone() } else { with(&|f| f.style = Some("Hyperlink")) };
                 self.inlines(children, &linked);
                 self.body.push_str("</w:hyperlink>");
@@ -1638,6 +1640,10 @@ mod tests {
         assert!(d.contains(&format!("<w:hyperlink w:anchor=\"_h{at}\">")), "{d}");
         assert!(d.contains(&format!("<w:bookmarkStart w:id=\"{at}\" w:name=\"_h{at}\"/>")), "{d}");
         assert!(d.contains("<w:t xml:space=\"preserve\">gone</w:t>") && d.matches("<w:hyperlink").count() == 2, "{d}");
+        // A title is the link's ScreenTip.
+        let titled = unzip(&to_docx(&parse("[a](https://x.org \"A & B\")")));
+        let d = &titled.iter().find(|(n, _)| n == "word/document.xml").unwrap().1;
+        assert!(d.contains("<w:hyperlink r:id=\"rIdL1\" w:tooltip=\"A &amp; B\">"), "{d}");
         let rels = part("word/_rels/document.xml.rels");
         assert!(rels.contains("Id=\"rIdL1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"https://x.org/a?b=1&amp;c=2\" TargetMode=\"External\""), "{rels}");
     }

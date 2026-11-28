@@ -334,6 +334,8 @@ pub enum InlineKind {
     },
     Link {
         url: String,
+        /// Its tooltip: `[text](url "title")`.
+        title: Option<String>,
         children: Vec<Inline>,
     },
     Image {

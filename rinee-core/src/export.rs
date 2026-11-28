@@ -673,11 +673,12 @@ impl Writer<'_> {
             InlineKind::Color { color, background, children } => {
                 self.element("span", &format!(" style=\"{}\"", color.export_css(*background)), children);
             }
-            InlineKind::Link { url, children } => {
+            InlineKind::Link { url, title, children } => {
                 // `#anchor` goes to the heading the editor goes to.
                 let target = crate::outline::anchor_target(self.doc, url).and_then(|at| self.heading_ids.get(&at));
                 let href = target.map_or_else(|| url.clone(), |id| format!("#{id}"));
-                self.element("a", &format!(" href=\"{}\"", escape(&href)), children);
+                let title = title.as_ref().map(|t| format!(" title=\"{}\"", escape(t))).unwrap_or_default();
+                self.element("a", &format!(" href=\"{}\"{title}", escape(&href)), children);
             }
             InlineKind::Image { url, alt, attrs, .. } => {
                 let width = attrs
@@ -955,6 +956,13 @@ mod tests {
         let page = to_html_page(&parse("[a](#next-steps) [b](#plan) [c](#gone)\n\n# Next steps {#plan}\n"), &Plain);
         assert!(page.contains("<a href=\"#plan\">a</a> <a href=\"#plan\">b</a> <a href=\"#gone\">c</a>"), "{page}");
         assert!(page.contains("<h1 id=\"plan\">"), "{page}");
+    }
+
+    #[test]
+    fn link_titles_are_tooltips() {
+        let html = to_html(&parse("[a](u \"Say \\\"hi\\\"\") and [b][r]\n\n[r]: v 'Ref <title>'\n"));
+        assert!(html.contains("<a href=\"u\" title=\"Say &quot;hi&quot;\">a</a>"), "{html}");
+        assert!(html.contains("<a href=\"v\" title=\"Ref &lt;title&gt;\">b</a>"), "{html}");
     }
 
     #[test]

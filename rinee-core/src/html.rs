@@ -841,12 +841,13 @@ impl Renderer<'_> {
                 };
                 self.element("span", "color", i, &style);
             }
-            InlineKind::Link { url, .. } => {
+            InlineKind::Link { url, title, .. } => {
                 let missing = url.strip_prefix('#').is_some_and(|a| !self.res.has_anchor(a));
                 let (class, title) = if missing {
                     ("link missing", format!(" title=\"No heading named {}\"", escape(url)))
                 } else {
-                    ("link", String::new())
+                    // Its own title, as a browser shows it.
+                    ("link", title.as_ref().map(|t| format!(" title=\"{}\"", escape(t))).unwrap_or_default())
                 };
                 let extra = format!(" data-href=\"{}\"{title}", escape(url));
                 self.element("span", class, i, &extra);

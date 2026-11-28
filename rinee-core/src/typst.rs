@@ -561,7 +561,7 @@ impl<'a> Writer<'a> {
             }
             // A link within the document goes to its heading, or is text
             // when there is none.
-            InlineKind::Link { url, children } if url.starts_with('#') => {
+            InlineKind::Link { url, children, .. } if url.starts_with('#') => {
                 match crate::outline::anchor_target(self.doc, url) {
                     Some(at) => {
                         let own = self.doc.blocks.iter().find_map(|b| match &b.kind {
@@ -577,7 +577,7 @@ impl<'a> Writer<'a> {
                     None => self.inlines(children),
                 }
             }
-            InlineKind::Link { url, children } => {
+            InlineKind::Link { url, children, .. } => {
                 let open = format!("#link({})[", string(url));
                 self.wrap(&open, children);
             }

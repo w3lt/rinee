@@ -193,8 +193,8 @@ fn link_defs(lines: &[Line]) -> LinkDefs {
             continue;
         }
         match link_def(line) {
-            Some((label, url)) if may_start => {
-                defs.entry(label).or_insert(url);
+            Some((label, url, title)) if may_start => {
+                defs.entry(label).or_insert((url, title));
             }
             _ => may_start = line.is_blank(),
         }
@@ -203,8 +203,8 @@ fn link_defs(lines: &[Line]) -> LinkDefs {
 }
 
 /// `[label]: url`, optionally with a quoted title: the label as references
-/// match it, and the URL.
-fn link_def(line: Line) -> Option<(String, String)> {
+/// match it, the URL and the title.
+fn link_def(line: Line) -> Option<(String, String, Option<String>)> {
     let t = line.block_start()?.text;
     let rest = t.strip_prefix('[').filter(|r| !r.starts_with('^'))?;
     let close = rest.find(']')?;
@@ -223,7 +223,8 @@ fn link_def(line: Line) -> Option<(String, String)> {
     if !(title.is_empty() || quoted('"', '"') || quoted('\'', '\'') || quoted('(', ')')) {
         return None;
     }
-    Some((link_label(label), crate::inline::url_text(url)))
+    let title = (!title.is_empty()).then(|| crate::inline::url_text(&title[1..title.len() - 1]));
+    Some((link_label(label), crate::inline::url_text(url), title))
 }
 
 impl<'a> BlockParser<'a> {
@@ -1064,7 +1065,7 @@ impl<'a> BlockParser<'a> {
     /// A link reference definition, if `defs` took it (so it starts no
     /// paragraph).
     fn link_def(&self, line: Line<'a>) -> Option<Block> {
-        let (label, url) = link_def(line)?;
+        let (label, url, _) = link_def(line)?;
         let span = line.start..line.end();
         self.defs.contains_key(&label).then_some(Block { kind: BlockKind::LinkDef { label, url }, span })
     }
@@ -1764,7 +1765,7 @@ mod tests {
         let links: Vec<(String, String, String)> = p
             .iter()
             .filter_map(|i| match &i.kind {
-                InlineKind::Link { url, children } => {
+                InlineKind::Link { url, children, .. } => {
                     Some((url.clone(), text_of(children), src[i.span.clone()].to_owned()))
                 }
                 _ => None,
