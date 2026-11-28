@@ -119,6 +119,8 @@ struct Writer<'a> {
     /// Unlabelled headings that `#anchor` links go to.
     linked: std::collections::BTreeSet<usize>,
     image_ok: &'a dyn Fn(&str) -> bool,
+    /// How many lists the writing is inside.
+    list_depth: usize,
 }
 
 /// The label given to an unlabelled heading a link goes to.
@@ -133,6 +135,7 @@ impl<'a> Writer<'a> {
             settings: Settings { doc_title: crate::outline::title(doc), ..Settings::from(doc.front_matter.as_ref()) },
             footnotes: HashMap::new(),
             open_notes: Vec::new(),
+            list_depth: 0,
             targets: refs::targets(doc),
             doc,
             label_spots: HashMap::new(),
@@ -338,21 +341,29 @@ impl<'a> Writer<'a> {
     fn list(&mut self, l: &List) {
         let func = if l.ordered { "enum" } else { "list" };
         let _ = write!(self.out, "#{func}(tight: {}", l.tight);
-        if !l.ordered && l.items.iter().all(|i| i.task.is_some()) {
-            // A checklist: the boxes replace the bullets.
+        // Boxes replace bullets, as in the editor; in a list with some,
+        // the other items draw their bullet the box's width.
+        let tasks = l.items.iter().filter(|i| i.task.is_some()).count();
+        let boxed = !l.ordered && tasks > 0;
+        if boxed {
             self.out.push_str(", marker: []");
         }
         if l.ordered && l.start != 1 {
             let _ = write!(self.out, ", start: {}", l.start);
         }
+        let depth = self.list_depth;
+        self.list_depth += 1;
         for item in &l.items {
             self.out.push_str(", [");
-            if let Some(done) = item.task {
-                let _ = write!(self.out, "#rinee-task({done}); ");
+            match item.task {
+                Some(done) => _ = write!(self.out, "#rinee-task({done}); "),
+                None if boxed => _ = write!(self.out, "#rinee-bullet({depth}); "),
+                None => {}
             }
             self.blocks_content(&item.blocks);
             self.out.push(']');
         }
+        self.list_depth -= 1;
         self.out.push_str(");");
     }
 
@@ -795,6 +806,9 @@ const PREAMBLE: &str = r##"#set par(justify: true, leading: 0.7em, spacing: 1.2e
 
 #let rinee-rule() = align(center, line(length: 30%, stroke: 0.6pt + luma(170)))
 
+// Typst's own bullets, in a box as wide as a task's.
+#let rinee-bullet(depth) = box(width: 0.8em, align(center, ([•], [‣], [–]).at(calc.rem(depth, 3))))
+
 #let rinee-task(done) = box(
   width: 0.8em, height: 0.8em, stroke: 0.6pt, radius: 1.5pt, baseline: 0.1em,
   if done { align(center + horizon, text(size: 0.75em, sym.checkmark)) },
@@ -965,7 +979,11 @@ mod tests {
 
     #[test]
     fn lists_use_functions() {
-        assert_eq!(body("- a\n- [x] b"), "#list(tight: true, [a], [#rinee-task(true); b]);");
+        assert_eq!(
+            body("- a\n- [x] b\n  - c\n  - [ ] d"),
+            "#list(tight: true, marker: [], [#rinee-bullet(0); a], [#rinee-task(true); b\n\n#list(tight: true, \
+             marker: [], [#rinee-bullet(1); c], [#rinee-task(false); d]);]);"
+        );
         assert_eq!(body("- [ ] a"), "#list(tight: true, marker: [], [#rinee-task(false); a]);");
         assert_eq!(body("3. a\n4. b"), "#enum(tight: true, start: 3, [a], [b]);");
     }
