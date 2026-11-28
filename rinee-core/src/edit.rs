@@ -258,7 +258,9 @@ pub fn set_heading(buf: &mut Buffer, level: u8) {
             .join(" ");
         let prefix = if level == 0 { String::new() } else { format!("{} ", "#".repeat(level.min(6) as usize)) };
         let first_line = src[span.start..].find('\n').map_or(span.end, |n| span.start + n);
-        let at = if sel.head <= first_line { sel.head - span.start } else { text.len() };
+        // From the text's start, past the line's indentation.
+        let lead = src[span.start..first_line].len() - src[span.start..first_line].trim_start().len();
+        let at = if sel.head <= first_line { sel.head.saturating_sub(span.start + lead) } else { text.len() };
         let caret = span.start + prefix.len() + at.min(text.len());
         buf.replace_with_selection(span, &format!("{prefix}{text}"), Selection::caret(caret), EditKind::Other);
         return;
@@ -2209,6 +2211,8 @@ mod tests {
         assert_eq!(run("> Tit|le\n> ---", |b, _| set_heading(b, 3)), "> ### Tit|le");
         assert_eq!(run("> Two\n> li|nes\n> ---", |b, _| set_heading(b, 1)), "> # Two lines|");
         assert_eq!(run("- a\n  b|\n  --", |b, _| set_heading(b, 0)), "- a b|");
+        // Indented, the caret keeps its place in the text.
+        assert_eq!(run("  日|日\n===", |b, _| set_heading(b, 2)), "## 日|日");
         // A rule after a blank line is not an underline.
         assert_eq!(run("tit|le\n\n---", |b, _| set_heading(b, 2)), "## tit|le\n\n---");
         assert_eq!(run("tit|le", |b, _| shift_heading(b, false)), "tit|le");
