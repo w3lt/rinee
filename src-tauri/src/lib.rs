@@ -301,6 +301,26 @@ fn take_recovery<R: Runtime>(app: tauri::AppHandle<R>, window: tauri::Window<R>)
     recovery::load(&data_dir(&app).ok()?, window.label())
 }
 
+/// Renames this window's document to `name` in its folder, and follows
+/// it in File › Open Recent; returns its new path.
+#[tauri::command]
+fn rename_document<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    state: State<'_, AppState>,
+    window: tauri::Window<R>,
+    path: String,
+    name: String,
+) -> Result<String, String> {
+    let to = files::rename_document(Path::new(&path), &name)?.to_string_lossy().into_owned();
+    state.paths.lock().unwrap().insert(window.label().to_owned(), to.clone());
+    let list = state.recent.lock().unwrap().clone();
+    if list.contains(&path) {
+        let list = list.into_iter().map(|p| if p == path { to.clone() } else { p }).collect();
+        set_recent(&app, list)?;
+    }
+    Ok(to)
+}
+
 /// Puts a document at the top of File > Open Recent.
 #[tauri::command]
 fn add_recent<R: Runtime>(app: tauri::AppHandle<R>, state: State<'_, AppState>, path: String) -> Result<(), String> {
@@ -529,6 +549,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         list_folder,
         documents_under,
         search_folder,
+        rename_document,
         show_in_folder,
         print_pdf,
         export_typst,

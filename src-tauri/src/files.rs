@@ -98,6 +98,34 @@ pub fn documents_under(dir: &Path, limit: usize) -> Vec<PathBuf> {
     found
 }
 
+/// Renames the file at `from` to `name` in the same folder, keeping its
+/// extension when `name` has none; returns the new path. Refuses a name
+/// with a folder in it, and one another file already has (a change of
+/// case alone is allowed).
+pub fn rename_document(from: &Path, name: &str) -> Result<PathBuf, String> {
+    let name = name.trim();
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+        return Err(format!("“{name}” cannot be a file name."));
+    }
+    let mut to = from.with_file_name(name);
+    if to.extension().is_none()
+        && let Some(ext) = from.extension()
+    {
+        to.set_extension(ext);
+    }
+    if to == from {
+        return Ok(to);
+    }
+    let same_file = |a: &Path, b: &Path| fs::canonicalize(a).ok().is_some_and(|a| fs::canonicalize(b).ok() == Some(a));
+    // On a disk that ignores case, a change of case finds the file itself.
+    if to.exists() && !same_file(&to, from) {
+        let shown = to.file_name().unwrap_or_default().to_string_lossy();
+        return Err(format!("A file named “{shown}” is already in this folder."));
+    }
+    fs::rename(from, &to).map_err(|e| format!("Cannot rename {}: {e}", from.display()))?;
+    Ok(to)
+}
+
 pub fn modified_ms(path: &Path) -> Option<u64> {
     let t = fs::metadata(path).ok()?.modified().ok()?;
     Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
@@ -355,6 +383,27 @@ mod tests {
         assert_eq!(names(folders), ["assets", "folder.md", "Notes"]);
         assert_eq!(names(docs), ["A.rin", "b.md", "c.markdown", "Z.MD"]);
         assert_eq!(folder_entries(&d.join("missing")), (Vec::new(), Vec::new()));
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn renames_a_document_in_its_folder() {
+        let d = temp_dir("rename");
+        let a = d.join("a.md");
+        fs::write(&a, "x").unwrap();
+        fs::write(d.join("taken.md"), "y").unwrap();
+        let b = rename_document(&a, " b ").unwrap();
+        assert_eq!(b, d.join("b.md"));
+        assert!(!a.exists() && fs::read_to_string(&b).unwrap() == "x");
+        let c = rename_document(&b, "c.markdown").unwrap();
+        assert_eq!(c, d.join("c.markdown"));
+        assert!(rename_document(&c, "taken.md").unwrap_err().contains("“taken.md” is already"));
+        for bad in ["", "x/y", "..", "a\\b"] {
+            assert!(rename_document(&c, bad).is_err(), "{bad}");
+        }
+        let upper = rename_document(&c, "C.markdown").unwrap();
+        assert_eq!(upper.file_name().unwrap(), "C.markdown");
+        assert!(upper.exists());
         fs::remove_dir_all(d).ok();
     }
 

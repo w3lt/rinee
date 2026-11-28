@@ -290,3 +290,23 @@ fn citations_are_formatted_from_the_documents_folder() {
     assert!(call(&w, "format_citations", gone).is_err());
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn renaming_follows_the_document() {
+    let data = temp_dir("rename-data");
+    let (app, w) = app_in(data.clone());
+    let dir = temp_dir("rename");
+    let path = dir.join("draft.md").to_string_lossy().into_owned();
+    std::fs::write(&path, "x").unwrap();
+    call(&w, "add_recent", json!({ "path": path })).unwrap();
+    call(&w, "add_recent", json!({ "path": "/w/other.md" })).unwrap();
+    call(&w, "set_document", json!({ "dirty": false, "path": path })).unwrap();
+    let renamed = call(&w, "rename_document", json!({ "path": path, "name": "final" })).unwrap();
+    let to = dir.join("final.md").to_string_lossy().into_owned();
+    assert_eq!(renamed, json!(to));
+    assert_eq!(*app.state::<AppState>().recent.lock().unwrap(), ["/w/other.md", to.as_str()]);
+    assert_eq!(app.state::<AppState>().paths.lock().unwrap().get("main"), Some(&to));
+    assert!(call(&w, "rename_document", json!({ "path": to, "name": "a/b" })).is_err());
+    std::fs::remove_dir_all(dir).ok();
+    std::fs::remove_dir_all(data).ok();
+}
