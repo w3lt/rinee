@@ -66,6 +66,9 @@ fn write_file(path: String, text: String, expected_modified: Option<u64>) -> Res
     {
         return Err(CHANGED_ON_DISK.to_owned());
     }
+    // The editor works in `\n`; a file that ended its lines in `\r\n` keeps
+    // doing so.
+    let text = if files::uses_crlf(path) { text.replace("\r\n", "\n").replace('\n', "\r\n") } else { text };
     files::write_atomic(path, text.as_bytes())?;
     Ok(files::modified_ms(path))
 }

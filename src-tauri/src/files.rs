@@ -18,6 +18,23 @@ pub fn read_document(path: &Path) -> Result<String, String> {
     Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
+/// Whether the file at `path` ends its lines with `\r\n`, as Windows
+/// editors write them, judged by its first line: saving keeps them so, and
+/// a Windows file doesn't change on every line when edited here.
+pub fn uses_crlf(path: &Path) -> bool {
+    use std::io::{BufRead, BufReader, Read};
+    let Ok(f) = fs::File::open(path) else { return false };
+    let mut head = Vec::new();
+    if BufReader::new(f.take(1 << 16)).read_until(b'\n', &mut head).is_err() || head.pop() != Some(b'\n') {
+        return false;
+    }
+    // In UTF-16 a zero byte sits between `\r` and `\n`.
+    if head.last() == Some(&0) {
+        head.pop();
+    }
+    head.last() == Some(&b'\r')
+}
+
 /// The text `bytes` hold; `None` for binary data.
 fn decode(bytes: Vec<u8>) -> Option<String> {
     let utf16 = |be: bool| {
@@ -530,6 +547,25 @@ mod tests {
         for (input, expected) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
             assert_eq!(base64(input.as_bytes()), expected);
         }
+    }
+
+    #[test]
+    fn windows_line_endings_are_noticed() {
+        let dir = std::env::temp_dir().join(format!("rinee-crlf-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let p = dir.join(name);
+            fs::write(&p, bytes).unwrap();
+            uses_crlf(&p)
+        };
+        assert!(file("w.md", b"# Hi\r\nthere\n"));
+        assert!(!file("u.md", b"# Hi\nthere\r\n"));
+        assert!(!file("one.md", b"no line end"));
+        let le: Vec<u8> = [0xff, 0xfe].into_iter().chain("a\r\nb".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        let be: Vec<u8> = [0xfe, 0xff].into_iter().chain("a\r\nb".encode_utf16().flat_map(u16::to_be_bytes)).collect();
+        assert!(file("le.md", &le) && file("be.md", &be));
+        assert!(!uses_crlf(&dir.join("missing.md")));
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]

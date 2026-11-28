@@ -57,6 +57,15 @@ fn files_round_trip() {
     assert_eq!(call(&w, "file_modified", json!({ "path": path })).unwrap(), json!(modified));
     assert!(call(&w, "read_file", json!({ "path": dir.join("missing.md") })).is_err());
     assert_eq!(call(&w, "file_modified", json!({ "path": dir.join("missing.md") })).unwrap(), Value::Null);
+    // A file with Windows line endings keeps them when saved; others get `\n`.
+    let win = dir.join("win.md");
+    std::fs::write(&win, "# Hi\r\n\r\nold\r\n").unwrap();
+    call(&w, "write_file", json!({ "path": win, "text": "# Hi\n\nnew\n" })).unwrap();
+    assert_eq!(std::fs::read_to_string(&win).unwrap(), "# Hi\r\n\r\nnew\r\n");
+    let unix = dir.join("unix.md");
+    std::fs::write(&unix, "# Hi\n").unwrap();
+    call(&w, "write_file", json!({ "path": unix, "text": "# Hi\n\nnew\n" })).unwrap();
+    assert_eq!(std::fs::read_to_string(&unix).unwrap(), "# Hi\n\nnew\n");
     std::fs::remove_dir_all(dir).ok();
 }
 
