@@ -975,7 +975,8 @@ impl<'a> BlockParser<'a> {
         let mut prev_ended_blank = false;
         while j < lines.len() {
             let Some(m) = list_marker(lines[j]) else { break };
-            if !m.same_list(&first) {
+            // `* * *` is a rule, not an item.
+            if !m.same_list(&first) || thematic_break(lines[j]).is_some() {
                 break;
             }
             if prev_ended_blank {
@@ -2151,6 +2152,15 @@ mod tests {
             })
             .collect();
         assert_eq!(titles, [Some("foo".to_owned()), Some("bar".to_owned()), None]);
+    }
+
+    #[test]
+    fn a_rule_ends_a_list() {
+        let b = blocks("* Foo\n* * *\n* Bar\n- a\n- - -");
+        let kinds: Vec<_> = b.iter().map(|b| std::mem::discriminant(&b.kind)).collect();
+        let (list, rule) = (std::mem::discriminant(&b[0].kind), std::mem::discriminant(&BlockKind::ThematicBreak));
+        // (`-` after `*` starts another list.)
+        assert_eq!(kinds, [list, rule, list, list, rule]);
     }
 
     #[test]
