@@ -664,6 +664,7 @@ impl<'a> Writer<'a> {
                          <w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{fill}\"/></w:tcPr>"
                     );
                 }
+                let cell_props_end = callout.map(|_| self.body.len() - "</w:tcPr>".len());
                 let _ = write!(self.body, "<w:p><w:pPr>{}</w:pPr>", paragraph_props(style, cx, true));
                 let name = self.numbering.blocks.get(&b.span.start).cloned();
                 let name = name.unwrap_or_else(|| kind.display_name().to_owned());
@@ -686,6 +687,13 @@ impl<'a> Writer<'a> {
                 self.text_width -= inset;
                 self.blocks(blocks, Context { item: None, task: None, ..cx });
                 self.text_width += inset;
+                if let Some(at) = cell_props_end
+                    && self.body.ends_with(TABLE_END)
+                {
+                    // Readers drop the paragraph a cell ends with after a
+                    // table, and the table would sit on the box's edge.
+                    self.body.insert_str(at, "<w:tcMar><w:bottom w:w=\"160\" w:type=\"dxa\"/></w:tcMar>");
+                }
                 if callout.is_some() {
                     // Room below it, as a paragraph would have; and tables
                     // one after another Word would join into one. (A table
@@ -857,7 +865,7 @@ impl<'a> Writer<'a> {
             self.body.push_str("</w:tr>");
         }
         // Word needs a paragraph between a table and what follows.
-        self.body.push_str("</w:tbl><w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr></w:p>");
+        self.body.push_str(TABLE_END);
     }
 
     /// A run holding the image `url` names, sized by the document's
@@ -1096,6 +1104,9 @@ fn column_widths(t: &Table, size: u32, page: i32) -> Vec<i32> {
     }
     widths
 }
+
+/// A table's end, and the paragraph a cell or document needs after one.
+const TABLE_END: &str = "</w:tbl><w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr></w:p>";
 
 /// A tight list's spacing, kept off the paragraph that ends it.
 const TIGHT: &str = "<w:spacing w:after=\"40\"/>";
@@ -1486,6 +1497,9 @@ mod tests {
         // In a callout, as wide as the box.
         let w = document(&format!("::: note\n| N | Text |\n|---|---|\n| 1 | {long} |\n:::\n"));
         assert!(w.contains("<w:tblW w:w=\"8952\" w:type=\"dxa\"/>"), "{w}");
+        // Its box has room below it.
+        assert!(w.contains("<w:tcMar><w:bottom w:w=\"160\" w:type=\"dxa\"/></w:tcMar></w:tcPr>"), "{w}");
+        assert!(!document("::: note\nText.\n:::\n").contains("<w:tcMar>"));
         assert!(d.contains("<w:trPr><w:tblHeader/></w:trPr>"), "{d}");
         assert!(
             d.contains(
