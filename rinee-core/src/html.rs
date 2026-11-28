@@ -809,7 +809,7 @@ impl Renderer<'_> {
 
 /// A CSS length for a user width (`60%`, `300px`, `5cm`, or a bare number of
 /// pixels); `None` if invalid.
-fn css_length(v: &str) -> Option<String> {
+pub(crate) fn css_length(v: &str) -> Option<String> {
     let v = v.trim();
     for unit in ["%", "px", "cm", "mm", "pt", "in", "em"] {
         if let Some(n) = v.strip_suffix(unit)

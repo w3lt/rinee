@@ -662,7 +662,8 @@ impl Writer<'_> {
                 let width = attrs
                     .iter()
                     .find(|(k, _)| k == "width")
-                    .map(|(_, v)| format!(" style=\"width:{}\"", escape(v)))
+                    .and_then(|(_, v)| crate::html::css_length(v))
+                    .map(|w| format!(" style=\"width:{w}\""))
                     .unwrap_or_default();
                 let src = self.res.image_url(url);
                 let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{width}>", escape(&src), escape(alt));
@@ -752,6 +753,12 @@ mod tests {
         let head = html("<h1 align=\"center\">App</h1>");
         assert!(head.contains("<h1 id=\"app\" style=\"text-align:center\">1 App</h1>"), "{head}");
         assert!(html("<p>Plain</p>").starts_with("<p>Plain</p>"), "{}", html("<p>Plain</p>"));
+        // A bare width is pixels, as in an <img> tag; a bad one is left out.
+        let sized =
+            html("a <img src=\"x.png\" width=\"40\"> b ![c](y.png){width=50%} <img src=\"z.png\" width=\"big\">");
+        assert!(sized.contains("<img src=\"x.png\" alt=\"\" style=\"width:40px\">"), "{sized}");
+        assert!(sized.contains("style=\"width:50%\""), "{sized}");
+        assert!(sized.contains("<img src=\"z.png\" alt=\"\">"), "{sized}");
         let centered = html("<p align=\"center\">\n  <b>Hi</b>\n</p>");
         assert!(
             centered.contains("<div style=\"text-align:center\">\n<p><strong>Hi</strong></p>\n</div>"),
