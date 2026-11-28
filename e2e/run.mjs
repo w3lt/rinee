@@ -753,6 +753,7 @@ try {
         if (cmd === "print_pdf") return preset("printWarnings", []);
         if (cmd === "clipboard_text") return "<b>bold</b> *as typed*";
         if (cmd === "documents_under") return window.__under ?? [];
+        if (cmd === "search_folder") return window.__hits ?? [];
         if (cmd === "list_folder") return window.__folders?.[args.dir] ?? { folders: [], documents: window.__docs ?? [] };
         if (cmd === "drop_info") return window.__dropInfo ?? { text: null, copy: false };
         if (cmd === "format_citations") {
@@ -1414,6 +1415,38 @@ try {
     const ok = fields === "off/false/off off/false/off";
     results.push(ok);
     console.log(ok ? "  ok  Find and Replace leave what is typed uncorrected" : `FAIL  find fields (${fields})`);
+  }
+  {
+    await reloadApp({ disk: "budget notes\n\nThe Budget is set." });
+    await evaluate(`window.__hits = [
+      { path: "/docs/x/b.md", line: 3, text: "The Budget is set." },
+      { path: "/docs/c.md", line: 1, text: "budget" },
+    ]`);
+    await openFile("/docs/a.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "find_in_folder" })`);
+    await sleep(100);
+    await type("budget");
+    await sleep(400);
+    const asked = await evaluate("JSON.stringify(__args.search_folder)");
+    const shown = await evaluate(`[...document.querySelectorAll(".search-hit")].map(b => b.querySelector(".search-place").textContent + (b.classList.contains("picked") ? "*" : "")).join(" ")`);
+    await key("Enter");
+    await sleep(200);
+    const read = await evaluate("__args.read_file?.path");
+    const sel = await evaluate("Array.from(wasmBindings.rinee_selection()).join()");
+    await evaluate(`__listeners["menu"][0]({ payload: "find_in_folder" })`);
+    await sleep(100);
+    const fromSelection = await evaluate(`document.querySelector(".quick-input")?.value`);
+    await key("Escape");
+    await evaluate("wasmBindings.rinee_select(0, 0)");
+    await evaluate(`__listeners["menu"][0]({ payload: "find_in_folder" })`);
+    await sleep(100);
+    const again = await evaluate(`document.querySelector(".quick-input")?.value + " " + document.querySelectorAll(".search-hit").length`);
+    await key("Escape");
+    await evaluate("window.__hits = null");
+    const ok = asked === JSON.stringify({ dir: "/docs", query: "budget" }) && shown === "x/b.md:3* c.md:1"
+      && read === "/docs/x/b.md" && sel === "18,24" && fromSelection === "Budget" && again === "Budget 2";
+    results.push(ok);
+    console.log(ok ? "  ok  Find in Folder lists the lines found and opens one at the text" : `FAIL  Find in Folder (${asked} | ${shown} | ${read} | ${sel} | ${fromSelection} | ${again})`);
   }
   {
     await reloadApp({ disk: "Text" });

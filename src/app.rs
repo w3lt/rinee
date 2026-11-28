@@ -53,6 +53,8 @@ struct Ui {
     files: RwSignal<FileTree>,
     /// Quick Open, while it is shown.
     quick: RwSignal<Option<QuickOpen>>,
+    /// Find in Folder, while it is shown.
+    search: RwSignal<Option<FolderSearch>>,
 }
 
 /// Today's local date, as YYYY-MM-DD.
@@ -483,6 +485,139 @@ async fn show_quick_open(ui: Ui) {
     }
     let paths = tauri::invoke("documents_under", &Args { dir: &root }).await.unwrap_or_default();
     ui.quick.set(Some(QuickOpen { root, paths, ..QuickOpen::default() }));
+}
+
+/// Find in Folder: text looked for in the documents under a folder, and
+/// the lines found.
+#[derive(Clone, Default)]
+struct FolderSearch {
+    root: String,
+    query: String,
+    hits: Vec<Hit>,
+    /// The query `hits` are for, once searched.
+    searched: Option<String>,
+    pick: usize,
+}
+
+/// A line found by Find in Folder.
+#[derive(serde::Deserialize, Clone, Debug, PartialEq)]
+struct Hit {
+    path: String,
+    line: usize,
+    text: String,
+}
+
+/// Shows Find in Folder for the Files panel's folder, or else this
+/// document's, holding the selected text if any.
+fn show_folder_search(ui: Ui) {
+    if ui.search.with_untracked(Option::is_some) {
+        // Already shown: back to its field.
+        if let Some(input) = document().query_selector(".search-input").ok().flatten() {
+            let input: web_sys::HtmlInputElement = wasm_bindgen::JsCast::unchecked_into(input);
+            let _ = input.focus();
+            input.select();
+        }
+        return;
+    }
+    let Some(ed) = editor() else { return };
+    let Some(path) = ed.borrow().path().map(str::to_owned) else {
+        return flash(ui, "Save the document to search those beside it".to_owned());
+    };
+    let selected = ed.borrow_mut().selected_text();
+    let query = if selected.contains('\n') { String::new() } else { selected };
+    // The last search's folder while this document is in it (opened from
+    // there, say), else the Files panel's, else this document's.
+    let within = |root: &str| path.strip_prefix(root).is_some_and(|rest| rest.starts_with(['/', '\\']));
+    let last = LAST_SEARCH.take().filter(|s| within(&s.root));
+    let root = ui.files.with_untracked(|t| t.root.clone()).filter(|r| within(r));
+    let root = root.or_else(|| last.as_ref().map(|s| s.root.clone())).unwrap_or_else(|| parent_folder(&path));
+    // With nothing selected, the last search comes back, read again.
+    let last = last.filter(|s| s.root == root && query.is_empty());
+    ui.search.set(Some(last.unwrap_or(FolderSearch { root, query, ..FolderSearch::default() })));
+    search_folder_soon(ui);
+}
+
+/// Searches for the query once typing pauses, keeping the results only
+/// if the query is still the same by then.
+fn search_folder_soon(ui: Ui) {
+    let Some((root, query)) = ui.search.with_untracked(|s| s.as_ref().map(|s| (s.root.clone(), s.query.clone())))
+    else {
+        return;
+    };
+    let current = move |q: &str| ui.search.with_untracked(|s| s.as_ref().is_some_and(|s| s.query == q));
+    set_timeout(
+        move || {
+            if !current(&query) {
+                return;
+            }
+            spawn_local(async move {
+                #[derive(Serialize)]
+                struct Args<'a> {
+                    dir: &'a str,
+                    query: &'a str,
+                }
+                let hits: Vec<Hit> = if query.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    tauri::invoke("search_folder", &Args { dir: &root, query: &query }).await.unwrap_or_default()
+                };
+                if current(&query) {
+                    ui.search.update(|s| {
+                        if let Some(s) = s {
+                            s.hits = hits;
+                            s.searched = Some(query);
+                            s.pick = 0;
+                        }
+                    });
+                }
+            });
+        },
+        std::time::Duration::from_millis(200),
+    );
+}
+
+/// Closes Find in Folder, opening the document of `hit` at the line found
+/// if given.
+fn close_folder_search(ui: Ui, hit: Option<Hit>) {
+    let query = ui.search.with_untracked(|s| s.as_ref().map(|s| s.query.trim().to_owned()).unwrap_or_default());
+    // Kept for showing again, closed.
+    let kept = ui.search.get_untracked();
+    ui.search.set(None);
+    LAST_SEARCH.set(kept);
+    let Some(hit) = hit else {
+        if let Some(ed) = editor() {
+            ed.borrow().focus();
+        }
+        return;
+    };
+    spawn_local(async move {
+        let here = |p: &str| editor().is_some_and(|ed| ed.borrow().path() == Some(p));
+        if !here(&hit.path) {
+            switch_to(hit.path.clone()).await;
+        }
+        // Not when the document is in another window, or was not opened.
+        if !here(&hit.path) {
+            return;
+        }
+        let Some(ed) = editor() else { return };
+        let found = {
+            let ed = ed.borrow();
+            let text = ed.text();
+            let line_start: usize = text.split_inclusive('\n').take(hit.line.saturating_sub(1)).map(str::len).sum();
+            let matches = rinee_core::find::find_all(text, &query, FindOptions::default());
+            matches.into_iter().find(|m| m.start >= line_start)
+        };
+        if let Some(m) = found {
+            let mut ed = ed.borrow_mut();
+            ed.go_to(m.start);
+            ed.select(m.start, m.end);
+        }
+    });
+}
+
+thread_local! {
+    /// Find in Folder as last closed, shown again by the next one.
+    static LAST_SEARCH: std::cell::RefCell<Option<FolderSearch>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Closes Quick Open, opening `path` if given.
@@ -1326,6 +1461,7 @@ fn on_menu(ui: Ui, id: &str) {
         "zoom_out" => zoom(-1),
         "zoom_reset" => zoom(0),
         "quick_open" => spawn_local(show_quick_open(ui)),
+        "find_in_folder" => show_folder_search(ui),
         "toggle_files" => {
             let open = !ui.files_open.get_untracked();
             ui.files_open.set(open);
@@ -1429,18 +1565,30 @@ pub fn App() -> impl IntoView {
         ),
         files: RwSignal::new(FileTree::default()),
         quick: RwSignal::new(None),
+        search: RwSignal::new(None),
     };
     // The documents beside this one, and this one's path, for the Files
     // panel: read again when it opens and when the document is saved or
     // another opened.
     let files = ui.files;
-    // Quick Open takes the typing as it opens.
+    // Quick Open and Find in Folder take the typing as they open.
     let quick_input = NodeRef::<leptos::html::Input>::new();
     Effect::new(move |_| {
         if ui.quick.with(Option::is_some)
             && let Some(input) = quick_input.get()
         {
             let _ = input.focus();
+        }
+    });
+    let search_input = NodeRef::<leptos::html::Input>::new();
+    // As it opens only: not as what is typed changes it.
+    let search_shown = Memo::new(move |_| ui.search.with(Option::is_some));
+    Effect::new(move |_| {
+        if search_shown.get()
+            && let Some(input) = search_input.get()
+        {
+            let _ = input.focus();
+            input.select();
         }
     });
     // Bumped when the window comes back, where files may have been added.
@@ -1728,6 +1876,66 @@ pub fn App() -> impl IntoView {
                     <div class="editor" node_ref=surface></div>
                 </div>
             </div>
+            <Show when=move || ui.search.with(Option::is_some)>
+                <div class="picker quick">
+                    <input class="picker-hex quick-input search-input" placeholder="Find in this folder" node_ref=search_input
+                        autocomplete="off" autocapitalize="off" spellcheck="false" use:no_autocorrect
+                        prop:value=move || ui.search.with(|s| s.as_ref().map(|s| s.query.clone()).unwrap_or_default())
+                        on:input=move |e| {
+                            let query = event_target_value(&e);
+                            ui.search.update(|s| if let Some(s) = s { s.query = query; });
+                            search_folder_soon(ui);
+                        }
+                        on:keydown=move |e: web_sys::KeyboardEvent| {
+                            let count = ui.search.with_untracked(|s| s.as_ref().map_or(0, |s| s.hits.len()));
+                            match e.key().as_str() {
+                                "ArrowDown" | "ArrowUp" => {
+                                    e.prevent_default();
+                                    let down = e.key() == "ArrowDown";
+                                    ui.search.update(|s| if let Some(s) = s {
+                                        s.pick = if down { (s.pick + 1).min(count.saturating_sub(1)) } else { s.pick.saturating_sub(1) };
+                                    });
+                                    if let Some(el) = document().query_selector(".quick-item.picked").ok().flatten() {
+                                        el.scroll_into_view_with_bool(false);
+                                    }
+                                }
+                                "Enter" => {
+                                    // Not on to the document opened.
+                                    e.prevent_default();
+                                    let hit = ui.search.with_untracked(|s| s.as_ref().and_then(|s| s.hits.get(s.pick).cloned()));
+                                    if hit.is_some() { close_folder_search(ui, hit); }
+                                }
+                                "Escape" => close_folder_search(ui, None),
+                                _ => {}
+                            }
+                        }/>
+                    <div class="quick-list">
+                        {move || {
+                            let Some(s) = ui.search.get() else { return ().into_any() };
+                            match s.searched.as_deref() {
+                                None => return ().into_any(),
+                                Some(q) if q.trim().is_empty() => return ().into_any(),
+                                Some(_) if s.hits.is_empty() => {
+                                    return view! { <p class="quick-empty">"Found in no document"</p> }.into_any();
+                                }
+                                Some(_) => {}
+                            }
+                            s.hits.iter().cloned().enumerate().map(|(i, hit)| {
+                                let place = format!("{}:{}", rinee_core::quick_open::relative(&hit.path, &s.root), hit.line);
+                                let text = hit.text.clone();
+                                view! {
+                                    <button class="quick-item search-hit" class:picked=i == s.pick title=hit.path.clone()
+                                        on:mousedown=|e| e.prevent_default()
+                                        on:click=move |_| close_folder_search(ui, Some(hit.clone()))>
+                                        <span class="search-place">{place}</span>
+                                        <span class="search-text">{text}</span>
+                                    </button>
+                                }
+                            }).collect_view().into_any()
+                        }}
+                    </div>
+                </div>
+            </Show>
             <Show when=move || ui.quick.with(Option::is_some)>
                 <div class="picker quick">
                     <input class="picker-hex quick-input" placeholder="Open a document by name" node_ref=quick_input
@@ -1748,6 +1956,8 @@ pub fn App() -> impl IntoView {
                                     });
                                 }
                                 "Enter" => {
+                                    // Not on to the document opened.
+                                    e.prevent_default();
                                     let pick = ui.quick.with_untracked(|q| q.as_ref().map_or(0, |q| q.pick));
                                     if let Some(p) = shown.get(pick) { close_quick_open(ui, Some(p.clone())); }
                                 }

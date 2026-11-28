@@ -689,6 +689,16 @@ code.i {
 .quick-item.picked {
   background: color-mix(in srgb, var(--accent) 16%, var(--bg));
 }
+.search-place {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.search-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .quick-empty {
   margin: 4px 8px;
   color: var(--muted);

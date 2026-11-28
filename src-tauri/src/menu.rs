@@ -141,6 +141,7 @@ pub fn build<R: Runtime>(
         .item(&item("find_next", "Find Next", Some("CmdOrCtrl+G"))?)
         .item(&item("find_previous", "Find Previous", Some("CmdOrCtrl+Shift+G"))?)
         .item(&item("replace", "Replace…", Some("CmdOrCtrl+Alt+F"))?)
+        .item(&item("find_in_folder", "Find in Folder…", Some("CmdOrCtrl+Alt+Shift+F"))?)
         .separator()
         .item(&item("move_line_up", "Move Line Up", Some("Alt+Up"))?)
         .item(&item("move_line_down", "Move Line Down", Some("Alt+Down"))?)
