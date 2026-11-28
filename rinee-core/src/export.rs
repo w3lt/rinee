@@ -673,6 +673,8 @@ impl Writer<'_> {
             InlineKind::Color { color, background, children } => {
                 self.element("span", &format!(" style=\"{}\"", color.export_css(*background)), children);
             }
+            // A link that would run script when clicked: its text.
+            InlineKind::Link { url, children, .. } if runs_script(url, false) => self.inlines(children),
             InlineKind::Link { url, title, children } => {
                 // `#anchor` goes to the heading the editor goes to.
                 let target = crate::outline::anchor_target(self.doc, url).and_then(|at| self.heading_ids.get(&at));
@@ -687,7 +689,7 @@ impl Writer<'_> {
                     .and_then(|(_, v)| crate::html::css_length(v))
                     .map(|w| format!(" style=\"width:{w}\""))
                     .unwrap_or_default();
-                let src = self.res.image_url(url);
+                let src = if runs_script(url, true) { String::new() } else { self.res.image_url(url) };
                 let title = title.as_ref().map(|t| format!(" title=\"{}\"", escape(t))).unwrap_or_default();
                 let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{title}{width}>", escape(&src), escape(alt));
             }
@@ -722,6 +724,20 @@ impl Writer<'_> {
             }
         }
     }
+}
+
+/// Whether `url` would run script in a page (`javascript:`, `vbscript:`,
+/// or `data:` but for a picture's), read as a browser reads it: case,
+/// spaces and control characters aside. Shared pages leave such links out.
+fn runs_script(url: &str, image: bool) -> bool {
+    let s: String = url
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace() && !c.is_ascii_control())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    s.starts_with("javascript:")
+        || s.starts_with("vbscript:")
+        || (s.starts_with("data:") && !(image && s.starts_with("data:image/")))
 }
 
 #[cfg(test)]
@@ -966,6 +982,20 @@ mod tests {
         assert!(html.contains("<a href=\"v\" title=\"Ref &lt;title&gt;\">b</a>"), "{html}");
         let html = to_html(&parse("![P](p.png \"A & pic\")"));
         assert!(html.contains("<img src=\"p.png\" alt=\"P\" title=\"A &amp; pic\">"), "{html}");
+    }
+
+    #[test]
+    fn links_that_run_script_are_text() {
+        let html = to_html(&parse(
+            "[a](javascript:alert(1)) [c](<java\tscript:x>) [d](VBScript:x) [e](data:text/html,x) \
+             <a href=\"javascript:y\">f</a> [g](https://ok.io)\n\n\
+             Pics ![p](javascript:z) and ![q](data:image/png;base64,AA).",
+        ));
+        assert!(html.contains("<p>a c d e f <a href=\"https://ok.io\">g</a></p>"), "{html}");
+        assert!(
+            html.contains("Pics <img src=\"\" alt=\"p\"> and <img src=\"data:image/png;base64,AA\" alt=\"q\">"),
+            "{html}"
+        );
     }
 
     #[test]
