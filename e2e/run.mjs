@@ -1531,10 +1531,10 @@ try {
 
   {
     await reloadApp();
-    await load('Logo <img src="shown.png" alt="Logo" width=120> here.\n\nEnd', 0);
+    await load('Logo <img src="shown.png" alt="Logo" title="Our logo" width=120> here.\n\nEnd', 0);
     await sleep(80);
-    const shown = await evaluate("(() => { const i = document.querySelector('.editor .img img'); return i && [i.alt, i.style.width].join(); })()");
-    const ok = shown === "Logo,120px";
+    const shown = await evaluate("(() => { const i = document.querySelector('.editor .img img'); return i && [i.alt, i.style.width, i.title].join(); })()");
+    const ok = shown === "Logo,120px,Our logo";
     results.push(ok);
     console.log(ok ? "  ok  an HTML <img> tag shows as its picture, at its width" : `FAIL  img tag (${shown})`);
   }

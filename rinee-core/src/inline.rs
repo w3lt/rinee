@@ -453,7 +453,7 @@ impl<'a> Parser<'a> {
                 None => (Vec::new(), None),
             };
             let alt = crate::ast::plain_text(&children);
-            self.node(InlineKind::Image { url, alt, attrs, id }, open.start..end);
+            self.node(InlineKind::Image { url, alt, title, attrs, id }, open.start..end);
         } else {
             // Links cannot contain links.
             for t in &mut self.toks {
@@ -754,7 +754,8 @@ fn img_tag(s: &str) -> Option<(usize, InlineKind)> {
         .filter(|(n, v)| matches!(n.as_str(), "width" | "height") && !v.trim().is_empty())
         .map(|(n, v)| (n.clone(), v.trim().to_owned()))
         .collect();
-    Some((len, InlineKind::Image { url, alt: get("alt").unwrap_or_default(), attrs: size, id: None }))
+    let (alt, title) = (get("alt").unwrap_or_default(), get("title").filter(|t| !t.trim().is_empty()));
+    Some((len, InlineKind::Image { url, alt, title, attrs: size, id: None }))
 }
 
 /// `<picture>…</picture>`, as READMEs offer a dark-mode logo through its
@@ -1136,7 +1137,10 @@ mod tests {
                     let title = title.as_ref().map(|t| format!(" \"{t}\"")).unwrap_or_default();
                     format!("<a {url}{title} {}>", show(children))
                 }
-                Image { url, alt, attrs, id } => format!("<img {url} {alt} {attrs:?} {id:?}>"),
+                Image { url, alt, title, attrs, id } => {
+                    let title = title.as_ref().map(|t| format!(" \"{t}\"")).unwrap_or_default();
+                    format!("<img {url}{title} {alt} {attrs:?} {id:?}>")
+                }
                 Ref(l) => format!("<ref {l}>"),
                 FootnoteRef(id) => format!("<fn {id}>"),
                 Note { id, content } => format!("<note {id} {}>", show(content)),
@@ -1438,6 +1442,8 @@ mod tests {
             show(&parse("![Speed](img/s.png){width=60% #fig-speed}")),
             "<img img/s.png Speed [(\"width\", \"60%\")] Some(\"fig-speed\")>"
         );
+        assert_eq!(show(&parse("![P](p.png 'A pic')")), "<img p.png \"A pic\" P [] None>");
+        assert_eq!(show(&parse("<img src=\"p.png\" title=\"T\">")), "<img p.png \"T\"  [] None>");
         assert_eq!(show(&parse("<https://a.b>")), "<a https://a.b https://a.b>");
         assert_eq!(show(&parse("<me@x.io>")), "<a mailto:me@x.io me@x.io>");
     }

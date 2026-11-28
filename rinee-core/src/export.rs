@@ -680,7 +680,7 @@ impl Writer<'_> {
                 let title = title.as_ref().map(|t| format!(" title=\"{}\"", escape(t))).unwrap_or_default();
                 self.element("a", &format!(" href=\"{}\"{title}", escape(&href)), children);
             }
-            InlineKind::Image { url, alt, attrs, .. } => {
+            InlineKind::Image { url, alt, title, attrs, .. } => {
                 let width = attrs
                     .iter()
                     .find(|(k, _)| k == "width")
@@ -688,7 +688,8 @@ impl Writer<'_> {
                     .map(|w| format!(" style=\"width:{w}\""))
                     .unwrap_or_default();
                 let src = self.res.image_url(url);
-                let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{width}>", escape(&src), escape(alt));
+                let title = title.as_ref().map(|t| format!(" title=\"{}\"", escape(t))).unwrap_or_default();
+                let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{title}{width}>", escape(&src), escape(alt));
             }
             InlineKind::Ref(label) => match self.numbering.targets.get(label) {
                 Some(t) => {
@@ -963,6 +964,8 @@ mod tests {
         let html = to_html(&parse("[a](u \"Say \\\"hi\\\"\") and [b][r]\n\n[r]: v 'Ref <title>'\n"));
         assert!(html.contains("<a href=\"u\" title=\"Say &quot;hi&quot;\">a</a>"), "{html}");
         assert!(html.contains("<a href=\"v\" title=\"Ref &lt;title&gt;\">b</a>"), "{html}");
+        let html = to_html(&parse("![P](p.png \"A & pic\")"));
+        assert!(html.contains("<img src=\"p.png\" alt=\"P\" title=\"A &amp; pic\">"), "{html}");
     }
 
     #[test]

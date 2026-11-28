@@ -341,6 +341,8 @@ pub enum InlineKind {
     Image {
         url: String,
         alt: String,
+        /// Its tooltip: `![alt](url "title")`.
+        title: Option<String>,
         attrs: Vec<(String, String)>,
         id: Option<String>,
     },

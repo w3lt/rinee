@@ -852,7 +852,7 @@ impl Renderer<'_> {
                 let extra = format!(" data-href=\"{}\"{title}", escape(url));
                 self.element("span", class, i, &extra);
             }
-            InlineKind::Image { url, alt, attrs, .. } => {
+            InlineKind::Image { url, alt, title, attrs, .. } => {
                 let src = (!self.active(&span)).then(|| self.res.image_src(url)).flatten();
                 if let Some(src) = src {
                     self.widget_open("span", "img", &span);
@@ -862,7 +862,8 @@ impl Renderer<'_> {
                         .and_then(|(_, v)| css_length(v))
                         .map(|w| format!(" style=\"width:{w}\""))
                         .unwrap_or_default();
-                    let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{style}>", escape(&src), escape(alt));
+                    let title = title.as_ref().map(|t| format!(" title=\"{}\"", escape(t))).unwrap_or_default();
+                    let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{title}{style}>", escape(&src), escape(alt));
                     self.out.push_str("</span>");
                 } else {
                     // Away from the caret, one that failed to load says why.

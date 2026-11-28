@@ -751,9 +751,9 @@ impl<'a> Writer<'a> {
             BlockKind::Table(t) => self.table(t, self.numbering.blocks.get(&b.span.start).cloned()),
             // Until they have Word forms of their own: their text.
             BlockKind::Figure { image, .. } => {
-                let InlineKind::Image { url, alt, attrs, .. } = &image.kind else { return };
+                let InlineKind::Image { url, alt, title, attrs, .. } = &image.kind else { return };
                 // The picture centered, its caption below as in the PDF.
-                match self.picture(url, alt, attrs) {
+                match self.picture(url, alt, title.as_deref(), attrs) {
                     Some(drawing) => {
                         let _ = write!(
                             self.body,
@@ -883,7 +883,7 @@ impl<'a> Writer<'a> {
 
     /// A run holding the image `url` names, sized by the document's
     /// `width` and `height` and never wider than the text.
-    fn picture(&mut self, url: &str, alt: &str, attrs: &[(String, String)]) -> Option<String> {
+    fn picture(&mut self, url: &str, alt: &str, title: Option<&str>, attrs: &[(String, String)]) -> Option<String> {
         let index = match self.images.iter().position(|(u, _)| u == url) {
             Some(i) => i,
             None => {
@@ -892,7 +892,7 @@ impl<'a> Writer<'a> {
                 self.images.len() - 1
             }
         };
-        Some(self.drawing(index, alt, attrs))
+        Some(self.drawing(index, alt, title, attrs))
     }
 
     /// A run holding diagram `code`'s picture, at its own size.
@@ -907,11 +907,12 @@ impl<'a> Writer<'a> {
                 self.images.len() - 1
             }
         };
-        Some(self.drawing(index, "Diagram", &[]))
+        Some(self.drawing(index, "Diagram", None, &[]))
     }
 
-    /// The run drawing image `index`.
-    fn drawing(&mut self, index: usize, alt: &str, attrs: &[(String, String)]) -> String {
+    /// The run drawing image `index`, `alt` its description and `title` its
+    /// title, as Word's Alt Text keeps them.
+    fn drawing(&mut self, index: usize, alt: &str, title: Option<&str>, attrs: &[(String, String)]) -> String {
         let img = &self.images[index].1;
         let full = i64::from(self.text_width) * 635;
         let attr = |k: &str| attrs.iter().find(|(a, _)| a == k).and_then(|(_, v)| length_emu(v, full));
@@ -931,7 +932,7 @@ impl<'a> Writer<'a> {
         let id = self.pictures;
         format!(
             "<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" \
-             cy=\"{cy}\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"/>\
+             cy=\"{cy}\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"{title}/>\
              <a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
              <a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">\
              <pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr>\
@@ -940,7 +941,8 @@ impl<'a> Writer<'a> {
              <a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/>\
              </a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
             index + 1,
-            alt = escape(alt)
+            alt = escape(alt),
+            title = title.map(|t| format!(" title=\"{}\"", escape(t))).unwrap_or_default()
         )
     }
 
@@ -1061,7 +1063,7 @@ impl<'a> Writer<'a> {
                 self.inlines(children, &linked);
                 self.body.push_str("</w:hyperlink>");
             }
-            InlineKind::Image { url, alt, attrs, .. } => match self.picture(url, alt, attrs) {
+            InlineKind::Image { url, alt, title, attrs, .. } => match self.picture(url, alt, title.as_deref(), attrs) {
                 Some(drawing) => self.body.push_str(&drawing),
                 None => run(&mut self.body, alt, fmt),
             },
@@ -1747,6 +1749,10 @@ mod tests {
         assert!(
             part("[Content_Types].xml").unwrap().contains("<Default Extension=\"png\" ContentType=\"image/png\"/>")
         );
+        // A title is kept with the alt text.
+        let titled = unzip(&to_docx_with(&parse("![Speed](a.png \"Fast & slow\")"), &Fake));
+        let t = &titled.iter().find(|(n, _)| n == "word/document.xml").unwrap().1;
+        assert!(t.contains("descr=\"Speed\" title=\"Fast &amp; slow\"/>"), "{t}");
         // Half the text width, keeping its shape; then its numbered caption.
         let half = 9412 * 635 / 2;
         assert!(d.contains(&format!("<w:p><w:pPr><w:keepNext/><w:jc w:val=\"center\"/></w:pPr><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{half}\" cy=\"{}\"/><wp:docPr id=\"1\" name=\"Picture 1\" descr=\"Speed by tool\"/>", half / 2)), "{d}");
