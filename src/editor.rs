@@ -798,6 +798,14 @@ impl Editor {
             let numbers: Vec<String> =
                 self.numbering.blocks.range(piece.span.clone()).map(|(_, n)| n.clone()).collect();
             let key = (kind, text[piece.span.clone()].to_owned(), html::selection_key(piece, &sel), numbers);
+            // A table of contents shows headings from anywhere: drawn anew.
+            let contents = matches!(piece.kind, html::PieceKind::Block(i)
+                if matches!(self.doc.blocks[i].kind, rinee_core::ast::BlockKind::Contents));
+            if contents {
+                let html = html::render_piece(text, &self.doc, piece, sel.clone(), &lookup);
+                new_view.push(ViewBlock { span: piece.span.clone(), html });
+                continue;
+            }
             let html = match self.piece_cache.remove(&key) {
                 Some(h) => h,
                 None => html::render_piece(text, &self.doc, piece, sel.clone(), &lookup),
@@ -1361,6 +1369,20 @@ impl Editor {
 
     fn on_click(&mut self, e: &MouseEvent) {
         let Some(target) = e.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
+        // A table of contents' entry goes to its heading.
+        if let Some(k) = target.closest(".toc-item").ok().flatten().and_then(|i| i.get_attribute("data-toc"))
+            && let Ok(k) = k.parse::<usize>()
+        {
+            self.parse();
+            let start = (self.doc.blocks.iter())
+                .filter(|b| matches!(b.kind, rinee_core::ast::BlockKind::Heading { .. }))
+                .nth(k)
+                .map(|b| b.span.start);
+            if let Some(start) = start {
+                self.go_to(start + heading_marks(&self.buf.text()[start..]));
+            }
+            return;
+        }
         // Cmd/Ctrl+click follows links.
         if (e.meta_key() || e.ctrl_key())
             && let Some(link) = target.closest("[data-href]").ok().flatten()
@@ -1371,9 +1393,7 @@ impl Editor {
                 // A link within the document goes to its heading's text.
                 self.parse();
                 if let Some(start) = outline::anchor_target(&self.doc, &url) {
-                    let line = &self.buf.text()[start..];
-                    let marks = line.len() - line.trim_start_matches('#').trim_start_matches([' ', '\t']).len();
-                    self.go_to(start + marks);
+                    self.go_to(start + heading_marks(&self.buf.text()[start..]));
                 }
                 return;
             }
@@ -1825,4 +1845,9 @@ pub fn caret_rect() -> Option<web_sys::DomRect> {
         rect = el.get_bounding_client_rect();
     }
     Some(rect)
+}
+
+/// The length of the `#` marks and spaces opening a heading's `line`.
+fn heading_marks(line: &str) -> usize {
+    line.len() - line.trim_start_matches('#').trim_start_matches([' ', '\t']).len()
 }

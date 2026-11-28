@@ -1422,6 +1422,23 @@ try {
     console.log(ok ? "  ok  Find and Replace leave what is typed uncorrected" : `FAIL  find fields (${fields})`);
   }
   {
+    const src = "# Intro\n\n[TOC]\n\n## Scope\n\nText";
+    await load(src);
+    const items = () => evaluate(`[...document.querySelectorAll(".toc-item")].map(i => i.textContent).join(" | ")`);
+    const listed = await items();
+    // Renaming a heading elsewhere redraws the list.
+    await load(src, src.indexOf("Scope") + 5);
+    await type("s");
+    const renamed = await items();
+    const [cx, cy] = await evaluate("(() => { const r = document.querySelectorAll('.toc-item')[1].getBoundingClientRect(); return [r.left + 10, r.top + 6]; })()");
+    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: cx, y: cy, button: "left", clickCount: 1 });
+    await sleep(50);
+    const { sel } = await state();
+    const ok = listed === "1 Intro | 1.1 Scope" && renamed === "1 Intro | 1.1 Scopes" && sel.join() === `${src.indexOf("Scope")},${src.indexOf("Scope")}`;
+    results.push(ok);
+    console.log(ok ? "  ok  [TOC] lists the headings live and goes to one clicked" : `FAIL  [TOC] (${listed} | ${renamed} | ${sel})`);
+  }
+  {
     await reloadApp({ disk: "Text" });
     await openFile("/docs/draft.md");
     await type("!");

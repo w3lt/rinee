@@ -142,7 +142,7 @@ pub fn layout(src: &str, doc: &Document) -> Vec<Piece> {
 /// Renders one piece. Offsets inside are relative to the piece start, so a
 /// piece renders identically wherever it is in the document.
 pub fn render_piece(src: &str, doc: &Document, piece: &Piece, sel: Range<usize>, res: &dyn Resources) -> String {
-    let mut r = Renderer { src, base: piece.span.start, sel, res, out: String::new() };
+    let mut r = Renderer { src, doc, base: piece.span.start, sel, res, out: String::new() };
     match piece.kind {
         PieceKind::Block(i) => r.block(&doc.blocks[i], true),
         PieceKind::FrontMatter => r.front_matter(&piece.span),
@@ -201,6 +201,8 @@ fn blank_lines(src: &str, gap: Span, at_start: bool, at_end: bool, out: &mut Vec
 
 struct Renderer<'a> {
     src: &'a str,
+    /// The whole document, which a table of contents lists.
+    doc: &'a Document,
     base: usize,
     sel: Range<usize>,
     res: &'a dyn Resources,
@@ -286,6 +288,34 @@ impl Renderer<'_> {
             self.rel(span.start),
             self.rel(span.end)
         );
+    }
+
+    /// A `[TOC]` line, away from the caret: the headings, numbered, each
+    /// marked with its place among them (`data-toc`) for a click to reach.
+    fn contents(&mut self, span: &Span) {
+        self.widget_open("span", "toc", span);
+        let title = crate::locale::of(self.doc).outline;
+        let _ = write!(self.out, "<span class=\"toc-title\">{}</span>", escape(title));
+        let headings: Vec<(usize, u8, String)> = (self.doc.blocks.iter())
+            .filter_map(|b| match &b.kind {
+                BlockKind::Heading { level, content, .. } => Some((b.span.start, *level, plain_text(content))),
+                _ => None,
+            })
+            .collect();
+        let top = headings.iter().map(|h| h.1).min().unwrap_or(1);
+        for (k, (start, level, title)) in headings.iter().enumerate() {
+            let number = self.res.number(*start).map(|n| format!("{} ", escape(&n))).unwrap_or_default();
+            let indent = f32::from(level - top) * 1.2;
+            let _ = write!(
+                self.out,
+                "<span class=\"toc-item\" data-toc=\"{k}\" style=\"padding-left:{indent}em\">{number}{}</span>",
+                escape(title)
+            );
+        }
+        if headings.is_empty() {
+            self.out.push_str("<span class=\"toc-empty\">Headings appear here.</span>");
+        }
+        self.out.push_str("</span>");
     }
 
     fn front_matter(&mut self, span: &Span) {
@@ -414,7 +444,8 @@ impl Renderer<'_> {
                 self.blocks(blocks, body_start..b.span.end, Gap::Plain);
             }
             BlockKind::ThematicBreak | BlockKind::PageBreak => self.run(b.span.clone(), "rule"),
-            BlockKind::Contents => self.run(b.span.clone(), ""),
+            BlockKind::Contents if self.active(&b.span) => self.run(b.span.clone(), ""),
+            BlockKind::Contents => self.contents(&b.span),
             BlockKind::LinkDef { .. } => self.run(b.span.clone(), ""),
         }
         let _ = write!(self.out, "</{tag}>");
@@ -1068,6 +1099,23 @@ mod tests {
         assert!(away[0].html.contains("<img src=\"asset://p.png\""));
         let near = render(src, &parse(src), 3..3, &All);
         assert!(near[0].html.contains("mathsrc on"));
+    }
+
+    #[test]
+    fn toc_lines_list_the_headings_away_from_the_caret() {
+        let src = "# Intro\n\n[TOC]\n\n## Scope & aims\n";
+        let piece =
+            |sel| render(src, &parse(src), sel, &NoResources).into_iter().find(|v| v.span.start == 9).unwrap().html;
+        let toc = &piece(0..0);
+        assert!(toc.contains("class=\"w toc\" contenteditable=\"false\" data-ws=\"0\" data-we=\"5\""), "{toc}");
+        assert!(toc.contains("<span class=\"toc-title\">Contents</span>"), "{toc}");
+        assert!(toc.contains("data-toc=\"0\" style=\"padding-left:0em\">Intro</span>"), "{toc}");
+        assert!(toc.contains("data-toc=\"1\" style=\"padding-left:1.2em\">Scope &amp; aims</span>"), "{toc}");
+        assert!(!toc.contains("[TOC]"));
+        let near = piece(10..10);
+        assert!(near.contains("[TOC]") && !near.contains("toc-item"), "{near}");
+        let none = render("x\n\n[TOC]", &parse("x\n\n[TOC]"), 0..0, &NoResources);
+        assert!(none.last().unwrap().html.contains("Headings appear here."));
     }
 
     #[test]

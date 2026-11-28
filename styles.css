@@ -607,6 +607,33 @@ code.i {
   font: 0.72em var(--font-ui);
   pointer-events: none;
 }
+/* [TOC], away from the caret: the headings, each a link to its own. */
+.w.toc {
+  display: block;
+  padding: 10px 14px;
+  border: 1px solid var(--faint);
+  border-radius: 8px;
+  font-family: var(--font-ui);
+  font-size: 0.85em;
+}
+.toc-title {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+.toc-item {
+  display: block;
+  padding: 2px 0;
+  color: var(--accent);
+  cursor: pointer;
+}
+.toc-item:hover {
+  text-decoration: underline;
+}
+.toc-empty {
+  display: block;
+  color: var(--muted);
+}
 .b.frontmatter {
   font-family: var(--font-mono);
   font-size: 0.78em;
