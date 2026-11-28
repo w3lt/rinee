@@ -586,7 +586,7 @@ impl Renderer<'_> {
                 let colspan = 1 + row[c + 1..].iter().take_while(|x| x.merge == Merge::Left).count();
                 let rowspan =
                     1 + rows[r + 1..].iter().take_while(|row| row.get(c).is_some_and(|x| x.merge == Merge::Up)).count();
-                let tag = if r == 0 { "th" } else { "td" };
+                let tag = if r == 0 && !t.headless { "th" } else { "td" };
                 let _ = write!(self.out, "<{tag}");
                 if colspan > 1 {
                     let _ = write!(self.out, " colspan=\"{colspan}\"");

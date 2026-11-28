@@ -389,7 +389,12 @@ impl<'a> Writer<'a> {
         } else {
             self.out.push('#');
         }
-        let _ = write!(self.out, "table(columns: {cols}, align: (");
+        let _ = write!(self.out, "table(columns: {cols}, ");
+        if t.headless {
+            // No rule under a first row that is no header.
+            self.out.push_str("stroke: (x, y) => if y == 0 { (top: 0.8pt) }, ");
+        }
+        self.out.push_str("align: (");
         for a in &t.aligns {
             self.out.push_str(match a {
                 Align::None | Align::Left => "left, ",
@@ -401,7 +406,8 @@ impl<'a> Writer<'a> {
         let mut rows: Vec<&[Cell]> = vec![&t.header];
         rows.extend(t.rows.iter().map(Vec::as_slice));
         for (r, row) in rows.iter().enumerate() {
-            self.out.push_str(if r == 0 { "  table.header(" } else { "  " });
+            let head = r == 0 && !t.headless;
+            self.out.push_str(if head { "  table.header(" } else { "  " });
             for (c, cell) in row.iter().enumerate() {
                 if cell.merge != Merge::None {
                     continue;
@@ -431,13 +437,19 @@ impl<'a> Writer<'a> {
                 if dark {
                     let _ = write!(self.out, "#text(fill: {})[", light_text());
                 }
+                if head {
+                    self.out.push_str("#strong[");
+                }
                 self.inlines(content);
+                if head {
+                    self.out.push_str("];");
+                }
                 if dark {
                     self.out.push_str("];");
                 }
                 self.out.push_str("], ");
             }
-            self.out.push_str(if r == 0 { "),\n" } else { "\n" });
+            self.out.push_str(if head { "),\n" } else { "\n" });
         }
         self.out.push(')');
         if wrap {
@@ -765,7 +777,6 @@ const PREAMBLE: &str = r##"#set par(justify: true, leading: 0.7em, spacing: 1.2e
   stroke: (x, y) => if y == 0 { (top: 0.8pt, bottom: 0.5pt) },
   inset: (x: 8pt, y: 5pt),
 )
-#show table.cell.where(y: 0): strong
 #show table: it => block(stroke: (bottom: 0.8pt), it)
 #show figure.where(kind: table): set figure.caption(position: top)
 #show figure: set block(breakable: true)
@@ -972,7 +983,14 @@ mod tests {
     fn tables_with_spans_fills_and_captions() {
         let b = body("| A | B |\n|---|--:|\n| {bg:#d4f7d4}1{/} | < |\n| ^ | 2 |\n: Cap {#tbl-x}");
         assert!(b.starts_with("#figure(\n  table(columns: 2, align: (left, right, ),"));
-        assert!(b.contains("table.header([A], [B], ),"));
+        assert!(b.contains("table.header([#strong[A];], [#strong[B];], ),"));
+        // An HTML table with no <th>: no header, nor rule under its first row.
+        let grid = body("<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>");
+        assert!(
+            grid.contains("stroke: (x, y) => if y == 0 { (top: 0.8pt) }, ") && !grid.contains("table.header"),
+            "{grid}"
+        );
+        assert!(grid.contains("  [a], [b], \n"), "{grid}");
         assert!(b.contains("table.cell(colspan: 2, rowspan: 2, fill: rgb(\"#d4f7d4\"))[1], "));
         assert!(b.contains("caption: [Cap]"));
         let dark = body("| A |\n|---|\n| {bg:navy}n{/} |");

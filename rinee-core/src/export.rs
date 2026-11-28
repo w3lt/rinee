@@ -530,7 +530,12 @@ impl Writer<'_> {
         let mut rows: Vec<&[Cell]> = vec![&t.header];
         rows.extend(t.rows.iter().map(Vec::as_slice));
         for (r, row) in rows.iter().enumerate() {
-            self.out.push_str(if r == 0 { "<thead><tr>" } else { "<tr>" });
+            let head = r == 0 && !t.headless;
+            self.out.push_str(match (r, head) {
+                (0, true) => "<thead><tr>",
+                (0, false) => "<tbody>\n<tr>",
+                _ => "<tr>",
+            });
             for (c, d) in row.iter().enumerate() {
                 // Merged cells: the one they join spans them.
                 if d.merge != Merge::None {
@@ -542,11 +547,11 @@ impl Writer<'_> {
                 } else {
                     1 + rows[r + 1..].iter().take_while(|row| row.get(c).is_some_and(|x| x.merge == Merge::Up)).count()
                 };
-                let tag = if r == 0 { "th" } else { "td" };
+                let tag = if head { "th" } else { "td" };
                 let align = t.aligns.get(c).copied().unwrap_or(crate::ast::Align::None);
                 cell(self, tag, align, &d.content, (colspan, rowspan));
             }
-            self.out.push_str(if r == 0 { "</tr></thead>\n<tbody>\n" } else { "</tr>\n" });
+            self.out.push_str(if head { "</tr></thead>\n<tbody>\n" } else { "</tr>\n" });
         }
         self.out.push_str("</tbody>\n</table>\n");
     }
@@ -890,6 +895,8 @@ mod tests {
 
     #[test]
     fn tables_keep_merged_cells() {
+        let grid = html("<table><tr><td>a</td></tr><tr><td>b</td></tr></table>");
+        assert!(!grid.contains("<th") && grid.contains("<tbody>\n<tr><td"), "{grid}");
         let out = html("| A | B | C |\n|---|:-:|---|\n| 1 | < | 2 |\n| 3 | 4 | ^ |\n");
         let cell = "border:1px solid #d0d7de;padding:4px 10px\"";
         assert!(

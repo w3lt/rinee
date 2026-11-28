@@ -587,6 +587,8 @@ impl<'a> BlockParser<'a> {
         };
         let mut rows: Vec<Vec<Cell>> = Vec::new();
         let mut aligns: Vec<Align> = Vec::new();
+        // Whether the first row has a `<th>`, making it a header.
+        let mut heads = false;
         let mut p = 0;
         while let Some(tr) = find_tag("<tr", p, lower.len()) {
             let row_end = lower[tr..].find("</tr>").map(|e| tr + e).or_else(|| find_tag("<tr", tr + 3, lower.len()));
@@ -628,6 +630,7 @@ impl<'a> BlockParser<'a> {
                         aligns[col] = a;
                     }
                 }
+                heads |= rows.is_empty() && name == "th";
                 row.push(Cell { span: span.clone(), content, merge: Merge::None });
                 let spans: usize =
                     attrs.iter().find(|(k, _)| k == "colspan").and_then(|(_, v)| v.trim().parse().ok()).unwrap_or(1);
@@ -647,7 +650,7 @@ impl<'a> BlockParser<'a> {
         let cols = rows.iter().map(Vec::len).max().unwrap_or(1);
         aligns.resize(cols, Align::None);
         let header = rows.remove(0);
-        let table = Table { aligns, header, rows, caption: None, label: None, html: true };
+        let table = Table { aligns, header, rows, caption: None, label: None, html: true, headless: !heads };
         Some((Block { kind: BlockKind::Table(table), span: lines[i].start..lines[close].end() }, close + 1))
     }
 
@@ -945,7 +948,7 @@ impl<'a> BlockParser<'a> {
                 j += 1;
             }
         }
-        let table = Table { aligns, header, rows, caption, label, html: false };
+        let table = Table { aligns, header, rows, caption, label, html: false, headless: false };
         Some((Block { kind: BlockKind::Table(table), span: lines[i].start..end }, j))
     }
 
@@ -1499,7 +1502,9 @@ mod tests {
         assert!(matches!(t.rows[0][0].content[0].kind, InlineKind::Strong(_)));
         assert_eq!(&src[t.rows[1][0].span.clone()], "<img src=\"x.png\">");
         assert_eq!(t.rows[1][1].merge, Merge::Left);
-        assert!(t.html && src[b[0].span.clone()] == src[..src.find("\nAfter").unwrap()]);
+        assert!(t.html && !t.headless && src[b[0].span.clone()] == src[..src.find("\nAfter").unwrap()]);
+        let BlockKind::Table(grid) = &blocks("<table><tr><td>a</td></tr></table>")[0].kind else { panic!() };
+        assert!(grid.headless);
         // Unclosed, rowless, or holding a table: text.
         for src in
             ["<table>\n<tr><td>a</td></tr>", "<table>\n</table>", "<table><tr><td><table></table></td></tr></table>"]

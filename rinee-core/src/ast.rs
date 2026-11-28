@@ -165,6 +165,9 @@ pub struct Table {
     pub label: Option<String>,
     /// Written as an HTML `<table>`, which the pipe-table commands leave be.
     pub html: bool,
+    /// An HTML table whose first row has no `<th>`: no header, though
+    /// `header` holds that row.
+    pub headless: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

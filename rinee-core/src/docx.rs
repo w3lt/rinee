@@ -824,8 +824,9 @@ impl<'a> Writer<'a> {
         let mut rows: Vec<&[Cell]> = vec![&t.header];
         rows.extend(t.rows.iter().map(Vec::as_slice));
         for (r, row) in rows.iter().enumerate() {
+            let head = r == 0 && !t.headless;
             self.body.push_str("<w:tr>");
-            if r == 0 {
+            if head {
                 self.body.push_str("<w:trPr><w:tblHeader/></w:trPr>");
             }
             for (c, cell) in row.iter().enumerate() {
@@ -850,7 +851,7 @@ impl<'a> Writer<'a> {
                 } else if starts {
                     tcpr.push_str("<w:vMerge w:val=\"restart\"/>");
                 }
-                if r == 0 {
+                if head {
                     let _ = write!(tcpr, "<w:tcBorders>{}</w:tcBorders>", rule("bottom", 4));
                 }
                 if let Some(f) = fill {
@@ -870,7 +871,7 @@ impl<'a> Writer<'a> {
                 if !continues && cell.merge != Merge::Up {
                     // Text on a dark fill is made light.
                     let color = fill.filter(|f| f.is_dark()).map(|_| word_hex(crate::color::LIGHT_TEXT));
-                    self.inlines(content, &Fmt { bold: r == 0, color, ..Fmt::default() });
+                    self.inlines(content, &Fmt { bold: head, color, ..Fmt::default() });
                 }
                 self.body.push_str("</w:p></w:tc>");
             }
@@ -1517,6 +1518,9 @@ mod tests {
         // In a callout, as wide as the box.
         let w = document(&format!("::: note\n| N | Text |\n|---|---|\n| 1 | {long} |\n:::\n"));
         assert!(w.contains("<w:tblW w:w=\"8952\" w:type=\"dxa\"/>"), "{w}");
+        // An HTML table with no <th>: no header row.
+        let grid = document("<table><tr><td>a</td></tr><tr><td>b</td></tr></table>");
+        assert!(!grid.contains("<w:tblHeader/>") && !grid.contains("<w:b/>"), "{grid}");
         // Its box has room below it.
         assert!(w.contains("<w:tcMar><w:bottom w:w=\"160\" w:type=\"dxa\"/></w:tcMar></w:tcPr>"), "{w}");
         assert!(!document("::: note\nText.\n:::\n").contains("<w:tcMar>"));
