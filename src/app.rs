@@ -402,14 +402,29 @@ fn toggle_folder(files: RwSignal<FileTree>, dir: String) {
         files.update(|t| {
             t.open.remove(&dir);
         });
+        focus_folder(&dir);
         return;
     }
     spawn_local(async move {
         let folder = list_folder(&dir).await;
+        focus_folder(&dir);
         files.update(|t| {
             t.folders.insert(dir.clone(), folder);
             t.open.insert(dir);
         });
+    });
+}
+
+/// Puts the keyboard on folder `dir`'s entry once the panel is drawn
+/// again, so the arrows go on from there: the click that opened it gave
+/// it none (WebKit's buttons take no focus from the mouse), and drawing
+/// the entries again took it from the key that did.
+fn focus_folder(dir: &str) {
+    let selector = format!(".files .folder[title=\"{}\"]", dir.replace('\\', "\\\\").replace('"', "\\\""));
+    request_animation_frame(move || {
+        if let Some(el) = document().query_selector(&selector).ok().flatten() {
+            let _ = wasm_bindgen::JsCast::unchecked_into::<web_sys::HtmlElement>(el).focus();
+        }
     });
 }
 
@@ -467,6 +482,9 @@ fn files_key(ev: &web_sys::KeyboardEvent) {
     let items: Vec<web_sys::HtmlElement> =
         (0..list.length()).filter_map(|i| list.item(i)?.dyn_into::<web_sys::HtmlElement>().ok()).collect();
     let Some(i) = items.iter().position(|el| *el == at) else { return };
+    // From here on the entry at hand is marked, as WebKit marks only one
+    // reached with Tab, until the mouse is pressed in the panel.
+    let _ = nav.class_list().add_1("keys");
     let expanded = at.get_attribute("aria-expanded");
     let to = match ev.key().as_str() {
         "ArrowDown" => i + 1,
@@ -2104,7 +2122,12 @@ pub fn App() -> impl IntoView {
             <div class="main">
                 <Show when=move || ui.files_open.get()>
                     <nav class="outline files" aria-label="Files" style=move || format!("width:{}px", files_width.get())
-                        on:keydown=move |ev| files_key(&ev)>
+                        on:keydown=move |ev| files_key(&ev)
+                        on:mousedown=|ev| {
+                            if let Some(nav) = ev.current_target().and_then(|t| wasm_bindgen::JsCast::dyn_into::<web_sys::Element>(t).ok()) {
+                                let _ = nav.class_list().remove_1("keys");
+                            }
+                        }>
                         {move || {
                             let tree = files.get();
                             match &tree.root {

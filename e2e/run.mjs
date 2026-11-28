@@ -1693,6 +1693,7 @@ try {
     seen.push(await count());
     await key("ArrowDown");
     seen.push(await focused());
+    seen.push(await evaluate("getComputedStyle(document.activeElement).outlineStyle"));
     await key("End");
     seen.push(await focused());
     await key("ArrowUp");
@@ -1704,7 +1705,7 @@ try {
     seen.push(await count(), await focused());
     const text = await evaluate("wasmBindings.rinee_text()");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); window.__folders = null`);
-    const ok = JSON.stringify(seen) === JSON.stringify([3, "c.md", "+ New Document", "a.md", "▾ notes", 2, "▸ notes"]) && text === "Text";
+    const ok = JSON.stringify(seen) === JSON.stringify([3, "c.md", "solid", "+ New Document", "a.md", "▾ notes", 2, "▸ notes"]) && text === "Text";
     results.push(ok);
     console.log(ok ? "  ok  the Files panel moves and opens folders from the keyboard" : `FAIL  Files keys (${JSON.stringify(seen)} ${JSON.stringify(text)})`);
   }
