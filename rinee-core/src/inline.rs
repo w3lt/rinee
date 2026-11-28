@@ -471,7 +471,7 @@ impl<'a> Parser<'a> {
         if let Some(end) = self.color_tag(i).or_else(|| self.link_tag(i)) {
             return end;
         }
-        if let Some((len, image)) = img_tag(&self.v[i..]) {
+        if let Some((len, image)) = img_tag(&self.v[i..]).or_else(|| picture_tag(&self.v[i..])) {
             self.node(image, i..i + len);
             return i + len;
         }
@@ -646,7 +646,6 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// The length of a `<br>`, `<br/>` or `<br />` (any case) starting `s`.
 /// `<img src="…" alt="…" width="…">` (as GitHub READMEs size pictures):
 /// the image, with its `width` and `height`, and its length. Attribute
 /// values may be quoted either way or bare; other attributes are skipped.
@@ -660,6 +659,18 @@ fn img_tag(s: &str) -> Option<(usize, InlineKind)> {
         .map(|(n, v)| (n.clone(), v.trim().to_owned()))
         .collect();
     Some((len, InlineKind::Image { url, alt: get("alt").unwrap_or_default(), attrs: size, id: None }))
+}
+
+/// `<picture>…</picture>`, as READMEs offer a dark-mode logo through its
+/// `<source>`s: the image its `<img>` names, and the whole tag's length.
+fn picture_tag(s: &str) -> Option<(usize, InlineKind)> {
+    let (open, _) = open_tag(s, "picture")?;
+    // Lowercasing ASCII keeps every byte where it was.
+    let lower = s.to_ascii_lowercase();
+    let close = open + lower[open..].find("</picture>")?;
+    let img = open + lower[open..close].find("<img")?;
+    let (_, image) = img_tag(&s[img..close])?;
+    Some((close + "</picture>".len(), image))
 }
 
 /// The opening tag `<name …>` (or `<name …/>`) starting `s`, any case: its
@@ -736,6 +747,7 @@ fn tag_color(tag: &str, attrs: &[(String, String)]) -> Option<(Color, bool)> {
     find(&["color"]).map(|c| (c, false)).or_else(|| find(&["background-color", "background"]).map(|c| (c, true)))
 }
 
+/// The length of a `<br>`, `<br/>` or `<br />` (any case) starting `s`.
 fn br_tag(s: &str) -> Option<usize> {
     let b = s.as_bytes();
     if b.len() < 4 || !b[1..3].eq_ignore_ascii_case(b"br") {
@@ -1167,6 +1179,15 @@ mod tests {
 
     #[test]
     fn img_tags_are_images() {
+        // A <picture>: its <img>, over every line it takes.
+        let pic = "<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"d.png\">\n  <img alt=\"Logo\" src=\"l.png\">\n</picture>";
+        let p = parse(pic);
+        assert_eq!((p.len(), p[0].span.clone()), (1, 0..pic.len()));
+        assert!(matches!(&p[0].kind, Image { url, alt, .. } if url == "l.png" && alt == "Logo"), "{p:?}");
+        assert_eq!(
+            show(&parse("<picture><source srcset=\"d.png\"></picture>")),
+            "<picture><source srcset=\"d.png\"></picture>"
+        );
         assert_eq!(
             show(&parse(
                 r#"See <img src="a b.png" alt='Logo' width=300 class="x"> and <IMG SRC=c.png height="2cm"/>."#

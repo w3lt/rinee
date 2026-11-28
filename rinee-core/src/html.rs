@@ -1151,6 +1151,7 @@ mod tests {
             "<p align=\"right\">*Signed*</p>",
             "<h1 align=\"center\">My *App*</h1>\n\nx",
             "<a name=\"top\"></a>\n\n## <a id=\"i\"></a>In\n\n[up](#top)",
+            "<picture>\n  <source srcset=\"d.png\">\n  <img alt=\"L\" src=\"l.png\">\n</picture>\n\nx <picture><img src=\"a.png\"></picture> y",
             "<div align=\"center\">\n\n# T\n\n- a\n\n</div>",
         ] {
             let mut positions: Vec<usize> = src.char_indices().map(|(i, _)| i).collect();
