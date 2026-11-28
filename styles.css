@@ -207,6 +207,9 @@ body {
   background: color-mix(in srgb, var(--code-bg) 45%, var(--bg));
   font-family: var(--font-ui);
   font-size: 13px;
+  /* Labels, not text: a right click doesn't select a word of them. */
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* A sidebar's right edge, to drag to another width. */
 .sidebar-edge {

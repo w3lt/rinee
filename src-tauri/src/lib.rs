@@ -545,6 +545,13 @@ fn on_menu<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) {
         if let Some(path) = path {
             let _ = app.emit_to(&window, "open-file", path);
         }
+    } else if let Some(path) = id.strip_prefix(menu::OPEN_IN_WINDOW) {
+        // One already open comes forward instead.
+        if !bring_forward(app, path) {
+            let _ = new_window(app, Some(path.to_owned()));
+        }
+    } else if let Some(path) = id.strip_prefix(menu::REVEAL) {
+        let _ = show_in_folder(path.to_owned());
     } else if id == menu::CLEAR_RECENT {
         let _ = set_recent(app, Vec::new());
     } else if id == menu::NEW_WINDOW {
@@ -584,13 +591,31 @@ fn set_document<R: Runtime>(state: State<'_, AppState>, window: tauri::Window<R>
 
 /// Brings forward the window showing the file at `path`; false if none does.
 #[tauri::command]
-fn show_document<R: Runtime>(app: tauri::AppHandle<R>, state: State<'_, AppState>, path: String) -> bool {
+fn show_document<R: Runtime>(app: tauri::AppHandle<R>, path: String) -> bool {
+    bring_forward(&app, &path)
+}
+
+/// As `show_document`.
+fn bring_forward<R: Runtime>(app: &tauri::AppHandle<R>, path: &str) -> bool {
     let canonical = |p: &str| std::fs::canonicalize(p).ok();
-    let same = |p: &str| p == path || canonical(p).is_some_and(|c| Some(c) == canonical(&path));
-    let label = state.paths.lock().unwrap().iter().find(|(_, p)| same(p)).map(|(l, _)| l.clone());
+    let same = |p: &str| p == path || canonical(p).is_some_and(|c| Some(c) == canonical(path));
+    let label = app.state::<AppState>().paths.lock().unwrap().iter().find(|(_, p)| same(p)).map(|(l, _)| l.clone());
     let Some(window) = label.and_then(|l| app.get_webview_window(&l)) else { return false };
     let _ = window.unminimize();
     window.set_focus().is_ok()
+}
+
+/// Shows the Files panel's menu for the document (or folder) at `path`
+/// where the pointer is.
+#[tauri::command]
+fn file_menu<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    window: tauri::Window<R>,
+    path: String,
+    document: bool,
+) -> Result<(), String> {
+    let menu = menu::file_menu(&app, &path, document).map_err(|e| e.to_string())?;
+    window.popup_menu(&menu).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -640,6 +665,7 @@ fn open_files<R: Runtime>(app: &tauri::AppHandle<R>, paths: Vec<String>) {
 fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         drop::drop_info,
+        file_menu,
         read_file,
         set_menu_checked,
         write_file,

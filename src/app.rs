@@ -417,6 +417,20 @@ fn toggle_folder(files: RwSignal<FileTree>, dir: String) {
     });
 }
 
+/// Shows the menu for the document (or folder) at `path` that the Files
+/// panel was right-clicked on: Open in New Window, Show in Finder.
+fn file_menu(ev: &web_sys::MouseEvent, path: String, document: bool) {
+    ev.prevent_default();
+    #[derive(Serialize)]
+    struct Args {
+        path: String,
+        document: bool,
+    }
+    spawn_local(async move {
+        let _: Result<(), String> = tauri::invoke("file_menu", &Args { path, document }).await;
+    });
+}
+
 /// Puts the keyboard on folder `dir`'s entry once the panel is drawn
 /// again, so the arrows go on from there: the click that opened it gave
 /// it none (WebKit's buttons take no focus from the mouse), and drawing
@@ -446,7 +460,8 @@ fn folder_view(tree: &FileTree, dir: &str, depth: usize, files: RwSignal<FileTre
             let target = sub.clone();
             view! {
                 <button class="outline-item folder" style=indent.clone() title=sub.clone()
-                    aria-expanded=open.to_string() tabindex="-1" on:click=move |_| toggle_folder(files, target.clone())>
+                    aria-expanded=open.to_string() tabindex="-1" on:click=move |_| toggle_folder(files, target.clone())
+                    on:contextmenu={let path = sub.clone(); move |ev| file_menu(&ev, path.clone(), false)}>
                     // aria-expanded says it; the arrow isn't read out.
                     <span aria-hidden="true">{if open { "▾ " } else { "▸ " }}</span>
                     {file_name(Some(sub))}
@@ -468,6 +483,7 @@ fn folder_view(tree: &FileTree, dir: &str, depth: usize, files: RwSignal<FileTre
                     // there: WebKit's Tab passes over buttons, but not one
                     // given a tabindex.
                     tabindex=if here { "0" } else { "-1" }
+                    on:contextmenu={let path = path.clone(); move |ev| file_menu(&ev, path.clone(), true)}
                     on:click=move |_| if !here { spawn_local(switch_to(target.clone())) }>
                     {file_name(Some(path))}
                 </button>

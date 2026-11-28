@@ -128,5 +128,27 @@ fn main() {
             ("toggle_typewriter_mode".to_owned(), false)
         ]
     );
+    // The Files panel's menu for a document, and for a folder.
+    let items = |menu: tauri::menu::Menu<MockRuntime>| -> Vec<(String, String)> {
+        menu.items()
+            .unwrap()
+            .into_iter()
+            .filter_map(|i| match i {
+                MenuItemKind::MenuItem(m) => Some((m.id().0.clone(), m.text().unwrap())),
+                _ => None,
+            })
+            .collect()
+    };
+    let reveal = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in Folder" };
+    let doc = items(rinee_lib::menu::file_menu(app.handle(), "/w/a b.md", true).expect("file menu"));
+    assert_eq!(
+        doc,
+        [
+            ("open_in_window:/w/a b.md".to_owned(), "Open in New Window".to_owned()),
+            ("reveal:/w/a b.md".to_owned(), reveal.to_owned())
+        ]
+    );
+    let folder = items(rinee_lib::menu::file_menu(app.handle(), "/w/notes", false).expect("folder menu"));
+    assert_eq!(folder, [("reveal:/w/notes".to_owned(), reveal.to_owned())]);
     println!("menu: ok");
 }

@@ -1695,6 +1695,29 @@ try {
     console.log(ok ? "  ok  the Files panel opens folders and their documents" : `FAIL  Files folders (${closed} | ${opened} | ${read} | ${after} | ${shut})`);
   }
   {
+    // A right click on a document or folder there asks for its menu.
+    await reloadApp({ disk: "Text" });
+    await evaluate(`window.__folders = { "/docs": { folders: ["/docs/notes"], documents: ["/docs/a.md"] } }`);
+    await openFile("/docs/a.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
+    await sleep(100);
+    const right = (sel) => evaluate(`(() => {
+      const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      const kept = document.querySelector(${JSON.stringify(sel)}).dispatchEvent(ev);
+      return !kept;
+    })()`);
+    const docPrevented = await right(".files .outline-item:not(.folder)");
+    await sleep(50);
+    const doc = await evaluate("JSON.stringify(__args.file_menu)");
+    await right(".files .folder");
+    await sleep(50);
+    const folder = await evaluate("JSON.stringify(__args.file_menu)");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); window.__folders = null`);
+    const ok = docPrevented && doc === '{"path":"/docs/a.md","document":true}' && folder === '{"path":"/docs/notes","document":false}';
+    results.push(ok);
+    console.log(ok ? "  ok  a right click in the Files panel asks for the file's menu" : `FAIL  Files menu (${docPrevented} ${doc} ${folder})`);
+  }
+  {
     // The Files panel from the keyboard: arrows move and open, Home and End.
     await reloadApp({ disk: "Text" });
     await evaluate(`window.__folders = {

@@ -8,6 +8,10 @@ use tauri::{AppHandle, Runtime};
 
 /// Ids of File > Open Recent items: this prefix and the index in the list.
 pub const RECENT: &str = "recent:";
+/// The Files panel's menu for a file: its items' ids, each followed by the
+/// file's path.
+pub const OPEN_IN_WINDOW: &str = "open_in_window:";
+pub const REVEAL: &str = "reveal:";
 pub const CLEAR_RECENT: &str = "clear_recent";
 pub const NEW_WINDOW: &str = "new_window";
 /// Sent to every window, which each close once their changes are resolved.
@@ -276,6 +280,18 @@ pub fn build<R: Runtime>(
         .build()?;
 
     Menu::with_items(app, &[&app_menu, &file, &edit, &format, &insert_menu, &view, &window, &help])
+}
+
+/// The menu a right click on a document (or folder) at `path` in the
+/// Files panel shows.
+pub fn file_menu<R: Runtime>(app: &AppHandle<R>, path: &str, document: bool) -> tauri::Result<Menu<R>> {
+    let reveal = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in Folder" };
+    let menu = Menu::new(app)?;
+    if document {
+        menu.append(&MenuItemBuilder::with_id(format!("{OPEN_IN_WINDOW}{path}"), "Open in New Window").build(app)?)?;
+    }
+    menu.append(&MenuItemBuilder::with_id(format!("{REVEAL}{path}"), reveal).build(app)?)?;
+    Ok(menu)
 }
 
 fn open_recent<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result<Submenu<R>> {
