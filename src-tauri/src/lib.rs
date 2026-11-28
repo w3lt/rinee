@@ -6,6 +6,7 @@ pub mod menu;
 mod print;
 mod recent;
 mod recovery;
+mod search;
 mod theme;
 
 use std::collections::HashMap;
@@ -91,6 +92,14 @@ fn write_clipboard_html<R: Runtime>(app: tauri::AppHandle<R>, html: String, text
 struct Folder {
     folders: Vec<String>,
     documents: Vec<String>,
+}
+
+/// The lines holding `query` in the documents under `dir`, for Find in
+/// Folder.
+#[tauri::command]
+async fn search_folder(dir: String, query: String) -> Vec<search::Hit> {
+    let hits = tauri::async_runtime::spawn_blocking(move || search::search(Path::new(&dir), &query));
+    hits.await.unwrap_or_default()
 }
 
 /// The documents in `dir` and below it, for Quick Open.
@@ -519,6 +528,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         set_theme,
         list_folder,
         documents_under,
+        search_folder,
         show_in_folder,
         print_pdf,
         export_typst,
