@@ -421,7 +421,12 @@ fn toggle_folder(files: RwSignal<FileTree>, dir: String) {
 
 /// Scrolls the Files panel to the document open, if it is out of sight.
 fn reveal_current_file() {
-    let Some(nav) = document().query_selector("nav.files").ok().flatten() else { return };
+    reveal_current("nav.files");
+}
+
+/// Scrolls the sidebar `nav` to its current entry, if it is out of sight.
+fn reveal_current(nav: &str) {
+    let Some(nav) = document().query_selector(nav).ok().flatten() else { return };
     let Some(el) = nav.query_selector(".outline-item.current").ok().flatten() else { return };
     let (box_, at) = (nav.get_bounding_client_rect(), el.get_bounding_client_rect());
     if at.top() < box_.top() {
@@ -2028,6 +2033,13 @@ pub fn App() -> impl IntoView {
         }
     };
     let section = Memo::new(move |_| ui.status.with(|s| s.section));
+    // The outline follows the caret: its section is kept in sight.
+    Effect::new(move |_| {
+        section.track();
+        if ui.outline_open.get() {
+            request_animation_frame(|| reveal_current("nav.outline:not(.files)"));
+        }
+    });
     let completion = Memo::new(move |_| ui.status.with(|s| s.completion.clone()));
     // Where to show it: below the caret, once the frame's layout settled.
     let completion_at = RwSignal::new(None::<(f64, f64)>);

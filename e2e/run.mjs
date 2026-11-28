@@ -663,6 +663,21 @@ try {
     await expectEq("document.querySelectorAll('.outline').length", 0);
   }, "# X|A\n\ntext\n\n## B\n\nmore");
 
+  await test("the outline keeps the caret's section in sight", "# H0\n\ntext\n\n# H1\n\ntext\n\n# H2\n\ntext\n\n# H3\n\ntext\n\n# H4\n\ntext\n\n# H5\n\ntext\n\n# H6\n\ntext\n\n# H7\n\ntext\n\n# H8\n\ntext\n\n# H9\n\ntext\n\n# H10\n\ntext\n\n# H11\n\ntext\n\n# H12\n\ntext\n\n# H13\n\ntext\n\n# H14\n\ntext\n\n# H15\n\ntext\n\n# H16\n\ntext\n\n# H17\n\ntext\n\n# H18\n\ntext\n\n# H19\n\ntext\n\n# H20\n\ntext\n\n# H21\n\ntext\n\n# H22\n\ntext\n\n# H23\n\ntext\n\n# H24\n\ntext\n\n# H25\n\ntext\n\n# H26\n\ntext\n\n# H27\n\ntext\n\n# H28\n\ntext\n\n# H29\n\ntext\n\n# H30\n\ntext\n\n# H31\n\ntext\n\n# H32\n\ntext\n\n# H33\n\ntext\n\n# H34\n\ntext\n\n# H35\n\ntext\n\n# H36\n\ntext\n\n# H37\n\ntext\n\n# H38\n\ntext\n\n# H39\n\ntext\n\n# H40\n\ntext\n\n# H41\n\ntext\n\n# H42\n\ntext\n\n# H43\n\ntext\n\n# H44\n\ntext\n\n# H45\n\ntext\n\n# H46\n\ntext\n\n# H47\n\ntext\n\n# H48\n\ntext\n\n# H49\n\ntext\n\n# H50\n\ntext\n\n# H51\n\ntext\n\n# H52\n\ntext\n\n# H53\n\ntext\n\n# H54\n\ntext\n\n# H55\n\ntext\n\n# H56\n\ntext\n\n# H57\n\ntext\n\n# H58\n\ntext\n\n# H59\n\ntext|", async () => {
+    await key("o", { cmd: true, shift: true });
+    await sleep(100);
+    // The current entry's text, and whether it is in the outline's sight.
+    const current = `(() => {
+      const nav = document.querySelector("nav.outline:not(.files)").getBoundingClientRect();
+      const el = document.querySelector("nav.outline .current"), at = el.getBoundingClientRect();
+      return el.textContent + ":" + (at.top >= nav.top && at.bottom <= nav.bottom);
+    })()`;
+    await expectEq(current, "60H59:true");
+    await key("ArrowUp", { cmd: true, commands: ["MoveToBeginningOfDocument"] });
+    await sleep(100);
+    await expectEq(current, "1H0:true");
+    await key("o", { cmd: true, shift: true });
+  }, "# |H0\n\ntext\n\n# H1\n\ntext\n\n# H2\n\ntext\n\n# H3\n\ntext\n\n# H4\n\ntext\n\n# H5\n\ntext\n\n# H6\n\ntext\n\n# H7\n\ntext\n\n# H8\n\ntext\n\n# H9\n\ntext\n\n# H10\n\ntext\n\n# H11\n\ntext\n\n# H12\n\ntext\n\n# H13\n\ntext\n\n# H14\n\ntext\n\n# H15\n\ntext\n\n# H16\n\ntext\n\n# H17\n\ntext\n\n# H18\n\ntext\n\n# H19\n\ntext\n\n# H20\n\ntext\n\n# H21\n\ntext\n\n# H22\n\ntext\n\n# H23\n\ntext\n\n# H24\n\ntext\n\n# H25\n\ntext\n\n# H26\n\ntext\n\n# H27\n\ntext\n\n# H28\n\ntext\n\n# H29\n\ntext\n\n# H30\n\ntext\n\n# H31\n\ntext\n\n# H32\n\ntext\n\n# H33\n\ntext\n\n# H34\n\ntext\n\n# H35\n\ntext\n\n# H36\n\ntext\n\n# H37\n\ntext\n\n# H38\n\ntext\n\n# H39\n\ntext\n\n# H40\n\ntext\n\n# H41\n\ntext\n\n# H42\n\ntext\n\n# H43\n\ntext\n\n# H44\n\ntext\n\n# H45\n\ntext\n\n# H46\n\ntext\n\n# H47\n\ntext\n\n# H48\n\ntext\n\n# H49\n\ntext\n\n# H50\n\ntext\n\n# H51\n\ntext\n\n# H52\n\ntext\n\n# H53\n\ntext\n\n# H54\n\ntext\n\n# H55\n\ntext\n\n# H56\n\ntext\n\n# H57\n\ntext\n\n# H58\n\ntext\n\n# H59\n\ntext");
   await test("the outline moves between headings from the keyboard", "# A\n\n## B\n\n# C\n\nend|", async () => {
     await key("o", { cmd: true, shift: true });
     await sleep(50);
