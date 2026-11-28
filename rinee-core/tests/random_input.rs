@@ -69,6 +69,7 @@ const PIECES: &[&str] = &[
     "<a name=\"top\"></a>",
     "<table>\n",
     "<tr><td colspan=2>",
+    "<td rowspan=3>",
     "</td><th>",
     "</tr>\n",
     "</table>\n",

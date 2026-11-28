@@ -589,6 +589,20 @@ impl<'a> BlockParser<'a> {
         let mut aligns: Vec<Align> = Vec::new();
         // Whether the first row has a `<th>`, making it a header.
         let mut heads = false;
+        // By column, a cell above still spanning down: rows left, and
+        // its width in columns.
+        let mut down: Vec<(usize, usize)> = Vec::new();
+        // Under a cell spanning down, the cells it covers in this row.
+        let covered = |row: &mut Vec<Cell>, down: &mut Vec<(usize, usize)>, at: usize| {
+            while let Some((left, width)) = down.get_mut(row.len()).filter(|(left, _)| *left > 0) {
+                *left -= 1;
+                let width = *width;
+                row.push(Cell { span: at..at, content: Vec::new(), merge: Merge::Up });
+                for _ in 1..width {
+                    row.push(Cell { span: at..at, content: Vec::new(), merge: Merge::Left });
+                }
+            }
+        };
         let mut p = 0;
         while let Some(tr) = find_tag("<tr", p, lower.len()) {
             let row_end = lower[tr..].find("</tr>").map(|e| tr + e).or_else(|| find_tag("<tr", tr + 3, lower.len()));
@@ -623,6 +637,7 @@ impl<'a> BlockParser<'a> {
                 }
                 let span = pieces.first().map_or(at(from)..at(from), |f| f.start..pieces.last().unwrap().end);
                 let content = if pieces.is_empty() { Vec::new() } else { self.inlines(&pieces) };
+                covered(&mut row, &mut down, at(cell));
                 let col = row.len();
                 if let Some(a) = html_align(&attrs) {
                     aligns.resize(aligns.len().max(col + 1), Align::None);
@@ -632,14 +647,23 @@ impl<'a> BlockParser<'a> {
                 }
                 heads |= rows.is_empty() && name == "th";
                 row.push(Cell { span: span.clone(), content, merge: Merge::None });
-                let spans: usize =
-                    attrs.iter().find(|(k, _)| k == "colspan").and_then(|(_, v)| v.trim().parse().ok()).unwrap_or(1);
-                for _ in 1..spans.clamp(1, 64) {
+                let number = |name: &str| -> usize {
+                    let n = attrs.iter().find(|(k, _)| k == name).and_then(|(_, v)| v.trim().parse().ok());
+                    n.unwrap_or(1).clamp(1, 64)
+                };
+                let spans = number("colspan");
+                for _ in 1..spans {
                     row.push(Cell { span: span.end..span.end, content: Vec::new(), merge: Merge::Left });
+                }
+                // A header cell spans no rows, as in the PDF and Word.
+                if !rows.is_empty() && number("rowspan") > 1 {
+                    down.resize(down.len().max(col + 1), (0, 0));
+                    down[col] = (number("rowspan") - 1, spans);
                 }
                 c = if to < row_end && lower[to..].starts_with(&close_tag) { to + close_tag.len() } else { to };
             }
             if !row.is_empty() {
+                covered(&mut row, &mut down, at(row_end));
                 rows.push(row);
             }
             p = row_end.max(tr + 3);
@@ -1505,6 +1529,14 @@ mod tests {
         assert!(t.html && !t.headless && src[b[0].span.clone()] == src[..src.find("\nAfter").unwrap()]);
         let BlockKind::Table(grid) = &blocks("<table><tr><td>a</td></tr></table>")[0].kind else { panic!() };
         assert!(grid.headless);
+        // Rows spanned: the cells below join the one above.
+        let spans = "<table>\n<tr><th rowspan=3>A</th><th>B</th><th>C</th></tr>\n<tr><td rowspan=\"2\">x</td><td>1</td><td>2</td></tr>\n<tr><td>3</td><td>4</td></tr>\n<tr><td>5</td><td colspan=2 rowspan=2>y</td></tr>\n<tr><td>6</td></tr>\n</table>";
+        let BlockKind::Table(t) = &blocks(spans)[0].kind else { panic!() };
+        let merges = |row: &[Cell]| row.iter().map(|c| c.merge).collect::<Vec<_>>();
+        assert_eq!(merges(&t.rows[0]), [Merge::None; 3], "a header spans no rows");
+        assert_eq!(merges(&t.rows[1]), [Merge::Up, Merge::None, Merge::None]);
+        assert_eq!(text(&t.rows[1]), ["", "3", "4"]);
+        assert_eq!(merges(&t.rows[3]), [Merge::None, Merge::Up, Merge::Left]);
         // Unclosed, rowless, or holding a table: text.
         for src in
             ["<table>\n<tr><td>a</td></tr>", "<table>\n</table>", "<table><tr><td><table></table></td></tr></table>"]
