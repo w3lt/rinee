@@ -18,7 +18,12 @@ pub fn svg(code: &str) -> Result<String, String> {
         ..mermaid_rs_renderer::Theme::modern()
     };
     let options = mermaid_rs_renderer::RenderOptions { theme, layout: Default::default() };
-    let svg = mermaid_rs_renderer::render_with_options(code, options).map_err(|e| e.to_string())?;
+    // The renderer runs inside every export: should it ever panic, the
+    // diagram stays code rather than the export failing.
+    let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        mermaid_rs_renderer::render_with_options(code, options)
+    }));
+    let svg = rendered.map_err(|_| "the diagram could not be drawn".to_owned())?.map_err(|e| e.to_string())?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     code.hash(&mut h);
     let p = format!("m{:x}-", h.finish() & 0xffff_ffff);
