@@ -431,6 +431,14 @@ impl Renderer<'_> {
                     },
                 }
             }
+            // Written with tags, its tag lines hidden, as an aligned block's.
+            BlockKind::Quote(blocks) if self.src[b.span.clone()].trim_start().starts_with('<') => {
+                let first = blocks.first().map_or(b.span.end, |f| f.span.start);
+                let last = blocks.last().map_or(first, |l| l.span.end);
+                self.gap(b.span.start..first, Gap::MarkerLines);
+                self.blocks(blocks, first..last, Gap::Plain);
+                self.gap(last..b.span.end, Gap::MarkerLines);
+            }
             BlockKind::Quote(blocks) => self.blocks(blocks, b.span.clone(), Gap::Marker),
             // Its tags, on lines of their own or around the text, are markers.
             BlockKind::Aligned { blocks, .. } => {
@@ -1153,6 +1161,7 @@ mod tests {
             "<a name=\"top\"></a>\n\n## <a id=\"i\"></a>In\n\n[up](#top)",
             "<table>\n<tr><th>A</th><th>B</th></tr>\n<tr><td colspan=2>*x*</td></tr>\n</table>\n\nz",
             "<center>\n\n**c**\n\n</center>\n\n<center>x</center>",
+            "<blockquote>\n\n> q\n\n- l\n\n</blockquote>\n\n<blockquote>one\ntwo</blockquote>",
             "<pre>\n  a &lt; b\n</pre>\n\n<pre><code>x</code></pre>",
             "<q>a **b**</q> <q>",
             "<abbr title=\"t\">A</abbr> <small>**b**</small> <span>",

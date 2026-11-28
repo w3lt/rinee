@@ -499,13 +499,19 @@ impl<'a> BlockParser<'a> {
     /// `right`, `left`, or a `text-align` style), or neither aligned. A `<p>` holds a paragraph,
     /// closed before a blank line; a `<div>` holds blocks, to the
     /// `</div>` line that matches, or a paragraph closed on its own line.
-    /// A `<center>` is a centered `<div>`. Otherwise it is text.
+    /// A `<center>` is a centered `<div>`, and a `<blockquote>` a quote
+    /// written so. Otherwise it is text.
     fn aligned(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
         let open = lines[i].block_start()?;
-        let (tag, (open_len, attrs)) =
-            ["p", "div", "center"].into_iter().find_map(|t| crate::inline::open_tag(open.text, t).map(|o| (t, o)))?;
+        let (tag, (open_len, attrs)) = ["p", "div", "center", "blockquote"]
+            .into_iter()
+            .find_map(|t| crate::inline::open_tag(open.text, t).map(|o| (t, o)))?;
         let plain = if tag == "center" { Align::Center } else { Align::None };
         let align = html_align(&attrs).unwrap_or(plain);
+        let wrap = |blocks| match tag {
+            "blockquote" => BlockKind::Quote(blocks),
+            _ => BlockKind::Aligned { align, blocks },
+        };
         let close = format!("</{tag}>");
         let rest = open.skip(open_len);
         // Where `close` ends `line`, if it does: the span before it.
@@ -533,8 +539,7 @@ impl<'a> BlockParser<'a> {
                 }
                 false
             })?;
-            let blocks = self.blocks(&lines[i + 1..close_at]);
-            let kind = BlockKind::Aligned { align, blocks };
+            let kind = wrap(self.blocks(&lines[i + 1..close_at]));
             return Some((Block { kind, span: lines[i].start..lines[close_at].end() }, close_at + 1));
         } else {
             pieces.push(rest.trimmed_span());
@@ -555,8 +560,7 @@ impl<'a> BlockParser<'a> {
         pieces.retain(|s| !s.is_empty());
         let (first, last) = (pieces.first()?.start, pieces.last()?.end);
         let para = Block { kind: BlockKind::Paragraph(self.inlines(&pieces)), span: first..last };
-        let kind = BlockKind::Aligned { align, blocks: vec![para] };
-        Some((Block { kind, span: lines[i].start..lines[end].end() }, end + 1))
+        Some((Block { kind: wrap(vec![para]), span: lines[i].start..lines[end].end() }, end + 1))
     }
 
     /// `<pre>…</pre>` (or `<pre><code>…</code></pre>`), as READMEs set
@@ -1542,6 +1546,11 @@ mod tests {
         assert_eq!(aligned("<p>x</p>"), a(Align::None, &["Paragraph"]));
         assert_eq!(aligned("<p align=\"justify\">x</p>"), a(Align::None, &["Paragraph"]));
         assert_eq!(aligned("<div>\n\n- a\n\n</div>"), a(Align::None, &["List"]));
+        // <blockquote> is a quote.
+        let q = blocks("<blockquote>\n\n# T\n\n> deep\n\n</blockquote>\nAfter");
+        let BlockKind::Quote(inner) = &q[0].kind else { panic!("{q:?}") };
+        assert!(matches!(inner[0].kind, BlockKind::Heading { .. }) && matches!(inner[1].kind, BlockKind::Quote(_)));
+        assert!(matches!(blocks("<blockquote>a\nb</blockquote>")[0].kind, BlockKind::Quote(_)));
         // <center> is a centered <div>.
         assert_eq!(aligned("<center>x</center>"), a(Align::Center, &["Paragraph"]));
         assert_eq!(aligned("<CENTER>\n<center>\n\n# T\n\n</center>\n</CENTER>"), a(Align::Center, &["Aligned"]));
