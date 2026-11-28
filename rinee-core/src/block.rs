@@ -498,12 +498,13 @@ impl<'a> BlockParser<'a> {
     /// `right`, `left`, or a `text-align` style), or neither aligned. A `<p>` holds a paragraph,
     /// closed before a blank line; a `<div>` holds blocks, to the
     /// `</div>` line that matches, or a paragraph closed on its own line.
-    /// Otherwise it is text.
+    /// A `<center>` is a centered `<div>`. Otherwise it is text.
     fn aligned(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
         let open = lines[i].block_start()?;
         let (tag, (open_len, attrs)) =
-            ["p", "div"].into_iter().find_map(|t| crate::inline::open_tag(open.text, t).map(|o| (t, o)))?;
-        let align = html_align(&attrs).unwrap_or(Align::None);
+            ["p", "div", "center"].into_iter().find_map(|t| crate::inline::open_tag(open.text, t).map(|o| (t, o)))?;
+        let plain = if tag == "center" { Align::Center } else { Align::None };
+        let align = html_align(&attrs).unwrap_or(plain);
         let close = format!("</{tag}>");
         let rest = open.skip(open_len);
         // Where `close` ends `line`, if it does: the span before it.
@@ -516,13 +517,14 @@ impl<'a> BlockParser<'a> {
         let end = if let Some(s) = before_close(rest) {
             pieces.push(trim(s));
             i
-        } else if tag == "div" && rest.is_blank() {
+        } else if tag != "p" && rest.is_blank() {
             let mut depth = 0usize;
+            let open = format!("<{tag}");
             let close_at = (i + 1..lines.len()).find(|&j| {
                 let t = lines[j].text.trim().to_ascii_lowercase();
-                if t.starts_with("<div") {
+                if t.starts_with(&open) {
                     depth += 1;
-                } else if t == "</div>" {
+                } else if t == close {
                     if depth == 0 {
                         return true;
                     }
@@ -1502,6 +1504,10 @@ mod tests {
         assert_eq!(aligned("<p>x</p>"), a(Align::None, &["Paragraph"]));
         assert_eq!(aligned("<p align=\"justify\">x</p>"), a(Align::None, &["Paragraph"]));
         assert_eq!(aligned("<div>\n\n- a\n\n</div>"), a(Align::None, &["List"]));
+        // <center> is a centered <div>.
+        assert_eq!(aligned("<center>x</center>"), a(Align::Center, &["Paragraph"]));
+        assert_eq!(aligned("<CENTER>\n<center>\n\n# T\n\n</center>\n</CENTER>"), a(Align::Center, &["Aligned"]));
+        assert_eq!(aligned("<center align=\"right\">x</center>"), a(Align::Right, &["Paragraph"]));
         // No alignment, unclosed, closed after a blank line: text.
         for src in [
             "<p align=\"center\">\nx",
