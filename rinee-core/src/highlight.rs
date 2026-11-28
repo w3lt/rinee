@@ -219,6 +219,59 @@ const JULIA: &[&str] = &[
     "nothing", "quote", "return", "struct", "true", "try", "type", "using", "while",
 ];
 const LITERALS: &[&str] = &["true", "false", "null"];
+const MERMAID: &[&str] = &[
+    "flowchart",
+    "graph",
+    "sequenceDiagram",
+    "classDiagram",
+    "stateDiagram",
+    "erDiagram",
+    "gantt",
+    "pie",
+    "journey",
+    "mindmap",
+    "timeline",
+    "gitGraph",
+    "quadrantChart",
+    "xychart",
+    "TD",
+    "TB",
+    "BT",
+    "LR",
+    "RL",
+    "subgraph",
+    "end",
+    "direction",
+    "participant",
+    "actor",
+    "loop",
+    "alt",
+    "else",
+    "opt",
+    "par",
+    "and",
+    "critical",
+    "break",
+    "rect",
+    "note",
+    "over",
+    "activate",
+    "deactivate",
+    "autonumber",
+    "class",
+    "state",
+    "title",
+    "section",
+    "dateFormat",
+    "classDef",
+    "style",
+    "linkStyle",
+    "click",
+    "commit",
+    "branch",
+    "checkout",
+    "merge",
+];
 
 fn lang(name: &str) -> Option<Lang> {
     let l = |line: &'static [&'static str], block, quotes, keywords| Lang {
@@ -245,6 +298,7 @@ fn lang(name: &str) -> Option<Lang> {
         "julia" | "jl" => l(&["#"], Some(("#=", "=#")), &["\"\"\"", "\""], JULIA),
         "json" | "jsonc" => l(&["//"], None, &["\""], LITERALS),
         "yaml" | "yml" | "toml" | "ini" => l(&["#"], None, &["\"", "'"], LITERALS),
+        "mermaid" => l(&["%%"], None, &["\""], MERMAID),
         _ => return None,
     })
 }
@@ -397,6 +451,19 @@ mod tests {
         assert_eq!(
             show("js", "const a = 'oops\nlet b"),
             [("tk-kw", "const".into()), ("tk-str", "'oops".into()), ("tk-kw", "let".into())]
+        );
+    }
+
+    #[test]
+    fn mermaid() {
+        assert_eq!(
+            show("mermaid", "flowchart LR\n  A[\"Go\"] --> B %% next"),
+            [
+                ("tk-kw", "flowchart".into()),
+                ("tk-kw", "LR".into()),
+                ("tk-str", "\"Go\"".into()),
+                ("tk-com", "%% next".into())
+            ]
         );
     }
 

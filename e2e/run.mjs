@@ -1356,7 +1356,7 @@ try {
     await sleep(100);
     const page = await evaluate("__args.write_file?.text ?? ''");
     const exported = page.includes('<div class="diagram"><svg class="drawn"><text>A</text><text>B</text></svg></div>')
-      && page.includes('<code class="language-mermaid">flowchart LR');
+      && page.includes('<code class="language-mermaid">') && page.includes('A --&gt;</code>');
     await load(code);
     await sleep(100);
     await evaluate("document.documentElement.setAttribute('data-theme', 'light')");
