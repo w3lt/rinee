@@ -493,6 +493,7 @@ impl<'a> Writer<'a> {
             InlineKind::Strike(c) => self.wrap("#strike[", c),
             InlineKind::Highlight(c) => self.wrap("#highlight(fill: rgb(\"#fff3a3\"))[", c),
             InlineKind::Underline(c) => self.wrap("#underline[", c),
+            InlineKind::Kbd(c) => self.wrap("#rinee-kbd[", c),
             InlineKind::Sub(c) => self.wrap("#sub[", c),
             InlineKind::Sup(c) => self.wrap("#super[", c),
             InlineKind::Color { color: col, background, children } => {
@@ -758,6 +759,15 @@ const PREAMBLE: &str = r##"#set par(justify: true, leading: 0.7em, spacing: 1.2e
   pagebreak(weak: true)
 }
 
+#let rinee-kbd(body) = box(
+  stroke: 0.5pt + luma(160),
+  radius: 2pt,
+  inset: (x: 3pt),
+  outset: (y: 2.5pt),
+  fill: luma(246),
+  text(size: 0.82em, font: "DejaVu Sans Mono", body),
+)
+
 #let rinee-rule() = align(center, line(length: 30%, stroke: 0.6pt + luma(170)))
 
 #let rinee-task(done) = box(
@@ -951,8 +961,8 @@ mod tests {
         assert!(t.contains("#rinee-toc();"));
         let t = to_typst(&parse("# A\n\n[TOC]\n\nText"));
         assert!(t.contains("#outline(indent: auto)\n\n") && !t.contains("TOC"), "{t}");
-        let t = to_typst(&parse("<u>Under</u>"));
-        assert!(t.contains("#underline[Under]"), "{t}");
+        let t = to_typst(&parse("<u>Under</u> <kbd>S</kbd>"));
+        assert!(t.contains("#underline[Under]") && t.contains("#rinee-kbd[S]"), "{t}");
         let t = to_typst(&parse("Shipped :tada:"));
         assert!(t.contains("Shipped 🎉") && !t.contains(":tada:"), "{t}");
         let t = to_typst(&parse("---\nabstract: We *test* it.\nlang: de\n---\nx"));

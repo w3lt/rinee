@@ -234,6 +234,8 @@ font:17px/1.6 'Iowan Old Style',Charter,Georgia,serif;color:#24292f}\
 .title{margin-bottom:.2em}.byline{color:#6e7781;margin-top:0}\
 .abstract{margin:1.5em 2em;font-size:.95em}.abstract-name{font-weight:bold;text-align:center;margin-bottom:.3em}\
 code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em}\
+kbd{font:.8em ui-monospace,Menlo,Consolas,monospace;padding:.1em .4em;border:1px solid #d0d7de;\
+border-bottom-width:2px;border-radius:4px;background:#f6f8fa;color:#24292f}\
 img{max-width:100%}";
 
 struct Writer<'a> {
@@ -588,6 +590,7 @@ impl Writer<'_> {
             InlineKind::Strike(c) => self.element("s", "", c),
             InlineKind::Highlight(c) => self.element("mark", "", c),
             InlineKind::Underline(c) => self.element("u", "", c),
+            InlineKind::Kbd(c) => self.element("kbd", "", c),
             InlineKind::Sub(c) => self.element("sub", "", c),
             InlineKind::Sup(c) => self.element("sup", "", c),
             InlineKind::Color { color, background, children } => {
@@ -760,8 +763,8 @@ mod tests {
         assert!(page.contains("<p>Shipped 🎉</p>"), "{page}");
         let page = to_html_page(&parse("<b>Bold</b> H<sub>2</sub>O"), &Plain);
         assert!(page.contains("<p><strong>Bold</strong> H<sub>2</sub>O</p>"), "{page}");
-        let page = to_html_page(&parse("<u>Under</u>"), &Plain);
-        assert!(page.contains("<p><u>Under</u></p>"), "{page}");
+        let page = to_html_page(&parse("<u>Under</u> <kbd>S</kbd>"), &Plain);
+        assert!(page.contains("<p><u>Under</u> <kbd>S</kbd></p>") && page.contains("kbd{"), "{page}");
     }
 
     #[test]

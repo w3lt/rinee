@@ -103,7 +103,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **File › Export HTML…** saves the document as a single web page, formulas drawn. Image paths are rewritten to point from wherever you save it, and `toc: true` adds a linked table of contents as in the PDF.
 - The **Insert** menu adds tables, math and code blocks, footnotes, callouts and theorem-like environments, with the caret placed inside. **Insert › Document Info** starts the file with a title, author and today's date.
 - **⌘⇧P** (File › Quick Open…) finds a document under the Files panel's folder, or this one's, by a few letters of its name or path: **↑/↓** pick, **Enter** opens it.
-- **HTML tags** for styles Markdown has too (`<b>`, `<strong>`, `<i>`, `<em>`, `<s>`, `<del>`, `<mark>`, `<sub>`, `<sup>`) style their text as those do, everywhere; `<u>` and `<ins>` underline it.
+- **HTML tags** for styles Markdown has too (`<b>`, `<strong>`, `<i>`, `<em>`, `<s>`, `<del>`, `<mark>`, `<sub>`, `<sup>`) style their text as those do, everywhere; `<u>` and `<ins>` underline it, and `<kbd>` draws a key.
 - **Emoji:** type `:` and a few letters of a GitHub shortcode (`:tada`) to pick from matching emoji; **Enter** puts the emoji itself in the text. A `:shortcode:` written out, as in files from GitHub, shows as its emoji (the code by the caret) and exports as one.
 - **`[TOC]`** on a line of its own shows a table of contents there, kept up to date (click an entry to go to its heading), and becomes one in every export: the PDF's outline, the HTML and Markdown lists and Word's table of contents.
 - **File › Rename…** renames the document in its folder (type a name without an extension to keep its own); unsaved changes stay unsaved, and Open Recent follows it.

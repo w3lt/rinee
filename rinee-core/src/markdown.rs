@@ -341,6 +341,7 @@ impl Writer<'_> {
             },
             InlineKind::Highlight(c) => tag("mark", "", c),
             InlineKind::Underline(c) => tag("u", "", c),
+            InlineKind::Kbd(c) => tag("kbd", "", c),
             InlineKind::Sub(c) => tag("sub", "", c),
             InlineKind::Sup(c) => tag("sup", "", c),
             InlineKind::Color { color, background, children: c } => {

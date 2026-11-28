@@ -262,6 +262,8 @@ pub enum InlineKind {
     Highlight(Vec<Inline>),
     /// `<u>` or `<ins>`, which Markdown has no marker for.
     Underline(Vec<Inline>),
+    /// `<kbd>`: a key to press.
+    Kbd(Vec<Inline>),
     /// `~sub~`
     Sub(Vec<Inline>),
     /// `^sup^`
@@ -301,6 +303,7 @@ impl Inline {
             | InlineKind::Strike(c)
             | InlineKind::Highlight(c)
             | InlineKind::Underline(c)
+            | InlineKind::Kbd(c)
             | InlineKind::Sub(c)
             | InlineKind::Sup(c)
             | InlineKind::Color { children: c, .. }
@@ -317,6 +320,7 @@ impl Inline {
             | InlineKind::Strike(c)
             | InlineKind::Highlight(c)
             | InlineKind::Underline(c)
+            | InlineKind::Kbd(c)
             | InlineKind::Sub(c)
             | InlineKind::Sup(c)
             | InlineKind::Color { children: c, .. }
