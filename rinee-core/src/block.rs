@@ -430,8 +430,8 @@ impl<'a> BlockParser<'a> {
         Some((Block { kind: BlockKind::Quote(blocks), span }, j))
     }
 
-    /// A quote's first line `[!NOTE]` (`TIP`, `IMPORTANT`, `WARNING`, or
-    /// `CAUTION`, a warning), as GitHub marks an alert: the callout's kind,
+    /// A quote's first line `[!NOTE]` (`TIP`, `IMPORTANT`, `WARNING`,
+    /// `CAUTION`), as GitHub marks an alert: the callout's kind,
     /// and the title and label written after it, as Obsidian allows.
     fn alert_head(&self, line: Line<'a>) -> Option<(ContainerKind, Vec<Inline>, Option<String>)> {
         let t = line.text.trim_start();
@@ -439,11 +439,7 @@ impl<'a> BlockParser<'a> {
         let rest = t.strip_prefix("[!")?;
         let close = rest.find(']')?;
         let name = &rest[..close];
-        let kind = if name.eq_ignore_ascii_case("caution") {
-            ContainerKind::Warning
-        } else {
-            ContainerKind::from_name(name).filter(|k| k.is_callout())?
-        };
+        let kind = ContainerKind::from_name(name).filter(|k| k.is_callout())?;
         let (title_span, label) = split_label(line.skip(lead + 2 + close + 1).trimmed_span(), self.src);
         let title = if title_span.is_empty() { Vec::new() } else { self.inlines(&[title_span]) };
         Some((kind, title, label))
@@ -1154,12 +1150,12 @@ mod tests {
         let BlockKind::Container { kind, title, blocks: inner, alert, .. } = &b[0].kind else { panic!("{b:?}") };
         assert!(*alert && *kind == ContainerKind::Note && title.is_empty() && inner.len() == 2, "{b:?}");
         assert_eq!(b[0].span, 0..32);
-        // A title and label after it; CAUTION is a warning; any case.
+        // A title and label after it; any case.
         let b = blocks("> [!caution] Hot {#w-hot}\n> Careful.");
         let BlockKind::Container { kind, title, label, .. } = &b[0].kind else { panic!("{b:?}") };
         assert_eq!(
             (*kind, plain_text(title), label.as_deref()),
-            (ContainerKind::Warning, "Hot".to_owned(), Some("w-hot"))
+            (ContainerKind::Caution, "Hot".to_owned(), Some("w-hot"))
         );
         // Not an alert: other names, theorem kinds, not on the first line.
         for src in ["> [!FOO]\n> a", "> [!THEOREM]\n> a", "> a\n> [!NOTE]", "> [NOTE]"] {

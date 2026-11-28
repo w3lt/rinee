@@ -13,6 +13,7 @@ const TEMPLATES: &[(&str, &str)] = &[
     ("tip", "::: tip\n‸\n:::"),
     ("warning", "::: warning\n‸\n:::"),
     ("important", "::: important\n‸\n:::"),
+    ("caution", "::: caution\n‸\n:::"),
     ("theorem", "::: theorem\n‸\n:::"),
     ("lemma", "::: lemma\n‸\n:::"),
     ("definition", "::: definition\n‸\n:::"),

@@ -630,6 +630,7 @@ impl<'a> Writer<'a> {
                     ContainerKind::Note => "2563EB",
                     ContainerKind::Tip => "059669",
                     ContainerKind::Warning => "D97706",
+                    ContainerKind::Caution => "DC2626",
                     _ => "7C3AED",
                 });
                 let cx = Context { callout: callout.or(cx.callout), ..cx };

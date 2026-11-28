@@ -224,6 +224,7 @@ pub fn build<R: Runtime>(
         .item(&insert("tip", "Tip")?)
         .item(&insert("warning", "Warning")?)
         .item(&insert("important", "Important")?)
+        .item(&insert("caution", "Caution")?)
         .build()?;
     let environments = SubmenuBuilder::new(app, "Environment")
         .item(&insert("theorem", "Theorem")?)

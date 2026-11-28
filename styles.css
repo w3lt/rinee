@@ -20,6 +20,7 @@
   --tip: #059669;
   --warning: #d97706;
   --important: #7c3aed;
+  --caution: #dc2626;
   --tk-kw: #a626a4;
   --tk-str: #2f7d32;
   --tk-num: #b45309;
@@ -569,6 +570,7 @@ kbd.i {
 .b.callout.tip { border-color: var(--tip); background: color-mix(in srgb, var(--tip) 7%, var(--bg)); }
 .b.callout.warning { border-color: var(--warning); background: color-mix(in srgb, var(--warning) 8%, var(--bg)); }
 .b.callout.important { border-color: var(--important); background: color-mix(in srgb, var(--important) 7%, var(--bg)); }
+.b.callout.caution { border-color: var(--caution); background: color-mix(in srgb, var(--caution) 7%, var(--bg)); }
 .callout > .chead {
   font-weight: 700;
   color: var(--note);
@@ -576,6 +578,7 @@ kbd.i {
 .callout.tip > .chead { color: var(--tip); }
 .callout.warning > .chead { color: var(--warning); }
 .callout.important > .chead { color: var(--important); }
+.callout.caution > .chead { color: var(--caution); }
 .b:not(.on) > .chead.untitled::before {
   content: attr(data-name);
 }

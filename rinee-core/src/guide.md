@@ -58,7 +58,7 @@ with `@label`: @sec-math, @tbl-speed. Typing `@` suggests labels
 and bibliography keys.
 
 ::: tip Callouts
-`::: note`, `tip`, `warning` and `important` boxes take an optional title.
+`::: note`, `tip`, `warning`, `important` and `caution` boxes take an optional title.
 :::
 
 ::: theorem Geometric series {#thm-geom}

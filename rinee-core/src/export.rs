@@ -437,6 +437,7 @@ impl Writer<'_> {
             ContainerKind::Tip => "#059669",
             ContainerKind::Warning => "#d97706",
             ContainerKind::Important => "#7c3aed",
+            ContainerKind::Caution => "#dc2626",
             _ => "#8b949e",
         };
         let style = if kind.is_callout() {

@@ -178,6 +178,7 @@ pub enum ContainerKind {
     Tip,
     Warning,
     Important,
+    Caution,
     Theorem,
     Lemma,
     Definition,
@@ -186,11 +187,12 @@ pub enum ContainerKind {
 }
 
 impl ContainerKind {
-    pub const ALL: [ContainerKind; 9] = [
+    pub const ALL: [ContainerKind; 10] = [
         Self::Note,
         Self::Tip,
         Self::Warning,
         Self::Important,
+        Self::Caution,
         Self::Theorem,
         Self::Lemma,
         Self::Definition,
@@ -204,6 +206,7 @@ impl ContainerKind {
             Self::Tip => "tip",
             Self::Warning => "warning",
             Self::Important => "important",
+            Self::Caution => "caution",
             Self::Theorem => "theorem",
             Self::Lemma => "lemma",
             Self::Definition => "definition",
@@ -223,6 +226,7 @@ impl ContainerKind {
             Self::Tip => "Tip",
             Self::Warning => "Warning",
             Self::Important => "Important",
+            Self::Caution => "Caution",
             Self::Theorem => "Theorem",
             Self::Lemma => "Lemma",
             Self::Definition => "Definition",
@@ -234,7 +238,7 @@ impl ContainerKind {
     /// Callouts are boxes; the rest are numbered math environments
     /// (except proofs, which are unnumbered).
     pub fn is_callout(self) -> bool {
-        matches!(self, Self::Note | Self::Tip | Self::Warning | Self::Important)
+        matches!(self, Self::Note | Self::Tip | Self::Warning | Self::Important | Self::Caution)
     }
 }
 

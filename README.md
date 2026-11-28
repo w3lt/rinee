@@ -33,7 +33,7 @@ in place.
 | HTML images | `<img src="logo.png" alt="Logo" width="120">`, as in GitHub READMEs: an image with its `width` and `height` (alone in a paragraph, a figure) |
 | HTML colors | `<span style="color:red">text</span>` (as Typora writes it; `background-color` too) and `<font color="blue">`: the same as rinee's color tags |
 | HTML links | `<a href="https://…">text</a>`, as in GitHub READMEs (a badge `<img>` inside too): an ordinary link |
-| Callouts | `::: note`, `tip`, `warning`, `important`, with an optional title: `::: tip Recommendation` … `:::`; or as GitHub writes them, a quote starting `> [!NOTE]` (`TIP`, `IMPORTANT`, `WARNING`, `CAUTION`, which is a warning), a title after it if you like |
+| Callouts | `::: note`, `tip`, `warning`, `important`, `caution`, with an optional title: `::: tip Recommendation` … `:::`; or as GitHub writes them, a quote starting `> [!NOTE]` (`TIP`, `IMPORTANT`, `WARNING`, `CAUTION`), a title after it if you like |
 | Environments | `::: theorem`, `lemma`, `definition`, `proof`, `example`, numbered and referenceable |
 | Definition lists | A term on its own line, then `: ` and its definition (several may follow); indent further paragraphs 4 spaces |
 | Footnotes | `[^id]` in text, `[^id]: …` anywhere; away from the caret the reference reads as its number, as in the PDF, and shows the note on hover; one with no note is underlined in red (the PDF would drop it); `^[text]` writes a short note in place |
