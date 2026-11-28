@@ -932,8 +932,12 @@ pub fn emoji_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usi
     let code =
         b[..caret].iter().rev().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'+' | b'-')).count();
     let colon = (caret - code).checked_sub(1)?;
+    // A colon first: only then is `colon` sure to start a character.
+    if code < 2 || b[colon] != b':' {
+        return None;
+    }
     let before = src[..colon].chars().next_back();
-    (code >= 2 && b[colon] == b':' && before.is_none_or(|c| !c.is_alphanumeric() && c != ':')).then_some(colon..caret)
+    before.is_none_or(|c| !c.is_alphanumeric() && c != ':').then_some(colon..caret)
 }
 
 /// A formula in the source: all of it (with its `$`s), and the math.
@@ -2136,6 +2140,10 @@ mod tests {
         assert_eq!(at(":+1|").as_deref(), Some(":+1"));
         assert_eq!(at("(:smile_c|").as_deref(), Some(":smile_c"));
         assert_eq!(at("Done :t|"), None);
+        assert_eq!(at("héllo|"), None);
+        assert_eq!(at("世界ab|"), None);
+        assert_eq!(at("é:ok|"), None);
+        assert_eq!(at("— :ok|").as_deref(), Some(":ok"));
         assert_eq!(at("At 10:30|"), None);
         assert_eq!(at("a:bc|"), None);
         assert_eq!(at("Done :tada: |"), None);
