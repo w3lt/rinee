@@ -178,7 +178,10 @@ fn link_defs(lines: &[Line]) -> LinkDefs {
     let mut defs = LinkDefs::new();
     let mut fenced: Option<(char, usize)> = None;
     let mut may_start = true;
-    for &line in lines {
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        i += 1;
         let t = line.text.trim_start();
         if let Some((ch, n)) = fence(t) {
             fenced = match fenced {
@@ -192,9 +195,10 @@ fn link_defs(lines: &[Line]) -> LinkDefs {
         if fenced.is_some() {
             continue;
         }
-        match link_def(line) {
-            Some((label, url, title)) if may_start => {
+        match link_def_at(lines, i - 1) {
+            Some((label, url, title, used)) if may_start => {
                 defs.entry(label).or_insert((url, title));
+                i += used - 1;
             }
             // Not after a paragraph's text; after a heading or a rule, yes.
             _ => may_start = line.is_blank() || atx_heading_line(line) || thematic_break(line).is_some(),
@@ -209,6 +213,22 @@ fn atx_heading_line(line: Line) -> bool {
         let n = l.text.bytes().take_while(|&c| c == b'#').count();
         (1..=6).contains(&n) && (l.text.len() == n || l.text[n..].starts_with([' ', '\t']))
     })
+}
+
+/// The definition at line `i`, its title on the next line if not on its
+/// own (as CommonMark allows): label, URL, title and the lines it takes.
+fn link_def_at(lines: &[Line], i: usize) -> Option<(String, String, Option<String>, usize)> {
+    let (label, url, title) = link_def(lines[i])?;
+    let next = || {
+        let t = lines.get(i + 1)?.block_start()?.text.trim();
+        let quoted = |o: char, c: char| t.len() >= 2 && t.starts_with(o) && t.ends_with(c);
+        (quoted('"', '"') || quoted('\'', '\'') || quoted('(', ')'))
+            .then(|| crate::inline::url_text(&t[1..t.len() - 1]))
+    };
+    match title {
+        None if let Some(t) = next() => Some((label, url, Some(t), 2)),
+        title => Some((label, url, title, 1)),
+    }
 }
 
 /// `[label]: url`, optionally with a quoted title: the label as references
@@ -273,7 +293,7 @@ impl<'a> BlockParser<'a> {
             .or_else(|| self.list(lines, i))
             .or_else(|| self.footnote_def(lines, i))
             .or_else(|| self.table(lines, i))
-            .or_else(|| self.link_def(lines[i]).map(|b| (b, i + 1)))
+            .or_else(|| self.link_def(lines, i))
             .or_else(|| self.def_list(lines, i))
             .unwrap_or_else(|| self.paragraph(lines, i))
     }
@@ -1073,10 +1093,10 @@ impl<'a> BlockParser<'a> {
 
     /// A link reference definition, if `defs` took it (so it starts no
     /// paragraph).
-    fn link_def(&self, line: Line<'a>) -> Option<Block> {
-        let (label, url, _) = link_def(line)?;
-        let span = line.start..line.end();
-        self.defs.contains_key(&label).then_some(Block { kind: BlockKind::LinkDef { label, url }, span })
+    fn link_def(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let (label, url, _, used) = link_def_at(lines, i)?;
+        let span = lines[i].start..lines[i + used - 1].end();
+        self.defs.contains_key(&label).then_some((Block { kind: BlockKind::LinkDef { label, url }, span }, i + used))
     }
 
     /// Where the definitions of a term on line `i` start: the next line, or
@@ -2114,6 +2134,23 @@ mod tests {
         assert!(matches!(&b[4].kind, BlockKind::LinkDef { label, .. } if label == "bar"));
         // After a paragraph's text it is text.
         assert!(matches!(&b[5].kind, BlockKind::Paragraph(_)) && b.len() == 6);
+    }
+
+    #[test]
+    fn link_definition_titles_on_the_next_line() {
+        let src = "[foo]: /foo-url \"foo\"\n[bar]: /bar-url\n  \"bar\"\n[baz]: /baz-url\n\n[foo], [bar], [baz]";
+        let b = blocks(src);
+        assert_eq!(b.len(), 4, "{b:?}");
+        assert_eq!(&src[b[1].span.clone()], "[bar]: /bar-url\n  \"bar\"");
+        let BlockKind::Paragraph(p) = &b[3].kind else { panic!() };
+        let titles: Vec<_> = p
+            .iter()
+            .filter_map(|i| match &i.kind {
+                InlineKind::Link { title, .. } => Some(title.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(titles, [Some("foo".to_owned()), Some("bar".to_owned()), None]);
     }
 
     #[test]
