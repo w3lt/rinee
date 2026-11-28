@@ -45,7 +45,8 @@ struct Ui {
     file_name: RwSignal<String>,
     message: RwSignal<Option<String>>,
     picker: RwSignal<bool>,
-    busy: RwSignal<bool>,
+    /// What a long task under way is doing, shown in the status bar.
+    busy: RwSignal<Option<&'static str>>,
     find: Find,
     outline_open: RwSignal<bool>,
     files_open: RwSignal<bool>,
@@ -1045,10 +1046,10 @@ async fn export_pdf(ui: Ui, again: bool) {
         doc_path: Option<String>,
         out_path: String,
     }
-    ui.busy.set(true);
+    ui.busy.set(Some("Exporting PDF…"));
     let result: Result<Vec<String>, String> =
         tauri::invoke("export_pdf", &Args { markdown, doc_path: doc_path.clone(), out_path: out.clone() }).await;
-    ui.busy.set(false);
+    ui.busy.set(None);
     if result.is_ok() {
         LAST_EXPORT.set(Some((doc_path, out.clone())));
     }
@@ -1076,10 +1077,10 @@ async fn export_image(ui: Ui) {
         doc_path: Option<String>,
         out_path: String,
     }
-    ui.busy.set(true);
+    ui.busy.set(Some("Exporting image…"));
     let result: Result<Vec<String>, String> =
         tauri::invoke("export_png", &Args { markdown, doc_path, out_path: out.clone() }).await;
-    ui.busy.set(false);
+    ui.busy.set(None);
     match result {
         Ok(warnings) if warnings.is_empty() => flash(ui, format!("Exported {}", file_name(Some(&out)))),
         Ok(warnings) => flash(ui, format!("Exported with {} warning(s): {}", warnings.len(), warnings.join("; "))),
@@ -1102,9 +1103,9 @@ async fn print(ui: Ui) {
         title: String,
     }
     let title = file_name(doc_path.as_deref());
-    ui.busy.set(true);
+    ui.busy.set(Some("Preparing to print…"));
     let result: Result<Vec<String>, String> = tauri::invoke("print_pdf", &Args { markdown, doc_path, title }).await;
-    ui.busy.set(false);
+    ui.busy.set(None);
     match result {
         Ok(warnings) if warnings.is_empty() => {}
         Ok(warnings) => flash(ui, format!("Printing with {} warning(s): {}", warnings.len(), warnings.join("; "))),
@@ -1294,7 +1295,10 @@ async fn export_docx(ui: Ui) {
         (ed.text().to_owned(), ed.path().map(str::to_owned))
     };
     let args = Args { markdown: &markdown, doc_path: doc_path.as_deref(), out_path: &out };
-    match tauri::invoke::<_, ()>("export_docx", &args).await {
+    ui.busy.set(Some("Exporting Word…"));
+    let result = tauri::invoke::<_, ()>("export_docx", &args).await;
+    ui.busy.set(None);
+    match result {
         Ok(()) => flash(ui, format!("Exported {}", file_name(Some(&out)))),
         Err(e) => tauri::show_error("Word export failed", &e).await,
     }
@@ -1685,7 +1689,7 @@ pub fn App() -> impl IntoView {
         file_name: RwSignal::new("Untitled".to_owned()),
         message: RwSignal::new(None),
         picker: RwSignal::new(false),
-        busy: RwSignal::new(false),
+        busy: RwSignal::new(None),
         find: Find {
             open: RwSignal::new(false),
             query: RwSignal::new(String::new()),
@@ -2309,7 +2313,7 @@ pub fn App() -> impl IntoView {
                     {move || if ui.status.get().dirty { " • edited" } else { "" }}
                 </span>
                 <span class="status-msg">
-                    {move || if ui.busy.get() { Some("Exporting PDF…".to_owned()) } else { ui.message.get() }}
+                    {move || ui.busy.get().map(str::to_owned).or_else(|| ui.message.get())}
                 </span>
                 <span class="status-count">
                     {move || {
