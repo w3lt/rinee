@@ -408,7 +408,8 @@ fn folder_view(tree: &FileTree, dir: &str, depth: usize, files: RwSignal<FileTre
             view! {
                 <button class="outline-item folder" style=indent.clone() title=sub.clone()
                     aria-expanded=open.to_string() on:click=move |_| toggle_folder(files, target.clone())>
-                    {if open { "▾ " } else { "▸ " }}
+                    // aria-expanded says it; the arrow isn't read out.
+                    <span aria-hidden="true">{if open { "▾ " } else { "▸ " }}</span>
                     {file_name(Some(sub))}
                 </button>
                 {open.then(|| folder_view(tree, sub, depth + 1, files))}
@@ -423,6 +424,7 @@ fn folder_view(tree: &FileTree, dir: &str, depth: usize, files: RwSignal<FileTre
             let target = path.clone();
             view! {
                 <button class="outline-item" class:current=here style=indent.clone() title=path.clone()
+                    aria-current=here.then_some("page")
                     on:click=move |_| if !here { spawn_local(switch_to(target.clone())) }>
                     {file_name(Some(path))}
                 </button>
@@ -2045,6 +2047,7 @@ pub fn App() -> impl IntoView {
                                     view! {
                                         <button class="outline-item" style=indent title=title data-start=start
                                             class:current=move || section.get() == Some(i)
+                                            aria-current=move || (section.get() == Some(i)).then_some("location")
                                             class:drop-before=move || drop_at.get() == Some(Some(start))
                                             on:mousedown=move |ev| {
                                                 ev.prevent_default();

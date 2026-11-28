@@ -595,10 +595,10 @@ try {
     await key("o", { cmd: true, shift: true });
     await sleep(50);
     await expectEq("[...document.querySelectorAll('.outline-item')].map(b => b.textContent).join(' / ')", "1A / 1.1B");
-    await expectEq("document.querySelector('.outline-item.current')?.textContent", "1.1B");
+    await expectEq("document.querySelector('.outline-item.current[aria-current=location]')?.textContent", "1.1B");
     await evaluate("document.querySelector('.outline-item').click()");
     await sleep(30);
-    await expectEq("document.querySelector('.outline-item.current')?.textContent", "1A");
+    await expectEq("document.querySelector('.outline-item.current[aria-current=location]')?.textContent", "1A");
     await type("X");
     await key("o", { cmd: true, shift: true });
     await sleep(30);
@@ -1554,11 +1554,11 @@ try {
     await openFile("/docs/a.md");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
     await sleep(100);
-    const items = await evaluate(`[...document.querySelectorAll(".files .outline-item")].map(b => b.textContent + (b.classList.contains("current") ? "*" : ""))`);
+    const items = await evaluate(`[...document.querySelectorAll(".files .outline-item")].map(b => b.textContent + (b.getAttribute("aria-current") === "page" ? "*" : ""))`);
     await evaluate(`document.querySelectorAll(".files .outline-item")[1].click()`);
     await sleep(150);
     const read = await evaluate("JSON.stringify(__args.read_file)");
-    const now = await evaluate(`[...document.querySelectorAll(".files .outline-item")].map(b => b.classList.contains("current"))`);
+    const now = await evaluate(`[...document.querySelectorAll(".files .outline-item")].map(b => b.getAttribute("aria-current") === "page")`);
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); window.__docs = null`);
     const ok = JSON.stringify(items) === '["a.md*","b.rin"]' && read === JSON.stringify({ path: "/docs/b.rin" })
       && JSON.stringify(now) === "[false,true]";
