@@ -293,6 +293,7 @@ impl<'a> Writer<'a> {
                     let _ = write!(self.out, "$ {body} $\n\n");
                 }
             }
+            BlockKind::Aligned { align: Align::None, blocks } => blocks.iter().for_each(|b| self.block(b)),
             BlockKind::Aligned { align, blocks } => {
                 let _ = write!(self.out, "#align({})[", align.name());
                 self.blocks_content(blocks);
@@ -993,6 +994,7 @@ mod tests {
     #[test]
     fn lists_use_functions() {
         assert_eq!(body("<p align=\"right\">*Me*</p>"), "#align(right)[#emph[Me];];");
+        assert_eq!(body("<div>\n\n*Me*\n\n</div>"), "#emph[Me];");
         assert_eq!(body("<h1 align=\"center\">App</h1>"), "#align(center)[\n= App\n];");
         assert_eq!(
             body("- a\n- [x] b\n  - c\n  - [ ] d"),

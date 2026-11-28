@@ -647,6 +647,7 @@ impl<'a> Writer<'a> {
                 self.body.push_str("</w:p>");
             }
             BlockKind::Quote(inner) => self.blocks(inner, Context { quote: true, ..cx }),
+            BlockKind::Aligned { align: Align::None, blocks } => self.blocks(blocks, cx),
             BlockKind::Aligned { align, blocks } => self.blocks(blocks, Context { align: Some(*align), ..cx }),
             BlockKind::Container { kind, title, blocks, .. } => {
                 // Named as in the PDF: "Theorem 2 (Title)", "Tip: Title". A
@@ -1401,6 +1402,7 @@ mod tests {
     fn headings_paragraphs_and_formatting() {
         let h = document("<h1 align=\"center\">App</h1>");
         assert!(h.contains("<w:pStyle w:val=\"Heading1\"/><w:jc w:val=\"center\"/></w:pPr>"), "{h}");
+        assert!(document("<p>Hi</p>").contains("<w:p><w:r><w:t xml:space=\"preserve\">Hi"));
         let c = document("<div align=\"center\">\n\nHi\n\n</div>");
         assert!(c.contains("<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Hi"), "{c}");
         let d = document(

@@ -376,6 +376,7 @@ impl Writer<'_> {
                 let body = self.res.math(math, true).unwrap_or_else(|| format!("<code>{}</code>", escape(math.trim())));
                 let _ = writeln!(self.out, "<p{id} class=\"math\" style=\"text-align:center\">{body}{n}</p>");
             }
+            BlockKind::Aligned { align: crate::ast::Align::None, blocks } => self.blocks(blocks),
             BlockKind::Aligned { align, blocks } => {
                 let _ = writeln!(self.out, "<div style=\"text-align:{}\">", align.name());
                 self.blocks(blocks);
@@ -750,6 +751,7 @@ mod tests {
     fn lists_callouts_and_footnotes() {
         let head = html("<h1 align=\"center\">App</h1>");
         assert!(head.contains("<h1 id=\"app\" style=\"text-align:center\">1 App</h1>"), "{head}");
+        assert!(html("<p>Plain</p>").starts_with("<p>Plain</p>"), "{}", html("<p>Plain</p>"));
         let centered = html("<p align=\"center\">\n  <b>Hi</b>\n</p>");
         assert!(
             centered.contains("<div style=\"text-align:center\">\n<p><strong>Hi</strong></p>\n</div>"),

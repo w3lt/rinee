@@ -66,7 +66,8 @@ pub enum BlockKind {
     DefList(Vec<DefItem>),
     Table(Table),
     /// `<p align="center">` or `<div align="center">` (or `right`), as
-    /// READMEs center a logo and badges: what it holds, so aligned.
+    /// READMEs center a logo and badges: what it holds, so aligned; or a
+    /// plain `<p>` or `<div>` (`Align::None`), holding it as it is.
     Aligned {
         align: Align,
         blocks: Vec<Block>,

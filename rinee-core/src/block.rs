@@ -494,7 +494,7 @@ impl<'a> BlockParser<'a> {
     }
 
     /// `<p align="center">…</p>` or `<div align="center">…</div>` (or
-    /// `right`, `left`, or a `text-align` style). A `<p>` holds a paragraph,
+    /// `right`, `left`, or a `text-align` style), or neither aligned. A `<p>` holds a paragraph,
     /// closed before a blank line; a `<div>` holds blocks, to the
     /// `</div>` line that matches, or a paragraph closed on its own line.
     /// Otherwise it is text.
@@ -502,7 +502,7 @@ impl<'a> BlockParser<'a> {
         let open = lines[i].block_start()?;
         let (tag, (open_len, attrs)) =
             ["p", "div"].into_iter().find_map(|t| crate::inline::open_tag(open.text, t).map(|o| (t, o)))?;
-        let align = html_align(&attrs)?;
+        let align = html_align(&attrs).unwrap_or(Align::None);
         let close = format!("</{tag}>");
         let rest = open.skip(open_len);
         // Where `close` ends `line`, if it does: the span before it.
@@ -1372,13 +1372,15 @@ mod tests {
         );
         assert_eq!(
             aligned("<div align=\"center\">\n\n# Title\n\nText\n\n<div>\n</div>\n</div>\nx"),
-            a(Align::Center, &["Heading", "Paragraph", "Paragraph"])
+            a(Align::Center, &["Heading", "Paragraph", "Aligned"])
         );
         assert_eq!(aligned("<div style=\"color: red; text-align: center\">x</div>"), a(Align::Center, &["Paragraph"]));
+        // Not aligned: held as it is.
+        assert_eq!(aligned("<p>x</p>"), a(Align::None, &["Paragraph"]));
+        assert_eq!(aligned("<p align=\"justify\">x</p>"), a(Align::None, &["Paragraph"]));
+        assert_eq!(aligned("<div>\n\n- a\n\n</div>"), a(Align::None, &["List"]));
         // No alignment, unclosed, closed after a blank line: text.
         for src in [
-            "<p>x</p>",
-            "<p align=\"justify\">x</p>",
             "<p align=\"center\">\nx",
             "<p align=\"center\">\nx\n\ny</p>",
             "<div align=\"center\">\nno end",
