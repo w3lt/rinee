@@ -921,3 +921,34 @@ kbd.i {
   border-color: color-mix(in srgb, var(--accent) 40%, var(--bg));
   color: var(--accent);
 }
+
+/* Windows High Contrast: backgrounds take the theme's, so what a tint
+   showed (the picked item, a toggle that is on, highlighted text, a found
+   word) is drawn in its system colors instead; swatches keep their color. */
+@media (forced-colors: active) {
+  .completion li.selected,
+  .quick-item.picked,
+  .outline-item.current,
+  .find-opt.active {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  mark.i {
+    forced-color-adjust: none;
+    background: Highlight;
+    background: Mark;
+    color: HighlightText;
+    color: MarkText;
+  }
+  .swatch {
+    forced-color-adjust: none;
+  }
+  ::highlight(find) {
+    text-decoration: underline 2px;
+  }
+  ::highlight(find-current) {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+}

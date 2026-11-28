@@ -1463,6 +1463,24 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  Increase Contrast strengthens faint text; Reduce Motion stops the fade" : `FAIL  contrast/motion (${plain} ${light} ${dark} ${still} ${fades})`);
   }
+  {
+    // Windows High Contrast: a toggle that is on, a picked item and
+    // highlighted text stay visible in the theme's colors.
+    const probe = `(() => {
+      const sys = c => { const d = document.createElement("div"); d.style.color = c; document.body.append(d); const v = getComputedStyle(d).color; d.remove(); return v; };
+      const el = (html) => { const t = document.createElement("div"); t.innerHTML = html; document.body.append(t); const e = t.firstElementChild; const v = getComputedStyle(e).backgroundColor; t.remove(); return v; };
+      const hl = sys("Highlight");
+      return [el('<button class="find-opt active">x</button>') === hl, el('<button class="quick-item picked">x</button>') === hl,
+        el('<button class="outline-item current">x</button>') === hl, el('<mark class="i">x</mark>') !== sys("Canvas"),
+        el('<button class="swatch" style="background:#ff0000"></button>')].join(",");
+    })()`;
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+    const forced = await evaluate(probe);
+    await send("Emulation.setEmulatedMedia", { features: [] });
+    const ok = forced === "true,true,true,true,rgb(255, 0, 0)";
+    results.push(ok);
+    console.log(ok ? "  ok  High Contrast keeps picked items, toggles, highlights and swatches visible" : `FAIL  forced colors (${forced})`);
+  }
 
   console.log("export");
   {
