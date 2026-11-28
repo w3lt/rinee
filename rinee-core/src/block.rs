@@ -742,8 +742,8 @@ impl<'a> BlockParser<'a> {
             || thematic_break(line).is_some()
             || page_break(line).is_some()
             || t.starts_with('>')
-            || list_marker(line).is_some_and(|m| !m.ordered || m.number == 1)
-                && !l.skip(list_marker(line).unwrap().content_offset.min(l.text.len())).is_blank()
+            // The marker's offset counts from `line`, indentation and all.
+            || list_marker(line).is_some_and(|m| (!m.ordered || m.number == 1) && !line.skip(m.content_offset).is_blank())
     }
 }
 
@@ -1146,6 +1146,19 @@ mod tests {
         let BlockKind::List(o) = &b[1].kind else { panic!() };
         assert!(o.ordered);
         assert_eq!(o.items.len(), 2);
+    }
+
+    #[test]
+    fn indented_lists_interrupt_paragraphs() {
+        // The indented marker's text starts after the indentation too; a
+        // letter past ASCII there once split a character.
+        for src in ["Intro\n 1. é", "Intro\n  - 日本", "Intro\n - x"] {
+            let b = blocks(src);
+            assert!(matches!(&b[..], [_, Block { kind: BlockKind::List(_), .. }]), "{src:?}");
+        }
+        // An empty item, or an ordered one not starting at 1, doesn't.
+        assert_eq!(blocks("Intro\n - ").len(), 1);
+        assert_eq!(blocks("Intro\n 2. x").len(), 1);
     }
 
     #[test]
