@@ -35,6 +35,14 @@ pub fn uses_crlf(path: &Path) -> bool {
     head.last() == Some(&b'\r')
 }
 
+/// Whether the file at `path` is UTF-8 starting with a byte order mark, as
+/// some Windows programs write it: saving keeps the mark.
+pub fn starts_with_bom(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 3];
+    fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && head == [0xef, 0xbb, 0xbf]
+}
+
 /// The text `bytes` hold; `None` for binary data.
 fn decode(bytes: Vec<u8>) -> Option<String> {
     let utf16 = |be: bool| {
@@ -565,6 +573,9 @@ mod tests {
         let be: Vec<u8> = [0xfe, 0xff].into_iter().chain("a\r\nb".encode_utf16().flat_map(u16::to_be_bytes)).collect();
         assert!(file("le.md", &le) && file("be.md", &be));
         assert!(!uses_crlf(&dir.join("missing.md")));
+        let p = dir.join("bom.md");
+        fs::write(&p, "\u{feff}# Hi").unwrap();
+        assert!(starts_with_bom(&p) && !starts_with_bom(&dir.join("w.md")) && !starts_with_bom(&dir.join("le.md")));
         fs::remove_dir_all(dir).ok();
     }
 

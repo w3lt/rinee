@@ -62,6 +62,11 @@ fn files_round_trip() {
     std::fs::write(&win, "# Hi\r\n\r\nold\r\n").unwrap();
     call(&w, "write_file", json!({ "path": win, "text": "# Hi\n\nnew\n" })).unwrap();
     assert_eq!(std::fs::read_to_string(&win).unwrap(), "# Hi\r\n\r\nnew\r\n");
+    let bom = dir.join("bom.md");
+    std::fs::write(&bom, "\u{feff}# Hi\n").unwrap();
+    assert_eq!(call(&w, "read_file", json!({ "path": bom })).unwrap()["text"], "# Hi\n");
+    call(&w, "write_file", json!({ "path": bom, "text": "# Hi\n\nnew\n" })).unwrap();
+    assert_eq!(std::fs::read_to_string(&bom).unwrap(), "\u{feff}# Hi\n\nnew\n");
     let unix = dir.join("unix.md");
     std::fs::write(&unix, "# Hi\n").unwrap();
     call(&w, "write_file", json!({ "path": unix, "text": "# Hi\n\nnew\n" })).unwrap();
