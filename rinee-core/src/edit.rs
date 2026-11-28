@@ -1952,6 +1952,9 @@ mod tests {
         assert_eq!(clear("run `l‸s` or `*x*`"), "run l|s or `*x*`");
         assert_eq!(clear("`*x*‸`"), "`*x*|`");
         assert_eq!(clear("plain ‸text"), "plain |text");
+        // HTML tags go as markers do.
+        assert_eq!(clear("a <b>b‸old</b> c"), "a b|old c");
+        assert_eq!(clear("x<SUP>2‸</SUP>"), "x2|");
     }
 
     #[test]

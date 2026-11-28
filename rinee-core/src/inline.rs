@@ -463,6 +463,9 @@ impl<'a> Parser<'a> {
             self.node(InlineKind::HardBreak, i..i + len);
             return i + len;
         }
+        if let Some(end) = self.html_tag(i) {
+            return end;
+        }
         let rest = &self.v[i + 1..];
         if let Some(p) = rest.find(['>', '<', ' ', '\n']).filter(|&p| rest.as_bytes()[p] == b'>') {
             let inner = &rest[..p];
@@ -482,6 +485,38 @@ impl<'a> Parser<'a> {
         }
         self.text(i..i + 1);
         i + 1
+    }
+
+    /// `<b>…</b>` and the other HTML tags for what Markdown marks too
+    /// (any case, no attributes): their content, styled the same way.
+    /// `None` when `i` starts no such tag, or it isn't closed.
+    fn html_tag(&mut self, i: usize) -> Option<usize> {
+        let rest = &self.v[i + 1..];
+        let name_len = rest.bytes().take_while(u8::is_ascii_alphabetic).count();
+        if rest.as_bytes().get(name_len) != Some(&b'>') {
+            return None;
+        }
+        let name = rest[..name_len].to_ascii_lowercase();
+        let kind: fn(Vec<Inline>) -> InlineKind = match name.as_str() {
+            "b" | "strong" => InlineKind::Strong,
+            "i" | "em" => InlineKind::Emph,
+            "s" | "del" | "strike" => InlineKind::Strike,
+            "mark" => InlineKind::Highlight,
+            "sub" => InlineKind::Sub,
+            "sup" => InlineKind::Sup,
+            _ => return None,
+        };
+        let open_end = i + name_len + 2;
+        let close = format!("</{name}>");
+        // Lowercasing ASCII keeps every byte where it was.
+        let close_at = open_end + self.v[open_end..].to_ascii_lowercase().find(&close)?;
+        if close_at == open_end {
+            return None;
+        }
+        let content = Parser { v: &self.v[..close_at], toks: Vec::new(), defs: self.defs }.run(open_end);
+        let end = close_at + close.len();
+        self.node(kind(content), i..end);
+        Some(end)
     }
 
     /// `:shortcode:` naming an emoji, not right after a letter or digit
@@ -867,6 +902,20 @@ mod tests {
         assert_eq!(show(&parse("so $x^2 + 1$ holds")), "so <math x^2 + 1> holds");
         assert_eq!(show(&parse("costs $5 and $6")), "costs $5 and $6");
         assert_eq!(show(&parse("$a*b*c$")), "<math a*b*c>");
+    }
+
+    #[test]
+    fn html_tags_style_their_text() {
+        assert_eq!(
+            show(&parse(
+                "<b>bold</b>, <EM>it *x*</EM>, <del>gone</del>, <mark>hi</mark>, H<sub>2</sub>O, x<sup>2</sup>"
+            )),
+            "<strong bold>, <em it <em x>>, <del gone>, <mark hi>, H<sub 2>O, x<sup 2>"
+        );
+        // Unclosed, empty, unknown or with attributes: text.
+        assert_eq!(show(&parse("a <b>open")), "a <b>open");
+        assert_eq!(show(&parse("<b></b> <u>x</u> <b class=y>z</b>")), "<b></b> <u>x</u> <b class=y>z</b>");
+        assert_eq!(show(&parse("`<b>x</b>` <https://a.org>")), "<code <b>x</b>> <a https://a.org https://a.org>");
     }
 
     #[test]

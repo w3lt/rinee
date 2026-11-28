@@ -757,6 +757,8 @@ mod tests {
     fn emoji_shortcodes_become_emoji() {
         let page = to_html_page(&parse("Shipped :tada:"), &Plain);
         assert!(page.contains("<p>Shipped 🎉</p>"), "{page}");
+        let page = to_html_page(&parse("<b>Bold</b> H<sub>2</sub>O"), &Plain);
+        assert!(page.contains("<p><strong>Bold</strong> H<sub>2</sub>O</p>"), "{page}");
     }
 
     #[test]

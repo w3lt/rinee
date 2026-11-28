@@ -550,6 +550,13 @@ try {
     await type("!");
   }, "Go :tada:!|\n\nnext");
 
+  await test("HTML tags style their text, shown by the caret", "a <b>bold</b> and H<sub>2</sub>O\n\nnext|", async () => {
+    await expectEq("[...document.querySelectorAll('.editor strong, .editor sub')].map(e => e.tagName + ':' + e.innerText).join(' ')", "STRONG:bold SUB:2");
+    await load("a <b>bold</b> and H<sub>2</sub>O\n\nnext", 6);
+    await expectEq("document.querySelector('.editor strong').innerText", "<b>bold</b>");
+    await type("!");
+  }, "a <b>b!|old</b> and H<sub>2</sub>O\n\nnext");
+
   console.log("outline");
   await test("the outline lists sections and jumps to them", "# A\n\ntext\n\n## B\n\nmore|", async () => {
     await key("o", { cmd: true, shift: true });
