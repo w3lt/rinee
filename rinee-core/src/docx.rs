@@ -556,6 +556,20 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// Gives a list's last paragraph, if written tight, a paragraph's room
+    /// below, so the text after the list doesn't touch it. A nested list
+    /// ends inside its item, which goes on.
+    fn end_tight(&mut self, start: usize, cx: Context) {
+        if cx.depth > 0 {
+            return;
+        }
+        let Some(p) = self.body[start..].rfind("<w:p>").map(|p| p + start) else { return };
+        let Some(end) = self.body[p..].find("</w:pPr>").map(|e| e + p) else { return };
+        if let Some(t) = self.body[p..end].find(TIGHT).map(|t| t + p) {
+            self.body.replace_range(t..t + TIGHT.len(), "");
+        }
+    }
+
     fn block(&mut self, b: &Block, cx: Context) {
         let style = if cx.quote {
             Some("Quote")
@@ -674,6 +688,7 @@ impl<'a> Writer<'a> {
                 }
             }
             BlockKind::List(l) => {
+                let start = self.body.len();
                 self.lists.push((l.ordered, l.start, cx.depth));
                 let id = self.lists.len();
                 for item in &l.items {
@@ -689,9 +704,11 @@ impl<'a> Writer<'a> {
                         self.block(b, inner);
                     }
                 }
+                self.end_tight(start, cx);
             }
             // The term in bold, kept with its definitions indented below it.
             BlockKind::DefList(items) => {
+                let start = self.body.len();
                 for it in items {
                     let ppr = paragraph_props(style, Context { item: None, task: None, tight: true, ..cx }, true);
                     let _ = write!(self.body, "<w:p><w:pPr>{ppr}</w:pPr>");
@@ -702,6 +719,7 @@ impl<'a> Writer<'a> {
                         self.blocks(&d.blocks, Context { depth: cx.depth + 1, item: None, task: None, tight, ..cx });
                     }
                 }
+                self.end_tight(start, cx);
             }
             BlockKind::Table(t) => self.table(t, self.numbering.blocks.get(&b.span.start).cloned()),
             // Until they have Word forms of their own: their text.
@@ -1032,6 +1050,9 @@ impl<'a> Writer<'a> {
     }
 }
 
+/// A tight list's spacing, kept off the paragraph that ends it.
+const TIGHT: &str = "<w:spacing w:after=\"40\"/>";
+
 /// A paragraph's properties where `cx` puts it, in schema order.
 fn paragraph_props(style: Option<&str>, cx: Context, keep_next: bool) -> String {
     let mut ppr = String::new();
@@ -1045,7 +1066,7 @@ fn paragraph_props(style: Option<&str>, cx: Context, keep_next: bool) -> String 
         let _ = write!(ppr, "<w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{id}\"/></w:numPr>");
     }
     if cx.tight {
-        ppr.push_str("<w:spacing w:after=\"40\"/>");
+        ppr.push_str(TIGHT);
     }
     if cx.item.is_none() && cx.depth > 0 {
         // A later paragraph of a list item, under its text.
@@ -1332,7 +1353,7 @@ mod tests {
         assert!(s.contains("„Ja“"), "{s}");
         let s = document("API\n: Interface.");
         assert!(s.contains("<w:p><w:pPr><w:keepNext/><w:spacing w:after=\"40\"/></w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">API</w:t></w:r></w:p>"), "{s}");
-        assert!(s.contains("<w:p><w:pPr><w:spacing w:after=\"40\"/><w:ind w:left=\"720\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Interface.</w:t></w:r></w:p>"), "{s}");
+        assert!(s.contains("<w:p><w:pPr><w:ind w:left=\"720\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Interface.</w:t></w:r></w:p>"), "{s}");
         let n = part_of("Fast^[In *tests*.] code.", "word/footnotes.xml");
         assert!(n.contains("<w:footnote w:id=\"1\">"), "{n}");
         assert!(n.contains("<w:rPr><w:i/><w:iCs/></w:rPr><w:t xml:space=\"preserve\">tests</w:t>"), "{n}");
@@ -1364,13 +1385,11 @@ mod tests {
             )),
             "{d}"
         );
-        assert!(
-            d.contains(&format!(
-                "{}<w:spacing w:after=\"40\"/></w:pPr><w:r><w:t xml:space=\"preserve\">deep",
-                num(2, 1)
-            )),
-            "{d}"
-        );
+        // The last line of a tight list has a paragraph's room below it.
+        assert!(d.contains(&format!("{}</w:pPr><w:r><w:t xml:space=\"preserve\">deep", num(2, 1))), "{d}");
+        let t = document("- a\n- b\n\nAfter.");
+        assert!(t.contains("<w:spacing w:after=\"40\"/></w:pPr><w:r><w:t xml:space=\"preserve\">a"), "{t}");
+        assert!(t.contains(&format!("<w:pPr>{}</w:pPr><w:r><w:t xml:space=\"preserve\">b", num(1, 0))), "{t}");
         assert!(d.contains(&format!("<w:pPr>{}</w:pPr><w:r><w:t xml:space=\"preserve\">three", num(3, 0))), "{d}");
         assert!(d.contains("<w:pPr><w:ind w:left=\"720\"/></w:pPr><w:r><w:t xml:space=\"preserve\">more"), "{d}");
         assert!(d.contains("☑ </w:t></w:r><w:r><w:t xml:space=\"preserve\">done"), "{d}");
