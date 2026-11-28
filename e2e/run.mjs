@@ -467,6 +467,14 @@ try {
       ed.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertReplacementText", data: "report", targetRanges: [range], bubbles: true, cancelable: true }));
     })()`);
   }, "The report| is ready.");
+  await test("the system's Font menu underlines and sets superscripts", "a |b| c", async () => {
+    const format = (inputType) => evaluate(`document.querySelector(".editor").dispatchEvent(new InputEvent("beforeinput", { inputType: "${inputType}", bubbles: true, cancelable: true }))`);
+    await format("formatUnderline");
+    await format("formatSuperscript");
+  }, "a <u>^|b|^</u> c");
+  await test("the system's Font menu sets subscripts", "H|2|O", async () => {
+    await evaluate(`document.querySelector(".editor").dispatchEvent(new InputEvent("beforeinput", { inputType: "formatSubscript", bubbles: true, cancelable: true }))`);
+  }, "H~|2|~O");
   await test("brackets are typed in pairs", "See |", async () => {
     await type("[docs](u");
     await key("Backspace");

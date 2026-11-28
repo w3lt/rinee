@@ -1307,6 +1307,11 @@ impl Editor {
             "formatBold" => edit::toggle_wrap(&mut self.buf, "**", "**"),
             "formatItalic" => edit::toggle_wrap(&mut self.buf, "*", "*"),
             "formatStrikeThrough" => edit::toggle_wrap(&mut self.buf, "~~", "~~"),
+            // From the system's Font menu (the right click's, too), as
+            // Format's own items write them.
+            "formatUnderline" => edit::toggle_wrap(&mut self.buf, "<u>", "</u>"),
+            "formatSubscript" => edit::toggle_wrap(&mut self.buf, "~", "~"),
+            "formatSuperscript" => edit::toggle_wrap(&mut self.buf, "^", "^"),
             _ => return,
         }
         self.after_edit();
