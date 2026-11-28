@@ -149,7 +149,27 @@ struct Parser<'a> {
     defs: &'a LinkDefs,
 }
 
-const SPECIAL: &[u8] = b"\\\n`$*_~=^{![]<@:";
+/// The entity `s` starts with (`&copy;`, `&#169;`, `&#xA9;`): its length
+/// and the character it names.
+fn entity_at(s: &str) -> Option<(usize, String)> {
+    // The longest name is 31 letters; a number has at most 7 digits.
+    let end = s.as_bytes().iter().skip(1).take(33).position(|&c| c == b';')? + 2;
+    let raw = &s[..end];
+    if !raw[1..end - 1].bytes().all(|c| c.is_ascii_alphanumeric() || c == b'#') {
+        return None;
+    }
+    match html_escape::decode_html_entities(raw) {
+        std::borrow::Cow::Owned(text) => Some((end, text)),
+        std::borrow::Cow::Borrowed(_) => None,
+    }
+}
+
+/// Whether `s` starts with an entity that would show as its character.
+pub(crate) fn starts_entity(s: &str) -> bool {
+    entity_at(s).is_some()
+}
+
+const SPECIAL: &[u8] = b"\\\n`$*_~=^{![]<@:&";
 
 impl<'a> Parser<'a> {
     /// Parses `v` from `i` on.
@@ -173,6 +193,7 @@ impl<'a> Parser<'a> {
                 b'<' => self.autolink(i),
                 b'@' => self.reference(i),
                 b':' => self.emoji(i),
+                b'&' => self.entity(i),
                 _ => {
                     let end = b[i + 1..].iter().position(|c| SPECIAL.contains(c)).map_or(b.len(), |p| i + 1 + p);
                     self.text(i..end);
@@ -622,6 +643,17 @@ impl<'a> Parser<'a> {
         {
             self.node(InlineKind::Emoji(e.as_str().to_owned()), i..i + 2 + len);
             return i + 2 + len;
+        }
+        self.text(i..i + 1);
+        i + 1
+    }
+
+    /// `&copy;`, `&#169;` or `&#xA9;`: the character it names, as text
+    /// (the source kept to edit). Unknown names stay as written.
+    fn entity(&mut self, i: usize) -> usize {
+        if let Some((end, text)) = entity_at(&self.v[i..]) {
+            self.node(InlineKind::Text(text), i..i + end);
+            return i + end;
         }
         self.text(i..i + 1);
         i + 1
@@ -1212,6 +1244,19 @@ mod tests {
         assert_eq!(show(&parse("at 10:30:00 or x:tada:")), "at 10:30:00 or x:tada:");
         assert_eq!(show(&parse("`:tada:`")), "<code :tada:>");
         assert_eq!(show(&parse("Note: see :")), "Note: see :");
+    }
+
+    #[test]
+    fn entities_are_characters() {
+        let src = "a&nbsp;b &copy; &#169;&#xA9; &lt;3 &amp;lt;";
+        assert_eq!(show(&parse(src)), "a\u{a0}b © ©© <3 &lt;");
+        // Each covers its source, to edit as written.
+        assert_eq!(parse("&nbsp;")[0].span, 0..6);
+        // Unknown, unended or spaced: as written; in code: as written.
+        for src in ["&bogus; AT&T &#0; & amp; &nbsp", "&a b;", "&#xZZ;"] {
+            assert_eq!(show(&parse(src)), src);
+        }
+        assert_eq!(show(&parse("`&amp;`")), "<code &amp;>");
     }
 
     #[test]

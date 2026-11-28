@@ -501,8 +501,12 @@ fn collapse(t: &str) -> String {
 fn escape(t: &str) -> String {
     let mut out = String::with_capacity(t.len());
     let mut prev: Option<char> = None;
-    for c in t.chars() {
+    for (i, c) in t.char_indices() {
         let starts_word = prev.is_none_or(|p| !p.is_alphanumeric());
+        // `&copy;` written out stays so, not ©.
+        if c == '&' && crate::inline::starts_entity(&t[i..]) {
+            out.push('\\');
+        }
         if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '$' | '<' | '{' | '~' | '^') || (c == '@' && starts_word) {
             out.push('\\');
         }
@@ -711,6 +715,18 @@ mod tests {
         assert_eq!(
             to_markdown(&html),
             "Ship **today** or *never*, see [the plan](https://x.org/a%20b) and `cargo test`."
+        );
+    }
+
+    #[test]
+    fn entity_text_stays_as_written() {
+        // A page that shows "&copy;" pastes it so, not as ©.
+        let html = [el("p", vec![t("Write &copy; or AT&T; ©")])];
+        let md = to_markdown(&html);
+        assert_eq!(md, "Write \\&copy; or AT&T; ©");
+        assert_eq!(
+            crate::ast::plain_text(&crate::inline::parse_inlines(&md, std::slice::from_ref(&(0..md.len())))),
+            "Write &copy; or AT&T; ©"
         );
     }
 
