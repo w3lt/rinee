@@ -694,9 +694,11 @@ impl<'a> Writer<'a> {
                 for item in &l.items {
                     for (j, b) in item.blocks.iter().enumerate() {
                         let first = j == 0;
+                        // A task's box stands where its bullet would.
+                        let bullet = first && !(item.task.is_some() && !l.ordered);
                         let inner = Context {
                             depth: cx.depth + 1,
-                            item: first.then_some((id, cx.depth)),
+                            item: bullet.then_some((id, cx.depth)),
                             task: if first { item.task } else { None },
                             tight: l.tight,
                             ..cx
@@ -917,10 +919,15 @@ impl<'a> Writer<'a> {
         if !ppr.is_empty() {
             let _ = write!(self.body, "<w:pPr>{ppr}</w:pPr>");
         }
-        match cx.task {
-            Some(true) => run(&mut self.body, "☑ ", &Fmt::default()),
-            Some(false) => run(&mut self.body, "☐ ", &Fmt::default()),
-            None => {}
+        if let Some(done) = cx.task {
+            let mark = if done { "☑" } else { "☐" };
+            if cx.item.is_some() {
+                // After a number.
+                run(&mut self.body, &format!("{mark} "), &Fmt::default());
+            } else {
+                run(&mut self.body, mark, &Fmt::default());
+                self.body.push_str("<w:r><w:tab/></w:r>");
+            }
         }
         self.inlines(inl, &Fmt::default());
         self.body.push_str("</w:p>");
@@ -1069,8 +1076,10 @@ fn paragraph_props(style: Option<&str>, cx: Context, keep_next: bool) -> String 
         ppr.push_str(TIGHT);
     }
     if cx.item.is_none() && cx.depth > 0 {
-        // A later paragraph of a list item, under its text.
-        let _ = write!(ppr, "<w:ind w:left=\"{}\"/>", 720 * cx.depth);
+        // A later paragraph of a list item, under its text; or a task, its
+        // box hanging where the bullet would.
+        let hang = if cx.task.is_some() { " w:hanging=\"360\"" } else { "" };
+        let _ = write!(ppr, "<w:ind w:left=\"{}\"{hang}/>", 720 * cx.depth);
     }
     ppr
 }
@@ -1392,7 +1401,17 @@ mod tests {
         assert!(t.contains(&format!("<w:pPr>{}</w:pPr><w:r><w:t xml:space=\"preserve\">b", num(1, 0))), "{t}");
         assert!(d.contains(&format!("<w:pPr>{}</w:pPr><w:r><w:t xml:space=\"preserve\">three", num(3, 0))), "{d}");
         assert!(d.contains("<w:pPr><w:ind w:left=\"720\"/></w:pPr><w:r><w:t xml:space=\"preserve\">more"), "{d}");
-        assert!(d.contains("☑ </w:t></w:r><w:r><w:t xml:space=\"preserve\">done"), "{d}");
+        // A task's box hangs where its bullet would be; a numbered one
+        // keeps its number.
+        assert!(
+            d.contains(
+                "<w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr><w:r><w:t xml:space=\"preserve\">☑</w:t>\
+                 </w:r><w:r><w:tab/></w:r><w:r><w:t xml:space=\"preserve\">done"
+            ),
+            "{d}"
+        );
+        let t = document("1. [ ] call\n");
+        assert!(t.contains(&format!("{}</w:pPr><w:r><w:t xml:space=\"preserve\">☐ </w:t>", num(1, 0))), "{t}");
         let quoted = document("- > a\n  >\n  > b\n");
         assert_eq!(quoted.matches("<w:numPr>").count(), 1, "{quoted}");
         let n = part("word/numbering.xml");
