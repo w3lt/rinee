@@ -1999,6 +1999,21 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  a sidebar's edge drags to another width, remembered" : `FAIL  sidebar width (${[w0, dragged, saved, arrowed, reset, narrowest]})`);
   }
+  {
+    // The status bar's button shows and hides the Files sidebar, its state told.
+    const state = () => evaluate("JSON.stringify([!!document.querySelector('nav.files'), document.querySelector('.status-sidebar').getAttribute('aria-pressed')])");
+    const before = await state();
+    await evaluate("document.querySelector('.status-sidebar').click()");
+    await sleep(50);
+    const shown = await state();
+    const remembered = await evaluate("localStorage.getItem('rinee.files')");
+    await evaluate("document.querySelector('.status-sidebar').click()");
+    await sleep(50);
+    const hidden = await state();
+    const ok = before === '[false,"false"]' && shown === '[true,"true"]' && remembered === "1" && hidden === '[false,"false"]';
+    results.push(ok);
+    console.log(ok ? "  ok  the status bar's button shows and hides the Files sidebar" : `FAIL  sidebar button (${[before, shown, remembered, hidden]})`);
+  }
 
   console.log("help");
   {

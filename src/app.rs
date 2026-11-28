@@ -2407,6 +2407,19 @@ pub fn App() -> impl IntoView {
                 })
             }}
             <footer class="status">
+                // The Files sidebar, shown or hidden as View › Files does.
+                <button class="status-sidebar" class:on=move || ui.files_open.get()
+                    aria-pressed=move || if ui.files_open.get() { "true" } else { "false" }
+                    aria-label="Files sidebar"
+                    title=move || if ui.files_open.get() { "Hide the Files sidebar (⇧⌘F)" } else { "Show the Files sidebar (⇧⌘F)" }
+                    on:mousedown=|ev| ev.prevent_default()
+                    on:click=move |_| on_menu(ui, "toggle_files")>
+                    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                        <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor"/>
+                        <path d="M6 2.5v11" stroke="currentColor"/>
+                        <path class="status-sidebar-fill" d="M2.5 4.5h2.5v7H2.5z" fill="currentColor"/>
+                    </svg>
+                </button>
                 <span class="status-file">
                     {move || ui.file_name.get()}
                     {move || if ui.status.get().dirty { " • edited" } else { "" }}

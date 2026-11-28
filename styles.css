@@ -766,6 +766,24 @@ kbd.i {
   user-select: none;
   -webkit-user-select: none;
 }
+/* Shows or hides the Files sidebar; filled while it is shown. */
+.status-sidebar {
+  display: flex;
+  margin: -2px 0 -2px -6px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.status-sidebar:hover {
+  color: var(--fg);
+  background: var(--code-bg);
+}
+.status-sidebar:not(.on) .status-sidebar-fill {
+  opacity: 0;
+}
 .status-msg {
   flex: 1;
   text-align: center;
