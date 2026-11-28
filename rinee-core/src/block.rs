@@ -251,6 +251,7 @@ impl<'a> BlockParser<'a> {
             .or_else(|| self.html_table(lines, i))
             .or_else(|| self.html_pre(lines, i))
             .or_else(|| self.html_list(lines, i))
+            .or_else(|| self.html_definitions(lines, i))
             .or_else(|| self.heading(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| self.html_heading(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| thematic_break(lines[i]).map(|b| (b, i + 1)))
@@ -576,6 +577,75 @@ impl<'a> BlockParser<'a> {
             return None;
         }
         Some((Block { kind: BlockKind::List(list), span: lines[i].start..lines[j].end() }, j + 1))
+    }
+
+    /// `<dl>` of `<dt>` terms, each with the `<dd>` definitions after it:
+    /// a definition list, each a paragraph of what it holds. It ends on
+    /// the line `</dl>` ends; unclosed, holding a `<dl>`, a definition
+    /// before any term, or text outside them, it is text.
+    fn html_definitions(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let open = lines[i].block_start()?;
+        let (open_len, _) = crate::inline::open_tag(open.text, "dl")?;
+        let close_line =
+            (i..lines.len()).find(|&j| lines[j].text.trim_end().to_ascii_lowercase().ends_with("</dl>"))?;
+        let start = open.start + open_len;
+        let end = lines[close_line].start + lines[close_line].text.trim_end().len() - "</dl>".len();
+        if start > end {
+            return None;
+        }
+        // Lowercasing ASCII keeps every byte where it was.
+        let lower = self.src[start..end].to_ascii_lowercase();
+        if lower.contains("<dl") {
+            return None;
+        }
+        let tags: Vec<usize> = lower
+            .match_indices('<')
+            .map(|(p, _)| p)
+            .filter(|&p| tag_at(&lower, p, "<dt") || tag_at(&lower, p, "<dd"))
+            .collect();
+        if tags.first().is_none_or(|&f| !lower[..f].trim().is_empty() || !tag_at(&lower, f, "<dt")) {
+            return None;
+        }
+        let mut items: Vec<DefItem> = Vec::new();
+        for (k, &s) in tags.iter().enumerate() {
+            let next = tags.get(k + 1).copied().unwrap_or(lower.len());
+            let name = if tag_at(&lower, s, "<dt") { "dt" } else { "dd" };
+            let (marker_len, _) = crate::inline::open_tag(&self.src[start + s..start + next], name)?;
+            let from = s + marker_len;
+            let close = format!("</{name}>");
+            let to = lower[from..next].find(&close).map_or(next, |e| from + e);
+            if to < next && !lower[to + close.len()..next].trim().is_empty() {
+                return None;
+            }
+            // What it holds, line by line, trimmed.
+            let mut pieces = Vec::new();
+            let mut at = start + from;
+            for part in self.src[start + from..start + to].split('\n') {
+                let span = Line { start: at, text: part }.trimmed_span();
+                if !span.is_empty() {
+                    pieces.push(span);
+                }
+                at += part.len() + 1;
+            }
+            let para = match (pieces.first(), pieces.last()) {
+                (Some(f), Some(l)) => {
+                    Some(Block { kind: BlockKind::Paragraph(self.inlines(&pieces)), span: f.start..l.end })
+                }
+                _ => None,
+            };
+            if name == "dt" {
+                let empty = start + from..start + from;
+                let term = para.unwrap_or(Block { kind: BlockKind::Paragraph(Vec::new()), span: empty });
+                items.push(DefItem { term, defs: Vec::new() });
+            } else {
+                let marker = start + s..start + from;
+                let blocks: Vec<Block> = para.into_iter().collect();
+                let span = marker.start..blocks.last().map_or(marker.end, |b| b.span.end);
+                items.last_mut()?.defs.push(Definition { span, marker, blocks });
+            }
+        }
+        let span = lines[i].start..lines[close_line].end();
+        Some((Block { kind: BlockKind::DefList(items), span }, close_line + 1))
     }
 
     /// The `<ul>` or `<ol>` at `at`: its list, and where its close tag
@@ -1384,7 +1454,7 @@ fn trailing_label_all(after: &str) -> Option<Option<String>> {
 
 /// Whether `lower` has the tag `<name` (not a longer name) at `p`.
 fn tag_at(lower: &str, p: usize, name: &str) -> bool {
-    lower[p..].starts_with(name)
+    lower.as_bytes()[p..].starts_with(name.as_bytes())
         && lower.as_bytes().get(p + name.len()).is_none_or(|&c| c == b'>' || c == b'/' || c.is_ascii_whitespace())
 }
 
@@ -1765,6 +1835,29 @@ mod tests {
             "<ul><li>a</li></ol>",
         ] {
             assert!(!matches!(blocks(src)[0].kind, BlockKind::List(_)), "{src}");
+        }
+    }
+
+    #[test]
+    fn html_definition_lists() {
+        let src = "<dl>\n  <dt><b>rinee</b></dt>\n  <dd>An editor.</dd>\n  <dd>\n    Free.\n  </dd>\n  <dt>Typst<dd>Its engine\n</dl>\nAfter";
+        let b = blocks(src);
+        assert_eq!(b.len(), 2, "{b:?}");
+        let BlockKind::DefList(items) = &b[0].kind else { panic!("{b:?}") };
+        assert_eq!(items.len(), 2);
+        assert_eq!(&src[items[0].term.span.clone()], "<b>rinee</b>");
+        let defs: Vec<_> = items[0].defs.iter().map(|d| &src[d.blocks[0].span.clone()]).collect();
+        assert_eq!(defs, ["An editor.", "Free."]);
+        assert_eq!(&src[items[0].defs[0].marker.clone()], "<dd>");
+        assert_eq!(&src[items[1].defs[0].blocks[0].span.clone()], "Its engine");
+        // Unclosed, nested, a definition first, or text outside: text.
+        // Letters of more than a byte, anywhere.
+        assert!(matches!(blocks("<dl><dt>日</dt><dd>é</dd></dl>")[0].kind, BlockKind::DefList(_)));
+        assert!(!matches!(blocks("<dl>\n<sup>é</dl>")[0].kind, BlockKind::DefList(_)));
+        for src in
+            ["<dl>\n<dt>a", "<dl><dt>a<dl></dl></dt></dl>", "<dl><dd>a</dd></dl>", "<dl>x<dt>a</dt></dl>", "<dl></dl>"]
+        {
+            assert!(!matches!(blocks(src)[0].kind, BlockKind::DefList(_)), "{src}");
         }
     }
 

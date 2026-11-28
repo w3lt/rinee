@@ -471,6 +471,24 @@ impl Renderer<'_> {
                 }
                 self.gap(pos..b.span.end, Gap::Plain);
             }
+            // Written with tags: those hidden.
+            BlockKind::DefList(items) if self.src[b.span.clone()].trim_start().starts_with('<') => {
+                let mut pos = b.span.start;
+                for it in items {
+                    self.gap(pos..it.term.span.start, Gap::Marker);
+                    self.block(&it.term, false);
+                    pos = it.term.span.end;
+                    for d in &it.defs {
+                        self.gap(pos..d.span.start, Gap::Marker);
+                        let _ = write!(self.out, "<span class=\"dd{}\">", self.on(&d.span));
+                        self.run(d.marker.clone(), "mk");
+                        self.blocks(&d.blocks, d.marker.end..d.span.end, Gap::Plain);
+                        self.out.push_str("</span>");
+                        pos = d.span.end;
+                    }
+                }
+                self.gap(pos..b.span.end, Gap::MarkerLines);
+            }
             BlockKind::DefList(items) => {
                 let mut pos = b.span.start;
                 for it in items {
@@ -1185,6 +1203,7 @@ mod tests {
             "<a name=\"top\"></a>\n\n## <a id=\"i\"></a>In\n\n[up](#top)",
             "<table>\n<tr><th>A</th><th>B</th></tr>\n<tr><td colspan=2>*x*</td></tr>\n</table>\n\nz",
             "<center>\n\n**c**\n\n</center>\n\n<center>x</center>",
+            "<dl>\n  <dt>T *t*</dt>\n  <dd>d</dd>\n  <dd></dd>\n<dt></dt>\n</dl>",
             "<ol start=2>\n  <li>a *b*</li>\n  <li>\n    c\n  </li>\n</ol>\n\n<ul><li>x</li><li></li></ul>",
             "<ul>\n  <li>a\n    <ul>\n      <li>b</li>\n    </ul>\n  </li>\n</ul>",
             "<blockquote>\n\n> q\n\n- l\n\n</blockquote>\n\n<blockquote>one\ntwo</blockquote>",

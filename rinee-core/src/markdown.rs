@@ -174,6 +174,8 @@ impl Writer<'_> {
                         edits.push((span, String::new()));
                     }
                 }
+                // GitHub shows an HTML <dl> as it is.
+                BlockKind::DefList(_) if self.src[b.span.clone()].trim_start().starts_with('<') => {}
                 BlockKind::DefList(items) => {
                     for it in items {
                         self.definitions(it, edits);
@@ -516,6 +518,9 @@ mod tests {
 
     #[test]
     fn definition_lists_and_equation_labels() {
+        // GitHub shows an HTML <dl> itself.
+        let dl = "<dl>\n<dt>A</dt>\n<dd>B</dd>\n</dl>\n";
+        assert_eq!(md(dl), dl);
         assert_eq!(
             md("Latency\n: The ==delay==.\n\n    More on it.\n: Or a wait.\n\nNext.\n"),
             "**Latency**\n\nThe <mark>delay</mark>.\n\nMore on it.\n\nOr a wait.\n\nNext.\n"
