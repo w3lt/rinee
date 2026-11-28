@@ -444,7 +444,7 @@ fn folder_view(tree: &FileTree, dir: &str, depth: usize, files: RwSignal<FileTre
             let target = sub.clone();
             view! {
                 <button class="outline-item folder" style=indent.clone() title=sub.clone()
-                    aria-expanded=open.to_string() on:click=move |_| toggle_folder(files, target.clone())>
+                    aria-expanded=open.to_string() tabindex="-1" on:click=move |_| toggle_folder(files, target.clone())>
                     // aria-expanded says it; the arrow isn't read out.
                     <span aria-hidden="true">{if open { "▾ " } else { "▸ " }}</span>
                     {file_name(Some(sub))}
@@ -462,6 +462,10 @@ fn folder_view(tree: &FileTree, dir: &str, depth: usize, files: RwSignal<FileTre
             view! {
                 <button class="outline-item" class:current=here style=indent.clone() title=path.clone()
                     aria-current=here.then_some("page")
+                    // The panel's one stop for Tab, the arrows going on from
+                    // there: WebKit's Tab passes over buttons, but not one
+                    // given a tabindex.
+                    tabindex=if here { "0" } else { "-1" }
                     on:click=move |_| if !here { spawn_local(switch_to(target.clone())) }>
                     {file_name(Some(path))}
                 </button>
@@ -2169,6 +2173,9 @@ pub fn App() -> impl IntoView {
                                         <button class="outline-item" style=indent title=title data-start=start
                                             class:current=move || section.get() == Some(i)
                                             aria-current=move || (section.get() == Some(i)).then_some("location")
+                                            // As in the Files panel: Tab's one stop, the current section
+                                            // (or the first, above them all).
+                                            tabindex=move || if section.get().unwrap_or(0) == i { "0" } else { "-1" }
                                             class:drop-before=move || drop_at.get() == Some(Some(start))
                                             on:mousedown=move |ev| {
                                                 ev.prevent_default();

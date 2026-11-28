@@ -654,6 +654,8 @@ try {
   await test("the outline moves between headings from the keyboard", "# A\n\n## B\n\n# C\n\nend|", async () => {
     await key("o", { cmd: true, shift: true });
     await sleep(50);
+    // Tab's one stop in it is the section the caret is in.
+    await expectEq("[...document.querySelectorAll('.outline-item')].map(b => b.tabIndex).join()", "-1,-1,0");
     await evaluate("document.querySelector('.outline-item').focus()");
     const at = "document.activeElement.textContent + ':' + getComputedStyle(document.activeElement).outlineStyle";
     await key("ArrowDown");
@@ -1704,8 +1706,10 @@ try {
     await sleep(100);
     const focused = () => evaluate("document.activeElement.textContent.trim()");
     const count = () => evaluate("document.querySelectorAll('.files .outline-item').length");
+    // Tab's one stop in the panel is the document open.
+    const stops = await evaluate("[...document.querySelectorAll('.files .outline-item')].map(b => b.tabIndex).join()");
     await evaluate(`document.querySelector(".files .folder").focus()`);
-    const seen = [];
+    const seen = [stops];
     await key("ArrowRight");
     await sleep(100);
     seen.push(await count());
@@ -1723,7 +1727,7 @@ try {
     seen.push(await count(), await focused());
     const text = await evaluate("wasmBindings.rinee_text()");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); window.__folders = null`);
-    const ok = JSON.stringify(seen) === JSON.stringify([3, "c.md", "solid", "+ New Document", "a.md", "▾ notes", 2, "▸ notes"]) && text === "Text";
+    const ok = JSON.stringify(seen) === JSON.stringify(["-1,0", 3, "c.md", "solid", "+ New Document", "a.md", "▾ notes", 2, "▸ notes"]) && text === "Text";
     results.push(ok);
     console.log(ok ? "  ok  the Files panel moves and opens folders from the keyboard" : `FAIL  Files keys (${JSON.stringify(seen)} ${JSON.stringify(text)})`);
   }
