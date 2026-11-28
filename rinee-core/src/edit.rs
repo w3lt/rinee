@@ -524,7 +524,9 @@ pub fn move_section(buf: &mut Buffer, doc: &Document, up: bool) -> bool {
         earlier.truncate(earlier.len() - newlines(&earlier));
         earlier.push_str(&"\n".repeat(at_end));
     }
-    let caret = if up { a + (caret - b) } else { a + later.len() + (caret - a) };
+    // Its offset in its own section, which may have lost blank lines at its
+    // end (a caret on one stays at the section's end, inside the text).
+    let caret = if up { a + (caret - b).min(later.len()) } else { a + later.len() + (caret - a).min(earlier.len()) };
     let text = format!("{later}{earlier}");
     buf.replace_with_selection(a..stop, &text, Selection::caret(caret), EditKind::Other);
     true
@@ -1715,6 +1717,10 @@ mod tests {
         // A heading-like line in code is not a heading.
         let code = "# A\n\n```\n# not\n```\n\n# B‸\n";
         assert_eq!(up(code), "# B|\n\n# A\n\n```\n# not\n```\n");
+        // A caret on a blank line the move takes away stays at its section's
+        // end, inside the text (once past it, a crash).
+        assert_eq!(down("# A\n‸\n# B é"), "# B é\n\n# A|");
+        assert_eq!(up("# A\n\n# B é\n‸\n# C"), "# B é\n|\n# A\n\n# C");
     }
 
     #[test]
