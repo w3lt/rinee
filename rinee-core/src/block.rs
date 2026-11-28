@@ -249,6 +249,7 @@ impl<'a> BlockParser<'a> {
             .or_else(|| self.details(lines, i))
             .or_else(|| self.aligned(lines, i))
             .or_else(|| self.html_table(lines, i))
+            .or_else(|| self.html_pre(lines, i))
             .or_else(|| self.heading(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| self.html_heading(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| thematic_break(lines[i]).map(|b| (b, i + 1)))
@@ -556,6 +557,43 @@ impl<'a> BlockParser<'a> {
         let para = Block { kind: BlockKind::Paragraph(self.inlines(&pieces)), span: first..last };
         let kind = BlockKind::Aligned { align, blocks: vec![para] };
         Some((Block { kind, span: lines[i].start..lines[end].end() }, end + 1))
+    }
+
+    /// `<pre>…</pre>` (or `<pre><code>…</code></pre>`), as READMEs set
+    /// out text as written: a code block of what it holds, its entities
+    /// the characters they name. It ends at the line `</pre>` ends; with
+    /// other tags inside, it is text.
+    fn html_pre(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        const CLOSE: &str = "</pre>";
+        let open = lines[i].block_start()?;
+        let (open_len, _) = crate::inline::open_tag(open.text, "pre")?;
+        let close = (i..lines.len()).find(|&j| lines[j].text.trim_end().to_ascii_lowercase().ends_with(CLOSE))?;
+        let mut span = open.start + open_len..lines[close].start + lines[close].text.trim_end().len() - CLOSE.len();
+        if span.start > span.end {
+            return None;
+        }
+        // Lowercasing ASCII keeps every byte where it was.
+        let lower = self.src[span.clone()].to_ascii_lowercase();
+        if let Some((n, _)) = crate::inline::open_tag(&lower, "code")
+            && lower.ends_with("</code>")
+            && n <= lower.len() - "</code>".len()
+        {
+            span = span.start + n..span.end - "</code>".len();
+        }
+        // A line break just inside the tags is not the text's.
+        if self.src[span.clone()].starts_with('\n') {
+            span.start += 1;
+        }
+        if span.start < span.end && self.src[span.clone()].ends_with('\n') {
+            span.end -= 1;
+        }
+        let raw = &self.src[span.clone()];
+        if raw.contains('<') {
+            return None;
+        }
+        let code = html_escape::decode_html_entities(raw).into_owned();
+        let kind = BlockKind::CodeBlock { lang: String::new(), code, code_span: span };
+        Some((Block { kind, span: lines[i].start..lines[close].end() }, close + 1))
     }
 
     /// An HTML `<table>`, as READMEs lay out a grid: its `<tr>` rows of
@@ -1548,6 +1586,25 @@ mod tests {
             ["<table>\n<tr><td>a</td></tr>", "<table>\n</table>", "<table><tr><td><table></table></td></tr></table>"]
         {
             assert!(!matches!(blocks(src)[0].kind, BlockKind::Table(_)), "{src}");
+        }
+    }
+
+    #[test]
+    fn html_pre_is_code() {
+        for (src, want) in [
+            ("<pre>\n  a &lt; b\n    c\n</pre>\nAfter", "  a < b\n    c"),
+            ("<pre><code class=\"x\">one</code></pre>", "one"),
+            ("<PRE>x\ny</PRE>", "x\ny"),
+        ] {
+            let b = blocks(src);
+            let BlockKind::CodeBlock { code, code_span, .. } = &b[0].kind else { panic!("{src}: {b:?}") };
+            assert_eq!(code, want, "{src}");
+            assert_eq!(html_escape::decode_html_entities(&src[code_span.clone()]), want);
+        }
+        assert_eq!(blocks("<pre>\nx\n</pre>\nAfter").len(), 2);
+        // Unclosed, or with tags inside: text.
+        for src in ["<pre>\nx", "<pre><b>x</b></pre>"] {
+            assert!(!matches!(blocks(src)[0].kind, BlockKind::CodeBlock { .. }), "{src}");
         }
     }
 

@@ -73,6 +73,8 @@ const PIECES: &[&str] = &[
     "&nbsp;",
     "<code>",
     "<small>",
+    "<pre>",
+    "</pre>\n",
     "</small>",
     "</code>",
     "&#x1F600;",
