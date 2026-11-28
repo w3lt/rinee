@@ -530,6 +530,18 @@ try {
     await expectEq("document.querySelectorAll('.completion').length", 0);
   }, linkDoc + "[the plan](#next-steps‸)");
 
+  await test("typing :shortcode suggests emoji, Enter takes one", "Done ‸", async () => {
+    await type(":tad");
+    await sleep(80);
+    await expectEq("document.querySelector('.completion li')?.textContent", "🎉:tada:");
+    await key("Enter");
+    await sleep(30);
+    await expectEq("document.querySelectorAll('.completion').length", 0);
+    await type(" At 10:30");
+    await sleep(30);
+    await expectEq("document.querySelectorAll('.completion').length", 0);
+  }, "Done 🎉 At 10:30‸");
+
   console.log("outline");
   await test("the outline lists sections and jumps to them", "# A\n\ntext\n\n## B\n\nmore|", async () => {
     await key("o", { cmd: true, shift: true });

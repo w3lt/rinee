@@ -1031,8 +1031,8 @@ impl Editor {
 
     // ---- reference completion ----
 
-    /// Offers labels when the caret ends a reference being typed, and
-    /// headings when it ends a `#` link.
+    /// Offers labels when the caret ends a reference being typed, headings
+    /// when it ends a `#` link, and emoji when it ends a `:shortcode`.
     fn update_completion(&mut self) {
         let sel = self.buf.selection();
         self.parse();
@@ -1043,11 +1043,17 @@ impl Editor {
                 (r, items)
             });
             // After `](#`, the headings a link can go to.
-            reference.or_else(|| {
-                let r = edit::anchor_prefix(text, &self.doc, sel.head)?;
-                let items = outline::anchor_suggestions(&self.doc, &text[r.clone()]);
-                Some((r, items))
-            })
+            reference
+                .or_else(|| {
+                    let r = edit::anchor_prefix(text, &self.doc, sel.head)?;
+                    let items = outline::anchor_suggestions(&self.doc, &text[r.clone()]);
+                    Some((r, items))
+                })
+                .or_else(|| {
+                    // Replaced, colon and all, by the emoji itself.
+                    let r = edit::emoji_prefix(text, &self.doc, sel.head)?;
+                    Some((r.clone(), rinee_core::emoji::suggestions(&text[r.start + 1..r.end])))
+                })
         });
         self.completion = found.flatten().and_then(|(range, items)| {
             let prefix = &self.buf.text()[range.clone()];
