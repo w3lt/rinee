@@ -1326,6 +1326,15 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "heading_down" })`);
     await evaluate(`__listeners["menu"][0]({ payload: "heading_up" })`);
   }, "##### Plan|");
+  for (const [name, start, id, end] of [
+    ["Heading 2 on an underlined heading writes it with #s", "Tit|le\n=====\n\nnext", "heading_2", "## Tit|le\n\nnext"],
+    ["Increase Heading Level on an underlined heading", "Tit|le\n---\n\nnext", "heading_up", "# Tit|le\n\nnext"],
+  ]) {
+    await test(name, start, async () => {
+      await evaluate(`__listeners["menu"][0]({ payload: "${id}" })`);
+      await sleep(30);
+    }, end);
+  }
 
   {
     const src = "# Plan\n\nShip **today**.";

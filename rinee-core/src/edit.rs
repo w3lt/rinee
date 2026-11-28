@@ -239,6 +239,30 @@ pub fn set_heading(buf: &mut Buffer, level: u8) {
         buf.replace_with_selection(ls..ls + end, &replacement, new_sel, EditKind::Other);
         return;
     }
+    if let Some((span, _)) = setext_heading_at(src, sel.head) {
+        // Underlined: its text, on one line, gets the `#`s instead.
+        let under = span.start + src[span.clone()].rfind('\n').unwrap_or(0);
+        // Later lines lose the quote or list indentation the underline has.
+        let underline = &src[under + 1..span.end];
+        let inset = &underline[..underline.find(['=', '-']).unwrap_or(0)];
+        let text = src[span.start..under]
+            .lines()
+            .enumerate()
+            .map(
+                |(i, l)| {
+                    if i == 0 { l } else { l.strip_prefix(inset).or(l.strip_prefix(inset.trim_end())).unwrap_or(l) }
+                },
+            )
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let prefix = if level == 0 { String::new() } else { format!("{} ", "#".repeat(level.min(6) as usize)) };
+        let first_line = src[span.start..].find('\n').map_or(span.end, |n| span.start + n);
+        let at = if sel.head <= first_line { sel.head - span.start } else { text.len() };
+        let caret = span.start + prefix.len() + at.min(text.len());
+        buf.replace_with_selection(span, &format!("{prefix}{text}"), Selection::caret(caret), EditKind::Other);
+        return;
+    }
     let hashes = line.bytes().take_while(|&c| c == b'#').count();
     let old_prefix = if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
         hashes + 1
@@ -254,6 +278,27 @@ pub fn set_heading(buf: &mut Buffer, level: u8) {
     buf.replace_with_selection(ls..ls + old_prefix, &new_prefix, new_sel, EditKind::Other);
 }
 
+/// The setext heading (text underlined with `===` or `---`) holding
+/// `caret`, if any: its span, underline included, and level.
+fn setext_heading_at(src: &str, caret: usize) -> Option<(Range<usize>, u8)> {
+    fn find(blocks: &[Block], src: &str, caret: usize) -> Option<(Range<usize>, u8)> {
+        blocks.iter().filter(|b| b.span.start <= caret && caret <= b.span.end).find_map(|b| match &b.kind {
+            BlockKind::Heading { level, .. }
+                if src[b.span.clone()].contains('\n') && !src[b.span.clone()].starts_with(['#', '<']) =>
+            {
+                Some((b.span.clone(), *level))
+            }
+            BlockKind::Quote(bs)
+            | BlockKind::FootnoteDef { blocks: bs, .. }
+            | BlockKind::Aligned { blocks: bs, .. }
+            | BlockKind::Container { blocks: bs, .. } => find(bs, src, caret),
+            BlockKind::List(l) => l.items.iter().find_map(|it| find(&it.blocks, src, caret)),
+            _ => None,
+        })
+    }
+    find(&crate::parse(src).blocks, src, caret)
+}
+
 /// Raises (`up`) or lowers the caret line one step on the ladder
 /// paragraph, Heading 6, …, Heading 1: Paragraph › Increase and Decrease
 /// Heading Level. Heading 1 can't go higher, nor a paragraph lower.
@@ -262,7 +307,9 @@ pub fn shift_heading(buf: &mut Buffer, up: bool) {
     let caret = buf.selection().head;
     let line = &src[line_start(src, caret)..line_end(src, caret)];
     let hashes = line.bytes().take_while(|&c| c == b'#').count();
-    let level = if (1..=6).contains(&hashes) && (line.len() == hashes || line[hashes..].starts_with(' ')) {
+    let level = if let Some((_, level)) = setext_heading_at(src, caret) {
+        level
+    } else if (1..=6).contains(&hashes) && (line.len() == hashes || line[hashes..].starts_with(' ')) {
         hashes as u8
     } else {
         html_heading(line).map_or(0, |(level, ..)| level)
@@ -2153,6 +2200,17 @@ mod tests {
         assert_eq!(run("# tit|le", |b, _| shift_heading(b, true)), "# tit|le");
         assert_eq!(run("## tit|le", |b, _| shift_heading(b, false)), "### tit|le");
         assert_eq!(run("###### tit|le", |b, _| shift_heading(b, false)), "tit|le");
+        // An underlined heading takes the `#`s, its underline gone.
+        assert_eq!(run("Tit|le\n=====\n\nx", |b, _| set_heading(b, 2)), "## Tit|le\n\nx");
+        assert_eq!(run("Tit|le\n---\n\nx", |b, _| set_heading(b, 0)), "Tit|le\n\nx");
+        assert_eq!(run("Two\nli|nes {#s}\n---", |b, _| set_heading(b, 1)), "# Two lines {#s}|");
+        assert_eq!(run("Tit|le\n---", |b, _| shift_heading(b, true)), "# Tit|le");
+        assert_eq!(run("Tit|le\n===", |b, _| shift_heading(b, false)), "## Tit|le");
+        assert_eq!(run("> Tit|le\n> ---", |b, _| set_heading(b, 3)), "> ### Tit|le");
+        assert_eq!(run("> Two\n> li|nes\n> ---", |b, _| set_heading(b, 1)), "> # Two lines|");
+        assert_eq!(run("- a\n  b|\n  --", |b, _| set_heading(b, 0)), "- a b|");
+        // A rule after a blank line is not an underline.
+        assert_eq!(run("tit|le\n\n---", |b, _| set_heading(b, 2)), "## tit|le\n\n---");
         assert_eq!(run("tit|le", |b, _| shift_heading(b, false)), "tit|le");
         // An HTML heading keeps its tags and attributes; a paragraph keeps
         // its alignment.
