@@ -993,16 +993,12 @@ impl<'a> BlockParser<'a> {
         let mut inner = vec![first];
         let mut j = i + 1;
         let mut last_blank = first.is_blank();
-        let mut saw_inner_blank = false;
         while j < lines.len() {
             let l = lines[j];
             if l.is_blank() {
                 inner.push(l.dedent(m.width));
                 last_blank = true;
             } else if l.indent() >= m.width {
-                if last_blank && inner.iter().any(|x| !x.is_blank()) {
-                    saw_inner_blank = true;
-                }
                 inner.push(l.dedent(m.width));
                 last_blank = false;
             } else if !last_blank && !self.interrupts(l) && list_marker(l).is_none() {
@@ -1021,8 +1017,12 @@ impl<'a> BlockParser<'a> {
         }
         let end = inner.last().map_or(line.end(), |l| l.end()).max(marker.end);
         let blocks = self.blocks(&inner);
+        // A blank line between two of its blocks makes the list loose, as
+        // CommonMark has it; not one in a code block or a nested item.
+        let inner_blank =
+            blocks.windows(2).any(|w| self.src[w[0].span.end..w[1].span.start].matches('\n').count() >= 2);
         let item = ListItem { span: line.start..end, marker, task, blocks };
-        (item, j, saw_inner_blank, ended_blank)
+        (item, j, inner_blank, ended_blank)
     }
 
     fn footnote_def(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
@@ -2102,6 +2102,16 @@ mod tests {
         let BlockKind::List(l) = &b[0].kind else { panic!() };
         assert_eq!(l.items.len(), 2);
         assert!(!l.tight);
+        let tight = |src: &str| match &blocks(src)[0].kind {
+            BlockKind::List(l) => l.tight,
+            k => panic!("{k:?}"),
+        };
+        // A blank line between an item's own blocks makes it loose…
+        assert!(!tight("- a\n\n  b\n- c"));
+        assert!(!tight("* foo\n  * bar\n\n  baz"));
+        // …not one inside a nested item or a code block.
+        assert!(tight("- a\n  - b\n\n    c\n- d"));
+        assert!(tight("- a\n- ```\n  b\n\n\n  ```\n- c"));
     }
 
     #[test]
