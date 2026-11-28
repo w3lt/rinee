@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "trunk serve",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "trunk build",
+    "beforeBuildCommand": "trunk build --release",
     "frontendDist": "../dist"
   },
   "app": {
@@ -14,8 +14,10 @@
     "windows": [
       {
         "title": "rinee",
-        "width": 800,
-        "height": 600
+        "width": 1000,
+        "height": 820,
+        "minWidth": 480,
+        "minHeight": 360
       }
     ],
     "security": {
@@ -31,6 +33,34 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
+    ],
+    "shortDescription": "Live-preview Markdown editor with beautiful PDF export",
+    "fileAssociations": [
+      {
+        "ext": [
+          "rin"
+        ],
+        "name": "rinee document",
+        "description": "A rinee document: Markdown with rinee's extensions",
+        "role": "Editor",
+        "rank": "Owner",
+        "mimeType": "text/markdown",
+        "exportedType": {
+          "identifier": "com.w3lt.rinee.document",
+          "conformsTo": [
+            "public.plain-text"
+          ]
+        }
+      },
+      {
+        "ext": [
+          "md",
+          "markdown"
+        ],
+        "name": "Markdown document",
+        "role": "Editor",
+        "mimeType": "text/markdown"
+      }
     ]
   }
 }

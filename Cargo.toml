@@ -12,6 +12,47 @@ js-sys = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde-wasm-bindgen = "0.6"
 console_error_panic_hook = "0.1.7"
+rinee-core = { path = "rinee-core" }
+web-sys = { version = "0.3.107", features = [
+  "AddEventListenerOptions",
+  "ClipboardEvent",
+  "console",
+  "DomTokenList",
+  "DragEvent",
+  "CompositionEvent",
+  "File",
+  "FileList",
+  "CssStyleDeclaration",
+  "DataTransfer",
+  "Document",
+  "DomRect",
+  "DomRectList",
+  "Element",
+  "Event",
+  "EventTarget",
+  "HtmlCollection",
+  "HtmlElement",
+  "HtmlInputElement",
+  "HtmlTemplateElement",
+  "DocumentFragment",
+  "InputEvent",
+  "KeyboardEvent",
+  "MouseEvent",
+  "Node",
+  "NodeList",
+  "Range",
+  "Storage",
+  "Selection",
+  "StaticRange",
+  "Text",
+  "Window",
+] }
 
 [workspace]
-members = ["src-tauri"]
+members = ["rinee-core", "rinee-pdf", "src-tauri"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true

@@ -1,0 +1,17 @@
+[package]
+name = "rinee-pdf"
+version = "0.1.0"
+edition = "2024"
+description = "Compiles rinee documents to PDF with the Typst compiler"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+rinee-core = { path = "../rinee-core" }
+typst = "0.15.1"
+hayagriva = "0.10.1"
+typst-pdf = "0.15.1"
+typst-layout = "0.15.1"
+typst-svg = "0.15.1"
+typst-render = "0.15.1"
+typst-html = "0.15.1"
+typst-kit = { version = "0.15.1", features = ["embedded-fonts", "scan-fonts"] }
