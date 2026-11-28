@@ -159,6 +159,20 @@ fn entity_at(s: &str) -> Option<(usize, String)> {
     if !raw[1..end - 1].bytes().all(|c| c.is_ascii_alphanumeric() || c == b'#') {
         return None;
     }
+    // A number, 1–7 digits or 1–6 hex: its character, or � for 0, a
+    // surrogate or one past Unicode, as CommonMark has it.
+    if let Some(num) = raw[1..end - 1].strip_prefix('#') {
+        let (digits, radix, max) = match num.strip_prefix(['x', 'X']) {
+            Some(hex) => (hex, 16, 6),
+            None => (num, 10, 7),
+        };
+        if digits.is_empty() || digits.len() > max {
+            return None;
+        }
+        let n = u32::from_str_radix(digits, radix).ok()?;
+        let c = char::from_u32(n).filter(|&c| c != '\0').unwrap_or('\u{FFFD}');
+        return Some((end, c.to_string()));
+    }
     match html_escape::decode_html_entities(raw) {
         std::borrow::Cow::Owned(text) => Some((end, text)),
         std::borrow::Cow::Borrowed(_) => None,
@@ -1449,9 +1463,11 @@ mod tests {
         let spans: Vec<_> = parse("a&copy;b").into_iter().map(|i| i.span).collect();
         assert_eq!(spans, [0..1, 1..7, 7..8]);
         // Unknown, unended or spaced: as written; in code: as written.
-        for src in ["&bogus; AT&T &#0; & amp; &nbsp", "&a b;", "&#xZZ;"] {
+        for src in ["&bogus; AT&T & amp; &nbsp", "&a b;", "&#xZZ;", "&#12345678; &#; &#x;"] {
             assert_eq!(show(&parse(src)), src);
         }
+        // A number for no character: �.
+        assert_eq!(show(&parse("&#0; &#xD800; &#x110000; &#1234;")), "\u{FFFD} \u{FFFD} \u{FFFD} Ӓ");
         assert_eq!(show(&parse("`&amp;`")), "<code &amp;>");
     }
 
