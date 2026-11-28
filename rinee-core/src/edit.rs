@@ -60,8 +60,8 @@ pub fn newline(buf: &mut Buffer, doc: &Document, soft: bool) {
             let marker = item.next_marker();
             format!("\n{}{}", &line[..item.indent], marker)
         }
-    } else if let Some(prefix) = quote_prefix(line) {
-        if !soft && line[prefix.len()..].trim().is_empty() {
+    } else if let Some((prefix, marker_len)) = quote_prefix(line) {
+        if !soft && line[marker_len..].trim().is_empty() {
             buf.replace_with_selection(ls..ls + line.len(), "", Selection::caret(ls), EditKind::Other);
             return;
         }
@@ -843,7 +843,10 @@ fn list_line(line: &str) -> Option<ListLine<'_>> {
     Some(ListLine { indent, content, marker, task })
 }
 
-fn quote_prefix(line: &str) -> Option<String> {
+/// The quote markers starting `line`, as the next line repeats them (a
+/// space after the last `>` even when the line has none), and their length
+/// in `line`.
+fn quote_prefix(line: &str) -> Option<(String, usize)> {
     let indent = line.len() - line.trim_start_matches(' ').len();
     if !line[indent..].starts_with('>') {
         return None;
@@ -857,7 +860,7 @@ fn quote_prefix(line: &str) -> Option<String> {
     if !prefix.ends_with(' ') {
         prefix.push(' ');
     }
-    Some(prefix)
+    Some((prefix, end))
 }
 
 /// Tab in a table: selects the next cell's text (the previous one with
@@ -1947,6 +1950,11 @@ mod tests {
         assert_eq!(enter("> a|"), "> a\n> |");
         assert_eq!(enter("> > a|"), "> > a\n> > |");
         assert_eq!(enter("> a\n> |"), "> a\n|");
+        // Without a space after `>`: the marker is one byte, not two (once
+        // a crash on a bare `>` or on `>é`).
+        assert_eq!(enter("\n\n>|"), "\n\n|");
+        assert_eq!(enter(">é|"), ">é\n> |");
+        assert_eq!(enter(">a|"), ">a\n> |");
     }
 
     #[test]
