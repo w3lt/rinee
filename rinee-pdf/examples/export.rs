@@ -1,5 +1,5 @@
-//! Exports a rinee Markdown file to PDF, or to Word when the output ends
-//! in `.docx`: `cargo run -p rinee-pdf --example export -- in.md out.pdf`
+//! Exports a rinee Markdown file to PDF, or to Word or one tall image when
+//! the output ends in `.docx` or `.png`: `cargo run -p rinee-pdf --example export -- in.md out.pdf`
 
 use std::path::Path;
 
@@ -16,7 +16,12 @@ fn main() {
         std::fs::write(output, compiler.markdown_to_docx(&markdown, root)).expect("cannot write output");
         return;
     }
-    match compiler.markdown_to_pdf(&markdown, root) {
+    let result = if output.ends_with(".png") {
+        compiler.markdown_to_png(&markdown, root)
+    } else {
+        compiler.markdown_to_pdf(&markdown, root)
+    };
+    match result {
         Ok(pdf) => {
             for w in &pdf.warnings {
                 eprintln!("{w}");
