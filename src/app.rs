@@ -471,10 +471,10 @@ fn folder_view(tree: &FileTree, dir: &str, depth: usize, files: RwSignal<FileTre
     view! { {folders}{documents} }.into_any()
 }
 
-/// The Files panel from the keyboard, as a tree: the up and down arrows,
-/// Home and End move between its entries; the right arrow opens a folder,
-/// the left one closes it.
-fn files_key(ev: &web_sys::KeyboardEvent) {
+/// A sidebar (Files or Outline) from the keyboard: the up and down arrows,
+/// Home and End move between its entries; in Files, the right arrow opens
+/// a folder, the left one closes it.
+fn sidebar_key(ev: &web_sys::KeyboardEvent) {
     use wasm_bindgen::JsCast;
     let Some(nav) = ev.current_target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else { return };
     let Some(at) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok()) else { return };
@@ -504,6 +504,13 @@ fn files_key(ev: &web_sys::KeyboardEvent) {
     ev.prevent_default();
     if let Some(el) = items.get(to) {
         let _ = el.focus();
+    }
+}
+
+/// A press in a sidebar: its entries are no longer marked as at the keys'.
+fn sidebar_mouse(ev: web_sys::MouseEvent) {
+    if let Some(nav) = ev.current_target().and_then(|t| wasm_bindgen::JsCast::dyn_into::<web_sys::Element>(t).ok()) {
+        let _ = nav.class_list().remove_1("keys");
     }
 }
 
@@ -2122,12 +2129,7 @@ pub fn App() -> impl IntoView {
             <div class="main">
                 <Show when=move || ui.files_open.get()>
                     <nav class="outline files" aria-label="Files" style=move || format!("width:{}px", files_width.get())
-                        on:keydown=move |ev| files_key(&ev)
-                        on:mousedown=|ev| {
-                            if let Some(nav) = ev.current_target().and_then(|t| wasm_bindgen::JsCast::dyn_into::<web_sys::Element>(t).ok()) {
-                                let _ = nav.class_list().remove_1("keys");
-                            }
-                        }>
+                        on:keydown=move |ev| sidebar_key(&ev) on:mousedown=sidebar_mouse>
                         {move || {
                             let tree = files.get();
                             match &tree.root {
@@ -2148,7 +2150,8 @@ pub fn App() -> impl IntoView {
                     {edge(files_width, FILES_WIDTH_KEY, "Files width")}
                 </Show>
                 <Show when=move || ui.outline_open.get()>
-                    <nav class="outline" aria-label="Outline" style=move || format!("width:{}px", outline_width.get())>
+                    <nav class="outline" aria-label="Outline" style=move || format!("width:{}px", outline_width.get())
+                        on:keydown=move |ev| sidebar_key(&ev) on:mousedown=sidebar_mouse>
                         {move || {
                             let entries = outline.get();
                             if entries.is_empty() {

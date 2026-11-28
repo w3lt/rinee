@@ -241,8 +241,8 @@ body {
   background: var(--code-bg);
 }
 /* The entry the arrows are at, in a panel used from the keyboard. */
-.files.keys .outline-item:focus,
-.files.keys .files-new:focus {
+.outline.keys .outline-item:focus,
+.outline.keys .files-new:focus {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }

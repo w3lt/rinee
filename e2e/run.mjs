@@ -651,6 +651,24 @@ try {
     await expectEq("document.querySelectorAll('.outline').length", 0);
   }, "# X|A\n\ntext\n\n## B\n\nmore");
 
+  await test("the outline moves between headings from the keyboard", "# A\n\n## B\n\n# C\n\nend|", async () => {
+    await key("o", { cmd: true, shift: true });
+    await sleep(50);
+    await evaluate("document.querySelector('.outline-item').focus()");
+    const at = "document.activeElement.textContent + ':' + getComputedStyle(document.activeElement).outlineStyle";
+    await key("ArrowDown");
+    await expectEq(at, "1.1B:solid");
+    await key("End");
+    await expectEq(at, "2C:solid");
+    await key("ArrowUp");
+    await key("Home");
+    await expectEq(at, "1A:solid");
+    await key("Enter");
+    await sleep(30);
+    await expectEq("document.querySelector('.outline-item.current')?.textContent", "1A");
+    await key("o", { cmd: true, shift: true });
+  }, "# |A\n\n## B\n\n# C\n\nend");
+
   await test("counts the selected words", "one |two three four", async () => {
     for (let i = 0; i < 7; i++) await key("ArrowRight", { shift: true });
     await sleep(30);
