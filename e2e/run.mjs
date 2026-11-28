@@ -238,6 +238,10 @@ async function test(name, start, steps, expected) {
 try {
   await send("Page.enable");
   await send("Runtime.enable");
+  // Light, whatever the system's appearance (which may turn dark at
+  // evening): tests that change it put this back.
+  const LIGHT = [{ name: "prefers-color-scheme", value: "light" }];
+  await send("Emulation.setEmulatedMedia", { features: LIGHT });
   // The served page asks `trunk serve` to reload it on every rebuild.
   await send("Network.enable");
   await send("Network.setBlockedURLs", { urls: ["*/.well-known/trunk/ws*"] });
@@ -1524,14 +1528,14 @@ try {
     // Increase Contrast and Reduce Motion, in both themes.
     const muted = "getComputedStyle(document.documentElement).getPropertyValue('--muted').trim()";
     const plain = await evaluate(muted);
-    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-contrast", value: "more" }, { name: "prefers-reduced-motion", value: "reduce" }] });
+    await send("Emulation.setEmulatedMedia", { features: [...LIGHT, { name: "prefers-contrast", value: "more" }, { name: "prefers-reduced-motion", value: "reduce" }] });
     const light = await evaluate(muted);
     await evaluate("document.documentElement.setAttribute('data-theme', 'dark')");
     const dark = await evaluate(muted);
     await evaluate("document.documentElement.removeAttribute('data-theme')");
     const fade = "(e => { e.classList.add('focus'); const t = getComputedStyle(e.querySelector('.b')).transitionDuration; e.classList.remove('focus'); return t; })(document.querySelector('.editor'))";
     const still = await evaluate(fade);
-    await send("Emulation.setEmulatedMedia", { features: [] });
+    await send("Emulation.setEmulatedMedia", { features: LIGHT });
     const fades = await evaluate(fade);
     const ok = plain === "#8b949e" && light === "#57606a" && dark === "#adb5bd" && still === "0s" && fades === "0.2s";
     results.push(ok);
@@ -1548,9 +1552,9 @@ try {
         el('<button class="outline-item current">x</button>') === hl, el('<mark class="i">x</mark>') !== sys("Canvas"),
         el('<button class="swatch" style="background:#ff0000"></button>')].join(",");
     })()`;
-    await send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+    await send("Emulation.setEmulatedMedia", { features: [...LIGHT, { name: "forced-colors", value: "active" }] });
     const forced = await evaluate(probe);
-    await send("Emulation.setEmulatedMedia", { features: [] });
+    await send("Emulation.setEmulatedMedia", { features: LIGHT });
     const ok = forced === "true,true,true,true,rgb(255, 0, 0)";
     results.push(ok);
     console.log(ok ? "  ok  High Contrast keeps picked items, toggles, highlights and swatches visible" : `FAIL  forced colors (${forced})`);
