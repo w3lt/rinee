@@ -829,6 +829,7 @@ try {
           if (args.code.includes("A --> B")) return '<svg class="drawn"><text>A</text><text>B</text></svg>';
           throw "unexpected token";
         }
+        if (cmd === "image_src" && args.url === "shown.png") return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
         if (cmd === "render_math" || cmd === "image_src") throw "unavailable";
         return null;
       } },
@@ -1403,6 +1404,16 @@ try {
     const ok = color === "rgb(0, 128, 128)" && tags === 1 && edited === "rgb(128, 0, 0)" && removed === 0 && none === 0 && opened;
     results.push(ok);
     console.log(ok ? "  ok  custom.css restyles the editor, again on returning to it" : `FAIL  custom css (${color}, ${tags}, ${edited}, ${removed}, ${none}, ${opened})`);
+  }
+
+  {
+    await reloadApp();
+    await load('Logo <img src="shown.png" alt="Logo" width=120> here.\n\nEnd', 0);
+    await sleep(80);
+    const shown = await evaluate("(() => { const i = document.querySelector('.editor .img img'); return i && [i.alt, i.style.width].join(); })()");
+    const ok = shown === "Logo,120px";
+    results.push(ok);
+    console.log(ok ? "  ok  an HTML <img> tag shows as its picture, at its width" : `FAIL  img tag (${shown})`);
   }
 
   console.log("export");

@@ -30,6 +30,7 @@ in place.
 | Links to headings | `[see the plan](#next-steps)` goes to `## Next steps` (its words, lower case, hyphens for spaces, `-1` for a repeat) or to the heading labelled `{#next-steps}`; ⌘-click follows it, and HTML and PDF exports link to it. Typing `](#` suggests the headings. A link to no heading is underlined in red, so renaming a heading shows the links it breaks |
 | Tables | pipe tables with `:--`, `:-:`, `--:` alignment; `<` merges a cell into its left neighbor, `^` into the one above; `: Caption {#tbl-x}` on the line after |
 | Figures | `![Caption](image.png){width=60% #fig-x}` alone in a paragraph; the size and the label are both optional |
+| HTML images | `<img src="logo.png" alt="Logo" width="120">`, as in GitHub READMEs: an image with its `width` and `height` (alone in a paragraph, a figure) |
 | Callouts | `::: note`, `tip`, `warning`, `important`, with an optional title: `::: tip Recommendation` … `:::` |
 | Environments | `::: theorem`, `lemma`, `definition`, `proof`, `example`, numbered and referenceable |
 | Definition lists | A term on its own line, then `: ` and its definition (several may follow); indent further paragraphs 4 spaces |

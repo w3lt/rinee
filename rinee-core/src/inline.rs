@@ -468,6 +468,10 @@ impl<'a> Parser<'a> {
         if let Some(end) = self.html_tag(i) {
             return end;
         }
+        if let Some((len, image)) = img_tag(&self.v[i..]) {
+            self.node(image, i..i + len);
+            return i + len;
+        }
         if let Some(len) = self.v[i..].strip_prefix("<!--").and_then(|r| r.find("-->")) {
             // Between spaces, or first on its line, it takes the space after
             // it, so leaving it out leaves one space, not two.
@@ -573,6 +577,65 @@ impl<'a> Parser<'a> {
 }
 
 /// The length of a `<br>`, `<br/>` or `<br />` (any case) starting `s`.
+/// `<img src="…" alt="…" width="…">` (as GitHub READMEs size pictures):
+/// the image, with its `width` and `height`, and its length. Attribute
+/// values may be quoted either way or bare; other attributes are skipped.
+fn img_tag(s: &str) -> Option<(usize, InlineKind)> {
+    let b = s.as_bytes();
+    if b.len() < 5 || !b[1..4].eq_ignore_ascii_case(b"img") || !b[4].is_ascii_whitespace() {
+        return None;
+    }
+    let (mut url, mut alt, mut attrs) = (None, String::new(), Vec::new());
+    let mut j = 4;
+    loop {
+        while b.get(j).is_some_and(u8::is_ascii_whitespace) {
+            j += 1;
+        }
+        match b.get(j)? {
+            b'>' => break,
+            b'/' if b.get(j + 1) == Some(&b'>') => {
+                j += 1;
+                break;
+            }
+            _ => {}
+        }
+        let name_len =
+            b[j..].iter().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b':')).count();
+        if name_len == 0 {
+            return None;
+        }
+        let name = s[j..j + name_len].to_ascii_lowercase();
+        j += name_len;
+        let mut value = "";
+        if b.get(j) == Some(&b'=') {
+            j += 1;
+            match b.get(j)? {
+                q @ (b'"' | b'\'') => {
+                    let len = s[j + 1..].find(*q as char)?;
+                    value = &s[j + 1..j + 1 + len];
+                    j += len + 2;
+                }
+                _ => {
+                    let len = b[j..]
+                        .iter()
+                        .take_while(|c| !c.is_ascii_whitespace() && !matches!(c, b'>' | b'"' | b'\''))
+                        .count();
+                    value = &s[j..j + len];
+                    j += len;
+                }
+            }
+        }
+        match name.as_str() {
+            "src" => url = Some(value.to_owned()),
+            "alt" => alt = value.to_owned(),
+            "width" | "height" if !value.trim().is_empty() => attrs.push((name, value.trim().to_owned())),
+            _ => {}
+        }
+    }
+    let url = url.filter(|u| !u.trim().is_empty())?;
+    Some((j + 1, InlineKind::Image { url, alt, attrs, id: None }))
+}
+
 fn br_tag(s: &str) -> Option<usize> {
     let b = s.as_bytes();
     if b.len() < 4 || !b[1..3].eq_ignore_ascii_case(b"br") {
@@ -945,6 +1008,23 @@ mod tests {
         assert_eq!(show(&parse("Press <kbd>Ctrl</kbd>+<KBD>S</KBD>")), "Press <kbd Ctrl>+<kbd S>");
         assert_eq!(show(&parse("<u>under</u> and <ins>*new*</ins>")), "<u under> and <u <em new>>");
         assert_eq!(show(&parse("`<b>x</b>` <https://a.org>")), "<code <b>x</b>> <a https://a.org https://a.org>");
+    }
+
+    #[test]
+    fn img_tags_are_images() {
+        assert_eq!(
+            show(&parse(
+                r#"See <img src="a b.png" alt='Logo' width=300 class="x"> and <IMG SRC=c.png height="2cm"/>."#
+            )),
+            r#"See <img a b.png Logo [("width", "300")] None> and <img c.png  [("height", "2cm")] None>."#
+        );
+        // Without a source, unclosed, or another tag: text.
+        for text in [r#"<img alt="x">"#, r#"<img src="a.png""#, "<imgs src=a.png>", r#"<img src="a.png>"#] {
+            assert_eq!(show(&parse(text)), text);
+        }
+        // Alone in a paragraph it is a figure, as `![…](…)` is.
+        let doc = crate::parse(r#"<img src="chart.png" alt="Sales">"#);
+        assert!(matches!(&doc.blocks[0].kind, crate::ast::BlockKind::Figure { .. }));
     }
 
     #[test]
