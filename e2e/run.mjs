@@ -534,6 +534,17 @@ try {
     await expectEq("document.querySelectorAll('.completion').length", 0);
   }, linkDoc + "[the plan](#next-steps‸)");
 
+  await test("a code fence suggests languages; a known one lets Enter start the code", "Code:\n\n‸", async () => {
+    await type("```merm");
+    await sleep(30);
+    await expectEq("document.querySelector('.completion li')?.textContent", "mermaidMermaid diagram");
+    await key("Enter");
+    await key("Enter");
+    await type("```py");
+    await sleep(30);
+    await expectEq("document.querySelectorAll('.completion').length", 0);
+  }, "Code:\n\n```mermaid\n```py‸");
+
   await test("typing :shortcode suggests emoji, Enter takes one", "Done ‸", async () => {
     await type(":tad");
     await sleep(80);

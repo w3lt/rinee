@@ -303,6 +303,55 @@ fn lang(name: &str) -> Option<Lang> {
     })
 }
 
+/// The languages a code block can name, as written and as called.
+const LANGUAGES: &[(&str, &str)] = &[
+    ("rust", "Rust"),
+    ("python", "Python"),
+    ("javascript", "JavaScript"),
+    ("typescript", "TypeScript"),
+    ("c", "C"),
+    ("cpp", "C++"),
+    ("csharp", "C#"),
+    ("java", "Java"),
+    ("go", "Go"),
+    ("kotlin", "Kotlin"),
+    ("swift", "Swift"),
+    ("bash", "Shell"),
+    ("sql", "SQL"),
+    ("r", "R"),
+    ("matlab", "MATLAB"),
+    ("julia", "Julia"),
+    ("json", "JSON"),
+    ("yaml", "YAML"),
+    ("toml", "TOML"),
+    ("mermaid", "Mermaid diagram"),
+];
+
+/// Languages for a code block whose name starts `typed` (or whose name
+/// holds it), as `(name, what it is)`; none once `typed` names one, so
+/// Enter after it starts the code.
+pub fn language_suggestions(typed: &str) -> Vec<(String, String)> {
+    let t = typed.to_lowercase();
+    if t.is_empty() || lang(&t).is_some() {
+        return Vec::new();
+    }
+    let mut found: Vec<(bool, &(&str, &str))> = LANGUAGES
+        .iter()
+        .filter_map(|l| {
+            let (name, called) = (l.0, l.1.to_lowercase());
+            if name.starts_with(&t) || called.starts_with(&t) {
+                Some((false, l))
+            } else if name.contains(&t) || called.contains(&t) {
+                Some((true, l))
+            } else {
+                None
+            }
+        })
+        .collect();
+    found.sort_by_key(|f| f.0);
+    found.into_iter().take(8).map(|(_, (n, c))| ((*n).to_owned(), (*c).to_owned())).collect()
+}
+
 /// The highlighted ranges of `code` (byte offsets), in order; text between
 /// them is plain. Unknown languages get none.
 pub fn highlight(lang_name: &str, code: &str) -> Vec<(Range<usize>, Token)> {
@@ -452,6 +501,17 @@ mod tests {
             show("js", "const a = 'oops\nlet b"),
             [("tk-kw", "const".into()), ("tk-str", "'oops".into()), ("tk-kw", "let".into())]
         );
+    }
+
+    #[test]
+    fn languages_to_name() {
+        let names = |t: &str| language_suggestions(t).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        assert_eq!(names("ja"), ["javascript", "java"]);
+        assert_eq!(names("Scr"), ["javascript", "typescript"]);
+        assert_eq!(names("merm"), ["mermaid"]);
+        // A name already known (short ones too) wants nothing more.
+        assert!(names("py").is_empty() && names("sh").is_empty() && names("").is_empty());
+        assert!(LANGUAGES.iter().all(|(n, _)| lang(n).is_some()), "every name highlights");
     }
 
     #[test]

@@ -1110,6 +1110,10 @@ impl Editor {
                     Some((r.clone(), rinee_core::quick_open::link_suggestions(&text[r], &others, dir)))
                 })
                 .or_else(|| {
+                    let r = edit::fence_language_prefix(text, sel.head)?;
+                    Some((r.clone(), rinee_core::highlight::language_suggestions(&text[r])))
+                })
+                .or_else(|| {
                     // Replaced, colon and all, by the emoji itself.
                     let r = edit::emoji_prefix(text, &self.doc, sel.head)?;
                     Some((r.clone(), rinee_core::emoji::suggestions(&text[r.start + 1..r.end])))

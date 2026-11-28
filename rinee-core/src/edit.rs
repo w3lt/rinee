@@ -1233,6 +1233,26 @@ pub fn anchor_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<us
     src[..start].ends_with("](#").then_some(start..caret)
 }
 
+/// The language being named after a code fence (```` ``` ```` or `~~~`)
+/// that ends at `caret`, at the end of its line: letters typed so far.
+pub fn fence_language_prefix(src: &str, caret: usize) -> Option<Range<usize>> {
+    let ls = line_start(src, caret);
+    if !src[caret..line_end(src, caret)].trim().is_empty() {
+        return None;
+    }
+    let line = &src[ls..caret];
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    let rest = &line[indent..];
+    let fence = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let n = rest.chars().take_while(|&c| c == fence).count();
+    let typed = &rest[n..];
+    (indent <= 3
+        && n >= 3
+        && !typed.is_empty()
+        && typed.chars().all(|c| c.is_ascii_alphanumeric() || "+#-".contains(c)))
+    .then(|| caret - typed.len()..caret)
+}
+
 /// Whether `caret` is in code or math, inline or a block, or the front
 /// matter: text taken as written.
 fn in_literal(doc: &Document, caret: usize) -> bool {
@@ -1722,6 +1742,21 @@ mod tests {
         assert_eq!(typed("‸word", "("), "(|word");
         // A closer nothing on the line opened is typed.
         assert_eq!(typed("a‸)", ")"), "a)|)");
+    }
+
+    #[test]
+    fn languages_after_fences() {
+        let at = |s: &str| {
+            let caret = s.find('‸').unwrap();
+            let src = s.replace('‸', "");
+            fence_language_prefix(&src, caret).map(|r| src[r].to_owned())
+        };
+        assert_eq!(at("```ru‸").as_deref(), Some("ru"));
+        assert_eq!(at("text\n  ~~~~c+‸\nmore").as_deref(), Some("c+"));
+        assert_eq!(at("```‸"), None);
+        assert_eq!(at("```ru‸st"), None);
+        assert_eq!(at("``ru‸"), None);
+        assert_eq!(at("a ```ru‸"), None);
     }
 
     #[test]
