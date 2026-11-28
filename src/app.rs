@@ -456,6 +456,39 @@ fn folder_view(tree: &FileTree, dir: &str, depth: usize, files: RwSignal<FileTre
     view! { {folders}{documents} }.into_any()
 }
 
+/// The Files panel from the keyboard, as a tree: the up and down arrows,
+/// Home and End move between its entries; the right arrow opens a folder,
+/// the left one closes it.
+fn files_key(ev: &web_sys::KeyboardEvent) {
+    use wasm_bindgen::JsCast;
+    let Some(nav) = ev.current_target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else { return };
+    let Some(at) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok()) else { return };
+    let Ok(list) = nav.query_selector_all(".outline-item, .files-new") else { return };
+    let items: Vec<web_sys::HtmlElement> =
+        (0..list.length()).filter_map(|i| list.item(i)?.dyn_into::<web_sys::HtmlElement>().ok()).collect();
+    let Some(i) = items.iter().position(|el| *el == at) else { return };
+    let expanded = at.get_attribute("aria-expanded");
+    let to = match ev.key().as_str() {
+        "ArrowDown" => i + 1,
+        "ArrowUp" => i.wrapping_sub(1),
+        "Home" => 0,
+        "End" => items.len() - 1,
+        "ArrowRight" | "ArrowLeft" => {
+            ev.prevent_default();
+            let open = ev.key() == "ArrowRight";
+            if expanded.as_deref() == Some(if open { "false" } else { "true" }) {
+                at.click();
+            }
+            return;
+        }
+        _ => return,
+    };
+    ev.prevent_default();
+    if let Some(el) = items.get(to) {
+        let _ = el.focus();
+    }
+}
+
 /// Opens a new, empty document made in `dir`, ready to be named.
 async fn new_document_in(ui: Ui, dir: String) {
     // Asked first, so no document is made for nothing.
@@ -2070,7 +2103,8 @@ pub fn App() -> impl IntoView {
         <div class="app" class:resizing=move || resizing.with(Option::is_some)>
             <div class="main">
                 <Show when=move || ui.files_open.get()>
-                    <nav class="outline files" aria-label="Files" style=move || format!("width:{}px", files_width.get())>
+                    <nav class="outline files" aria-label="Files" style=move || format!("width:{}px", files_width.get())
+                        on:keydown=move |ev| files_key(&ev)>
                         {move || {
                             let tree = files.get();
                             match &tree.root {

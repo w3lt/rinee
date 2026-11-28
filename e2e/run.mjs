@@ -1675,6 +1675,40 @@ try {
     console.log(ok ? "  ok  the Files panel opens folders and their documents" : `FAIL  Files folders (${closed} | ${opened} | ${read} | ${after} | ${shut})`);
   }
   {
+    // The Files panel from the keyboard: arrows move and open, Home and End.
+    await reloadApp({ disk: "Text" });
+    await evaluate(`window.__folders = {
+      "/docs": { folders: ["/docs/notes"], documents: ["/docs/a.md"] },
+      "/docs/notes": { folders: [], documents: ["/docs/notes/c.md"] },
+    }`);
+    await openFile("/docs/a.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
+    await sleep(100);
+    const focused = () => evaluate("document.activeElement.textContent.trim()");
+    const count = () => evaluate("document.querySelectorAll('.files .outline-item').length");
+    await evaluate(`document.querySelector(".files .folder").focus()`);
+    const seen = [];
+    await key("ArrowRight");
+    await sleep(100);
+    seen.push(await count());
+    await key("ArrowDown");
+    seen.push(await focused());
+    await key("End");
+    seen.push(await focused());
+    await key("ArrowUp");
+    seen.push(await focused());
+    await key("Home");
+    seen.push(await focused());
+    await key("ArrowLeft");
+    await sleep(100);
+    seen.push(await count(), await focused());
+    const text = await evaluate("wasmBindings.rinee_text()");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); window.__folders = null`);
+    const ok = JSON.stringify(seen) === JSON.stringify([3, "c.md", "+ New Document", "a.md", "▾ notes", 2, "▸ notes"]) && text === "Text";
+    results.push(ok);
+    console.log(ok ? "  ok  the Files panel moves and opens folders from the keyboard" : `FAIL  Files keys (${JSON.stringify(seen)} ${JSON.stringify(text)})`);
+  }
+  {
     await reloadApp({ disk: "Text" });
     await evaluate(`window.__folders = {
       "/docs": { folders: ["/docs/notes"], documents: ["/docs/a.md"] },
