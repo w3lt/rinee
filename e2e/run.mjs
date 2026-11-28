@@ -1404,6 +1404,19 @@ try {
   }
   {
     await reloadApp({ disk: "Text" });
+    await evaluate(`__listeners["menu"][0]({ payload: "replace" })`);
+    await sleep(100);
+    const fields = await evaluate(`[...document.querySelectorAll(".find-input")].map(i => {
+      i.focus();
+      return [i.getAttribute("autocorrect"), i.spellcheck, i.getAttribute("autocapitalize")].join("/");
+    }).join(" ")`);
+    await key("Escape");
+    const ok = fields === "off/false/off off/false/off";
+    results.push(ok);
+    console.log(ok ? "  ok  Find and Replace leave what is typed uncorrected" : `FAIL  find fields (${fields})`);
+  }
+  {
+    await reloadApp({ disk: "Text" });
     await evaluate(`window.__under =["/docs/a.md", "/docs/q4/report.md", "/docs/old/reports.rin", "/docs/plan.md"]`);
     await openFile("/docs/a.md");
     await evaluate(`__listeners["menu"][0]({ payload: "quick_open" })`);

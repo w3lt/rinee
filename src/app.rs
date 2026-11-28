@@ -444,6 +444,13 @@ fn parent_folder(path: &str) -> String {
     }
 }
 
+/// Keeps macOS from correcting what is typed into a field: searches,
+/// replacements, file and color names are not prose. WebKit's own
+/// attribute, which Leptos has no name for.
+fn no_autocorrect(el: web_sys::Element) {
+    let _ = el.set_attribute("autocorrect", "off");
+}
+
 /// Quick Open: the documents under a folder, and the letters typed to
 /// pick one.
 #[derive(Clone, Default)]
@@ -1433,8 +1440,6 @@ pub fn App() -> impl IntoView {
         if ui.quick.with(Option::is_some)
             && let Some(input) = quick_input.get()
         {
-            // File names: no correcting them as words (Safari's own attribute).
-            let _ = input.set_attribute("autocorrect", "off");
             let _ = input.focus();
         }
     });
@@ -1726,7 +1731,7 @@ pub fn App() -> impl IntoView {
             <Show when=move || ui.quick.with(Option::is_some)>
                 <div class="picker quick">
                     <input class="picker-hex quick-input" placeholder="Open a document by name" node_ref=quick_input
-                        autocomplete="off" autocapitalize="off" spellcheck="false"
+                        autocomplete="off" autocapitalize="off" spellcheck="false" use:no_autocorrect
                         prop:value=move || ui.quick.with(|q| q.as_ref().map(|q| q.query.clone()).unwrap_or_default())
                         on:input=move |e| {
                             let query = event_target_value(&e);
@@ -1794,6 +1799,7 @@ pub fn App() -> impl IntoView {
                             " Background"
                         </label>
                         <input class="picker-hex" placeholder="#hex, rgb(), name"
+                            autocomplete="off" autocapitalize="off" spellcheck="false" use:no_autocorrect
                             prop:value=move || hex.get()
                             on:input=move |e| hex.set(event_target_value(&e))
                             on:keydown=move |e: web_sys::KeyboardEvent| {
@@ -1811,6 +1817,7 @@ pub fn App() -> impl IntoView {
                 <div class="findbar">
                     <div class="find-row">
                         <input class="find-input" placeholder="Find" node_ref=find.query_input
+                            autocomplete="off" autocapitalize="off" spellcheck="false" use:no_autocorrect
                             prop:value=move || find.query.get()
                             on:input=move |e| { find.query.set(event_target_value(&e)); find.run(); }
                             on:keydown=move |e: web_sys::KeyboardEvent| {
@@ -1844,6 +1851,7 @@ pub fn App() -> impl IntoView {
                     </div>
                     <div class="find-row">
                         <input class="find-input" placeholder="Replace" node_ref=find.replace_input
+                            autocomplete="off" autocapitalize="off" spellcheck="false" use:no_autocorrect
                             prop:value=move || find.replacement.get()
                             on:input=move |e| find.replacement.set(event_target_value(&e))
                             on:keydown=move |e: web_sys::KeyboardEvent| {
