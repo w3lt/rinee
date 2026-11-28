@@ -147,7 +147,7 @@ struct Parser<'a> {
     defs: &'a LinkDefs,
 }
 
-const SPECIAL: &[u8] = b"\\\n`$*_~=^{![]<@";
+const SPECIAL: &[u8] = b"\\\n`$*_~=^{![]<@:";
 
 impl<'a> Parser<'a> {
     /// Parses `v` from `i` on.
@@ -170,6 +170,7 @@ impl<'a> Parser<'a> {
                 b']' => self.close_bracket(i),
                 b'<' => self.autolink(i),
                 b'@' => self.reference(i),
+                b':' => self.emoji(i),
                 _ => {
                     let end = b[i + 1..].iter().position(|c| SPECIAL.contains(c)).map_or(b.len(), |p| i + 1 + p);
                     self.text(i..end);
@@ -483,6 +484,25 @@ impl<'a> Parser<'a> {
         i + 1
     }
 
+    /// `:shortcode:` naming an emoji, not right after a letter or digit
+    /// (`10:30:00`); else a plain colon.
+    fn emoji(&mut self, i: usize) -> usize {
+        let b = self.v.as_bytes();
+        let len =
+            b[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'+' | b'-')).count();
+        let before = self.v[..i].chars().next_back();
+        if len > 0
+            && b.get(i + 1 + len) == Some(&b':')
+            && before.is_none_or(|c| !c.is_alphanumeric())
+            && let Some(e) = emojis::get_by_shortcode(&self.v[i + 1..i + 1 + len])
+        {
+            self.node(InlineKind::Emoji(e.as_str().to_owned()), i..i + 2 + len);
+            return i + 2 + len;
+        }
+        self.text(i..i + 1);
+        i + 1
+    }
+
     fn reference(&mut self, i: usize) -> usize {
         let before = self.v[..i].chars().next_back();
         let b = self.v.as_bytes();
@@ -748,6 +768,7 @@ mod tests {
             .map(|i| match &i.kind {
                 Text(t) => t.clone(),
                 Escape(c) => format!("\\{c}"),
+                Emoji(e) => format!("<emoji {e}>"),
                 SoftBreak => "<sb>".into(),
                 HardBreak => "<br>".into(),
                 Code { code, .. } => format!("<code {code}>"),
@@ -846,6 +867,17 @@ mod tests {
         assert_eq!(show(&parse("so $x^2 + 1$ holds")), "so <math x^2 + 1> holds");
         assert_eq!(show(&parse("costs $5 and $6")), "costs $5 and $6");
         assert_eq!(show(&parse("$a*b*c$")), "<math a*b*c>");
+    }
+
+    #[test]
+    fn emoji_shortcodes() {
+        assert_eq!(show(&parse("Done :tada: and :+1:!")), "Done <emoji 🎉> and <emoji 👍>!");
+        assert_eq!(show(&parse("(:smile:)")), "(<emoji 😄>)");
+        // Unknown codes, times and words stay text.
+        assert_eq!(show(&parse("a :nope: b")), "a :nope: b");
+        assert_eq!(show(&parse("at 10:30:00 or x:tada:")), "at 10:30:00 or x:tada:");
+        assert_eq!(show(&parse("`:tada:`")), "<code :tada:>");
+        assert_eq!(show(&parse("Note: see :")), "Note: see :");
     }
 
     #[test]

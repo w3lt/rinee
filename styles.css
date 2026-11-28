@@ -353,6 +353,9 @@ code.i {
 .i.esc > .mk {
   color: var(--muted);
 }
+.i.emoji:not(.on)::after {
+  content: attr(data-emoji);
+}
 
 /* Math */
 .i.mathsrc {

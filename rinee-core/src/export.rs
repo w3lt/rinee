@@ -561,6 +561,10 @@ impl Writer<'_> {
                 self.quoter.skip(Some(*c));
                 self.out.push_str(&escape(&c.to_string()));
             }
+            InlineKind::Emoji(e) => {
+                self.quoter.skip(e.chars().next_back());
+                self.out.push_str(e);
+            }
             InlineKind::SoftBreak => {
                 self.quoter.skip(Some(' '));
                 self.out.push('\n');
@@ -747,6 +751,12 @@ mod tests {
         }
         assert_eq!(rebase_image("a.png", "C:\\docs\\r.md", "D:\\out\\r.html"), "C:/docs/a.png");
         assert_eq!(rebase_image("a.png", "C:\\docs\\r.md", "C:\\out\\r.html"), "../docs/a.png");
+    }
+
+    #[test]
+    fn emoji_shortcodes_become_emoji() {
+        let page = to_html_page(&parse("Shipped :tada:"), &Plain);
+        assert!(page.contains("<p>Shipped 🎉</p>"), "{page}");
     }
 
     #[test]

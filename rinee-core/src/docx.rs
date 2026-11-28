@@ -881,6 +881,10 @@ impl<'a> Writer<'a> {
                 self.quoter.skip(Some(*c));
                 run(&mut self.body, &c.to_string(), fmt);
             }
+            InlineKind::Emoji(e) => {
+                self.quoter.skip(e.chars().next_back());
+                run(&mut self.body, e, fmt);
+            }
             InlineKind::SoftBreak => {
                 self.quoter.skip(Some(' '));
                 run(&mut self.body, " ", fmt);
@@ -1355,6 +1359,12 @@ mod tests {
         // As the PDF: sizes beyond 6 to 24pt are ignored.
         let plain = styles("---\nfontsize: 40pt\n---\nx");
         assert!(plain.contains("w:ascii=\"Calibri\"") && plain.contains("<w:sz w:val=\"22\"/>"), "{plain}");
+    }
+
+    #[test]
+    fn emoji_shortcodes_become_emoji() {
+        let d = document("Shipped :tada:\n");
+        assert!(d.contains("<w:t xml:space=\"preserve\">🎉</w:t>") && !d.contains(":tada:"), "{d}");
     }
 
     #[test]

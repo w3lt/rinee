@@ -542,6 +542,14 @@ try {
     await expectEq("document.querySelectorAll('.completion').length", 0);
   }, "Done 🎉 At 10:30‸");
 
+  await test("a :shortcode: shows its emoji away from the caret", "Go :tada:\n\nnext|", async () => {
+    await expectEq("getComputedStyle(document.querySelector('.i.emoji'), '::after').content", '"🎉"');
+    await expectEq("getComputedStyle(document.querySelector('.i.emoji > .mk')).display", "none");
+    await load("Go :tada:\n\nnext", 9);
+    await expectEq("document.querySelector('.i.emoji').classList.contains('on')", true);
+    await type("!");
+  }, "Go :tada:!|\n\nnext");
+
   console.log("outline");
   await test("the outline lists sections and jumps to them", "# A\n\ntext\n\n## B\n\nmore|", async () => {
     await key("o", { cmd: true, shift: true });

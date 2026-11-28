@@ -570,6 +570,13 @@ impl Renderer<'_> {
         let span = i.span.clone();
         match &i.kind {
             InlineKind::Text(_) | InlineKind::SoftBreak => self.run(span, ""),
+            // The shortcode by the caret, else the emoji (drawn from the
+            // attribute, the source kept in the view).
+            InlineKind::Emoji(e) => {
+                let _ = write!(self.out, "<span class=\"i emoji{}\" data-emoji=\"{}\">", self.on(&span), escape(e));
+                self.run(span, "mk");
+                self.out.push_str("</span>");
+            }
             InlineKind::Escape(_) => {
                 let _ = write!(self.out, "<span class=\"i esc{}\">", self.on(&span));
                 self.run(span.start..span.start + 1, "mk");
@@ -1099,6 +1106,20 @@ mod tests {
         assert!(away[0].html.contains("<img src=\"asset://p.png\""));
         let near = render(src, &parse(src), 3..3, &All);
         assert!(near[0].html.contains("mathsrc on"));
+    }
+
+    #[test]
+    fn emoji_show_their_shortcode_by_the_caret() {
+        let src = "Go :tada:";
+        let away = &render(src, &parse(src), 0..0, &NoResources)[0].html;
+        assert!(
+            away.contains(
+                "<span class=\"i emoji\" data-emoji=\"🎉\"><span class=\"mk\" data-o=\"3\">:tada:</span></span>"
+            ),
+            "{away}"
+        );
+        let near = &render(src, &parse(src), 9..9, &NoResources)[0].html;
+        assert!(near.contains("class=\"i emoji on\""), "{near}");
     }
 
     #[test]

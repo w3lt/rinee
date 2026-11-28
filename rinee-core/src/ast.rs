@@ -244,6 +244,8 @@ pub enum InlineKind {
     Text(String),
     /// A backslash escape; the span covers the backslash too.
     Escape(char),
+    /// `:tada:`, a GitHub emoji shortcode: the emoji it names.
+    Emoji(String),
     SoftBreak,
     HardBreak,
     Code {
@@ -327,6 +329,7 @@ pub fn plain_text(inlines: &[Inline]) -> String {
         match &i.kind {
             InlineKind::Text(t) => out.push_str(t),
             InlineKind::Escape(c) => out.push(*c),
+            InlineKind::Emoji(e) => out.push_str(e),
             InlineKind::SoftBreak | InlineKind::HardBreak => out.push(' '),
             InlineKind::Code { code, .. } => out.push_str(code),
             InlineKind::Math { math, .. } => out.push_str(math),
