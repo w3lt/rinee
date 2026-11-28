@@ -492,7 +492,8 @@ impl<'a> Parser<'a> {
         if let Some(end) = self.code_tag(i) {
             return end;
         }
-        if let Some(end) = self.color_tag(i).or_else(|| self.link_tag(i)) {
+        // A <span> that colors is a color, else plain.
+        if let Some(end) = self.color_tag(i).or_else(|| self.link_tag(i)).or_else(|| self.plain_tag(i)) {
             return end;
         }
         if let Some((len, image)) = img_tag(&self.v[i..]).or_else(|| picture_tag(&self.v[i..])) {
@@ -599,6 +600,26 @@ impl<'a> Parser<'a> {
         }
         let code = html_escape::decode_html_entities(raw).split_whitespace().collect::<Vec<_>>().join(" ");
         self.node(InlineKind::Code { code, content: from..to }, i..to + close.len());
+        Some(to + close.len())
+    }
+
+    /// `<span>`, `<small>`, `<abbr title="…">` and the other tags around
+    /// text that browsers show as it is (rinee draws no title, nor
+    /// smaller type): the tags hidden, the text as it is. Unclosed, the
+    /// tag is text.
+    fn plain_tag(&mut self, i: usize) -> Option<usize> {
+        const PLAIN: [&str; 9] = ["span", "small", "big", "abbr", "font", "bdi", "bdo", "time", "data"];
+        let (tag, (open_len, _)) = PLAIN.into_iter().find_map(|t| open_tag(&self.v[i..], t).map(|o| (t, o)))?;
+        let close = format!("</{tag}>");
+        let from = i + open_len;
+        // Lowercasing ASCII keeps every byte where it was.
+        let to = from + self.v[from..].to_ascii_lowercase().find(&close)?;
+        let content = Parser { v: &self.v[..to], toks: Vec::new(), defs: self.defs }.run(from);
+        self.node(InlineKind::Tag, i..from);
+        for inline in content {
+            self.node(inline.kind, inline.span);
+        }
+        self.node(InlineKind::Tag, to..to + close.len());
         Some(to + close.len())
     }
 
@@ -1061,6 +1082,7 @@ mod tests {
                 Kbd(c) => format!("<kbd {}>", show(c)),
                 Comment => "<!>".to_owned(),
                 Anchor(n) => format!("<anchor {n}>"),
+                Tag => String::new(),
                 Sub(c) => format!("<sub {}>", show(c)),
                 Sup(c) => format!("<sup {}>", show(c)),
                 InlineKind::Color { color, background, children } => {
@@ -1185,7 +1207,7 @@ mod tests {
         );
         // Unclosed, empty, unknown or with attributes: text.
         assert_eq!(show(&parse("a <b>open")), "a <b>open");
-        assert_eq!(show(&parse("<b></b> <span>x</span> <b class=y>z</b>")), "<b></b> <span>x</span> <b class=y>z</b>");
+        assert_eq!(show(&parse("<b></b> <b class=y>z</b>")), "<b></b> <b class=y>z</b>");
         assert_eq!(show(&parse("Press <kbd>Ctrl</kbd>+<KBD>S</KBD>")), "Press <kbd Ctrl>+<kbd S>");
         assert_eq!(show(&parse("<u>under</u> and <ins>*new*</ins>")), "<u under> and <u <em new>>");
         assert_eq!(show(&parse("`<b>x</b>` <https://a.org>")), "<code <b>x</b>> <a https://a.org https://a.org>");
@@ -1227,7 +1249,7 @@ mod tests {
             "See <a https://a.org/x the <em docs>> or <a #intro intro>."
         );
         // No address, or unclosed: text.
-        for text in [r#"<a name="x">here</a>"#, r#"<a href="u">open"#, r#"<abbr title="t">x</abbr>"#] {
+        for text in [r#"<a name="x">here</a>"#, r#"<a href="u">open"#, r#"<abbr title="t">x"#] {
             assert_eq!(show(&parse(text)), text);
         }
     }
@@ -1294,6 +1316,18 @@ mod tests {
         for src in ["<code></code>", "<code>x", "<code><b>x</b></code>", "<tt>x</code>"] {
             assert!(!show(&parse(src)).contains("<code "), "{src}");
         }
+    }
+
+    #[test]
+    fn plain_tags_hide() {
+        let src = "<abbr title=\"HyperText\">HTML</abbr> is <small>*fine*</small> <span>ok</span>";
+        let inlines = parse(src);
+        assert_eq!(crate::ast::plain_text(&inlines), "HTML is fine ok");
+        assert!(matches!(inlines[0].kind, InlineKind::Tag) && inlines[0].span == (0..24));
+        assert!(inlines.iter().any(|i| matches!(i.kind, InlineKind::Emph(_))));
+        // A colored span stays a color; unclosed, a tag is text.
+        assert!(matches!(parse("<span style=\"color:red\">r</span>")[0].kind, InlineKind::Color { .. }));
+        assert_eq!(crate::ast::plain_text(&parse("<small>x")), "<small>x");
     }
 
     #[test]

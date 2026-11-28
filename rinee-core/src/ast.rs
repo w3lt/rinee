@@ -299,6 +299,9 @@ pub enum InlineKind {
     /// `<a name="x"></a>` (or `id`), as READMEs mark a place for `#x`
     /// links: nothing to see; the links go to its heading.
     Anchor(String),
+    /// An HTML tag that styles nothing rinee draws (`<span>`, `<small>`,
+    /// `<abbr>`…), around text that shows as it is: hidden.
+    Tag,
     SoftBreak,
     HardBreak,
     Code {
@@ -393,7 +396,7 @@ pub fn plain_text(inlines: &[Inline]) -> String {
             InlineKind::Text(t) => out.push_str(t),
             InlineKind::Escape(c) => out.push(*c),
             InlineKind::Emoji(e) => out.push_str(e),
-            InlineKind::Comment | InlineKind::Anchor(_) => {}
+            InlineKind::Comment | InlineKind::Anchor(_) | InlineKind::Tag => {}
             InlineKind::SoftBreak | InlineKind::HardBreak => out.push(' '),
             InlineKind::Code { code, .. } => out.push_str(code),
             InlineKind::Math { math, .. } => out.push_str(math),

@@ -529,7 +529,7 @@ impl<'a> Writer<'a> {
                 self.out.push_str(&escape_text(c.encode_utf8(&mut b), at_start));
             }
             InlineKind::Emoji(e) => self.out.push_str(e),
-            InlineKind::Comment | InlineKind::Anchor(_) => {}
+            InlineKind::Comment | InlineKind::Anchor(_) | InlineKind::Tag => {}
             InlineKind::SoftBreak => self.out.push(' '),
             InlineKind::HardBreak => self.out.push_str("#linebreak();"),
             InlineKind::Code { code, .. } => {

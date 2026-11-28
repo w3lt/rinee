@@ -650,7 +650,7 @@ impl Renderer<'_> {
                 self.out.push_str("</span>");
             }
             // Its tag, a marker away from the caret.
-            InlineKind::Anchor(_) => {
+            InlineKind::Anchor(_) | InlineKind::Tag => {
                 let _ = write!(self.out, "<span class=\"i anchor{}\">", self.on(&span));
                 self.run(span, "mk");
                 self.out.push_str("</span>");
@@ -1152,6 +1152,7 @@ mod tests {
             "<h1 align=\"center\">My *App*</h1>\n\nx",
             "<a name=\"top\"></a>\n\n## <a id=\"i\"></a>In\n\n[up](#top)",
             "<table>\n<tr><th>A</th><th>B</th></tr>\n<tr><td colspan=2>*x*</td></tr>\n</table>\n\nz",
+            "<abbr title=\"t\">A</abbr> <small>**b**</small> <span>",
             "Tom &amp; Jerry&nbsp;&copy; &bogus; <code>&lt;a&gt;</code> <code>",
             "<picture>\n  <source srcset=\"d.png\">\n  <img alt=\"L\" src=\"l.png\">\n</picture>\n\nx <picture><img src=\"a.png\"></picture> y",
             "<div align=\"center\">\n\n# T\n\n- a\n\n</div>",

@@ -643,7 +643,7 @@ impl Writer<'_> {
                 self.quoter.skip(e.chars().next_back());
                 self.out.push_str(e);
             }
-            InlineKind::Comment | InlineKind::Anchor(_) => {}
+            InlineKind::Comment | InlineKind::Anchor(_) | InlineKind::Tag => {}
             InlineKind::SoftBreak => {
                 self.quoter.skip(Some(' '));
                 self.out.push('\n');
