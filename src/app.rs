@@ -52,6 +52,8 @@ struct Ui {
     files_open: RwSignal<bool>,
     /// What the Files panel shows.
     files: RwSignal<FileTree>,
+    /// Changed to have the Files panel read its folders again.
+    files_stale: RwSignal<u32>,
     /// Quick Open, while it is shown.
     quick: RwSignal<Option<QuickOpen>>,
     /// File › Rename…, while it is shown.
@@ -620,6 +622,9 @@ async fn show_quick_open(ui: Ui) {
 struct Rename {
     name: String,
     error: Option<String>,
+    /// Another document being renamed, one no window shows (from the Files
+    /// panel); this window's own when `None`.
+    other: Option<String>,
 }
 
 /// Shows File › Rename… for this document, or Save As for one not saved.
@@ -627,14 +632,24 @@ fn show_rename(ui: Ui) {
     let Some(path) = editor().and_then(|ed| ed.borrow().path().map(str::to_owned)) else {
         return on_menu(ui, "save_as");
     };
-    ui.rename.set(Some(Rename { name: file_name(Some(&path)), error: None }));
+    ui.rename.set(Some(Rename { name: file_name(Some(&path)), error: None, other: None }));
+}
+
+/// Shows Rename… for the document at `path`, chosen in the Files panel,
+/// which no window shows unless this one.
+fn show_rename_of(ui: Ui, path: &str) {
+    if editor().is_some_and(|ed| ed.borrow().path() == Some(path)) {
+        return show_rename(ui);
+    }
+    ui.rename.set(Some(Rename { name: file_name(Some(path)), error: None, other: Some(path.to_owned()) }));
 }
 
 /// Closes File › Rename…, renaming the document to the name typed if
 /// `apply`; stays open to show why when it can't.
 fn close_rename(ui: Ui, apply: bool) {
     let name = ui.rename.with_untracked(|r| r.as_ref().map(|r| r.name.clone())).unwrap_or_default();
-    let path = editor().and_then(|ed| ed.borrow().path().map(str::to_owned));
+    let other = ui.rename.with_untracked(|r| r.as_ref().and_then(|r| r.other.clone()));
+    let path = other.clone().or_else(|| editor().and_then(|ed| ed.borrow().path().map(str::to_owned)));
     let (Some(path), true) = (path, apply) else {
         ui.rename.set(None);
         if let Some(ed) = editor() {
@@ -648,11 +663,15 @@ fn close_rename(ui: Ui, apply: bool) {
             path: &'a str,
             name: &'a str,
         }
-        match tauri::invoke::<_, String>("rename_document", &Args { path: &path, name: &name }).await {
+        let command = if other.is_some() { "rename_file" } else { "rename_document" };
+        match tauri::invoke::<_, String>(command, &Args { path: &path, name: &name }).await {
             Ok(to) => {
                 ui.rename.set(None);
+                ui.files_stale.update(|n| *n += 1);
                 if let Some(ed) = editor() {
-                    ed.borrow_mut().renamed(to);
+                    if other.is_none() {
+                        ed.borrow_mut().renamed(to);
+                    }
                     ed.borrow().focus();
                 }
             }
@@ -1790,6 +1809,8 @@ fn on_menu(ui: Ui, id: &str) {
                 ed.borrow_mut().heading(level);
             }
         }
+        // A document's Rename…, from its right click in the Files panel.
+        id if let Some(path) = id.strip_prefix("rename:") => show_rename_of(ui, path),
         // A folder's New Document, from its right click in the Files panel.
         id if let Some(dir) = id.strip_prefix("new_in:") => spawn_local(new_document_in(ui, dir.to_owned())),
         _ => {}
@@ -1821,6 +1842,7 @@ pub fn App() -> impl IntoView {
             local_storage().and_then(|s| s.get_item(FILES_KEY).ok().flatten()).as_deref() == Some("1"),
         ),
         files: RwSignal::new(FileTree::default()),
+        files_stale: RwSignal::new(0),
         quick: RwSignal::new(None),
         search: RwSignal::new(None),
         rename: RwSignal::new(None),
@@ -1865,7 +1887,7 @@ pub fn App() -> impl IntoView {
         }
     });
     // Bumped when the window comes back, where files may have been added.
-    let files_stale = RwSignal::new(0u32);
+    let files_stale = ui.files_stale;
     Effect::new(move |_| {
         if !ui.files_open.get() {
             return;

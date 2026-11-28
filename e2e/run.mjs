@@ -900,7 +900,7 @@ try {
         if (cmd === "images_under") return window.__images ?? [];
         if (cmd === "search_folder") return window.__hits ?? [];
         if (cmd === "create_document") return args.dir + "/Untitled.rin";
-        if (cmd === "rename_document") {
+        if (cmd === "rename_document" || cmd === "rename_file") {
           if (args.name.includes("/")) throw "“" + args.name + "” cannot be a file name.";
           return args.path.replace(/[^/]*$/, args.name.includes(".") ? args.name : args.name + ".md");
         }
@@ -1837,6 +1837,26 @@ try {
       && status === "final.md • edited" && closed && refused === "“a/b” cannot be a file name.";
     results.push(ok);
     console.log(ok ? "  ok  File › Rename… renames the document, unsaved changes kept" : `FAIL  Rename (${picked} | ${asked} | ${status} | ${closed} | ${refused})`);
+  }
+  {
+    // Rename… from another document's right click in the Files panel
+    // renames that one, this window's staying as it is.
+    await reloadApp({ disk: "Text" });
+    await openFile("/docs/draft.md");
+    await evaluate(`__listeners["menu"][0]({ payload: "rename:/docs/notes.md" })`);
+    await sleep(100);
+    const picked = await evaluate(`(i => i.value.slice(i.selectionStart, i.selectionEnd))(document.querySelector(".rename-input"))`);
+    await type("ideas");
+    await key("Enter");
+    await sleep(150);
+    const asked = await evaluate("JSON.stringify(__args.rename_file)");
+    const own = await evaluate("JSON.stringify(__args.rename_document ?? null)");
+    const status = await evaluate(`document.querySelector(".status-file").textContent`);
+    const closed = await evaluate(`!document.querySelector(".rename-input")`);
+    const ok = picked === "notes" && asked === JSON.stringify({ path: "/docs/notes.md", name: "ideas.md" })
+      && own === "null" && status === "draft.md" && closed;
+    results.push(ok);
+    console.log(ok ? "  ok  Rename… in the Files panel renames another document" : `FAIL  Rename other (${picked} | ${asked} | ${own} | ${status} | ${closed})`);
   }
   for (const answer of ["Cancel", "Don't Save"]) {
     await reloadApp({ disk: "Text", answer });

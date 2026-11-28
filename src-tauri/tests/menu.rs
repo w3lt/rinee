@@ -145,6 +145,7 @@ fn main() {
         doc,
         [
             ("open_in_window:/w/a b.md".to_owned(), "Open in New Window".to_owned()),
+            ("rename:/w/a b.md".to_owned(), "Rename…".to_owned()),
             ("reveal:/w/a b.md".to_owned(), reveal.to_owned())
         ]
     );

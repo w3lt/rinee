@@ -14,6 +14,8 @@ pub const OPEN_IN_WINDOW: &str = "open_in_window:";
 pub const REVEAL: &str = "reveal:";
 /// A folder's: a new document there, made by the window.
 pub const NEW_IN: &str = "new_in:";
+/// A document's: renamed by the window showing it, or else this one.
+pub const RENAME: &str = "rename:";
 pub const CLEAR_RECENT: &str = "clear_recent";
 pub const NEW_WINDOW: &str = "new_window";
 /// Sent to every window, which each close once their changes are resolved.
@@ -291,6 +293,7 @@ pub fn file_menu<R: Runtime>(app: &AppHandle<R>, path: &str, document: bool) -> 
     let menu = Menu::new(app)?;
     if document {
         menu.append(&MenuItemBuilder::with_id(format!("{OPEN_IN_WINDOW}{path}"), "Open in New Window").build(app)?)?;
+        menu.append(&MenuItemBuilder::with_id(format!("{RENAME}{path}"), "Rename…").build(app)?)?;
     } else {
         menu.append(&MenuItemBuilder::with_id(format!("{NEW_IN}{path}"), "New Document").build(app)?)?;
     }

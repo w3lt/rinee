@@ -340,6 +340,17 @@ fn renaming_follows_the_document() {
     assert_eq!(*app.state::<AppState>().recent.lock().unwrap(), ["/w/other.md", to.as_str()]);
     assert_eq!(app.state::<AppState>().paths.lock().unwrap().get("main"), Some(&to));
     assert!(call(&w, "rename_document", json!({ "path": to, "name": "a/b" })).is_err());
+    // Another document, from the Files panel: renamed, Open Recent
+    // following it, while the window keeps its own.
+    let other = dir.join("notes.md").to_string_lossy().into_owned();
+    std::fs::write(&other, "notes").unwrap();
+    call(&w, "add_recent", json!({ "path": other })).unwrap();
+    let moved = call(&w, "rename_file", json!({ "path": other, "name": "ideas" })).unwrap();
+    let ideas = dir.join("ideas.md").to_string_lossy().into_owned();
+    assert_eq!(moved, json!(ideas));
+    assert_eq!(std::fs::read_to_string(&ideas).unwrap(), "notes");
+    assert_eq!(app.state::<AppState>().recent.lock().unwrap()[0], ideas);
+    assert_eq!(app.state::<AppState>().paths.lock().unwrap().get("main"), Some(&to));
     std::fs::remove_dir_all(dir).ok();
     std::fs::remove_dir_all(data).ok();
 }

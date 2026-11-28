@@ -410,8 +410,21 @@ fn rename_document<R: Runtime>(
     path: String,
     name: String,
 ) -> Result<String, String> {
-    let to = files::rename_document(Path::new(&path), &name)?.to_string_lossy().into_owned();
+    let to = rename_file(app, state.clone(), path, name)?;
     state.paths.lock().unwrap().insert(window.label().to_owned(), to.clone());
+    Ok(to)
+}
+
+/// Renames the document at `path`, which no window shows, to `name` (as
+/// `rename_document`); Open Recent follows it.
+#[tauri::command]
+fn rename_file<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    state: State<'_, AppState>,
+    path: String,
+    name: String,
+) -> Result<String, String> {
+    let to = files::rename_document(Path::new(&path), &name)?.to_string_lossy().into_owned();
     let list = state.recent.lock().unwrap().clone();
     if list.contains(&path) {
         let list = list.into_iter().map(|p| if p == path { to.clone() } else { p }).collect();
@@ -547,8 +560,18 @@ fn on_menu<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) {
         }
     } else if let Some(path) = id.strip_prefix(menu::OPEN_IN_WINDOW) {
         // One already open comes forward instead.
-        if !bring_forward(app, path) {
+        if bring_forward(app, path).is_none() {
             let _ = new_window(app, Some(path.to_owned()));
+        }
+    } else if let Some(path) = id.strip_prefix(menu::RENAME) {
+        // The window showing it renames it, as its File › Rename… does.
+        match bring_forward(app, path) {
+            Some(label) => {
+                let _ = app.emit_to(&label, "menu", "rename");
+            }
+            None => {
+                let _ = app.emit_to(&window, "menu", id);
+            }
         }
     } else if let Some(path) = id.strip_prefix(menu::REVEAL) {
         let _ = show_in_folder(path.to_owned());
@@ -592,17 +615,17 @@ fn set_document<R: Runtime>(state: State<'_, AppState>, window: tauri::Window<R>
 /// Brings forward the window showing the file at `path`; false if none does.
 #[tauri::command]
 fn show_document<R: Runtime>(app: tauri::AppHandle<R>, path: String) -> bool {
-    bring_forward(&app, &path)
+    bring_forward(&app, &path).is_some()
 }
 
 /// As `show_document`.
-fn bring_forward<R: Runtime>(app: &tauri::AppHandle<R>, path: &str) -> bool {
+fn bring_forward<R: Runtime>(app: &tauri::AppHandle<R>, path: &str) -> Option<String> {
     let canonical = |p: &str| std::fs::canonicalize(p).ok();
     let same = |p: &str| p == path || canonical(p).is_some_and(|c| Some(c) == canonical(path));
-    let label = app.state::<AppState>().paths.lock().unwrap().iter().find(|(_, p)| same(p)).map(|(l, _)| l.clone());
-    let Some(window) = label.and_then(|l| app.get_webview_window(&l)) else { return false };
+    let label = app.state::<AppState>().paths.lock().unwrap().iter().find(|(_, p)| same(p)).map(|(l, _)| l.clone())?;
+    let window = app.get_webview_window(&label)?;
     let _ = window.unminimize();
-    window.set_focus().is_ok()
+    window.set_focus().is_ok().then_some(label)
 }
 
 /// Shows the Files panel's menu for the document (or folder) at `path`
@@ -666,6 +689,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
     tauri::generate_handler![
         drop::drop_info,
         file_menu,
+        rename_file,
         read_file,
         set_menu_checked,
         write_file,
