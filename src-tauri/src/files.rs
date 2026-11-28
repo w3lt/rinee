@@ -202,8 +202,18 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         return Err(format!("Cannot save {}: the file is read-only. Save As saves a copy.", path.display()));
     }
     let tmp = path.with_file_name(format!(".{name}.rinee-tmp"));
+    // A writable file in a folder that isn't (no room for the temporary
+    // copy) is written in place, as other editors do.
+    let in_place = || -> std::io::Result<()> {
+        let mut f = fs::OpenOptions::new().write(true).truncate(true).open(path)?;
+        f.write_all(bytes)?;
+        f.sync_all()
+    };
     let result = (|| {
-        let mut f = fs::File::create(&tmp)?;
+        let mut f = match fs::File::create(&tmp) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && old.is_some() => return in_place(),
+            f => f?,
+        };
         f.write_all(bytes)?;
         f.sync_all()?;
         if let Some(old) = &old {
@@ -656,6 +666,14 @@ mod tests {
         assert_eq!(fs::read_to_string(&p).unwrap(), "new");
         assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "temp file left behind");
         fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+        // In a folder that can't be written, a writable file is written in
+        // place.
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o555)).unwrap();
+        let written = write_atomic(&p, b"in place");
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        written.unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "in place");
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "temp file left behind");
         fs::remove_dir_all(d).ok();
     }
 
