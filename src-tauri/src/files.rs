@@ -111,10 +111,45 @@ fn entries(dir: &Path, keep: &dyn Fn(&str) -> bool) -> (Vec<PathBuf>, Vec<PathBu
             docs.push(p);
         }
     }
+    let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     for list in [&mut folders, &mut docs] {
-        list.sort_by_cached_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+        list.sort_by(|p, q| natural_order(&name(p), &name(q)));
     }
     (folders, docs)
+}
+
+/// Orders names as Finder does: without regard to case, and the numbers
+/// in them by their value, so "Chapter 2" comes before "Chapter 10".
+fn natural_order(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        let ord = match (x.peek().copied(), y.peek().copied()) {
+            // Alike but for case or leading zeros: in a fixed order still.
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return Less,
+            (Some(_), None) => return Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let number = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut n = String::new();
+                    while let Some(c) = it.next_if(char::is_ascii_digit) {
+                        n.push(c);
+                    }
+                    n.trim_start_matches('0').to_owned()
+                };
+                let (n, m) = (number(&mut x), number(&mut y));
+                n.len().cmp(&m.len()).then_with(|| n.cmp(&m))
+            }
+            (Some(c), Some(d)) => {
+                x.next();
+                y.next();
+                c.to_lowercase().cmp(d.to_lowercase())
+            }
+        };
+        if ord != Equal {
+            return ord;
+        }
+    }
 }
 
 /// The documents in `dir` and the folders under it, for Quick Open: at
@@ -453,9 +488,16 @@ mod tests {
     }
 
     #[test]
+    fn names_are_ordered_as_finder_orders_them() {
+        let mut names = ["ch10.md", "Ch2.md", "ch1.md", "b", "a10b", "a2b", "a02c", "ch2.md", "", "10", "9"];
+        names.sort_by(|a, b| natural_order(a, b));
+        assert_eq!(names, ["", "9", "10", "a2b", "a02c", "a10b", "b", "ch1.md", "Ch2.md", "ch2.md", "ch10.md"]);
+    }
+
+    #[test]
     fn lists_a_folders_folders_and_documents() {
         let d = temp_dir("beside");
-        for name in ["b.md", "A.rin", "c.markdown", "notes.TXT", ".hidden.md", "img.png", "Z.MD"] {
+        for name in ["b.md", "A.rin", "c.markdown", "notes.TXT", ".hidden.md", "img.png", "Z.MD", "b10.md", "b9.md"] {
             fs::write(d.join(name), "x").unwrap();
         }
         for folder in ["folder.md", "Notes", ".git", "assets"] {
@@ -466,7 +508,7 @@ mod tests {
         };
         let (folders, docs) = folder_entries(&d);
         assert_eq!(names(folders), ["assets", "folder.md", "Notes"]);
-        assert_eq!(names(docs), ["A.rin", "b.md", "c.markdown", "Z.MD"]);
+        assert_eq!(names(docs), ["A.rin", "b.md", "b9.md", "b10.md", "c.markdown", "Z.MD"]);
         assert_eq!(folder_entries(&d.join("missing")), (Vec::new(), Vec::new()));
         fs::remove_dir_all(d).ok();
     }
