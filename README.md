@@ -31,6 +31,7 @@ in place.
 | Tables | pipe tables with `:--`, `:-:`, `--:` alignment; `<` merges a cell into its left neighbor, `^` into the one above; `: Caption {#tbl-x}` on the line after |
 | Figures | `![Caption](image.png){width=60% #fig-x}` alone in a paragraph; the size and the label are both optional |
 | HTML images | `<img src="logo.png" alt="Logo" width="120">`, as in GitHub READMEs: an image with its `width` and `height` (alone in a paragraph, a figure) |
+| HTML colors | `<span style="color:red">text</span>` (as Typora writes it; `background-color` too) and `<font color="blue">`: the same as rinee's color tags |
 | Callouts | `::: note`, `tip`, `warning`, `important`, with an optional title: `::: tip Recommendation` … `:::` |
 | Environments | `::: theorem`, `lemma`, `definition`, `proof`, `example`, numbered and referenceable |
 | Definition lists | A term on its own line, then `: ` and its definition (several may follow); indent further paragraphs 4 spaces |

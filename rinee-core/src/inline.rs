@@ -468,6 +468,9 @@ impl<'a> Parser<'a> {
         if let Some(end) = self.html_tag(i) {
             return end;
         }
+        if let Some(end) = self.color_tag(i) {
+            return end;
+        }
         if let Some((len, image)) = img_tag(&self.v[i..]) {
             self.node(image, i..i + len);
             return i + len;
@@ -542,6 +545,38 @@ impl<'a> Parser<'a> {
         Some(end)
     }
 
+    /// `<span style="color: …">…</span>` (Typora colors text so) or
+    /// `<font color="…">…</font>`: its content in that color, or on it as a
+    /// background (`background-color`). `None` when `i` starts no such tag,
+    /// it sets no color, or it isn't closed.
+    fn color_tag(&mut self, i: usize) -> Option<usize> {
+        let rest = &self.v[i..];
+        let (tag, (open_len, attrs)) = ["span", "font"].into_iter().find_map(|t| open_tag(rest, t).map(|o| (t, o)))?;
+        let (color, background) = tag_color(tag, &attrs)?;
+        let open_end = i + open_len;
+        // The close that matches, past tags of the same name inside.
+        // Lowercasing ASCII keeps every byte where it was.
+        let lower = self.v[open_end..].to_ascii_lowercase();
+        let (open, close) = (format!("<{tag}"), format!("</{tag}>"));
+        let (mut depth, mut pos) = (0, 0);
+        let close_at = loop {
+            let c = pos + lower[pos..].find(&close)?;
+            depth += lower[pos..c].matches(&open).count();
+            if depth == 0 {
+                break open_end + c;
+            }
+            depth -= 1;
+            pos = c + close.len();
+        };
+        if close_at == open_end {
+            return None;
+        }
+        let children = Parser { v: &self.v[..close_at], toks: Vec::new(), defs: self.defs }.run(open_end);
+        let end = close_at + close.len();
+        self.node(InlineKind::Color { color, background, children }, i..end);
+        Some(end)
+    }
+
     /// `:shortcode:` naming an emoji, not right after a letter or digit
     /// (`10:30:00`); else a plain colon.
     fn emoji(&mut self, i: usize) -> usize {
@@ -585,12 +620,31 @@ impl<'a> Parser<'a> {
 /// the image, with its `width` and `height`, and its length. Attribute
 /// values may be quoted either way or bare; other attributes are skipped.
 fn img_tag(s: &str) -> Option<(usize, InlineKind)> {
+    let (len, attrs) = open_tag(s, "img")?;
+    let get = |k: &str| attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let url = get("src").filter(|u| !u.trim().is_empty())?;
+    let size = attrs
+        .iter()
+        .filter(|(n, v)| matches!(n.as_str(), "width" | "height") && !v.trim().is_empty())
+        .map(|(n, v)| (n.clone(), v.trim().to_owned()))
+        .collect();
+    Some((len, InlineKind::Image { url, alt: get("alt").unwrap_or_default(), attrs: size, id: None }))
+}
+
+/// The opening tag `<name …>` (or `<name …/>`) starting `s`, any case: its
+/// length and its attributes, names lower-cased, values quoted either way
+/// or bare.
+fn open_tag(s: &str, name: &str) -> Option<(usize, Vec<(String, String)>)> {
     let b = s.as_bytes();
-    if b.len() < 5 || !b[1..4].eq_ignore_ascii_case(b"img") || !b[4].is_ascii_whitespace() {
+    let n = name.len();
+    if b.len() < n + 2 || b[0] != b'<' || !b[1..=n].eq_ignore_ascii_case(name.as_bytes()) {
         return None;
     }
-    let (mut url, mut alt, mut attrs) = (None, String::new(), Vec::new());
-    let mut j = 4;
+    if !(b[n + 1].is_ascii_whitespace() || b[n + 1] == b'>') {
+        return None;
+    }
+    let mut attrs = Vec::new();
+    let mut j = n + 1;
     loop {
         while b.get(j).is_some_and(u8::is_ascii_whitespace) {
             j += 1;
@@ -629,15 +683,26 @@ fn img_tag(s: &str) -> Option<(usize, InlineKind)> {
                 }
             }
         }
-        match name.as_str() {
-            "src" => url = Some(value.to_owned()),
-            "alt" => alt = value.to_owned(),
-            "width" | "height" if !value.trim().is_empty() => attrs.push((name, value.trim().to_owned())),
-            _ => {}
-        }
+        attrs.push((name, value.to_owned()));
     }
-    let url = url.filter(|u| !u.trim().is_empty())?;
-    Some((j + 1, InlineKind::Image { url, alt, attrs, id: None }))
+    Some((j + 1, attrs))
+}
+
+/// The color a `<span style="…">` or `<font color="…">` gives its text,
+/// and whether as its background; `None` when it sets none.
+fn tag_color(tag: &str, attrs: &[(String, String)]) -> Option<(Color, bool)> {
+    let get = |k: &str| attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    if tag == "font" {
+        return Color::parse(get("color")?).map(|c| (c, false));
+    }
+    let decls: Vec<(String, &str)> = get("style")?
+        .split(';')
+        .filter_map(|d| d.split_once(':'))
+        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim()))
+        .collect();
+    let find =
+        |keys: &[&str]| decls.iter().find(|(k, _)| keys.contains(&k.as_str())).and_then(|(_, v)| Color::parse(v));
+    find(&["color"]).map(|c| (c, false)).or_else(|| find(&["background-color", "background"]).map(|c| (c, true)))
 }
 
 fn br_tag(s: &str) -> Option<usize> {
@@ -1021,6 +1086,35 @@ mod tests {
         assert_eq!(show(&parse("Press <kbd>Ctrl</kbd>+<KBD>S</KBD>")), "Press <kbd Ctrl>+<kbd S>");
         assert_eq!(show(&parse("<u>under</u> and <ins>*new*</ins>")), "<u under> and <u <em new>>");
         assert_eq!(show(&parse("`<b>x</b>` <https://a.org>")), "<code <b>x</b>> <a https://a.org https://a.org>");
+    }
+
+    #[test]
+    fn colored_spans_and_fonts() {
+        let colors = |src: &str| {
+            let doc = crate::parse(src);
+            let crate::ast::BlockKind::Paragraph(inlines) = &doc.blocks[0].kind else { panic!() };
+            inlines
+                .iter()
+                .filter_map(|i| match &i.kind {
+                    InlineKind::Color { color, background, children } => {
+                        Some((color.to_hex(), *background, children.len(), i.span.clone()))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let src = r#"A <span style="color:red">red *word*</span> and <SPAN style='font-weight:bold; Background-Color: #ff0'>marked</SPAN>."#;
+        assert_eq!(colors(src), [("#ff0000".to_owned(), false, 2, 2..43), ("#ffff00".to_owned(), true, 1, 48..116)]);
+        // Nested spans close in order; `<font color>` too.
+        let nested = r#"<span style="color: blue">a <span>b</span> c</span>!"#;
+        assert_eq!(colors(nested)[0].3, 0..nested.len() - 1);
+        assert_eq!(colors(r#"<font color="green">old</font>"#)[0].0, "#008000");
+        // No color, an unknown one, or unclosed: text.
+        for text in
+            [r#"<span class="x">a</span>"#, r#"<span style="color: nope">a</span>"#, r#"<span style="color:red">a"#]
+        {
+            assert!(colors(text).is_empty(), "{text}");
+        }
     }
 
     #[test]

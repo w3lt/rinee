@@ -1423,6 +1423,15 @@ try {
     console.log(ok ? "  ok  an HTML <img> tag shows as its picture, at its width" : `FAIL  img tag (${shown})`);
   }
 
+  {
+    await load('A <span style="color:red">red *word*</span> and <font color="#0000ff">blue</font>.\n\nEnd', 0);
+    await sleep(50);
+    const shown = await evaluate("[...document.querySelectorAll('.editor .b.p span.color')].map(e => e.innerText + ':' + getComputedStyle(e).color).join('|')");
+    const ok = shown === "red word:rgb(255, 0, 0)|blue:rgb(0, 0, 255)";
+    results.push(ok);
+    console.log(ok ? "  ok  <span style=color> and <font color> color their text" : `FAIL  color tags (${shown})`);
+  }
+
   console.log("export");
   {
     await reloadApp();
