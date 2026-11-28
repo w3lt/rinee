@@ -378,6 +378,10 @@ try {
     // The <li> is there at no size (as a task box's source is); the rest hidden.
     if (shown !== JSON.stringify(["<li>One\n<li>Two", '"2."', true])) throw new Error(`shown as ${shown}`);
   }, "<ol start=\"2\">\n  <li>One</li>\n  <li>Two</li>\n</ol>\n\nEnd|");
+  await test("a list in an <li> is drawn inside it", "<ul>\n  <li>Install\n    <ol>\n      <li>Download</li>\n      <li>Run</li>\n    </ol>\n  </li>\n  <li>Use</li>\n</ul>\n\nEnd|", async () => {
+    const marks = await evaluate(`JSON.stringify([...document.querySelectorAll('.editor .lm.tag')].map(m => getComputedStyle(m, '::before').content))`);
+    if (marks !== JSON.stringify(['"•"', '"1."', '"2."', '"•"'])) throw new Error(`marks ${marks}`);
+  }, "<ul>\n  <li>Install\n    <ol>\n      <li>Download</li>\n      <li>Run</li>\n    </ol>\n  </li>\n  <li>Use</li>\n</ul>\n\nEnd|");
   await test("<a name> anchors are hidden away from the caret", "<a name=\"top\"></a>\n\n# Title\n\nEnd|", async () => {
     const shown = await evaluate("(a => a && a.getBoundingClientRect().width)(document.querySelector('.editor .i.anchor'))");
     if (shown !== 0) throw new Error(`anchor drawn ${JSON.stringify(shown)} wide`);

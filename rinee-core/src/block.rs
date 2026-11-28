@@ -564,66 +564,76 @@ impl<'a> BlockParser<'a> {
         Some((Block { kind: wrap(vec![para]), span: lines[i].start..lines[end].end() }, end + 1))
     }
 
-    /// `<ul>` or `<ol>` (from its `start`) of `<li>` items, each a
-    /// paragraph of what it holds. It ends at the line its close tag ends;
-    /// unclosed, holding a list, or with text outside its items, it is
-    /// text.
+    /// `<ul>` or `<ol>` (from its `start`) of `<li>` items, each what it
+    /// holds: its text a paragraph, and any list in it a list. It ends
+    /// on the line its close tag ends; unclosed, or with text outside its
+    /// items, it is text.
     fn html_list(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
         let open = lines[i].block_start()?;
+        let (list, end) = self.list_at(open.start)?;
+        let j = (i..lines.len()).find(|&j| end <= lines[j].start + lines[j].text.len())?;
+        if !self.src[end..lines[j].start + lines[j].text.len()].trim().is_empty() {
+            return None;
+        }
+        Some((Block { kind: BlockKind::List(list), span: lines[i].start..lines[j].end() }, j + 1))
+    }
+
+    /// The `<ul>` or `<ol>` at `at`: its list, and where its close tag
+    /// ends.
+    fn list_at(&self, at: usize) -> Option<(List, usize)> {
         let (tag, (open_len, attrs)) =
-            ["ul", "ol"].into_iter().find_map(|t| crate::inline::open_tag(open.text, t).map(|o| (t, o)))?;
-        let close = format!("</{tag}>");
-        let close_line = (i..lines.len()).find(|&j| lines[j].text.trim_end().to_ascii_lowercase().ends_with(&close))?;
-        let start = open.start + open_len;
-        let end = lines[close_line].start + lines[close_line].text.trim_end().len() - close.len();
-        if start > end {
-            return None;
-        }
+            ["ul", "ol"].into_iter().find_map(|t| crate::inline::open_tag(&self.src[at..], t).map(|o| (t, o)))?;
         // Lowercasing ASCII keeps every byte where it was.
-        let lower = self.src[start..end].to_ascii_lowercase();
-        if lower.contains("<ul") || lower.contains("<ol") {
+        let lower = self.src[at..].to_ascii_lowercase();
+        let body = open_len..list_close(&lower, open_len)?;
+        let close = format!("</{tag}>");
+        if !lower[body.end..].starts_with(&close) {
             return None;
         }
-        let starts: Vec<usize> = lower
-            .match_indices("<li")
-            .map(|(p, _)| p)
-            .filter(|&p| lower.as_bytes().get(p + 3).is_some_and(|&c| c == b'>' || c.is_ascii_whitespace()))
-            .collect();
-        if starts.first().is_none_or(|&f| !lower[..f].trim().is_empty()) {
+        let starts = top_level(&lower, body.clone(), "<li");
+        if starts.first().is_none_or(|&f| !lower[body.start..f].trim().is_empty()) {
             return None;
         }
         let mut items = Vec::new();
         for (k, &s) in starts.iter().enumerate() {
-            let next = starts.get(k + 1).copied().unwrap_or(lower.len());
-            let (marker_len, _) = crate::inline::open_tag(&self.src[start + s..start + next], "li")?;
+            let next = starts.get(k + 1).copied().unwrap_or(body.end);
+            let (marker_len, _) = crate::inline::open_tag(&self.src[at + s..at + next], "li")?;
             let from = s + marker_len;
-            let to = lower[from..next].find("</li>").map_or(next, |e| from + e);
+            let to = top_level(&lower, from..next, "</li>").first().copied().unwrap_or(next);
             if to < next && !lower[to + "</li>".len()..next].trim().is_empty() {
                 return None;
             }
-            // What it holds, line by line, trimmed.
-            let mut pieces = Vec::new();
-            let mut at = start + from;
-            for part in self.src[start + from..start + to].split('\n') {
-                let span = Line { start: at, text: part }.trimmed_span();
-                if !span.is_empty() {
-                    pieces.push(span);
+            // Its text, line by line, trimmed, a paragraph; a list, a list.
+            let mut blocks = Vec::new();
+            let mut pos = from;
+            loop {
+                let nested =
+                    top_level(&lower, pos..to, "<ul").into_iter().chain(top_level(&lower, pos..to, "<ol")).min();
+                let mut pieces = Vec::new();
+                let mut start = at + pos;
+                for part in self.src[at + pos..at + nested.unwrap_or(to)].split('\n') {
+                    let span = Line { start, text: part }.trimmed_span();
+                    if !span.is_empty() {
+                        pieces.push(span);
+                    }
+                    start += part.len() + 1;
                 }
-                at += part.len() + 1;
+                if let (Some(f), Some(l)) = (pieces.first(), pieces.last()) {
+                    let span = f.start..l.end;
+                    blocks.push(Block { kind: BlockKind::Paragraph(self.inlines(&pieces)), span });
+                }
+                let Some(n) = nested else { break };
+                let (list, end) = self.list_at(at + n)?;
+                blocks.push(Block { kind: BlockKind::List(list), span: at + n..end });
+                pos = end - at;
             }
-            let marker = start + s..start + from;
-            let blocks = match (pieces.first(), pieces.last()) {
-                (Some(f), Some(l)) => {
-                    vec![Block { kind: BlockKind::Paragraph(self.inlines(&pieces)), span: f.start..l.end }]
-                }
-                _ => Vec::new(),
-            };
+            let marker = at + s..at + from;
             let item_end = blocks.last().map_or(marker.end, |b| b.span.end);
             items.push(ListItem { span: marker.start..item_end, marker, task: None, blocks });
         }
         let first = attrs.iter().find(|(k, _)| k == "start").and_then(|(_, v)| v.trim().parse().ok());
         let list = List { ordered: tag == "ol", start: first.unwrap_or(1), tight: true, items };
-        Some((Block { kind: BlockKind::List(list), span: lines[i].start..lines[close_line].end() }, close_line + 1))
+        Some((list, at + body.end + close.len()))
     }
 
     /// `<pre>…</pre>` (or `<pre><code>…</code></pre>`), as READMEs set
@@ -1372,6 +1382,64 @@ fn trailing_label_all(after: &str) -> Option<Option<String>> {
     }
 }
 
+/// Whether `lower` has the tag `<name` (not a longer name) at `p`.
+fn tag_at(lower: &str, p: usize, name: &str) -> bool {
+    lower[p..].starts_with(name)
+        && lower.as_bytes().get(p + name.len()).is_none_or(|&c| c == b'>' || c == b'/' || c.is_ascii_whitespace())
+}
+
+/// Where the list opened before `from` closes (its `</ul>` or `</ol>`),
+/// lists inside it passed over.
+fn list_close(lower: &str, from: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut p = from;
+    while let Some(q) = lower[p..].find('<') {
+        let q = p + q;
+        if tag_at(lower, q, "<ul") || tag_at(lower, q, "<ol") {
+            depth += 1;
+        } else if lower[q..].starts_with("</ul>") || lower[q..].starts_with("</ol>") {
+            if depth == 0 {
+                return Some(q);
+            }
+            depth -= 1;
+        }
+        p = q + 1;
+    }
+    None
+}
+
+/// Where in `range` the tag `<name` (or the close tag `</name>`) is,
+/// outside any list inside it.
+fn top_level(lower: &str, range: Span, name: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut p = range.start;
+    while let Some(q) = lower[p..range.end].find('<') {
+        let q = p + q;
+        if tag_at(lower, q, "<ul") || tag_at(lower, q, "<ol") {
+            if name == "<ul" || name == "<ol" {
+                if tag_at(lower, q, name) {
+                    out.push(q);
+                }
+                p = q + 1;
+                continue;
+            }
+            // Past the list inside, and its close tag.
+            match list_close(lower, q + 3) {
+                Some(c) if c < range.end => p = c + 5,
+                _ => break,
+            }
+            continue;
+        }
+        if (name.starts_with("</") && lower[q..].starts_with(name))
+            || (!name.starts_with("</") && tag_at(lower, q, name))
+        {
+            out.push(q);
+        }
+        p = q + 1;
+    }
+    out
+}
+
 /// The alignment `align="…"` or a `text-align` style sets, among `attrs`.
 fn html_align(attrs: &[(String, String)]) -> Option<Align> {
     let align = attrs.iter().find_map(|(k, v)| {
@@ -1674,8 +1742,28 @@ mod tests {
         assert_eq!(&src[l.items[0].marker.clone()], "<li>");
         let BlockKind::List(u) = &blocks("<ul><li>a</li><li>b</li></ul>")[0].kind else { panic!() };
         assert!(!u.ordered && u.items.len() == 2);
-        // Unclosed, nested, or with text outside the items: text.
-        for src in ["<ul>\n<li>a", "<ul><li>a<ul><li>b</li></ul></li></ul>", "<ul>x<li>a</li></ul>", "<ul></ul>"] {
+        // A list in an item is a list in it; its </li> and </ul> are its own.
+        let src = "<ul>\n  <li>One\n    <ol>\n      <li>a</li>\n      <li>b<ul><li>c</li></ul></li>\n    </ol>\n    more\n  </li>\n  <li>Two</li>\n</ul>\nAfter";
+        let b = blocks(src);
+        assert_eq!(b.len(), 2, "{b:?}");
+        let BlockKind::List(outer) = &b[0].kind else { panic!("{b:?}") };
+        assert_eq!(outer.items.len(), 2);
+        let kinds: Vec<_> = outer.items[0].blocks.iter().map(|b| &src[b.span.clone()]).collect();
+        assert_eq!(kinds[0], "One");
+        assert!(kinds[1].starts_with("<ol>") && kinds[1].ends_with("</ol>"));
+        assert_eq!(kinds[2], "more");
+        let BlockKind::List(inner) = &outer.items[0].blocks[1].kind else { panic!() };
+        assert!(inner.ordered && inner.items.len() == 2);
+        assert!(matches!(inner.items[1].blocks[1].kind, BlockKind::List(_)));
+        assert_eq!(&src[outer.items[1].blocks[0].span.clone()], "Two");
+        // Unclosed, or with text outside the items: text.
+        for src in [
+            "<ul>\n<li>a",
+            "<ul><li>a<ul><li>b</li></li></ul>",
+            "<ul>x<li>a</li></ul>",
+            "<ul></ul>",
+            "<ul><li>a</li></ol>",
+        ] {
             assert!(!matches!(blocks(src)[0].kind, BlockKind::List(_)), "{src}");
         }
     }
