@@ -1280,6 +1280,7 @@ mod tests {
             "<ul>\n  <li>one</li> more\n  <li>two</li>\n</ul>",
             "Title\n=====\n\nTwo *lines*\nof it {#sec}\n---\n\n- a\n  --",
             "| a | b |\n|---|---|\n| `x \\| y \\|` | z |",
+            "Text\n\n    fn a() {\n\n\t  b\n    }\n\n- i\n\n      code",
             "<ol start=2>\n  <li>a *b*</li>\n  <li>\n    c\n  </li>\n</ol>\n\n<ul><li>x</li><li></li></ul>",
             "<ul>\n  <li>a\n    <ul>\n      <li>b</li>\n    </ul>\n  </li>\n</ul>",
             "<blockquote>\n\n> q\n\n- l\n\n</blockquote>\n\n<blockquote>one\ntwo</blockquote>",

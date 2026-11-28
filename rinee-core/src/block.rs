@@ -243,7 +243,8 @@ impl<'a> BlockParser<'a> {
     }
 
     fn block(&self, lines: &[Line<'a>], i: usize) -> (Block, usize) {
-        self.fenced_code(lines, i)
+        self.indented_code(lines, i)
+            .or_else(|| self.fenced_code(lines, i))
             .or_else(|| self.math_block(lines, i))
             .or_else(|| self.container(lines, i))
             .or_else(|| self.details(lines, i))
@@ -269,6 +270,29 @@ impl<'a> BlockParser<'a> {
 
     fn inlines(&self, segments: &[Span]) -> Vec<Inline> {
         parse_inlines_with(self.src, segments, self.defs)
+    }
+
+    /// Lines indented 4 columns or more, blank ones between them: code
+    /// (they can't continue a paragraph, which ends first).
+    fn indented_code(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        if lines[i].is_blank() || lines[i].indent() < 4 {
+            return None;
+        }
+        let mut last = i;
+        for (j, l) in lines.iter().enumerate().skip(i) {
+            if !l.is_blank() && l.indent() < 4 {
+                break;
+            }
+            if !l.is_blank() {
+                last = j;
+            }
+        }
+        let code_lines: Vec<Line> = lines[i..=last].iter().map(|l| l.dedent(4)).collect();
+        let code = code_lines.iter().map(|l| l.text).collect::<Vec<_>>().join("\n");
+        // All of it, indentation too, so the editor shows each line's alike.
+        let span = lines[i].start..lines[last].end();
+        let kind = BlockKind::CodeBlock { lang: String::new(), code, code_span: span.clone() };
+        Some((Block { kind, span }, last + 1))
     }
 
     fn fenced_code(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
@@ -1947,6 +1971,23 @@ mod tests {
         {
             assert!(!matches!(blocks(src)[0].kind, BlockKind::DefList(_)), "{src}");
         }
+    }
+
+    #[test]
+    fn indented_code() {
+        let src = "Text\n    not code\n\n    fn a() {\n\n\t  b\n    }\n\nAfter";
+        let b = blocks(src);
+        assert!(matches!(&b[0].kind, BlockKind::Paragraph(_)));
+        let BlockKind::CodeBlock { code, code_span, lang } = &b[1].kind else { panic!("{:?}", b[1].kind) };
+        assert_eq!((code.as_str(), lang.as_str()), ("fn a() {\n\n  b\n}", ""));
+        assert_eq!(code_span, &b[1].span);
+        assert_eq!(&src[code_span.clone()], "    fn a() {\n\n\t  b\n    }");
+        assert!(matches!(&b[2].kind, BlockKind::Paragraph(_)));
+        // In a list item, counted from the item's text.
+        let b = blocks("- item\n\n      code\n\n  para");
+        let BlockKind::List(l) = &b[0].kind else { panic!() };
+        assert!(matches!(&l.items[0].blocks[1].kind, BlockKind::CodeBlock { code, .. } if code == "code"));
+        assert!(matches!(&l.items[0].blocks[2].kind, BlockKind::Paragraph(_)));
     }
 
     #[test]

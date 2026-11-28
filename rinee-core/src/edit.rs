@@ -2100,6 +2100,9 @@ mod tests {
     #[test]
     fn enter_in_code_keeps_indentation() {
         assert_eq!(enter("```\n    x|\n```"), "```\n    x\n    |\n```");
+        // Indented code stays indented, so the new line is code too.
+        assert_eq!(enter("a\n\n    x|"), "a\n\n    x\n    |");
+        assert_eq!(enter("a\n\n      x|\n    y"), "a\n\n      x\n      |\n    y");
         assert_eq!(enter("$$\nx|\n$$"), "$$\nx\n|\n$$");
     }
 

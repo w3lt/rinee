@@ -1540,6 +1540,17 @@ try {
   }
 
   {
+    // Text indented 4 spaces after a blank line is a code block.
+    const src = "Intro\n\n    let x = 1;\n    x\n\nend";
+    await load(src, src.length);
+    await sleep(50);
+    const shown = await evaluate("[...document.querySelectorAll('.editor .b')].map(b => b.className.split(' ')[1]).join()");
+    const ok = shown === "p,blank,code,blank,p";
+    results.push(ok);
+    console.log(ok ? "  ok  text indented four spaces is a code block" : `FAIL  indented code (${shown})`);
+  }
+
+  {
     // A table's `\|` in code reads as `|` away from the caret.
     const piped = "| a | b |\n|---|---|\n| `x \\| y` | z |\n\nend";
     await load(piped, piped.length);
