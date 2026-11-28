@@ -1455,11 +1455,12 @@ fn table_text(buf: &Buffer, doc: &Document) -> Option<TableText> {
 fn write_table(buf: &mut Buffer, t: &TableText, row: usize, col: usize) {
     let mut out = String::new();
     for (r, cells) in t.rows.iter().enumerate() {
-        if r == 1 {
+        out.push_str(&format!("| {} |\n", cells.join(" | ")));
+        // Under the header, even with no rows below it.
+        if r == 0 {
             let d: Vec<String> = t.aligns.iter().map(|a| delimiter(*a, 3)).collect();
             out.push_str(&format!("| {} |\n", d.join(" | ")));
         }
-        out.push_str(&format!("| {} |\n", cells.join(" | ")));
     }
     out.pop();
     // Line it up in a scratch copy, then apply the result once.
@@ -1476,7 +1477,12 @@ fn write_table(buf: &mut Buffer, t: &TableText, row: usize, col: usize) {
     let line_text = &src[line_start..line_start + src[line_start..].find('\n').unwrap_or(src.len() - line_start)];
     let pipe =
         line_text.match_indices('|').filter(|(i, _)| !line_text[..*i].ends_with('\\')).nth(col).map_or(0, |(i, _)| i);
-    let caret = (line_start + pipe + 2).min(line_start + line_text.len());
+    // Past the `|` and its space; never inside a letter, should the cell
+    // not have come out lined up.
+    let mut caret = (line_start + pipe + 2).min(line_start + line_text.len());
+    while !src.is_char_boundary(caret) {
+        caret -= 1;
+    }
     let table = src[start..end].to_owned();
     buf.replace_with_selection(start..t.end, &table, Selection::caret(caret), EditKind::Other);
 }
@@ -1683,6 +1689,12 @@ mod tests {
             "| Tool  | Time |\n| :---- | ---: |\n| |      |      |\n| Ours  | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}"
         );
         assert_eq!(run(&at("| Tool"), |b, d| assert!(!insert_row(b, d, true))), at("| Tool").replace('‸', "|"));
+        // A table of only a header keeps its `|---|` line (once dropped, the
+        // table turning into text).
+        assert_eq!(
+            run("| a‸ | b |\n|---|---|", |b, d| assert!(insert_column(b, d, false))),
+            "| a   | |    | b   |\n| --- | --- | --- |"
+        );
         // Merged cells keep spanning what they spanned.
         let merged = "| a | < | c |\n|---|---|---|\n| 1‸ | 2 | 3 |";
         assert!(run(merged, |b, d| assert!(insert_column(b, d, false))).starts_with("| a   | <   | <   | c   |"));
