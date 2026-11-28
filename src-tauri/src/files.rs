@@ -98,6 +98,22 @@ pub fn documents_under(dir: &Path, limit: usize) -> Vec<PathBuf> {
     found
 }
 
+/// Creates an empty document in `dir`, "Untitled.rin" or the first of
+/// "Untitled 2.rin", "Untitled 3.rin", … not taken; returns its path.
+/// Never writes over a file.
+pub fn create_document(dir: &Path) -> Result<PathBuf, String> {
+    for n in 1..1000 {
+        let name = if n == 1 { "Untitled.rin".to_owned() } else { format!("Untitled {n}.rin") };
+        let path = dir.join(name);
+        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Cannot create a document in {}: {e}", dir.display())),
+        }
+    }
+    Err(format!("{} has too many untitled documents.", dir.display()))
+}
+
 /// Renames the file at `from` to `name` in the same folder, keeping its
 /// extension when `name` has none; returns the new path. Refuses a name
 /// with a folder in it, and one another file already has (a change of
@@ -383,6 +399,19 @@ mod tests {
         assert_eq!(names(folders), ["assets", "folder.md", "Notes"]);
         assert_eq!(names(docs), ["A.rin", "b.md", "c.markdown", "Z.MD"]);
         assert_eq!(folder_entries(&d.join("missing")), (Vec::new(), Vec::new()));
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn creates_untitled_documents() {
+        let d = temp_dir("create");
+        fs::write(d.join("Untitled 2.rin"), "kept").unwrap();
+        let names: Vec<String> =
+            (0..3).map(|_| create_document(&d).unwrap().file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["Untitled.rin", "Untitled 3.rin", "Untitled 4.rin"]);
+        assert_eq!(fs::read_to_string(d.join("Untitled 2.rin")).unwrap(), "kept");
+        assert_eq!(fs::read_to_string(d.join("Untitled.rin")).unwrap(), "");
+        assert!(create_document(&d.join("missing")).is_err());
         fs::remove_dir_all(d).ok();
     }
 

@@ -301,6 +301,12 @@ fn take_recovery<R: Runtime>(app: tauri::AppHandle<R>, window: tauri::Window<R>)
     recovery::load(&data_dir(&app).ok()?, window.label())
 }
 
+/// Creates an empty, untitled document in `dir`; returns its path.
+#[tauri::command]
+fn create_document(dir: String) -> Result<String, String> {
+    files::create_document(Path::new(&dir)).map(|p| p.to_string_lossy().into_owned())
+}
+
 /// Renames this window's document to `name` in its folder, and follows
 /// it in File › Open Recent; returns its new path.
 #[tauri::command]
@@ -550,6 +556,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         documents_under,
         search_folder,
         rename_document,
+        create_document,
         show_in_folder,
         print_pdf,
         export_typst,
