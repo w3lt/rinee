@@ -382,12 +382,25 @@ impl Writer<'_> {
                 let start = if l.ordered && l.start != 1 { format!(" start=\"{}\"", l.start) } else { String::new() };
                 let _ = writeln!(self.out, "<{tag}{start}>");
                 for item in &l.items {
-                    self.out.push_str("<li>");
-                    if let Some(done) = item.task {
-                        self.out.push_str(if done { "☑ " } else { "☐ " });
-                    }
+                    let mark = item.task.map(|done| if done { "☑" } else { "☐" });
+                    let boxed = mark.is_some() && !l.ordered;
+                    self.out.push_str(if boxed { "<li style=\"list-style:none\">" } else { "<li>" });
+                    let at = self.out.len();
                     for b in &item.blocks {
                         self.block(b, l.tight);
+                    }
+                    if let Some(mark) = mark {
+                        // At the start of the item's text, in its paragraph if
+                        // loose; where the bullet was, as in the editor.
+                        let at = if self.out[at..].starts_with("<p>") { at + 3 } else { at };
+                        let mark = if boxed {
+                            format!(
+                                "<span style=\"display:inline-block;width:1.25em;margin-left:-1.25em\">{mark}</span>"
+                            )
+                        } else {
+                            format!("{mark} ")
+                        };
+                        self.out.insert_str(at, &mark);
                     }
                     self.out.push_str("</li>\n");
                 }
@@ -725,7 +738,17 @@ mod tests {
     #[test]
     fn lists_callouts_and_footnotes() {
         let out = html("- [x] done\n- two\n\n::: tip Ship it\nNow[^a].\n:::\n\n[^a]: Really.\n");
-        assert!(out.contains("<ul>\n<li>☑ done\n</li>\n<li>two\n</li>\n</ul>"), "{out}");
+        assert!(
+            out.contains(
+                "<ul>\n<li style=\"list-style:none\"><span style=\"display:inline-block;width:1.25em;\
+                 margin-left:-1.25em\">☑</span>done\n</li>\n<li>two\n</li>\n</ul>"
+            ),
+            "{out}"
+        );
+        let loose = to_html(&parse("- [ ] a\n\n- [x] b"));
+        assert!(loose.contains("<li style=\"list-style:none\"><p><span"), "{loose}");
+        let numbered = to_html(&parse("1. [ ] call"));
+        assert!(numbered.contains("<ol>\n<li>☐ call\n</li>"), "{numbered}");
         assert!(out.contains("<p><strong>Tip</strong>: Ship it</p>"), "{out}");
         assert!(out.contains("Now<sup id=\"fnref-a\"><a href=\"#fn-a\">1</a></sup>."), "{out}");
         assert!(
