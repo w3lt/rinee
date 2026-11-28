@@ -4,6 +4,10 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// Documents larger than this are not opened: no hand-written document is
+/// near it, and the editor would hang on one.
+const MAX_DOCUMENT_BYTES: u64 = 20 * 1024 * 1024;
+
 /// Images larger than this are not shown inline in the editor.
 const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 
@@ -12,6 +16,16 @@ const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 /// otherwise as Windows-1252 (which older editors saved); saving writes
 /// UTF-8.
 pub fn read_document(path: &Path) -> Result<String, String> {
+    let size = fs::metadata(path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?.len();
+    if size > MAX_DOCUMENT_BYTES {
+        let mb = |n: u64| n.div_ceil(1024 * 1024);
+        return Err(format!(
+            "{} is too large to open ({} MB; rinee opens documents up to {} MB).",
+            path.display(),
+            mb(size),
+            mb(MAX_DOCUMENT_BYTES)
+        ));
+    }
     let bytes = fs::read(path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
     let text = decode(bytes).ok_or_else(|| format!("{} is not a text file", path.display()))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
@@ -617,6 +631,11 @@ mod tests {
         let be: Vec<u8> = [0xfe, 0xff].into_iter().chain("é\r\n€".encode_utf16().flat_map(u16::to_be_bytes)).collect();
         assert_eq!(read("le.md", &le).unwrap(), "é\n€");
         assert_eq!(read("be.md", &be).unwrap(), "é\n€");
+        // Nor is a huge one (a log, a data dump): it would hang the editor.
+        let big = d.join("big.md");
+        fs::File::create(&big).unwrap().set_len(MAX_DOCUMENT_BYTES + 1).unwrap();
+        let err = read_document(&big).unwrap_err();
+        assert!(err.ends_with("big.md is too large to open (21 MB; rinee opens documents up to 20 MB)."), "{err}");
         // A binary file is no document.
         let err = read("x.md", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap_err();
         assert!(err.ends_with("x.md is not a text file"), "{err}");
