@@ -1965,6 +1965,40 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  dragging outline entries reorders sections" : `FAIL  outline drag (${marked} ${JSON.stringify(up)} ${JSON.stringify(end)} ${order} ${current})`);
   }
+  {
+    // A sidebar's edge: dragged, arrowed and double-clicked, its width remembered.
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_outline" })`);
+    await sleep(100);
+    const width = () => evaluate("Math.round(document.querySelector('nav.outline').getBoundingClientRect().width)");
+    const [ex, ey] = await evaluate("(() => { const r = document.querySelector('.sidebar-edge').getBoundingClientRect(); return [r.left + r.width / 2, r.top + 100]; })()");
+    const mouse = (type, x, clickCount = 1) => send("Input.dispatchMouseEvent", { type, x, y: ey, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount });
+    const w0 = await width();
+    await mouse("mousePressed", ex);
+    for (let k = 1; k <= 4; k++) await mouse("mouseMoved", ex + 15 * k);
+    await mouse("mouseReleased", ex + 60);
+    await sleep(50);
+    const dragged = await width();
+    const saved = await evaluate("localStorage.getItem('rinee.outline.width')");
+    await evaluate("document.querySelector('.sidebar-edge').focus()");
+    await key("ArrowLeft");
+    await sleep(50);
+    const arrowed = await width();
+    await mouse("mousePressed", ex + 44, 2);
+    await mouse("mouseReleased", ex + 44, 2);
+    await sleep(50);
+    const reset = await width();
+    // Never narrower than it can show its entries.
+    await mouse("mousePressed", ex);
+    await mouse("mouseMoved", 0);
+    await mouse("mouseReleased", 0);
+    await sleep(50);
+    const narrowest = await width();
+    await evaluate("localStorage.removeItem('rinee.outline.width')");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_outline" })`);
+    const ok = w0 === 240 && dragged === 300 && saved === "300" && arrowed === 284 && reset === 240 && narrowest === 160;
+    results.push(ok);
+    console.log(ok ? "  ok  a sidebar's edge drags to another width, remembered" : `FAIL  sidebar width (${[w0, dragged, saved, arrowed, reset, narrowest]})`);
+  }
 
   console.log("help");
   {

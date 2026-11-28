@@ -211,6 +211,28 @@ fn apply_zoom(z: f64) {
 /// Where the outline sidebar's visibility is remembered.
 const OUTLINE_KEY: &str = "rinee.outline";
 const FILES_KEY: &str = "rinee.files";
+/// Where the sidebars' widths, as last dragged, are remembered.
+const FILES_WIDTH_KEY: &str = "rinee.files.width";
+const OUTLINE_WIDTH_KEY: &str = "rinee.outline.width";
+/// A sidebar's width at first, and how narrow or wide it can be dragged.
+const SIDEBAR_WIDTH: f64 = 240.0;
+const SIDEBAR_MIN: f64 = 160.0;
+const SIDEBAR_MAX: f64 = 480.0;
+
+/// A sidebar's width as last dragged, or the usual one.
+fn saved_width(key: &str) -> f64 {
+    let saved = local_storage().and_then(|s| s.get_item(key).ok().flatten()).and_then(|w| w.parse::<f64>().ok());
+    saved.filter(|w| w.is_finite()).map_or(SIDEBAR_WIDTH, |w| w.clamp(SIDEBAR_MIN, SIDEBAR_MAX))
+}
+
+/// Sets a sidebar's width and remembers it.
+fn set_width(width: RwSignal<f64>, key: &str, w: f64) {
+    let w = w.clamp(SIDEBAR_MIN, SIDEBAR_MAX).round();
+    width.set(w);
+    if let Some(store) = local_storage() {
+        let _ = store.set_item(key, &w.to_string());
+    }
+}
 
 fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
@@ -1822,6 +1844,44 @@ pub fn App() -> impl IntoView {
             ed.borrow_mut().move_section_to(from, to);
         }
     });
+    // The sidebars' widths, and the edge being dragged: that sidebar's
+    // width and key, where the press began and the width then.
+    let files_width = RwSignal::new(saved_width(FILES_WIDTH_KEY));
+    let outline_width = RwSignal::new(saved_width(OUTLINE_WIDTH_KEY));
+    let resizing = RwSignal::new(None::<(RwSignal<f64>, &'static str, f64, f64)>);
+    let _resize_move = window_event_listener(leptos::ev::mousemove, move |ev| {
+        let Some((width, _, x0, w0)) = resizing.get_untracked() else { return };
+        width.set((w0 + f64::from(ev.client_x()) - x0).clamp(SIDEBAR_MIN, SIDEBAR_MAX).round());
+    });
+    let _resize_end = window_event_listener(leptos::ev::mouseup, move |_| {
+        let Some((width, key, ..)) = resizing.get_untracked() else { return };
+        resizing.set(None);
+        set_width(width, key, width.get_untracked());
+    });
+    // A sidebar's right edge: dragged, or with the arrow keys, it sets the
+    // width; a double click brings back the usual one.
+    let edge = move |width: RwSignal<f64>, key: &'static str, label: &'static str| {
+        view! {
+            <div class="sidebar-edge" role="separator" aria-orientation="vertical" aria-label=label tabindex="0"
+                title="Drag to resize. Double-click for the usual width."
+                aria-valuemin=SIDEBAR_MIN aria-valuemax=SIDEBAR_MAX aria-valuenow=move || width.get()
+                class:active=move || resizing.with(|r| r.is_some_and(|r| r.0 == width))
+                on:mousedown=move |ev| {
+                    ev.prevent_default();
+                    resizing.set(Some((width, key, f64::from(ev.client_x()), width.get_untracked())));
+                }
+                on:dblclick=move |_| set_width(width, key, SIDEBAR_WIDTH)
+                on:keydown=move |ev: web_sys::KeyboardEvent| {
+                    let step = match ev.key().as_str() {
+                        "ArrowLeft" => -16.0,
+                        "ArrowRight" => 16.0,
+                        _ => return,
+                    };
+                    ev.prevent_default();
+                    set_width(width, key, width.get_untracked() + step);
+                }></div>
+        }
+    };
     let section = Memo::new(move |_| ui.status.with(|s| s.section));
     let completion = Memo::new(move |_| ui.status.with(|s| s.completion.clone()));
     // Where to show it: below the caret, once the frame's layout settled.
@@ -2007,10 +2067,10 @@ pub fn App() -> impl IntoView {
     };
 
     view! {
-        <div class="app">
+        <div class="app" class:resizing=move || resizing.with(Option::is_some)>
             <div class="main">
                 <Show when=move || ui.files_open.get()>
-                    <nav class="outline files" aria-label="Files">
+                    <nav class="outline files" aria-label="Files" style=move || format!("width:{}px", files_width.get())>
                         {move || {
                             let tree = files.get();
                             match &tree.root {
@@ -2028,9 +2088,10 @@ pub fn App() -> impl IntoView {
                             }
                         }}
                     </nav>
+                    {edge(files_width, FILES_WIDTH_KEY, "Files width")}
                 </Show>
                 <Show when=move || ui.outline_open.get()>
-                    <nav class="outline" aria-label="Outline">
+                    <nav class="outline" aria-label="Outline" style=move || format!("width:{}px", outline_width.get())>
                         {move || {
                             let entries = outline.get();
                             if entries.is_empty() {
@@ -2066,6 +2127,7 @@ pub fn App() -> impl IntoView {
                         // Dropping below the last entry moves a section to the end.
                         <div class="outline-end" class:drop-before=move || drop_at.get() == Some(None)></div>
                     </nav>
+                    {edge(outline_width, OUTLINE_WIDTH_KEY, "Outline width")}
                 </Show>
                 <div class="scroller">
                     <div class="editor" node_ref=surface></div>

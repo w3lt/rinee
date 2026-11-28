@@ -199,6 +199,29 @@ body {
   font-family: var(--font-ui);
   font-size: 13px;
 }
+/* A sidebar's right edge, to drag to another width. */
+.sidebar-edge {
+  flex: 0 0 7px;
+  margin: 0 -4px 0 -3px;
+  position: relative;
+  z-index: 2;
+  cursor: col-resize;
+  outline: none;
+}
+.sidebar-edge:hover::after,
+.sidebar-edge:focus-visible::after,
+.sidebar-edge.active::after {
+  content: "";
+  position: absolute;
+  inset: 0 2px 0 3px;
+  background: var(--accent);
+  opacity: 0.6;
+}
+.app.resizing,
+.app.resizing * {
+  cursor: col-resize !important;
+  user-select: none;
+}
 .outline-item {
   display: block;
   width: 100%;
