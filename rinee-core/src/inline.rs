@@ -819,7 +819,8 @@ pub(crate) fn open_tag(s: &str, name: &str) -> Option<(usize, Vec<(String, Strin
                 }
             }
         }
-        attrs.push((name, value.to_owned()));
+        // `&amp;` in a link's query, `&quot;` in a title: the characters.
+        attrs.push((name, html_escape::decode_html_entities(value).into_owned()));
     }
     Some((j + 1, attrs))
 }
@@ -1320,6 +1321,15 @@ mod tests {
             assert_eq!(show(&parse(src)), src);
         }
         assert_eq!(show(&parse("`&amp;`")), "<code &amp;>");
+    }
+
+    #[test]
+    fn attribute_entities_are_characters() {
+        let (_, attrs) = open_tag("<a href=\"/?a=1&amp;b=2\" title='T&amp;C &quot;x&quot;' alt=a&lt;b>", "a").unwrap();
+        assert_eq!(attrs[0].1, "/?a=1&b=2");
+        assert_eq!(attrs[1].1, "T&C \"x\"");
+        assert_eq!(attrs[2].1, "a<b");
+        assert_eq!(show(&parse("<a href=\"/?a=1&amp;b=2\">x</a>")), "<a /?a=1&b=2 x>");
     }
 
     #[test]
