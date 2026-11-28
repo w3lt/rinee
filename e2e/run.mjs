@@ -2071,6 +2071,19 @@ try {
     console.log(ok ? "  ok  a sidebar's edge drags to another width, remembered, or hides it" : `FAIL  sidebar width (${[w0, dragged, saved, arrowed, reset, narrowest, dimmed, hidden, reopened]})`);
   }
   {
+    // In a narrow window the sidebars give way, the document keeping room.
+    await reloadApp();
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); __listeners["menu"][0]({ payload: "toggle_outline" })`);
+    await send("Emulation.setDeviceMetricsOverride", { width: 600, height: 600, deviceScaleFactor: 1, mobile: false });
+    await sleep(100);
+    const widths = await evaluate("[...document.querySelectorAll('nav.outline, .scroller')].map(e => Math.round(e.getBoundingClientRect().width)).join() + ':' + (document.documentElement.scrollWidth <= 600)");
+    await send("Emulation.clearDeviceMetricsOverride", {});
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); __listeners["menu"][0]({ payload: "toggle_outline" })`);
+    const ok = widths === "160,160,280:true";
+    results.push(ok);
+    console.log(ok ? "  ok  in a narrow window the sidebars give way to the document" : `FAIL  narrow window (${widths})`);
+  }
+  {
     // The status bar's button shows and hides the Files sidebar, its state told.
     const state = () => evaluate("JSON.stringify([!!document.querySelector('nav.files'), document.querySelector('.status-sidebar').getAttribute('aria-pressed')])");
     const before = await state();

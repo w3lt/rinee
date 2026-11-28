@@ -114,6 +114,8 @@ body {
 
 .scroller {
   flex: 1;
+  /* Room for the document however wide the sidebars, which give way. */
+  min-width: 280px;
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -191,7 +193,7 @@ body {
 
 .outline {
   width: 240px;
-  flex-shrink: 0;
+  min-width: 100px;
   overflow-y: auto;
   padding: 20px 8px;
   border-right: 1px solid var(--faint);
