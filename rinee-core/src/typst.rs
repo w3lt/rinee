@@ -245,7 +245,7 @@ impl<'a> Writer<'a> {
             BlockKind::Figure { image, label } => {
                 let InlineKind::Image { url, alt, attrs, .. } = &image.kind else { return };
                 // Its kind said outright: a placeholder is no image to Typst.
-                let _ = write!(self.out, "#figure({}, kind: image", image_call(url, attrs, (self.image_ok)(url)));
+                let _ = write!(self.out, "#figure({}, kind: image", image_call(url, alt, attrs, (self.image_ok)(url)));
                 if !alt.trim().is_empty() {
                     let _ = write!(self.out, ", caption: [{}]", escape_text(alt, true));
                 }
@@ -540,8 +540,8 @@ impl<'a> Writer<'a> {
                 let open = format!("#link({})[", string(url));
                 self.wrap(&open, children);
             }
-            InlineKind::Image { url, attrs, .. } => {
-                let _ = write!(self.out, "#box({});", image_call(url, attrs, (self.image_ok)(url)));
+            InlineKind::Image { url, alt, attrs, .. } => {
+                let _ = write!(self.out, "#box({});", image_call(url, alt, attrs, (self.image_ok)(url)));
             }
             InlineKind::Ref(label) => self.reference(label),
             InlineKind::Note { content, .. } => {
@@ -608,7 +608,8 @@ fn cell_fill(content: &[Inline]) -> (Option<Color>, &[Inline]) {
 }
 
 /// The image, or when it can't be read (not `ok`), a placeholder its size.
-fn image_call(url: &str, attrs: &[(String, String)], ok: bool) -> String {
+/// Its `alt` text is what a screen reader says for it in the tagged PDF.
+fn image_call(url: &str, alt: &str, attrs: &[(String, String)], ok: bool) -> String {
     let mut call = format!("{}({}", if ok { "image" } else { "rinee-missing" }, string(url));
     for (k, v) in attrs {
         if matches!(k.as_str(), "width" | "height")
@@ -616,6 +617,9 @@ fn image_call(url: &str, attrs: &[(String, String)], ok: bool) -> String {
         {
             let _ = write!(call, ", {k}: {len}");
         }
+    }
+    if ok && !alt.trim().is_empty() {
+        let _ = write!(call, ", alt: {}", string(alt.trim()));
     }
     call.push(')');
     call
@@ -994,11 +998,21 @@ mod tests {
     }
 
     #[test]
+    fn images_carry_their_alt_text() {
+        let t = to_typst_with(&parse("![A \"bar\" chart](c.png){width=50%}\n\nLogo ![ ](l.png)"), &|_| true);
+        assert!(t.contains("image(\"c.png\", width: 50%, alt: \"A \\\"bar\\\" chart\")"), "{t}");
+        assert!(t.contains("#box(image(\"l.png\"));"), "{t}");
+    }
+
+    #[test]
     fn missing_images_have_a_placeholder() {
         let doc = parse("![Chart](gone.png){width=60% #fig-c}\n\nInline ![x](ok.png) and ![y](gone.png).");
         let t = to_typst_with(&doc, &|url| url != "gone.png");
         assert!(t.contains("#figure(rinee-missing(\"gone.png\", width: 60%), kind: image, caption: [Chart])"), "{t}");
-        assert!(t.contains("#box(image(\"ok.png\"));") && t.contains("#box(rinee-missing(\"gone.png\"));"), "{t}");
+        assert!(
+            t.contains("#box(image(\"ok.png\", alt: \"x\"));") && t.contains("#box(rinee-missing(\"gone.png\"));"),
+            "{t}"
+        );
         assert!(t.contains("#let rinee-missing("), "{t}");
     }
 }

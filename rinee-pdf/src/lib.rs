@@ -850,6 +850,8 @@ mod tests {
         let pdf = COMPILER
             .markdown_to_pdf("![A dot](dot.svg){width=50% #fig-dot}\n\nSee @fig-dot and ![](dot.svg){width=12}.", &dir);
         std::fs::remove_dir_all(&dir).ok();
-        assert!(pdf.is_ok(), "{:?}", pdf.err());
+        let pdf = pdf.unwrap_or_else(|e| panic!("{e:?}"));
+        // The tagged figure carries its alt text, for screen readers.
+        assert!(pdf.bytes.windows(12).any(|w| w == b"/Alt(A dot)/"), "no alt text");
     }
 }
