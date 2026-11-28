@@ -889,7 +889,7 @@ fn parse_destination(v: &str, i: usize) -> Option<(String, usize)> {
         if b[j + 1 + p] != b'>' {
             return None;
         }
-        url = v[j + 1..j + 1 + p].to_owned();
+        url = url_text(&v[j + 1..j + 1 + p]);
         j += p + 2;
     } else {
         let start = j;
@@ -910,7 +910,7 @@ fn parse_destination(v: &str, i: usize) -> Option<(String, usize)> {
                 _ => j += 1,
             }
         }
-        url = unescape(&v[start..j]);
+        url = url_text(&v[start..j]);
     }
     skip_ws(&mut j);
     if let Some(&q) = b.get(j).filter(|c| matches!(c, b'"' | b'\'')) {
@@ -967,14 +967,25 @@ pub(crate) fn parse_attrs(v: &str, i: usize) -> Option<Attrs> {
     Some((attrs, id, i + end + 2))
 }
 
-fn unescape(s: &str) -> String {
+/// A link's address as written: its backslash escapes and entities
+/// (`&amp;` in a query) the characters they stand for, `\&amp;` kept.
+pub(crate) fn url_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\' && chars.peek().is_some_and(|n| n.is_ascii_punctuation()) {
-            out.push(chars.next().unwrap());
-        } else {
-            out.push(c);
+    let mut i = 0;
+    while let Some(c) = s[i..].chars().next() {
+        match c {
+            '\\' if s[i + 1..].starts_with(|n: char| n.is_ascii_punctuation()) => {
+                out.push(s.as_bytes()[i + 1] as char);
+                i += 2;
+            }
+            '&' if let Some((len, text)) = entity_at(&s[i..]) => {
+                out.push_str(&text);
+                i += len;
+            }
+            _ => {
+                out.push(c);
+                i += c.len_utf8();
+            }
         }
     }
     out
@@ -1330,6 +1341,13 @@ mod tests {
         assert_eq!(attrs[1].1, "T&C \"x\"");
         assert_eq!(attrs[2].1, "a<b");
         assert_eq!(show(&parse("<a href=\"/?a=1&amp;b=2\">x</a>")), "<a /?a=1&b=2 x>");
+    }
+
+    #[test]
+    fn link_addresses_read_escapes_and_entities() {
+        assert_eq!(url_text("/?a=1&amp;b=2"), "/?a=1&b=2");
+        assert_eq!(url_text(r"a\&amp;b\)c&bogus;é"), "a&amp;b)c&bogus;é");
+        assert_eq!(show(&parse("[x](/q?a=1&amp;b=2) [y](<a b&amp;c>)")), "<a /q?a=1&b=2 x> <a a b&c y>");
     }
 
     #[test]

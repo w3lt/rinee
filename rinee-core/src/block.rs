@@ -223,7 +223,7 @@ fn link_def(line: Line) -> Option<(String, String)> {
     if !(title.is_empty() || quoted('"', '"') || quoted('\'', '\'') || quoted('(', ')')) {
         return None;
     }
-    Some((link_label(label), url.to_owned()))
+    Some((link_label(label), crate::inline::url_text(url)))
 }
 
 impl<'a> BlockParser<'a> {
@@ -1681,6 +1681,9 @@ mod tests {
         assert!(
             matches!(&b[1].kind, BlockKind::LinkDef { label, url } if label == "docs" && url == "https://d.example")
         );
+        // Its address read as an inline link's is.
+        let d = blocks("[q]\n\n[q]: /s?a=1&amp;b=\\*");
+        assert!(matches!(&d[1].kind, BlockKind::LinkDef { url, .. } if url == "/s?a=1&b=*"), "{d:?}");
         assert!(matches!(&b[2].kind, BlockKind::LinkDef { url, .. } if url == "https://other.example"));
         let BlockKind::Figure { image, .. } = &b[4].kind else { panic!("{:?}", b[4]) };
         assert!(matches!(&image.kind, InlineKind::Image { url, alt, .. } if url == "a b.png" && alt == "Logo"));
