@@ -162,7 +162,12 @@ pub fn build<R: Runtime>(
             Some(&format!("CmdOrCtrl+{level}")),
         )?);
     }
-    let headings = headings.item(&item("heading_0", "Paragraph", Some("CmdOrCtrl+0"))?).build()?;
+    let headings = headings
+        .item(&item("heading_0", "Paragraph", Some("CmdOrCtrl+0"))?)
+        .separator()
+        .item(&item("heading_up", "Increase Heading Level", Some("CmdOrCtrl+Alt+="))?)
+        .item(&item("heading_down", "Decrease Heading Level", Some("CmdOrCtrl+Alt+-"))?)
+        .build()?;
 
     let table = SubmenuBuilder::new(app, "Table")
         .item(&item("format_table", "Format Table", Some("CmdOrCtrl+Alt+T"))?)

@@ -218,6 +218,29 @@ pub fn set_heading(buf: &mut Buffer, level: u8) {
     buf.replace_with_selection(ls..ls + old_prefix, &new_prefix, new_sel, EditKind::Other);
 }
 
+/// Raises (`up`) or lowers the caret line one step on the ladder
+/// paragraph, Heading 6, …, Heading 1: Paragraph › Increase and Decrease
+/// Heading Level. Heading 1 can't go higher, nor a paragraph lower.
+pub fn shift_heading(buf: &mut Buffer, up: bool) {
+    let src = buf.text();
+    let caret = buf.selection().head;
+    let line = &src[line_start(src, caret)..line_end(src, caret)];
+    let hashes = line.bytes().take_while(|&c| c == b'#').count();
+    let level = if (1..=6).contains(&hashes) && (line.len() == hashes || line[hashes..].starts_with(' ')) {
+        hashes as u8
+    } else {
+        0
+    };
+    let to = match (level, up) {
+        (1, true) | (0, false) => return,
+        (0, true) => 6,
+        (6, false) => 0,
+        (n, true) => n - 1,
+        (n, false) => n + 1,
+    };
+    set_heading(buf, to);
+}
+
 /// Takes the markers off every styled text and code span the selection
 /// touches (or the caret is inside), keeping links, formulas and the like.
 /// Code whose text would turn into markup without its backticks stays.
@@ -2020,6 +2043,13 @@ mod tests {
         assert_eq!(run("## tit|le", |b, _| set_heading(b, 1)), "# tit|le");
         assert_eq!(run("## tit|le", |b, _| set_heading(b, 0)), "tit|le");
         assert_eq!(run("a\n#| b", |b, _| set_heading(b, 3)), "a\n### |b");
+        assert_eq!(run("tit|le", |b, _| shift_heading(b, true)), "###### tit|le");
+        assert_eq!(run("## tit|le", |b, _| shift_heading(b, true)), "# tit|le");
+        assert_eq!(run("# tit|le", |b, _| shift_heading(b, true)), "# tit|le");
+        assert_eq!(run("## tit|le", |b, _| shift_heading(b, false)), "### tit|le");
+        assert_eq!(run("###### tit|le", |b, _| shift_heading(b, false)), "tit|le");
+        assert_eq!(run("tit|le", |b, _| shift_heading(b, false)), "tit|le");
+        assert_eq!(run("#hashtag| here", |b, _| shift_heading(b, true)), "###### #hashtag| here");
     }
 
     #[test]

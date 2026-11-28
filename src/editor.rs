@@ -397,6 +397,13 @@ impl Editor {
         self.after_edit();
     }
 
+    /// Increase (`up`) or Decrease Heading Level.
+    pub fn shift_heading(&mut self, up: bool) {
+        self.sync_selection();
+        edit::shift_heading(&mut self.buf, up);
+        self.after_edit();
+    }
+
     /// Takes the styling off the selection, or the text at the caret.
     pub fn clear_formatting(&mut self) {
         self.sync_selection();

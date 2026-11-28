@@ -1213,6 +1213,13 @@ try {
     await type(" [");
   }, "See (x [|]");
 
+  await test("Increase and Decrease Heading Level step a line along the heading ladder", "Plan|", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "heading_up" })`);
+    await evaluate(`__listeners["menu"][0]({ payload: "heading_up" })`);
+    await evaluate(`__listeners["menu"][0]({ payload: "heading_down" })`);
+    await evaluate(`__listeners["menu"][0]({ payload: "heading_up" })`);
+  }, "##### Plan|");
+
   {
     const src = "# Plan\n\nShip **today**.";
     await load(src, src.length);

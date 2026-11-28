@@ -1677,6 +1677,8 @@ fn on_menu(ui: Ui, id: &str) {
         "bullet_list" => ed.borrow_mut().line_marker(rinee_core::edit::LineMarker::Bullet),
         "numbered_list" => ed.borrow_mut().line_marker(rinee_core::edit::LineMarker::Numbered),
         "task_list" => ed.borrow_mut().line_marker(rinee_core::edit::LineMarker::Task),
+        "heading_up" => ed.borrow_mut().shift_heading(true),
+        "heading_down" => ed.borrow_mut().shift_heading(false),
         h if h.starts_with("heading_") => {
             if let Ok(level) = h["heading_".len()..].parse() {
                 ed.borrow_mut().heading(level);
