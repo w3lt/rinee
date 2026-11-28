@@ -190,8 +190,12 @@ pub fn modified_ms(path: &Path) -> Option<u64> {
 
 /// Writes a file atomically: a crash mid-write never leaves it truncated.
 /// A file made read-only is left alone, and one replaced keeps its
-/// permissions.
+/// permissions. Through a symbolic link it writes the file linked to, and
+/// the link stays.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let linked = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    let target = if linked { fs::canonicalize(path).ok() } else { None };
+    let path = target.as_deref().unwrap_or(path);
     let name = path.file_name().ok_or("Invalid file name")?.to_string_lossy();
     let old = fs::metadata(path).ok();
     if old.as_ref().is_some_and(|m| m.permissions().readonly()) {
@@ -617,6 +621,22 @@ mod tests {
         write_atomic(&p, b"new").unwrap();
         assert_eq!(fs::read_to_string(&p).unwrap(), "new");
         assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "temp file left behind");
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_goes_through_symbolic_links() {
+        let d = temp_dir("link");
+        fs::create_dir_all(d.join("real")).unwrap();
+        let real = d.join("real/notes.md");
+        fs::write(&real, "old").unwrap();
+        let link = d.join("notes.md");
+        std::os::unix::fs::symlink("real/notes.md", &link).unwrap();
+        write_atomic(&link, b"new").unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link was replaced");
+        assert_eq!(fs::read_to_string(&real).unwrap(), "new");
+        assert_eq!(fs::read_dir(d.join("real")).unwrap().count(), 1, "temp file left behind");
         fs::remove_dir_all(d).ok();
     }
 
