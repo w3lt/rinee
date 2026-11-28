@@ -408,7 +408,7 @@ impl Writer<'_> {
                 let doc = self.doc;
                 self.toc(&doc.blocks, crate::locale::of(doc).outline);
             }
-            BlockKind::LinkDef { .. } => {}
+            BlockKind::LinkDef { .. } | BlockKind::Comment => {}
         }
     }
 
@@ -763,6 +763,8 @@ mod tests {
         assert!(page.contains("<p>Shipped 🎉</p>"), "{page}");
         let page = to_html_page(&parse("<b>Bold</b> H<sub>2</sub>O"), &Plain);
         assert!(page.contains("<p><strong>Bold</strong> H<sub>2</sub>O</p>"), "{page}");
+        let page = to_html_page(&parse("A\n\n<!-- secret\nnote -->\n\nB"), &Plain);
+        assert!(!page.contains("secret") && page.contains("<p>A</p>\n<p>B</p>"), "{page}");
         let page = to_html_page(&parse("<u>Under</u> <kbd>S</kbd>"), &Plain);
         assert!(page.contains("<p><u>Under</u> <kbd>S</kbd></p>") && page.contains("kbd{"), "{page}");
     }

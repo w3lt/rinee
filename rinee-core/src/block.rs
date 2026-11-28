@@ -248,6 +248,7 @@ impl<'a> BlockParser<'a> {
             .or_else(|| thematic_break(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| page_break(lines[i]).map(|b| (b, i + 1)))
             .or_else(|| contents(lines[i]).map(|b| (b, i + 1)))
+            .or_else(|| comment(lines, i))
             .or_else(|| self.quote(lines, i))
             .or_else(|| self.list(lines, i))
             .or_else(|| self.footnote_def(lines, i))
@@ -788,6 +789,27 @@ fn contents(line: Line) -> Option<Block> {
         .then(|| Block { kind: BlockKind::Contents, span: line.start..line.end() })
 }
 
+/// `<!--` starting a line, to the line whose `-->` ends it (nothing after
+/// that but spaces). Unclosed, it is text: the rest of the document
+/// doesn't vanish while one is being typed.
+fn comment(lines: &[Line], i: usize) -> Option<(Block, usize)> {
+    let open = lines[i];
+    let l = open.block_start()?;
+    let mut rest = l.text.strip_prefix("<!--")?;
+    for (j, line) in lines.iter().enumerate().skip(i) {
+        if j > i {
+            rest = line.text;
+        }
+        if let Some(close) = rest.find("-->") {
+            return rest[close + 3..]
+                .trim()
+                .is_empty()
+                .then(|| (Block { kind: BlockKind::Comment, span: open.start..line.end() }, j + 1));
+        }
+    }
+    None
+}
+
 fn fence(t: &str) -> Option<(char, usize)> {
     let ch = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let n = t.bytes().take_while(|&b| b == ch as u8).count();
@@ -1147,6 +1169,17 @@ mod tests {
         let b = blocks("a\n\n---\n\n* * *");
         assert!(matches!(b[1].kind, BlockKind::ThematicBreak));
         assert!(matches!(b[2].kind, BlockKind::ThematicBreak));
+    }
+
+    #[test]
+    fn comments() {
+        let b = blocks("A\n\n<!-- one -->\n\n<!--\nTwo\n\nlines -->  \n\nB");
+        let kinds: Vec<_> = b.iter().map(|b| matches!(b.kind, BlockKind::Comment)).collect();
+        assert_eq!(kinds, [false, true, true, false]);
+        assert_eq!(b[2].span, 17..38);
+        // Unclosed, or with text after it: a paragraph.
+        assert!(matches!(blocks("<!-- open\n\nB")[0].kind, BlockKind::Paragraph(_)));
+        assert!(matches!(blocks("<!-- a --> b")[0].kind, BlockKind::Paragraph(_)));
     }
 
     #[test]

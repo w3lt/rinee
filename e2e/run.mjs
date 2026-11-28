@@ -550,6 +550,12 @@ try {
     await type("!");
   }, "Go :tada:!|\n\nnext");
 
+  await test("a comment shows dimmed and edits as text", "A\n\n<!-- note -->\n\nB|", async () => {
+    await expectEq("(c => c.innerText + ':' + (getComputedStyle(c).color !== getComputedStyle(document.querySelector('.editor .b.p')).color))(document.querySelector('.editor .b.comment'))", "<!-- note -->:true");
+    await load("A\n\n<!-- note -->\n\nB", 8);
+    await type("s");
+  }, "A\n\n<!-- s|note -->\n\nB");
+
   await test("HTML tags style their text, shown by the caret", "a <b>bold</b> and H<sub>2</sub>O\n\nnext|", async () => {
     await expectEq("[...document.querySelectorAll('.editor strong, .editor sub')].map(e => e.tagName + ':' + e.innerText).join(' ')", "STRONG:bold SUB:2");
     await load("Press <kbd>S</kbd>\n\nnext");

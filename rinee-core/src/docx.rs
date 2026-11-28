@@ -696,7 +696,7 @@ impl<'a> Writer<'a> {
             ),
             BlockKind::PageBreak => self.body.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"),
             BlockKind::Contents => self.toc(self.doc),
-            BlockKind::LinkDef { .. } => {}
+            BlockKind::LinkDef { .. } | BlockKind::Comment => {}
             BlockKind::FootnoteDef { .. } => {}
         }
     }
@@ -1375,6 +1375,8 @@ mod tests {
 
     #[test]
     fn emoji_shortcodes_become_emoji() {
+        let c = document("A\n\n<!-- secret -->\n\nB\n");
+        assert!(!c.contains("secret"), "{c}");
         let k = document("<kbd>S</kbd>\n");
         assert!(k.contains("<w:bdr w:val=\"single\" w:sz=\"4\" w:space=\"1\" w:color=\"A0A0A0\"/>"), "{k}");
         let u = document("<u>Under</u> <mark>both <ins>x</ins></mark>\n");

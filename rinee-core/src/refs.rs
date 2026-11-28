@@ -143,6 +143,7 @@ impl<'a> Cited<'a> {
                 | BlockKind::ThematicBreak
                 | BlockKind::PageBreak
                 | BlockKind::Contents
+                | BlockKind::Comment
                 | BlockKind::LinkDef { .. } => {}
             }
         }

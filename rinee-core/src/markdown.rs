@@ -411,6 +411,11 @@ mod tests {
     }
 
     #[test]
+    fn comments_are_kept() {
+        assert_eq!(md("A\n\n<!-- note\nhere -->\n\nB\n"), "A\n\n<!-- note\nhere -->\n\nB\n");
+    }
+
+    #[test]
     fn image_paths_are_rewritten() {
         let src = "![A](a.png)\n\nSee ![b](b.png) here.\n";
         let out = export(src, &crate::parse(src), &|u| format!("../doc/{u}"));

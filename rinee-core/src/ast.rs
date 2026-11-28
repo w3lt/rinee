@@ -78,6 +78,9 @@ pub enum BlockKind {
     PageBreak,
     /// `[TOC]` on a line of its own: a table of contents, as Typora has.
     Contents,
+    /// `<!-- … -->` on lines of its own: a note to the writer, left out
+    /// of everything exported but Markdown.
+    Comment,
     /// `[label]: url`, where `[text][label]` links go. Not shown in output.
     LinkDef {
         label: String,
@@ -385,6 +388,7 @@ pub fn readable_blocks(bs: &[Block]) -> String {
                 | BlockKind::ThematicBreak
                 | BlockKind::PageBreak
                 | BlockKind::Contents
+                | BlockKind::Comment
                 | BlockKind::LinkDef { .. } => {}
             }
         }

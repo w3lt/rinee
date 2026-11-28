@@ -580,6 +580,12 @@ kbd.i {
   font-size: 0.85em;
 }
 
+/* Comments: notes to the writer, not exported. */
+.b.comment {
+  color: var(--muted);
+  font-size: 0.88em;
+}
+
 /* Footnotes, rules, front matter */
 .b.fndef {
   font-size: 0.88em;

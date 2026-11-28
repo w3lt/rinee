@@ -344,6 +344,7 @@ impl Renderer<'_> {
             BlockKind::PageBreak => "pagebreak".to_owned(),
             BlockKind::Contents => "toc".to_owned(),
             BlockKind::LinkDef { .. } => "linkdef".to_owned(),
+            BlockKind::Comment => "comment".to_owned(),
         };
         let num = self.res.number(b.span.start);
         let extra = match (&b.kind, &num) {
@@ -446,7 +447,7 @@ impl Renderer<'_> {
             BlockKind::ThematicBreak | BlockKind::PageBreak => self.run(b.span.clone(), "rule"),
             BlockKind::Contents if self.active(&b.span) => self.run(b.span.clone(), ""),
             BlockKind::Contents => self.contents(&b.span),
-            BlockKind::LinkDef { .. } => self.run(b.span.clone(), ""),
+            BlockKind::LinkDef { .. } | BlockKind::Comment => self.run(b.span.clone(), ""),
         }
         let _ = write!(self.out, "</{tag}>");
     }

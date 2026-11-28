@@ -303,7 +303,7 @@ impl<'a> Writer<'a> {
             // Weak: none at the top of a page, as after the contents.
             BlockKind::PageBreak => self.out.push_str("#pagebreak(weak: true)\n\n"),
             BlockKind::Contents => self.out.push_str("#outline(indent: auto)\n\n"),
-            BlockKind::LinkDef { .. } => {}
+            BlockKind::LinkDef { .. } | BlockKind::Comment => {}
         }
     }
 
@@ -961,6 +961,8 @@ mod tests {
         assert!(t.contains("#rinee-toc();"));
         let t = to_typst(&parse("# A\n\n[TOC]\n\nText"));
         assert!(t.contains("#outline(indent: auto)\n\n") && !t.contains("TOC"), "{t}");
+        let t = to_typst(&parse("A\n\n<!-- secret -->\n\nB"));
+        assert!(!t.contains("secret"), "{t}");
         let t = to_typst(&parse("<u>Under</u> <kbd>S</kbd>"));
         assert!(t.contains("#underline[Under]") && t.contains("#rinee-kbd[S]"), "{t}");
         let t = to_typst(&parse("Shipped :tada:"));
