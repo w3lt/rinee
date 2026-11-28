@@ -56,8 +56,15 @@ pub fn to_docx_with(doc: &Document, res: &dyn DocxResources) -> Vec<u8> {
     let get = |k: &str| fm.and_then(|f| f.get(k)).unwrap_or_default();
     let letter = matches!(get("paper").to_ascii_lowercase().as_str(), "us-letter" | "letter");
     let (width, height) = if letter { (12240, 15840) } else { (11906, 16838) };
+    // In half points, as the PDF reads it.
+    let size = fm
+        .and_then(|f| f.get("fontsize"))
+        .and_then(|s| s.trim().trim_end_matches("pt").trim().parse::<f64>().ok())
+        .filter(|s| (6.0..=24.0).contains(s))
+        .map_or(22, |s| (s * 2.0).round() as u32);
     let mut w = Writer {
         doc,
+        font_size: size,
         res,
         images: Vec::new(),
         pictures: 0,
@@ -96,12 +103,6 @@ pub fn to_docx_with(doc: &Document, res: &dyn DocxResources) -> Vec<u8> {
     );
     let (doc_rels, note_rels) = (document_rels(&w.links, &w.images, true), document_rels(&w.links, &w.images, false));
     let font = fm.and_then(|f| f.get("font")).map(str::trim).filter(|f| !f.is_empty()).unwrap_or("Calibri");
-    // In half points, as the PDF reads it.
-    let size = fm
-        .and_then(|f| f.get("fontsize"))
-        .and_then(|s| s.trim().trim_end_matches("pt").trim().parse::<f64>().ok())
-        .filter(|s| (6.0..=24.0).contains(s))
-        .map_or(22, |s| (s * 2.0).round() as u32);
     let (notes, styles, lists) = (footnotes_part(&w.footnotes), styles(lang, font, size), numbering_part(&w.lists));
     let media: Vec<String> = w.images.iter().enumerate().map(|(i, (_, img))| media_name(i, img)).collect();
     let mut files: Vec<(&str, &[u8])> = vec![
@@ -383,6 +384,8 @@ struct Writer<'a> {
     pictures: usize,
     /// Between the page margins, in twips.
     text_width: i32,
+    /// The body's, in half points.
+    font_size: u32,
     numbering: Numbering,
     body: String,
     /// Each list: whether it is ordered, its first number and its level.
@@ -678,7 +681,11 @@ impl<'a> Writer<'a> {
                     }
                 }
                 self.body.push_str("</w:p>");
+                // Inside the box: its margins and border.
+                let inset = if callout.is_some() { 460 } else { 0 };
+                self.text_width -= inset;
                 self.blocks(blocks, Context { item: None, task: None, ..cx });
+                self.text_width += inset;
                 if callout.is_some() {
                     // Room below it, as a paragraph would have; and tables
                     // one after another Word would join into one. (A table
@@ -764,7 +771,8 @@ impl<'a> Writer<'a> {
     /// above it.
     fn table(&mut self, t: &Table, num: Option<String>) {
         if t.caption.is_some() || num.is_some() {
-            self.body.push_str("<w:p><w:pPr><w:pStyle w:val=\"Caption\"/><w:keepNext/></w:pPr>");
+            self.body
+                .push_str("<w:p><w:pPr><w:pStyle w:val=\"Caption\"/><w:keepNext/><w:jc w:val=\"center\"/></w:pPr>");
             if let Some(n) = &num {
                 let sep = if t.caption.is_some() { ": " } else { "" };
                 run(&mut self.body, &format!("{n}{sep}"), &Fmt { bold: true, ..Fmt::default() });
@@ -774,22 +782,23 @@ impl<'a> Writer<'a> {
             }
             self.body.push_str("</w:p>");
         }
-        let cols = t.aligns.len().max(1);
-        let col = self.text_width as usize / cols;
+        let widths = column_widths(t, self.font_size, self.text_width);
+        let total: i32 = widths.iter().sum();
         let rule = |side: &str, size: u8| {
             format!("<w:{side} w:val=\"single\" w:sz=\"{size}\" w:space=\"0\" w:color=\"000000\"/>")
         };
         let _ = write!(
             self.body,
-            "<w:tbl><w:tblPr><w:tblW w:w=\"5000\" w:type=\"pct\"/><w:tblBorders>{}{}</w:tblBorders>\
+            "<w:tbl><w:tblPr><w:tblW w:w=\"{total}\" w:type=\"dxa\"/><w:jc w:val=\"center\"/>\
+             <w:tblBorders>{}{}</w:tblBorders>\
              <w:tblCellMar><w:top w:w=\"60\" w:type=\"dxa\"/><w:left w:w=\"108\" w:type=\"dxa\"/>\
              <w:bottom w:w=\"60\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/></w:tblCellMar>\
              </w:tblPr><w:tblGrid>",
             rule("top", 8),
             rule("bottom", 8)
         );
-        for _ in 0..cols {
-            let _ = write!(self.body, "<w:gridCol w:w=\"{col}\"/>");
+        for w in &widths {
+            let _ = write!(self.body, "<w:gridCol w:w=\"{w}\"/>");
         }
         self.body.push_str("</w:tblGrid>");
         let mut rows: Vec<&[Cell]> = vec![&t.header];
@@ -811,7 +820,8 @@ impl<'a> Writer<'a> {
                     && cell.merge != Merge::Up
                     && rows.get(r + 1).and_then(|n| n.get(c)).is_some_and(|x| x.merge == Merge::Up);
                 let (fill, content) = cell_fill(&cell.content);
-                let mut tcpr = format!("<w:tcW w:w=\"{}\" w:type=\"dxa\"/>", col * span);
+                let width: i32 = widths.iter().skip(c).take(span).sum();
+                let mut tcpr = format!("<w:tcW w:w=\"{width}\" w:type=\"dxa\"/>");
                 if span > 1 {
                     let _ = write!(tcpr, "<w:gridSpan w:val=\"{span}\"/>");
                 }
@@ -1055,6 +1065,36 @@ impl<'a> Writer<'a> {
             }
         }
     }
+}
+
+/// Column widths in twips, each as wide as its longest cell's text, as the
+/// PDF sizes them. A table too wide for `page` keeps its narrow columns and
+/// shares the rest among the wide ones, as a browser does.
+fn column_widths(t: &Table, size: u32, page: i32) -> Vec<i32> {
+    let cols = t.aligns.len().max(1);
+    // About an average letter's width, with the cell's margins.
+    let letter = size as i32 * 11 / 2;
+    let mut widths = vec![2 * letter + 216; cols];
+    for row in std::iter::once(&t.header).chain(&t.rows) {
+        for (c, cell) in row.iter().enumerate().take(cols) {
+            let spans = row.get(c + 1).is_some_and(|n| n.merge == Merge::Left);
+            if cell.merge != Merge::None || spans {
+                continue;
+            }
+            let text = crate::ast::plain_text(&cell.content).chars().count() as i32;
+            widths[c] = widths[c].max(text * letter + 2 * letter + 216);
+        }
+    }
+    let total: i32 = widths.iter().sum();
+    if total > page {
+        let fair = page / cols as i32;
+        let narrow: i32 = widths.iter().filter(|&&w| w <= fair).sum();
+        let wide = total - narrow;
+        for w in widths.iter_mut().filter(|w| **w > fair) {
+            *w = ((page - narrow) as i64 * *w as i64 / wide as i64) as i32;
+        }
+    }
+    widths
 }
 
 /// A tight list's spacing, kept off the paragraph that ends it.
@@ -1433,8 +1473,19 @@ mod tests {
     fn tables_are_word_tables() {
         let md = "| A | B | C |\n|:--|:-:|--:|\n| 1 | < | {bg:yellow}x{/} |\n| 2 | 3 | 4 |\n| ^ | 5 | 6 |\n: Speeds {#tbl-s}\n";
         let d = document(md);
-        assert!(d.contains("<w:pStyle w:val=\"Caption\"/><w:keepNext/></w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">Table 1: </w:t></w:r><w:r><w:t xml:space=\"preserve\">Speeds"), "{d}");
-        assert_eq!(d.matches("<w:gridCol w:w=\"3137\"/>").count(), 3, "{d}");
+        assert!(d.contains("<w:pStyle w:val=\"Caption\"/><w:keepNext/><w:jc w:val=\"center\"/></w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">Table 1: </w:t></w:r><w:r><w:t xml:space=\"preserve\">Speeds"), "{d}");
+        // Columns as wide as their text, the table centered as in the PDF.
+        assert_eq!(d.matches("<w:gridCol w:w=\"579\"/>").count(), 3, "{d}");
+        assert!(d.contains("<w:tblW w:w=\"1737\" w:type=\"dxa\"/><w:jc w:val=\"center\"/>"), "{d}");
+        // Too wide for the page: the short column keeps its width, the long
+        // one has the rest.
+        let long = "x ".repeat(200);
+        let w = document(&format!("| N | Text |\n|---|---|\n| 1 | {long} |\n"));
+        assert!(w.contains("<w:tblW w:w=\"9412\" w:type=\"dxa\"/>"), "{w}");
+        assert!(w.contains("<w:gridCol w:w=\"579\"/><w:gridCol w:w=\"8833\"/>"), "{w}");
+        // In a callout, as wide as the box.
+        let w = document(&format!("::: note\n| N | Text |\n|---|---|\n| 1 | {long} |\n:::\n"));
+        assert!(w.contains("<w:tblW w:w=\"8952\" w:type=\"dxa\"/>"), "{w}");
         assert!(d.contains("<w:trPr><w:tblHeader/></w:trPr>"), "{d}");
         assert!(
             d.contains(
@@ -1443,7 +1494,7 @@ mod tests {
             "{d}"
         );
         // `1 <` spans two columns; `x` fills its cell.
-        assert!(d.contains("<w:tcW w:w=\"6274\" w:type=\"dxa\"/><w:gridSpan w:val=\"2\"/></w:tcPr>"), "{d}");
+        assert!(d.contains("<w:tcW w:w=\"1158\" w:type=\"dxa\"/><w:gridSpan w:val=\"2\"/></w:tcPr>"), "{d}");
         assert!(d.contains("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"FFFF00\"/></w:tcPr>"), "{d}");
         // A dark fill, in a cell or inline, has light text.
         let dark = document("| A |\n|---|\n| {bg:navy}n{/} |\n\nA {bg:navy}night{/}.\n");
