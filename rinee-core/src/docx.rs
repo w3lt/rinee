@@ -355,8 +355,6 @@ struct Context {
     item: Option<(usize, usize)>,
     task: Option<bool>,
     tight: bool,
-    /// Inside a callout: the color of its rule.
-    callout: Option<&'static str>,
 }
 
 /// Run formatting, accumulated down the inline tree.
@@ -551,17 +549,9 @@ impl<'a> Writer<'a> {
     }
 
     fn blocks(&mut self, blocks: &[Block], cx: Context) {
-        const CALLOUT_GAP: &str =
-            "<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"120\" w:lineRule=\"exact\"/></w:pPr></w:p>";
-        let callout = |b: &Block| matches!(&b.kind, BlockKind::Container { kind, .. } if kind.is_callout());
         for (k, b) in blocks.iter().enumerate() {
             // A list item's number goes on its first paragraph only.
             let cx = if k == 0 { cx } else { Context { item: None, task: None, ..cx } };
-            // Word joins the shading and rule of paragraphs alike: callouts
-            // one after another are kept apart by a short empty line.
-            if k > 0 && callout(b) && callout(&blocks[k - 1]) {
-                self.body.push_str(CALLOUT_GAP);
-            }
             self.block(b, cx);
         }
     }
@@ -633,7 +623,9 @@ impl<'a> Writer<'a> {
             }
             BlockKind::Quote(inner) => self.blocks(inner, Context { quote: true, ..cx }),
             BlockKind::Container { kind, title, blocks, .. } => {
-                // Named as in the PDF: "Theorem 2 (Title)", "Tip: Title".
+                // Named as in the PDF: "Theorem 2 (Title)", "Tip: Title". A
+                // callout is a one-cell table, ruled at the left and tinted,
+                // so what it holds (lists too) keeps its own indents.
                 let callout = kind.is_callout().then_some(match kind {
                     ContainerKind::Note => "2563EB",
                     ContainerKind::Tip => "059669",
@@ -642,7 +634,19 @@ impl<'a> Writer<'a> {
                     ContainerKind::Details => "57606A",
                     _ => "7C3AED",
                 });
-                let cx = Context { callout: callout.or(cx.callout), ..cx };
+                if let Some(color) = callout {
+                    let fill = tint(color);
+                    let _ = write!(
+                        self.body,
+                        "<w:tbl><w:tblPr><w:tblW w:w=\"5000\" w:type=\"pct\"/><w:tblBorders>\
+                         <w:left w:val=\"single\" w:sz=\"24\" w:space=\"0\" w:color=\"{color}\"/></w:tblBorders>\
+                         <w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{fill}\"/>\
+                         <w:tblCellMar><w:top w:w=\"100\" w:type=\"dxa\"/><w:left w:w=\"200\" w:type=\"dxa\"/>\
+                         <w:bottom w:w=\"0\" w:type=\"dxa\"/><w:right w:w=\"200\" w:type=\"dxa\"/></w:tblCellMar>\
+                         </w:tblPr><w:tblGrid><w:gridCol/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w=\"5000\" w:type=\"pct\"/>\
+                         <w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{fill}\"/></w:tcPr>"
+                    );
+                }
                 let _ = write!(self.body, "<w:p><w:pPr>{}</w:pPr>", paragraph_props(style, cx, true));
                 let name = self.numbering.blocks.get(&b.span.start).cloned();
                 let name = name.unwrap_or_else(|| kind.display_name().to_owned());
@@ -661,6 +665,13 @@ impl<'a> Writer<'a> {
                 }
                 self.body.push_str("</w:p>");
                 self.blocks(blocks, Context { item: None, task: None, ..cx });
+                if callout.is_some() {
+                    // Room below it, as a paragraph would have; and tables
+                    // one after another Word would join into one. (A table
+                    // ends with a paragraph of its own, as a cell must.)
+                    self.body.push_str("</w:tc></w:tr></w:tbl>");
+                    self.body.push_str(GAP);
+                }
             }
             BlockKind::List(l) => {
                 self.lists.push((l.ordered, l.start, cx.depth));
@@ -1033,16 +1044,6 @@ fn paragraph_props(style: Option<&str>, cx: Context, keep_next: bool) -> String 
     if let Some((id, level)) = cx.item {
         let _ = write!(ppr, "<w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{id}\"/></w:numPr>");
     }
-    if let Some(color) = cx.callout {
-        // Borders and shading join across the callout's paragraphs; tinted
-        // with its color, as in the PDF.
-        let _ = write!(
-            ppr,
-            "<w:pBdr><w:left w:val=\"single\" w:sz=\"24\" w:space=\"8\" w:color=\"{color}\"/></w:pBdr>\
-             <w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>",
-            tint(color)
-        );
-    }
     if cx.tight {
         ppr.push_str("<w:spacing w:after=\"40\"/>");
     }
@@ -1052,6 +1053,10 @@ fn paragraph_props(style: Option<&str>, cx: Context, keep_next: bool) -> String 
     }
     ppr
 }
+
+/// A short empty line, below a callout.
+const GAP: &str =
+    "<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"120\" w:lineRule=\"exact\"/></w:pPr></w:p>";
 
 /// `hex` (`RRGGBB`) at 7% on white: a callout's background.
 fn tint(hex: &str) -> String {
@@ -1545,9 +1550,22 @@ mod tests {
             "::: theorem Convergence {#thm-c}\nIt *converges*.\n:::\n\n::: tip Speed\nCache it.\n:::\n\n::: proof\nClear.\n:::\n",
         );
         assert!(d.contains("<w:p><w:pPr><w:keepNext/></w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">Theorem 1</w:t></w:r><w:r><w:t xml:space=\"preserve\"> (</w:t></w:r><w:r><w:t xml:space=\"preserve\">Convergence</w:t></w:r><w:r><w:t xml:space=\"preserve\">)</w:t>"), "{d}");
-        let tip = "<w:pBdr><w:left w:val=\"single\" w:sz=\"24\" w:space=\"8\" w:color=\"059669\"/></w:pBdr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"EEF8F5\"/>";
-        assert!(d.contains(&format!("<w:keepNext/>{tip}</w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">Tip</w:t></w:r><w:r><w:t xml:space=\"preserve\">: </w:t></w:r><w:r><w:t xml:space=\"preserve\">Speed")), "{d}");
-        assert!(d.contains(&format!("<w:pPr>{tip}</w:pPr><w:r><w:t xml:space=\"preserve\">Cache it.")), "{d}");
+        // A callout is a one-cell table, ruled in its color and tinted.
+        let tip = "<w:tblBorders><w:left w:val=\"single\" w:sz=\"24\" w:space=\"0\" w:color=\"059669\"/></w:tblBorders><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"EEF8F5\"/>";
+        assert!(d.contains(tip), "{d}");
+        assert!(d.contains("<w:p><w:pPr><w:keepNext/></w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">Tip</w:t></w:r><w:r><w:t xml:space=\"preserve\">: </w:t></w:r><w:r><w:t xml:space=\"preserve\">Speed"), "{d}");
+        assert!(
+            d.contains("<w:p><w:r><w:t xml:space=\"preserve\">Cache it.</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"),
+            "{d}"
+        );
+        // A list in one keeps its own indent inside the cell; a table last
+        // in one is followed by the paragraph a cell ends with.
+        let listed = document("::: note\n- a\n  - b\n\n| x |\n|---|\n| 1 |\n:::");
+        assert!(listed.contains("<w:numPr><w:ilvl w:val=\"1\"/>"), "{listed}");
+        assert!(
+            listed.contains("</w:tbl><w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr></w:p></w:tc></w:tr></w:tbl>"),
+            "{listed}"
+        );
         assert!(d.contains("<w:t xml:space=\"preserve\">Proof</w:t></w:r></w:p>"), "{d}");
         // A `<details>` is headed by its summary alone.
         let folded = document("<details>\n<summary>More</summary>\n\nText.\n</details>");
@@ -1555,12 +1573,12 @@ mod tests {
             folded.contains("<w:t xml:space=\"preserve\">More</w:t></w:r></w:p>") && !folded.contains(">Details<"),
             "{folded}"
         );
-        // Callouts one after another stay two boxes: an empty line between.
+        // Callouts one after another stay two boxes: a short line below each.
         let two = document("::: note\nA.\n:::\n\n::: note\nB.\n:::\n\nText.");
-        assert_eq!(two.matches("w:lineRule=\"exact\"/></w:pPr></w:p>").count(), 1, "{two}");
         assert_eq!(
-            document("::: note\nA.\n:::\n\nText.\n\n::: tip\nB.\n:::").matches("w:lineRule=\"exact\"").count(),
-            0
+            two.matches("</w:tbl><w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"120\"").count(),
+            2,
+            "{two}"
         );
     }
 
