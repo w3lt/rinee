@@ -196,10 +196,19 @@ fn link_defs(lines: &[Line]) -> LinkDefs {
             Some((label, url, title)) if may_start => {
                 defs.entry(label).or_insert((url, title));
             }
-            _ => may_start = line.is_blank(),
+            // Not after a paragraph's text; after a heading or a rule, yes.
+            _ => may_start = line.is_blank() || atx_heading_line(line) || thematic_break(line).is_some(),
         }
     }
     defs
+}
+
+/// Whether `line` is a `#` heading.
+fn atx_heading_line(line: Line) -> bool {
+    line.block_start().is_some_and(|l| {
+        let n = l.text.bytes().take_while(|&c| c == b'#').count();
+        (1..=6).contains(&n) && (l.text.len() == n || l.text[n..].starts_with([' ', '\t']))
+    })
 }
 
 /// `[label]: url`, optionally with a quoted title: the label as references
@@ -2094,6 +2103,17 @@ mod tests {
         // An empty item, or an ordered one not starting at 1, doesn't.
         assert_eq!(blocks("Intro\n - ").len(), 1);
         assert_eq!(blocks("Intro\n 2. x").len(), 1);
+    }
+
+    #[test]
+    fn link_definitions_after_headings() {
+        let b = blocks("# [Foo]\n[foo]: /url\n> bar\n\n---\n[bar]: /b\n\ntext\n[baz]: /z");
+        let BlockKind::Heading { content, .. } = &b[0].kind else { panic!() };
+        assert!(matches!(&content[0].kind, InlineKind::Link { url, .. } if url == "/url"));
+        assert!(matches!(&b[1].kind, BlockKind::LinkDef { label, .. } if label == "foo"));
+        assert!(matches!(&b[4].kind, BlockKind::LinkDef { label, .. } if label == "bar"));
+        // After a paragraph's text it is text.
+        assert!(matches!(&b[5].kind, BlockKind::Paragraph(_)) && b.len() == 6);
     }
 
     #[test]
