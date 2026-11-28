@@ -323,6 +323,12 @@ impl Editor {
         self.notify();
     }
 
+    /// The document's file now has `path`: unsaved changes stay unsaved.
+    pub fn renamed(&mut self, path: String) {
+        self.doc_path = Some(path);
+        self.notify();
+    }
+
     pub fn selection_range(&self) -> (usize, usize) {
         let s = self.buf.selection();
         (s.anchor, s.head)

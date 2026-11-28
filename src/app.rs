@@ -53,6 +53,8 @@ struct Ui {
     files: RwSignal<FileTree>,
     /// Quick Open, while it is shown.
     quick: RwSignal<Option<QuickOpen>>,
+    /// File › Rename…, while it is shown.
+    rename: RwSignal<Option<Rename>>,
     /// Find in Folder, while it is shown.
     search: RwSignal<Option<FolderSearch>>,
 }
@@ -485,6 +487,56 @@ async fn show_quick_open(ui: Ui) {
     }
     let paths = tauri::invoke("documents_under", &Args { dir: &root }).await.unwrap_or_default();
     ui.quick.set(Some(QuickOpen { root, paths, ..QuickOpen::default() }));
+}
+
+/// File › Rename…: the name being typed, and why the last one was refused.
+#[derive(Clone, Default)]
+struct Rename {
+    name: String,
+    error: Option<String>,
+}
+
+/// Shows File › Rename… for this document, or Save As for one not saved.
+fn show_rename(ui: Ui) {
+    let Some(path) = editor().and_then(|ed| ed.borrow().path().map(str::to_owned)) else {
+        return on_menu(ui, "save_as");
+    };
+    ui.rename.set(Some(Rename { name: file_name(Some(&path)), error: None }));
+}
+
+/// Closes File › Rename…, renaming the document to the name typed if
+/// `apply`; stays open to show why when it can't.
+fn close_rename(ui: Ui, apply: bool) {
+    let name = ui.rename.with_untracked(|r| r.as_ref().map(|r| r.name.clone())).unwrap_or_default();
+    let path = editor().and_then(|ed| ed.borrow().path().map(str::to_owned));
+    let (Some(path), true) = (path, apply) else {
+        ui.rename.set(None);
+        if let Some(ed) = editor() {
+            ed.borrow().focus();
+        }
+        return;
+    };
+    spawn_local(async move {
+        #[derive(Serialize)]
+        struct Args<'a> {
+            path: &'a str,
+            name: &'a str,
+        }
+        match tauri::invoke::<_, String>("rename_document", &Args { path: &path, name: &name }).await {
+            Ok(to) => {
+                ui.rename.set(None);
+                if let Some(ed) = editor() {
+                    ed.borrow_mut().renamed(to);
+                    ed.borrow().focus();
+                }
+            }
+            Err(e) => ui.rename.update(|r| {
+                if let Some(r) = r {
+                    r.error = Some(e);
+                }
+            }),
+        }
+    });
 }
 
 /// Find in Folder: text looked for in the documents under a folder, and
@@ -1356,6 +1408,7 @@ fn on_menu(ui: Ui, id: &str) {
                 AUTOSAVE_PAUSED.set(false);
             }
         }),
+        "rename" => show_rename(ui),
         "save_as" => spawn_local(async move {
             if save(true).await {
                 AUTOSAVE_PAUSED.set(false);
@@ -1566,6 +1619,7 @@ pub fn App() -> impl IntoView {
         files: RwSignal::new(FileTree::default()),
         quick: RwSignal::new(None),
         search: RwSignal::new(None),
+        rename: RwSignal::new(None),
     };
     // The documents beside this one, and this one's path, for the Files
     // panel: read again when it opens and when the document is saved or
@@ -1578,6 +1632,21 @@ pub fn App() -> impl IntoView {
             && let Some(input) = quick_input.get()
         {
             let _ = input.focus();
+        }
+    });
+    // Rename takes the typing with the name selected, the extension not.
+    let rename_input = NodeRef::<leptos::html::Input>::new();
+    let rename_shown = Memo::new(move |_| ui.rename.with(Option::is_some));
+    Effect::new(move |_| {
+        if rename_shown.get()
+            && let Some(input) = rename_input.get()
+        {
+            // Set here: the field may not have its value yet.
+            let name = ui.rename.with_untracked(|r| r.as_ref().map(|r| r.name.clone())).unwrap_or_default();
+            input.set_value(&name);
+            let stem = name.rfind('.').filter(|&i| i > 0).unwrap_or(name.len());
+            let _ = input.focus();
+            let _ = input.set_selection_range(0, name[..stem].encode_utf16().count() as u32);
         }
     });
     let search_input = NodeRef::<leptos::html::Input>::new();
@@ -1876,6 +1945,25 @@ pub fn App() -> impl IntoView {
                     <div class="editor" node_ref=surface></div>
                 </div>
             </div>
+            <Show when=move || ui.rename.with(Option::is_some)>
+                <div class="picker quick">
+                    <input class="picker-hex quick-input rename-input" node_ref=rename_input
+                        autocomplete="off" autocapitalize="off" spellcheck="false" use:no_autocorrect
+                        prop:value=move || ui.rename.with(|r| r.as_ref().map(|r| r.name.clone()).unwrap_or_default())
+                        on:input=move |e| {
+                            let name = event_target_value(&e);
+                            ui.rename.update(|r| if let Some(r) = r { r.name = name; r.error = None; });
+                        }
+                        on:keydown=move |e: web_sys::KeyboardEvent| match e.key().as_str() {
+                            "Enter" => { e.prevent_default(); close_rename(ui, true); }
+                            "Escape" => close_rename(ui, false),
+                            _ => {}
+                        }/>
+                    {move || ui.rename.with(|r| r.as_ref().and_then(|r| r.error.clone())).map(|e| view! {
+                        <p class="quick-empty rename-error">{e}</p>
+                    })}
+                </div>
+            </Show>
             <Show when=move || ui.search.with(Option::is_some)>
                 <div class="picker quick">
                     <input class="picker-hex quick-input search-input" placeholder="Find in this folder" node_ref=search_input

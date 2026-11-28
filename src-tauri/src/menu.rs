@@ -102,6 +102,7 @@ pub fn build<R: Runtime>(
         .separator()
         .item(&item("save", "Save", Some("CmdOrCtrl+S"))?)
         .item(&item("save_as", "Save As…", Some("CmdOrCtrl+Shift+S"))?)
+        .item(&item("rename", "Rename…", None)?)
         .item(&setting("toggle_auto_save", "Auto Save", None)?)
         .item(&item("revert", "Revert to Saved", None)?)
         .item(&item(

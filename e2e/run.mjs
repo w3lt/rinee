@@ -754,6 +754,10 @@ try {
         if (cmd === "clipboard_text") return "<b>bold</b> *as typed*";
         if (cmd === "documents_under") return window.__under ?? [];
         if (cmd === "search_folder") return window.__hits ?? [];
+        if (cmd === "rename_document") {
+          if (args.name.includes("/")) throw "“" + args.name + "” cannot be a file name.";
+          return args.path.replace(/[^/]*$/, args.name.includes(".") ? args.name : args.name + ".md");
+        }
         if (cmd === "list_folder") return window.__folders?.[args.dir] ?? { folders: [], documents: window.__docs ?? [] };
         if (cmd === "drop_info") return window.__dropInfo ?? { text: null, copy: false };
         if (cmd === "format_citations") {
@@ -1415,6 +1419,32 @@ try {
     const ok = fields === "off/false/off off/false/off";
     results.push(ok);
     console.log(ok ? "  ok  Find and Replace leave what is typed uncorrected" : `FAIL  find fields (${fields})`);
+  }
+  {
+    await reloadApp({ disk: "Text" });
+    await openFile("/docs/draft.md");
+    await type("!");
+    await evaluate(`__listeners["menu"][0]({ payload: "rename" })`);
+    await sleep(100);
+    const picked = await evaluate(`(i => i.value.slice(i.selectionStart, i.selectionEnd))(document.querySelector(".rename-input"))`);
+    await type("final");
+    await key("Enter");
+    await sleep(150);
+    const asked = await evaluate("JSON.stringify(__args.rename_document)");
+    const status = await evaluate(`document.querySelector(".status-file").textContent`);
+    const closed = await evaluate(`!document.querySelector(".rename-input")`);
+    await evaluate(`__listeners["menu"][0]({ payload: "rename" })`);
+    await sleep(100);
+    await evaluate(`document.querySelector(".rename-input").select()`);
+    await type("a/b");
+    await key("Enter");
+    await sleep(150);
+    const refused = await evaluate(`document.querySelector(".rename-error")?.textContent`);
+    await key("Escape");
+    const ok = picked === "draft" && asked === JSON.stringify({ path: "/docs/draft.md", name: "final.md" })
+      && status === "final.md • edited" && closed && refused === "“a/b” cannot be a file name.";
+    results.push(ok);
+    console.log(ok ? "  ok  File › Rename… renames the document, unsaved changes kept" : `FAIL  Rename (${picked} | ${asked} | ${status} | ${closed} | ${refused})`);
   }
   {
     await reloadApp({ disk: "budget notes\n\nThe Budget is set." });
