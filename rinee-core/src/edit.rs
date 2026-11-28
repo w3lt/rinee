@@ -123,12 +123,13 @@ pub fn indent(buf: &mut Buffer, doc: &Document, outdent: bool) -> bool {
         return true;
     }
     let mut out = String::new();
-    let mut delta_start = 0isize;
-    let mut delta_total = 0isize;
-    for (i, (_, l)) in lines.iter().enumerate() {
+    // Each line's start before and after, and the spaces it gained or lost.
+    let mut moves: Vec<(usize, usize, isize)> = Vec::new();
+    for (i, (pos, l)) in lines.iter().enumerate() {
         if i > 0 {
             out.push('\n');
         }
+        let new_pos = first + out.len();
         let d: isize = if outdent {
             let lead = l.bytes().take_while(|&c| c == b' ').count().min(width);
             out.push_str(&l[lead..]);
@@ -140,19 +141,18 @@ pub fn indent(buf: &mut Buffer, doc: &Document, outdent: bool) -> bool {
             out.push_str(l);
             width as isize
         };
-        if i == 0 {
-            delta_start = d;
-        }
-        delta_total += d;
+        moves.push((*pos, new_pos, d));
     }
     if out == src[first..last_end] {
         return true;
     }
-    let shift = |p: usize, d: isize| (p as isize + d).max(first as isize) as usize;
-    let new_sel = Selection::new(
-        shift(sel.anchor, if sel.anchor == range.start { delta_start } else { delta_total }),
-        shift(sel.head, if sel.head == range.start { delta_start } else { delta_total }),
-    );
+    // An end keeps its column in its own line, less the spaces taken off
+    // it, never before the line's start (nor in the line above).
+    let shift = |p: usize| {
+        let &(pos, new_pos, d) = moves.iter().rfind(|m| m.0 <= p).unwrap_or(&moves[0]);
+        new_pos + ((p - pos) as isize + d).max(0) as usize
+    };
+    let new_sel = Selection::new(shift(sel.anchor), shift(sel.head));
     buf.replace_with_selection(first..last_end, &out, new_sel, EditKind::Other);
     true
 }
@@ -2035,6 +2035,12 @@ mod tests {
     #[test]
     fn tab_in_code_inserts_spaces() {
         assert_eq!(run("```\n|x\n```", |b, d| assert!(indent(b, d, false))), "```\n    |x\n```");
+        // Shift+Tab: a selection ending in the spaces taken off its line stays
+        // at that line's start, not back in the line above (once inside its
+        // "é", a crash).
+        let back = |t: &str| run(t, |b, d| assert!(indent(b, d, true)));
+        assert_eq!(back("```\n    [aé\n  ] b\n```"), "```\n[aé\n]b\n```");
+        assert_eq!(back("```\n    a[é\n      b]\n```"), "```\na[é\n  b]\n```");
     }
 
     #[test]
