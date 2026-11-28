@@ -37,6 +37,8 @@ const PIECES: &[&str] = &[
     "<",
     ">",
     "<b>",
+    "<a href=\"u\">",
+    "</a>",
     "<span style=\"color:red\">",
     "<span>",
     "</span>",

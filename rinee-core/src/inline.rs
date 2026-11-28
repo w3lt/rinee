@@ -468,7 +468,7 @@ impl<'a> Parser<'a> {
         if let Some(end) = self.html_tag(i) {
             return end;
         }
-        if let Some(end) = self.color_tag(i) {
+        if let Some(end) = self.color_tag(i).or_else(|| self.link_tag(i)) {
             return end;
         }
         if let Some((len, image)) = img_tag(&self.v[i..]) {
@@ -553,15 +553,37 @@ impl<'a> Parser<'a> {
         let rest = &self.v[i..];
         let (tag, (open_len, attrs)) = ["span", "font"].into_iter().find_map(|t| open_tag(rest, t).map(|o| (t, o)))?;
         let (color, background) = tag_color(tag, &attrs)?;
-        let open_end = i + open_len;
-        // The close that matches, past tags of the same name inside.
+        let (children, end) = self.tag_content(tag, i + open_len)?;
+        self.node(InlineKind::Color { color, background, children }, i..end);
+        Some(end)
+    }
+
+    /// `<a href="…">…</a>`, as READMEs link: a link to its `href`.
+    fn link_tag(&mut self, i: usize) -> Option<usize> {
+        let (open_len, attrs) = open_tag(&self.v[i..], "a")?;
+        let url = attrs.into_iter().find(|(n, v)| n == "href" && !v.trim().is_empty())?.1.trim().to_owned();
+        let (children, end) = self.tag_content("a", i + open_len)?;
+        self.node(InlineKind::Link { url, children }, i..end);
+        Some(end)
+    }
+
+    /// The content of tag `tag` opened before `open_end`, parsed, and where
+    /// its close (the one that matches, past tags of the same name inside)
+    /// ends; `None` when it isn't closed, or is empty.
+    fn tag_content(&self, tag: &str, open_end: usize) -> Option<(Vec<Inline>, usize)> {
         // Lowercasing ASCII keeps every byte where it was.
         let lower = self.v[open_end..].to_ascii_lowercase();
         let (open, close) = (format!("<{tag}"), format!("</{tag}>"));
         let (mut depth, mut pos) = (0, 0);
         let close_at = loop {
             let c = pos + lower[pos..].find(&close)?;
-            depth += lower[pos..c].matches(&open).count();
+            // `<a` also starts `<abbr>`: only the tag itself counts.
+            depth += lower[pos..c]
+                .match_indices(&open)
+                .filter(|(at, _)| {
+                    lower[pos + at + open.len()..].starts_with(|ch: char| ch == '>' || ch.is_ascii_whitespace())
+                })
+                .count();
             if depth == 0 {
                 break open_end + c;
             }
@@ -572,9 +594,7 @@ impl<'a> Parser<'a> {
             return None;
         }
         let children = Parser { v: &self.v[..close_at], toks: Vec::new(), defs: self.defs }.run(open_end);
-        let end = close_at + close.len();
-        self.node(InlineKind::Color { color, background, children }, i..end);
-        Some(end)
+        Some((children, close_at + close.len()))
     }
 
     /// `:shortcode:` naming an emoji, not right after a letter or digit
@@ -1114,6 +1134,18 @@ mod tests {
             [r#"<span class="x">a</span>"#, r#"<span style="color: nope">a</span>"#, r#"<span style="color:red">a"#]
         {
             assert!(colors(text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn anchor_tags_are_links() {
+        assert_eq!(
+            show(&parse(r#"See <a href="https://a.org/x">the *docs*</a> or <A HREF='#intro'>intro</A>."#)),
+            "See <a https://a.org/x the <em docs>> or <a #intro intro>."
+        );
+        // No address, or unclosed: text.
+        for text in [r#"<a name="x">here</a>"#, r#"<a href="u">open"#, r#"<abbr title="t">x</abbr>"#] {
+            assert_eq!(show(&parse(text)), text);
         }
     }
 
