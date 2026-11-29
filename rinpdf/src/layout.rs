@@ -31,10 +31,13 @@ pub fn document(doc: &Document) -> Vec<u8> {
         Paper::Letter => US_LETTER,
     };
     let mut l = Layout::new(size);
+    let body = doc.font_size.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(BODY);
+    (l.body, l.mono) = (body, body * CODE / BODY);
+    let scale = body / BODY;
     if let Some(title) = &doc.title {
-        l.text_line(title, &Style::new(Font::Bold, 20.0), Align::Center);
+        l.text_line(title, &Style::new(Font::Bold, 20.0 * scale), Align::Center);
     }
-    for (line, size) in [(&doc.subtitle, 13.0), (&doc.author, BODY), (&doc.date, BODY)] {
+    for (line, size) in [(&doc.subtitle, 13.0 * scale), (&doc.author, body), (&doc.date, body)] {
         if let Some(v) = line {
             l.text_line(v, &Style::new(Font::Regular, size), Align::Center);
         }
@@ -362,12 +365,13 @@ impl Layout {
         let blocks = self.notes.get(n - 1).cloned().unwrap_or_default();
         let page = std::mem::take(&mut self.page);
         let saved = (self.y, self.bottom, self.left, self.right, self.tight, self.body, self.mono);
+        let note = self.body * NOTE / BODY;
         let decos = std::mem::take(&mut self.decos);
         let marker = self.marker.take();
         let pending = std::mem::take(&mut self.pending);
         let internal = self.internal.len();
         (self.y, self.bottom, self.left, self.right, self.tight, self.body, self.mono) =
-            (0.0, f32::NEG_INFINITY, MARGIN_X, self.size.0 - MARGIN_X, true, NOTE, NOTE * CODE / BODY);
+            (0.0, f32::NEG_INFINITY, MARGIN_X, self.size.0 - MARGIN_X, true, note, note * CODE / BODY);
         self.apart = Some(Vec::new());
         self.pending.push(Dest::Note(n));
         self.item(&format!("{n}."), &blocks, true);
@@ -466,7 +470,8 @@ impl Layout {
                 self.gap(if self.tight { 0.0 } else { GAP });
             }
             Block::Heading { level, content } => {
-                let size = [18.0, 15.0, 13.0, 12.0, self.body, self.body][usize::from((*level).clamp(1, 6) - 1)];
+                let size =
+                    [18.0, 15.0, 13.0, 12.0, BODY, BODY][usize::from((*level).clamp(1, 6) - 1)] * self.body / BODY;
                 self.gap(size * 0.8);
                 // A heading stays with the lines after it.
                 if self.y - size * LEADING - 3.0 * self.body * LEADING < self.bottom {

@@ -43,6 +43,10 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
         Some("letter" | "us-letter") => pdf::Paper::Letter,
         _ => pdf::Paper::A4,
     };
+    // As the DOCX reads it: points, from 6 to 24.
+    let font_size = get("fontsize")
+        .and_then(|s| s.trim_end_matches("pt").trim().parse::<f32>().ok())
+        .filter(|s| (6.0..=24.0).contains(s));
     let numbering = refs::numbering(doc);
     let mut defs = HashMap::new();
     footnote_defs(&doc.blocks, &mut defs);
@@ -62,6 +66,7 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
         author: get("author"),
         date: get("date"),
         paper,
+        font_size,
         blocks: l.blocks(&doc.blocks),
         notes,
     }
@@ -302,6 +307,9 @@ mod tests {
                    ![Cat](cat.png){#fig-cat}\n\n$$\nx\n$$ {#eq}\n\n::: theorem Big\nIt holds.\n:::\n";
         let doc = lowered(src);
         assert_eq!(doc.paper, pdf::Paper::Letter);
+        assert_eq!(doc.font_size, None);
+        assert_eq!(lowered("---\nfontsize: 12pt\n---\n").font_size, Some(12.0));
+        assert_eq!(lowered("---\nfontsize: 40\n---\n").font_size, None, "out of range");
         let blocks: Vec<&B> = doc.blocks.iter().filter(|b| !matches!(b, B::Anchor(_))).collect();
         let r = |target: &str, s: &str| I::Ref { target: target.into(), children: vec![t(s)] };
         assert_eq!(blocks[0], &B::Heading { level: 1, content: vec![t("1 "), t("A")] });

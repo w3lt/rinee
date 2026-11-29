@@ -8,6 +8,9 @@ pub struct Document {
     pub author: Option<String>,
     pub date: Option<String>,
     pub paper: Paper,
+    /// The size of the text, in points (11 if none); headings, code and
+    /// notes are set in proportion.
+    pub font_size: Option<f32>,
     pub blocks: Vec<Block>,
     /// The footnotes, set after the text: `Inline::Note(n)` is the n-th,
     /// counting from 1.
