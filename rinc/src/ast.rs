@@ -83,11 +83,6 @@ pub enum BlockKind {
     ThematicBreak,
     /// `\newpage` on a line of its own.
     PageBreak,
-    /// `[label]: url`, where `[text][label]` links go. Not shown in output.
-    LinkDef {
-        label: String,
-        url: String,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -253,7 +248,7 @@ pub enum InlineKind {
         background: bool,
         children: Vec<Inline>,
     },
-    /// `[text](url "title")`, `[text][label]`, or a bare `https://…` URL.
+    /// `[text](url "title")`, or `<url>`.
     Link {
         url: String,
         title: Option<String>,
@@ -271,12 +266,6 @@ pub enum InlineKind {
     Ref(String),
     /// `[^id]`
     FootnoteRef(String),
-    /// `^[text]`: a footnote written where it is referenced. Its `id`, `^1`,
-    /// `^2`, … in reading order, can't clash with a written one.
-    Note {
-        id: String,
-        content: Vec<Inline>,
-    },
 }
 
 impl Inline {
@@ -326,7 +315,7 @@ pub fn plain_text(inlines: &[Inline]) -> String {
                 out.push('@');
                 out.push_str(l);
             }
-            InlineKind::FootnoteRef(_) | InlineKind::Note { .. } => {}
+            InlineKind::FootnoteRef(_) => {}
             _ => out.push_str(&plain_text(i.children())),
         }
     }

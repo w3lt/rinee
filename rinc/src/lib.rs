@@ -22,7 +22,6 @@
 //! | Figures | an image alone in a paragraph |
 //! | Containers | `::: kind Title {#label}` … `:::`: `note`, `tip`, `warning`, `important`, `caution`, `details`, `theorem`, `lemma`, `definition`, `proof`, `example`; they nest |
 //! | Footnotes | `[^id]: text`, further lines indented 4 spaces |
-//! | Link definitions | `[label]: url "title"` on a line of its own |
 //! | Rules | `---`, `***` or `___` |
 //! | Page breaks | `\newpage` on a line of its own |
 //!
@@ -30,21 +29,23 @@
 //!
 //! | Feature | Syntax |
 //! |---|---|
-//! | Emphasis, strong | `*emph*` or `_emph_`, `**strong**` or `__strong__` |
+//! | Emphasis, strong | `*emph*`, `**strong**`, `***both***` |
 //! | Strike, highlight | `~~strike~~`, `==highlight==` |
 //! | Subscript, superscript | `H~2~O`, `m^2^` (no spaces inside) |
-//! | Code | `` `code` `` |
-//! | Math | `$x^2$`, in Typst's math syntax |
+//! | Code | `` `code` ``, or between runs of more backticks to hold one: ``` `` a`b `` ``` |
+//! | Math | `$x^2$`, in Typst's math syntax; `\$` for a dollar sign |
 //! | Color | `{red}text{/}`, `{#e33}…{/}`, `{rgb(224,62,62)}…{/}`; `{bg:yellow}…{/}` for a background |
-//! | Links | `[text](url "title")`, `[text][label]`, `[label][]`, `[label]`; bare `https://…`, `www.…` and email addresses |
-//! | Images | `![alt](url "title"){width=60% #fig-label}`, the braces optional |
+//! | Links | `[text](url)` or `[text](url "title")`; `<https://…>` or `<name@domain>` for an address as its own text |
+//! | Images | `![alt](url "title"){width=60% #fig-label}`, the title and braces optional |
 //! | References | `@label` to a label, or to a bibliography key |
-//! | Footnotes | `[^id]`, or `^[text]` in place |
-//! | Line breaks | two spaces or `\` ending a line |
+//! | Footnote references | `[^id]` |
+//! | Line breaks | `\` ending a line |
 //! | Escapes | `\` before any ASCII punctuation |
 //!
-//! Braces that hold no color (`{hello}`) are text. Nothing inside code or
-//! math is interpreted.
+//! Style markers open before text and close after it: `2 * 3` is text. Code
+//! and math end on the line they start, and what they hold is taken as
+//! written. Nothing becomes markup unless written as markup: `_`, bare URLs
+//! and braces that hold no color (`{hello}`) are text.
 
 pub mod ast;
 mod block;

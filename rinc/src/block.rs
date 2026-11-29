@@ -5,59 +5,14 @@
 //! byte, so spans always point into the original text.
 
 use crate::ast::*;
-use crate::inline::{self, LinkDefs};
+use crate::inline;
 
 /// Parses a whole document. Line endings must be `\n`.
 pub fn parse(src: &str) -> Document {
     let lines = split_lines(src);
     let (front_matter, first) = front_matter(src, &lines);
-    let defs = link_defs(&lines[first..]);
-    let mut blocks = Parser { src, defs: &defs }.blocks(&lines[first..]);
-    number_notes(&mut blocks, &mut 0);
+    let blocks = Parser { src }.blocks(&lines[first..]);
     Document { front_matter, blocks }
-}
-
-/// Gives each `^[…]` note its id, `^1`, `^2`, … in reading order.
-fn number_notes(blocks: &mut [Block], n: &mut usize) {
-    for b in blocks {
-        match &mut b.kind {
-            BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => number_inline_notes(i, n),
-            BlockKind::Figure { image, .. } => number_inline_notes(std::slice::from_mut(image), n),
-            BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => number_notes(bs, n),
-            BlockKind::Container { title, blocks: bs, .. } => {
-                number_inline_notes(title, n);
-                number_notes(bs, n);
-            }
-            BlockKind::List(l) => l.items.iter_mut().for_each(|it| number_notes(&mut it.blocks, n)),
-            BlockKind::DefList(items) => {
-                for it in items {
-                    number_notes(std::slice::from_mut(&mut it.term), n);
-                    it.defs.iter_mut().for_each(|d| number_notes(&mut d.blocks, n));
-                }
-            }
-            BlockKind::Table(t) => {
-                for cell in t.header.iter_mut().chain(t.rows.iter_mut().flatten()) {
-                    number_inline_notes(&mut cell.content, n);
-                }
-                if let Some(caption) = &mut t.caption {
-                    number_inline_notes(caption, n);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn number_inline_notes(inlines: &mut [Inline], n: &mut usize) {
-    for i in inlines {
-        if let InlineKind::Note { id, content } = &mut i.kind {
-            *n += 1;
-            *id = format!("^{n}");
-            number_inline_notes(content, n);
-        } else {
-            number_inline_notes(i.children_mut(), n);
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -163,7 +118,6 @@ fn front_matter(src: &str, lines: &[Line]) -> (Option<FrontMatter>, usize) {
 
 struct Parser<'a> {
     src: &'a str,
-    defs: &'a LinkDefs,
 }
 
 impl<'a> Parser<'a> {
@@ -195,13 +149,12 @@ impl<'a> Parser<'a> {
             .or_else(|| self.list(lines, i))
             .or_else(|| self.footnote_def(lines, i))
             .or_else(|| self.table(lines, i))
-            .or_else(|| self.link_def(lines, i))
             .or_else(|| self.def_list(lines, i))
             .unwrap_or_else(|| self.paragraph(lines, i))
     }
 
     fn inlines(&self, segments: &[Span]) -> Vec<Inline> {
-        inline::parse(self.src, segments, self.defs)
+        inline::parse(self.src, segments)
     }
 
     /// The inlines of a span that may be empty.
@@ -322,13 +275,6 @@ impl<'a> Parser<'a> {
         let span = lines[i].start..inner.last().map_or(lines[i].end(), Line::end);
         let kind = BlockKind::FootnoteDef { id: r[..id_len].to_owned(), blocks: self.blocks(&inner) };
         Some((Block { kind, span }, j))
-    }
-
-    /// A link definition, if `defs` took it (so it starts no paragraph).
-    fn link_def(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
-        let (label, url, _, used) = link_def_at(lines, i)?;
-        let span = lines[i].start..lines[i + used - 1].end();
-        self.defs.contains_key(&label).then_some((Block { kind: BlockKind::LinkDef { label, url }, span }, i + used))
     }
 
     /// `#` to `######`, a space and the title, maybe closed by `#`s and
@@ -631,97 +577,6 @@ impl<'a> Parser<'a> {
             blocks.windows(2).any(|w| self.src[w[0].span.end..w[1].span.start].matches('\n').count() >= 2);
         (ListItem { span: line.start..end, marker, task, blocks }, j, blank_inside, blank_after)
     }
-}
-
-/// The document's link definitions, the first for each label: lines
-/// `[label]: url` not in code and not continuing a paragraph.
-fn link_defs(lines: &[Line]) -> LinkDefs {
-    let mut defs = LinkDefs::new();
-    let mut fenced: Option<(char, usize)> = None;
-    let mut may_start = true;
-    let mut i = 0;
-    while i < lines.len() {
-        let line = lines[i];
-        let t = line.text.trim_start();
-        i += 1;
-        if let Some((ch, n)) = fence(t) {
-            fenced = match fenced {
-                Some((c, m)) if c == ch && n >= m && t.trim_end().bytes().all(|b| b == ch as u8) => None,
-                None => Some((ch, n)),
-                open => open,
-            };
-            may_start = fenced.is_none();
-            continue;
-        }
-        if fenced.is_some() {
-            continue;
-        }
-        match link_def_at(lines, i - 1) {
-            Some((label, url, title, used)) if may_start => {
-                defs.entry(label).or_insert((url, title));
-                i += used - 1;
-            }
-            // Not after a paragraph's text; after a heading or a rule, yes.
-            _ => may_start = line.is_blank() || is_heading(line) || thematic_break(line).is_some(),
-        }
-    }
-    defs
-}
-
-/// Whether `line` is a heading.
-fn is_heading(line: Line) -> bool {
-    line.block_start().is_some_and(|l| {
-        let n = l.text.bytes().take_while(|&c| c == b'#').count();
-        (1..=6).contains(&n) && (l.text.len() == n || l.text[n..].starts_with([' ', '\t']))
-    })
-}
-
-/// The definition at line `i`, its title on the next line if not on its
-/// own: label, URL, title and the lines it takes.
-fn link_def_at(lines: &[Line], i: usize) -> Option<(String, String, Option<String>, usize)> {
-    let (label, url, title, used) = link_def(lines[i], lines.get(i + 1).copied())?;
-    let next_title = || {
-        let t = lines.get(i + used)?.text.trim();
-        quoted(t).then(|| inline::unescape(&t[1..t.len() - 1]))
-    };
-    match title {
-        None if let Some(t) = next_title() => Some((label, url, Some(t), used + 1)),
-        title => Some((label, url, title, used)),
-    }
-}
-
-/// Whether `t` is in `"…"`, `'…'` or `(…)`.
-fn quoted(t: &str) -> bool {
-    let within = |o: char, c: char| t.len() >= 2 && t.starts_with(o) && t.ends_with(c);
-    within('"', '"') || within('\'', '\'') || within('(', ')')
-}
-
-/// `[label]: url "title"`, the URL on the `next` line if none follows the
-/// colon: the label as references match it, the URL, the title and the
-/// lines it takes.
-fn link_def(line: Line, next: Option<Line>) -> Option<(String, String, Option<String>, usize)> {
-    let rest = line.block_start()?.text.strip_prefix('[').filter(|r| !r.starts_with('^'))?;
-    let (label, after) = rest.split_once(']')?;
-    let mut after = after.strip_prefix(':')?.trim();
-    let mut used = 1;
-    if after.is_empty() {
-        after = next?.text.trim();
-        used = 2;
-    }
-    if label.trim().is_empty() || label.contains('[') || after.is_empty() {
-        return None;
-    }
-    // `<…>` may hold spaces.
-    let (url, title) = match after.strip_prefix('<').and_then(|a| a.split_once('>')) {
-        Some(parts) => parts,
-        None => after.split_once(char::is_whitespace).unwrap_or((after, "")),
-    };
-    let title = title.trim();
-    if !title.is_empty() && !quoted(title) {
-        return None;
-    }
-    let title = (!title.is_empty()).then(|| inline::unescape(&title[1..title.len() - 1]));
-    Some((inline::link_label(label), inline::unescape(url), title, used))
 }
 
 /// Where a definition's text starts in `line`, if it is one: `:` and a
@@ -1156,42 +1011,5 @@ mod tests {
         assert_eq!(&src[b[1].span.clone()], "[^a]: First\nlazy\n\n    Second.");
         assert!(matches!(&b[2].kind, BlockKind::FootnoteDef { id, .. } if id == "b"));
         assert_eq!(b.len(), 4);
-    }
-
-    #[test]
-    fn link_definitions() {
-        let src = "[Rin][r] and [site].\n\n[r]: https://rin.example \"Rin\"\n[Site]:\n  <https://a b.example>\n  'Title'\n\n```\n[x]: in-code\n```";
-        let b = blocks(src);
-        let BlockKind::Paragraph(i) = &b[0].kind else { panic!() };
-        assert!(
-            matches!(&i[0].kind, InlineKind::Link { url, title, .. } if url == "https://rin.example" && title.as_deref() == Some("Rin"))
-        );
-        assert!(
-            matches!(&i[2].kind, InlineKind::Link { url, title, .. } if url == "https://a b.example" && title.as_deref() == Some("Title"))
-        );
-        assert!(matches!(&b[1].kind, BlockKind::LinkDef { label, .. } if label == "r"));
-        assert_eq!(&src[b[2].span.clone()], "[Site]:\n  <https://a b.example>\n  'Title'");
-        assert!(matches!(&b[3].kind, BlockKind::CodeBlock { .. }));
-    }
-
-    #[test]
-    fn link_definitions_dont_continue_paragraphs() {
-        let b = blocks("text\n[a]: b\n\n[a]");
-        let BlockKind::Paragraph(i) = &b[1].kind else { panic!() };
-        assert_eq!(text(i), "[a]");
-        // After a heading, they can start.
-        let b = blocks("# H\n[a]: b\n[a]");
-        assert!(matches!(&b[1].kind, BlockKind::LinkDef { .. }));
-    }
-
-    #[test]
-    fn notes_are_numbered_in_reading_order() {
-        let b = blocks("a^[one ^[two]]\n\n# b^[three]");
-        let BlockKind::Paragraph(i) = &b[0].kind else { panic!() };
-        let InlineKind::Note { id, content } = &i[1].kind else { panic!() };
-        assert_eq!(id, "^1");
-        assert!(matches!(&content[1].kind, InlineKind::Note { id, .. } if id == "^2"));
-        let BlockKind::Heading { content, .. } = &b[1].kind else { panic!() };
-        assert!(matches!(&content[1].kind, InlineKind::Note { id, .. } if id == "^3"));
     }
 }
