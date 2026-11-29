@@ -20,26 +20,27 @@ pub struct MathSvg {
     pub descent_em: f64,
 }
 
+/// A Rin formula as Typst math, or why it can't be drawn.
+fn lower(math: &str, display: bool) -> Result<String, String> {
+    if math.trim().is_empty() {
+        return Err("empty formula".into());
+    }
+    rinee_core::math::to_typst(math, display).map_err(|e| rinee_core::math::first_error(&e))
+}
+
 impl Compiler {
-    /// Renders Typst math (`display` for a block equation) to SVG.
+    /// Renders a Rin formula (`display` for a block equation) to SVG.
     pub fn math_svg(&self, math: &str, display: bool) -> Result<MathSvg, String> {
-        let body = math.trim();
-        if body.is_empty() {
-            return Err("empty formula".into());
-        }
+        let body = &lower(math, display)?;
         let equation = if display { format!("$ {body} $") } else { format!("${body}$") };
         let source = format!(
             "#set page(width: auto, height: auto, margin: 0pt, fill: none)\n\
              #set text(size: {SIZE_PT}pt, top-edge: \"bounds\", bottom-edge: \"bounds\")\n\
              {equation}\n"
         );
-        let doc = self.compile_paged(&source, std::path::Path::new("/")).map_err(|errs| {
-            let message = errs.into_iter().filter(|e| e.error).map(|e| e.message).collect::<Vec<_>>().join("; ");
-            match crate::latex_hint(body) {
-                Some(hint) => format!("{message}. {hint}"),
-                None => message,
-            }
-        })?;
+        let doc = self
+            .compile_paged(&source, std::path::Path::new("/"))
+            .map_err(|errs| errs.into_iter().filter(|e| e.error).map(|e| e.message).collect::<Vec<_>>().join("; "))?;
         let page = doc.pages().first().ok_or("no output")?;
         let size = page.frame.size();
         let height = size.y.to_pt();
@@ -60,13 +61,10 @@ impl Compiler {
 
 /// The baseline of the first line in a frame, measured from its top.
 impl Compiler {
-    /// Typst math (`display` for a block equation) as a MathML `<math>`
+    /// A Rin formula (`display` for a block equation) as a MathML `<math>`
     /// element, laid out by Typst's own rules.
     pub fn math_mathml(&self, math: &str, display: bool) -> Result<String, String> {
-        let body = math.trim();
-        if body.is_empty() {
-            return Err("empty formula".into());
-        }
+        let body = &lower(math, display)?;
         let equation = if display { format!("$ {body} $") } else { format!("${body}$") };
         let world = self.world(&equation, std::path::Path::new("/"));
         let doc = typst::compile::<typst_html::HtmlDocument>(&world)
@@ -111,14 +109,59 @@ mod tests {
     }
 
     #[test]
-    fn latex_commands_get_a_hint() {
+    fn rin_errors_are_the_failure() {
         let e = COMPILER.math_svg(r"x = \alpha + 1", false).unwrap_err();
-        assert!(
-            e.ends_with(
-                r"`\alpha` is LaTeX; Typst math writes `alpha`. Format › Convert LaTeX Math rewrites the formula."
-            ),
-            "{e}"
+        assert_eq!(e, "`\\` escapes ASCII punctuation only; write `@alpha`");
+    }
+
+    /// Every library entry, ASCII operator, escape and structure lowers to
+    /// Typst that compiles.
+    #[test]
+    fn the_whole_library_compiles() {
+        use rinee_core::math::library::{ASCII, Class, NAMED};
+        let mut formulas: Vec<String> = Vec::new();
+        for e in NAMED.iter().chain(ASCII) {
+            let name =
+                if e.name.bytes().all(|b| b.is_ascii_alphabetic()) { format!("@{}", e.name) } else { e.name.into() };
+            formulas.push(match e.class {
+                Class::Ordinary | Class::Function => format!("a {name} b"),
+                Class::Sum | Class::Product | Class::Relation | Class::Arrow | Class::Separator => {
+                    format!("a {name} b")
+                }
+                Class::Large => format!("{name}_@(i=1)^n x_i"),
+                Class::Limit => format!("{name}_@(x->0) f(x)"),
+                Class::Structure(s) => s.usage(e.name),
+            });
+        }
+        for c in (b'!'..=b'~').filter(u8::is_ascii_punctuation) {
+            formulas.push(format!("a \\{} b", c as char));
+        }
+        formulas.extend(
+            [
+                "x^@(+)y",
+                "z^*",
+                "f''_i",
+                "n!",
+                "@(a+b)^2",
+                "@d^2 y/@dx^2",
+                "[0, 1)",
+                "{x | x > 0}",
+                "f()",
+                "\"say \\\"hi\\\"\"",
+                "@max(a,b)/2",
+                "x^-1",
+            ]
+            .map(String::from),
         );
+        for display in [false, true] {
+            for f in &formulas {
+                if let Err(e) = COMPILER.math_svg(f, display) {
+                    panic!("{f} (display: {display}): {e}");
+                }
+            }
+        }
+        let aligned = "(a+b)^2 = (a+b)(a+b)\n        = a^2 + 2ab + b^2\nc = d";
+        COMPILER.math_svg(aligned, true).unwrap();
     }
 
     #[test]
@@ -126,19 +169,19 @@ mod tests {
         let c = Compiler::embedded_fonts_only();
         assert_eq!(c.math_mathml("a/b", false).unwrap(), "<math><mfrac><mi>𝑎</mi><mi>𝑏</mi></mfrac></math>");
         assert!(c.math_mathml("x^2", true).unwrap().starts_with("<math display=\"block\"><msup>"));
-        assert!(c.math_mathml("frac(a", false).is_err());
+        assert!(c.math_mathml("@sqrt(a", false).is_err());
         assert!(c.math_mathml(" ", false).is_err());
     }
 
     #[test]
     fn renders_display_math() {
-        let m = COMPILER.math_svg("sum_(k=1)^n k = (n(n+1))/2", true).unwrap();
+        let m = COMPILER.math_svg("@sum_@(k=1)^n k = @(n(n+1))/2", true).unwrap();
         assert!(m.height_em > 1.5);
     }
 
     #[test]
     fn reports_errors() {
-        assert!(COMPILER.math_svg("frac(", false).is_err());
+        assert!(COMPILER.math_svg("@sqrt(", false).is_err());
         assert!(COMPILER.math_svg("  ", false).is_err());
     }
 }

@@ -15,6 +15,7 @@ pub mod html;
 pub mod latex;
 pub mod locale;
 pub mod markdown;
+pub mod math;
 pub mod omml;
 pub mod outline;
 pub mod paste;

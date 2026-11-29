@@ -282,7 +282,7 @@ impl<'a> Writer<'a> {
                 self.out.push_str(");\n\n");
             }
             BlockKind::MathBlock { math, label } => {
-                let body = math.trim();
+                let body = typst_math(math, true);
                 if label.is_some() {
                     let _ = write!(self.out, "#[#set math.equation(numbering: \"(1)\")\n$ {body} $");
                     self.label(label);
@@ -520,7 +520,7 @@ impl<'a> Writer<'a> {
                 let _ = write!(self.out, "#raw({});", string(code));
             }
             InlineKind::Math { math, .. } => {
-                let _ = write!(self.out, "${}$", math.trim());
+                let _ = write!(self.out, "${}$", typst_math(math, false));
             }
             InlineKind::Emph(c) => self.wrap("#emph[", c),
             InlineKind::Strong(c) => self.wrap("#strong[", c),
@@ -849,6 +849,15 @@ const PREAMBLE: &str = r##"#set par(justify: true, leading: 0.7em, spacing: 1.2e
 #show figure.where(kind: "example"): it => rinee-env(it)
 "##;
 
+/// A Rin formula as Typst math. One that doesn't parse becomes text saying
+/// so; an export reports its errors before this is reached.
+fn typst_math(rin: &str, display: bool) -> String {
+    match crate::math::to_typst(rin, display) {
+        Ok(t) => t,
+        Err(e) => format!("#text(fill: rgb(\"#d1242f\"))[{}]", escape_text(&crate::math::first_error(&e), true)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -901,7 +910,7 @@ mod tests {
             body("{bg:navy}night{/}"),
             "#highlight(fill: rgb(\"#000080\"), extent: 1pt)[#text(fill: rgb(\"#f6f8fa\"))[night];];"
         );
-        assert_eq!(body("`a\"b` and $x^2$"), "#raw(\"a\\\"b\");and $x^2$".replace(";and", "; and"));
+        assert_eq!(body("`a\"b` and $x^2$"), "#raw(\"a\\\"b\");and $attach(x, t: 2)$".replace(";and", "; and"));
         assert_eq!(body("H~2~O, m^2^"), "H#sub[2];O, m#super[2];");
         assert_eq!(
             body("API\n: *Interface*.\n: Word.\n\nSLA\n: Level."),

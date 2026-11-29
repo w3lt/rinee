@@ -29,7 +29,7 @@ the compiler that reads it.
 | Color | `{red}text{/}` (a CSS color name) or `{#e03e3e}…{/}` (`#rrggbb`, or `#rrggbbaa`) |
 | Background | `{bg:yellow}text{/}` (same color forms) |
 | Code | `` `code` ``; blocks between lines of three or more backticks, the language after the opening ones |
-| Math | `$x^2$` inline (`\$` writes a dollar sign); a block is `$$` on a line, the formula on one line or several, then `$$`, numbered with `$$ {#eq-label}`. Formulas use Typst's math syntax (`alpha`, `frac(a, b)`, not LaTeX's `\alpha`); one that fails is underlined in red and its tooltip says why. **Format › Convert LaTeX Math** rewrites LaTeX formulas as Typst — the selected ones, the one at the caret, or all — including `\frac`, `\sqrt[n]`, `\mathbb`, `\text`, `\left…\right`, matrices, `cases` and `aligned`; commands it doesn't know are left as written and named |
+| Math | `$x^2$` inline (`\$` writes a dollar sign); a block is `$$` on a line, the formula on one line or several, then `$$`, numbered with `$$ {#eq-label}`. Formulas are written in Rin math, which reads the way it looks (`x^2`, `a/b`, `@alpha`, `@sqrt(x)`; the full syntax is in [`rinc/spec/math.md`](rinc/spec/math.md)); one that fails is underlined in red and its tooltip says why. **Format › Convert LaTeX Math** rewrites LaTeX formulas as Rin math — the selected ones, the one at the caret, or all — including `\frac`, `\sqrt[n]`, `\mathbb`, `\text`, `\left…\right`, matrices, `cases` and `aligned`; commands it doesn't know are left as written and named |
 | Labels and references | `{#label}` after a heading, caption or closing `$$`; `@label` to refer to it |
 | Links | `[text](url)` or `[text](url "title")`; `<https://…>` or `<name@example.com>` for an address shown as itself. A bare address is text |
 | Links to headings | `[see the plan](#next-steps)` goes to `## Next steps` (its words, lower case, hyphens for spaces, `-1` for a repeat) or to the heading labelled `{#next-steps}`; ⌘-click follows it, and HTML and PDF exports link to it. Typing `](#` suggests the headings. A link to no heading is underlined in red, so renaming a heading shows the links it breaks |
@@ -80,10 +80,10 @@ Our add-in was {green}**fastest**{/} on 4 of 5 tasks (@tbl-speed).
 : Task time in seconds {#tbl-speed}
 
 ::: theorem Convergence {#thm-conv}
-If $|r| < 1$ then
+If $@abs(r) < 1$ then
 
 $$
-sum_(n=0)^oo r^n = 1 / (1 - r)
+@sum_@(n=0)^@infinity r^n = 1/@(1 - r)
 $$ {#eq-geom}
 :::
 

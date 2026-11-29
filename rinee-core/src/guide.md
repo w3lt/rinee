@@ -26,15 +26,17 @@ with {bg:yellow}bg:{/}.
 
 # Math {#sec-math}
 
-Formulas use Typst syntax: $alpha + beta$, $x^2$, $frac(a, b)$, not LaTeX's
-backslashes. Pasted LaTeX, like `\frac{a}{b}`, turns into Typst with
-**Format › Convert LaTeX Math**. A labeled block is numbered:
+Formulas read the way they look: `x^2` is $x^2$, `a/b` is $a/b$ and
+`@sqrt(x)` is $@sqrt(x)$. Names start with `@`, as in $@alpha + @beta$, and
+`@(…)` groups without being drawn: $e^@(i@pi) = -1$. Pasted LaTeX, like
+`\frac{a}{b}`, turns into Rin math with **Format › Convert LaTeX Math**. A
+labeled block is numbered:
 
 $$
-sum_(n=0)^oo r^n = 1 / (1 - r)
+@sum_@(n=0)^@infinity r^n = 1/@(1 - r)
 $$ {#eq-geom}
 
-@eq-geom holds when $|r| < 1$.
+@eq-geom holds when $@abs(r) < 1$.
 
 # Tables and figures {#sec-tables}
 
@@ -66,11 +68,11 @@ and bibliography keys.
 :::
 
 ::: theorem Geometric series {#thm-geom}
-For $|r| < 1$, the series in @eq-geom converges.
+For $@abs(r) < 1$, the series in @eq-geom converges.
 :::
 
 ::: proof
-Its partial sums are $(1 - r^(n+1)) / (1 - r)$.
+Its partial sums are $@(1 - r^@(n+1))/@(1 - r)$.
 :::
 
 @thm-geom is numbered; so are lemmas, definitions and examples.

@@ -27,7 +27,22 @@ mod tests {
             let text = starter(name).unwrap();
             let doc = crate::parse(text);
             let targets = crate::refs::targets(&doc);
-            let refs: Vec<&str> = text.match_indices('@').map(|(i, _)| &text[i + 1..]).collect();
+            // `@` inside math names a symbol, not a label.
+            let mut display = false;
+            let mut refs: Vec<&str> = Vec::new();
+            for line in text.lines() {
+                if line.starts_with("$$") {
+                    display = !display;
+                    continue;
+                }
+                let at = line.as_ptr() as usize - text.as_ptr() as usize;
+                for (i, _) in line.match_indices('@') {
+                    let inline = line[..i].replace("\\$", "").matches('$').count() % 2 == 1;
+                    if !display && !inline {
+                        refs.push(&text[at + i + 1..]);
+                    }
+                }
+            }
             assert!(!refs.is_empty(), "{name} shows no references");
             for r in refs {
                 let label: String = r.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();

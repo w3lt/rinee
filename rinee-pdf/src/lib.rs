@@ -144,6 +144,20 @@ impl Compiler {
             }
             false
         };
+        // A formula that doesn't parse would come out as an error message
+        // in the PDF: it stops the export, at its line.
+        let (math_errors, math_warnings): (Vec<_>, Vec<_>) =
+            rinee_core::math::problems(&markdown, &doc).into_iter().partition(|p| p.error);
+        let as_diagnostic = |p: rinee_core::math::Problem| Diagnostic {
+            error: p.error,
+            message: p.message,
+            hints: Vec::new(),
+            line: Some(p.line),
+            snippet: None,
+        };
+        if !math_errors.is_empty() {
+            return Err(math_errors.into_iter().map(as_diagnostic).collect());
+        }
         let source = rinee_core::to_typst_with(&doc, &image_ok);
         let missing = problems.into_inner().into_iter().map(|(url, why)| Diagnostic {
             error: false,
@@ -153,7 +167,16 @@ impl Compiler {
             snippet: Some(url),
         });
         match finish(&source) {
-            Ok(pdf) => Ok(Pdf { warnings: missing.chain(pdf.warnings).map(locate).collect(), ..pdf }),
+            Ok(pdf) => Ok(Pdf {
+                warnings: math_warnings
+                    .into_iter()
+                    .map(as_diagnostic)
+                    .chain(missing)
+                    .chain(pdf.warnings)
+                    .map(locate)
+                    .collect(),
+                ..pdf
+            }),
             Err(errors) => Err(errors.into_iter().map(locate).collect()),
         }
     }
@@ -273,9 +296,11 @@ impl Default for Compiler {
     }
 }
 
-/// Finds where in the Markdown a diagnostic's snippet came from, and adds
-/// a hint when it looks like LaTeX math, which Typst reads differently.
+/// Finds where in the Markdown a diagnostic's snippet came from.
 fn locate_in_markdown(d: &mut Diagnostic, markdown: &str) {
+    if d.line.is_some() {
+        return;
+    }
     let Some(snippet) = d.snippet.as_deref().map(str::trim).filter(|s| !s.is_empty()) else { return };
     // Generated strings are quoted; the Markdown has them bare.
     let bare = snippet.trim_matches('"');
@@ -283,22 +308,6 @@ fn locate_in_markdown(d: &mut Diagnostic, markdown: &str) {
     let unique = |s: &str| (markdown.matches(s).count() == 1).then(|| markdown.find(s)).flatten();
     let Some(at) = unique(snippet).or_else(|| unique(bare)) else { return };
     d.line = Some(markdown[..at].matches('\n').count() + 1);
-    // `\alpha` is an escaped `a` followed by `lpha` in Typst math.
-    if at > 1
-        && markdown[..at - 1].ends_with('\\')
-        && let Some(hint) = latex_hint(&markdown[at - 2..])
-    {
-        d.hints.insert(0, hint);
-    }
-}
-
-/// For math holding a LaTeX command such as `\alpha`, how Typst writes it.
-pub(crate) fn latex_hint(math: &str) -> Option<String> {
-    let start = math.find('\\')?;
-    let word: String = math[start + 1..].chars().take_while(char::is_ascii_alphabetic).collect();
-    (word.len() > 1).then(|| {
-        format!("`\\{word}` is LaTeX; Typst math writes `{word}`. Format › Convert LaTeX Math rewrites the formula.")
-    })
 }
 
 /// The Typst source the PDF of rinee Markdown is made from (without the
@@ -496,13 +505,13 @@ mod tests {
 
     #[test]
     fn word_export_writes_equations() {
-        let md = "Area $pi r^2$, and $frac(a$.\r\n\r\n$$\r\nsum_(i=1)^n i\r\n$$\n";
+        let md = "Area $@pi r^2$, and $@sqrt(a$.\r\n\r\n$$\r\n@sum_@(i=1)^n i\r\n$$\n";
         let d = docx_document(&COMPILER.markdown_to_docx(md, Path::new("/")));
         assert!(d.contains("<m:oMath><m:r><w:rPr>"), "{d}");
         assert!(d.contains("<m:t xml:space=\"preserve\">π</m:t></m:r><m:sSup>"), "{d}");
         assert!(d.contains("<m:oMathPara><m:oMath><m:nary><m:naryPr><m:chr m:val=\"∑\"/>"), "{d}");
-        // A formula Typst can't read stays as written.
-        assert!(d.contains("<w:rStyle w:val=\"MathChar\"/></w:rPr><w:t xml:space=\"preserve\">frac(a</w:t>"), "{d}");
+        // A formula that doesn't parse stays as written.
+        assert!(d.contains("<w:rStyle w:val=\"MathChar\"/></w:rPr><w:t xml:space=\"preserve\">@sqrt(a</w:t>"), "{d}");
     }
 
     #[test]
@@ -748,8 +757,8 @@ mod tests {
             .iter()
             .filter_map(|f| {
                 let typst = to_typst(f).unwrap_or_else(|e| panic!("{f}: {e:?}"));
-                let md = format!("$$\n{typst}\n$$\n");
-                let problems: Vec<String> = match COMPILER.markdown_to_pdf(&md, &std::env::temp_dir()) {
+                let source = format!("$ {typst} $\n");
+                let problems: Vec<String> = match COMPILER.typst_to_pdf(&source, &std::env::temp_dir()) {
                     Ok(pdf) => pdf.warnings.iter().map(ToString::to_string).collect(),
                     Err(e) => e.iter().map(ToString::to_string).collect(),
                 };
@@ -830,16 +839,14 @@ mod tests {
             .err()
             .unwrap();
         let e = &errs[0];
-        assert_eq!(e.line, Some(6), "{e}");
-        assert!(e.hints[0].starts_with("`\\alpha` is LaTeX; Typst math writes `alpha`. Format › Convert"), "{e}");
-        assert!(e.to_string().starts_with("line 6: error: unknown variable: lpha"), "{e}");
+        assert_eq!(e.to_string(), "line 6: error: `\\` escapes ASCII punctuation only; write `@alpha`");
 
         let pdf = COMPILER.markdown_to_pdf("Intro\n\n![x](nope.png)\n", Path::new("/nonexistent-root")).unwrap();
         assert_eq!(pdf.warnings[0].line, Some(3), "{}", pdf.warnings[0]);
 
-        // Text found twice gives no line rather than maybe the wrong one.
-        let errs = COMPILER.markdown_to_pdf("lpha\n\n$\\alpha$\n", Path::new("/nonexistent-root")).err().unwrap();
-        assert_eq!(errs[0].line, None, "{}", errs[0]);
+        // A formula's warnings carry its line too.
+        let pdf = COMPILER.markdown_to_pdf("Intro\n\nSee $@(x)$.\n", Path::new("/nonexistent-root")).unwrap();
+        assert_eq!(pdf.warnings[0].to_string(), "line 3: warning: `@(…)` changes nothing here; write `x`");
     }
 
     #[test]
