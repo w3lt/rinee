@@ -110,6 +110,30 @@ mod tests {
     }
 
     #[test]
+    fn references_and_note_numbers_link_to_their_place() {
+        let doc = Document {
+            blocks: vec![
+                Block::Paragraph(vec![
+                    Inline::Ref { target: "later".into(), children: text("Later") },
+                    Inline::Note(1),
+                    Inline::Ref { target: "nowhere".into(), children: text("lost") },
+                ]),
+                Block::PageBreak,
+                Block::Anchor("later".into()),
+                Block::Heading { level: 1, content: text("2 Later") },
+            ],
+            notes: vec![vec![Block::Paragraph(text("A note."))]],
+            ..Document::default()
+        };
+        let pdf = String::from_utf8_lossy(&pdf(&doc)).into_owned();
+        let dests: Vec<&str> = pdf.match_indices("/Dest [").map(|(i, _)| &pdf[i..i + 12]).collect();
+        // The heading's bookmark, the reference and the note number; the
+        // reference to nothing is no link.
+        assert_eq!(pdf.matches("/Subtype /Link").count(), 2, "{dests:?}");
+        assert_eq!(dests.len(), 3, "{dests:?}");
+    }
+
+    #[test]
     fn long_text_flows_onto_more_pages() {
         let doc = Document { blocks: vec![Block::Paragraph(text(&"word ".repeat(20_000)))], ..Document::default() };
         let text = String::from_utf8_lossy(&pdf(&doc)).into_owned();
