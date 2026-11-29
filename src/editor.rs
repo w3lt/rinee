@@ -156,8 +156,6 @@ pub struct Editor {
     /// HTML (empty for none) and plain text for the copy that `copy_rich`
     /// triggers.
     rich_copy: Option<(String, String)>,
-    /// Citations as formatted for the bibliography, for rich copies.
-    citations: rinee_core::export::Citations,
     /// Whether typed brackets get their closer.
     pair_brackets: bool,
     /// What Ctrl+K last deleted, for Ctrl+Y.
@@ -215,7 +213,6 @@ impl Editor {
                 key_moved: false,
                 dom_selection: Default::default(),
                 rich_copy: None,
-                citations: Default::default(),
                 pair_brackets: true,
                 killed: String::new(),
                 dragging: None,
@@ -781,7 +778,6 @@ impl Editor {
             missing_math: Default::default(),
             missing_diagrams: Default::default(),
             missing_images: Default::default(),
-            uncited: &self.citations.missing,
             anchors: &self.anchors,
         };
         let text = self.buf.text();
@@ -1071,7 +1067,7 @@ impl Editor {
         let text = self.buf.text();
         let found = sel.is_empty().then(|| {
             let reference = edit::reference_prefix(text, &self.doc, sel.head).map(|r| {
-                let items = refs::suggestions(&self.numbering.targets, &self.citations.available, &text[r.clone()]);
+                let items = refs::suggestions(&self.numbering.targets, &[], &text[r.clone()]);
                 (r, items)
             });
             // After `](#`, the headings a link can go to.
@@ -1511,19 +1507,6 @@ impl Editor {
         }
     }
 
-    /// Copies the selection, or the whole document when nothing is
-    /// selected, as formatted text for mail and word processors (with
-    /// the Markdown as plain text). False when the copy failed.
-    /// The citations rich copies use.
-    /// Keys it lacks are marked in the text.
-    pub fn set_citations(&mut self, citations: rinee_core::export::Citations) {
-        let remark = citations.missing != self.citations.missing;
-        self.citations = citations;
-        if remark {
-            self.refresh();
-        }
-    }
-
     /// Copies the selection, or the whole document, as formatted text.
     /// When the webview won't copy (WebKit only copies in a user gesture,
     /// which a menu command sent to the page isn't), gives back the HTML
@@ -1545,11 +1528,14 @@ impl Editor {
                 _ => None,
             };
             let (html, text) = if range.is_empty() {
-                (rinee_core::export::to_html_cited(&ed.doc, &ed.citations, &images), ed.buf.text().to_owned())
+                (rinee_core::export::to_html_cited(&ed.doc, &Default::default(), &images), ed.buf.text().to_owned())
             } else {
                 let text = ed.buf.text()[range.clone()].to_owned();
                 let part = rinee_core::parse(&text);
-                (rinee_core::export::to_html_part_cited(&ed.doc, range.start, &part, &ed.citations, &images), text)
+                (
+                    rinee_core::export::to_html_part_cited(&ed.doc, range.start, &part, &Default::default(), &images),
+                    text,
+                )
             };
             ed.rich_copy = Some(if as_code { (String::new(), html) } else { (format!("{RINEE_HTML}{html}"), text) });
             ed.root.clone()
@@ -1707,8 +1693,6 @@ struct Lookup<'a> {
     missing_math: RefCell<Vec<(String, bool)>>,
     missing_diagrams: RefCell<Vec<String>>,
     missing_images: RefCell<Vec<String>>,
-    /// Cited keys the bibliography lacks.
-    uncited: &'a [String],
     anchors: &'a std::collections::HashSet<String>,
 }
 
@@ -1724,7 +1708,6 @@ impl Resources for Lookup<'_> {
     fn reference(&self, label: &str) -> RefTarget {
         match self.numbering.targets.get(label) {
             Some(t) => RefTarget::Text(t.text.clone()),
-            None if self.uncited.iter().any(|k| k == label) => RefTarget::Uncited,
             // A citation.
             None if self.numbering.cites => RefTarget::Unknown,
             None => RefTarget::Missing,

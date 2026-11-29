@@ -213,35 +213,6 @@ async fn export_docx(markdown: String, doc_path: Option<String>, out_path: Strin
     .map_err(|e| e.to_string())?
 }
 
-/// Citations of `keys` (in the order the text cites them) and the
-/// bibliography, as HTML, for an export other than PDF.
-#[derive(Serialize)]
-struct Citations {
-    cites: HashMap<String, String>,
-    entries: Vec<String>,
-    /// Cited keys the bibliography has no entry for.
-    missing: Vec<String>,
-    /// Every key, with how its entry reads in short.
-    available: Vec<(String, String)>,
-}
-
-#[tauri::command]
-async fn format_citations(
-    doc_path: Option<String>,
-    bibliography: String,
-    style: Option<String>,
-    lang: String,
-    keys: Vec<String>,
-) -> Result<Citations, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = files::document_root(doc_path.as_deref());
-        let c = rinee_pdf::format_citations(&root, &bibliography, style.as_deref(), &lang, &keys)?;
-        Ok(Citations { cites: c.cites, entries: c.entries, missing: c.missing, available: c.available })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
 /// A Mermaid diagram as SVG, drawn off the main thread (a panic in the
 /// renderer comes back as an error).
 #[tauri::command]
@@ -685,7 +656,6 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         write_clipboard_text,
         export_pdf,
         export_docx,
-        format_citations,
         render_math,
         render_diagram,
         images_under,

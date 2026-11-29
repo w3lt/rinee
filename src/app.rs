@@ -8,7 +8,6 @@ use std::rc::Rc;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rinee_core::Color;
-use rinee_core::export::Citations;
 use rinee_core::find::FindOptions;
 use serde::Serialize;
 
@@ -1227,77 +1226,10 @@ async fn print(ui: Ui) {
 
 /// Saves the document as a standalone web page, its formulas drawn and its
 /// images found from wherever the page is saved.
-/// What to format the citations of a document from: none without a
-/// bibliography.
-#[derive(Serialize, Clone, PartialEq)]
-#[serde(rename_all = "camelCase")]
-struct CiteRequest {
-    doc_path: Option<String>,
-    bibliography: String,
-    style: Option<String>,
-    lang: String,
-    keys: Vec<String>,
-}
-
-fn cite_request(doc: &rinee_core::ast::Document, doc_path: Option<&str>) -> Option<CiteRequest> {
-    let setting = |k: &str| doc.front_matter.as_ref().and_then(|f| f.get(k)).map(str::trim).filter(|v| !v.is_empty());
-    Some(CiteRequest {
-        doc_path: doc_path.map(str::to_owned),
-        bibliography: setting("bibliography")?.to_owned(),
-        style: setting("citation-style").map(str::to_owned),
-        lang: setting("lang").unwrap_or("en").to_ascii_lowercase(),
-        keys: rinee_core::refs::citation_keys(doc),
-    })
-}
-
-/// Formats the citations `req` asks for, as the PDF would.
-async fn format_citations(req: &CiteRequest) -> Result<Citations, String> {
-    #[derive(serde::Deserialize)]
-    struct Formatted {
-        cites: std::collections::HashMap<String, String>,
-        entries: Vec<String>,
-        missing: Vec<String>,
-        available: Vec<(String, String)>,
-    }
-    let f = tauri::invoke::<_, Formatted>("format_citations", req).await?;
-    Ok(Citations { cites: f.cites, entries: f.entries, missing: f.missing, available: f.available })
-}
-
-thread_local! {
-    /// The request the editor's citations were last formatted from.
-    static CITED: RefCell<Option<CiteRequest>> = const { RefCell::new(None) };
-}
-
-/// Keeps the citations rich copy uses up to date with the document; until
-/// they can be formatted, copies read `@key`.
-async fn refresh_citations() {
-    let Some(ed) = editor() else { return };
-    let req = {
-        let ed = ed.borrow();
-        cite_request(&rinee_core::parse(ed.text()), ed.path())
-    };
-    if CITED.with_borrow(|c| *c == req) {
-        return;
-    }
-    CITED.set(req.clone());
-    let citations = match &req {
-        // A bibliography that can't be read has none of them.
-        Some(r) => {
-            format_citations(r).await.unwrap_or_else(|_| Citations { missing: r.keys.clone(), ..Citations::default() })
-        }
-        None => Citations::default(),
-    };
-    // Unless the document changed meanwhile.
-    if CITED.with_borrow(|c| *c == req) {
-        ed.borrow_mut().set_citations(citations);
-    }
-}
-
 async fn export_html(ui: Ui) {
     struct Page<'a> {
         ed: &'a crate::editor::Editor,
         out: &'a str,
-        citations: Citations,
     }
     impl rinee_core::export::PageResources for Page<'_> {
         // Formulas as the editor drew them; any not drawn yet stay source.
@@ -1315,35 +1247,14 @@ async fn export_html(ui: Ui) {
                 None => url.to_owned(),
             }
         }
-        fn cite(&self, key: &str) -> Option<String> {
-            self.citations.cites.get(key).cloned()
-        }
-        fn bibliography(&self) -> Vec<String> {
-            self.citations.entries.clone()
-        }
     }
     let Some(ed) = editor() else { return };
     let Some(out) = tauri::pick_save(tauri::HTML, Some(current_default_name(".html")), "Export HTML").await else {
         return;
     };
-    let (doc, doc_path) = {
-        let ed = ed.borrow();
-        (rinee_core::parse(ed.text()), ed.path().map(str::to_owned))
-    };
-    let mut citations = Citations::default();
-    if let Some(req) = cite_request(&doc, doc_path.as_deref()) {
-        match format_citations(&req).await {
-            Ok(c) if !c.missing.is_empty() => {
-                let e = format!("{} has no entry {}", req.bibliography, c.missing.join(", "));
-                return tauri::show_error("HTML export failed", &e).await;
-            }
-            Ok(c) => citations = c,
-            Err(e) => return tauri::show_error("HTML export failed", &e).await,
-        }
-    }
     let html = {
         let ed = ed.borrow();
-        rinee_core::export::to_html_page(&doc, &Page { ed: &ed, out: &out, citations })
+        rinee_core::export::to_html_page(&rinee_core::parse(ed.text()), &Page { ed: &ed, out: &out })
     };
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -2050,9 +1961,6 @@ pub fn App() -> impl IntoView {
         show_sidebars();
         spawn_local(check_disk(ui));
         files_stale.update(|n| *n += 1);
-        // The bibliography may have been edited elsewhere: read it again.
-        CITED.set(None);
-        spawn_local(refresh_citations());
         spawn_local(load_custom_css());
     });
 
@@ -2121,7 +2029,6 @@ pub fn App() -> impl IntoView {
                         if pending.get() == generation {
                             spawn_local(save_recovery(recovered));
                             spawn_local(auto_save());
-                            spawn_local(refresh_citations());
                         }
                     },
                     RECOVERY_DELAY,
@@ -2132,9 +2039,6 @@ pub fn App() -> impl IntoView {
             }
             if last.borrow().as_ref() != Some(&key) {
                 // A document opened or saved elsewhere.
-                if last.borrow().as_ref().is_none_or(|(_, path)| *path != key.1) {
-                    spawn_local(refresh_citations());
-                }
                 set_title(ui, key.1.as_deref(), key.0);
                 let (dirty, path) = key.clone();
                 *last.borrow_mut() = Some(key);

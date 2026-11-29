@@ -823,11 +823,6 @@ try {
         }
         if (cmd === "list_folder") return window.__folders?.[args.dir] ?? { folders: [], documents: window.__docs ?? [] };
         if (cmd === "drop_info") return window.__dropInfo ?? { text: null, copy: false };
-        if (cmd === "format_citations") {
-          if (args.bibliography === "gone.bib") throw "gone.bib: not found";
-          const keys = args.keys.filter(k => k !== "nobody");
-          return { cites: Object.fromEntries(keys.map((k, i) => [k, "[" + (i + 1) + "]"])), entries: keys.map((k, i) => "[" + (i + 1) + "] " + k), missing: args.keys.includes("nobody") ? ["nobody"] : [], available: [["knuth:84", "Knuth 1984 · The TeXbook"]] };
-        }
         if (cmd === "render_math" && args.math.includes("\\\\")) throw "unknown variable: lpha. LaTeX hint";
         if (cmd === "render_math" && args.math.trim() === "drawn") return '<svg class="drawn"></svg>';
         if (cmd === "render_diagram") {
@@ -1304,69 +1299,6 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  a copied section keeps its number" : `FAIL  rich copy of a part (${JSON.stringify(c)})`);
   }
-  {
-    await reloadApp();
-    await load("---\nbibliography: refs.bib\n---\nAs @knuth shows");
-    await type(".");
-    // Citations are formatted after a pause in typing, before any copy.
-    await sleep(2400);
-    await evaluate(`document.addEventListener("copy", e => {
-      window.__copied = { html: e.clipboardData.getData("text/html") };
-    }, { once: true })`);
-    await send("Runtime.evaluate", { expression: `__listeners["menu"][0]({ payload: "copy_rich" })`, userGesture: true });
-    const c = await evaluate("window.__copied");
-    const ok = !!c?.html.includes('As <span class="cite">[1]</span> shows.') && c.html.includes("<li>[1] knuth</li>");
-    results.push(ok);
-    console.log(ok ? "  ok  a rich copy cites the bibliography" : `FAIL  rich copy citations (${JSON.stringify(c)})`);
-  }
-  {
-    await reloadApp();
-    await load("---\nbibliography: refs.bib\n---\nAs @knuth and @nobody show");
-    await type(".");
-    await sleep(2400);
-    const marked = await evaluate(`[...document.querySelectorAll('.ref.missing')].map(e => e.textContent + ":" + e.title).join()`);
-    await load("---\nbibliography: gone.bib\n---\nAs @knuth shows");
-    await type(".");
-    await sleep(2400);
-    const gone = await evaluate(`[...document.querySelectorAll('.ref.missing')].map(e => e.textContent).join()`);
-    const ok = marked === "@nobody:Not in the bibliography" && gone === "@knuth";
-    results.push(ok);
-    console.log(ok ? "  ok  citations the bibliography lacks are marked as you type" : `FAIL  uncited marks (${marked} / ${gone})`);
-  }
-  {
-    await reloadApp();
-    await load("---\nbibliography: refs.bib\n---\nAs @knuth shows");
-    await type(".");
-    await sleep(2400);
-    const asks = () => evaluate("__calls.filter(c => c === 'format_citations').length");
-    const first = await asks();
-    // An unchanged document is not formatted again after another pause...
-    await type(" ");
-    await key("Backspace");
-    await sleep(2400);
-    const paused = await asks();
-    // ...but coming back to the window reads the bibliography again.
-    await evaluate("window.dispatchEvent(new Event('focus'))");
-    await sleep(150);
-    const focused = await asks();
-    const ok = first === 1 && paused === 1 && focused === 2;
-    results.push(ok);
-    console.log(ok ? "  ok  returning to the window rereads the bibliography" : `FAIL  bibliography reread (${first}, ${paused}, ${focused})`);
-  }
-  await reloadApp();
-  await test("typing @ suggests bibliography keys", "---\nbibliography: refs.bib\n---\nSee @knuth:84.\n\nAs ‸", async () => {
-    // The keys arrive after a pause in typing.
-    await type(".");
-    await sleep(2400);
-    await key("Backspace");
-    await type("@kn");
-    await sleep(80);
-    await expectEq(
-      "[...document.querySelectorAll('.completion li')].map(li => [...li.children].map(c => c.textContent).join(' ')).join(' / ')",
-      "knuth:84 Knuth 1984 · The TeXbook",
-    );
-    await key("Enter");
-  }, "---\nbibliography: refs.bib\n---\nSee @knuth:84.\n\nAs @knuth:84‸");
 
   {
     await reloadApp({ disk: "See [the ideas]" });
@@ -1921,28 +1853,6 @@ try {
     const ok = a?.path === "/docs/site/page.html" && a.text.includes('<img src="../notes/img/a.png" alt="">');
     results.push(ok);
     console.log(ok ? "  ok  an exported page finds the document's images" : `FAIL  export HTML images (${a?.text?.match(/<img[^>]*>/)})`);
-  }
-  {
-    await reloadApp();
-    await load("---\nbibliography: refs.bib\ncitation-style: apa\n---\nAs @knuth shows.", 0);
-    await evaluate(`__listeners["menu"][0]({ payload: "export_html" })`);
-    await sleep(100);
-    const asked = await evaluate("__args.format_citations");
-    const a = await evaluate("__args.write_file");
-    const ok = asked?.bibliography === "refs.bib" && asked.style === "apa" && asked.lang === "en"
-      && JSON.stringify(asked.keys) === '["knuth"]'
-      && a?.text.includes('As <span class="cite">[1]</span> shows.') && a.text.includes("<li>[1] knuth</li>");
-    results.push(ok);
-    console.log(ok ? "  ok  an exported page carries citations and the bibliography" : `FAIL  export HTML citations (${JSON.stringify(asked)} ${a?.text?.slice(-300)})`);
-  }
-  {
-    await reloadApp();
-    await load("---\nbibliography: refs.bib\n---\nAs @nobody shows.", 0);
-    await evaluate(`__listeners["menu"][0]({ payload: "export_html" })`);
-    await sleep(100);
-    const wrote = await evaluate("__calls.includes('write_file')");
-    results.push(!wrote);
-    console.log(!wrote ? "  ok  an unknown citation stops the HTML export" : "FAIL  HTML export wrote despite an unknown key");
   }
   {
     // Its path, so images are found beside it.
