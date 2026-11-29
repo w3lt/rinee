@@ -1,3 +1,4 @@
+mod docx;
 mod drop;
 mod files;
 #[cfg(test)]
@@ -198,13 +199,14 @@ async fn print_pdf<R: Runtime>(
     Ok(Vec::new())
 }
 
-/// Writes the document as a Word file, its formulas as Word equations and
-/// its images, found beside it, embedded.
+/// Writes the document as a Word file, its images, found beside it,
+/// embedded; formulas stay as their source.
 #[tauri::command]
 async fn export_docx(markdown: String, doc_path: Option<String>, out_path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = files::document_root(doc_path.as_deref());
-        let docx = COMPILER.markdown_to_docx(&markdown, &root);
+        let markdown = markdown.replace("\r\n", "\n").replace('\r', "\n");
+        let docx = rinee_core::docx::to_docx_with(&rinee_core::parse(&markdown), &docx::Images { root: &root });
         files::write_atomic(Path::new(&out_path), &docx)
     })
     .await
