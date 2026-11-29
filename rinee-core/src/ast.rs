@@ -129,8 +129,8 @@ pub struct Definition {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
+    /// `---`: the default, at the left.
     None,
-    Left,
     Center,
     Right,
 }
@@ -155,7 +155,7 @@ impl Align {
     /// As CSS and Typst name it.
     pub fn name(self) -> &'static str {
         match self {
-            Align::None | Align::Left => "left",
+            Align::None => "left",
             Align::Center => "center",
             Align::Right => "right",
         }

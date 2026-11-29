@@ -1696,7 +1696,7 @@ fn on_menu(ui: Ui, id: &str) {
                 "table_row_above" => TableOp::RowAbove,
                 "table_row_below" => TableOp::RowBelow,
                 "table_delete_row" => TableOp::DeleteRow,
-                "table_align_left" => TableOp::Align(rinee_core::ast::Align::Left),
+                "table_align_left" => TableOp::Align(rinee_core::ast::Align::None),
                 "table_align_center" => TableOp::Align(rinee_core::ast::Align::Center),
                 "table_align_right" => TableOp::Align(rinee_core::ast::Align::Right),
                 _ => return,

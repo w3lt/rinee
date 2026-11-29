@@ -494,7 +494,6 @@ impl Writer<'_> {
         }
         let cell = |w: &mut Self, tag: &str, align: crate::ast::Align, content: &[Inline], spans: (usize, usize)| {
             let align = match align {
-                crate::ast::Align::Left => "text-align:left;",
                 crate::ast::Align::Center => "text-align:center;",
                 crate::ast::Align::Right => "text-align:right;",
                 crate::ast::Align::None => "",

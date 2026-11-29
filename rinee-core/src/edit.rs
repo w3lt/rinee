@@ -1528,7 +1528,6 @@ pub fn delete_column(buf: &mut Buffer, doc: &Document) -> bool {
 /// told otherwise, so aligning one left takes its alignment off.
 pub fn align_column(buf: &mut Buffer, doc: &Document, align: Align) -> bool {
     let Some(mut t) = table_text(buf, doc) else { return false };
-    let align = if align == Align::Left { Align::None } else { align };
     let a = &mut t.aligns[t.col];
     *a = if *a == align { Align::None } else { align };
     let (row, col) = (t.row, t.col);
@@ -1574,7 +1573,7 @@ fn delimiter(align: Align, w: usize) -> String {
     match align {
         Align::Right => format!("{}:", "-".repeat(w - 1)),
         Align::Center => format!(":{}:", "-".repeat(w - 2)),
-        Align::Left | Align::None => "-".repeat(w),
+        Align::None => "-".repeat(w),
     }
 }
 
@@ -1658,7 +1657,7 @@ mod tests {
             "| Tool  | |Time |\n| ----- | :--: |\n| Ours  | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}"
         );
         assert!(
-            run(&at("| Ours"), |b, d| assert!(align_column(b, d, Align::Left)))
+            run(&at("| Ours"), |b, d| assert!(align_column(b, d, Align::None)))
                 .starts_with("| Tool  | Time |\n| ----- | ---: |")
         );
         assert_eq!(run("not a ‸table", |b, d| assert!(!align_column(b, d, Align::Right))), "not a |table");

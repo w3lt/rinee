@@ -383,7 +383,7 @@ impl<'a> Writer<'a> {
         self.out.push_str("align: (");
         for a in &t.aligns {
             self.out.push_str(match a {
-                Align::None | Align::Left => "left, ",
+                Align::None => "left, ",
                 Align::Center => "center, ",
                 Align::Right => "right, ",
             });

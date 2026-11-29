@@ -349,8 +349,6 @@ fn styles(lang: &str, font: &str, size: u32) -> String {
 #[derive(Clone, Copy, Default)]
 struct Context {
     quote: bool,
-    /// Set by `<p align="…">`.
-    align: Option<Align>,
     footnote: bool,
     /// How deep in lists.
     depth: usize,
@@ -1118,9 +1116,6 @@ fn paragraph_props(style: Option<&str>, cx: Context, keep_next: bool) -> String 
         // box hanging where the bullet would.
         let hang = if cx.task.is_some() { " w:hanging=\"360\"" } else { "" };
         let _ = write!(ppr, "<w:ind w:left=\"{}\"{hang}/>", 720 * cx.depth);
-    }
-    if let Some(a) = cx.align {
-        let _ = write!(ppr, "<w:jc w:val=\"{}\"/>", a.name());
     }
     ppr
 }
