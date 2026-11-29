@@ -1407,11 +1407,7 @@ mod tests {
 
     #[test]
     fn headings_paragraphs_and_formatting() {
-        let h = document("<h1 align=\"center\">App</h1>");
-        assert!(h.contains("<w:pStyle w:val=\"Heading1\"/><w:jc w:val=\"center\"/></w:pPr>"), "{h}");
-        assert!(document("<p>Hi</p>").contains("<w:p><w:r><w:t xml:space=\"preserve\">Hi"));
-        let c = document("<div align=\"center\">\n\nHi\n\n</div>");
-        assert!(c.contains("<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Hi"), "{c}");
+        assert!(document("Hi").contains("<w:p><w:r><w:t xml:space=\"preserve\">Hi"));
         let d = document(
             "---\ntitle: Q4 <Plan>\nauthor: Me\n---\n# Goals\n\nShip **bold** *it* `x<y` ==now==, {red}red{/}.\n\nSee @sec-g.\n\n## Next {#sec-g}\n",
         );
@@ -1439,7 +1435,7 @@ mod tests {
         let s = document("API\n: Interface.");
         assert!(s.contains("<w:p><w:pPr><w:keepNext/><w:spacing w:after=\"40\"/></w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">API</w:t></w:r></w:p>"), "{s}");
         assert!(s.contains("<w:p><w:pPr><w:ind w:left=\"720\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Interface.</w:t></w:r></w:p>"), "{s}");
-        let n = part_of("Fast^[In *tests*.] code.", "word/footnotes.xml");
+        let n = part_of("Fast[^t] code.\n\n[^t]: In *tests*.", "word/footnotes.xml");
         assert!(n.contains("<w:footnote w:id=\"1\">"), "{n}");
         assert!(n.contains("<w:rPr><w:i/><w:iCs/></w:rPr><w:t xml:space=\"preserve\">tests</w:t>"), "{n}");
         let s = document("H~2~O, m^2^");
@@ -1507,7 +1503,7 @@ mod tests {
 
     #[test]
     fn tables_are_word_tables() {
-        let md = "| A | B | C |\n|:--|:-:|--:|\n| 1 | < | {bg:yellow}x{/} |\n| 2 | 3 | 4 |\n| ^ | 5 | 6 |\n: Speeds {#tbl-s}\n";
+        let md = "| A | B | C |\n|---|:-:|--:|\n| 1 | < | {bg:yellow}x{/} |\n| 2 | 3 | 4 |\n| ^ | 5 | 6 |\n: Speeds {#tbl-s}\n";
         let d = document(md);
         assert!(d.contains("<w:pStyle w:val=\"Caption\"/><w:keepNext/><w:jc w:val=\"center\"/></w:pPr><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">Table 1: </w:t></w:r><w:r><w:t xml:space=\"preserve\">Speeds"), "{d}");
         // Columns as wide as their text, the table centered as in the PDF.
@@ -1578,27 +1574,6 @@ mod tests {
         // As the PDF: sizes beyond 6 to 24pt are ignored.
         let plain = styles("---\nfontsize: 40pt\n---\nx");
         assert!(plain.contains("w:ascii=\"Calibri\"") && plain.contains("<w:sz w:val=\"22\"/>"), "{plain}");
-    }
-
-    #[test]
-    fn emoji_shortcodes_become_emoji() {
-        let c = document("A\n\n<!-- secret -->\n\nB <!-- secret --> C\n");
-        assert!(!c.contains("secret") && !c.contains("B  C") && !c.contains("> C<"), "{c}");
-        let k = document("<kbd>S</kbd>\n");
-        assert!(k.contains("<w:bdr w:val=\"single\" w:sz=\"4\" w:space=\"1\" w:color=\"A0A0A0\"/>"), "{k}");
-        let u = document("<u>Under</u> <mark>both <ins>x</ins></mark>\n");
-        assert!(u.contains("<w:rPr><w:u w:val=\"single\"/></w:rPr><w:t xml:space=\"preserve\">Under</w:t>"), "{u}");
-        assert!(u.contains("<w:highlight w:val=\"yellow\"/><w:u w:val=\"single\"/>"), "{u}");
-        let d = document("Shipped :tada:\n");
-        assert!(d.contains("<w:t xml:space=\"preserve\">🎉</w:t>") && !d.contains(":tada:"), "{d}");
-    }
-
-    #[test]
-    fn toc_lines_become_tables_of_contents() {
-        let d = document("# Intro\n\n[TOC]\n\n## Sub\n");
-        let toc = d.find("<w:sdt>").expect(&d);
-        assert!(d.find("Heading1").unwrap() < toc && toc < d.find("Heading2").unwrap(), "{d}");
-        assert!(!d.contains("[TOC]"), "{d}");
     }
 
     #[test]
@@ -1702,8 +1677,8 @@ mod tests {
             "{listed}"
         );
         assert!(d.contains("<w:t xml:space=\"preserve\">Proof</w:t></w:r></w:p>"), "{d}");
-        // A `<details>` is headed by its summary alone.
-        let folded = document("<details>\n<summary>More</summary>\n\nText.\n</details>");
+        // A `details` box is headed by its title alone.
+        let folded = document("::: details More\nText.\n:::");
         assert!(
             folded.contains("<w:t xml:space=\"preserve\">More</w:t></w:r></w:p>") && !folded.contains(">Details<"),
             "{folded}"
@@ -1772,7 +1747,7 @@ mod tests {
 
     #[test]
     fn formulas_become_equations() {
-        let files = unzip(&to_docx_with(&parse("Let $x$ and $bad$.\n\n$$ y $$\n\n$$ z $$ {#eq-z}\n"), &Fake));
+        let files = unzip(&to_docx_with(&parse("Let $x$ and $bad$.\n\n$$\ny\n$$\n\n$$\nz\n$$ {#eq-z}\n"), &Fake));
         let d = &files.iter().find(|(n, _)| n == "word/document.xml").unwrap().1;
         assert!(d.contains("xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\""), "{d}");
         assert!(d.contains("<w:t xml:space=\"preserve\">Let </w:t></w:r><m:oMath>xfalse</m:oMath><w:r>"), "{d}");
@@ -1791,7 +1766,7 @@ mod tests {
 
     #[test]
     fn page_breaks() {
-        let d = document("Cover\n\n\\pagebreak\n\nNext");
+        let d = document("Cover\n\n\\newpage\n\nNext");
         assert!(d.contains("Cover</w:t></w:r></w:p><w:p><w:r><w:br w:type=\"page\"/></w:r></w:p><w:p>"), "{d}");
     }
 }

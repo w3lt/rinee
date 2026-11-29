@@ -237,13 +237,6 @@ mod tests {
         assert_eq!(anchor_target(&doc, "#größe--maße"), Some(at("# Größe")));
         assert_eq!(anchor_target(&doc, "#missing"), None);
         assert_eq!(anchor_target(&doc, "intro"), None);
-        // An HTML anchor: its heading, or the next one.
-        let src = "<a name=\"top\"></a>\n\n# Title\n\n## <a id=\"inst\"></a>Install\n\n<a name=\"end\"></a>";
-        let hd = crate::parse(src);
-        assert_eq!(anchor_target(&hd, "#top"), src.find("# Title"));
-        assert_eq!(anchor_target(&hd, "#inst"), src.find("## "));
-        assert_eq!(anchor_target(&hd, "#end"), None);
-        assert!(anchors(&hd).contains("top") && !anchors(&hd).contains("end"));
         let ids: Vec<String> = heading_ids(&doc).into_iter().map(|(_, id)| id).collect();
         assert_eq!(ids, ["i", "next-steps-now", "next-steps-now-1", "größe--maße"]);
         let names = anchors(&doc);

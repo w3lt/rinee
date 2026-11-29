@@ -21,7 +21,7 @@ How the work was done, in enough detail to repeat it.
 # Results {#sec-results}
 
 | Measure    | Before | After |
-|:-----------|-------:|------:|
+|------------|-------:|------:|
 | Throughput |    120 |   180 |
 | Latency    |  40 ms | 25 ms |
 : Main results {#tbl-results}

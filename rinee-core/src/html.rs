@@ -1133,13 +1133,13 @@ mod tests {
 
     #[test]
     fn code_and_math_are_not_spell_checked() {
-        let src = "Prose `code` and $x$.\n\n```\nfn\n```\n\n$$ y $$\n\nMore prose.";
+        let src = "Prose `code` and $x$.\n\n```\nfn\n```\n\n$$\ny\n$$\n\nMore prose.";
         let view = render(src, &parse(src), src.len()..src.len(), &NoResources);
         let off = |text: &str| {
             let b = view.iter().find(|b| b.html.contains(text)).unwrap();
             b.html.matches("spellcheck=\"false\"").count()
         };
-        assert_eq!((off("Prose"), off("fn"), off(" y "), off("More")), (2, 1, 1, 0));
+        assert_eq!((off("Prose"), off("fn"), off("\ny\n"), off("More")), (2, 1, 1, 0));
     }
 
     #[test]
@@ -1153,7 +1153,7 @@ mod tests {
                 Some(format!("{url} was not found"))
             }
         }
-        let src = "See $\\alpha$ here.\n\n$$ \\beta $$";
+        let src = "See $\\alpha$ here.\n\n$$\n\\beta\n$$";
         let html: String =
             render(src, &parse(src), src.len()..src.len(), &Broken).into_iter().map(|b| b.html).collect();
         assert!(html.contains("class=\"i mathsrc math-error\" title=\"bad &lt;\\alpha&gt;\""), "{html}");
@@ -1217,7 +1217,7 @@ mod tests {
 
     #[test]
     fn numbered_blocks_carry_their_numbers() {
-        let src = "# H\n\n![Cap](f.png)\n\n| a |\n|---|\n| 1 |\n: T\n\n$$ x $$ {#e}\n\n::: lemma\nL.\n:::";
+        let src = "# H\n\n![Cap](f.png)\n\n| a |\n|---|\n| 1 |\n: T\n\n$$\nx\n$$ {#e}\n\n::: lemma\nL.\n:::";
         let view = render(src, &parse(src), 0..0, &All);
         let html: String = view.iter().map(|b| b.html.as_str()).collect();
         assert!(html.contains("<div class=\"b h h1 on\" data-num=\"N0\">"), "{html}");
@@ -1322,8 +1322,10 @@ mod tests {
     }
 
     #[test]
-    fn alerts_tile_and_are_callouts() {
+    fn any_text_tiles_and_containers_are_callouts() {
         for src in [
+            "::: details How *to*\nRun.\n:::",
+            "::: tip Better {#tip-a}\na\n:::\nlazy",
             "<details>\n<summary>How *to*</summary>\n\nRun.\n</details>",
             "<details open><summary>S</summary>\nB\n</details>\n\nx",
             "<details>\nNo summary.\n</details>",
@@ -1359,14 +1361,8 @@ mod tests {
                 assert_tiles(src, p..p, &All);
             }
         }
-        let view = render("> [!TIP]\n> a", &parse("> [!TIP]\n> a"), 0..0, &NoResources);
+        let view = render("::: tip\na\n:::", &parse("::: tip\na\n:::"), 0..0, &NoResources);
         assert!(view[0].html.contains("callout tip"), "{}", view[0].html);
-        let src = "<h2 align=\"right\">Hi</h2>";
-        let view = render(src, &parse(src), 0..0, &NoResources);
-        assert!(view[0].html.contains("class=\"b h h2 on\" style=\"text-align:right\""), "{}", view[0].html);
-        let src = "<p align=\"center\">Hi</p>";
-        let view = render(src, &parse(src), src.len()..src.len(), &NoResources);
-        assert!(view[0].html.contains("class=\"b aligned on\" style=\"text-align:center\""), "{}", view[0].html);
     }
 
     #[test]
@@ -1423,37 +1419,6 @@ mod tests {
         assert!(away[0].html.contains("<img src=\"asset://p.png\""));
         let near = render(src, &parse(src), 3..3, &All);
         assert!(near[0].html.contains("mathsrc on"));
-    }
-
-    #[test]
-    fn emoji_show_their_shortcode_by_the_caret() {
-        let src = "Go :tada:";
-        let away = &render(src, &parse(src), 0..0, &NoResources)[0].html;
-        assert!(
-            away.contains(
-                "<span class=\"i emoji\" data-emoji=\"🎉\"><span class=\"mk\" data-o=\"3\">:tada:</span></span>"
-            ),
-            "{away}"
-        );
-        let near = &render(src, &parse(src), 9..9, &NoResources)[0].html;
-        assert!(near.contains("class=\"i emoji on\""), "{near}");
-    }
-
-    #[test]
-    fn toc_lines_list_the_headings_away_from_the_caret() {
-        let src = "# Intro\n\n[TOC]\n\n## Scope & aims\n";
-        let piece =
-            |sel| render(src, &parse(src), sel, &NoResources).into_iter().find(|v| v.span.start == 9).unwrap().html;
-        let toc = &piece(0..0);
-        assert!(toc.contains("class=\"w toc\" contenteditable=\"false\" data-ws=\"0\" data-we=\"5\""), "{toc}");
-        assert!(toc.contains("<span class=\"toc-title\">Contents</span>"), "{toc}");
-        assert!(toc.contains("data-toc=\"0\" style=\"padding-left:0em\">Intro</span>"), "{toc}");
-        assert!(toc.contains("data-toc=\"1\" style=\"padding-left:1.2em\">Scope &amp; aims</span>"), "{toc}");
-        assert!(!toc.contains("[TOC]"));
-        let near = piece(10..10);
-        assert!(near.contains("[TOC]") && !near.contains("toc-item"), "{near}");
-        let none = render("x\n\n[TOC]", &parse("x\n\n[TOC]"), 0..0, &NoResources);
-        assert!(none.last().unwrap().html.contains("Headings appear here."));
     }
 
     #[test]

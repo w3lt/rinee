@@ -1,5 +1,5 @@
 ---
-title: rinee Markdown guide
+title: Rin guide
 toc: true
 ---
 
@@ -9,13 +9,13 @@ Formatting shows as you type; its marks come back when the caret is near.
 Write **bold**, *italic*, `code`, ~~struck~~ and ==highlighted== text,
 subscripts and superscripts such as H~2~O and 12 m^2^ (no spaces inside), or a
 [link](https://typst.app "Typst's site") (⌘-click opens it; its title shows on
-hover). An address written out, like https://typst.app or you@example.com, is a
-link too. A link to `#` and a heading's
+hover). An address in angle brackets, like <https://typst.app> or
+<you@example.com>, links to itself. A link to `#` and a heading's
 label or words goes to that heading: [math](#sec-math), [tables](#tables-and-figures);
 typing `](#` suggests them.
 
-Color text with {red}a name{/}, {#2563eb}a hex code{/} or
-{rgb(5,150,105)}rgb(…){/}, and shade it with {bg:yellow}bg:{/}.
+Color text with {red}a name{/} or {#2563eb}a hex code{/}, and shade it
+with {bg:yellow}bg:{/}.
 
 - Lists continue when you press Enter
   - Tab indents, Shift+Tab outdents
@@ -30,26 +30,28 @@ Formulas use Typst syntax: $alpha + beta$, $x^2$, $frac(a, b)$, not LaTeX's
 backslashes. Pasted LaTeX, like `\frac{a}{b}`, turns into Typst with
 **Format › Convert LaTeX Math**. A labeled block is numbered:
 
-$$ sum_(n=0)^oo r^n = 1 / (1 - r) $$ {#eq-geom}
+$$
+sum_(n=0)^oo r^n = 1 / (1 - r)
+$$ {#eq-geom}
 
 @eq-geom holds when $|r| < 1$.
 
 # Tables and figures {#sec-tables}
 
 | Tool  | Word | Excel |
-|:------|-----:|------:|
+|-------|-----:|------:|
 | Ours  | {bg:#d4f7d4}1.2s{/} | 0.9s |
 | Other | 2.8s | 1.4s |
 : Task time in seconds {#tbl-speed}
 
-Colons in the line under the header align columns. In a table, Tab moves to
+`--:` under a header aligns its column right, and `:-:` centers it. In a table, Tab moves to
 the next cell, Enter adds a row and ⌥⌘T lines the columns up. A cell holding
 only `<` joins the cell on its left; one holding only `^` joins the one above.
 
 An image alone in a paragraph is a numbered figure; paste or drop one, or
 use Insert › Image:
 
-```markdown
+```rin
 ![Throughput by tool](assets/chart.png){width=60% #fig-chart}
 ```
 
@@ -81,8 +83,6 @@ Footnotes go anywhere[^where].
 
 [^where]: Like this one, written as `[^where]` and `[^where]: …`.
 
-A short one can be written in place^[As `^[…]`, right where it belongs.].
-
 # The document {#sec-document}
 
 Front matter between `---` lines sets `title`, `subtitle`, `author`,
@@ -102,4 +102,4 @@ fn main() {
 ```
 
 ⇧⌘E exports to PDF, ⌥⌘C copies as rich text for mail, ⌘/ shows all the
-Markdown at once, and the Insert menu adds tables, math, callouts and more.
+Rin source at once, and the Insert menu adds tables, math, callouts and more.

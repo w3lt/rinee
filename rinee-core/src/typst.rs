@@ -926,7 +926,7 @@ mod tests {
     #[test]
     fn colors_and_inline_formatting() {
         assert_eq!(
-            body("{red}hot{/} {bg:#ff0}warm{/}"),
+            body("{red}hot{/} {bg:#ffff00}warm{/}"),
             "#text(fill: rgb(\"#ff0000\"))[hot]; #highlight(fill: rgb(\"#ffff00\"), extent: 1pt)[warm];"
         );
         assert_eq!(
@@ -942,7 +942,7 @@ mod tests {
         assert_eq!(body("\\\"so\\' \"curly\""), "\\\"so\\' \"curly\"");
         let t = to_typst(&parse("### Small"));
         assert!(t.contains("#set heading(numbering: (..n) => numbering(\"1.1\", ..n.pos().slice(2)))"), "{t}");
-        assert_eq!(body("Fast^[In *tests*.] code."), "Fast#footnote[In #emph[tests];.]; code.");
+        assert_eq!(body("Fast[^t] code.\n\n[^t]: In *tests*."), "Fast#footnote[In #emph[tests];.]; code.");
     }
 
     #[test]
@@ -974,7 +974,7 @@ mod tests {
 
     #[test]
     fn labeled_equations_are_numbered() {
-        let b = body("$$\nx = 1\n$$ {#eq-x}\n\n$$ y $$");
+        let b = body("$$\nx = 1\n$$ {#eq-x}\n\n$$\ny\n$$");
         assert!(b.contains("#[#set math.equation(numbering: \"(1)\")\n$ x = 1 $ <eq-x>]"));
         assert!(b.ends_with("$ y $"));
     }
@@ -984,13 +984,6 @@ mod tests {
         let b = body("| A | B |\n|---|--:|\n| {bg:#d4f7d4}1{/} | < |\n| ^ | 2 |\n: Cap {#tbl-x}");
         assert!(b.starts_with("#figure(\n  table(columns: 2, align: (left, right, ),"));
         assert!(b.contains("table.header([#strong[A];], [#strong[B];], ),"));
-        // An HTML table with no <th>: no header, nor rule under its first row.
-        let grid = body("<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>");
-        assert!(
-            grid.contains("stroke: (x, y) => if y == 0 { (top: 0.8pt) }, ") && !grid.contains("table.header"),
-            "{grid}"
-        );
-        assert!(grid.contains("  [a], [b], \n"), "{grid}");
         assert!(b.contains("table.cell(colspan: 2, rowspan: 2, fill: rgb(\"#d4f7d4\"))[1], "));
         assert!(b.contains("caption: [Cap]"));
         let dark = body("| A |\n|---|\n| {bg:navy}n{/} |");
@@ -1011,9 +1004,6 @@ mod tests {
 
     #[test]
     fn lists_use_functions() {
-        assert_eq!(body("<p align=\"right\">*Me*</p>"), "#align(right)[#emph[Me];];");
-        assert_eq!(body("<div>\n\n*Me*\n\n</div>"), "#emph[Me];");
-        assert_eq!(body("<h1 align=\"center\">App</h1>"), "#align(center)[\n= App\n];");
         assert_eq!(
             body("- a\n- [x] b\n  - c\n  - [ ] d"),
             "#list(tight: true, marker: [], [#rinee-bullet(0); a], [#rinee-task(true); b\n\n#list(tight: true, \
@@ -1038,16 +1028,8 @@ mod tests {
         assert!(t.contains("#set document(title: \"Bench\", author: \"Me\")"));
         assert!(t.contains("#rinee-title([Bench], none, [Me], none, none, [Abstract]);"));
         assert!(t.contains("#rinee-toc();"));
-        let t = to_typst(&parse("# A\n\n[TOC]\n\nText"));
-        assert!(t.contains("#outline(indent: auto)\n\n") && !t.contains("TOC"), "{t}");
         let t = to_typst(&parse("```mermaid\nflowchart LR\n  A --> B\n```\n\n```mermaid\nnot one\n```"));
         assert!(t.contains("#rinee-diagram(bytes(\"<svg") && t.contains("#raw(\"not one\""), "{t}");
-        let t = to_typst(&parse("A\n\n<!-- secret -->\n\nB <!-- secret --> C"));
-        assert!(!t.contains("secret"), "{t}");
-        let t = to_typst(&parse("<u>Under</u> <kbd>S</kbd>"));
-        assert!(t.contains("#underline[Under]") && t.contains("#rinee-kbd[S]"), "{t}");
-        let t = to_typst(&parse("Shipped :tada:"));
-        assert!(t.contains("Shipped 🎉") && !t.contains(":tada:"), "{t}");
         let t = to_typst(&parse("---\nabstract: We *test* it.\nlang: de\n---\nx"));
         assert!(t.contains("#rinee-title(none, none, none, none, [We \\*test\\* it.], [Zusammenfassung]);"), "{t}");
     }

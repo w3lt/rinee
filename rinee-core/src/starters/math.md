@@ -21,7 +21,9 @@ State the result here, as in @def-conv.
 Prove it, referring to equations such as @eq-key.
 :::
 
-$$ sum_(n=1)^oo 1 / n^2 = pi^2 / 6 $$ {#eq-key}
+$$
+sum_(n=1)^oo 1 / n^2 = pi^2 / 6
+$$ {#eq-key}
 
 # Examples {#sec-examples}
 

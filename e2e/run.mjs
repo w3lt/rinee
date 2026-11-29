@@ -358,52 +358,6 @@ try {
   await test("types after math", "$x$|", () => type(" y"), "$x$ y|");
   await test("types in table source", "| a |\n|---|\n| 1‸ |", () => type("2"), "| a |\n|---|\n| 12‸ |");
   await test("types in callout", "::: note\nab|\n:::", () => type("c"), "::: note\nabc|\n:::");
-  await test("a GitHub alert is a callout; Enter goes on with its >", "> [!TIP]\n> Use *this*.\n>\n> Two.\n\nEnd|", async () => {
-    // Away from the caret, its markers are hidden and its name shown.
-    const shown = await evaluate("(b => b && [b.innerText.trim(), getComputedStyle(b.querySelector('.chead'), '::before').content].join('|'))(document.querySelector('.editor .b.callout.tip'))");
-    if (shown !== 'Use this.\n\nTwo.|"Tip"') throw new Error(`shown as ${JSON.stringify(shown)}`);
-    await key("ArrowUp");
-    await key("ArrowUp");
-    await key("End");
-    await key("Enter");
-    await type("x");
-  }, "> [!TIP]\n> Use *this*.\n>\n> Two.\n> x|\n\nEnd");
-  await test("<details> is a box headed by its summary", "<details>\n<summary>How to *install*</summary>\n\nRun it.\n</details>\n\nEnd|", async () => {
-    const shown = await evaluate("(b => b && b.innerText.trim())(document.querySelector('.editor .b.callout.details'))");
-    if (shown !== "How to install\n\nRun it.") throw new Error(`shown as ${JSON.stringify(shown)}`);
-  }, "<details>\n<summary>How to *install*</summary>\n\nRun it.\n</details>\n\nEnd|");
-  await test("<p align> centers what it holds, its tags hidden", "<p align=\"center\">\n  <b>Hi</b>\n</p>\n\nEnd|", async () => {
-    const shown = await evaluate("(b => b && [b.innerText.trim(), getComputedStyle(b).textAlign].join('|'))(document.querySelector('.editor .b.aligned'))");
-    if (shown !== "Hi|center") throw new Error(`shown as ${JSON.stringify(shown)}`);
-  }, "<p align=\"center\">\n  <b>Hi</b>\n</p>\n\nEnd|");
-  await test("<ol> items are numbered, their tags hidden", "<ol start=\"2\">\n  <li>One</li>\n  <li>Two</li>\n</ol>\n\nEnd|", async () => {
-    const shown = await evaluate(`(b => b && JSON.stringify([b.innerText.trim(), getComputedStyle(b.querySelector('.lm.tag'), '::before').content, b.querySelector('.lm.tag').getBoundingClientRect().width < 30]))(document.querySelector('.editor .b.list'))`);
-    // The <li> is there at no size (as a task box's source is); the rest hidden.
-    if (shown !== JSON.stringify(["<li>One\n<li>Two", '"2."', true])) throw new Error(`shown as ${shown}`);
-  }, "<ol start=\"2\">\n  <li>One</li>\n  <li>Two</li>\n</ol>\n\nEnd|");
-  await test("a list in an <li> is drawn inside it", "<ul>\n  <li>Install\n    <ol>\n      <li>Download</li>\n      <li>Run</li>\n    </ol>\n  </li>\n  <li>Use</li>\n</ul>\n\nEnd|", async () => {
-    const marks = await evaluate(`JSON.stringify([...document.querySelectorAll('.editor .lm.tag')].map(m => getComputedStyle(m, '::before').content))`);
-    if (marks !== JSON.stringify(['"•"', '"1."', '"2."', '"•"'])) throw new Error(`marks ${marks}`);
-    // Inner items indented alike, the outer at the margin, the source's spaces hidden.
-    const lefts = await evaluate(`JSON.stringify([...document.querySelectorAll('.editor .lm.tag')].map(m => Math.round(m.getBoundingClientRect().left)))`);
-    const [a, b, c, d] = JSON.parse(lefts);
-    if (!(a === d && b === c && b > a + 10)) throw new Error(`marks at ${lefts}`);
-    // No blank line where the inner list's tags were.
-    const text = await evaluate("document.querySelector('.editor .b.list').innerText");
-    if (/\n\s*\n/.test(text.trim())) throw new Error(`blank line in ${JSON.stringify(text)}`);
-  }, "<ul>\n  <li>Install\n    <ol>\n      <li>Download</li>\n      <li>Run</li>\n    </ol>\n  </li>\n  <li>Use</li>\n</ul>\n\nEnd|");
-  await test("an entity shows as its character away from the caret", "Tom &amp; Jerry &copy; 2024|", async () => {
-    const shown = await evaluate(`JSON.stringify([...document.querySelectorAll('.editor .i.ent')].map(e => [getComputedStyle(e, '::after').content, getComputedStyle(e.querySelector('.mk')).display]))`);
-    if (shown !== JSON.stringify([['"&"', "none"], ['"©"', "none"]])) throw new Error(`shown as ${shown}`);
-  }, "Tom &amp; Jerry &copy; 2024|");
-  await test("<code> shows its entities as characters away from the caret", "Use <code>&lt;div&gt;</code> here|", async () => {
-    const shown = await evaluate(`(e => e && getComputedStyle(e, '::after').content)(document.querySelector('.editor code .i.ent'))`);
-    if (shown !== '"<div>"') throw new Error(`shown as ${shown}`);
-  }, "Use <code>&lt;div&gt;</code> here|");
-  await test("<a name> anchors are hidden away from the caret", "<a name=\"top\"></a>\n\n# Title\n\nEnd|", async () => {
-    const shown = await evaluate("(a => a && a.getBoundingClientRect().width)(document.querySelector('.editor .i.anchor'))");
-    if (shown !== 0) throw new Error(`anchor drawn ${JSON.stringify(shown)} wide`);
-  }, "<a name=\"top\"></a>\n\n# Title\n\nEnd|");
   await test("tab walks table cells and adds a row", "| a‸ | b |\n|---|---|\n| 1 | 2 |", async () => {
     await key("Tab");
     await type("B");
@@ -547,14 +501,14 @@ try {
     await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 1);
   }, "# A {#sec-a}\n\nSee @sec-a|.");
 
-  await test("blocks are numbered like the PDF", "# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$ x $$ {#e}\n\nend‸", async () => {
+  await test("blocks are numbered like the PDF", "# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$\nx\n$$ {#e}\n\nend‸", async () => {
     const before = (sel) => `getComputedStyle(document.querySelector(${JSON.stringify(sel)}), '::before').content`;
     await expectEq(before(".h2"), '"1.1"');
     await expectEq(before(".caption"), '"Table 1: "');
     await expectEq("getComputedStyle(document.querySelector('.mathblock'), '::after').content", '"(1)"');
-  }, "# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$ x $$ {#e}\n\nend‸");
+  }, "# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$\nx\n$$ {#e}\n\nend‸");
 
-  const refDoc = "# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n$$ x $$ {#eq-t}\n\nSee ";
+  const refDoc = "# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n$$\nx\n$$ {#eq-t}\n\nSee ";
   await test("typing @ suggests labels, Enter takes one", refDoc + "‸", async () => {
     await type("@t");
     await sleep(80);
@@ -619,33 +573,6 @@ try {
     await sleep(30);
     await expectEq("document.querySelectorAll('.completion').length", 0);
   }, "Done 🎉 At 10:30‸");
-
-  await test("a :shortcode: shows its emoji away from the caret", "Go :tada:\n\nnext|", async () => {
-    await expectEq("getComputedStyle(document.querySelector('.i.emoji'), '::after').content", '"🎉"');
-    await expectEq("getComputedStyle(document.querySelector('.i.emoji > .mk')).display", "none");
-    await load("Go :tada:\n\nnext", 9);
-    await expectEq("document.querySelector('.i.emoji').classList.contains('on')", true);
-    await type("!");
-  }, "Go :tada:!|\n\nnext");
-
-  await test("a comment shows dimmed and edits as text", "A\n\n<!-- note -->\n\nB|", async () => {
-    await expectEq("(c => c.innerText + ':' + (getComputedStyle(c).color !== getComputedStyle(document.querySelector('.editor .b.p')).color))(document.querySelector('.editor .b.comment'))", "<!-- note -->:true");
-    await load("A <!-- *x* --> B\n\nnext");
-    await expectEq("(c => c.innerText + ':' + !document.querySelector('.editor em'))(document.querySelector('.editor .i.comment'))", "<!-- *x* --> :true");
-    await load("A\n\n<!-- note -->\n\nB", 8);
-    await type("s");
-  }, "A\n\n<!-- s|note -->\n\nB");
-
-  await test("HTML tags style their text, shown by the caret", "a <b>bold</b> and H<sub>2</sub>O\n\nnext|", async () => {
-    await expectEq("[...document.querySelectorAll('.editor strong, .editor sub')].map(e => e.tagName + ':' + e.innerText).join(' ')", "STRONG:bold SUB:2");
-    await load("Press <kbd>S</kbd>\n\nnext");
-    await expectEq("(k => k.innerText + ':' + (getComputedStyle(k).borderBottomWidth === '2px'))(document.querySelector('.editor kbd'))", "S:true");
-    await load("<u>under</u>\n\nnext");
-    await expectEq("getComputedStyle(document.querySelector('.editor u')).textDecorationLine + ':' + document.querySelector('.editor u').innerText", "underline:under");
-    await load("a <b>bold</b> and H<sub>2</sub>O\n\nnext", 6);
-    await expectEq("document.querySelector('.editor strong').innerText", "<b>bold</b>");
-    await type("!");
-  }, "a <b>b!|old</b> and H<sub>2</sub>O\n\nnext");
 
   console.log("outline");
   await test("the outline lists sections and jumps to them", "# A\n\ntext\n\n## B\n\nmore|", async () => {
@@ -725,16 +652,6 @@ try {
     await expectEq(ref, '"1",Old.x');
   }, "See[^n].\n\n[^n]: Old.x|");
 
-  await test("a note written in place reads as its number, numbered with the others", "Fast^[In *tests*.] and[^n].\n\n[^n]: B.\n\n|", async () => {
-    const refs = "[...document.querySelectorAll('.i.fnref')].map(r => getComputedStyle(r, '::before').content + ':' + r.title).join()";
-    await expectEq(refs, '"1":In tests.,"2":B.');
-    // One more, further on, comes third.
-    await type("Up^[Top.]");
-    await key("Home");
-    await sleep(30);
-    await expectEq(refs, '"1":In tests.,"2":B.,"3":Top.');
-  }, "Fast^[In *tests*.] and[^n].\n\n[^n]: B.\n\n|Up^[Top.]");
-
   await test("a definition list shows its terms in bold, the : only where the caret is", "API\n: Interface.\n\n|", async () => {
     const look = "(() => { const t = getComputedStyle(document.querySelector('.b.dl > .nb.p')).fontWeight; const m = getComputedStyle(document.querySelector('.dm')).color; return t + ',' + (m === 'rgba(0, 0, 0, 0)' ? 'hidden' : 'shown'); })()";
     await expectEq(look, "700,hidden");
@@ -751,23 +668,6 @@ try {
     await key("Enter");
     await type("SLA");
   }, "API\n: Interface.\n: Also a word.\nSLA|");
-
-  await test("a reference link goes where its definition says, once it has one", "See [the docs][d].\n\n|", async () => {
-    const href = "document.querySelector('.link')?.dataset.href ?? 'text'";
-    await expectEq(href, "text");
-    await type("[D]: https://d.example");
-    await sleep(30);
-    await expectEq(href, "https://d.example");
-    await expectEq("document.querySelector('.b.linkdef')?.textContent", "[D]: https://d.example");
-  }, "See [the docs][d].\n\n[D]: https://d.example|");
-
-  await test("<br> breaks the line, its tag shown only at the caret", "|One<br>two", async () => {
-    const look = "(() => { const t = document.querySelector('.i.hb.tag'); return [t.classList.contains('on'), getComputedStyle(t, '::after').content !== 'none', getComputedStyle(t.querySelector('.mk')).display].join(); })()";
-    await expectEq(look, "false,true,none");
-    for (let i = 0; i < 3; i++) await key("ArrowRight");
-    await sleep(30);
-    await expectEq(look, "true,false,inline");
-  }, "One|<br>two");
 
   await test("a footnote with no note is marked, until it has one", "See[^n].\n\n|", async () => {
     const title = "document.querySelector('.i.fnref')?.title";
@@ -1326,8 +1226,6 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "heading_up" })`);
   }, "##### Plan|");
   for (const [name, start, id, end] of [
-    ["Heading 2 on an underlined heading writes it with #s", "Tit|le\n=====\n\nnext", "heading_2", "## Tit|le\n\nnext"],
-    ["Increase Heading Level on an underlined heading", "Tit|le\n---\n\nnext", "heading_up", "# Tit|le\n\nnext"],
   ]) {
     await test(name, start, async () => {
       await evaluate(`__listeners["menu"][0]({ payload: "${id}" })`);
@@ -1529,46 +1427,25 @@ try {
   }
 
   {
-    await reloadApp();
-    await load('Logo <img src="shown.png" alt="Logo" title="Our logo" width=120> here.\n\nEnd', 0);
-    await sleep(80);
-    const shown = await evaluate("(() => { const i = document.querySelector('.editor .img img'); return i && [i.alt, i.style.width, i.title].join(); })()");
-    const ok = shown === "Logo,120px,Our logo";
-    results.push(ok);
-    console.log(ok ? "  ok  an HTML <img> tag shows as its picture, at its width" : `FAIL  img tag (${shown})`);
-  }
-
-  {
-    // A bare URL is a link, as on GitHub.
-    const src = "Visit https://x.org/a, www.y.com or me@z.io.\n\nend";
+    // An address in angle brackets is a link to it; a bare one is text.
+    const src = "Visit <https://x.org/a>, <me@z.io> or https://y.org.\n\nend";
     await load(src, src.length);
     await sleep(50);
     const shown = await evaluate("[...document.querySelectorAll('.editor .link')].map(l => l.dataset.href + '=' + l.innerText).join('|')");
-    const ok = shown === "https://x.org/a=https://x.org/a|http://www.y.com=www.y.com|mailto:me@z.io=me@z.io";
+    const ok = shown === "https://x.org/a=https://x.org/a|mailto:me@z.io=me@z.io";
     results.push(ok);
-    console.log(ok ? "  ok  a bare URL is a link" : `FAIL  bare URL (${shown})`);
+    console.log(ok ? "  ok  an address in angle brackets is a link" : `FAIL  autolink (${shown})`);
   }
 
   {
     // A link's title is its tooltip.
-    const src = '[site](https://x.org "The site") and [ref][r]\n\n[r]: https://y.org (Ref)\n\nend';
+    const src = '[site](https://x.org "The site") and [ref](https://y.org "Ref")\n\nend';
     await load(src, src.length);
     await sleep(50);
     const shown = await evaluate("[...document.querySelectorAll('.editor .link')].map(l => l.title).join('|')");
     const ok = shown === "The site|Ref";
     results.push(ok);
     console.log(ok ? "  ok  a link's title is its tooltip" : `FAIL  link title (${shown})`);
-  }
-
-  {
-    // Text indented 4 spaces after a blank line is a code block.
-    const src = "Intro\n\n    let x = 1;\n    x\n\nend";
-    await load(src, src.length);
-    await sleep(50);
-    const shown = await evaluate("[...document.querySelectorAll('.editor .b')].map(b => b.className.split(' ')[1]).join()");
-    const ok = shown === "p,blank,code,blank,p";
-    results.push(ok);
-    console.log(ok ? "  ok  text indented four spaces is a code block" : `FAIL  indented code (${shown})`);
   }
 
   {
@@ -1603,32 +1480,6 @@ try {
     const ok = shown === "x | y";
     results.push(ok);
     console.log(ok ? "  ok  a table's escaped pipe in code reads as a pipe" : `FAIL  table pipe (${shown})`);
-  }
-
-  {
-    // A setext heading: its underline hidden away from the caret, shown by it.
-    const h1 = "(h => h.tagName + ':' + h.innerText.trim() + ':' + Math.round(h.getBoundingClientRect().height))(document.querySelector('.editor .h1'))";
-    await load("# Title\n\nnext", 13);
-    await sleep(50);
-    const atx = await evaluate(h1);
-    await load("Title\n=====\n\nnext", 17);
-    await sleep(50);
-    const away = await evaluate(h1);
-    await load("Title\n=====\n\nnext", 2);
-    await sleep(50);
-    const by = await evaluate("document.querySelector('.editor .h1').innerText.replace(/\\s+/g, ' ').trim()");
-    const ok = away === atx && atx.startsWith("DIV:Title:") && by === "Title =====";
-    results.push(ok);
-    console.log(ok ? "  ok  a setext heading hides its underline away from the caret" : `FAIL  setext (${atx} | ${away} | ${by})`);
-  }
-
-  {
-    await load('A <span style="color:red">red *word*</span> and <font color="#0000ff">blue</font>.\n\nEnd', 0);
-    await sleep(50);
-    const shown = await evaluate("[...document.querySelectorAll('.editor .b.p span.color')].map(e => e.innerText + ':' + getComputedStyle(e).color).join('|')");
-    const ok = shown === "red word:rgb(255, 0, 0)|blue:rgb(0, 0, 255)";
-    results.push(ok);
-    console.log(ok ? "  ok  <span style=color> and <font color> color their text" : `FAIL  color tags (${shown})`);
   }
 
   {
@@ -1927,23 +1778,6 @@ try {
     const ok = fields === "off/false/off off/false/off";
     results.push(ok);
     console.log(ok ? "  ok  Find and Replace leave what is typed uncorrected" : `FAIL  find fields (${fields})`);
-  }
-  {
-    const src = "# Intro\n\n[TOC]\n\n## Scope\n\nText";
-    await load(src);
-    const items = () => evaluate(`[...document.querySelectorAll(".toc-item")].map(i => i.textContent).join(" | ")`);
-    const listed = await items();
-    // Renaming a heading elsewhere redraws the list.
-    await load(src, src.indexOf("Scope") + 5);
-    await type("s");
-    const renamed = await items();
-    const [cx, cy] = await evaluate("(() => { const r = document.querySelectorAll('.toc-item')[1].getBoundingClientRect(); return [r.left + 10, r.top + 6]; })()");
-    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: cx, y: cy, button: "left", clickCount: 1 });
-    await sleep(50);
-    const { sel } = await state();
-    const ok = listed === "1 Intro | 1.1 Scope" && renamed === "1 Intro | 1.1 Scopes" && sel.join() === `${src.indexOf("Scope")},${src.indexOf("Scope")}`;
-    results.push(ok);
-    console.log(ok ? "  ok  [TOC] lists the headings live and goes to one clicked" : `FAIL  [TOC] (${listed} | ${renamed} | ${sel})`);
   }
   {
     await reloadApp({ disk: "Text" });
@@ -2315,9 +2149,9 @@ try {
     const text = await evaluate("wasmBindings.rinee_text()");
     const title = await evaluate("__args.set_title?.title ?? \"\"");
     const shown = await evaluate("document.querySelector('.editor').textContent.includes('Task time in seconds')");
-    const ok = text.startsWith("---\ntitle: rinee Markdown guide") && shown && title === "Untitled — rinee";
+    const ok = text.startsWith("---\ntitle: Rin guide") && shown && title === "Untitled — rinee";
     results.push(ok);
-    console.log(ok ? "  ok  Help > Markdown Guide opens the guide, unsaved and unchanged" : `FAIL  guide (${title}, ${shown}, ${text.slice(0, 40)})`);
+    console.log(ok ? "  ok  Help > Rin Guide opens the guide, unsaved and unchanged" : `FAIL  guide (${title}, ${shown}, ${text.slice(0, 40)})`);
     if (process.env.GUIDE_SHOT) {
       const shot = await send("Page.captureScreenshot", { format: "png" });
       writeFileSync(process.env.GUIDE_SHOT, Buffer.from(shot.data, "base64"));

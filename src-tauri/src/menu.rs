@@ -228,7 +228,7 @@ pub fn build<R: Runtime>(
         .separator()
         .bring_all_to_front()
         .build()?;
-    let help = SubmenuBuilder::new(app, "Help").item(&item("help_guide", "Markdown Guide", None)?).build()?;
+    let help = SubmenuBuilder::new(app, "Help").item(&item("help_guide", "Rin Guide", None)?).build()?;
 
     let insert = |name: &str, text: &str| item(&format!("insert:{name}"), text, None);
     let callouts = SubmenuBuilder::new(app, "Callout")

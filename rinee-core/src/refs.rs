@@ -302,14 +302,6 @@ mod tests {
         assert_eq!(get("a"), Some((2, "The a note.".to_owned())));
         assert_eq!(get("c"), Some((3, "Inside.".to_owned())));
         assert_eq!((get("d"), get("x")), (Some((0, "Unused.".to_owned())), None));
-
-        // Notes written in place count in with the others, as read.
-        let n = numbering(&crate::parse("One^[In *place*.] two[^a] three^[Again, see @x].\n\n[^a]: A^[Nested.]."));
-        let get = |id: &str| n.footnotes.get(id).cloned();
-        assert_eq!(get("^1"), Some((1, "In place.".to_owned())));
-        assert_eq!(get("a"), Some((2, "A.".to_owned())));
-        assert_eq!(get("^3"), Some((3, "Nested.".to_owned())));
-        assert_eq!(get("^2"), Some((4, "Again, see @x".to_owned())));
     }
 
     fn text(src: &str, label: &str) -> Option<String> {
@@ -318,9 +310,9 @@ mod tests {
 
     const DOC: &str = "# Intro {#sec-intro}\n\n## Sub {#sec-sub}\n\n# Next {#sec-next}\n\n\
         | a |\n|---|\n| 1 |\n\n| b |\n|---|\n| 2 |\n: T {#tbl-a}\n\n\
-        ![Cap](x.png){#fig-a}\n\n$$ x $$ {#eq-a}\n\n$$ y $$\n\n$$ z $$ {#eq-b}\n\n\
+        ![Cap](x.png){#fig-a}\n\n$$\nx\n$$ {#eq-a}\n\n$$\ny\n$$\n\n$$\nz\n$$ {#eq-b}\n\n\
         ::: theorem {#thm-a}\nT.\n:::\n\n::: lemma {#lem-a}\nL.\n:::\n\n\
-        ::: theorem {#thm-b}\n$$ w $$ {#eq-c}\n:::\n\n::: note {#n}\nx\n:::\n\n::: proof {#p}\ny\n:::\n\n\
+        ::: theorem {#thm-b}\n$$\nw\n$$ {#eq-c}\n:::\n\n::: note {#n}\nx\n:::\n\n::: proof {#p}\ny\n:::\n\n\
         - ![In a list](y.png){#fig-b}\n";
 
     #[test]
@@ -361,7 +353,7 @@ mod tests {
 
     #[test]
     fn numbers_blocks_where_they_stand() {
-        let src = "# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n$$ x $$ {#e}\n\n$$ y $$\n\n::: lemma\nL.\n:::\n\n![](f.png)\n";
+        let src = "# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n$$\nx\n$$ {#e}\n\n$$\ny\n$$\n\n::: lemma\nL.\n:::\n\n![](f.png)\n";
         let blocks: Vec<String> = numbering(&parse(src)).blocks.into_values().collect();
         assert_eq!(blocks, ["1", "1.1", "Table 1", "(1)", "Lemma 1", "Figure 1"]);
         let plain = numbering(&parse("---\nnumbering: no\n---\n# A\n"));

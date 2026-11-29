@@ -698,7 +698,7 @@ mod tests {
         let md = to_markdown(&html);
         assert_eq!(md, "Write \\&copy; or AT&T; ©");
         assert_eq!(
-            crate::ast::plain_text(&crate::inline::parse_inlines(&md, std::slice::from_ref(&(0..md.len())))),
+            crate::ast::plain_text(&crate::rin::parse_inlines(&md, std::slice::from_ref(&(0..md.len())))),
             "Write &copy; or AT&T; ©"
         );
     }

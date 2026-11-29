@@ -1304,7 +1304,7 @@ mod tests {
         // Unclosed or empty, it stays text; ^[ isn't a superscript either.
         assert_eq!(show(&parse("a^[open b")), "a^[open b");
         assert_eq!(show(&parse("a^[] b")), "a^[] b");
-        let doc = crate::parse("> One^[a\n> b] two^[c]");
+        let doc = crate::block::parse("> One^[a\n> b] two^[c]");
         let crate::ast::BlockKind::Quote(q) = &doc.blocks[0].kind else { panic!() };
         let crate::ast::BlockKind::Paragraph(p) = &q[0].kind else { panic!() };
         assert_eq!(show(p), "One<note ^1 a<sb>b> two<note ^2 c>");
@@ -1347,7 +1347,7 @@ mod tests {
         // The spaces ending a line belong to its break, not to the comment
         // before them: the two once overlapped, and drawing them crashed.
         let src = "|\n<!---->  \n)";
-        let doc = crate::parse(src);
+        let doc = crate::block::parse(src);
         let crate::ast::BlockKind::Paragraph(inlines) = &doc.blocks[0].kind else { panic!() };
         assert!(inlines.windows(2).all(|w| w[0].span.end <= w[1].span.start), "{inlines:?}");
         for caret in 0..=src.len() {
@@ -1378,7 +1378,7 @@ mod tests {
     #[test]
     fn colored_spans_and_fonts() {
         let colors = |src: &str| {
-            let doc = crate::parse(src);
+            let doc = crate::block::parse(src);
             let crate::ast::BlockKind::Paragraph(inlines) = &doc.blocks[0].kind else { panic!() };
             inlines
                 .iter()
@@ -1438,7 +1438,7 @@ mod tests {
             assert_eq!(show(&parse(text)), text);
         }
         // Alone in a paragraph it is a figure, as `![…](…)` is.
-        let doc = crate::parse(r#"<img src="chart.png" alt="Sales">"#);
+        let doc = crate::block::parse(r#"<img src="chart.png" alt="Sales">"#);
         assert!(matches!(&doc.blocks[0].kind, crate::ast::BlockKind::Figure { .. }));
     }
 

@@ -2087,7 +2087,7 @@ mod tests {
             assert_eq!(h(src), None, "{src}");
         }
         assert_eq!(
-            crate::outline::title(&crate::parse("<h1 align=\"center\">Rinee</h1>\n\nText")).as_deref(),
+            crate::outline::title(&crate::block::parse("<h1 align=\"center\">Rinee</h1>\n\nText")).as_deref(),
             Some("Rinee")
         );
     }

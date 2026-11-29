@@ -495,7 +495,7 @@ mod tests {
 
     #[test]
     fn word_export_writes_equations() {
-        let md = "Area $pi r^2$, and $frac(a$.\r\n\r\n$$ sum_(i=1)^n i $$\n";
+        let md = "Area $pi r^2$, and $frac(a$.\r\n\r\n$$\r\nsum_(i=1)^n i\r\n$$\n";
         let d = docx_document(&COMPILER.markdown_to_docx(md, Path::new("/")));
         assert!(d.contains("<m:oMath><m:r><w:rPr>"), "{d}");
         assert!(d.contains("<m:t xml:space=\"preserve\">π</m:t></m:r><m:sSup>"), "{d}");
@@ -590,7 +590,7 @@ mod tests {
         for lang in ["en", "de"] {
             let md = format!(
                 "---\nlang: {lang}\n---\n# Intro {{#sec-i}}\n\n| a |\n|---|\n| 1 |\n: T {{#tbl-t}}\n\n\
-                 $$ x = 1 $$ {{#eq-x}}\n\n::: theorem {{#thm-t}}\nTrue.\n:::\n\n![Dot](dot.svg){{#fig-d}}\n\n\
+                 $$\nx = 1\n$$ {{#eq-x}}\n\n::: theorem {{#thm-t}}\nTrue.\n:::\n\n![Dot](dot.svg){{#fig-d}}\n\n\
                  See @sec-i, @tbl-t, @eq-x, @thm-t, @fig-d.\n"
             );
             let doc = rinee_core::parse(&md);
@@ -716,10 +716,6 @@ mod tests {
         let raw = String::from_utf8_lossy(&pdf.bytes);
         assert_eq!(raw.matches("/Subtype/Link").count(), 2);
         assert!(raw.contains("/Dest(sc)") && raw.contains("/Dest(rinee-h-"));
-        // An HTML anchor's link goes to its heading.
-        let pdf = compile("<a name=\"top\"></a>\n\n# Title\n\n[Back to top](#top)\n");
-        assert!(pdf.warnings.is_empty());
-        assert_eq!(String::from_utf8_lossy(&pdf.bytes).matches("/Subtype/Link").count(), 1);
     }
 
     #[test]
@@ -828,13 +824,13 @@ mod tests {
     #[test]
     fn errors_point_at_the_markdown_line() {
         let errs = COMPILER
-            .markdown_to_pdf("# T\n\nText.\n\n$$ x = \\alpha $$\n", Path::new("/nonexistent-root"))
+            .markdown_to_pdf("# T\n\nText.\n\n$$\nx = \\alpha\n$$\n", Path::new("/nonexistent-root"))
             .err()
             .unwrap();
         let e = &errs[0];
-        assert_eq!(e.line, Some(5), "{e}");
+        assert_eq!(e.line, Some(6), "{e}");
         assert!(e.hints[0].starts_with("`\\alpha` is LaTeX; Typst math writes `alpha`. Format › Convert"), "{e}");
-        assert!(e.to_string().starts_with("line 5: error: unknown variable: lpha"), "{e}");
+        assert!(e.to_string().starts_with("line 6: error: unknown variable: lpha"), "{e}");
 
         let pdf = COMPILER.markdown_to_pdf("Intro\n\n![x](nope.png)\n", Path::new("/nonexistent-root")).unwrap();
         assert_eq!(pdf.warnings[0].line, Some(3), "{}", pdf.warnings[0]);

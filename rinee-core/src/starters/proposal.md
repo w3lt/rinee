@@ -24,10 +24,10 @@ What would change, and how.
 
 # Cost and timeline {#sec-cost}
 
-| Phase   | Time    | Cost   |
-|:--------|--------:|-------:|
-| Pilot   | 2 weeks | $5,000 |
-| Rollout | 6 weeks | $20,000 |
+| Phase   | Time    | Cost     |
+|---------|--------:|---------:|
+| Pilot   | 2 weeks |  \$5,000 |
+| Rollout | 6 weeks | \$20,000 |
 : Cost and timeline {#tbl-cost}
 
 @tbl-cost assumes the pilot succeeds; the rollout waits on its results.

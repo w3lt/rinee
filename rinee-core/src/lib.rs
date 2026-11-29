@@ -1,4 +1,5 @@
-//! rinee-core: the document model, parser, editing engine and Typst export.
+//! rinee-core: the document model, editing engine and Typst export. Documents
+//! are written in Rin, which rinc parses.
 
 pub mod ast;
 pub mod block;
@@ -22,14 +23,15 @@ pub mod paste;
 pub mod quick_open;
 pub mod quotes;
 pub mod refs;
+pub mod rin;
 pub mod starters;
 pub mod templates;
 pub mod to_latex;
 pub mod typst;
 
-pub use block::parse;
 pub use buffer::{Buffer, EditKind, Selection};
 pub use color::Color;
+pub use rin::parse;
 pub use typst::{to_typst, to_typst_with};
 
 /// A document showing rinee's Markdown, for the Help menu.

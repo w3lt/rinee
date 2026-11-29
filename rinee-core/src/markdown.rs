@@ -501,11 +501,11 @@ mod tests {
             "<img src=\"p.png\" alt=\"A plot\" width=\"60%\">\n\n*Figure 1: A plot*\n"
         );
         assert_eq!(md("![A plot](p.png)\n"), "![A plot](p.png)\n\n*Figure 1: A plot*\n");
-        assert_eq!(md("![A plot](<my p.png>){#fig-p}\n"), "![A plot](<my p.png>)\n\n*Figure 1: A plot*\n");
+        assert_eq!(md("![A plot](my%20p.png){#fig-p}\n"), "![A plot](my%20p.png)\n\n*Figure 1: A plot*\n");
         // In a paragraph, as written unless it has attributes.
         assert_eq!(
-            md("An ![icon](i.png){width=5%} and ![dot](<d o.png> \"Dot\").\n"),
-            "An <img src=\"i.png\" alt=\"icon\" width=\"5%\"> and ![dot](<d o.png> \"Dot\").\n"
+            md("An ![icon](i.png){width=5%} and ![dot](d.png \"Dot\").\n"),
+            "An <img src=\"i.png\" alt=\"icon\" width=\"5%\"> and ![dot](d.png \"Dot\").\n"
         );
         assert_eq!(
             md("| a | b |\n|---|---|\n| 1 | < |\n: ==Fast== speeds {#tbl-s}\n\nSee @tbl-s.\n"),
@@ -514,42 +514,21 @@ mod tests {
     }
 
     #[test]
-    fn notes_written_in_place_become_footnotes() {
-        assert_eq!(
-            md("One^[A ==short== note.] and two.[^a]\n\n[^a]: Kept.\n\nThree^[Last.]\n"),
-            "One[^note-1] and two.[^a]\n\n[^a]: Kept.\n\nThree[^note-2]\n\n[^note-1]: A <mark>short</mark> note.\n[^note-2]: Last.\n"
-        );
-        // A label the document already uses isn't taken.
-        assert!(md("A^[x]\n\n[^note-1]: Mine.\n").contains("A[^note-1x]"));
-    }
-
-    #[test]
     fn definition_lists_and_equation_labels() {
-        // GitHub shows an HTML <dl> itself.
-        let dl = "<dl>\n<dt>A</dt>\n<dd>B</dd>\n</dl>\n";
-        assert_eq!(md(dl), dl);
         assert_eq!(
             md("Latency\n: The ==delay==.\n\n    More on it.\n: Or a wait.\n\nNext.\n"),
             "**Latency**\n\nThe <mark>delay</mark>.\n\nMore on it.\n\nOr a wait.\n\nNext.\n"
         );
-        assert_eq!(md("$$ x^2 $$ {#eq-x}\n\nBy @eq-x.\n"), "```math\nx^{2} \\tag{1}\n```\n\nBy Equation 1.\n");
+        assert_eq!(md("$$\nx^2\n$$ {#eq-x}\n\nBy @eq-x.\n"), "```math\nx^{2} \\tag{1}\n```\n\nBy Equation 1.\n");
         // What doesn't convert stays as written, its label gone.
-        assert_eq!(md("$$ foo(x) $$ {#eq-x}\n"), "$$ foo(x) $$\n");
+        assert_eq!(md("$$\nfoo(x)\n$$ {#eq-x}\n"), "$$\nfoo(x)\n$$\n");
     }
 
     #[test]
     fn math_becomes_latex_as_github_reads_it() {
         assert_eq!(md("Area $pi r^2$ and $foo(x)$.\n"), "Area $`\\pi r^{2}`$ and $foo(x)$.\n");
         assert_eq!(md("$$\nsum_(i=1)^n i\n$$\n"), "```math\n\\sum_{i=1}^{n} i\n```\n");
-        assert_eq!(md("> $$ a/b $$\n"), "> $$\\frac{a}{b}$$\n");
-    }
-
-    #[test]
-    fn toc_lines_become_contents_lists() {
-        assert_eq!(
-            md("# Intro\n\n[TOC]\n\n## Scope\n"),
-            "# 1 Intro\n\n**Contents**\n\n- [1 Intro](#1-intro)\n  - [1.1 Scope](#11-scope)\n\n## 1.1 Scope\n"
-        );
+        assert_eq!(md("> $$\n> a/b\n> $$\n"), "> $$\\frac{a}{b}$$\n");
     }
 
     #[test]
