@@ -4,7 +4,6 @@
 pub mod ast;
 pub mod buffer;
 pub mod color;
-pub mod diagram;
 pub mod docx;
 pub mod edit;
 pub mod emoji;

@@ -336,7 +336,7 @@ const LANGUAGES: &[(&str, &str)] = &[
     ("yaml", "YAML"),
     ("toml", "TOML"),
     ("diff", "Changes (diff)"),
-    ("mermaid", "Mermaid diagram"),
+    ("mermaid", "Mermaid"),
 ];
 
 /// Languages for a code block whose name starts `typed` (or whose name

@@ -554,7 +554,7 @@ try {
   await test("a code fence suggests languages; a known one lets Enter start the code", "Code:\n\n‸", async () => {
     await type("```merm");
     await sleep(30);
-    await expectEq("document.querySelector('.completion li')?.textContent", "mermaidMermaid diagram");
+    await expectEq("document.querySelector('.completion li')?.textContent", "mermaidMermaid");
     await key("Enter");
     await key("Enter");
     await type("```py");
@@ -823,10 +823,6 @@ try {
         }
         if (cmd === "list_folder") return window.__folders?.[args.dir] ?? { folders: [], documents: window.__docs ?? [] };
         if (cmd === "drop_info") return window.__dropInfo ?? { text: null, copy: false };
-        if (cmd === "render_diagram") {
-          if (args.code.includes("A --> B")) return '<svg class="drawn"><text>A</text><text>B</text></svg>';
-          throw "unexpected token";
-        }
         if (cmd === "image_src" && args.url === "shown.png") return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
         if (cmd === "image_src") throw "unavailable";
         return null;
@@ -1475,30 +1471,15 @@ try {
   }
   {
     await reloadApp();
-    const code = "```mermaid\nflowchart LR\n  A --> B\n```\n\n```mermaid\nflowchart LR\n  A -->\n```\n\nnext";
-    await load(code);
+    await load("```mermaid\nflowchart LR\n  A --> B\n```\n\nnext");
     await sleep(150);
-    const drawn = await evaluate("(s => s && s.textContent)(document.querySelector('.editor .w.diagram svg'))");
-    const failed = await evaluate("document.querySelector('.editor .math-error')?.title");
-    await load(code, 5);
-    await sleep(150);
-    const source = await evaluate("document.querySelectorAll('.editor .w.diagram').length");
+    const shown = await evaluate("document.querySelector('.editor .src.lang-mermaid')?.textContent");
     await evaluate(`__listeners["menu"][0]({ payload: "export_html" })`);
     await sleep(100);
     const page = await evaluate("__args.write_file?.text ?? ''");
-    const exported = page.includes('<div class="diagram"><svg class="drawn"><text>A</text><text>B</text></svg></div>')
-      && page.includes('<code class="language-mermaid">') && page.includes('A --&gt;</code>');
-    await load(code);
-    await sleep(100);
-    await evaluate("document.documentElement.setAttribute('data-theme', 'light')");
-    const light = await evaluate("getComputedStyle(document.querySelector('.editor .w.diagram svg')).filter");
-    await evaluate("document.documentElement.setAttribute('data-theme', 'dark')");
-    const dark = await evaluate("getComputedStyle(document.querySelector('.editor .w.diagram svg')).filter");
-    await evaluate("document.documentElement.removeAttribute('data-theme')");
-    const themed = light === "none" && dark.startsWith("invert(0.88)");
-    const ok = drawn === "AB" && failed === "unexpected token" && source === 0 && exported && themed;
+    const ok = shown === "flowchart LR\n  A --> B" && page.includes('<code class="language-mermaid">');
     results.push(ok);
-    console.log(ok ? "  ok  a mermaid block draws its diagram, its source by the caret" : `FAIL  diagram (${drawn}, ${failed}, ${source}, ${exported}, ${light}, ${dark})`);
+    console.log(ok ? "  ok  a mermaid block stays code" : `FAIL  mermaid code (${JSON.stringify(shown)})`);
   }
   {
     await reloadApp({ disk: "# Plan {#sec-plan}\n\nA ==key== point, see @sec-plan.\n\n![Chart](img/a.png)\n", savePath: "/docs/out/plan.md" });

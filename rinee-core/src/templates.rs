@@ -8,7 +8,6 @@ const TEMPLATES: &[(&str, &str)] = &[
     ("table", "| ‸Column‸ | Column |\n| ------ | ------ |\n| Cell   | Cell   |"),
     ("math", "$$\n‸\n$$"),
     ("code", "```‸\n\n```"),
-    ("diagram", "```mermaid\nflowchart LR\n    A[‸Start‸] --> B[Finish]\n```"),
     ("note", "::: note\n‸\n:::"),
     ("tip", "::: tip\n‸\n:::"),
     ("warning", "::: warning\n‸\n:::"),
@@ -57,9 +56,6 @@ mod tests {
             let ok = match (&doc.blocks[0].kind, name) {
                 (BlockKind::Table(t), "table") => t.header.len() == 2 && t.rows.len() == 1,
                 (BlockKind::MathBlock { .. }, "math") | (BlockKind::CodeBlock { .. }, "code") => true,
-                (BlockKind::CodeBlock { lang, code, .. }, "diagram") => {
-                    crate::diagram::is_diagram(lang) && crate::diagram::svg(code).is_ok()
-                }
                 (BlockKind::ThematicBreak, "rule") => true,
                 (BlockKind::Container { kind, .. }, _) => ContainerKind::from_name(name) == Some(*kind),
                 _ => false,

@@ -29,16 +29,6 @@ pub trait Resources {
         None
     }
 
-    /// SVG markup for a Mermaid diagram, if already available.
-    fn diagram_svg(&self, _code: &str) -> Option<String> {
-        None
-    }
-
-    /// Why a diagram failed to draw, if it did.
-    fn diagram_error(&self, _code: &str) -> Option<String> {
-        None
-    }
-
     /// Why an image failed to load, if it did.
     fn image_error(&self, _url: &str) -> Option<String> {
         None
@@ -376,31 +366,11 @@ impl Renderer<'_> {
                 self.inlines(inl, b.span.clone(), Gap::Marker);
             }
             BlockKind::Figure { image, .. } => self.inlines(std::slice::from_ref(image), b.span.clone(), Gap::Marker),
-            // A diagram, drawn away from the caret; one that can't be drawn
-            // stays code, marked, the reason its tooltip.
-            BlockKind::CodeBlock { code_span, lang, code } => {
-                let diagram = crate::diagram::is_diagram(lang);
-                match (diagram && !self.active(&b.span)).then(|| self.res.diagram_svg(code)).flatten() {
-                    Some(svg) => {
-                        self.widget_open("span", "diagram", &b.span);
-                        self.out.push_str(&svg);
-                        self.out.push_str("</span>");
-                    }
-                    None => {
-                        let error = diagram.then(|| self.res.diagram_error(code)).flatten();
-                        if let Some(e) = &error {
-                            let _ = write!(self.out, "<span class=\"math-error\" title=\"{}\">", escape(e));
-                        }
-                        self.gap(b.span.start..code_span.start, Gap::MarkerLines);
-                        let class =
-                            if lang.is_empty() { "src".to_owned() } else { format!("src lang-{}", attr_token(lang)) };
-                        self.code(code_span.clone(), lang, &class);
-                        self.gap(code_span.end..b.span.end, Gap::MarkerLines);
-                        if error.is_some() {
-                            self.out.push_str("</span>");
-                        }
-                    }
-                }
+            BlockKind::CodeBlock { code_span, lang, .. } => {
+                self.gap(b.span.start..code_span.start, Gap::MarkerLines);
+                let class = if lang.is_empty() { "src".to_owned() } else { format!("src lang-{}", attr_token(lang)) };
+                self.code(code_span.clone(), lang, &class);
+                self.gap(code_span.end..b.span.end, Gap::MarkerLines);
             }
             BlockKind::MathBlock { math, .. } => {
                 let svg = (!self.active(&b.span)).then(|| self.res.math_svg(math, true)).flatten();

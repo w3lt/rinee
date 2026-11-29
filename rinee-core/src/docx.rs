@@ -25,11 +25,6 @@ pub trait DocxResources {
     fn image(&self, _url: &str) -> Option<DocxImage> {
         None
     }
-
-    /// A Mermaid diagram, drawn as a picture.
-    fn diagram(&self, _code: &str) -> Option<DocxImage> {
-        None
-    }
 }
 
 /// An image file to embed.
@@ -592,13 +587,6 @@ impl<'a> Writer<'a> {
                 self.inlines(content, &Fmt::default());
                 let _ = write!(self.body, "<w:bookmarkEnd w:id=\"{id}\"/></w:p>");
             }
-            // A diagram, centered, as a picture; one that can't be drawn
-            // stays code.
-            BlockKind::CodeBlock { lang, code, .. }
-                if let Some(drawing) = crate::diagram::is_diagram(lang).then(|| self.diagram(code)).flatten() =>
-            {
-                let _ = write!(self.body, "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>{drawing}</w:p>");
-            }
             BlockKind::CodeBlock { code, .. } => {
                 for line in code.trim_end_matches('\n').split('\n') {
                     self.text_paragraph("Code", line);
@@ -878,21 +866,6 @@ impl<'a> Writer<'a> {
             }
         };
         Some(self.drawing(index, alt, title, attrs))
-    }
-
-    /// A run holding diagram `code`'s picture, at its own size.
-    fn diagram(&mut self, code: &str) -> Option<String> {
-        // Kept with the images, under a name no URL has.
-        let key = format!("\0diagram {code}");
-        let index = match self.images.iter().position(|(u, _)| *u == key) {
-            Some(i) => i,
-            None => {
-                let img = self.res.diagram(code).filter(|i| i.width > 0 && i.height > 0)?;
-                self.images.push((key, img));
-                self.images.len() - 1
-            }
-        };
-        Some(self.drawing(index, "Diagram", None, &[]))
     }
 
     /// The run drawing image `index`, `alt` its description and `title` its

@@ -1,5 +1,5 @@
 //! What a Word file takes from beside the document: its PNG, JPEG and GIF
-//! images. Formulas stay as their source and diagrams as their code.
+//! images. Formulas stay as their source.
 
 use std::path::Path;
 

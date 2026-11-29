@@ -1232,10 +1232,6 @@ async fn export_html(ui: Ui) {
         out: &'a str,
     }
     impl rinee_core::export::PageResources for Page<'_> {
-        // Diagrams as the editor drew them.
-        fn diagram(&self, code: &str) -> Option<String> {
-            self.ed.rendered_diagram(code)
-        }
         // Images are found from wherever the page is saved.
         fn image_url(&self, url: &str) -> String {
             match self.ed.path() {

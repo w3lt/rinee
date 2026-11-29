@@ -5,8 +5,6 @@
  */
 
 :root {
-  /* Diagrams are drawn light: dark themes turn them dark, hues kept. */
-  --diagram-filter: none;
   --fg: #24292f;
   --muted: #8b949e;
   --faint: #d0d7de;
@@ -53,7 +51,6 @@
     --tk-str: #98c379;
     --tk-num: #e5a46b;
     --tk-del: #e06c75;
-    --diagram-filter: invert(0.88) hue-rotate(180deg);
   }
 }
 :root[data-theme="dark"] {
@@ -70,7 +67,6 @@
   --tk-str: #98c379;
   --tk-num: #e5a46b;
   --tk-del: #e06c75;
-  --diagram-filter: invert(0.88) hue-rotate(180deg);
 }
 
 /* Increase Contrast (macOS) or a high-contrast preference: markers,
@@ -438,19 +434,6 @@ code.i {
   font-size: 0.88em;
   color: var(--math);
 }
-/* A Mermaid diagram: drawn on its own white, as it is exported. */
-.w.diagram {
-  display: block;
-  margin: 0.4em 0;
-  text-align: center;
-}
-.w.diagram svg {
-  filter: var(--diagram-filter);
-  max-width: 100%;
-  height: auto;
-  border-radius: 6px;
-}
-
 .w.math svg {
   overflow: visible;
 }

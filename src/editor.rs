@@ -119,8 +119,6 @@ pub struct Editor {
     parsed_rev: Option<u64>,
     view: Vec<ViewBlock>,
     elems: Vec<Element>,
-    /// Mermaid diagrams, by their code.
-    diagrams: HashMap<String, Res>,
     images: HashMap<String, Res>,
     /// Rendered pieces by (kind, source text, selection key).
     piece_cache: HashMap<PieceKey, String>,
@@ -194,7 +192,6 @@ impl Editor {
                 parsed_rev: None,
                 view: Vec::new(),
                 elems: Vec::new(),
-                diagrams: HashMap::new(),
                 images: HashMap::new(),
                 piece_cache: HashMap::new(),
                 numbering: refs::Numbering::default(),
@@ -769,10 +766,8 @@ impl Editor {
     fn render(&mut self) -> bool {
         self.parse();
         let lookup = Lookup {
-            diagrams: &self.diagrams,
             images: &self.images,
             numbering: &self.numbering,
-            missing_diagrams: Default::default(),
             missing_images: Default::default(),
             anchors: &self.anchors,
         };
@@ -800,7 +795,6 @@ impl Editor {
             new_view.push(ViewBlock { span: piece.span.clone(), html });
         }
         self.piece_cache = cache;
-        let missing_diagrams = lookup.missing_diagrams.into_inner();
         let missing_images = lookup.missing_images.into_inner();
 
         let old = &self.view;
@@ -855,7 +849,6 @@ impl Editor {
         // An empty document shows a placeholder.
         let _ = self.root.toggle_attribute_with_force("data-empty", self.buf.text().is_empty());
         self.fetch(missing_images);
-        self.fetch_diagrams(missing_diagrams);
         self.paint_search();
         changed
     }
@@ -884,35 +877,6 @@ impl Editor {
                 if let Some(ed) = me.upgrade() {
                     let mut ed = ed.borrow_mut();
                     ed.images.insert(url, r.map_or_else(Res::Failed, Res::Ready));
-                    ed.refresh();
-                }
-            });
-        }
-    }
-
-    /// Requests the diagrams the view is waiting for, drawn by the app.
-    fn fetch_diagrams(&mut self, codes: Vec<String>) {
-        if !tauri::available() {
-            return;
-        }
-        for code in codes {
-            if self.diagrams.contains_key(&code) {
-                continue;
-            }
-            self.diagrams.insert(code.clone(), Res::Pending);
-            let me = self.me.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                #[derive(Serialize)]
-                struct Args<'a> {
-                    code: &'a str,
-                }
-                let r: Result<String, String> = tauri::invoke("render_diagram", &Args { code: &code }).await;
-                if let Some(ed) = me.upgrade() {
-                    let mut ed = ed.borrow_mut();
-                    if ed.diagrams.len() >= 200 {
-                        ed.diagrams.clear();
-                    }
-                    ed.diagrams.insert(code, r.map_or_else(Res::Failed, Res::Ready));
                     ed.refresh();
                 }
             });
@@ -1465,14 +1429,6 @@ impl Editor {
         self.buf.text()[self.buf.selection().range()].to_owned()
     }
 
-    /// A diagram's SVG, if the editor has already drawn it.
-    pub fn rendered_diagram(&self, code: &str) -> Option<String> {
-        match self.diagrams.get(code) {
-            Some(Res::Ready(svg)) => Some(svg.clone()),
-            _ => None,
-        }
-    }
-
     /// Copies the selection, or the whole document, as formatted text.
     /// When the webview won't copy (WebKit only copies in a user gesture,
     /// which a menu command sent to the page isn't), gives back the HTML
@@ -1652,10 +1608,8 @@ fn paste_nodes(parent: &web_sys::Node) -> Vec<rinee_core::paste::Node> {
 
 /// Looks up rendered resources, noting which are missing.
 struct Lookup<'a> {
-    diagrams: &'a HashMap<String, Res>,
     images: &'a HashMap<String, Res>,
     numbering: &'a refs::Numbering,
-    missing_diagrams: RefCell<Vec<String>>,
     missing_images: RefCell<Vec<String>>,
     anchors: &'a std::collections::HashSet<String>,
 }
@@ -1689,24 +1643,6 @@ impl Resources for Lookup<'_> {
     /// Formulas show as their source; one that doesn't parse says why.
     fn math_error(&self, math: &str, display: bool) -> Option<String> {
         rinee_core::math::to_typst(math, display).err().map(|e| rinee_core::math::first_error(&e))
-    }
-
-    fn diagram_svg(&self, code: &str) -> Option<String> {
-        match self.diagrams.get(code) {
-            Some(Res::Ready(svg)) => Some(svg.clone()),
-            Some(_) => None,
-            None => {
-                self.missing_diagrams.borrow_mut().push(code.to_owned());
-                None
-            }
-        }
-    }
-
-    fn diagram_error(&self, code: &str) -> Option<String> {
-        match self.diagrams.get(code) {
-            Some(Res::Failed(error)) => Some(error.clone()),
-            _ => None,
-        }
     }
 
     fn image_error(&self, url: &str) -> Option<String> {

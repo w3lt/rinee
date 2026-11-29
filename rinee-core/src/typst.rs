@@ -266,14 +266,6 @@ impl<'a> Writer<'a> {
                 self.label(label);
                 self.out.push_str("\n\n");
             }
-            // A diagram, drawn (this runs natively, where the renderer can
-            // time itself); one that can't be drawn stays code.
-            BlockKind::CodeBlock { lang, code, .. }
-                if let Some(svg) =
-                    crate::diagram::is_diagram(lang).then(|| crate::diagram::svg(code).ok()).flatten() =>
-            {
-                let _ = write!(self.out, "#rinee-diagram(bytes({}))\n\n", string(&svg));
-            }
             BlockKind::CodeBlock { lang, code, .. } => {
                 let _ = write!(self.out, "#raw({}, block: true", string(code));
                 if !lang.is_empty() {
@@ -792,11 +784,6 @@ const PREAMBLE: &str = r##"#set par(justify: true, leading: 0.7em, spacing: 1.2e
   pagebreak(weak: true)
 }
 
-#let rinee-diagram(data) = align(center, layout(size => {
-  let w = measure(image(data)).width
-  block(above: 1.2em, below: 1.2em, image(data, width: calc.min(w, size.width)))
-}))
-
 #let rinee-rule() = align(center, line(length: 30%, stroke: 0.6pt + luma(170)))
 
 // Typst's own bullets, in a box as wide as a task's.
@@ -1011,8 +998,6 @@ mod tests {
         assert!(t.contains("#set document(title: \"Bench\", author: \"Me\")"));
         assert!(t.contains("#rinee-title([Bench], none, [Me], none, none, [Abstract]);"));
         assert!(t.contains("#rinee-toc();"));
-        let t = to_typst(&parse("```mermaid\nflowchart LR\n  A --> B\n```\n\n```mermaid\nnot one\n```"));
-        assert!(t.contains("#rinee-diagram(bytes(\"<svg") && t.contains("#raw(\"not one\""), "{t}");
         let t = to_typst(&parse("---\nabstract: We *test* it.\nlang: de\n---\nx"));
         assert!(t.contains("#rinee-title(none, none, none, none, [We \\*test\\* it.], [Zusammenfassung]);"), "{t}");
     }

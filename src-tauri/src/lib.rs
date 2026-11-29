@@ -210,15 +210,6 @@ async fn export_docx(markdown: String, doc_path: Option<String>, out_path: Strin
     .map_err(|e| e.to_string())?
 }
 
-/// A Mermaid diagram as SVG, drawn off the main thread (a panic in the
-/// renderer comes back as an error).
-#[tauri::command]
-async fn render_diagram(code: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || rinee_core::diagram::svg(&code))
-        .await
-        .map_err(|_| "the diagram could not be drawn".to_owned())?
-}
-
 #[tauri::command]
 async fn image_src(doc_path: Option<String>, url: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || files::image_src(doc_path.as_deref(), &url))
@@ -635,7 +626,6 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         write_clipboard_text,
         export_pdf,
         export_docx,
-        render_diagram,
         images_under,
         image_src,
         save_image,
