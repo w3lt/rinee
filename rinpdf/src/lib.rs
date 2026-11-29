@@ -30,7 +30,7 @@ mod tests {
 
     #[test]
     fn writes_every_kind_of_block() {
-        let src = "---\ntitle: All\npaper: us-letter\n---\n# Head {#h}\n\nSee @h and @nowhere[^n].\n\n\
+        let src = "---\ntitle: All\npaper: letter\n---\n# Head {#h}\n\nSee @h and @nowhere[^n].\n\n\
                    ![A cat](cat.png)\n\n```rust\nfn main() {}\n```\n\n$$\nx^2\n$$ {#eq}\n\n> quoted\n\n\
                    1. one\n2. [x] two\n\nTerm\n: meaning\n\n| a | b |\n|---|--:|\n| 1 | < |\n: Caption\n\n\
                    ::: note Title\ninside\n:::\n\n---\n\n\\newpage\n\n[^n]: A note.\n";

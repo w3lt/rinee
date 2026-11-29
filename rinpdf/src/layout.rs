@@ -8,7 +8,8 @@ use rinc::ast::*;
 use crate::font::Font;
 use crate::pdf::{self, Info, Link, Page, num, shown};
 
-/// A4, in points; `paper: us-letter` in the front matter picks US Letter.
+/// A4, in points; `paper: letter` (or `us-letter`) in the front matter
+/// picks US Letter.
 const A4: (f32, f32) = (595.28, 841.89);
 const US_LETTER: (f32, f32) = (612.0, 792.0);
 /// The margins: 2.2 cm at the sides, 2.4 cm at the top and bottom.
@@ -29,7 +30,7 @@ const HIGHLIGHT: [u8; 3] = [255, 236, 128];
 pub fn document(doc: &Document) -> Vec<u8> {
     let fm = doc.front_matter.as_ref();
     let get = |key| fm.and_then(|f| f.get(key)).map(str::trim).filter(|v| !v.is_empty());
-    let size = if get("paper") == Some("us-letter") { US_LETTER } else { A4 };
+    let size = if matches!(get("paper"), Some("letter" | "us-letter")) { US_LETTER } else { A4 };
     let numbered = get("numbering") == Some("true");
     let mut l = Layout::new(size, Numbers::of(doc, numbered));
 
