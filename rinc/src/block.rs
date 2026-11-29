@@ -25,6 +25,20 @@ fn number_notes(blocks: &mut [Block], n: &mut usize) {
             BlockKind::Figure { image, .. } => number_inline_notes(std::slice::from_mut(image), n),
             BlockKind::Quote(bs) => number_notes(bs, n),
             BlockKind::List(l) => l.items.iter_mut().for_each(|it| number_notes(&mut it.blocks, n)),
+            BlockKind::DefList(items) => {
+                for it in items {
+                    number_notes(std::slice::from_mut(&mut it.term), n);
+                    it.defs.iter_mut().for_each(|d| number_notes(&mut d.blocks, n));
+                }
+            }
+            BlockKind::Table(t) => {
+                for cell in t.header.iter_mut().chain(t.rows.iter_mut().flatten()) {
+                    number_inline_notes(&mut cell.content, n);
+                }
+                if let Some(caption) = &mut t.caption {
+                    number_inline_notes(caption, n);
+                }
+            }
             _ => {}
         }
     }
@@ -174,6 +188,8 @@ impl<'a> Parser<'a> {
             .or_else(|| one_line(page_break(lines[i])))
             .or_else(|| self.quote(lines, i))
             .or_else(|| self.list(lines, i))
+            .or_else(|| self.table(lines, i))
+            .or_else(|| self.def_list(lines, i))
             .unwrap_or_else(|| self.paragraph(lines, i))
     }
 
@@ -332,6 +348,147 @@ impl<'a> Parser<'a> {
         Some((Block { kind, span: lines[i].start..lines[j - 1].end() }, j))
     }
 
+    /// A header row, an alignment row, then rows up to a line that isn't
+    /// one; `: Caption {#label}` may follow.
+    fn table(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let head = lines[i].block_start()?;
+        let delim = lines.get(i + 1)?.block_start()?;
+        if !head.text.contains('|') {
+            return None;
+        }
+        let aligns: Vec<Align> =
+            split_cells(delim).iter().map(|c| column_align(&self.src[c.clone()])).collect::<Option<_>>()?;
+        let header_cells = split_cells(head);
+        if aligns.is_empty() || header_cells.len() != aligns.len() {
+            return None;
+        }
+        let cols = aligns.len();
+        let header = self.cells(&header_cells, cols, head.end());
+        let mut rows = Vec::new();
+        let mut j = i + 2;
+        let mut end = delim.end();
+        while let Some(&l) = lines.get(j).filter(|l| !l.is_blank() && l.text.contains('|') && !self.interrupts(**l)) {
+            let l = l.dedent(3);
+            rows.push(self.cells(&split_cells(l), cols, l.end()));
+            end = l.end();
+            j += 1;
+        }
+        let (mut caption, mut label) = (None, None);
+        if let Some(l) = lines.get(j).and_then(Line::block_start).filter(|l| l.text.starts_with(": ")) {
+            let (span, lab) = split_label(l.skip(2).trimmed_span(), self.src);
+            caption = Some(self.inlines(&[span]));
+            label = lab;
+            end = l.end();
+            j += 1;
+        }
+        let table = Table { aligns, header, rows, caption, label };
+        Some((Block { kind: BlockKind::Table(table), span: lines[i].start..end }, j))
+    }
+
+    /// A row's cells, `cols` of them: missing ones empty at `row_end`.
+    fn cells(&self, spans: &[Span], cols: usize, row_end: usize) -> Vec<Cell> {
+        (0..cols)
+            .map(|c| {
+                let Some(span) = spans.get(c) else {
+                    return Cell { span: row_end..row_end, content: Vec::new(), merge: Merge::None };
+                };
+                let merge = match &self.src[span.clone()] {
+                    "<" => Merge::Left,
+                    "^" => Merge::Up,
+                    _ => Merge::None,
+                };
+                let mut content = if merge == Merge::None { self.inlines_of(span.clone()) } else { Vec::new() };
+                unescape_pipes(&mut content);
+                Cell { span: span.clone(), content, merge }
+            })
+            .collect()
+    }
+
+    /// Where the definitions of a term on line `i` start: the next line, or
+    /// the one after a blank line.
+    fn term_at(&self, lines: &[Line<'a>], i: usize) -> Option<usize> {
+        let line = lines[i];
+        if line.is_blank() || def_marker(line).is_some() || self.interrupts(line) || list_marker(line).is_some() {
+            return None;
+        }
+        let k = if lines.get(i + 1)?.is_blank() { i + 2 } else { i + 1 };
+        def_marker(*lines.get(k)?).map(|_| k)
+    }
+
+    /// Terms, each followed by one or more `: ` definitions.
+    fn def_list(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let mut items = Vec::new();
+        let (mut j, mut k) = (i, self.term_at(lines, i)?);
+        // After at most a blank line.
+        let skip_blank = |j: usize| if lines.get(j).is_some_and(Line::is_blank) { j + 1 } else { j };
+        loop {
+            let term = self.paragraph(&lines[j..=j], 0).0;
+            let mut defs = Vec::new();
+            loop {
+                let (def, next) = self.definition(lines, k);
+                defs.push(def);
+                j = next;
+                match lines.get(skip_blank(j)) {
+                    Some(&l) if def_marker(l).is_some() => k = skip_blank(j),
+                    _ => break,
+                }
+            }
+            items.push(DefItem { term, defs });
+            let next = skip_blank(j);
+            match (next < lines.len()).then(|| self.term_at(lines, next)).flatten() {
+                Some(nk) => (j, k) = (next, nk),
+                None => break,
+            }
+        }
+        let end = items.last().and_then(|it| it.defs.last()).map_or(lines[i].end(), |d| d.span.end);
+        Some((Block { kind: BlockKind::DefList(items), span: lines[i].start..end }, j))
+    }
+
+    /// The definition on line `i`, further paragraphs indented 4 spaces, and
+    /// the line after it.
+    fn definition(&self, lines: &[Line<'a>], i: usize) -> (Definition, usize) {
+        let line = lines[i];
+        let first = line.skip(def_marker(line).unwrap_or(0));
+        let marker = line.start + (line.text.len() - line.text.trim_start().len())..first.start;
+        let (inner, j) =
+            self.indented_body(lines, i, first, |l, j| def_marker(l).is_none() && self.term_at(lines, j).is_none());
+        let span = marker.start..inner.last().map_or(line.end(), Line::end);
+        (Definition { span, marker, blocks: self.blocks(&inner) }, j)
+    }
+
+    /// What follows `first`, the text on line `i` after a marker: lines
+    /// indented 4 columns, blank lines between them, and lazy lines that
+    /// `lazy` allows continuing a paragraph. The lines, and the line after.
+    fn indented_body(
+        &self,
+        lines: &[Line<'a>],
+        i: usize,
+        first: Line<'a>,
+        lazy: impl Fn(Line<'a>, usize) -> bool,
+    ) -> (Vec<Line<'a>>, usize) {
+        let mut inner = vec![first];
+        let mut j = i + 1;
+        let mut last_blank = false;
+        while let Some(&l) = lines.get(j) {
+            if l.is_blank() {
+                inner.push(l);
+            } else if l.indent() >= 4 {
+                inner.push(l.dedent(4));
+            } else if last_blank || self.interrupts(l) || !lazy(l, j) {
+                break;
+            } else {
+                inner.push(l);
+            }
+            last_blank = l.is_blank();
+            j += 1;
+        }
+        while inner.len() > 1 && inner.last().is_some_and(Line::is_blank) {
+            inner.pop();
+            j -= 1;
+        }
+        (inner, j)
+    }
+
     /// Items with the same kind of marker, blank lines between them allowed.
     fn list(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
         let first = list_marker(lines[i])?;
@@ -401,6 +558,81 @@ impl<'a> Parser<'a> {
         let blank_inside =
             blocks.windows(2).any(|w| self.src[w[0].span.end..w[1].span.start].matches('\n').count() >= 2);
         (ListItem { span: line.start..end, marker, task, blocks }, j, blank_inside, blank_after)
+    }
+}
+
+/// Where a definition's text starts in `line`, if it is one: `:` and a
+/// space or tab, indented at most 3 columns.
+fn def_marker(line: Line) -> Option<usize> {
+    let l = line.block_start()?;
+    let rest = l.text.strip_prefix(':')?;
+    let ws = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+    (ws > 0).then(|| l.start - line.start + 1 + ws)
+}
+
+/// A table row's cells, trimmed: split at `|` outside code and not after
+/// `\`, without the row's optional outer pipes.
+fn split_cells(line: Line) -> Vec<Span> {
+    let t = line.text;
+    let b = t.as_bytes();
+    let mut cells = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    let mut in_code = 0usize;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'`' => {
+                let n = b[i..].iter().take_while(|&&c| c == b'`').count();
+                in_code = match in_code {
+                    0 => n,
+                    m if m == n => 0,
+                    m => m,
+                };
+                i += n - 1;
+            }
+            b'|' if in_code == 0 => {
+                cells.push(start..i);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    cells.push(start..b.len());
+    let mut spans: Vec<Span> =
+        cells.into_iter().map(|r| Line { start: line.start + r.start, text: &t[r] }.trimmed_span()).collect();
+    if t.trim_start().starts_with('|') {
+        spans.remove(0);
+    }
+    if t.trim_end().ends_with('|') && !t.trim_end().ends_with("\\|") && !spans.is_empty() {
+        spans.pop();
+    }
+    spans
+}
+
+/// `---`, `:--`, `--:` or `:-:`: how the column aligns.
+fn column_align(cell: &str) -> Option<Align> {
+    let dashes = cell.trim_start_matches(':').trim_end_matches(':');
+    if dashes.is_empty() || !dashes.bytes().all(|c| c == b'-') {
+        return None;
+    }
+    Some(match (cell.starts_with(':'), cell.len() > 1 && cell.ends_with(':')) {
+        (true, true) => Align::Center,
+        (true, false) => Align::Left,
+        (false, true) => Align::Right,
+        (false, false) => Align::None,
+    })
+}
+
+/// `\|` in a table cell is `|`, in code too, where a backslash otherwise
+/// stays.
+fn unescape_pipes(inlines: &mut [Inline]) {
+    for i in inlines {
+        match &mut i.kind {
+            InlineKind::Code { code, .. } if code.contains("\\|") => *code = code.replace("\\|", "|"),
+            _ => unescape_pipes(i.children_mut()),
+        }
     }
 }
 
@@ -662,6 +894,68 @@ mod tests {
         // A rule ends a list.
         let b = blocks("- a\n* * *");
         assert!(matches!(b[1].kind, BlockKind::ThematicBreak));
+    }
+
+    fn table(b: &Block) -> &Table {
+        let BlockKind::Table(t) = &b.kind else { panic!("{b:?}") };
+        t
+    }
+
+    #[test]
+    fn tables() {
+        let src =
+            "| Tool | Time |\n|:-----|-----:|\n| `a\\|b` | 1.2s |\n| < | ^ |\n| short |\n: Speeds {#tbl-speed}\nafter";
+        let b = blocks(src);
+        let t = table(&b[0]);
+        assert_eq!(t.aligns, [Align::Left, Align::Right]);
+        assert_eq!(text(&t.header[0].content), "Tool");
+        assert!(matches!(&t.rows[0][0].content[0].kind, InlineKind::Code { code, .. } if code == "a|b"));
+        assert_eq!((t.rows[1][0].merge, t.rows[1][1].merge), (Merge::Left, Merge::Up));
+        assert!(t.rows[2][1].content.is_empty() && t.rows[2][1].span.is_empty());
+        assert_eq!(text(t.caption.as_ref().unwrap()), "Speeds");
+        assert_eq!(t.label.as_deref(), Some("tbl-speed"));
+        assert_eq!(&src[b[0].span.clone()], &src[..src.len() - 6]);
+        assert!(matches!(b[1].kind, BlockKind::Paragraph(_)));
+    }
+
+    #[test]
+    fn tables_need_an_alignment_row_as_wide_as_the_header() {
+        assert!(matches!(blocks("a | b\n--- | ---")[0].kind, BlockKind::Table(_)));
+        assert!(matches!(blocks("a | b\n---")[0].kind, BlockKind::Paragraph(_)));
+        assert!(matches!(blocks("a | b\n--- | x")[0].kind, BlockKind::Paragraph(_)));
+    }
+
+    fn def_items(b: &Block) -> Vec<(String, Vec<String>)> {
+        let BlockKind::DefList(items) = &b.kind else { panic!("{b:?}") };
+        let para = |b: &Block| match &b.kind {
+            BlockKind::Paragraph(i) => text(i),
+            _ => String::new(),
+        };
+        items
+            .iter()
+            .map(|it| {
+                (
+                    para(&it.term),
+                    it.defs.iter().map(|d| d.blocks.iter().map(para).collect::<Vec<_>>().join("|")).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn definition_lists() {
+        let src = "Rin\n: A language\n: Short\n  lazily\n\nrinc\n\n: Its compiler\n\n    More.\n\nAfter";
+        let b = blocks(src);
+        assert_eq!(
+            def_items(&b[0]),
+            [
+                ("Rin".to_owned(), vec!["A language".to_owned(), "Short lazily".to_owned()]),
+                ("rinc".to_owned(), vec!["Its compiler|More.".to_owned()]),
+            ]
+        );
+        let BlockKind::DefList(items) = &b[0].kind else { panic!() };
+        assert_eq!(&src[items[0].defs[0].marker.clone()], ": ");
+        assert!(matches!(b[1].kind, BlockKind::Paragraph(_)));
     }
 
     #[test]
