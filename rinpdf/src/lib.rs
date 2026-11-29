@@ -23,6 +23,20 @@ mod tests {
     use super::doc::*;
     use super::*;
 
+    /// Every stream in `pdf`, uncompressed.
+    fn streams(pdf: &[u8]) -> String {
+        let mut out = String::new();
+        let mut rest = pdf;
+        while let Some(at) = rest.windows(10).position(|w| w == b">>\nstream\n") {
+            let head = String::from_utf8_lossy(&rest[..at]);
+            let length: usize = head.rsplit("/Length ").next().unwrap().split(' ').next().unwrap().parse().unwrap();
+            let data = &rest[at + 10..at + 10 + length];
+            out += &String::from_utf8_lossy(&miniz_oxide::inflate::decompress_to_vec_zlib(data).unwrap());
+            rest = &rest[at + 10 + length..];
+        }
+        out
+    }
+
     fn text(t: &str) -> Vec<Inline> {
         vec![Inline::Text(t.into())]
     }
@@ -78,10 +92,11 @@ mod tests {
     #[test]
     fn embeds_the_glyphs_it_uses_and_their_text() {
         let doc = Document { blocks: vec![Block::Paragraph(text("Tiếng Việt"))], ..Document::default() };
-        let pdf = String::from_utf8_lossy(&pdf(&doc)).into_owned();
+        let bytes = pdf(&doc);
+        let pdf = String::from_utf8_lossy(&bytes).into_owned();
         assert_eq!(pdf.matches("/FontFile2").count(), 1, "the text and page number are in one face");
         assert!(pdf.contains("+STIXTwoText-Regular /Encoding /Identity-H"));
-        assert!(pdf.contains("<1EBF>"), "ế copies as itself");
+        assert!(streams(&bytes).contains("<1EBF>"), "ế copies as itself");
     }
 
     #[test]

@@ -109,7 +109,7 @@ pub fn write(pages: &[Page], fonts: &[FontFile], size: (f32, f32), info: &Info) 
             annots.join(" ")
         );
         w.object(id, &body);
-        w.object(id + 1, &format!("<< /Length {} >>\nstream\n{}\nendstream", page.content.len(), page.content));
+        w.stream(id + 1, "", page.content.as_bytes());
         for (link, &lid) in page.links.iter().zip(&links) {
             let [x0, y0, x1, y1] = link.rect.map(num);
             let body = format!(
@@ -135,12 +135,14 @@ impl Writer {
         self.out.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
     }
 
-    /// A stream object: `dict`'s entries, its length added, then `data`.
+    /// A stream object: `dict`'s entries, its length and filter added,
+    /// then `data`, compressed.
     fn stream(&mut self, id: usize, dict: &str, data: &[u8]) {
         self.offsets[id] = self.out.len();
-        let head = format!("{id} 0 obj\n<< /Length {}{dict} >>\nstream\n", data.len());
+        let packed = miniz_oxide::deflate::compress_to_vec_zlib(data, 6);
+        let head = format!("{id} 0 obj\n<< /Length {} /Filter /FlateDecode{dict} >>\nstream\n", packed.len());
         self.out.extend_from_slice(head.as_bytes());
-        self.out.extend_from_slice(data);
+        self.out.extend_from_slice(&packed);
         self.out.extend_from_slice(b"\nendstream\nendobj\n");
     }
 
@@ -296,10 +298,17 @@ mod tests {
         };
         let pdf =
             write(&[page.clone(), page], &[font], (595.0, 842.0), &Info { title: Some("T".into()), author: None });
-        // The font file is the binary in it, as long as its stream says.
-        let file = pdf.windows(8).position(|w| w == b"\x00\x01binary").unwrap();
-        assert!(pdf[..file].ends_with(b"<< /Length 9 /Length1 9 >>\nstream\n"));
-        assert!(pdf[file + 9..].starts_with(b"\nendstream\n"));
+        // Streams are compressed; the font file is as long as its stream
+        // says, and the file's length is the uncompressed one.
+        let head = b" /Filter /FlateDecode /Length1 9 >>\nstream\n";
+        let file = pdf.windows(head.len()).position(|w| w == head).unwrap() + head.len();
+        let head = String::from_utf8_lossy(&pdf[..file]);
+        let length: usize = head.rsplit("/Length ").next().unwrap().split(' ').next().unwrap().parse().unwrap();
+        assert!(pdf[file + length..].starts_with(b"\nendstream\n"));
+        assert_eq!(
+            miniz_oxide::inflate::decompress_to_vec_zlib(&pdf[file..file + length]).unwrap(),
+            b"\x00\x01binary\xff"
+        );
         let at = |offset: usize| &pdf[offset..];
         let text = String::from_utf8_lossy(&pdf);
         let xref = text.rfind("startxref\n").unwrap();
