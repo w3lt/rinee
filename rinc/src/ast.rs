@@ -1,0 +1,334 @@
+//! The syntax tree of a Rin document.
+//!
+//! Every node keeps the byte range of source text it was parsed from, so an
+//! editor can map between rendered text and the source. Syntax markers
+//! (`**`, `# `, `{red}`, …) are the parts of a node's span not covered by its
+//! children.
+
+use std::ops::Range;
+
+use crate::color::Color;
+
+pub type Span = Range<usize>;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Document {
+    pub front_matter: Option<FrontMatter>,
+    pub blocks: Vec<Block>,
+}
+
+/// `---`, `key: value` lines, then `---` (or `...`), opening the document.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FrontMatter {
+    pub span: Span,
+    pub entries: Vec<(String, String)>,
+}
+
+impl FrontMatter {
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.entries.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    pub kind: BlockKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum BlockKind {
+    Paragraph(Vec<Inline>),
+    /// `# Title {#label}`, one to six `#`.
+    Heading {
+        level: u8,
+        content: Vec<Inline>,
+        label: Option<String>,
+    },
+    /// A paragraph holding a single image: a numbered figure.
+    Figure {
+        image: Inline,
+        label: Option<String>,
+    },
+    /// ```` ```lang ```` … ```` ``` ````, or with `~~~`.
+    CodeBlock {
+        lang: String,
+        code: String,
+        /// Source range of the code lines (without fences).
+        code_span: Span,
+    },
+    /// `$$ … $$ {#label}`, on one line or several.
+    MathBlock {
+        math: String,
+        label: Option<String>,
+    },
+    Quote(Vec<Block>),
+    List(List),
+    /// Terms, each on a line of its own, and their `: ` definitions.
+    DefList(Vec<DefItem>),
+    Table(Table),
+    /// `::: kind Title {#label}` … `:::`.
+    Container {
+        kind: ContainerKind,
+        title: Vec<Inline>,
+        label: Option<String>,
+        blocks: Vec<Block>,
+    },
+    /// `[^id]: …`
+    FootnoteDef {
+        id: String,
+        blocks: Vec<Block>,
+    },
+    /// `---`, `***` or `___`.
+    ThematicBreak,
+    /// `\newpage` on a line of its own.
+    PageBreak,
+    /// `[label]: url`, where `[text][label]` links go. Not shown in output.
+    LinkDef {
+        label: String,
+        url: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct List {
+    pub ordered: bool,
+    pub start: u64,
+    /// Tight lists have no blank lines between items.
+    pub tight: bool,
+    pub items: Vec<ListItem>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListItem {
+    pub span: Span,
+    /// Span of the bullet or number (and the task box, if any).
+    pub marker: Span,
+    pub task: Option<bool>,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DefItem {
+    /// A paragraph of the term's line.
+    pub term: Block,
+    pub defs: Vec<Definition>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Definition {
+    pub span: Span,
+    /// The `:` and the space after it.
+    pub marker: Span,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    None,
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Table {
+    pub aligns: Vec<Align>,
+    pub header: Vec<Cell>,
+    pub rows: Vec<Vec<Cell>>,
+    /// `: Caption {#label}` on the line after the table.
+    pub caption: Option<Vec<Inline>>,
+    pub label: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cell {
+    pub span: Span,
+    pub content: Vec<Inline>,
+    pub merge: Merge,
+}
+
+/// Merged cells: a cell holding only `<` joins the cell on its left, a cell
+/// holding only `^` joins the cell above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Merge {
+    None,
+    Left,
+    Up,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ContainerKind {
+    Note,
+    Tip,
+    Warning,
+    Important,
+    Caution,
+    /// A section a reader can fold away.
+    Details,
+    Theorem,
+    Lemma,
+    Definition,
+    Proof,
+    Example,
+}
+
+impl ContainerKind {
+    pub const ALL: [ContainerKind; 11] = [
+        Self::Note,
+        Self::Tip,
+        Self::Warning,
+        Self::Important,
+        Self::Caution,
+        Self::Details,
+        Self::Theorem,
+        Self::Lemma,
+        Self::Definition,
+        Self::Proof,
+        Self::Example,
+    ];
+
+    /// As written after `:::`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Note => "note",
+            Self::Tip => "tip",
+            Self::Warning => "warning",
+            Self::Important => "important",
+            Self::Caution => "caution",
+            Self::Details => "details",
+            Self::Theorem => "theorem",
+            Self::Lemma => "lemma",
+            Self::Definition => "definition",
+            Self::Proof => "proof",
+            Self::Example => "example",
+        }
+    }
+
+    /// The kind `name` (any case) names.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(name))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Inline {
+    pub kind: InlineKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum InlineKind {
+    Text(String),
+    /// A backslash escape; the span covers the backslash too.
+    Escape(char),
+    SoftBreak,
+    /// Two spaces or a `\` ending a line.
+    HardBreak,
+    /// `` `code` ``
+    Code {
+        code: String,
+        content: Span,
+    },
+    /// `$math$`, in Typst's math syntax.
+    Math {
+        math: String,
+        content: Span,
+    },
+    /// `*emph*` or `_emph_`
+    Emph(Vec<Inline>),
+    /// `**strong**` or `__strong__`
+    Strong(Vec<Inline>),
+    /// `~~strike~~`
+    Strike(Vec<Inline>),
+    /// `==highlight==`
+    Highlight(Vec<Inline>),
+    /// `~sub~`
+    Sub(Vec<Inline>),
+    /// `^sup^`
+    Sup(Vec<Inline>),
+    /// `{red}…{/}`, or `{bg:red}…{/}` for a background.
+    Color {
+        color: Color,
+        background: bool,
+        children: Vec<Inline>,
+    },
+    /// `[text](url "title")`, `[text][label]`, or a bare `https://…` URL.
+    Link {
+        url: String,
+        title: Option<String>,
+        children: Vec<Inline>,
+    },
+    /// `![alt](url "title"){#id key=value}`
+    Image {
+        url: String,
+        alt: String,
+        title: Option<String>,
+        attrs: Vec<(String, String)>,
+        id: Option<String>,
+    },
+    /// `@label`: a cross-reference or a citation.
+    Ref(String),
+    /// `[^id]`
+    FootnoteRef(String),
+    /// `^[text]`: a footnote written where it is referenced. Its `id`, `^1`,
+    /// `^2`, … in reading order, can't clash with a written one.
+    Note {
+        id: String,
+        content: Vec<Inline>,
+    },
+}
+
+impl Inline {
+    /// The inlines this one styles or links.
+    pub fn children(&self) -> &[Inline] {
+        match &self.kind {
+            InlineKind::Emph(c)
+            | InlineKind::Strong(c)
+            | InlineKind::Strike(c)
+            | InlineKind::Highlight(c)
+            | InlineKind::Sub(c)
+            | InlineKind::Sup(c)
+            | InlineKind::Color { children: c, .. }
+            | InlineKind::Link { children: c, .. } => c,
+            _ => &[],
+        }
+    }
+
+    /// As `children`, to change.
+    pub fn children_mut(&mut self) -> &mut [Inline] {
+        match &mut self.kind {
+            InlineKind::Emph(c)
+            | InlineKind::Strong(c)
+            | InlineKind::Strike(c)
+            | InlineKind::Highlight(c)
+            | InlineKind::Sub(c)
+            | InlineKind::Sup(c)
+            | InlineKind::Color { children: c, .. }
+            | InlineKind::Link { children: c, .. } => c,
+            _ => &mut [],
+        }
+    }
+}
+
+/// The plain text of some inlines, without any markup.
+pub fn plain_text(inlines: &[Inline]) -> String {
+    let mut out = String::new();
+    for i in inlines {
+        match &i.kind {
+            InlineKind::Text(t) => out.push_str(t),
+            InlineKind::Escape(c) => out.push(*c),
+            InlineKind::SoftBreak | InlineKind::HardBreak => out.push(' '),
+            InlineKind::Code { code, .. } => out.push_str(code),
+            InlineKind::Math { math, .. } => out.push_str(math),
+            InlineKind::Image { alt, .. } => out.push_str(alt),
+            InlineKind::Ref(l) => {
+                out.push('@');
+                out.push_str(l);
+            }
+            InlineKind::FootnoteRef(_) | InlineKind::Note { .. } => {}
+            _ => out.push_str(&plain_text(i.children())),
+        }
+    }
+    out
+}
