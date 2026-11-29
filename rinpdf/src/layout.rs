@@ -528,20 +528,43 @@ impl Layout {
             self.rect(x, y - size * 0.25, width, size * 1.15, bg);
         }
         let font = style.font;
-        let mut codes = Vec::with_capacity(2 * run.glyphs.glyphs.len());
+        let content = &mut self.page.content;
+        let _ = write!(content, "{} rg BT /{} {} Tf", rgb(style.color.unwrap_or_default()), font.resource(), num(size));
+        // Glyphs are shown in runs, each from where shaping puts it: the
+        // font's own widths, adjusted by kerning. One drawn off its place,
+        // like a combining mark, is shown on its own.
+        let mut shown = Vec::new();
+        let mut pen = x;
+        let mut open = false;
         for g in &run.glyphs.glyphs {
-            codes.extend(self.used.code(font, g).to_be_bytes());
+            let code = self.used.code(font, g).to_be_bytes();
+            if g.offset == (0.0, 0.0) {
+                if !open {
+                    let _ = write!(content, " 1 0 0 1 {} {} Tm [", num(pen), num(y));
+                    open = true;
+                }
+                shown.extend(code);
+                let kern = font.advance(g.id) - g.advance;
+                if kern.abs() >= 0.005 {
+                    flush(content, &mut shown);
+                    content.push_str(&num(kern));
+                }
+            } else {
+                if open {
+                    flush(content, &mut shown);
+                    content.push_str("] TJ");
+                    open = false;
+                }
+                let (dx, dy) = (g.offset.0 * size / 1000.0, g.offset.1 * size / 1000.0);
+                let _ = write!(content, " 1 0 0 1 {} {} Tm {} Tj", num(pen + dx), num(y + dy), hex(&code));
+            }
+            pen += g.advance * size / 1000.0;
         }
-        let _ = writeln!(
-            self.page.content,
-            "{} rg BT /{} {} Tf 1 0 0 1 {} {} Tm {} Tj ET",
-            rgb(style.color.unwrap_or_default()),
-            font.resource(),
-            num(size),
-            num(x),
-            num(y),
-            hex(&codes)
-        );
+        if open {
+            flush(content, &mut shown);
+            content.push_str("] TJ");
+        }
+        content.push_str(" ET\n");
         if style.strike {
             let color = rgb(style.color.unwrap_or_default());
             let y = num(y + size * 0.3);
@@ -591,6 +614,14 @@ fn inlines(inlines: &[Inline], style: &Style, out: &mut Words) {
             }
             Inline::Note(n) => out.push(&n.to_string(), &style.shifted(true)),
         }
+    }
+}
+
+/// Writes the glyph numbers in `shown`, if any, as a string to show.
+fn flush(content: &mut String, shown: &mut Vec<u8>) {
+    if !shown.is_empty() {
+        content.push_str(&hex(shown));
+        shown.clear();
     }
 }
 

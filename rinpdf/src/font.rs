@@ -1,11 +1,13 @@
 //! The fonts rinpdf sets text in, bundled with it: STIX Two Text and Noto
 //! Sans Mono, which cover Latin (Vietnamese included), Greek and Cyrillic.
-//! A character a font lacks shows as its missing-glyph box. A PDF embeds
-//! the glyphs it uses of each font.
+//! Text is shaped by HarfBuzz's rules (harfrust), so it is kerned; a
+//! character a font lacks shows as its missing-glyph box. A PDF embeds the
+//! glyphs it uses of each font.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
 use read_fonts::TableProvider;
 use read_fonts::model::Font as Face;
 use subsetter::GlyphRemapper;
@@ -86,16 +88,36 @@ impl Font {
         1000.0 / f32::from(self.face().units_per_em())
     }
 
-    /// The glyphs that set `text`, left to right: each character's.
+    /// The glyphs that set `text`, left to right.
     pub fn shape(self, text: &str) -> Shaped {
-        let charmap = self.face().charmap();
-        let glyphs = text
-            .chars()
-            .map(|c| {
-                let id = charmap.map_unicode(c).map_or(0, |g| g.to_u32() as u16);
-                Glyph { id, advance: self.advance(id), text: c.to_string() }
-            })
-            .collect();
+        let face = self.face();
+        let mut buffer = Buffer::new();
+        buffer.push_str(text);
+        buffer.guess_segment_properties();
+        // Right-to-left scripts are not supported: text is set in the order
+        // it is written.
+        buffer.set_direction(Direction::LeftToRight);
+        // It fails only on a buffer that is already shaped.
+        let _ = harfrust::shape(&ShaperFont::new(face), &mut buffer, ShapeOptions::new());
+        let scale = self.scale();
+        let infos = buffer.glyph_infos();
+        let mut glyphs = Vec::with_capacity(infos.len());
+        for (i, (info, pos)) in infos.iter().zip(buffer.glyph_positions()).enumerate() {
+            let start = info.cluster as usize;
+            let first = i == 0 || infos[i - 1].cluster != info.cluster;
+            let text = if first {
+                let end = infos[i..].iter().map(|g| g.cluster as usize).find(|&c| c != start).unwrap_or(text.len());
+                text.get(start..end).unwrap_or_default()
+            } else {
+                ""
+            };
+            glyphs.push(Glyph {
+                id: info.glyph_id as u16,
+                advance: pos.x_advance as f32 * scale,
+                offset: (pos.x_offset as f32 * scale, pos.y_offset as f32 * scale),
+                text: text.to_owned(),
+            });
+        }
         Shaped { glyphs }
     }
 
@@ -154,7 +176,10 @@ pub struct Glyph {
     pub id: u16,
     /// How far the next glyph starts after it.
     pub advance: f32,
-    /// The text it shows.
+    /// Where it is drawn, right and up from where it starts.
+    pub offset: (f32, f32),
+    /// The text it shows: its cluster's, on the cluster's first glyph, and
+    /// nothing on the others.
     pub text: String,
 }
 
@@ -246,6 +271,9 @@ mod tests {
         // Noto Sans Mono is 600 thousandths throughout.
         assert_eq!(Font::Mono.width("Hi", 10.0), 12.0);
         assert!(Font::Bold.width("Hi", 10.0) > Font::Regular.width("Hi", 10.0));
+        // Kerning brings A and V closer than their own widths.
+        let av = Font::Regular.shape("AV");
+        assert!(av.glyphs[0].advance < Font::Regular.advance(av.glyphs[0].id));
     }
 
     #[test]
@@ -263,6 +291,16 @@ mod tests {
         assert_eq!(glyphs[1].id, 0);
         let texts: Vec<&str> = glyphs.iter().map(|g| g.text.as_str()).collect();
         assert_eq!(texts, ["a", "漢", "b"]);
+    }
+
+    #[test]
+    fn a_cluster_of_glyphs_shows_its_text_once() {
+        // e and a combining circumflex and acute: one character's worth of
+        // text, however many glyphs set it.
+        let glyphs = Font::Regular.shape("e\u{302}\u{301}x").glyphs;
+        let texts: String = glyphs.iter().map(|g| g.text.as_str()).collect();
+        assert_eq!(texts, "e\u{302}\u{301}x");
+        assert!(glyphs.iter().all(|g| g.id != 0));
     }
 
     #[test]

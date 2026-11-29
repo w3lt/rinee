@@ -2,9 +2,9 @@
 //!
 //! It sets a [`doc::Document`]: blocks of styled text, numbered and
 //! resolved by whatever read the source (rinee-core, for Rin). Text is set
-//! in STIX Two Text and Noto Sans Mono, bundled with rinpdf; a PDF embeds
-//! the glyphs it uses. They cover Latin (Vietnamese included), Greek and
-//! Cyrillic; a character they lack shows as a box.
+//! in STIX Two Text and Noto Sans Mono, bundled with rinpdf, shaped and
+//! kerned; a PDF embeds the glyphs it uses. They cover Latin (Vietnamese
+//! included), Greek and Cyrillic; a character they lack shows as a box.
 //! Images and formulas are not drawn yet: a figure shows its path and
 //! caption, and a formula is set as written.
 
