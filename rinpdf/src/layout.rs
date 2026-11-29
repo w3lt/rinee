@@ -592,17 +592,26 @@ impl Layout {
 
     /// Sets `words` as [`Self::lines`] does; `justify` fills each line to
     /// the column's width, but for the last and those a line break ends.
+    /// No line is alone on a page: the first two start a page together, and
+    /// the last two of four or more end one together.
     fn set(&mut self, words: &[Word], size: f32, align: Align, justify: bool) -> f32 {
         let width = self.right - self.left;
         let lines = wrap(words, width);
         let empty: &[Word] = &[];
         let mut baseline = self.y;
         let lines = if lines.is_empty() { vec![empty] } else { lines };
+        let sizes: Vec<f32> =
+            lines.iter().map(|l| l.iter().flat_map(|w| &w.parts).map(|r| r.style.size).fold(size, f32::max)).collect();
+        let n = lines.len();
         for (i, &line) in lines.iter().enumerate() {
             let ends_paragraph = lines.get(i + 1).is_none_or(|next| next.first().is_none_or(|w| w.newline));
             let stretch = if justify && !ends_paragraph { spread(line, width) } else { (0.0, false) };
-            let biggest = line.iter().flat_map(|w| &w.parts).map(|r| r.style.size).fold(size, f32::max);
+            let biggest = sizes[i];
             let h = biggest * LEADING;
+            let together = (i == 0 && n >= 2) || (i == n.saturating_sub(2) && n >= 4);
+            if together && self.y < self.top() && self.y - h - sizes[i + 1] * LEADING < MARGIN_Y {
+                self.new_page();
+            }
             let top = self.advance(h);
             baseline = top - h + biggest * 0.3;
             self.draw_marker(baseline);
@@ -833,6 +842,32 @@ mod tests {
         assert_eq!(spread(&words("漢字"), 26.0), (6.0, true));
         assert_eq!(spread(&words("aa"), 60.0), (0.0, false), "one word stays at the left");
         assert_eq!(spread(&words("aaaaaaaaaaaaa"), 60.0), (0.0, false), "an overfull line stays");
+    }
+
+    /// The page a paragraph of `lines` full lines starts on, and how many
+    /// pages are full after it, set with room left for `room` lines.
+    fn pages_of(lines: usize, room: f32) -> (usize, usize) {
+        let mut l = Layout::new(A4);
+        l.y = MARGIN_Y + room * 10.0 * LEADING + 0.1;
+        // Noto Sans Mono at 10 points: a word as wide as the column, nearly.
+        let columns = ((l.right - l.left) / 6.0) as usize;
+        let mut words = Words::default();
+        words.text(&vec!["x".repeat(columns - 1); lines].join(" "), &Style::new(Font::Mono, 10.0));
+        l.pending.push(Dest::Note(0));
+        l.set(&words.out, 10.0, Align::Left, false);
+        (l.places[&Dest::Note(0)].0, l.pages.len())
+    }
+
+    #[test]
+    fn no_line_is_alone_on_a_page() {
+        // One line of room: the first two lines start the next page.
+        assert_eq!(pages_of(3, 1.0), (1, 1));
+        // Three lines of room for four: two end this page, two start the next.
+        assert_eq!(pages_of(4, 3.0), (0, 1));
+        // Of three lines, two stay rather than leave one behind.
+        assert_eq!(pages_of(3, 2.0), (0, 1));
+        // A single line goes where it fits.
+        assert_eq!(pages_of(1, 1.0), (0, 0));
     }
 
     #[test]
