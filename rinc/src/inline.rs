@@ -473,8 +473,12 @@ impl Parser<'_> {
         self.defs.get(&link_label(label)).map(|(url, title)| (url.clone(), title.clone(), end))
     }
 
-    /// `@label`, not inside a word, without trailing `.`, `:` or `-`.
+    /// An email address whose `@` is at `i`, or `@label`, not inside a
+    /// word, without trailing `.`, `:` or `-`.
     fn reference(&mut self, i: usize) -> usize {
+        if let Some(end) = self.email(i) {
+            return end;
+        }
         let b = self.v.as_bytes();
         let starts_word = self.v[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
         if starts_word && b.get(i + 1).is_some_and(u8::is_ascii_alphanumeric) {
@@ -487,6 +491,37 @@ impl Parser<'_> {
         }
         self.text(i..i + 1);
         i + 1
+    }
+
+    /// An email address whose `@` is at `i`: a name just written as text,
+    /// and a domain with a dot. Where it ends.
+    fn email(&mut self, i: usize) -> Option<usize> {
+        let b = self.v.as_bytes();
+        let Some(Tok::Text(prev)) = self.toks.last() else { return None };
+        let name =
+            (prev.start..i).rev().take_while(|&p| b[p].is_ascii_alphanumeric() || b".+_-".contains(&b[p])).count();
+        if prev.end != i || name == 0 || self.in_link() {
+            return None;
+        }
+        let mut end = i + 1 + b[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric() || b"-_.".contains(c)).count();
+        while b[end - 1] == b'.' {
+            end -= 1;
+        }
+        let domain = &self.v[i + 1..end];
+        if domain.split('.').count() < 2 || domain.split('.').any(str::is_empty) || domain.ends_with(['-', '_']) {
+            return None;
+        }
+        let start = i - name;
+        if let Some(Tok::Text(prev)) = self.toks.last_mut() {
+            prev.end = start;
+            if prev.start == prev.end {
+                self.toks.pop();
+            }
+        }
+        let address = self.v[start..end].to_owned();
+        let text = Inline { kind: InlineKind::Text(address.clone()), span: start..end };
+        self.node(InlineKind::Link { url: format!("mailto:{address}"), title: None, children: vec![text] }, start..end);
+        Some(end)
     }
 }
 
@@ -808,11 +843,15 @@ mod tests {
 
     #[test]
     fn references_and_footnotes() {
-        assert_eq!(
-            p("See @fig-1. Mail a@b.c [^n1] ^[A *note*]"),
-            "See <ref fig-1>. Mail a@b.c <fn n1> <note A <em note>>"
-        );
+        assert_eq!(p("See @fig-1. [^n1] ^[A *note*]"), "See <ref fig-1>. <fn n1> <note A <em note>>");
         assert_eq!(p("^[] [^]"), "^[] [^]");
+    }
+
+    #[test]
+    fn email_addresses() {
+        assert_eq!(p("Mail me.you@rin.example."), "Mail <a mailto:me.you@rin.example me.you@rin.example>.");
+        assert_eq!(p("a@b and a@b. and @b.c"), "a@b and a@b. and <ref b.c>");
+        assert_eq!(p("[x@y.z](u)"), "<a u x@y.z>");
     }
 
     #[test]

@@ -36,7 +36,7 @@
 //! | Code | `` `code` `` |
 //! | Math | `$x^2$`, in Typst's math syntax |
 //! | Color | `{red}text{/}`, `{#e33}…{/}`, `{rgb(224,62,62)}…{/}`; `{bg:yellow}…{/}` for a background |
-//! | Links | `[text](url "title")`, `[text][label]`, `[label][]`, `[label]`, bare `https://…` and `www.…` |
+//! | Links | `[text](url "title")`, `[text][label]`, `[label][]`, `[label]`; bare `https://…`, `www.…` and email addresses |
 //! | Images | `![alt](url "title"){width=60% #fig-label}`, the braces optional |
 //! | References | `@label` to a label, or to a bibliography key |
 //! | Footnotes | `[^id]`, or `^[text]` in place |
