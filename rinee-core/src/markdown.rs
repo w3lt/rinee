@@ -421,10 +421,6 @@ mod tests {
             "> **Theorem 1 (Pythagoras).**\n>\n> $`a^{2} + b^{2} = c^{2}`$\n\nBy Theorem 1.\n"
         );
         assert_eq!(md("::: proof\nClear.\n:::\n"), "> *Proof.*\n>\n> Clear. ∎\n");
-        let folded = "<details>\n<summary>More</summary>\n\nText.\n</details>\n";
-        assert_eq!(md(folded), folded);
-        // One written as an alert stays as written.
-        assert_eq!(md("> [!NOTE]\n> Use ==this==.\n"), "> [!NOTE]\n> Use <mark>this</mark>.\n");
         assert_eq!(md("One.\n\n\\newpage\n\nTwo.\n"), "One.\n\nTwo.\n");
     }
 

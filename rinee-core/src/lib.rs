@@ -32,7 +32,7 @@ pub use color::Color;
 pub use rin::parse;
 pub use typst::{to_typst, to_typst_with};
 
-/// A document showing rinee's Markdown, for the Help menu.
+/// A document showing Rin, for the Help menu.
 pub const GUIDE: &str = include_str!("guide.md");
 
 #[cfg(test)]

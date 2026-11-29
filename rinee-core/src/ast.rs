@@ -178,7 +178,7 @@ pub enum ContainerKind {
     Warning,
     Important,
     Caution,
-    /// A section a reader can fold away: `<details>`.
+    /// A section a reader can fold away: `::: details`.
     Details,
     Theorem,
     Lemma,
