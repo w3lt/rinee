@@ -183,6 +183,22 @@ fn wrap(words: &[Word], width: f32) -> Vec<&[Word]> {
     lines
 }
 
+/// How much wider each gap on `line` gets to fill `width`, and whether
+/// every gap stretches: only spaces do, unless the line has none, as in
+/// Chinese or Japanese.
+fn spread(line: &[Word], width: f32) -> (f32, bool) {
+    let extra = width - line_width(line);
+    let gaps = line.len().saturating_sub(1);
+    let spaces = line.iter().skip(1).filter(|w| w.space > 0.0).count();
+    if extra <= 0.0 || gaps == 0 {
+        (0.0, false)
+    } else if spaces > 0 {
+        (extra / spaces as f32, false)
+    } else {
+        (extra / gaps as f32, true)
+    }
+}
+
 fn line_width(words: &[Word]) -> f32 {
     words.iter().enumerate().map(|(i, w)| if i == 0 { w.width } else { w.space + w.width }).sum()
 }
@@ -293,7 +309,9 @@ impl Layout {
     fn block(&mut self, b: &Block) {
         match b {
             Block::Paragraph(content) => {
-                self.paragraph(content, &Style::new(Font::Regular, BODY), Align::Left);
+                let mut words = Words::default();
+                inlines(content, &Style::new(Font::Regular, BODY), &mut words);
+                self.set(&words.out, BODY, Align::Left, true);
                 self.gap(if self.tight { 0.0 } else { GAP });
             }
             Block::Heading { level, content } => {
@@ -498,10 +516,20 @@ impl Layout {
     /// Sets `words` on lines in the column; `size` is the text's size, which
     /// a bigger run on a line makes taller. Returns the last line's baseline.
     fn lines(&mut self, words: &[Word], size: f32, align: Align) -> f32 {
-        let lines = wrap(words, self.right - self.left);
+        self.set(words, size, align, false)
+    }
+
+    /// Sets `words` as [`Self::lines`] does; `justify` fills each line to
+    /// the column's width, but for the last and those a line break ends.
+    fn set(&mut self, words: &[Word], size: f32, align: Align, justify: bool) -> f32 {
+        let width = self.right - self.left;
+        let lines = wrap(words, width);
         let empty: &[Word] = &[];
         let mut baseline = self.y;
-        for line in if lines.is_empty() { vec![empty] } else { lines } {
+        let lines = if lines.is_empty() { vec![empty] } else { lines };
+        for (i, &line) in lines.iter().enumerate() {
+            let ends_paragraph = lines.get(i + 1).is_none_or(|next| next.first().is_none_or(|w| w.newline));
+            let stretch = if justify && !ends_paragraph { spread(line, width) } else { (0.0, false) };
             let biggest = line.iter().flat_map(|w| &w.parts).map(|r| r.style.size).fold(size, f32::max);
             let h = biggest * LEADING;
             let top = self.advance(h);
@@ -513,7 +541,7 @@ impl Layout {
                 Align::Center => (self.left + self.right - w) / 2.0,
                 Align::Right => self.right - w,
             };
-            self.draw_words(line, x, baseline);
+            self.draw_stretched(line, x, baseline, stretch);
         }
         baseline
     }
@@ -524,10 +552,19 @@ impl Layout {
         }
     }
 
-    fn draw_words(&mut self, words: &[Word], mut x: f32, baseline: f32) {
+    fn draw_words(&mut self, words: &[Word], x: f32, baseline: f32) {
+        self.draw_stretched(words, x, baseline, (0.0, false));
+    }
+
+    /// Draws `words` with each space `stretch.0` points wider, or each gap
+    /// between them if `stretch.1`.
+    fn draw_stretched(&mut self, words: &[Word], mut x: f32, baseline: f32, stretch: (f32, bool)) {
         for (i, w) in words.iter().enumerate() {
             if i > 0 {
                 x += w.space;
+                if w.space > 0.0 || stretch.1 {
+                    x += stretch.0;
+                }
             }
             for run in &w.parts {
                 x += self.draw_run(run, x, baseline);
@@ -685,6 +722,15 @@ mod tests {
         assert_eq!(spaces, [0.0, 0.0, 6.0, 0.0, 6.0], "no space after a hyphen or between ideographs");
         // Noto Sans Mono at 10 points: "well-known" is 60 points wide.
         assert_eq!(texts(&wrap(&w, 40.0))[0], "well-");
+    }
+
+    #[test]
+    fn justifying_stretches_spaces_or_else_every_gap() {
+        // Noto Sans Mono at 10 points: 6 points a character and a space.
+        assert_eq!(spread(&words("aa bb cc"), 60.0), (6.0, false));
+        assert_eq!(spread(&words("漢字"), 18.0), (6.0, true));
+        assert_eq!(spread(&words("aa"), 60.0), (0.0, false), "one word stays at the left");
+        assert_eq!(spread(&words("aaaaaaaaaaaaa"), 60.0), (0.0, false), "an overfull line stays");
     }
 
     #[test]
