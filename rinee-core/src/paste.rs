@@ -43,7 +43,7 @@ pub fn has_formatting(nodes: &[Node]) -> bool {
 
 /// Pasted plain text with its LaTeX math in rinee's form: `\( … \)` and
 /// `\[ … \]` (as AI chats write them) become `$ … $` and `$$` blocks, and
-/// LaTeX inside `$`s becomes Typst. Code is left alone. None when nothing
+/// LaTeX inside `$`s becomes Rin. Code is left alone. None when nothing
 /// changes.
 pub fn latex_text(text: &str) -> Option<String> {
     let mut out = String::with_capacity(text.len());
@@ -76,7 +76,7 @@ pub fn latex_text(text: &str) -> Option<String> {
             let math = &rest[indent + 2..close];
             let after = rest[close + 2..].find('\n').map_or(rest.len(), |i| close + 2 + i);
             out.push_str(&rest[..indent]);
-            out.push_str(&format!("$$\n{}\n$$", convert(math.trim())));
+            out.push_str(&format!("$$\n{}\n$$", convert(math.trim(), true)));
             out.push_str(rest[close + 2..after].trim_end());
             rest = &rest[after..];
             changed = true;
@@ -107,7 +107,7 @@ fn inline_latex(line: &str) -> (String, bool) {
             }
             b'\\' if line[i..].starts_with(r"\(") => match line[i + 2..].find(r"\)") {
                 Some(e) => {
-                    out.push_str(&format!("${}$", convert(line[i + 2..i + 2 + e].trim())));
+                    out.push_str(&format!("${}$", convert(line[i + 2..i + 2 + e].trim(), false)));
                     i += 2 + e + 2;
                     changed = true;
                 }
@@ -127,7 +127,7 @@ fn inline_latex(line: &str) -> (String, bool) {
                 let close = line[i + ticks..].find(&line[i..i + ticks]).map(|e| i + ticks + e);
                 match close {
                     Some(e) if crate::latex::looks_like_latex(&line[i + ticks..e]) => {
-                        let math = convert(line[i + ticks..e].trim());
+                        let math = convert(line[i + ticks..e].trim(), ticks == 2);
                         let d = &line[i..i + ticks];
                         out.push_str(&if ticks == 2 { format!("{d} {math} {d}") } else { format!("{d}{math}{d}") });
                         i = e + ticks;
@@ -153,10 +153,10 @@ fn inline_latex(line: &str) -> (String, bool) {
     (out, changed)
 }
 
-/// Typst for LaTeX, or the LaTeX as it is when it can't be converted.
-fn convert(latex: &str) -> String {
+/// Rin math for LaTeX, or the LaTeX as it is when it can't be converted.
+fn convert(latex: &str, display: bool) -> String {
     if crate::latex::looks_like_latex(latex) {
-        crate::latex::to_typst(latex).unwrap_or_else(|_| latex.to_owned())
+        crate::latex::to_rin(latex, display).unwrap_or_else(|_| latex.to_owned())
     } else {
         latex.to_owned()
     }
@@ -243,7 +243,7 @@ impl Blocks {
                 }
                 "math" if attr(attrs, "display") == Some("block") => {
                     flush(&mut run, out);
-                    out.push(format!("$$\n{}\n$$", formula(n)));
+                    out.push(format!("$$\n{}\n$$", formula(n, true)));
                 }
                 _ => run.push(n),
             }
@@ -381,13 +381,13 @@ fn inline(n: &Node, out: &mut String) {
                         _ => out.push_str(&text),
                     }
                 }
-                "math" => out.push_str(&format!("${}$", formula(n))),
+                "math" => out.push_str(&format!("${}$", formula(n, false))),
                 // Wikipedia: MathML (which a copy may leave out) and a
                 // picture whose alt text is the same LaTeX.
                 "span" | "div" if attr(attrs, "class").is_some_and(|c| c.contains("mwe-math-element")) => {
-                    let math = find(n, "math").map(formula);
+                    let math = find(n, "math").map(|m| formula(m, false));
                     let alt = || match find(n, "img")? {
-                        Node::Element { attrs, .. } => attr(attrs, "alt").map(from_latex),
+                        Node::Element { attrs, .. } => attr(attrs, "alt").map(|a| from_latex(a, false)),
                         Node::Text(_) => None,
                     };
                     if let Some(f) = math.or_else(alt) {
@@ -504,9 +504,9 @@ fn escape(t: &str) -> String {
     out
 }
 
-/// A MathML formula as Typst math: from the LaTeX it carries (Wikipedia
+/// A MathML formula as Rin math: from the LaTeX it carries (Wikipedia
 /// and MathJax keep it), else its text.
-fn formula(math: &Node) -> String {
+fn formula(math: &Node, display: bool) -> String {
     fn tex(n: &Node) -> Option<String> {
         let Node::Element { tag, attrs, children } = n else { return None };
         if tag == "annotation" && attr(attrs, "encoding") == Some("application/x-tex") {
@@ -518,15 +518,15 @@ fn formula(math: &Node) -> String {
     let Some(latex) = attr(attrs, "alttext").map(str::to_owned).or_else(|| tex(math)) else {
         return collapse(&text_of(math)).trim().to_owned();
     };
-    from_latex(&latex)
+    from_latex(&latex, display)
 }
 
-/// Typst math for LaTeX, or the LaTeX when it can't be converted.
-fn from_latex(latex: &str) -> String {
+/// Rin math for LaTeX, or the LaTeX when it can't be converted.
+fn from_latex(latex: &str, display: bool) -> String {
     let latex = latex.trim();
     // Wikipedia wraps each formula in `{\displaystyle …}`.
     let latex = latex.strip_prefix("{\\displaystyle").and_then(|l| l.strip_suffix('}')).unwrap_or(latex).trim();
-    crate::latex::to_typst(latex).unwrap_or_else(|_| latex.to_owned())
+    crate::latex::to_rin(latex, display).unwrap_or_else(|_| latex.to_owned())
 }
 
 /// The first `name` element under `n` (or `n`).
@@ -896,7 +896,7 @@ mod tests {
             ],
         )];
         assert!(has_formatting(&wiki));
-        assert_eq!(to_markdown(&wiki), "Energy $E=m c^2$ holds.");
+        assert_eq!(to_markdown(&wiki), "Energy $E=mc^2$ holds.");
         // Without its MathML, the picture's alt text gives the formula.
         let img_only = [Node::element(
             "span",
@@ -907,7 +907,7 @@ mod tests {
                 vec![],
             )],
         )];
-        assert_eq!(to_markdown(&img_only), "$alpha$");
+        assert_eq!(to_markdown(&img_only), "$@alpha$");
         // A display formula with an annotation, and one without any LaTeX.
         let block = Node::element(
             "math",
@@ -921,7 +921,7 @@ mod tests {
             )],
         );
         let bare = el("p", vec![el("math", vec![el("mi", vec![t("y")])])]);
-        assert_eq!(to_markdown(&[block, bare]), "$$\nfrac(1, x)\n$$\n\n$y$");
+        assert_eq!(to_markdown(&[block, bare]), "$$\n1/x\n$$\n\n$y$");
         // LaTeX the converter does not know is kept as it was.
         let odd = [el("p", vec![Node::element("math", &[("alttext", "\\foo{x}")], vec![])])];
         assert_eq!(to_markdown(&odd), "$\\foo{x}$");
@@ -966,17 +966,17 @@ mod tests {
     }
 
     #[test]
-    fn latex_in_plain_text_becomes_typst() {
+    fn latex_in_plain_text_becomes_rin() {
         let chat =
             "The area is \\(\\pi r^2\\), so\n\n\\[\n\\int_0^1 x\\,dx = \\frac{1}{2}\n\\]\n\nand $\\alpha$ too.\n";
         assert_eq!(
             latex_text(chat).as_deref(),
-            Some("The area is $pi r^2$, so\n\n$$\nintegral_0^1 x thin d x = frac(1, 2)\n$$\n\nand $alpha$ too.\n")
+            Some("The area is $@pi r^2$, so\n\n$$\n@int_0^1 x dx = 1/2\n$$\n\nand $@alpha$ too.\n")
         );
         // One-line display math, and `$$` inline.
         assert_eq!(latex_text("\\[ x^{2} \\]").as_deref(), Some("$$\nx^2\n$$"));
-        assert_eq!(latex_text("so $$\\beta_{1}$$ ok").as_deref(), Some("so $$ beta_1 $$ ok"));
-        // Prices, Typst math, escapes and code stay.
+        assert_eq!(latex_text("so $$\\beta_{1}$$ ok").as_deref(), Some("so $$ @beta_1 $$ ok"));
+        // Prices, Rin math, escapes and code stay.
         assert_eq!(latex_text("It costs $5 and $10, or $x^2$. \\$ \\{"), None);
         assert_eq!(latex_text("Use `$\\alpha$` here\n```\n\\(x\\)\n```\n"), None);
         // LaTeX it can't convert still gets rinee's delimiters.

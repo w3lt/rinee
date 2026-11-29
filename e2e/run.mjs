@@ -389,14 +389,14 @@ try {
       '<meta charset="utf-8"><h2>Plan</h2><p>Ship <b>today</b>, see <a href="https://x.org/p">the plan</a>.</p><ul><li>one</li><li>two</li></ul>',
       "Plan\nShip today, see the plan.\none\ntwo");
   }, "Notes\n\n## Plan\n\nShip **today**, see [the plan](https://x.org/p).\n\n- one\n- two‸");
-  await test("pasted Wikipedia math becomes a Typst formula", "‸", async () => {
+  await test("pasted Wikipedia math becomes a Rin formula", "‸", async () => {
     await pasteHtml(
       '<p>Energy <span class="mwe-math-element"><span style="display: none;"><math alttext="{\\displaystyle E=mc^{2}}"><semantics><mrow><mi>E</mi></mrow><annotation encoding="application/x-tex">{\\displaystyle E=mc^{2}}</annotation></semantics></math></span><img class="mwe-math-fallback-image-inline" src="https://wikimedia.org/x.svg" alt="{\\displaystyle E=mc^{2}}"></span> holds.</p>',
       "Energy E = m c 2 {\\displaystyle E=mc^{2}} holds.");
-  }, "Energy $E=m c^2$ holds.‸");
-  await test("an AI chat's LaTeX pastes as Typst math", "‸", async () => {
+  }, "Energy $E=mc^2$ holds.‸");
+  await test("an AI chat's LaTeX pastes as Rin math", "‸", async () => {
     await pasteHtml("", "Area \\(\\pi r^2\\), and\n\n\\[\n\\frac{a}{b}\n\\]");
-  }, "Area $pi r^2$, and\n\n$$\nfrac(a, b)\n$$‸");
+  }, "Area $@pi r^2$, and\n\n$$\na/b\n$$‸");
   await test("rinee's own copies paste their Markdown", "‸", async () => {
     await pasteHtml(RINEE + "<p><strong>x</strong> $y$</p>", "**x** $y$");
   }, "**x** $y$‸");
@@ -1996,11 +1996,11 @@ try {
     await sleep(100);
     const all = await evaluate("wasmBindings.rinee_text()");
     const msg2 = await evaluate("document.querySelector('.status-msg').textContent");
-    const ok = one.startsWith("Let $frac(1, 2)$ and $\\foo$") && msg1 === "Converted 1 formula."
-      && all === "Let $frac(1, 2)$ and $\\foo$ and $x^2$.\n\n$$\nsum_(i=1)^n alpha_i\n$$"
-      && msg2 === "Converted 1 formula. Left as written: no Typst for \\foo.";
+    const ok = one.startsWith("Let $1/2$ and $\\foo$") && msg1 === "Converted 1 formula."
+      && all === "Let $1/2$ and $\\foo$ and $x^2$.\n\n$$\n@sum_@(i=1)^n @alpha_i\n$$"
+      && msg2 === "Converted 1 formula. Left as written: \\foo has no Rin math.";
     results.push(ok);
-    console.log(ok ? "  ok  Format > Convert LaTeX Math rewrites formulas as Typst" : `FAIL  convert LaTeX (${JSON.stringify([one, msg1, all, msg2])})`);
+    console.log(ok ? "  ok  Format > Convert LaTeX Math rewrites formulas as Rin" : `FAIL  convert LaTeX (${JSON.stringify([one, msg1, all, msg2])})`);
   }
   {
     await reloadApp();

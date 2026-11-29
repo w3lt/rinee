@@ -1186,7 +1186,7 @@ pub fn kill_line(buf: &mut Buffer, doc: &Document) -> String {
     killed
 }
 
-/// Rewrites formulas written in LaTeX as Typst math: those the selection
+/// Rewrites formulas written in LaTeX as Rin math: those the selection
 /// touches, else the one at the caret, else all. One undo step. Returns how
 /// many were converted and the commands that kept others from being.
 pub fn convert_latex_math(buf: &mut Buffer, doc: &Document) -> (usize, Vec<String>) {
@@ -1214,10 +1214,10 @@ pub fn convert_latex_math(buf: &mut Buffer, doc: &Document) -> (usize, Vec<Strin
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     for f in chosen {
         let latex = &src[f.body.clone()];
-        match crate::latex::to_typst(latex) {
-            Ok(typst) if !f.block => edits.push((f.body.clone(), typst)),
-            Ok(typst) if latex.contains('\n') => edits.push((f.body.clone(), format!("\n{typst}\n"))),
-            Ok(typst) => edits.push((f.body.clone(), format!(" {typst} "))),
+        match crate::latex::to_rin(latex, f.block) {
+            Ok(rin) if !f.block => edits.push((f.body.clone(), rin)),
+            Ok(rin) if latex.contains('\n') || rin.contains('\n') => edits.push((f.body.clone(), format!("\n{rin}\n"))),
+            Ok(rin) => edits.push((f.body.clone(), format!(" {rin} "))),
             Err(cmds) => unknown.extend(cmds.into_iter().filter(|c| !unknown.contains(c)).collect::<Vec<_>>()),
         }
     }
@@ -2251,7 +2251,7 @@ mod tests {
     }
 
     #[test]
-    fn latex_formulas_become_typst() {
+    fn latex_formulas_become_rin() {
         let run = |src: &str, sel: Range<usize>| {
             let mut buf = Buffer::new(src);
             buf.set_selection(Selection::new(sel.start, sel.end));
@@ -2259,19 +2259,19 @@ mod tests {
             let r = convert_latex_math(&mut buf, &doc);
             (buf.text().to_owned(), buf.selection().range(), r)
         };
-        let src = "Let $\\alpha^{2}$ and $frac(a, b)$.\n\n$$\n\\frac{1}{2}\n$$\n\n- $\\sqrt{x}$\n";
-        // No selection, caret in no formula: all of them; Typst ones stay.
+        let src = "Let $\\alpha^{2}$ and $@(a+b)/2$.\n\n$$\n\\frac{1}{2}\n$$\n\n- $\\sqrt{x}$\n";
+        // No selection, caret in no formula: all of them; Rin ones stay.
         let (text, caret, r) = run(src, src.len()..src.len());
-        assert_eq!(text, "Let $alpha^2$ and $frac(a, b)$.\n\n$$\nfrac(1, 2)\n$$\n\n- $sqrt(x)$\n");
+        assert_eq!(text, "Let $@alpha^2$ and $@(a+b)/2$.\n\n$$\n1/2\n$$\n\n- $@sqrt(x)$\n");
         assert_eq!((caret, r), (text.len()..text.len(), (3, vec![])));
         // The caret in one: only that one, and the caret ends it.
         let at = src.find("1}").unwrap();
         let (text, caret, _) = run(src, at..at);
-        assert!(text.contains("$\\alpha^{2}$") && text.contains("\nfrac(1, 2)\n") && text.contains("$\\sqrt{x}$"));
-        assert_eq!(&text[..caret.start], "Let $\\alpha^{2}$ and $frac(a, b)$.\n\n$$\nfrac(1, 2)\n");
+        assert!(text.contains("$\\alpha^{2}$") && text.contains("\n1/2\n") && text.contains("$\\sqrt{x}$"));
+        assert_eq!(&text[..caret.start], "Let $\\alpha^{2}$ and $@(a+b)/2$.\n\n$$\n1/2\n");
         // A selection: the formulas it touches.
         let (text, _, r) = run(src, 0..10);
-        assert!(text.starts_with("Let $alpha^2$") && text.contains("\\frac{1}{2}"), "{text}");
+        assert!(text.starts_with("Let $@alpha^2$") && text.contains("\\frac{1}{2}"), "{text}");
         assert_eq!(r.0, 1);
         // One undo step.
         let mut buf = Buffer::new(src);
@@ -2280,7 +2280,10 @@ mod tests {
         assert_eq!(buf.text(), src);
         // Unknown commands: that formula stays, the others convert.
         let (text, _, r) = run("$\\foo{x}$ and\n\n$$\n\\beta_{1}\n$$", 11..11);
-        assert_eq!((text.as_str(), r), ("$\\foo{x}$ and\n\n$$\nbeta_1\n$$", (1, vec!["\\foo".to_owned()])));
+        assert_eq!(
+            (text.as_str(), r),
+            ("$\\foo{x}$ and\n\n$$\n@beta_1\n$$", (1, vec!["\\foo has no Rin math".to_owned()]))
+        );
     }
 
     #[test]

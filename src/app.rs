@@ -1715,7 +1715,7 @@ fn on_menu(ui: Ui, id: &str) {
             let msg = match (n, unknown.as_slice()) {
                 (0, []) => "No LaTeX math to convert here.".to_owned(),
                 (_, []) => done.trim_end().to_owned(),
-                (_, cmds) => format!("{done}Left as written: no Typst for {}.", cmds.join(", ")),
+                (_, problems) => format!("{done}Left as written: {}.", problems.join("; ")),
             };
             flash(ui, msg);
         }

@@ -13,7 +13,7 @@ use crate::ast::{Block, BlockKind, DefItem, Document, Inline, InlineKind};
 
 pub use rinc::math::{Diagnostic, library};
 
-fn mode(display: bool) -> Mode {
+pub(crate) fn mode(display: bool) -> Mode {
     if display { Mode::Display } else { Mode::Inline }
 }
 

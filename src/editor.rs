@@ -550,7 +550,7 @@ impl Editor {
         done
     }
 
-    /// Rewrites LaTeX formulas as Typst math (see `edit::convert_latex_math`).
+    /// Rewrites LaTeX formulas as Rin math (see `edit::convert_latex_math`).
     pub fn convert_latex_math(&mut self) -> (usize, Vec<String>) {
         self.sync_selection();
         self.parse();
