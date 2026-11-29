@@ -1,5 +1,5 @@
-//! Colors in Rin's color tags, `{red}…{/}`: CSS names, `#rgb`, `#rgba`,
-//! `#rrggbb`, `#rrggbbaa`, `rgb(r, g, b)` and `rgba(r, g, b, a)`.
+//! Colors in Rin's color tags, `{red}…{/}`: a CSS color name in lower case,
+//! `#rrggbb`, or `#rrggbbaa` for one partly transparent.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Color {
@@ -16,61 +16,24 @@ impl Color {
 
     /// The color `s` writes; `None` if it is not one.
     pub fn parse(s: &str) -> Option<Self> {
-        let s = s.trim();
-        if let Some(hex) = s.strip_prefix('#') {
-            return hex_color(hex);
-        }
-        let lower = s.to_ascii_lowercase();
-        match lower.strip_prefix("rgba(").or_else(|| lower.strip_prefix("rgb(")) {
-            Some(args) => rgb_function(args.strip_suffix(')')?),
-            None => named(&lower),
+        match s.strip_prefix('#') {
+            Some(hex) => hex_color(hex),
+            None => named(s),
         }
     }
 }
 
-/// `rgb`, `rgba`, `rrggbb` or `rrggbbaa` in hex digits.
+/// `rrggbb` or `rrggbbaa` in hex digits.
 fn hex_color(hex: &str) -> Option<Color> {
-    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !matches!(hex.len(), 6 | 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let short = |i: usize| u8::from_str_radix(&hex[i..=i], 16).ok().map(|d| d * 17);
-    let long = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
-    let (r, g, b, a) = match hex.len() {
-        3 => (short(0)?, short(1)?, short(2)?, 255),
-        4 => (short(0)?, short(1)?, short(2)?, short(3)?),
-        6 => (long(0)?, long(2)?, long(4)?, 255),
-        8 => (long(0)?, long(2)?, long(4)?, long(6)?),
-        _ => return None,
-    };
-    Some(Color { r, g, b, a })
+    let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    let a = if hex.len() == 8 { byte(6)? } else { 255 };
+    Some(Color { r: byte(0)?, g: byte(2)?, b: byte(4)?, a })
 }
 
-/// The arguments of `rgb(…)` or `rgba(…)`: three channels, 0–255 or a
-/// percentage, and an optional alpha, 0–1 or a percentage.
-fn rgb_function(args: &str) -> Option<Color> {
-    let parts: Vec<&str> = args.split(',').map(str::trim).collect();
-    let percent = |p: &str| -> Option<Option<u8>> {
-        let Some(pct) = p.strip_suffix('%') else { return Some(None) };
-        let v: f64 = pct.trim().parse().ok()?;
-        (0.0..=100.0).contains(&v).then(|| Some((v * 2.55).round() as u8))
-    };
-    let channel = |p: &str| match percent(p)? {
-        Some(v) => Some(v),
-        None => p.parse::<u8>().ok(),
-    };
-    let alpha = |p: &str| match percent(p)? {
-        Some(v) => Some(v),
-        None => p.parse::<f64>().ok().filter(|v| (0.0..=1.0).contains(v)).map(|v| (v * 255.0).round() as u8),
-    };
-    let a = match parts.len() {
-        3 => 255,
-        4 => alpha(parts[3])?,
-        _ => return None,
-    };
-    Some(Color { r: channel(parts[0])?, g: channel(parts[1])?, b: channel(parts[2])?, a })
-}
-
-/// The CSS color `name` (lower case) names.
+/// The CSS color `name` names.
 fn named(name: &str) -> Option<Color> {
     let i = NAMED.binary_search_by(|(n, _)| (*n).cmp(name)).ok()?;
     let v = NAMED[i].1;
@@ -239,31 +202,21 @@ mod tests {
     }
 
     #[test]
-    fn names_in_any_case() {
-        assert_eq!(Color::parse("Red"), Some(Color::rgb(255, 0, 0)));
+    fn names_in_lower_case() {
+        assert_eq!(Color::parse("red"), Some(Color::rgb(255, 0, 0)));
         assert_eq!(Color::parse("teal"), Some(Color::rgb(0, 128, 128)));
+        assert_eq!(Color::parse("Red"), None);
+        assert_eq!(Color::parse(" red"), None);
         assert_eq!(Color::parse("hello"), None);
     }
 
     #[test]
     fn hex_forms() {
-        assert_eq!(Color::parse("#e33"), Some(Color::rgb(0xee, 0x33, 0x33)));
-        assert_eq!(Color::parse("#e33a").map(|c| c.a), Some(0xaa));
         assert_eq!(Color::parse("#e03e3e"), Some(Color::rgb(0xe0, 0x3e, 0x3e)));
+        assert_eq!(Color::parse("#E03E3E"), Some(Color::rgb(0xe0, 0x3e, 0x3e)));
         assert_eq!(Color::parse("#e03e3e80").map(|c| c.a), Some(0x80));
-        assert_eq!(Color::parse("#e3"), None);
-        assert_eq!(Color::parse("#gg0000"), None);
-    }
-
-    #[test]
-    fn rgb_functions() {
-        assert_eq!(Color::parse("rgb(224, 62, 62)"), Some(Color::rgb(224, 62, 62)));
-        assert_eq!(Color::parse("RGB(224,62,62)"), Some(Color::rgb(224, 62, 62)));
-        assert_eq!(Color::parse("rgba(0, 0, 0, 0.5)").map(|c| c.a), Some(128));
-        assert_eq!(Color::parse("rgba(0, 0, 0, 100%)").map(|c| c.a), Some(255));
-        assert_eq!(Color::parse("rgb(100%, 0%, 0%)"), Some(Color::rgb(255, 0, 0)));
-        assert_eq!(Color::parse("rgb(256, 0, 0)"), None);
-        assert_eq!(Color::parse("rgba(0, 0, 0, 2)"), None);
-        assert_eq!(Color::parse("rgb(1, 2)"), None);
+        for other in ["#e33", "#e33a", "#e3", "#gg0000", "rgb(224, 62, 62)"] {
+            assert_eq!(Color::parse(other), None, "{other}");
+        }
     }
 }

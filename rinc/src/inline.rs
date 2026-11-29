@@ -643,7 +643,7 @@ mod tests {
 
     #[test]
     fn colors() {
-        assert_eq!(p("{red}a *b*{/} {bg:#ffff00}c{/}"), "<ff0000 a <em b>> <bgffff00 c>");
+        assert_eq!(p("{red}a *b*{/} {bg:#ffff00}c{/} {Red}d"), "<ff0000 a <em b>> <bgffff00 c> {Red}d");
         assert_eq!(p("{hello} {/} {red}open"), "{hello} {/} {red}open");
         assert_eq!(p("{blue}a {red}b{/} c{/}"), "<0000ff a <ff0000 b> c>");
     }
