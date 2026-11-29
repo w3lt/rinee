@@ -277,15 +277,6 @@ pub enum InlineKind {
     Text(String),
     /// A backslash escape; the span covers the backslash too.
     Escape(char),
-    /// `:tada:`, a GitHub emoji shortcode: the emoji it names. Also the
-    /// tags of a `<q>`: the quotation marks a browser draws for them.
-    Emoji(String),
-    /// `<a name="x"></a>` (or `id`), as READMEs mark a place for `#x`
-    /// links: nothing to see; the links go to its heading.
-    Anchor(String),
-    /// An HTML tag that styles nothing rinee draws (`<span>`, `<small>`,
-    /// `<abbr>`…), around text that shows as it is: hidden.
-    Tag,
     SoftBreak,
     HardBreak,
     Code {
@@ -300,12 +291,6 @@ pub enum InlineKind {
     Strong(Vec<Inline>),
     Strike(Vec<Inline>),
     Highlight(Vec<Inline>),
-    /// `<u>` or `<ins>`, which Markdown has no marker for.
-    Underline(Vec<Inline>),
-    /// `<kbd>`: a key to press.
-    Kbd(Vec<Inline>),
-    /// `<!-- … -->` in running text: a note to the writer, not exported.
-    Comment,
     /// `~sub~`
     Sub(Vec<Inline>),
     /// `^sup^`
@@ -333,12 +318,6 @@ pub enum InlineKind {
     Ref(String),
     /// `[^id]`
     FootnoteRef(String),
-    /// `^[text]`: a footnote written where it is referenced. Its `id`, `^1`,
-    /// `^2`, … in reading order, can't clash with a written one.
-    Note {
-        id: String,
-        content: Vec<Inline>,
-    },
 }
 
 impl Inline {
@@ -348,8 +327,6 @@ impl Inline {
             | InlineKind::Strong(c)
             | InlineKind::Strike(c)
             | InlineKind::Highlight(c)
-            | InlineKind::Underline(c)
-            | InlineKind::Kbd(c)
             | InlineKind::Sub(c)
             | InlineKind::Sup(c)
             | InlineKind::Color { children: c, .. }
@@ -365,8 +342,6 @@ impl Inline {
             | InlineKind::Strong(c)
             | InlineKind::Strike(c)
             | InlineKind::Highlight(c)
-            | InlineKind::Underline(c)
-            | InlineKind::Kbd(c)
             | InlineKind::Sub(c)
             | InlineKind::Sup(c)
             | InlineKind::Color { children: c, .. }
@@ -383,8 +358,6 @@ pub fn plain_text(inlines: &[Inline]) -> String {
         match &i.kind {
             InlineKind::Text(t) => out.push_str(t),
             InlineKind::Escape(c) => out.push(*c),
-            InlineKind::Emoji(e) => out.push_str(e),
-            InlineKind::Comment | InlineKind::Anchor(_) | InlineKind::Tag => {}
             InlineKind::SoftBreak | InlineKind::HardBreak => out.push(' '),
             InlineKind::Code { code, .. } => out.push_str(code),
             InlineKind::Math { math, .. } => out.push_str(math),

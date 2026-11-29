@@ -723,24 +723,6 @@ impl Renderer<'_> {
                 self.out.push_str("</span>");
             }
             InlineKind::Text(_) | InlineKind::SoftBreak => self.run(span, ""),
-            // The shortcode by the caret, else the emoji (drawn from the
-            // attribute, the source kept in the view).
-            InlineKind::Emoji(e) => {
-                let _ = write!(self.out, "<span class=\"i emoji{}\" data-emoji=\"{}\">", self.on(&span), escape(e));
-                self.run(span, "mk");
-                self.out.push_str("</span>");
-            }
-            // Its tag, a marker away from the caret.
-            InlineKind::Anchor(_) | InlineKind::Tag => {
-                let _ = write!(self.out, "<span class=\"i anchor{}\">", self.on(&span));
-                self.run(span, "mk");
-                self.out.push_str("</span>");
-            }
-            InlineKind::Comment => {
-                self.out.push_str("<span class=\"i comment\">");
-                self.run(span, "");
-                self.out.push_str("</span>");
-            }
             InlineKind::Escape(_) => {
                 let _ = write!(self.out, "<span class=\"i esc{}\">", self.on(&span));
                 self.run(span.start..span.start + 1, "mk");
@@ -810,8 +792,6 @@ impl Renderer<'_> {
             InlineKind::Strong(_) => self.element("strong", "", i, ""),
             InlineKind::Strike(_) => self.element("s", "", i, ""),
             InlineKind::Highlight(_) => self.element("mark", "", i, ""),
-            InlineKind::Underline(_) => self.element("u", "", i, ""),
-            InlineKind::Kbd(_) => self.element("kbd", "", i, ""),
             InlineKind::Sub(_) => self.element("sub", "", i, ""),
             InlineKind::Sup(_) => self.element("sup", "", i, ""),
             InlineKind::Color { color, background, .. } => {
@@ -880,7 +860,7 @@ impl Renderer<'_> {
                 }
             },
             // Away from the caret it reads as its number, its text on hover.
-            InlineKind::FootnoteRef(id) | InlineKind::Note { id, .. } => match self.res.footnote(id) {
+            InlineKind::FootnoteRef(id) => match self.res.footnote(id) {
                 NoteTarget::Missing => {
                     let _ = write!(
                         self.out,

@@ -524,8 +524,6 @@ impl<'a> Writer<'a> {
                 let at_start = self.at_line_start();
                 self.out.push_str(&escape_text(c.encode_utf8(&mut b), at_start));
             }
-            InlineKind::Emoji(e) => self.out.push_str(e),
-            InlineKind::Comment | InlineKind::Anchor(_) | InlineKind::Tag => {}
             InlineKind::SoftBreak => self.out.push(' '),
             InlineKind::HardBreak => self.out.push_str("#linebreak();"),
             InlineKind::Code { code, .. } => {
@@ -538,8 +536,6 @@ impl<'a> Writer<'a> {
             InlineKind::Strong(c) => self.wrap("#strong[", c),
             InlineKind::Strike(c) => self.wrap("#strike[", c),
             InlineKind::Highlight(c) => self.wrap("#highlight(fill: rgb(\"#fff3a3\"))[", c),
-            InlineKind::Underline(c) => self.wrap("#underline[", c),
-            InlineKind::Kbd(c) => self.wrap("#rinee-kbd[", c),
             InlineKind::Sub(c) => self.wrap("#sub[", c),
             InlineKind::Sup(c) => self.wrap("#super[", c),
             InlineKind::Color { color: col, background, children } => {
@@ -581,11 +577,6 @@ impl<'a> Writer<'a> {
                 let _ = write!(self.out, "#box({});", self.image(url, alt, attrs));
             }
             InlineKind::Ref(label) => self.reference(label),
-            InlineKind::Note { content, .. } => {
-                self.out.push_str("#footnote[");
-                self.inlines(content);
-                self.out.push_str("];");
-            }
             InlineKind::FootnoteRef(id) => {
                 if let Some((&name, &blocks)) = self.footnotes.get_key_value(id.as_str())
                     && !self.open_notes.contains(&name)
@@ -815,15 +806,6 @@ const PREAMBLE: &str = r##"#set par(justify: true, leading: 0.7em, spacing: 1.2e
   let w = measure(image(data)).width
   block(above: 1.2em, below: 1.2em, image(data, width: calc.min(w, size.width)))
 }))
-
-#let rinee-kbd(body) = box(
-  stroke: 0.5pt + luma(160),
-  radius: 2pt,
-  inset: (x: 3pt),
-  outset: (y: 2.5pt),
-  fill: luma(246),
-  text(size: 0.82em, font: "DejaVu Sans Mono", body),
-)
 
 #let rinee-rule() = align(center, line(length: 30%, stroke: 0.6pt + luma(170)))
 

@@ -55,8 +55,7 @@ pub fn numbering(doc: &Document) -> Numbering {
     cited.blocks(&doc.blocks);
     let number = |id: &str| cited.visited.iter().position(|&v| v == id).map_or(0, |i| i + 1);
     let written = (cited.notes.iter()).map(|(&id, &blocks)| (id, crate::ast::readable_blocks(blocks)));
-    let inline = (cited.inline_notes.iter()).map(|(&id, &content)| (id, crate::ast::plain_text(content)));
-    let footnotes = written.chain(inline).map(|(id, text)| (id.to_owned(), (number(id), text))).collect();
+    let footnotes = written.map(|(id, text)| (id.to_owned(), (number(id), text))).collect();
     c.out.footnotes = footnotes;
     c.out
 }
@@ -90,15 +89,13 @@ pub fn citation_keys(doc: &Document) -> Vec<String> {
 struct Cited<'a> {
     numbering: &'a Numbering,
     notes: HashMap<&'a str, &'a [Block]>,
-    /// `^[…]` notes, met as the walk reaches them.
-    inline_notes: HashMap<&'a str, &'a [Inline]>,
     visited: Vec<&'a str>,
     out: Vec<String>,
 }
 
 impl<'a> Cited<'a> {
     fn new(numbering: &'a Numbering) -> Self {
-        Self { numbering, notes: HashMap::new(), inline_notes: HashMap::new(), visited: Vec::new(), out: Vec::new() }
+        Self { numbering, notes: HashMap::new(), visited: Vec::new(), out: Vec::new() }
     }
 
     fn collect(&mut self, blocks: &'a [Block]) {
@@ -157,11 +154,6 @@ impl<'a> Cited<'a> {
                         self.visited.push(id);
                         self.blocks(note);
                     }
-                }
-                InlineKind::Note { id, content } => {
-                    self.visited.push(id);
-                    self.inline_notes.insert(id, content);
-                    self.inlines(content);
                 }
                 _ => self.inlines(i.children()),
             }

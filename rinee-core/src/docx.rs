@@ -369,9 +369,6 @@ struct Fmt {
     strike: bool,
     color: Option<String>,
     highlight: bool,
-    underline: bool,
-    /// A key: framed.
-    boxed: bool,
     shade: Option<String>,
     /// `subscript` or `superscript`.
     vert: Option<&'static str>,
@@ -978,10 +975,7 @@ impl<'a> Writer<'a> {
             f2
         };
         // Formulas, pictures and notes stand as objects before what follows.
-        if matches!(
-            i.kind,
-            InlineKind::Math { .. } | InlineKind::Image { .. } | InlineKind::Note { .. } | InlineKind::FootnoteRef(_)
-        ) {
+        if matches!(i.kind, InlineKind::Math { .. } | InlineKind::Image { .. } | InlineKind::FootnoteRef(_)) {
             self.quoter.skip(Some('\u{FFFC}'));
         }
         match &i.kind {
@@ -994,11 +988,6 @@ impl<'a> Writer<'a> {
                 self.quoter.skip(Some(*c));
                 run(&mut self.body, &c.to_string(), fmt);
             }
-            InlineKind::Emoji(e) => {
-                self.quoter.skip(e.chars().next_back());
-                run(&mut self.body, e, fmt);
-            }
-            InlineKind::Comment | InlineKind::Anchor(_) | InlineKind::Tag => {}
             InlineKind::SoftBreak => {
                 self.quoter.skip(Some(' '));
                 run(&mut self.body, " ", fmt);
@@ -1019,8 +1008,6 @@ impl<'a> Writer<'a> {
             InlineKind::Strong(c) => self.inlines(c, &with(&|f| f.bold = true)),
             InlineKind::Strike(c) => self.inlines(c, &with(&|f| f.strike = true)),
             InlineKind::Highlight(c) => self.inlines(c, &with(&|f| f.highlight = true)),
-            InlineKind::Underline(c) => self.inlines(c, &with(&|f| f.underline = true)),
-            InlineKind::Kbd(c) => self.inlines(c, &with(&|f| f.boxed = true)),
             InlineKind::Sub(c) => self.inlines(c, &with(&|f| f.vert = Some("subscript"))),
             InlineKind::Sup(c) => self.inlines(c, &with(&|f| f.vert = Some("superscript"))),
             InlineKind::Color { color, background, children } => {
@@ -1066,13 +1053,6 @@ impl<'a> Writer<'a> {
                 self.quoter.skip(text.chars().last());
                 run(&mut self.body, &text, fmt);
             }
-            // Word has no footnotes in footnotes: one there is left out.
-            InlineKind::Note { content, .. } if !self.in_note => {
-                self.in_note = true;
-                self.footnote(&[Block { kind: BlockKind::Paragraph(content.clone()), span: i.span.clone() }]);
-                self.in_note = false;
-            }
-            InlineKind::Note { .. } => {}
             InlineKind::FootnoteRef(id) => {
                 if let Some(blocks) = self.defs.get(id.as_str()).copied()
                     && !self.in_note
@@ -1223,13 +1203,6 @@ fn run(out: &mut String, text: &str, fmt: &Fmt) {
     }
     if fmt.highlight {
         props.push_str("<w:highlight w:val=\"yellow\"/>");
-    }
-    // After the highlight and before the shading, as Word's schema orders them.
-    if fmt.underline {
-        props.push_str("<w:u w:val=\"single\"/>");
-    }
-    if fmt.boxed {
-        props.push_str("<w:bdr w:val=\"single\" w:sz=\"4\" w:space=\"1\" w:color=\"A0A0A0\"/>");
     }
     if let Some(c) = &fmt.shade {
         let _ = write!(props, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{c}\"/>");

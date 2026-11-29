@@ -12,15 +12,7 @@ pub fn export(src: &str, doc: &Document, image_url: &dyn Fn(&str) -> String) -> 
     let numbering = crate::refs::numbering(doc);
     // GitHub makes anchors of the headings as written: numbered.
     let slugs = crate::outline::slugs_with(doc, |start| numbering.blocks.get(&start).cloned()).into_iter().collect();
-    let w = Writer {
-        src,
-        doc,
-        image_url,
-        numbering,
-        slugs,
-        footnote_ids: footnote_ids(&doc.blocks),
-        notes: Default::default(),
-    };
+    let w = Writer { src, doc, image_url, numbering, slugs };
     let mut edits: Vec<(Span, String)> = Vec::new();
     crate::edit::each_inlines(&doc.blocks, &mut |inl| {
         for i in inl {
@@ -35,35 +27,7 @@ pub fn export(src: &str, doc: &Document, image_url: &dyn Fn(&str) -> String) -> 
         let at = doc.front_matter.as_ref().map_or(0, |f| f.span.end);
         edits.push((at..at, toc));
     }
-    let mut out = apply(src, 0..src.len(), edits);
-    // Notes written in place, as footnotes at the end.
-    let notes = w.notes.into_inner();
-    if !notes.is_empty() {
-        out.truncate(out.trim_end().len());
-        out.push('\n');
-        for (label, text) in notes.values() {
-            out.push_str(&format!("\n[^{label}]: {text}"));
-        }
-        out.push('\n');
-    }
-    out
-}
-
-/// The ids of the document's footnotes.
-fn footnote_ids(blocks: &[Block]) -> std::collections::HashSet<String> {
-    let mut ids = std::collections::HashSet::new();
-    for b in blocks {
-        match &b.kind {
-            BlockKind::FootnoteDef { id, blocks } => {
-                ids.insert(id.clone());
-                ids.extend(footnote_ids(blocks));
-            }
-            BlockKind::Quote(bs) | BlockKind::Container { blocks: bs, .. } => ids.extend(footnote_ids(bs)),
-            BlockKind::List(l) => l.items.iter().for_each(|it| ids.extend(footnote_ids(&it.blocks))),
-            _ => {}
-        }
-    }
-    ids
+    apply(src, 0..src.len(), edits)
 }
 
 /// Text for an HTML attribute value.
@@ -96,9 +60,6 @@ struct Writer<'a> {
     numbering: Numbering,
     /// Each heading's GitHub anchor, by where it starts.
     slugs: HashMap<usize, String>,
-    footnote_ids: std::collections::HashSet<String>,
-    /// Notes written in place, by number: their footnote label and text.
-    notes: std::cell::RefCell<std::collections::BTreeMap<usize, (String, String)>>,
 }
 
 impl Writer<'_> {
@@ -325,25 +286,12 @@ impl Writer<'_> {
                     None => self.src[i.span.clone()].to_owned(),
                 }
             }
-            // A note written in place becomes a footnote.
-            InlineKind::Note { id, content } => {
-                let n: usize = id.trim_start_matches('^').parse().unwrap_or(0);
-                let mut label = format!("note-{n}");
-                while self.footnote_ids.contains(&label) {
-                    label.push('x');
-                }
-                let text = self.children(content);
-                self.notes.borrow_mut().insert(n, (label.clone(), text));
-                format!("[^{label}]")
-            }
             // As GitHub reads math, when it converts.
             InlineKind::Math { math, .. } => match crate::to_latex::to_latex(math) {
                 Some(tex) => format!("$`{tex}`$"),
                 None => self.src[i.span.clone()].to_owned(),
             },
             InlineKind::Highlight(c) => tag("mark", "", c),
-            InlineKind::Underline(c) => tag("u", "", c),
-            InlineKind::Kbd(c) => tag("kbd", "", c),
             InlineKind::Sub(c) => tag("sub", "", c),
             InlineKind::Sup(c) => tag("sup", "", c),
             InlineKind::Color { color, background, children: c } => {

@@ -431,18 +431,6 @@ code.i {
 .i.esc > .mk {
   color: var(--muted);
 }
-kbd.i {
-  padding: 0.05em 0.35em;
-  border: 1px solid var(--faint);
-  border-bottom-width: 2px;
-  border-radius: 4px;
-  background: var(--code-bg);
-  font-family: var(--font-mono);
-  font-size: 0.82em;
-}
-.i.emoji:not(.on)::after {
-  content: attr(data-emoji);
-}
 /* `&copy;`: ©, by its source by the caret. */
 .i.ent:not(.on)::after {
   content: attr(data-char);
@@ -700,12 +688,6 @@ kbd.i {
 .i.hb.tag:not(.on)::after {
   content: "\A";
   white-space: pre;
-}
-
-/* Comments: notes to the writer, not exported. */
-.i.comment {
-  color: var(--muted);
-  font-size: 0.88em;
 }
 
 /* Footnotes, rules, front matter */

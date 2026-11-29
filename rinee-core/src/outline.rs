@@ -1,6 +1,6 @@
 //! The document's outline: its top-level headings.
 
-use crate::ast::{BlockKind, Document, Inline, InlineKind, plain_text};
+use crate::ast::{BlockKind, Document, plain_text};
 use crate::refs::Numbering;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,35 +41,7 @@ pub fn anchor_target(doc: &Document, anchor: &str) -> Option<usize> {
         BlockKind::Heading { label: Some(l), .. } if l == anchor => Some(b.span.start),
         _ => None,
     });
-    labelled
-        .or_else(|| slugs(doc).into_iter().find(|(_, s)| s == anchor).map(|(start, _)| start))
-        .or_else(|| html_anchors(doc).into_iter().find(|(_, n)| n == anchor).map(|(start, _)| start))
-}
-
-/// Each `<a name="…"></a>`, and the heading a link to it goes to: the
-/// one it is in, or else the next, as a reader sees it there.
-fn html_anchors(doc: &Document) -> Vec<(usize, String)> {
-    fn names(inlines: &[Inline], out: &mut Vec<String>) {
-        for i in inlines {
-            match &i.kind {
-                InlineKind::Anchor(name) => out.push(name.clone()),
-                _ => names(i.children(), out),
-            }
-        }
-    }
-    let mut found = Vec::new();
-    for (n, b) in doc.blocks.iter().enumerate() {
-        let mut here = Vec::new();
-        crate::edit::each_inlines(std::slice::from_ref(b), &mut |i| names(i, &mut here));
-        if here.is_empty() {
-            continue;
-        }
-        let heading = doc.blocks[n..].iter().find(|b| matches!(b.kind, BlockKind::Heading { .. }));
-        if let Some(h) = heading {
-            found.extend(here.into_iter().map(|name| (h.span.start, name)));
-        }
-    }
-    found
+    labelled.or_else(|| slugs(doc).into_iter().find(|(_, s)| s == anchor).map(|(start, _)| start))
 }
 
 /// Every name a `#anchor` link can use: the headings' labels and slugs.
@@ -78,7 +50,7 @@ pub fn anchors(doc: &Document) -> std::collections::HashSet<String> {
         BlockKind::Heading { label: Some(l), .. } => Some(l.clone()),
         _ => None,
     });
-    labels.chain(slugs(doc).into_iter().map(|(_, s)| s)).chain(html_anchors(doc).into_iter().map(|(_, n)| n)).collect()
+    labels.chain(slugs(doc).into_iter().map(|(_, s)| s)).collect()
 }
 
 /// Headings to offer for a `#` link being typed: their name (label or

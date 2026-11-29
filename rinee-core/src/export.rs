@@ -242,8 +242,6 @@ font:17px/1.6 'Iowan Old Style',Charter,Georgia,serif;color:#24292f}\
 .abstract{margin:1.5em 2em;font-size:.95em}.abstract-name{font-weight:bold;text-align:center;margin-bottom:.3em}\
 code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em}\
 .diagram{text-align:center;margin:1em 0}.diagram svg{max-width:100%;height:auto}\
-kbd{font:.8em ui-monospace,Menlo,Consolas,monospace;padding:.1em .4em;border:1px solid #d0d7de;\
-border-bottom-width:2px;border-radius:4px;background:#f6f8fa;color:#24292f}\
 img{max-width:100%}";
 
 struct Writer<'a> {
@@ -612,10 +610,7 @@ impl Writer<'_> {
 
     fn inline(&mut self, i: &Inline) {
         // Formulas, pictures and notes stand as objects before what follows.
-        if matches!(
-            i.kind,
-            InlineKind::Math { .. } | InlineKind::Image { .. } | InlineKind::Note { .. } | InlineKind::FootnoteRef(_)
-        ) {
+        if matches!(i.kind, InlineKind::Math { .. } | InlineKind::Image { .. } | InlineKind::FootnoteRef(_)) {
             self.quoter.skip(Some('\u{FFFC}'));
         }
         match &i.kind {
@@ -628,11 +623,6 @@ impl Writer<'_> {
                 self.quoter.skip(Some(*c));
                 self.out.push_str(&escape(&c.to_string()));
             }
-            InlineKind::Emoji(e) => {
-                self.quoter.skip(e.chars().next_back());
-                self.out.push_str(e);
-            }
-            InlineKind::Comment | InlineKind::Anchor(_) | InlineKind::Tag => {}
             InlineKind::SoftBreak => {
                 self.quoter.skip(Some(' '));
                 self.out.push('\n');
@@ -655,8 +645,6 @@ impl Writer<'_> {
             InlineKind::Strong(c) => self.element("strong", "", c),
             InlineKind::Strike(c) => self.element("s", "", c),
             InlineKind::Highlight(c) => self.element("mark", "", c),
-            InlineKind::Underline(c) => self.element("u", "", c),
-            InlineKind::Kbd(c) => self.element("kbd", "", c),
             InlineKind::Sub(c) => self.element("sub", "", c),
             InlineKind::Sup(c) => self.element("sup", "", c),
             InlineKind::Color { color, background, children } => {
@@ -696,11 +684,7 @@ impl Writer<'_> {
                     }
                 },
             },
-            InlineKind::FootnoteRef(id) | InlineKind::Note { id, .. } => {
-                if let InlineKind::Note { content, .. } = &i.kind {
-                    let note = Block { kind: BlockKind::Paragraph(content.clone()), span: i.span.clone() };
-                    self.defs.entry(id.clone()).or_insert_with(|| vec![note]);
-                }
+            InlineKind::FootnoteRef(id) => {
                 // The first reference is where the note's ↩ leads back to.
                 let (n, back) = match self.footnotes.iter().position(|f| f == id) {
                     Some(n) => (n + 1, String::new()),
