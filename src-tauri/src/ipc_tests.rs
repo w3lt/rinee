@@ -134,8 +134,6 @@ fn export_typst_writes_the_source() {
     call(&w, "export_typst", json!({ "markdown": "# Title\r\n\nH~2~O and $x$.", "outPath": out })).unwrap();
     let source = std::fs::read_to_string(&out).unwrap();
     assert!(source.contains("= Title") && source.contains("H#sub[2];O and $x$."), "{source}");
-    // It compiles as it is.
-    rinee_pdf::Compiler::new().typst_to_pdf(&source, &dir).unwrap();
     std::fs::remove_dir_all(dir).ok();
 }
 

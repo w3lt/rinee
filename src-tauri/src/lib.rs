@@ -179,7 +179,8 @@ async fn export_pdf(markdown: String, out_path: String) -> Result<Vec<String>, V
 /// Writes the Typst source the PDF is made from.
 #[tauri::command]
 fn export_typst(markdown: String, out_path: String) -> Result<(), String> {
-    let source = rinee_pdf::markdown_to_typst(&markdown);
+    let markdown = markdown.replace("\r\n", "\n").replace('\r', "\n");
+    let source = rinee_core::to_typst(&rinee_core::parse(&markdown));
     files::write_atomic(Path::new(&out_path), source.as_bytes())
 }
 
