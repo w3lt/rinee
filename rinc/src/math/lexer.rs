@@ -104,7 +104,13 @@ pub(crate) fn lex(src: &str, diags: &mut Vec<Diagnostic>) -> Vec<(Tok, Span)> {
                 }
                 _ => {
                     i += 1;
-                    diags.push(Diagnostic::error(start..i, "`\\` escapes ASCII punctuation only"));
+                    let mut d = Diagnostic::error(start..i, "`\\` escapes ASCII punctuation only");
+                    // A LaTeX habit: `\alpha` for `@alpha`.
+                    let word: String = src[i..].chars().take_while(char::is_ascii_alphabetic).collect();
+                    if library::named(&word).is_some() {
+                        d = d.help(format!("write `@{word}`"));
+                    }
+                    diags.push(d);
                     continue;
                 }
             },

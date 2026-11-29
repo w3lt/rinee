@@ -239,7 +239,7 @@ source it concerns, and many say what to write instead.
 |---|---|
 | a character other than ASCII outside text | error, naming the symbol to write |
 | `&`, `#`, `~`, `` ` `` | error |
-| `\` before something other than ASCII punctuation | error |
+| `\` before something other than ASCII punctuation | error; `\alpha` says to write `@alpha` |
 | unclosed text, bracket or group; unmatched closing bracket | error |
 | `@(` closed by `]` or `}` | error |
 | an empty group `@()` | error |
@@ -367,6 +367,7 @@ v_"max" ⟶ (sub v "max")
 ≤ ⟶ error: write symbols by name; help: write `<=`
 a & b ⟶ error: `&` has no meaning in math; help: write `\&` for the character
 \a ⟶ error: `\` escapes ASCII punctuation only
+\alpha + 1 ⟶ error: `\` escapes ASCII punctuation only; help: write `@alpha`
 a\/b ⟶ (juxt a \/ b)
 \\ \^ \_ \@ \" \$ ⟶ (juxt \\ \^ \_ \@ \" \$)
 @ ⟶ error: `@` starts a name or a group; help: write `@alpha` or `@(…)`
