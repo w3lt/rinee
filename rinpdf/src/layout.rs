@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use crate::doc::{Align, Block, Document, Inline, Paper, Table};
 use crate::font::{Font, Shaped, Used};
-use crate::pdf::{self, FontFile, Info, Link, Page, hex, num};
+use crate::pdf::{self, FontFile, Info, Link, Mark, Page, hex, num};
 
 /// A4 and US Letter, in points.
 const A4: (f32, f32) = (595.28, 841.89);
@@ -44,8 +44,9 @@ pub fn document(doc: &Document) -> Vec<u8> {
     l.blocks(&doc.blocks);
     l.notes(&doc.notes);
     let info = Info { title: doc.title.clone(), author: doc.author.clone() };
+    let marks = std::mem::take(&mut l.marks);
     let (pages, fonts) = l.finish();
-    pdf::write(&pages, &fonts, size, &info)
+    pdf::write(&pages, &fonts, &marks, size, &info)
 }
 
 /// How a run of text is set.
@@ -229,6 +230,8 @@ struct Layout {
     tight: bool,
     /// The glyphs drawn so far, for the fonts to embed.
     used: Used,
+    /// The headings so far, for the outline.
+    marks: Vec<Mark>,
 }
 
 impl Layout {
@@ -244,6 +247,7 @@ impl Layout {
             marker: None,
             tight: false,
             used: Used::default(),
+            marks: Vec::new(),
         }
     }
 
@@ -321,6 +325,8 @@ impl Layout {
                 if self.y - size * LEADING - 3.0 * BODY * LEADING < MARGIN_Y {
                     self.new_page();
                 }
+                let (page, y) = (self.pages.len(), self.y);
+                self.marks.push(Mark { level: *level, title: plain(content), page, y });
                 self.paragraph(content, &Style::new(Font::Bold, size), Align::Left);
                 self.gap(size * 0.4);
             }
@@ -677,6 +683,27 @@ fn flush(content: &mut String, shown: &mut Vec<u8>) {
         content.push_str(&hex(shown));
         shown.clear();
     }
+}
+
+/// The text of `inlines`, without its styles; a footnote's number is left
+/// out.
+fn plain(inlines: &[Inline]) -> String {
+    let mut out = String::new();
+    for i in inlines {
+        match i {
+            Inline::Text(t) | Inline::Code(t) | Inline::Math(t) => out.push_str(t),
+            Inline::Break => out.push(' '),
+            Inline::Emph(c)
+            | Inline::Strong(c)
+            | Inline::Strike(c)
+            | Inline::Highlight(c)
+            | Inline::Sub(c)
+            | Inline::Sup(c) => out.push_str(&plain(c)),
+            Inline::Color { children, .. } | Inline::Link { children, .. } => out.push_str(&plain(children)),
+            Inline::Note(_) => {}
+        }
+    }
+    out
 }
 
 /// `text` in `style` as one word.

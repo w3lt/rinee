@@ -100,6 +100,15 @@ mod tests {
     }
 
     #[test]
+    fn its_headings_are_the_outline() {
+        let heading = |level, t: &str| Block::Heading { level, content: vec![Inline::Strong(text(t))] };
+        let doc = Document { blocks: vec![heading(1, "One"), heading(2, "Two")], ..Document::default() };
+        let pdf = String::from_utf8_lossy(&pdf(&doc)).into_owned();
+        assert!(pdf.contains("/Type /Outlines /First"));
+        assert!(pdf.contains("/Title <FEFF004F006E0065>"), "One, without its bold");
+    }
+
+    #[test]
     fn long_text_flows_onto_more_pages() {
         let doc = Document { blocks: vec![Block::Paragraph(text(&"word ".repeat(20_000)))], ..Document::default() };
         let text = String::from_utf8_lossy(&pdf(&doc)).into_owned();
