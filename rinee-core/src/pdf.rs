@@ -1,0 +1,255 @@
+//! The PDF of a document, set by rinpdf: rinee's tree lowered to rinpdf's
+//! document, numbered as the editor numbers it.
+
+use std::collections::HashMap;
+
+use rinpdf::doc as pdf;
+
+use crate::ast::*;
+use crate::refs::{self, Numbering};
+
+/// The PDF of `doc`.
+pub fn to_pdf(doc: &Document) -> Vec<u8> {
+    rinpdf::pdf(&lower(doc))
+}
+
+/// `doc` as rinpdf's document.
+pub fn lower(doc: &Document) -> pdf::Document {
+    let fm = doc.front_matter.as_ref();
+    let get = |key| fm.and_then(|f| f.get(key)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+    let paper = match get("paper").map(|p| p.to_ascii_lowercase()).as_deref() {
+        Some("letter" | "us-letter") => pdf::Paper::Letter,
+        _ => pdf::Paper::A4,
+    };
+    let numbering = refs::numbering(doc);
+    let mut defs = HashMap::new();
+    footnote_defs(&doc.blocks, &mut defs);
+    let l = Lower { numbering: &numbering };
+    // The footnotes in the order the text refers to them.
+    let count = numbering.footnotes.values().map(|(n, _)| *n).max().unwrap_or(0);
+    let mut notes = vec![Vec::new(); count];
+    for (id, (n, _)) in &numbering.footnotes {
+        if let (Some(blocks), Some(slot)) = (defs.get(id.as_str()), n.checked_sub(1).and_then(|i| notes.get_mut(i))) {
+            *slot = l.blocks(blocks);
+        }
+    }
+    pdf::Document {
+        title: get("title"),
+        subtitle: get("subtitle"),
+        author: get("author"),
+        date: get("date"),
+        paper,
+        blocks: l.blocks(&doc.blocks),
+        notes,
+    }
+}
+
+/// Each footnote's text, by id, wherever it is defined.
+fn footnote_defs<'a>(blocks: &'a [Block], out: &mut HashMap<&'a str, &'a [Block]>) {
+    for b in blocks {
+        match &b.kind {
+            BlockKind::FootnoteDef { id, blocks } => {
+                out.entry(id).or_insert(blocks);
+            }
+            BlockKind::Quote(inner) | BlockKind::Container { blocks: inner, .. } => footnote_defs(inner, out),
+            BlockKind::List(l) => l.items.iter().for_each(|it| footnote_defs(&it.blocks, out)),
+            BlockKind::DefList(items) => items.iter().flat_map(DefItem::parts).for_each(|bs| footnote_defs(bs, out)),
+            _ => {}
+        }
+    }
+}
+
+struct Lower<'a> {
+    numbering: &'a Numbering,
+}
+
+impl Lower<'_> {
+    /// How the block starting at `b` is numbered where it stands.
+    fn mark(&self, b: &Block) -> Option<&str> {
+        self.numbering.blocks.get(&b.span.start).map(String::as_str)
+    }
+
+    fn blocks(&self, blocks: &[Block]) -> Vec<pdf::Block> {
+        blocks.iter().filter_map(|b| self.block(b)).collect()
+    }
+
+    fn block(&self, b: &Block) -> Option<pdf::Block> {
+        Some(match &b.kind {
+            BlockKind::Paragraph(content) => pdf::Block::Paragraph(self.inlines(content)),
+            BlockKind::Heading { level, content, .. } => {
+                let mut text = self.inlines(content);
+                if let Some(n) = self.mark(b) {
+                    text.insert(0, pdf::Inline::Text(format!("{n} ")));
+                }
+                pdf::Block::Heading { level: *level, content: text }
+            }
+            BlockKind::Figure { image, .. } => {
+                let (path, alt) = match &image.kind {
+                    InlineKind::Image { url, alt, .. } => (url.clone(), alt.as_str()),
+                    _ => (String::new(), ""),
+                };
+                let caption = match (self.mark(b), alt.is_empty()) {
+                    (Some(m), false) => format!("{m}: {alt}"),
+                    (Some(m), true) => m.to_owned(),
+                    (None, _) => alt.to_owned(),
+                };
+                pdf::Block::Figure { path, caption: vec![pdf::Inline::Text(caption)] }
+            }
+            BlockKind::CodeBlock { code, .. } => pdf::Block::Code(code.clone()),
+            BlockKind::MathBlock { math, .. } => {
+                pdf::Block::Math { source: math.clone(), number: self.mark(b).map(str::to_owned) }
+            }
+            BlockKind::Quote(inner) => pdf::Block::Quote(self.blocks(inner)),
+            BlockKind::List(list) => {
+                let items = list.items.iter().enumerate().map(|(i, item)| {
+                    let marker = match (item.task, list.ordered) {
+                        (Some(true), _) => "[x]".to_owned(),
+                        (Some(false), _) => "[ ]".to_owned(),
+                        (None, true) => format!("{}.", list.start + i as u64),
+                        (None, false) => "•".to_owned(),
+                    };
+                    (marker, self.blocks(&item.blocks))
+                });
+                pdf::Block::List { tight: list.tight, items: items.collect() }
+            }
+            BlockKind::DefList(items) => pdf::Block::Definitions(
+                items
+                    .iter()
+                    .map(|item| {
+                        let defs = item.defs.iter().map(|d| self.blocks(&d.blocks)).collect();
+                        (self.inlines(item.term_inlines()), defs)
+                    })
+                    .collect(),
+            ),
+            BlockKind::Table(t) => {
+                let row = |cells: &[Cell]| -> Vec<Vec<pdf::Inline>> {
+                    cells
+                        .iter()
+                        .map(|c| if c.merge == Merge::None { self.inlines(&c.content) } else { Vec::new() })
+                        .collect()
+                };
+                let mut caption = self.mark(b).map(|m| vec![pdf::Inline::Text(m.to_owned())]);
+                if let Some(text) = &t.caption {
+                    let caption = caption.get_or_insert_with(Vec::new);
+                    if !caption.is_empty() {
+                        caption.push(pdf::Inline::Text(": ".into()));
+                    }
+                    caption.extend(self.inlines(text));
+                }
+                let aligns = t.aligns.iter().map(|a| match a {
+                    Align::None => pdf::Align::Left,
+                    Align::Center => pdf::Align::Center,
+                    Align::Right => pdf::Align::Right,
+                });
+                pdf::Block::Table(pdf::Table {
+                    aligns: aligns.collect(),
+                    header: row(&t.header),
+                    rows: t.rows.iter().map(|r| row(r)).collect(),
+                    caption,
+                })
+            }
+            BlockKind::Container { kind, title, blocks, .. } => {
+                let name = self.mark(b).unwrap_or(kind.display_name());
+                let mut heading = vec![pdf::Inline::Text(name.to_owned())];
+                if !title.is_empty() {
+                    heading.push(pdf::Inline::Text(" — ".into()));
+                    heading.extend(self.inlines(title));
+                }
+                pdf::Block::Callout { heading, blocks: self.blocks(blocks) }
+            }
+            // Footnotes are set after the text.
+            BlockKind::FootnoteDef { .. } => return None,
+            BlockKind::ThematicBreak => pdf::Block::Rule,
+            BlockKind::PageBreak => pdf::Block::PageBreak,
+        })
+    }
+
+    fn inlines(&self, inlines: &[Inline]) -> Vec<pdf::Inline> {
+        inlines.iter().map(|i| self.inline(i)).collect()
+    }
+
+    fn inline(&self, i: &Inline) -> pdf::Inline {
+        let text = |t: String| pdf::Inline::Text(t);
+        match &i.kind {
+            InlineKind::Text(t) => text(t.clone()),
+            InlineKind::Escape(c) => text(c.to_string()),
+            InlineKind::SoftBreak => text(" ".into()),
+            InlineKind::HardBreak => pdf::Inline::Break,
+            InlineKind::Code { code, .. } => pdf::Inline::Code(code.clone()),
+            InlineKind::Math { math, .. } => pdf::Inline::Math(math.clone()),
+            InlineKind::Emph(c) => pdf::Inline::Emph(self.inlines(c)),
+            InlineKind::Strong(c) => pdf::Inline::Strong(self.inlines(c)),
+            InlineKind::Strike(c) => pdf::Inline::Strike(self.inlines(c)),
+            InlineKind::Highlight(c) => pdf::Inline::Highlight(self.inlines(c)),
+            InlineKind::Sub(c) => pdf::Inline::Sub(self.inlines(c)),
+            InlineKind::Sup(c) => pdf::Inline::Sup(self.inlines(c)),
+            InlineKind::Color { color, background, children } => pdf::Inline::Color {
+                rgb: [color.r, color.g, color.b],
+                background: *background,
+                children: self.inlines(children),
+            },
+            InlineKind::Link { url, children, .. } => {
+                pdf::Inline::Link { url: url.clone(), children: self.inlines(children) }
+            }
+            // Images in text are not drawn yet: their alt text stands in.
+            InlineKind::Image { alt, .. } => pdf::Inline::Emph(vec![text(alt.clone())]),
+            InlineKind::Ref(label) => match self.numbering.targets.get(label) {
+                Some(t) => text(t.text.clone()),
+                None => text(format!("@{label}")),
+            },
+            InlineKind::FootnoteRef(id) => match self.numbering.footnotes.get(id) {
+                Some((n, _)) if *n > 0 => pdf::Inline::Note(*n),
+                _ => text(format!("[^{id}]")),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pdf::{Block as B, Inline as I};
+
+    fn lowered(src: &str) -> pdf::Document {
+        lower(&crate::parse(src))
+    }
+
+    fn t(s: &str) -> I {
+        I::Text(s.into())
+    }
+
+    #[test]
+    fn numbers_as_the_editor_does() {
+        let src = "---\nnumbering: true\npaper: letter\n---\n# A\n\n## B {#b}\n\nSee @b and @fig-cat.\n\n\
+                   ![Cat](cat.png){#fig-cat}\n\n$$\nx\n$$ {#eq}\n\n::: theorem Big\nIt holds.\n:::\n";
+        let doc = lowered(src);
+        assert_eq!(doc.paper, pdf::Paper::Letter);
+        assert_eq!(doc.blocks[0], B::Heading { level: 1, content: vec![t("1 "), t("A")] });
+        assert_eq!(doc.blocks[1], B::Heading { level: 2, content: vec![t("1.1 "), t("B")] });
+        assert_eq!(doc.blocks[2], B::Paragraph(vec![t("See "), t("Section 1.1"), t(" and "), t("Figure 1"), t(".")]));
+        assert_eq!(doc.blocks[3], B::Figure { path: "cat.png".into(), caption: vec![t("Figure 1: Cat")] });
+        assert_eq!(doc.blocks[4], B::Math { source: "x".into(), number: Some("(1)".into()) });
+        let B::Callout { heading, .. } = &doc.blocks[5] else { panic!("{:?}", doc.blocks[5]) };
+        assert_eq!(heading, &[t("Theorem 1"), t(" — "), t("Big")]);
+    }
+
+    #[test]
+    fn footnotes_follow_the_text_in_the_order_it_refers_to_them() {
+        let doc = lowered("[^b]: Second.\n\n[^a]: First.\n\nOne[^a] two[^b] none[^c].\n");
+        assert_eq!(
+            doc.blocks,
+            [B::Paragraph(vec![t("One"), I::Note(1), t(" two"), I::Note(2), t(" none"), t("[^c]"), t(".")])]
+        );
+        assert_eq!(doc.notes, [vec![B::Paragraph(vec![t("First.")])], vec![B::Paragraph(vec![t("Second.")])]]);
+    }
+
+    #[test]
+    fn the_front_matter_heads_the_pdf() {
+        let doc = lowered("---\ntitle: Plan\nauthor: Me\n---\nText\n");
+        assert_eq!(
+            (doc.title.as_deref(), doc.author.as_deref(), doc.paper),
+            (Some("Plan"), Some("Me"), pdf::Paper::A4)
+        );
+        assert!(to_pdf(&crate::parse("# Hi\n")).starts_with(b"%PDF"));
+    }
+}

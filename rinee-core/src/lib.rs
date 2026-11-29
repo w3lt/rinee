@@ -19,6 +19,7 @@ pub mod math;
 pub mod omml;
 pub mod outline;
 pub mod paste;
+pub mod pdf;
 pub mod quick_open;
 pub mod quotes;
 pub mod refs;

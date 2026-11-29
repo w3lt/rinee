@@ -158,7 +158,7 @@ Without the Tauri CLI, run `trunk serve` in one terminal and
 Export from the command line:
 
 ```sh
-cargo run --release -p rinpdf -- report.md report.pdf
+cargo run --release -p rinee-core --example pdf -- report.md report.pdf
 ```
 
 ## Layout
@@ -166,8 +166,8 @@ cargo run --release -p rinpdf -- report.md report.pdf
 | Crate | Role |
 |---|---|
 | `rinc` | The Rin compiler: reads Rin into a syntax tree that keeps where each part came from. No dependencies. |
-| `rinee-core` | Editing operations, live-view renderer, Typst export, on rinc's tree. Pure Rust, no I/O. |
-| `rinpdf` | Writes Rin documents as PDF in the standard PDF fonts. Depends only on rinc. |
+| `rinee-core` | Editing operations, live-view renderer, Typst and PDF export, on rinc's tree. Pure Rust, no I/O. |
+| `rinpdf` | Writes PDFs in the standard PDF fonts from a document model of its own, which rinee-core lowers Rin to. No dependencies. |
 | `rinee-ui` (root) | The editing surface: a Leptos app compiled to WebAssembly. |
 | `src-tauri` | The desktop app: files, menus, dialogs, export. |
 

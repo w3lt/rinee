@@ -1,0 +1,107 @@
+//! The document rinpdf sets: blocks of styled text, numbered and resolved
+//! by whatever read the source (rinee-core, for Rin).
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Document {
+    pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub author: Option<String>,
+    pub date: Option<String>,
+    pub paper: Paper,
+    pub blocks: Vec<Block>,
+    /// The footnotes, set after the text: `Inline::Note(n)` is the n-th,
+    /// counting from 1.
+    pub notes: Vec<Vec<Block>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Paper {
+    #[default]
+    A4,
+    /// US Letter.
+    Letter,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Block {
+    Paragraph(Vec<Inline>),
+    /// Level 1 to 6; a heading's number is part of its text.
+    Heading {
+        level: u8,
+        content: Vec<Inline>,
+    },
+    /// An image, not drawn yet: its path is shown, then its caption.
+    Figure {
+        path: String,
+        caption: Vec<Inline>,
+    },
+    Code(String),
+    /// A displayed formula, set as written, and its number ("(1)").
+    Math {
+        source: String,
+        number: Option<String>,
+    },
+    Quote(Vec<Block>),
+    /// Items and their markers ("•", "1.", "[x]"). A tight list has no
+    /// space after its items' paragraphs.
+    List {
+        tight: bool,
+        items: Vec<(String, Vec<Block>)>,
+    },
+    /// Terms and their definitions.
+    Definitions(Vec<(Vec<Inline>, Vec<Vec<Block>>)>),
+    Table(Table),
+    /// A callout or theorem: its heading ("Theorem 1 — Title") and content.
+    Callout {
+        heading: Vec<Inline>,
+        blocks: Vec<Block>,
+    },
+    Rule,
+    PageBreak,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Table {
+    pub aligns: Vec<Align>,
+    /// Cells, by row then column; a merged cell is empty.
+    pub header: Vec<Vec<Inline>>,
+    pub rows: Vec<Vec<Vec<Inline>>>,
+    /// Set under the table, with its number ("Table 1: …").
+    pub caption: Option<Vec<Inline>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Inline {
+    Text(String),
+    /// A line break.
+    Break,
+    Code(String),
+    /// A formula in the text, set as written.
+    Math(String),
+    Emph(Vec<Inline>),
+    Strong(Vec<Inline>),
+    Strike(Vec<Inline>),
+    Highlight(Vec<Inline>),
+    Sub(Vec<Inline>),
+    Sup(Vec<Inline>),
+    /// Text in a color, red, green and blue; or with it behind.
+    Color {
+        rgb: [u8; 3],
+        background: bool,
+        children: Vec<Inline>,
+    },
+    Link {
+        url: String,
+        children: Vec<Inline>,
+    },
+    /// The number of a footnote, raised.
+    Note(usize),
+}

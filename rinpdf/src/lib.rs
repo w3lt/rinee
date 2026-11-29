@@ -1,28 +1,34 @@
-//! rinpdf: writes Rin documents as PDF.
+//! rinpdf: writes documents as PDF, with no dependencies.
 //!
-//! It depends on nothing but rinc, which parses the Rin and has no
-//! dependencies itself. Text is set in PDF's standard Times and Courier, so
-//! no font is embedded; they hold the characters of Windows-1252, and others
-//! show as `?`. Images and Rin math are not drawn yet: a figure shows its
-//! path and caption, and a formula is set as written.
+//! It sets a [`doc::Document`]: blocks of styled text, numbered and
+//! resolved by whatever read the source (rinee-core, for Rin). Text is set
+//! in PDF's standard Times and Courier, so no font is embedded; they hold
+//! the characters of Windows-1252, and others show as `?`. Images and
+//! formulas are not drawn yet: a figure shows its path and caption, and a
+//! formula is set as written.
 
+pub mod doc;
 mod font;
 mod layout;
 mod pdf;
 
-/// The PDF of the Rin document `source`.
-pub fn pdf(source: &str) -> Vec<u8> {
-    let doc = rinc::parse(&source.replace("\r\n", "\n"));
-    layout::document(&doc)
+/// The PDF of `doc`.
+pub fn pdf(doc: &doc::Document) -> Vec<u8> {
+    layout::document(doc)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::doc::*;
     use super::*;
+
+    fn text(t: &str) -> Vec<Inline> {
+        vec![Inline::Text(t.into())]
+    }
 
     #[test]
     fn an_empty_document_is_one_blank_page() {
-        let pdf = pdf("");
+        let pdf = pdf(&Document::default());
         assert!(pdf.starts_with(b"%PDF-1.7\n"));
         assert!(pdf.ends_with(b"%%EOF\n"));
         assert_eq!(pdf.windows(10).filter(|w| w == b"/Type /Pag").count(), 2);
@@ -30,21 +36,48 @@ mod tests {
 
     #[test]
     fn writes_every_kind_of_block() {
-        let src = "---\ntitle: All\npaper: letter\n---\n# Head {#h}\n\nSee @h and @nowhere[^n].\n\n\
-                   ![A cat](cat.png)\n\n```rust\nfn main() {}\n```\n\n$$\nx^2\n$$ {#eq}\n\n> quoted\n\n\
-                   1. one\n2. [x] two\n\nTerm\n: meaning\n\n| a | b |\n|---|--:|\n| 1 | < |\n: Caption\n\n\
-                   ::: note Title\ninside\n:::\n\n---\n\n\\newpage\n\n[^n]: A note.\n";
-        let pdf = pdf(src);
+        let table = Table {
+            aligns: vec![Align::Left, Align::Right],
+            header: vec![text("a"), text("b")],
+            rows: vec![vec![text("1"), vec![]]],
+            caption: Some(text("Table 1: Caption")),
+        };
+        let blocks = vec![
+            Block::Heading { level: 1, content: text("Head") },
+            Block::Paragraph(vec![
+                Inline::Strong(text("bold")),
+                Inline::Link { url: "https://example.com".into(), children: text("link") },
+                Inline::Note(1),
+            ]),
+            Block::Figure { path: "cat.png".into(), caption: text("Figure 1: A cat") },
+            Block::Code("fn main() {}".into()),
+            Block::Math { source: "x^2".into(), number: Some("(1)".into()) },
+            Block::Quote(vec![Block::Paragraph(text("quoted"))]),
+            Block::List { tight: true, items: vec![("1.".into(), vec![Block::Paragraph(text("one"))])] },
+            Block::Definitions(vec![(text("Term"), vec![vec![Block::Paragraph(text("meaning"))]])]),
+            Block::Table(table),
+            Block::Callout { heading: text("Note"), blocks: vec![Block::Paragraph(text("inside"))] },
+            Block::Rule,
+            Block::PageBreak,
+        ];
+        let doc = Document {
+            title: Some("All".into()),
+            paper: Paper::Letter,
+            blocks,
+            notes: vec![vec![Block::Paragraph(text("A note."))]],
+            ..Document::default()
+        };
+        let pdf = pdf(&doc);
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("/MediaBox [0 0 612 792]"));
         assert!(text.contains("/Count 2"), "the page break starts a second page");
-        assert!(pdf.ends_with(b"%%EOF\n"));
+        assert!(text.contains("/URI <68747470"), "the link is clickable");
     }
 
     #[test]
     fn long_text_flows_onto_more_pages() {
-        let src = "word ".repeat(20_000);
-        let text = String::from_utf8_lossy(&pdf(&src)).into_owned();
+        let doc = Document { blocks: vec![Block::Paragraph(text(&"word ".repeat(20_000)))], ..Document::default() };
+        let text = String::from_utf8_lossy(&pdf(&doc)).into_owned();
         let pages: usize = text.split("/Count ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
         assert!(pages > 10, "{pages} pages");
     }
