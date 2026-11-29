@@ -7,6 +7,9 @@ pub struct Document {
     pub subtitle: Option<String>,
     pub author: Option<String>,
     pub date: Option<String>,
+    /// Under the title: its heading ("Abstract", in the document's
+    /// language) and text.
+    pub abstract_: Option<(String, Vec<Inline>)>,
     /// The language the text is in, such as `en` or `pt-BR`.
     pub lang: Option<String>,
     pub paper: Paper,

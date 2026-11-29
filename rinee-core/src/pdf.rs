@@ -69,6 +69,11 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
         subtitle: get("subtitle"),
         author: get("author"),
         date: get("date"),
+        // Plain text, as the other exports take it.
+        abstract_: get("abstract").map(|a| {
+            let text = Quoter::new(quotes).text(&a);
+            (crate::locale::of(doc).abstract_.to_owned(), vec![pdf::Inline::Text(text)])
+        }),
         lang: get("lang"),
         paper,
         font_size,
@@ -313,6 +318,13 @@ mod tests {
 
     fn t(s: &str) -> I {
         I::Text(s.into())
+    }
+
+    #[test]
+    fn the_abstract_has_a_heading_in_the_language() {
+        let doc = lowered("---\nlang: de\nabstract: Kurz \"gesagt\".\n---\n");
+        assert_eq!(doc.abstract_, Some(("Zusammenfassung".into(), vec![t("Kurz „gesagt“.")])));
+        assert_eq!(lowered("---\nabstract:  \n---\n").abstract_, None);
     }
 
     #[test]
