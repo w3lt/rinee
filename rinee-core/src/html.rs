@@ -372,15 +372,6 @@ impl Renderer<'_> {
         };
         let _ = write!(self.out, "<{tag} class=\"{base} {class}{}\"{extra}{spell}>", self.on(&b.span));
         match &b.kind {
-            // A setext heading's underline, a line of its own, is hidden
-            // with the break before it.
-            BlockKind::Heading { content: inl, .. }
-                if let Some(under) =
-                    inl.last().and_then(|i| self.src[i.span.end..b.span.end].find('\n').map(|n| i.span.end + n)) =>
-            {
-                self.inlines(inl, b.span.start..under, Gap::Marker);
-                self.gap(under..b.span.end, Gap::MarkerLines);
-            }
             BlockKind::Paragraph(inl) | BlockKind::Heading { content: inl, .. } => {
                 self.inlines(inl, b.span.clone(), Gap::Marker);
             }
