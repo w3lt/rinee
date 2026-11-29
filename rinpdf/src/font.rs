@@ -225,6 +225,7 @@ impl Used {
                     descriptor: font.descriptor(),
                     widths: originals.iter().map(|&g| font.advance(g)).collect(),
                     text: used.text.iter().map(|(&code, text)| (code, text.clone())).collect(),
+                    cff: data.starts_with(b"OTTO"),
                     data,
                 }
             })

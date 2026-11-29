@@ -54,7 +54,7 @@ pub struct Info {
     pub author: Option<String>,
 }
 
-/// A TrueType font embedded in the PDF, its glyphs numbered from 0: the
+/// An OpenType font embedded in the PDF, its glyphs numbered from 0: the
 /// numbers page content shows them by.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontFile {
@@ -69,6 +69,8 @@ pub struct FontFile {
     pub text: Vec<(u16, String)>,
     /// The font file.
     pub data: Vec<u8>,
+    /// Whether its glyphs are CFF outlines (`.otf`) rather than TrueType.
+    pub cff: bool,
 }
 
 /// A font's measures and kind; lengths in thousandths of the font size.
@@ -272,8 +274,9 @@ impl Writer {
     }
 
     /// `font` as the objects from `id` on: a Type 0 font showing glyphs by
-    /// their two-byte numbers, its TrueType CID font, descriptor, file and
-    /// the map from glyphs to text.
+    /// their two-byte numbers, its CID font, descriptor, file and the map
+    /// from glyphs to text. A CFF font's CIDs are its glyph numbers, as the
+    /// subsetter writes it; a TrueType font maps them as they are.
     fn font(&mut self, id: usize, font: &FontFile) {
         let (cid, descriptor, file, text) = (id + 1, id + 2, id + 3, id + 4);
         let name = &font.name;
@@ -285,12 +288,17 @@ impl Writer {
             ),
         );
         let widths: Vec<String> = font.widths.iter().map(|&w| num(w)).collect();
+        let (subtype, gids, file_key) = if font.cff {
+            ("CIDFontType0", "", "FontFile3")
+        } else {
+            ("CIDFontType2", " /CIDToGIDMap /Identity", "FontFile2")
+        };
         self.object(
             cid,
             &format!(
-                "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} \
+                "<< /Type /Font /Subtype /{subtype} /BaseFont /{name} \
                  /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
-                 /FontDescriptor {descriptor} 0 R /W [0 [{}]] /CIDToGIDMap /Identity >>",
+                 /FontDescriptor {descriptor} 0 R /W [0 [{}]]{gids} >>",
                 widths.join(" ")
             ),
         );
@@ -300,7 +308,7 @@ impl Writer {
             descriptor,
             &format!(
                 "<< /Type /FontDescriptor /FontName /{name} /Flags {} /FontBBox [{x0} {y0} {x1} {y1}] \
-                 /ItalicAngle {} /Ascent {} /Descent {} /CapHeight {} /StemV 80 /FontFile2 {file} 0 R >>",
+                 /ItalicAngle {} /Ascent {} /Descent {} /CapHeight {} /StemV 80 /{file_key} {file} 0 R >>",
                 d.flags,
                 num(d.italic_angle),
                 num(d.ascent),
@@ -308,7 +316,11 @@ impl Writer {
                 num(d.cap_height)
             ),
         );
-        self.stream(file, &format!(" /Length1 {}", font.data.len()), &font.data);
+        if font.cff {
+            self.stream(file, " /Subtype /OpenType", &font.data);
+        } else {
+            self.stream(file, &format!(" /Length1 {}", font.data.len()), &font.data);
+        }
         let cmap = to_unicode(&font.text);
         self.stream(text, "", cmap.as_bytes());
     }
@@ -424,6 +436,32 @@ mod tests {
     }
 
     #[test]
+    fn writes_a_cff_font_as_cid_font_type_0() {
+        let font = FontFile {
+            resource: "F6",
+            name: "AAAAAA+Cjk".into(),
+            descriptor: Descriptor {
+                flags: 6,
+                bbox: [0.0; 4],
+                italic_angle: 0.0,
+                ascent: 880.0,
+                descent: -120.0,
+                cap_height: 733.0,
+            },
+            widths: vec![1000.0],
+            text: vec![],
+            data: b"OTTO".to_vec(),
+            cff: true,
+        };
+        let pdf = write(&[Page::default()], &[font], &[], &[], (595.0, 842.0), &Info::default());
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Subtype /CIDFontType0 /BaseFont /AAAAAA+Cjk"));
+        assert!(text.contains("/W [0 [1000]] >>"), "no CIDToGIDMap");
+        assert!(text.contains("/FontFile3 7 0 R"));
+        assert!(text.contains("/Filter /FlateDecode /Subtype /OpenType >>"));
+    }
+
+    #[test]
     fn nests_the_outline_by_level() {
         let mark = |level, title: &str, page| Mark { level, title: title.into(), page, y: 700.0 };
         let marks = [mark(1, "A", 0), mark(2, "B", 0), mark(3, "C", 1), mark(2, "D", 1), mark(1, "E", 1)];
@@ -465,6 +503,7 @@ mod tests {
             widths: vec![500.0, 600.0],
             text: vec![(1, "H".into())],
             data: b"\x00\x01binary\xff".to_vec(),
+            cff: false,
         };
         let pdf = write(
             &[page.clone(), page],
