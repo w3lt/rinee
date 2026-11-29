@@ -7,6 +7,8 @@ pub struct Document {
     pub subtitle: Option<String>,
     pub author: Option<String>,
     pub date: Option<String>,
+    /// The language the text is in, such as `en` or `pt-BR`.
+    pub lang: Option<String>,
     pub paper: Paper,
     /// The size of the text, in points (11 if none); headings, code and
     /// notes are set in proportion.

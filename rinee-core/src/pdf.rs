@@ -65,6 +65,7 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
         subtitle: get("subtitle"),
         author: get("author"),
         date: get("date"),
+        lang: get("lang"),
         paper,
         font_size,
         blocks: l.blocks(&doc.blocks),
@@ -308,6 +309,7 @@ mod tests {
         let doc = lowered(src);
         assert_eq!(doc.paper, pdf::Paper::Letter);
         assert_eq!(doc.font_size, None);
+        assert_eq!((doc.lang, lowered("---\nlang: vi\n---\n").lang), (None, Some("vi".into())));
         assert_eq!(lowered("---\nfontsize: 12pt\n---\n").font_size, Some(12.0));
         assert_eq!(lowered("---\nfontsize: 40\n---\n").font_size, None, "out of range");
         let blocks: Vec<&B> = doc.blocks.iter().filter(|b| !matches!(b, B::Anchor(_))).collect();

@@ -48,7 +48,7 @@ pub fn document(doc: &Document) -> Vec<u8> {
     l.notes = doc.notes.clone();
     l.blocks(&doc.blocks);
     l.leftover_notes();
-    let info = Info { title: doc.title.clone(), author: doc.author.clone() };
+    let info = Info { title: doc.title.clone(), author: doc.author.clone(), lang: doc.lang.clone() };
     let marks = std::mem::take(&mut l.marks);
     let images = std::mem::take(&mut l.images);
     let (pages, fonts) = l.finish();
