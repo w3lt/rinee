@@ -42,7 +42,18 @@ pub fn document(doc: &Document) -> Vec<u8> {
             l.text_line(v, &Style::new(Font::Regular, size), Align::Center);
         }
     }
-    if doc.title.is_some() {
+    if let Some((heading, text)) = &doc.abstract_ {
+        l.gap(1.2 * body);
+        l.text_line(heading, &Style::new(Font::Bold, body), Align::Center);
+        // Justified, smaller, in a narrower column.
+        let inset = (l.right - l.left) * 0.075;
+        (l.left, l.right) = (l.left + inset, l.right - inset);
+        let mut words = Words::default();
+        inlines(text, &Style::new(Font::Regular, body * 0.92), &mut words);
+        l.set(&words.out, body * 0.92, Align::Left, true);
+        (l.left, l.right) = (l.left - inset, l.right + inset);
+    }
+    if doc.title.is_some() || doc.abstract_.is_some() {
         l.gap(3.0 * GAP);
     }
     l.notes = doc.notes.clone();
