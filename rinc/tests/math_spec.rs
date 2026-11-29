@@ -1,0 +1,97 @@
+//! Runs every test case listed in `spec/math.md`.
+
+use rinc::math::{Mode, Severity, parse};
+
+const SPEC: &str = include_str!("../spec/math.md");
+
+/// The lines of the spec's test-case block.
+fn cases() -> Vec<&'static str> {
+    let (_, tail) = SPEC.split_once("## Test cases").expect("a test-case section");
+    let (_, block) = tail.split_once("```text\n").expect("a test-case block");
+    let (block, _) = block.split_once("```").expect("the block's end");
+    block.lines().filter(|l| !l.trim().is_empty()).collect()
+}
+
+fn check(case: &str) -> Result<(), String> {
+    let (src, want) = case.split_once(" ⟶ ").ok_or("no ⟶")?;
+    let src = src.replace('⏎', "\n");
+    let parsed = parse(&src, Mode::Display);
+    let first = |sev| parsed.diagnostics.iter().find(|d| d.severity == sev);
+    let describe = |d: &rinc::math::Diagnostic| match &d.help {
+        Some(h) => format!("{}; help: {h}", d.message),
+        None => d.message.clone(),
+    };
+    if let Some(want) = want.strip_prefix("error: ") {
+        return match first(Severity::Error) {
+            Some(d) if describe(d) == want => Ok(()),
+            Some(d) => Err(format!("error `{}`", describe(d))),
+            None => Err(format!("no error; parsed {}", parsed.formula.shape())),
+        };
+    }
+    if let Some(d) = first(Severity::Error) {
+        return Err(format!("error `{}`", describe(d)));
+    }
+    let (shape, warning) = match want.split_once("; warning: ") {
+        Some((s, w)) => (s, Some(w)),
+        None => (want, None),
+    };
+    let got = parsed.formula.shape();
+    if got != shape {
+        return Err(format!("parsed {got}"));
+    }
+    match (warning, first(Severity::Warning)) {
+        (None, None) => Ok(()),
+        (Some(w), Some(d)) if describe(d) == w => Ok(()),
+        (_, Some(d)) => Err(format!("warning `{}`", describe(d))),
+        (Some(_), None) => Err("no warning".into()),
+    }
+}
+
+#[test]
+fn spec_cases() {
+    let cases = cases();
+    assert!(cases.len() > 100, "only {} cases", cases.len());
+    let failures: Vec<String> =
+        cases.iter().filter_map(|c| check(c).err().map(|e| format!("  {c}\n    got: {e}"))).collect();
+    assert!(failures.is_empty(), "{} of {} cases fail:\n{}", failures.len(), cases.len(), failures.join("\n"));
+}
+
+#[test]
+fn inline_math_has_no_continued_lines() {
+    let p = parse("= x", Mode::Inline);
+    assert!(!p.is_ok());
+    assert!(parse("x = 1", Mode::Inline).is_ok());
+}
+
+#[test]
+fn spans_point_into_the_source() {
+    let src = "a + e^-x^2";
+    let p = parse(src, Mode::Inline);
+    let d = p.errors().next().unwrap();
+    assert_eq!(&src[d.span.clone()], "^");
+    let p = parse("@(x) + 1", Mode::Inline);
+    assert_eq!(p.diagnostics[0].span, 0..4);
+}
+
+#[test]
+fn needless_groups_can_be_dropped() {
+    use rinc::math::without_needless_groups as w;
+    assert_eq!(w("@(a)/@(b)", Mode::Inline), "a/b");
+    assert_eq!(w("@(a+b)/@(2)", Mode::Inline), "@(a+b)/2");
+    assert_eq!(w("@pi@(r)", Mode::Inline), "@pi r");
+    assert_eq!(w("x^@(-1)", Mode::Inline), "x^-1");
+    assert_eq!(w("x^@(+)y", Mode::Inline), "x^@(+)y");
+}
+
+#[test]
+fn any_cut_of_a_case_parses_without_panicking() {
+    for case in cases() {
+        let src = case.split_once(" ⟶ ").map_or(case, |(s, _)| s).replace('⏎', "\n");
+        for (i, _) in src.char_indices() {
+            for mode in [Mode::Inline, Mode::Display] {
+                let _ = parse(&src[..i], mode);
+                let _ = parse(&src[i..], mode);
+            }
+        }
+    }
+}

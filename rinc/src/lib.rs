@@ -38,7 +38,7 @@
 //! | Strike, highlight | `~~strike~~`, `==highlight==` |
 //! | Subscript, superscript | `H~2~O`, `m^2^` (no spaces inside) |
 //! | Code | `` `code` ``, or between runs of more backticks to hold one: ``` `` a`b `` ``` |
-//! | Math | `$x^2$`, in Typst's math syntax; `\$` for a dollar sign |
+//! | Math | `$x^2$`, in Rin math (see [`math`] and `spec/math.md`); `\$` for a dollar sign |
 //! | Color | `{red}text{/}` (a CSS color name) or `{#e03e3e}…{/}` (`#rrggbb`, or `#rrggbbaa`); `{bg:yellow}…{/}` for a background |
 //! | Links | `[text](url)` or `[text](url "title")`; `<https://…>` or `<name@domain>` for an address as its own text |
 //! | Images | `![alt](url "title"){width=60% #fig-label}`, the title and braces optional |
@@ -56,6 +56,7 @@ pub mod ast;
 mod block;
 pub mod color;
 pub mod inline;
+pub mod math;
 
 pub use block::parse;
 pub use color::Color;
