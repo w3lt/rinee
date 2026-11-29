@@ -84,8 +84,19 @@ struct Run {
 }
 
 impl Run {
-    fn new(text: &str, style: &Style) -> Self {
-        Self { text: text.to_owned(), glyphs: style.font.shape(text), style: style.clone() }
+    /// `text` in `style`, in a run for each font that sets it: the style's,
+    /// and its fallback for what it lacks.
+    fn split(text: &str, style: &Style) -> Vec<Self> {
+        style
+            .font
+            .segments(text)
+            .into_iter()
+            .map(|(text, font)| Self {
+                text: text.to_owned(),
+                glyphs: font.shape(text),
+                style: Style { font, ..style.clone() },
+            })
+            .collect()
     }
 
     fn width(&self) -> f32 {
@@ -146,16 +157,14 @@ impl Words {
     }
 
     fn push(&mut self, text: &str, style: &Style) {
-        let run = Run::new(text, style);
-        let width = run.width();
+        let runs = Run::split(text, style);
+        let width = runs.iter().map(Run::width).sum();
         match self.out.last_mut() {
             Some(last) if self.space.is_none() && !self.newline => {
-                last.parts.push(run);
+                last.parts.extend(runs);
                 last.width += width;
             }
-            _ => {
-                self.out.push(Word { parts: vec![run], width, space: self.space.unwrap_or(0.0), newline: self.newline })
-            }
+            _ => self.out.push(Word { parts: runs, width, space: self.space.unwrap_or(0.0), newline: self.newline }),
         }
         self.space = None;
         self.newline = false;
@@ -732,8 +741,8 @@ fn plain(inlines: &[Inline]) -> String {
 
 /// `text` in `style` as one word.
 fn word(text: &str, style: Style) -> Word {
-    let run = Run::new(text, &style);
-    Word { width: run.width(), parts: vec![run], space: 0.0, newline: false }
+    let parts = Run::split(text, &style);
+    Word { width: parts.iter().map(Run::width).sum(), parts, space: 0.0, newline: false }
 }
 
 /// A color as PDF color components.
@@ -779,7 +788,8 @@ mod tests {
     fn justifying_stretches_spaces_or_else_every_gap() {
         // Noto Sans Mono at 10 points: 6 points a character and a space.
         assert_eq!(spread(&words("aa bb cc"), 60.0), (6.0, false));
-        assert_eq!(spread(&words("漢字"), 18.0), (6.0, true));
+        // Ideographs come from Noto Serif CJK, a full em wide.
+        assert_eq!(spread(&words("漢字"), 26.0), (6.0, true));
         assert_eq!(spread(&words("aa"), 60.0), (0.0, false), "one word stays at the left");
         assert_eq!(spread(&words("aaaaaaaaaaaaa"), 60.0), (0.0, false), "an overfull line stays");
     }
