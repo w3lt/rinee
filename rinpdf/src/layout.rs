@@ -44,7 +44,7 @@ pub fn document(doc: &Document) -> Vec<u8> {
     l.blocks(&doc.blocks);
     l.notes(&doc.notes);
     let info = Info { title: doc.title.clone(), author: doc.author.clone() };
-    pdf::write(&l.finish(), size, &info)
+    pdf::write(&l.finish(), &[], size, &info)
 }
 
 /// How a run of text is set.
