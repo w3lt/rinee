@@ -47,7 +47,9 @@
 //! math is interpreted.
 
 pub mod ast;
+mod block;
 pub mod color;
 pub mod inline;
 
+pub use block::parse;
 pub use color::Color;
