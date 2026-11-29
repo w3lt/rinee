@@ -112,7 +112,7 @@ impl Writer<'_> {
                     edits.push((b.span.start..end, String::new()));
                 }
                 BlockKind::MathBlock { math, label } => {
-                    if let Some(tex) = crate::to_latex::to_latex(math) {
+                    if let Some(tex) = crate::math::to_latex(math, true) {
                         // Numbered as in the PDF.
                         let tag = self.numbering.blocks.get(&b.span.start).map_or(String::new(), |n| {
                             format!(" \\tag{{{}}}", n.trim_start_matches('(').trim_end_matches(')'))
@@ -281,7 +281,7 @@ impl Writer<'_> {
                 }
             }
             // As GitHub reads math, when it converts.
-            InlineKind::Math { math, .. } => match crate::to_latex::to_latex(math) {
+            InlineKind::Math { math, .. } => match crate::math::to_latex(math, false) {
                 Some(tex) => format!("$`{tex}`$"),
                 None => self.src[i.span.clone()].to_owned(),
             },
@@ -451,13 +451,13 @@ mod tests {
         );
         assert_eq!(md("$$\nx^2\n$$ {#eq-x}\n\nBy @eq-x.\n"), "```math\nx^{2} \\tag{1}\n```\n\nBy Equation 1.\n");
         // What doesn't convert stays as written, its label gone.
-        assert_eq!(md("$$\nfoo(x)\n$$ {#eq-x}\n"), "$$\nfoo(x)\n$$\n");
+        assert_eq!(md("$$\n@foo(x)\n$$ {#eq-x}\n"), "$$\n@foo(x)\n$$\n");
     }
 
     #[test]
     fn math_becomes_latex_as_github_reads_it() {
-        assert_eq!(md("Area $pi r^2$ and $foo(x)$.\n"), "Area $`\\pi r^{2}`$ and $foo(x)$.\n");
-        assert_eq!(md("$$\nsum_(i=1)^n i\n$$\n"), "```math\n\\sum_{i=1}^{n} i\n```\n");
+        assert_eq!(md("Area $@pi r^2$ and $@foo(x)$.\n"), "Area $`\\pi r^{2}`$ and $@foo(x)$.\n");
+        assert_eq!(md("$$\n@sum_@(i=1)^n i\n$$\n"), "```math\n\\sum_{i = 1}^{n} i\n```\n");
         assert_eq!(md("> $$\n> a/b\n> $$\n"), "> $$\\frac{a}{b}$$\n");
     }
 

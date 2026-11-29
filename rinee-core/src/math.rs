@@ -101,37 +101,47 @@ fn walk_inlines(bs: &[Block], f: &mut impl FnMut(&Inline)) {
     });
 }
 
-fn typst_formula(f: &Formula) -> String {
-    let aligned = f.lines.iter().any(|l| l.continues);
-    let lines: Vec<String> = f
+/// How a backend writes an expression and an operator.
+struct Lowering {
+    expr: fn(&Expr, &mut String),
+    symbol: fn(&Entry) -> String,
+}
+
+const TYPST: Lowering = Lowering { expr: typst, symbol: typst_symbol };
+
+/// Each line of `f`; when a line continues another, every line gets `&`
+/// before its first relation. Whether any did.
+fn lines(f: &Formula, l: &Lowering) -> (Vec<String>, bool) {
+    let aligned = f.lines.iter().any(|line| line.continues);
+    let lines = f
         .lines
         .iter()
-        .map(|l| {
+        .map(|line| {
             let mut out = String::new();
             if aligned {
-                typst_aligned(&l.expr, &mut out);
+                align(&line.expr, &mut out, l);
             } else {
-                typst(&l.expr, &mut out);
+                (l.expr)(&line.expr, &mut out);
             }
             out
         })
         .collect();
-    lines.join(" \\ ")
+    (lines, aligned)
 }
 
 /// A line with `&` before its first relation; whether it placed one.
-fn typst_aligned(e: &Expr, out: &mut String) -> bool {
+fn align(e: &Expr, out: &mut String, l: &Lowering) -> bool {
     let ExprKind::Infix { first, rest } = &e.kind else {
-        typst(e, out);
+        (l.expr)(e, out);
         return false;
     };
     let class = rest.first().map(|(op, _)| op.entry.class);
     let aligns = matches!(class, Some(Class::Relation | Class::Arrow));
     let mut placed = match first {
         None => false,
-        Some(f) if aligns || class == Some(Class::Separator) => typst_aligned(f, out),
+        Some(f) if aligns || class == Some(Class::Separator) => align(f, out, l),
         Some(f) => {
-            typst(f, out);
+            (l.expr)(f, out);
             false
         }
     };
@@ -143,11 +153,15 @@ fn typst_aligned(e: &Expr, out: &mut String) -> bool {
             out.push_str("& ");
             placed = true;
         }
-        out.push_str(&typst_symbol(op.entry));
+        out.push_str(&(l.symbol)(op.entry));
         out.push(' ');
-        typst(x, out);
+        (l.expr)(x, out);
     }
     placed
+}
+
+fn typst_formula(f: &Formula) -> String {
+    lines(f, &TYPST).0.join(" \\ ")
 }
 
 fn typst(e: &Expr, out: &mut String) {
@@ -347,6 +361,288 @@ fn typst_symbol(e: &Entry) -> String {
     }
 }
 
+/// The LaTeX for the Rin formula `src`, as MathJax and KaTeX read it, or
+/// `None` when it has errors.
+pub fn to_latex(src: &str, display: bool) -> Option<String> {
+    let parsed = rinc::math::parse(src, mode(display));
+    if !parsed.is_ok() {
+        return None;
+    }
+    let (lines, aligned) = lines(&parsed.formula, &LATEX);
+    Some(match (lines.len(), aligned) {
+        (_, true) => format!("\\begin{{aligned}} {} \\end{{aligned}}", lines.join(" \\\\ ")),
+        (2.., false) => format!("\\begin{{gathered}} {} \\end{{gathered}}", lines.join(" \\\\ ")),
+        _ => lines.concat(),
+    })
+}
+
+const LATEX: Lowering = Lowering { expr: latex, symbol: latex_symbol };
+
+fn latex(e: &Expr, out: &mut String) {
+    let braced = |e: &Expr, out: &mut String| {
+        out.push('{');
+        latex(e, out);
+        out.push('}');
+    };
+    match &e.kind {
+        ExprKind::Number(n) => out.push_str(n),
+        ExprKind::Letter(c) => out.push(*c),
+        ExprKind::Symbol(entry) | ExprKind::Lone(entry) if entry.name == "*" => out.push_str("\\ast"),
+        ExprKind::Symbol(entry) | ExprKind::Lone(entry) => out.push_str(&latex_symbol(entry)),
+        ExprKind::Text(t) => {
+            out.push_str("\\text{");
+            for c in t.chars() {
+                match c {
+                    '\\' => out.push_str("\\textbackslash{}"),
+                    '^' | '~' => {
+                        out.push('\\');
+                        out.push(c);
+                        out.push_str("{}");
+                    }
+                    '{' | '}' | '%' | '$' | '&' | '#' | '_' => {
+                        out.push('\\');
+                        out.push(c);
+                    }
+                    _ => out.push(c),
+                }
+            }
+            out.push('}');
+        }
+        ExprKind::Escape(c) => out.push_str(&latex_char(*c)),
+        ExprKind::Juxt(items) => {
+            for (i, x) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                latex(x, out);
+            }
+        }
+        ExprKind::Frac { num, den } => {
+            out.push_str("\\frac");
+            braced(num, out);
+            braced(den, out);
+        }
+        ExprKind::Scripts { base, sub, sup } => {
+            // A command or bracket is one atom to LaTeX already.
+            let atom = matches!(
+                base.kind,
+                ExprKind::Letter(_)
+                    | ExprKind::Number(_)
+                    | ExprKind::Symbol(_)
+                    | ExprKind::Text(_)
+                    | ExprKind::Call { .. }
+                    | ExprKind::Fenced { .. }
+            );
+            if atom {
+                latex(base, out)
+            } else {
+                braced(base, out)
+            }
+            if let Some(s) = sub {
+                out.push('_');
+                braced(s, out);
+            }
+            if let Some(s) = sup {
+                out.push('^');
+                braced(s, out);
+            }
+        }
+        ExprKind::Postfix { base, op } => {
+            latex(base, out);
+            match op {
+                Postfix::Primes(n) => out.push_str(&"'".repeat(usize::from(*n))),
+                Postfix::Factorial => out.push('!'),
+            }
+        }
+        ExprKind::Signed { sign, operand } => {
+            out.push_str(&latex_symbol(sign.entry));
+            latex(operand, out);
+        }
+        ExprKind::Group(inner) => latex(inner, out),
+        ExprKind::Fenced { open, close, body } => {
+            out.push_str("\\left");
+            out.push_str(&latex_char(*open));
+            if let Some(b) = body {
+                out.push(' ');
+                latex(b, out);
+            }
+            out.push_str(" \\right");
+            out.push_str(&latex_char(*close));
+        }
+        ExprKind::Call { entry, rows } => latex_call(entry, rows, out),
+        ExprKind::Differential(arg) => {
+            out.push_str("\\mathrm{d}");
+            if let Some(a) = arg {
+                out.push(' ');
+                latex(a, out);
+            }
+        }
+        ExprKind::Large { op, sub, sup, body } => {
+            out.push_str(&latex_symbol(op));
+            if let Some(s) = sub {
+                out.push('_');
+                braced(s, out);
+            }
+            if let Some(s) = sup {
+                out.push('^');
+                braced(s, out);
+            }
+            out.push(' ');
+            latex(body, out);
+        }
+        ExprKind::Infix { first, rest } => {
+            if let Some(f) = first {
+                latex(f, out);
+            }
+            for (op, x) in rest {
+                if !out.is_empty() && op.entry.class != Class::Separator {
+                    out.push(' ');
+                }
+                out.push_str(&latex_symbol(op.entry));
+                out.push(' ');
+                latex(x, out);
+            }
+        }
+        ExprKind::Error => {}
+    }
+}
+
+fn latex_call(entry: &Entry, rows: &[Vec<Expr>], out: &mut String) {
+    let Class::Structure(s) = entry.class else { return };
+    let one = |out: &mut String, cmd: &str| {
+        out.push_str(cmd);
+        for e in rows.iter().flatten() {
+            out.push('{');
+            latex(e, out);
+            out.push('}');
+        }
+    };
+    let fence = |out: &mut String, open: &str, close: &str| {
+        out.push_str("\\left");
+        out.push_str(open);
+        out.push(' ');
+        rows.iter().flatten().for_each(|e| latex(e, out));
+        out.push_str(" \\right");
+        out.push_str(close);
+    };
+    let env = |out: &mut String, name: &str, rows: &[Vec<&Expr>]| {
+        out.push_str(&format!("\\begin{{{name}}} "));
+        for (r, row) in rows.iter().enumerate() {
+            if r > 0 {
+                out.push_str(" \\\\ ");
+            }
+            for (c, cell) in row.iter().enumerate() {
+                if c > 0 {
+                    out.push_str(" & ");
+                }
+                latex(cell, out);
+            }
+        }
+        out.push_str(&format!(" \\end{{{name}}}"));
+    };
+    let grid: Vec<Vec<&Expr>> = rows.iter().map(|r| r.iter().collect()).collect();
+    match s {
+        Structure::Sqrt => one(out, "\\sqrt"),
+        Structure::Root => {
+            if let [n, x] = rows.first().map(Vec::as_slice).unwrap_or_default() {
+                out.push_str("\\sqrt[");
+                latex(n, out);
+                out.push_str("]{");
+                latex(x, out);
+                out.push('}');
+            }
+        }
+        Structure::Abs => fence(out, "\\vert", "\\vert"),
+        Structure::Norm => fence(out, "\\Vert", "\\Vert"),
+        Structure::Floor => fence(out, "\\lfloor", "\\rfloor"),
+        Structure::Ceil => fence(out, "\\lceil", "\\rceil"),
+        Structure::Binom => one(out, "\\binom"),
+        Structure::Vec => {
+            let column: Vec<Vec<&Expr>> = rows.iter().flatten().map(|e| vec![e]).collect();
+            env(out, "pmatrix", &column);
+        }
+        Structure::Mat => env(out, "pmatrix", &grid),
+        Structure::Cases => env(out, "cases", &grid),
+        Structure::Accent(c) => one(
+            out,
+            match c {
+                '\u{302}' => "\\hat",
+                '\u{303}' => "\\tilde",
+                '\u{304}' => "\\bar",
+                '\u{307}' => "\\dot",
+                '\u{308}' => "\\ddot",
+                _ => "\\vec",
+            },
+        ),
+        Structure::Style(st) => one(
+            out,
+            match st {
+                Style::Bold => "\\mathbf",
+                Style::DoubleStruck => "\\mathbb",
+                Style::Calligraphic => "\\mathcal",
+                Style::Fraktur => "\\mathfrak",
+            },
+        ),
+        Structure::Differential => {
+            out.push_str("\\mathrm{d}");
+            for e in rows.iter().flatten() {
+                out.push(' ');
+                latex(e, out);
+            }
+        }
+    }
+}
+
+/// A character written by an escape, as LaTeX math.
+fn latex_char(c: char) -> String {
+    match c {
+        '{' | '}' | '%' | '$' | '&' | '#' | '_' => format!("\\{c}"),
+        '\\' => "\\backslash".into(),
+        '|' => "\\vert".into(),
+        '^' => "\\hat{}".into(),
+        '~' => "\\sim".into(),
+        '\'' => "\\text{'}".into(),
+        _ => c.to_string(),
+    }
+}
+
+/// A library entry as LaTeX. Rin's names are mostly LaTeX's; letters LaTeX
+/// has no command for are written as themselves.
+fn latex_symbol(e: &Entry) -> String {
+    let cmd = match e.name {
+        "<=" => "leq",
+        ">=" => "geq",
+        "!=" => "neq",
+        "->" => "to",
+        "<-" => "leftarrow",
+        "<->" => "leftrightarrow",
+        "=>" => "Rightarrow",
+        "<=>" => "Leftrightarrow",
+        "*" => "cdot",
+        "..." => "ldots",
+        "|" => "mid",
+        "%" => "%",
+        "infinity" => "infty",
+        "epsilon" => "varepsilon",
+        "varepsilon" => "epsilon",
+        "phi" => "varphi",
+        "varphi" => "phi",
+        "not" => "neg",
+        "mod" => "bmod",
+        "degree" => "circ",
+        "sgn" | "lcm" | "tr" => return format!("\\operatorname{{{}}}", e.name),
+        "argmax" => return "\\operatorname*{arg\\,max}".into(),
+        "argmin" => return "\\operatorname*{arg\\,min}".into(),
+        "omicron" => return "o".into(),
+        "Alpha" | "Beta" | "Epsilon" | "Zeta" | "Eta" | "Iota" | "Kappa" | "Mu" | "Nu" | "Omicron" | "Rho" | "Tau"
+        | "Chi" => return format!("\\mathrm{{{}}}", e.text),
+        name if name.bytes().all(|b| b.is_ascii_alphabetic()) => name,
+        // The other ASCII operators mean in LaTeX what they mean in Rin.
+        name => return name.to_owned(),
+    };
+    format!("\\{cmd}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,5 +709,31 @@ mod tests {
         let p = problems(src, &doc);
         let lines: Vec<(usize, bool)> = p.iter().map(|p| (p.line, p.error)).collect();
         assert_eq!(lines, [(3, true), (3, false), (7, true)], "{p:?}");
+    }
+
+    fn tex(src: &str) -> String {
+        to_latex(src, true).unwrap_or_else(|| format!("<none: {src}>"))
+    }
+
+    #[test]
+    fn rin_math_becomes_latex() {
+        assert_eq!(tex("x^2 + y_1"), "x^{2} + y_{1}");
+        assert_eq!(tex("e^@(i@pi) = -1"), "e^{i \\pi} = -1");
+        assert_eq!(tex("@(a + b)/2"), "\\frac{a + b}{2}");
+        assert_eq!(tex("@sqrt(x) + @root(3, y)"), "\\sqrt{x} + \\sqrt[3]{y}");
+        assert_eq!(tex("@sum_@(i=1)^n i = @(n(n+1))/2"), "\\sum_{i = 1}^{n} i = \\frac{n \\left( n + 1 \\right)}{2}");
+        assert_eq!(tex("@int_0^@infinity e^-x @dx"), "\\int_{0}^{\\infty} e^{-x} \\mathrm{d} x");
+        assert_eq!(tex("@alpha <= @beta -> @gamma"), "\\alpha \\leq \\beta \\to \\gamma");
+        assert_eq!(tex("@sin x + @cos(y)"), "\\sin x + \\cos \\left( y \\right)");
+        assert_eq!(tex("@bb(R)^n, @bold(v), @hat(x)"), "\\mathbb{R}^{n}, \\mathbf{v}, \\hat{x}");
+        assert_eq!(tex("x \"if\" x > 0"), "x \\text{if} x > 0");
+        assert_eq!(tex("@abs(x) * @norm(v)"), "\\left\\vert x \\right\\vert \\cdot \\left\\Vert v \\right\\Vert");
+        assert_eq!(tex("@mat(1, 2; 3, 4)"), "\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}");
+        assert_eq!(tex("@cases(1, \"if\" x > 0; 0)"), "\\begin{cases} 1 & \\text{if} x > 0 \\\\ 0 \\end{cases}");
+        assert_eq!(tex("a = b\n  = c"), "\\begin{aligned} a & = b \\\\ & = c \\end{aligned}");
+        assert_eq!(tex("a = b\nc"), "\\begin{gathered} a = b \\\\ c \\end{gathered}");
+        assert_eq!(tex("{1, 2}"), "\\left\\{ 1, 2 \\right\\}");
+        assert_eq!(tex("@argmax_x f"), "\\operatorname*{arg\\,max}_{x} f");
+        assert_eq!(to_latex("@foo", false), None);
     }
 }

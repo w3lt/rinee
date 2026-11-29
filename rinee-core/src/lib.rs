@@ -25,7 +25,6 @@ pub mod refs;
 pub mod rin;
 pub mod starters;
 pub mod templates;
-pub mod to_latex;
 pub mod typst;
 
 pub use buffer::{Buffer, EditKind, Selection};
