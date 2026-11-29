@@ -178,6 +178,12 @@ impl Font {
         self.face().glyph_metrics().h_advance(glyph.into()) * self.scale()
     }
 
+    /// The font's space, which shows nothing but copies as a space.
+    pub fn space(self) -> Glyph {
+        let id = self.face().charmap().map_unicode(' ').map_or(0, |g| g.to_u32() as u16);
+        Glyph { id, advance: self.advance(id), offset: (0.0, 0.0), text: " ".into() }
+    }
+
     /// What the PDF says of the font, in thousandths of the font size.
     fn descriptor(self) -> Descriptor {
         let tables = self.face().tables();

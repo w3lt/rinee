@@ -765,14 +765,19 @@ impl Layout {
                     x += stretch.0;
                 }
             }
-            for run in &w.parts {
-                x += self.draw_run(run, x, baseline);
+            // A word a space follows ends with it, so that the text copies
+            // with the space; the next word is drawn where it goes, whatever
+            // the space's width.
+            let spaced = words.get(i + 1).is_some_and(|next| next.space > 0.0);
+            for (j, run) in w.parts.iter().enumerate() {
+                x += self.draw_run(run, x, baseline, spaced && j + 1 == w.parts.len());
             }
         }
     }
 
-    /// Draws `run` with its baseline at `y`; returns its width.
-    fn draw_run(&mut self, run: &Run, x: f32, y: f32) -> f32 {
+    /// Draws `run` with its baseline at `y`, and then a space if `space`;
+    /// returns the run's width.
+    fn draw_run(&mut self, run: &Run, x: f32, y: f32, space: bool) -> f32 {
         let style = &run.style;
         let size = style.size;
         let width = run.width();
@@ -812,6 +817,13 @@ impl Layout {
                 let _ = write!(content, " 1 0 0 1 {} {} Tm {} Tj", num(pen + dx), num(y + dy), hex(&code));
             }
             pen += g.advance * size / 1000.0;
+        }
+        if space {
+            if !open {
+                let _ = write!(content, " 1 0 0 1 {} {} Tm [", num(pen), num(y));
+                open = true;
+            }
+            shown.extend(self.used.code(font, &font.space()).to_be_bytes());
         }
         if open {
             flush(content, &mut shown);
@@ -1032,6 +1044,16 @@ mod tests {
         let (foot, end) = (l.places[&Dest::Note(1)], l.places[&Dest::Note(2)]);
         assert_eq!((foot.0, end.0), (0, 0));
         assert!(end.1 > foot.1, "the second, after the text, is above the first at the foot");
+    }
+
+    #[test]
+    fn spaces_between_words_copy_as_spaces() {
+        let mut l = Layout::new(A4);
+        l.block(&Block::Paragraph(vec![Inline::Text("one two".into())]));
+        let files = l.used.files();
+        let spaces = files[0].text.iter().filter(|(_, t)| t == " ").count();
+        assert_eq!(spaces, 1);
+        assert_eq!(l.page.content.matches("] TJ").count(), 2, "the space ends the first word's glyphs");
     }
 
     #[test]
