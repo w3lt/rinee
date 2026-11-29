@@ -2,13 +2,11 @@
 
 use std::fmt::Write as _;
 
-use crate::font::{self, Font};
-
 /// A page: its content stream and the links on it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
-    /// PDF content operators. Text in it is written as hex strings, so it
-    /// stays ASCII.
+    /// PDF content operators. Text in it is written as hex strings of glyph
+    /// numbers, so it stays ASCII.
     pub content: String,
     pub links: Vec<Link>,
 }
@@ -62,19 +60,17 @@ pub struct Descriptor {
 const CATALOG: usize = 1;
 const PAGES: usize = 2;
 const INFO: usize = 3;
-/// The standard fonts are the objects from here on, in `Font::ALL`'s order.
+/// The fonts are the objects from here on, `FONT_OBJECTS` each.
 const FIRST_FONT: usize = 4;
-/// The embedded fonts follow them, `FONT_OBJECTS` each.
-const FIRST_EMBEDDED: usize = FIRST_FONT + Font::ALL.len();
 /// A font's objects: the font, its CID font, descriptor, file and text map.
 const FONT_OBJECTS: usize = 5;
 
 /// The PDF of `pages`, each `size` (width, height) points, showing the
-/// standard fonts and the glyphs of `fonts`.
+/// glyphs of `fonts`.
 pub fn write(pages: &[Page], fonts: &[FontFile], size: (f32, f32), info: &Info) -> Vec<u8> {
     // Each page takes an object for itself, one for its content, and one
     // for each link.
-    let mut first = FIRST_EMBEDDED + FONT_OBJECTS * fonts.len();
+    let mut first = FIRST_FONT + FONT_OBJECTS * fonts.len();
     let mut ids = Vec::with_capacity(pages.len());
     for p in pages {
         ids.push(first);
@@ -94,13 +90,8 @@ pub fn write(pages: &[Page], fonts: &[FontFile], size: (f32, f32), info: &Info) 
     meta.push_str(" >>");
     w.object(INFO, &meta);
     let mut resources = String::new();
-    for (i, f) in Font::ALL.iter().enumerate() {
-        let body = format!("<< /Type /Font /Subtype /Type1 /BaseFont /{} /Encoding /WinAnsiEncoding >>", f.base_name());
-        w.object(FIRST_FONT + i, &body);
-        let _ = write!(resources, " /{} {} 0 R", f.resource(), FIRST_FONT + i);
-    }
     for (i, font) in fonts.iter().enumerate() {
-        let id = FIRST_EMBEDDED + FONT_OBJECTS * i;
+        let id = FIRST_FONT + FONT_OBJECTS * i;
         w.font(id, font);
         let _ = write!(resources, " /{} {id} 0 R", font.resource);
     }
@@ -229,11 +220,6 @@ pub fn hex(bytes: &[u8]) -> String {
     s
 }
 
-/// `text` in a standard font's encoding, as a hex string to show.
-pub fn shown(text: &str) -> String {
-    hex(&text.chars().map(font::encode).collect::<Vec<_>>())
-}
-
 /// The CMap that tells a reader the text each glyph shows.
 fn to_unicode(text: &[(u16, String)]) -> String {
     let mut cmap = String::from(
@@ -275,8 +261,7 @@ mod tests {
     }
 
     #[test]
-    fn shows_text_as_win_ansi_hex() {
-        assert_eq!(shown("Hé"), "<48E9>");
+    fn writes_metadata_as_utf16() {
         assert_eq!(text_string("A"), "<FEFF0041>");
     }
 
@@ -295,7 +280,7 @@ mod tests {
             links: vec![Link { rect: [0.0, 0.0, 10.0, 10.0], url: "https://example.com".into() }],
         };
         let font = FontFile {
-            resource: "E1",
+            resource: "F1",
             name: "AAAAAA+Test".into(),
             descriptor: Descriptor {
                 flags: 34,
@@ -319,16 +304,16 @@ mod tests {
         let text = String::from_utf8_lossy(&pdf);
         let xref = text.rfind("startxref\n").unwrap();
         let start: usize = text[xref + 10..].lines().next().unwrap().parse().unwrap();
-        // The catalog, pages and metadata; the five standard fonts; the
-        // embedded font's five objects; each page, its content and its link.
-        assert!(at(start).starts_with(b"xref\n0 20\n"));
+        // The catalog, pages and metadata; the font's five objects; each
+        // page, its content and its link.
+        assert!(at(start).starts_with(b"xref\n0 15\n"));
         let table = std::str::from_utf8(&pdf[start..]).unwrap();
-        for (i, entry) in table.lines().skip(3).take(19).enumerate() {
+        for (i, entry) in table.lines().skip(3).take(14).enumerate() {
             let offset: usize = entry[..10].parse().unwrap();
             assert!(at(offset).starts_with(format!("{} 0 obj", i + 1).as_bytes()), "object {}", i + 1);
         }
-        assert!(text.contains("/ToUnicode 13 0 R"));
-        assert!(text.contains("/F5 8 0 R /E1 9 0 R >> >>"));
+        assert!(text.contains("/ToUnicode 8 0 R"));
+        assert!(text.contains("/Resources << /Font << /F1 4 0 R >> >>"));
         assert!(text.contains("/Count 2"));
         assert!(text.ends_with("%%EOF\n"));
     }
