@@ -93,7 +93,7 @@ impl Settings {
             date: get("date").map(str::to_owned),
             abstract_: get("abstract").map(str::to_owned),
             toc: flag("toc", false),
-            numbered: flag("numbering", true),
+            numbered: flag("numbering", false),
             paper,
             lang,
             font: get("font").map(str::to_owned),
@@ -908,9 +908,15 @@ mod tests {
             "#terms(tight: true, terms.item[API][#emph[Interface];.\n\nWord.], terms.item[SLA][Level.]);"
         );
         assert_eq!(body("\\\"so\\' \"curly\""), "\\\"so\\' \"curly\"");
-        let t = to_typst(&parse("### Small"));
+        let t = to_typst(&parse("---\nnumbering: true\n---\n### Small"));
         assert!(t.contains("#set heading(numbering: (..n) => numbering(\"1.1\", ..n.pos().slice(2)))"), "{t}");
         assert_eq!(body("Fast[^t] code.\n\n[^t]: In *tests*."), "Fast#footnote[In #emph[tests];.]; code.");
+    }
+
+    #[test]
+    fn headings_are_unnumbered_unless_asked() {
+        assert!(!to_typst(&parse("## Hello")).contains("#set heading(numbering"));
+        assert!(to_typst(&parse("---\nnumbering: true\n---\n# Hello")).contains("#set heading(numbering: \"1.1\")"));
     }
 
     #[test]
@@ -925,7 +931,7 @@ mod tests {
 
     #[test]
     fn unknown_refs_cite_the_bibliography() {
-        let b = body("---\nbibliography: refs.bib\n---\n# A {#a}\n\nsee @a and @knuth:84");
+        let b = body("---\nbibliography: refs.bib\nnumbering: true\n---\n# A {#a}\n\nsee @a and @knuth:84");
         assert!(b.ends_with("see #ref(<a>); and #cite(<knuth:84>);\n\n#bibliography(\"refs.bib\")"), "{b}");
         let b = body("---\nbibliography: refs.bib\ncitation-style: apa\n---\nx");
         assert!(b.ends_with("#bibliography(\"refs.bib\", style: \"apa\")"), "{b}");
@@ -937,7 +943,7 @@ mod tests {
         // Callouts and proofs are not numbered, so their labels are no targets.
         let b = body("::: note {#n}\nx\n:::\n\n::: proof {#p}\ny\n:::\n\nsee @n @p");
         assert!(b.ends_with("see #text(fill: red)[\\@n]; #text(fill: red)[\\@p];"), "{b}");
-        assert!(body("# A {#a}\n\nsee @a").ends_with("see #ref(<a>);"));
+        assert!(body("---\nnumbering: true\n---\n# A {#a}\n\nsee @a").ends_with("see #ref(<a>);"));
     }
 
     #[test]

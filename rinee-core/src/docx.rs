@@ -1367,13 +1367,13 @@ mod tests {
     fn headings_paragraphs_and_formatting() {
         assert!(document("Hi").contains("<w:p><w:r><w:t xml:space=\"preserve\">Hi"));
         let d = document(
-            "---\ntitle: Q4 <Plan>\nauthor: Me\n---\n# Goals\n\nShip **bold** *it* `x<y` ==now==, {red}red{/}.\n\nSee @sec-g.\n\n## Next {#sec-g}\n",
+            "---\ntitle: Q4 <Plan>\nauthor: Me\nnumbering: true\n---\n# Goals\n\nShip **bold** *it* `x<y` ==now==, {red}red{/}.\n\nSee @sec-g.\n\n## Next {#sec-g}\n",
         );
         assert!(
             d.contains("<w:pStyle w:val=\"Title\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Q4 &lt;Plan&gt;</w:t>"),
             "{d}"
         );
-        assert!(d.contains("<w:pStyle w:val=\"Heading1\"/></w:pPr><w:bookmarkStart w:id=\"36\" w:name=\"_h36\"/><w:r><w:t xml:space=\"preserve\">1 </w:t></w:r><w:r><w:t xml:space=\"preserve\">Goals</w:t>"), "{d}");
+        assert!(d.contains("<w:pStyle w:val=\"Heading1\"/></w:pPr><w:bookmarkStart w:id=\"52\" w:name=\"_h52\"/><w:r><w:t xml:space=\"preserve\">1 </w:t></w:r><w:r><w:t xml:space=\"preserve\">Goals</w:t>"), "{d}");
         assert!(d.contains("<w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">bold</w:t></w:r>"), "{d}");
         assert!(d.contains("<w:rPr><w:i/><w:iCs/></w:rPr><w:t xml:space=\"preserve\">it</w:t>"), "{d}");
         assert!(
@@ -1536,7 +1536,7 @@ mod tests {
 
     #[test]
     fn toc_lists_the_headings() {
-        let md = "---\ntitle: T\ntoc: true\nlang: de\n---\n# Intro\n\n## Sub *part*\n\n# End\n";
+        let md = "---\ntitle: T\ntoc: true\nlang: de\nnumbering: true\n---\n# Intro\n\n## Sub *part*\n\n# End\n";
         let d = document(md);
         let at = |h: &str| md.find(h).unwrap();
         // Word's own table of contents, after the title: its entries are

@@ -32,8 +32,8 @@ pub struct Numbering {
     pub footnotes: HashMap<String, (usize, String)>,
 }
 
-/// All reference targets by label. Headings are numbered unless the front
-/// matter says `numbering: false`.
+/// All reference targets by label. Headings are numbered only when the
+/// front matter says `numbering: true`.
 pub fn targets(doc: &Document) -> HashMap<String, Target> {
     numbering(doc).targets
 }
@@ -44,7 +44,7 @@ pub fn numbering(doc: &Document) -> Numbering {
         .front_matter
         .as_ref()
         .and_then(|f| f.get("numbering"))
-        .is_none_or(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1" | ""));
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1"));
     let top = usize::from(top_heading_level(doc));
     let mut c = Counters { numbered, top, words: crate::locale::of(doc), ..Counters::default() };
     c.walk(&doc.blocks);
@@ -295,7 +295,7 @@ mod tests {
         targets(&parse(src)).get(label).map(|t| t.text.clone())
     }
 
-    const DOC: &str = "# Intro {#sec-intro}\n\n## Sub {#sec-sub}\n\n# Next {#sec-next}\n\n\
+    const DOC: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n## Sub {#sec-sub}\n\n# Next {#sec-next}\n\n\
         | a |\n|---|\n| 1 |\n\n| b |\n|---|\n| 2 |\n: T {#tbl-a}\n\n\
         ![Cap](x.png){#fig-a}\n\n$$\nx\n$$ {#eq-a}\n\n$$\ny\n$$\n\n$$\nz\n$$ {#eq-b}\n\n\
         ::: theorem {#thm-a}\nT.\n:::\n\n::: lemma {#lem-a}\nL.\n:::\n\n\
@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn numbers_blocks_where_they_stand() {
-        let src = "# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n$$\nx\n$$ {#e}\n\n$$\ny\n$$\n\n::: lemma\nL.\n:::\n\n![](f.png)\n";
+        let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n$$\nx\n$$ {#e}\n\n$$\ny\n$$\n\n::: lemma\nL.\n:::\n\n![](f.png)\n";
         let blocks: Vec<String> = numbering(&parse(src)).blocks.into_values().collect();
         assert_eq!(blocks, ["1", "1.1", "Table 1", "(1)", "Lemma 1", "Figure 1"]);
         let plain = numbering(&parse("---\nnumbering: no\n---\n# A\n"));
@@ -355,6 +355,12 @@ mod tests {
     }
 
     #[test]
+    fn headings_are_unnumbered_unless_asked() {
+        assert!(numbering(&parse("## Hello\n")).blocks.is_empty());
+        assert_eq!(text("# The *Intro* {#i}\n", "i").as_deref(), Some("The Intro"));
+    }
+
+    #[test]
     fn unnumbered_headings_read_as_their_title() {
         let t = targets(&parse("---\nnumbering: false\n---\n# The *Intro* {#i}\n"));
         assert_eq!(t["i"], Target { text: "The Intro".into(), heading: true });
@@ -363,10 +369,11 @@ mod tests {
     #[test]
     fn headings_count_from_the_biggest_used() {
         // A document of smaller headings starts at 1, not 0.1.
-        assert_eq!(text("## Deep {#d}\n\n### Deeper {#e}", "d").as_deref(), Some("Section 1"));
-        assert_eq!(text("## Deep {#d}\n\n### Deeper {#e}", "e").as_deref(), Some("Section 1.1"));
+        let deep = "---\nnumbering: true\n---\n## Deep {#d}\n\n### Deeper {#e}";
+        assert_eq!(text(deep, "d").as_deref(), Some("Section 1"));
+        assert_eq!(text(deep, "e").as_deref(), Some("Section 1.1"));
         // A level skipped below that still counts from zero.
-        assert_eq!(text("# Top\n\n### Deep {#d}", "d").as_deref(), Some("Section 1.0.1"));
+        assert_eq!(text("---\nnumbering: true\n---\n# Top\n\n### Deep {#d}", "d").as_deref(), Some("Section 1.0.1"));
     }
 
     #[test]
@@ -387,7 +394,7 @@ mod tests {
 
     #[test]
     fn names_follow_the_documents_language() {
-        let de = format!("---\nlang: de\n---\n{DOC}");
+        let de = DOC.replacen("---\n", "---\nlang: de\n", 1);
         assert_eq!(text(&de, "sec-sub").as_deref(), Some("Abschnitt 1.1"));
         assert_eq!(text(&de, "tbl-a").as_deref(), Some("Tabelle 1"));
         assert_eq!(text(&de, "fig-a").as_deref(), Some("Abbildung 1"));
@@ -400,6 +407,6 @@ mod tests {
 
     #[test]
     fn the_first_definition_of_a_label_wins() {
-        assert_eq!(text("# A {#x}\n\n# B {#x}", "x").as_deref(), Some("Section 1"));
+        assert_eq!(text("---\nnumbering: true\n---\n# A {#x}\n\n# B {#x}", "x").as_deref(), Some("Section 1"));
     }
 }

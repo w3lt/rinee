@@ -740,8 +740,9 @@ mod tests {
 
     #[test]
     fn numbers_and_references_read_as_in_the_pdf() {
-        let out =
-            html("# Intro {#sec-i}\n\n| a |\n|--:|\n| 1 |\n: Speed {#tbl-s}\n\nSee @tbl-s and @sec-i, not @nope.");
+        let out = html(
+            "---\nnumbering: true\n---\n# Intro {#sec-i}\n\n| a |\n|--:|\n| 1 |\n: Speed {#tbl-s}\n\nSee @tbl-s and @sec-i, not @nope.",
+        );
         assert!(out.contains("<h1 id=\"sec-i\">1 Intro</h1>"), "{out}");
         assert!(out.contains("<caption>Table 1: Speed</caption>"), "{out}");
         assert!(out.contains("text-align:right;"), "{out}");
@@ -797,7 +798,7 @@ mod tests {
 
     #[test]
     fn copied_parts_keep_the_whole_documents_numbers() {
-        let src = "# One\n\n# Two {#sec-two}\n\nSee @tbl-t[^n].\n\n# Three\n\n| a |\n|---|\n| 1 |\n: T {#tbl-t}\n\n[^n]: Note.\n";
+        let src = "---\nnumbering: true\n---\n# One\n\n# Two {#sec-two}\n\nSee @tbl-t[^n].\n\n# Three\n\n| a |\n|---|\n| 1 |\n: T {#tbl-t}\n\n[^n]: Note.\n";
         let from = src.find("# Two").unwrap();
         let to = src.find("# Three").unwrap();
         let out = to_html_part(&parse(src), from, &parse(&src[from..to]));
@@ -871,7 +872,10 @@ mod tests {
 
     #[test]
     fn pages_can_open_with_a_table_of_contents() {
-        let page = to_html_page(&parse("---\ntoc: yes\n---\n# Intro\n\n## Scope {#sec-scope}\n\nText"), &Plain);
+        let page = to_html_page(
+            &parse("---\ntoc: yes\nnumbering: true\n---\n# Intro\n\n## Scope {#sec-scope}\n\nText"),
+            &Plain,
+        );
         assert!(page.contains("<li style=\"margin-left:0em\"><a href=\"#intro\">1 Intro</a></li>"), "{page}");
         assert!(page.contains("<li style=\"margin-left:1.5em\"><a href=\"#sec-scope\">1.1 Scope</a></li>"), "{page}");
         assert!(page.contains("<h1 id=\"intro\">1 Intro</h1>"), "{page}");
@@ -879,7 +883,7 @@ mod tests {
         assert!(page.contains("<strong>Inhaltsverzeichnis</strong>"), "{page}");
         // Without `toc`, headings still have ids, for links to reach.
         let page = to_html_page(&parse("# Intro"), &Plain);
-        assert!(!page.contains("class=\"toc\"") && page.contains("<h1 id=\"intro\">1 Intro</h1>"), "{page}");
+        assert!(!page.contains("class=\"toc\"") && page.contains("<h1 id=\"intro\">Intro</h1>"), "{page}");
     }
 
     #[test]

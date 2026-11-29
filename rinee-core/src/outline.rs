@@ -187,11 +187,14 @@ mod tests {
 
     #[test]
     fn lists_headings_with_numbers() {
-        let src = "# Intro {#i}\n\ntext\n\n## The *Plan*\n\n::: note\n# Not here\n:::\n";
+        let src = "---\nnumbering: true\n---\n# Intro {#i}\n\ntext\n\n## The *Plan*\n\n::: note\n# Not here\n:::\n";
         let doc = parse(src);
         let o = outline(&doc, &numbering(&doc));
         assert_eq!(o.len(), 2);
-        assert_eq!(o[0], Entry { level: 1, title: "Intro".into(), number: Some("1".into()), start: 0, text_start: 2 });
+        assert_eq!(
+            o[0],
+            Entry { level: 1, title: "Intro".into(), number: Some("1".into()), start: 24, text_start: 26 }
+        );
         assert_eq!((o[1].level, o[1].title.as_str(), o[1].number.as_deref()), (2, "The Plan", Some("1.1")));
         assert_eq!(&src[o[1].text_start..o[1].text_start + 3], "The");
     }

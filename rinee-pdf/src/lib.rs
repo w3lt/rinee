@@ -621,7 +621,8 @@ mod tests {
             "@book{knuth:84, title = {The TeXbook}, author = {Knuth, Donald}, year = {1984}, publisher = {Addison-Wesley}}",
         )
         .unwrap();
-        let md = "---\nbibliography: refs.bib\n---\n# Intro {#sec-i}\n\nAs @knuth:84 shows in @sec-i.\n";
+        let md =
+            "---\nbibliography: refs.bib\nnumbering: true\n---\n# Intro {#sec-i}\n\nAs @knuth:84 shows in @sec-i.\n";
         let paged = COMPILER
             .compile_paged(&rinee_core::to_typst(&rinee_core::parse(md)), &root)
             .unwrap_or_else(|e| panic!("{}", e.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")));

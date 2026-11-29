@@ -484,11 +484,11 @@ try {
     await key("Backspace");
     await expectEq("document.querySelectorAll('.link.missing').length", 0);
   }, "See [the plan](#plan).\n\n# Plan‸");
-  await test("a reference reads as its target away from the caret", "# A {#sec-a}\n\nSee @sec-a and @nope.|", async () => {
+  await test("a reference reads as its target away from the caret", "---\nnumbering: true\n---\n# A {#sec-a}\n\nSee @sec-a and @nope.|", async () => {
     await expectEq("getComputedStyle(document.querySelector('.ref[data-ref]'), '::before').content", '"Section 1"');
     await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 0);
     await expectEq("document.querySelector('.ref.missing').textContent", "@nope");
-  }, "# A {#sec-a}\n\nSee @sec-a and @nope.|");
+  }, "---\nnumbering: true\n---\n# A {#sec-a}\n\nSee @sec-a and @nope.|");
   {
     const doc = "---\nbibliography: refs.bib\n---\nAs @knuth:84 shows.|";
     await test("with a bibliography an unknown key is a citation", doc, async () => {
@@ -501,14 +501,14 @@ try {
     await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 1);
   }, "# A {#sec-a}\n\nSee @sec-a|.");
 
-  await test("blocks are numbered like the PDF", "# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$\nx\n$$ {#e}\n\nend‸", async () => {
+  await test("blocks are numbered like the PDF", "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$\nx\n$$ {#e}\n\nend‸", async () => {
     const before = (sel) => `getComputedStyle(document.querySelector(${JSON.stringify(sel)}), '::before').content`;
     await expectEq(before(".h2"), '"1.1"');
     await expectEq(before(".caption"), '"Table 1: "');
     await expectEq("getComputedStyle(document.querySelector('.mathblock'), '::after').content", '"(1)"');
-  }, "# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$\nx\n$$ {#e}\n\nend‸");
+  }, "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$\nx\n$$ {#e}\n\nend‸");
 
-  const refDoc = "# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n$$\nx\n$$ {#eq-t}\n\nSee ";
+  const refDoc = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n$$\nx\n$$ {#eq-t}\n\nSee ";
   await test("typing @ suggests labels, Enter takes one", refDoc + "‸", async () => {
     await type("@t");
     await sleep(80);
@@ -578,11 +578,11 @@ try {
   await test("the outline lists sections and jumps to them", "# A\n\ntext\n\n## B\n\nmore|", async () => {
     await key("o", { cmd: true, shift: true });
     await sleep(50);
-    await expectEq("[...document.querySelectorAll('.outline-item')].map(b => b.textContent).join(' / ')", "1A / 1.1B");
-    await expectEq("document.querySelector('.outline-item.current[aria-current=location]')?.textContent", "1.1B");
+    await expectEq("[...document.querySelectorAll('.outline-item')].map(b => b.textContent).join(' / ')", "A / B");
+    await expectEq("document.querySelector('.outline-item.current[aria-current=location]')?.textContent", "B");
     await evaluate("document.querySelector('.outline-item').click()");
     await sleep(30);
-    await expectEq("document.querySelector('.outline-item.current[aria-current=location]')?.textContent", "1A");
+    await expectEq("document.querySelector('.outline-item.current[aria-current=location]')?.textContent", "A");
     await type("X");
     await key("o", { cmd: true, shift: true });
     await sleep(30);
@@ -598,10 +598,10 @@ try {
       const el = document.querySelector("nav.outline .current"), at = el.getBoundingClientRect();
       return el.textContent + ":" + (at.top >= nav.top && at.bottom <= nav.bottom);
     })()`;
-    await expectEq(current, "60H59:true");
+    await expectEq(current, "H59:true");
     await key("ArrowUp", { cmd: true, commands: ["MoveToBeginningOfDocument"] });
     await sleep(100);
-    await expectEq(current, "1H0:true");
+    await expectEq(current, "H0:true");
     await key("o", { cmd: true, shift: true });
   }, "# |H0\n\ntext\n\n# H1\n\ntext\n\n# H2\n\ntext\n\n# H3\n\ntext\n\n# H4\n\ntext\n\n# H5\n\ntext\n\n# H6\n\ntext\n\n# H7\n\ntext\n\n# H8\n\ntext\n\n# H9\n\ntext\n\n# H10\n\ntext\n\n# H11\n\ntext\n\n# H12\n\ntext\n\n# H13\n\ntext\n\n# H14\n\ntext\n\n# H15\n\ntext\n\n# H16\n\ntext\n\n# H17\n\ntext\n\n# H18\n\ntext\n\n# H19\n\ntext\n\n# H20\n\ntext\n\n# H21\n\ntext\n\n# H22\n\ntext\n\n# H23\n\ntext\n\n# H24\n\ntext\n\n# H25\n\ntext\n\n# H26\n\ntext\n\n# H27\n\ntext\n\n# H28\n\ntext\n\n# H29\n\ntext\n\n# H30\n\ntext\n\n# H31\n\ntext\n\n# H32\n\ntext\n\n# H33\n\ntext\n\n# H34\n\ntext\n\n# H35\n\ntext\n\n# H36\n\ntext\n\n# H37\n\ntext\n\n# H38\n\ntext\n\n# H39\n\ntext\n\n# H40\n\ntext\n\n# H41\n\ntext\n\n# H42\n\ntext\n\n# H43\n\ntext\n\n# H44\n\ntext\n\n# H45\n\ntext\n\n# H46\n\ntext\n\n# H47\n\ntext\n\n# H48\n\ntext\n\n# H49\n\ntext\n\n# H50\n\ntext\n\n# H51\n\ntext\n\n# H52\n\ntext\n\n# H53\n\ntext\n\n# H54\n\ntext\n\n# H55\n\ntext\n\n# H56\n\ntext\n\n# H57\n\ntext\n\n# H58\n\ntext\n\n# H59\n\ntext");
   await test("the outline moves between headings from the keyboard", "# A\n\n## B\n\n# C\n\nend|", async () => {
@@ -612,15 +612,15 @@ try {
     await evaluate("document.querySelector('.outline-item').focus()");
     const at = "document.activeElement.textContent + ':' + getComputedStyle(document.activeElement).outlineStyle";
     await key("ArrowDown");
-    await expectEq(at, "1.1B:solid");
+    await expectEq(at, "B:solid");
     await key("End");
-    await expectEq(at, "2C:solid");
+    await expectEq(at, "C:solid");
     await key("ArrowUp");
     await key("Home");
-    await expectEq(at, "1A:solid");
+    await expectEq(at, "A:solid");
     await key("Enter");
     await sleep(30);
-    await expectEq("document.querySelector('.outline-item.current')?.textContent", "1A");
+    await expectEq("document.querySelector('.outline-item.current')?.textContent", "A");
     await key("o", { cmd: true, shift: true });
   }, "# |A\n\n## B\n\n# C\n\nend");
 
@@ -1242,7 +1242,7 @@ try {
     // Copying needs a user gesture, as a menu click is.
     await send("Runtime.evaluate", { expression: `__listeners["menu"][0]({ payload: "copy_rich" })`, userGesture: true });
     const c = await evaluate("window.__copied");
-    const ok = c?.text === src && c.html === RINEE + "<h1 id=\"plan\">1 Plan</h1>\n<p>Ship <strong>today</strong>.</p>\n";
+    const ok = c?.text === src && c.html === RINEE + "<h1 id=\"plan\">Plan</h1>\n<p>Ship <strong>today</strong>.</p>\n";
     results.push(ok);
     console.log(ok ? "  ok  copy as rich text puts formatted HTML on the clipboard" : `FAIL  rich copy (${JSON.stringify(c)})`);
   }
@@ -1259,7 +1259,7 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "copy_html" })`);
     await sleep(50);
     const a = await evaluate("__args.write_clipboard_text");
-    const ok = c?.html === "" && c.text.startsWith('<h1 id="plan">1 Plan</h1>') && c.text.includes('src="img/logo.png"')
+    const ok = c?.html === "" && c.text.startsWith('<h1 id="plan">Plan</h1>') && c.text.includes('src="img/logo.png"')
       && !c.text.includes("rinee") && a?.text === c.text;
     results.push(ok);
     console.log(ok ? "  ok  copy as HTML code puts the HTML source on the clipboard as text" : `FAIL  html copy (${JSON.stringify(c)}, ${JSON.stringify(a)})`);
@@ -1289,12 +1289,12 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "copy_rich" })`);
     await sleep(50);
     const a = await evaluate("__args.write_clipboard_html");
-    const ok = a?.text === src && a.html === RINEE + "<h1 id=\"plan\">1 Plan</h1>\n<p>Ship <strong>today</strong>.</p>\n";
+    const ok = a?.text === src && a.html === RINEE + "<h1 id=\"plan\">Plan</h1>\n<p>Ship <strong>today</strong>.</p>\n";
     results.push(ok);
     console.log(ok ? "  ok  rich copy without a user gesture goes through the backend" : `FAIL  rich copy fallback (${JSON.stringify(a)})`);
   }
   {
-    const src = "# One\n\n# Two\n\nBody.";
+    const src = "---\nnumbering: true\n---\n# One\n\n# Two\n\nBody.";
     await load(src, src.indexOf("# Two"), src.length);
     await evaluate(`document.addEventListener("copy", e => {
       window.__copied = { html: e.clipboardData.getData("text/html"), text: e.clipboardData.getData("text/plain") };
@@ -1579,7 +1579,7 @@ try {
     const a = await evaluate("__args.write_file");
     const name = await evaluate("__args.dialog_save?.defaultPath");
     const ok = !!a && a.path === "/docs/out/plan.md" && name === "/docs/plan.md"
-      && a.text === "# 1 Plan\n\nA <mark>key</mark> point, see [Section 1](#1-plan).\n\n![Chart](../img/a.png)\n\n*Figure 1: Chart*\n";
+      && a.text === "# Plan\n\nA <mark>key</mark> point, see [Plan](#plan).\n\n![Chart](../img/a.png)\n\n*Figure 1: Chart*\n";
     results.push(ok);
     console.log(ok ? "  ok  export Markdown saves standard Markdown" : `FAIL  export Markdown (${name} ${JSON.stringify(a)?.slice(0, 300)})`);
   }

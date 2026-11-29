@@ -53,7 +53,7 @@ straight. Nothing inside code or math is interpreted.
 
 Front matter values are taken as written. Keys: `title`, `subtitle`, `author`, `date`, `abstract` (a
 summary set under the title, headed "Abstract" in the document's language), `toc` (`true` for a
-table of contents), `numbering` (`false` to leave headings unnumbered; numbers count from the
+table of contents), `numbering` (`true` to number headings, which are unnumbered otherwise; numbers count from the
 biggest heading used, so a document of `##` headings starts at 1),
 `paper` (`a4`, `letter`, …), `lang` (e.g. `de`: references then read
 "Tabelle 1" in the editor, the PDF and HTML alike), `font`, `fontsize` (e.g. `11pt`), `bibliography` (a BibTeX `.bib` or

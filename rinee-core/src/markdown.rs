@@ -463,10 +463,10 @@ mod tests {
 
     #[test]
     fn a_table_of_contents_when_asked_for() {
-        let src = "---\ntoc: true\n---\n# Intro\n\n## Scope [draft]\n\nText\n\n# End\n";
+        let src = "---\ntoc: true\nnumbering: true\n---\n# Intro\n\n## Scope [draft]\n\nText\n\n# End\n";
         assert_eq!(
             md(src),
-            "---\ntoc: true\n---\n\n**Contents**\n\n- [1 Intro](#1-intro)\n  - [1.1 Scope \\[draft\\]](#11-scope-draft)\n- [2 End](#2-end)\n\n# 1 Intro\n\n## 1.1 Scope [draft]\n\nText\n\n# 2 End\n"
+            "---\ntoc: true\nnumbering: true\n---\n\n**Contents**\n\n- [1 Intro](#1-intro)\n  - [1.1 Scope \\[draft\\]](#11-scope-draft)\n- [2 End](#2-end)\n\n# 1 Intro\n\n## 1.1 Scope [draft]\n\nText\n\n# 2 End\n"
         );
         assert!(
             md("---\nlang: de\ntoc: yes\nnumbering: false\n---\n# Einleitung\n")
