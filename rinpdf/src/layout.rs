@@ -102,23 +102,35 @@ struct Word {
     newline: bool,
 }
 
-/// Collects inline text into words.
+/// Collects inline text into words: what lies between the places a line
+/// may break, by Unicode's rules (UAX #14).
 #[derive(Default)]
 struct Words {
     out: Vec<Word>,
+    /// The space before the next word, if a line may break before it: none
+    /// wide between ideographs or after a hyphen.
     space: Option<f32>,
     newline: bool,
 }
 
 impl Words {
     fn text(&mut self, text: &str, style: &Style) {
-        for (i, chunk) in text.split(' ').enumerate() {
-            if i > 0 {
+        let mut start = 0;
+        for (end, chance) in unicode_linebreak::linebreaks(text) {
+            let segment = &text[start..end];
+            let word = segment.trim_end_matches(is_breaking_space);
+            if !word.is_empty() {
+                self.push(word, style);
+            }
+            if word.len() < segment.len() {
                 self.space(style);
+            } else if end < text.len() {
+                self.space.get_or_insert(0.0);
             }
-            if !chunk.is_empty() {
-                self.push(chunk, style);
+            if end < text.len() && chance == unicode_linebreak::BreakOpportunity::Mandatory {
+                self.newline();
             }
+            start = end;
         }
     }
 
@@ -146,6 +158,11 @@ impl Words {
         self.space = None;
         self.newline = false;
     }
+}
+
+/// Whether `c` is white space a line may break at, unlike a no-break space.
+fn is_breaking_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r')
 }
 
 /// `words` split into lines no wider than `width`; a word wider than that
@@ -657,6 +674,17 @@ mod tests {
         let w = words("aaa bbb ccc dddddddddd");
         assert_eq!(texts(&wrap(&w, 45.0)), ["aaa bbb", "ccc", "dddddddddd"]);
         assert_eq!(texts(&wrap(&w, 1000.0)), ["aaa bbb ccc dddddddddd"]);
+    }
+
+    #[test]
+    fn breaks_lines_where_unicode_allows() {
+        let w = words("well-known 漢字 a\u{a0}b");
+        let parts: Vec<&str> = w.iter().map(|w| w.parts[0].text.as_str()).collect();
+        assert_eq!(parts, ["well-", "known", "漢", "字", "a\u{a0}b"]);
+        let spaces: Vec<f32> = w.iter().map(|w| w.space).collect();
+        assert_eq!(spaces, [0.0, 0.0, 6.0, 0.0, 6.0], "no space after a hyphen or between ideographs");
+        // Noto Sans Mono at 10 points: "well-known" is 60 points wide.
+        assert_eq!(texts(&wrap(&w, 40.0))[0], "well-");
     }
 
     #[test]
