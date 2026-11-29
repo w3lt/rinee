@@ -19,6 +19,16 @@ pub struct Link {
     pub url: String,
 }
 
+/// A heading, for the reader's outline (bookmarks): its level from 1, its
+/// text, and where it is: the page, counting from 0, and how high on it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub level: u8,
+    pub title: String,
+    pub page: usize,
+    pub y: f32,
+}
+
 /// The document's metadata, for the reader's window title and properties.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Info {
@@ -66,19 +76,24 @@ const FIRST_FONT: usize = 4;
 const FONT_OBJECTS: usize = 5;
 
 /// The PDF of `pages`, each `size` (width, height) points, showing the
-/// glyphs of `fonts`.
-pub fn write(pages: &[Page], fonts: &[FontFile], size: (f32, f32), info: &Info) -> Vec<u8> {
+/// glyphs of `fonts`, with an outline of `marks`.
+pub fn write(pages: &[Page], fonts: &[FontFile], marks: &[Mark], size: (f32, f32), info: &Info) -> Vec<u8> {
     // Each page takes an object for itself, one for its content, and one
-    // for each link.
+    // for each link. The outline follows: its root, then each mark.
     let mut first = FIRST_FONT + FONT_OBJECTS * fonts.len();
     let mut ids = Vec::with_capacity(pages.len());
     for p in pages {
         ids.push(first);
         first += 2 + p.links.len();
     }
+    let outline = first;
+    if !marks.is_empty() {
+        first += 1 + marks.len();
+    }
     let mut w = Writer { out: b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec(), offsets: vec![0; first] };
 
-    w.object(CATALOG, &format!("<< /Type /Catalog /Pages {PAGES} 0 R >>"));
+    let outlines = if marks.is_empty() { String::new() } else { format!(" /Outlines {outline} 0 R") };
+    w.object(CATALOG, &format!("<< /Type /Catalog /Pages {PAGES} 0 R{outlines} >>"));
     let kids: Vec<String> = ids.iter().map(|id| format!("{id} 0 R")).collect();
     w.object(PAGES, &format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()));
     let mut meta = String::from("<< /Producer (rinpdf)");
@@ -120,6 +135,9 @@ pub fn write(pages: &[Page], fonts: &[FontFile], size: (f32, f32), info: &Info) 
             w.object(lid, &body);
         }
     }
+    if !marks.is_empty() {
+        w.outline(outline, marks, &ids);
+    }
     w.finish()
 }
 
@@ -133,6 +151,48 @@ impl Writer {
     fn object(&mut self, id: usize, body: &str) {
         self.offsets[id] = self.out.len();
         self.out.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+
+    /// The outline of `marks` as the objects from `root` on: its root, then
+    /// each mark, under the closest mark before it of a lower level. `pages`
+    /// are the pages' objects.
+    fn outline(&mut self, root: usize, marks: &[Mark], pages: &[usize]) {
+        let n = marks.len();
+        // Each mark's parent, by index; `n` is the root.
+        let parents: Vec<usize> =
+            (0..n).map(|i| (0..i).rev().find(|&j| marks[j].level < marks[i].level).unwrap_or(n)).collect();
+        let mut children = vec![Vec::new(); n + 1];
+        for (i, &p) in parents.iter().enumerate() {
+            children[p].push(i);
+        }
+        // How many marks are under each, all shown open.
+        let mut under = vec![0; n + 1];
+        for i in (0..n).rev() {
+            under[parents[i]] += 1 + under[i];
+        }
+        let id = |i: usize| if i == n { root } else { root + 1 + i };
+        let ends = |i: usize| match (children[i].first(), children[i].last()) {
+            (Some(&f), Some(&l)) => format!(" /First {} 0 R /Last {} 0 R /Count {}", id(f), id(l), under[i]),
+            _ => String::new(),
+        };
+        self.object(root, &format!("<< /Type /Outlines{} >>", ends(n)));
+        for (i, mark) in marks.iter().enumerate() {
+            let siblings = &children[parents[i]];
+            let at = siblings.iter().position(|&s| s == i).unwrap_or_default();
+            let mut body = format!("<< /Title {} /Parent {} 0 R", text_string(&mark.title), id(parents[i]));
+            if at > 0 {
+                let _ = write!(body, " /Prev {} 0 R", id(siblings[at - 1]));
+            }
+            if let Some(&next) = siblings.get(at + 1) {
+                let _ = write!(body, " /Next {} 0 R", id(next));
+            }
+            body += &ends(i);
+            if let Some(page) = pages.get(mark.page) {
+                let _ = write!(body, " /Dest [{page} 0 R /XYZ null {} null]", num(mark.y));
+            }
+            body += " >>";
+            self.object(id(i), &body);
+        }
     }
 
     /// A stream object: `dict`'s entries, its length and filter added,
@@ -276,6 +336,28 @@ mod tests {
     }
 
     #[test]
+    fn nests_the_outline_by_level() {
+        let mark = |level, title: &str, page| Mark { level, title: title.into(), page, y: 700.0 };
+        let marks = [mark(1, "A", 0), mark(2, "B", 0), mark(3, "C", 1), mark(2, "D", 1), mark(1, "E", 1)];
+        let pdf = write(&[Page::default(), Page::default()], &[], &marks, (595.0, 842.0), &Info::default());
+        let text = String::from_utf8_lossy(&pdf);
+        let obj = |id: usize| {
+            let start = text.find(&format!("\n{id} 0 obj\n")).unwrap();
+            text[start..].split("endobj").next().unwrap().to_owned()
+        };
+        // Pages are objects 4 and 6; the outline's root is 8, A to E 9 to 13.
+        assert!(obj(1).contains("/Outlines 8 0 R"));
+        assert!(obj(8).contains("/First 9 0 R /Last 13 0 R /Count 5"));
+        assert!(obj(9).contains("/Parent 8 0 R /Next 13 0 R /First 10 0 R /Last 12 0 R /Count 3 /Dest [4 0 R"));
+        assert!(obj(10).contains("/Parent 9 0 R /Next 12 0 R /First 11 0 R /Last 11 0 R /Count 1"));
+        assert!(obj(11).contains("/Parent 10 0 R /Dest [6 0 R /XYZ null 700 null]"));
+        assert!(obj(12).contains("/Parent 9 0 R /Prev 10 0 R /Dest"));
+        assert!(obj(13).contains("/Title <FEFF0045> /Parent 8 0 R /Prev 9 0 R /Dest"));
+        let none = write(&[Page::default()], &[], &[], (595.0, 842.0), &Info::default());
+        assert!(!String::from_utf8_lossy(&none).contains("/Outlines"));
+    }
+
+    #[test]
     fn the_cross_reference_table_points_at_each_object() {
         let page = Page {
             content: "BT /F1 12 Tf 72 720 Td <48> Tj ET".into(),
@@ -297,7 +379,7 @@ mod tests {
             data: b"\x00\x01binary\xff".to_vec(),
         };
         let pdf =
-            write(&[page.clone(), page], &[font], (595.0, 842.0), &Info { title: Some("T".into()), author: None });
+            write(&[page.clone(), page], &[font], &[], (595.0, 842.0), &Info { title: Some("T".into()), author: None });
         // Streams are compressed; the font file is as long as its stream
         // says, and the file's length is the uncompressed one.
         let head = b" /Filter /FlateDecode /Length1 9 >>\nstream\n";
