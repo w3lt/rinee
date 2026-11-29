@@ -835,12 +835,8 @@ fn context(blocks: &[Block], caret: usize) -> Option<Ctx> {
         return match &b.kind {
             BlockKind::CodeBlock { .. } if caret > b.span.start => Some(Ctx::Code),
             BlockKind::MathBlock { .. } if caret > b.span.start => Some(Ctx::Math),
-            BlockKind::Table(t) if !t.html => Some(Ctx::Table),
+            BlockKind::Table(_) => Some(Ctx::Table),
             BlockKind::Quote(inner) => context(inner, caret).or(Some(Ctx::Continuation)),
-            // Lines go on with `> ` in an alert.
-            BlockKind::Container { blocks, fence: crate::ast::Fence::Alert, .. } => {
-                context(blocks, caret).or(Some(Ctx::Continuation))
-            }
             BlockKind::Container { blocks, .. } | BlockKind::FootnoteDef { blocks, .. } => context(blocks, caret),
             BlockKind::List(l) => l
                 .items
@@ -959,7 +955,7 @@ fn quote_prefix(line: &str) -> Option<(String, usize)> {
 fn table_tab(buf: &mut Buffer, doc: &Document, back: bool) -> bool {
     let caret = buf.selection().head;
     let Some(t) = doc.blocks.iter().find_map(|b| match &b.kind {
-        BlockKind::Table(t) if !t.html && b.span.start <= caret && caret <= b.span.end => Some(t),
+        BlockKind::Table(t) if b.span.start <= caret && caret <= b.span.end => Some(t),
         _ => None,
     }) else {
         return false;
@@ -1429,7 +1425,7 @@ pub fn format_table(buf: &mut Buffer, doc: &Document) -> bool {
     let src = buf.text();
     let caret = buf.selection().head;
     let Some((span, t)) = doc.blocks.iter().find_map(|b| match &b.kind {
-        BlockKind::Table(t) if !t.html && b.span.start <= caret && caret <= b.span.end => Some((b.span.clone(), t)),
+        BlockKind::Table(t) if b.span.start <= caret && caret <= b.span.end => Some((b.span.clone(), t)),
         _ => None,
     }) else {
         return false;
@@ -1517,7 +1513,7 @@ fn table_text(buf: &Buffer, doc: &Document) -> Option<TableText> {
     let src = buf.text();
     let caret = buf.selection().head;
     let (span, t) = doc.blocks.iter().find_map(|b| match &b.kind {
-        BlockKind::Table(t) if !t.html && b.span.start <= caret && caret <= b.span.end => Some((b.span.clone(), t)),
+        BlockKind::Table(t) if b.span.start <= caret && caret <= b.span.end => Some((b.span.clone(), t)),
         _ => None,
     })?;
     let lines = 2 + t.rows.len();

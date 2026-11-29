@@ -582,13 +582,9 @@ impl<'a> Writer<'a> {
         };
         match &b.kind {
             BlockKind::Paragraph(inl) => self.paragraph(style, inl, cx),
-            BlockKind::Heading { level, content, align, .. } => {
+            BlockKind::Heading { level, content, .. } => {
                 let style = format!("Heading{}", level.clamp(&1, &6));
-                let jc = match align {
-                    Align::None => String::new(),
-                    a => format!("<w:jc w:val=\"{}\"/>", a.name()),
-                };
-                let _ = write!(self.body, "<w:p><w:pPr><w:pStyle w:val=\"{style}\"/>{jc}</w:pPr>");
+                let _ = write!(self.body, "<w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr>");
                 // A hidden bookmark, for `#anchor` links to go to.
                 let id = b.span.start;
                 let _ = write!(self.body, "<w:bookmarkStart w:id=\"{id}\" w:name=\"{}\"/>", bookmark(id));
@@ -815,7 +811,7 @@ impl<'a> Writer<'a> {
         let mut rows: Vec<&[Cell]> = vec![&t.header];
         rows.extend(t.rows.iter().map(Vec::as_slice));
         for (r, row) in rows.iter().enumerate() {
-            let head = r == 0 && !t.headless;
+            let head = r == 0;
             self.body.push_str("<w:tr>");
             if head {
                 self.body.push_str("<w:trPr><w:tblHeader/></w:trPr>");

@@ -42,8 +42,6 @@ pub enum BlockKind {
         level: u8,
         content: Vec<Inline>,
         label: Option<String>,
-        /// `None` but for `<h1 align="center">` and the like.
-        align: Align,
     },
     /// A paragraph holding a single image: a numbered figure.
     Figure {
@@ -70,8 +68,6 @@ pub enum BlockKind {
         title: Vec<Inline>,
         label: Option<String>,
         blocks: Vec<Block>,
-        /// How it is written.
-        fence: Fence,
     },
     FootnoteDef {
         id: String,
@@ -146,11 +142,6 @@ pub struct Table {
     pub rows: Vec<Vec<Cell>>,
     pub caption: Option<Vec<Inline>>,
     pub label: Option<String>,
-    /// Written as an HTML `<table>`, which the pipe-table commands leave be.
-    pub html: bool,
-    /// An HTML table whose first row has no `<th>`: no header, though
-    /// `header` holds that row.
-    pub headless: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -178,17 +169,6 @@ pub enum Merge {
     None,
     Left,
     Up,
-}
-
-/// How a container is written.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fence {
-    /// `::: note` … `:::`.
-    Colons,
-    /// A GitHub alert, `> [!NOTE]`, each line a quote's.
-    Alert,
-    /// HTML's `<details>`, with an optional `<summary>`, to `</details>`.
-    Details,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -431,10 +431,6 @@ code.i {
 .i.esc > .mk {
   color: var(--muted);
 }
-/* `&copy;`: ©, by its source by the caret. */
-.i.ent:not(.on)::after {
-  content: attr(data-char);
-}
 
 /* Math */
 .i.mathsrc {
@@ -558,19 +554,6 @@ code.i {
   position: absolute;
   left: 0;
 }
-/* An <li>: its bullet or number, drawn. */
-.lm.tag {
-  color: var(--muted);
-}
-.li:not(.on) > .lm.tag {
-  font-size: 0;
-}
-.li:not(.on) > .lm.tag::before {
-  content: attr(data-mark);
-  font-size: calc(1rem * var(--zoom, 1));
-  color: var(--fg);
-  margin-right: 0.45em;
-}
 .li:not(.on) > .lm.task {
   font-size: 0;
 }
@@ -682,12 +665,6 @@ code.i {
 }
 .dd:not(.on) > .dm {
   color: transparent;
-}
-
-/* `<br>`: hidden as a tag, shown as the line break it makes. */
-.i.hb.tag:not(.on)::after {
-  content: "\A";
-  white-space: pre;
 }
 
 /* Footnotes, rules, front matter */

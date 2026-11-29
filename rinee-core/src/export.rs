@@ -321,17 +321,13 @@ impl Writer<'_> {
                 self.out.push('\n');
             }
             BlockKind::Paragraph(inl) => self.wrap("p", "", inl),
-            BlockKind::Heading { level, content, label, align } => {
+            BlockKind::Heading { level, content, label } => {
                 let level = (*level).clamp(1, 6);
                 let id = match self.heading_id(b, label) {
                     Some(id) => format!(" id=\"{}\"", escape(&id)),
                     None => String::new(),
                 };
-                let style = match align {
-                    crate::ast::Align::None => String::new(),
-                    a => format!(" style=\"text-align:{}\"", a.name()),
-                };
-                let _ = write!(self.out, "<h{level}{id}{style}>");
+                let _ = write!(self.out, "<h{level}{id}>");
                 if let Some(n) = &num {
                     let _ = write!(self.out, "{} ", escape(n));
                 }
@@ -517,12 +513,8 @@ impl Writer<'_> {
         let mut rows: Vec<&[Cell]> = vec![&t.header];
         rows.extend(t.rows.iter().map(Vec::as_slice));
         for (r, row) in rows.iter().enumerate() {
-            let head = r == 0 && !t.headless;
-            self.out.push_str(match (r, head) {
-                (0, true) => "<thead><tr>",
-                (0, false) => "<tbody>\n<tr>",
-                _ => "<tr>",
-            });
+            let head = r == 0;
+            self.out.push_str(if head { "<thead><tr>" } else { "<tr>" });
             for (c, d) in row.iter().enumerate() {
                 // Merged cells: the one they join spans them.
                 if d.merge != Merge::None {

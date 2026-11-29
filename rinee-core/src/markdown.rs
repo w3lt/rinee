@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{Block, BlockKind, ContainerKind, Document, Fence, Inline, InlineKind, Span};
+use crate::ast::{Block, BlockKind, ContainerKind, Document, Inline, InlineKind, Span};
 use crate::refs::Numbering;
 
 /// The document as Markdown other tools read, image paths rewritten by
@@ -96,10 +96,6 @@ impl Writer<'_> {
     fn blocks(&self, blocks: &[Block], edits: &mut Vec<(Span, String)>) {
         for b in blocks {
             match &b.kind {
-                // An alert or `<details>`, which GitHub reads: as written.
-                BlockKind::Container { blocks: inner, fence: Fence::Alert | Fence::Details, .. } => {
-                    self.blocks(inner, edits)
-                }
                 BlockKind::Container { kind, title, blocks: inner, .. } => {
                     self.blocks(inner, edits);
                     let text = self.container(b, *kind, title, inner, edits);
@@ -129,8 +125,6 @@ impl Writer<'_> {
                         edits.push((span, String::new()));
                     }
                 }
-                // GitHub shows an HTML <dl> as it is.
-                BlockKind::DefList(_) if self.src[b.span.clone()].trim_start().starts_with('<') => {}
                 BlockKind::DefList(items) => {
                     for it in items {
                         self.definitions(it, edits);

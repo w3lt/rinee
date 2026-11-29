@@ -243,10 +243,7 @@ impl<'a> Writer<'a> {
                 self.inlines(inl);
                 self.out.push_str("\n\n");
             }
-            BlockKind::Heading { level, content, label, align } => {
-                if *align != Align::None {
-                    let _ = writeln!(self.out, "#align({})[", align.name());
-                }
+            BlockKind::Heading { level, content, label } => {
                 for _ in 0..*level {
                     self.out.push('=');
                 }
@@ -256,9 +253,6 @@ impl<'a> Writer<'a> {
                     self.label_spots.insert(b.span.start, self.out.len());
                 }
                 self.label(label);
-                if *align != Align::None {
-                    self.out.push_str("\n];");
-                }
                 self.out.push_str("\n\n");
             }
             BlockKind::Figure { image, label } => {
@@ -386,10 +380,6 @@ impl<'a> Writer<'a> {
             self.out.push('#');
         }
         let _ = write!(self.out, "table(columns: {cols}, ");
-        if t.headless {
-            // No rule under a first row that is no header.
-            self.out.push_str("stroke: (x, y) => if y == 0 { (top: 0.8pt) }, ");
-        }
         self.out.push_str("align: (");
         for a in &t.aligns {
             self.out.push_str(match a {
@@ -402,7 +392,7 @@ impl<'a> Writer<'a> {
         let mut rows: Vec<&[Cell]> = vec![&t.header];
         rows.extend(t.rows.iter().map(Vec::as_slice));
         for (r, row) in rows.iter().enumerate() {
-            let head = r == 0 && !t.headless;
+            let head = r == 0;
             self.out.push_str(if head { "  table.header(" } else { "  " });
             for (c, cell) in row.iter().enumerate() {
                 if cell.merge != Merge::None {

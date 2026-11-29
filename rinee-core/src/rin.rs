@@ -64,7 +64,7 @@ fn block(b: rin::Block) -> Block {
     let kind = match b.kind {
         rin::BlockKind::Paragraph(i) => BlockKind::Paragraph(inlines(i)),
         rin::BlockKind::Heading { level, content, label } => {
-            BlockKind::Heading { level, content: inlines(content), label, align: Align::None }
+            BlockKind::Heading { level, content: inlines(content), label }
         }
         rin::BlockKind::Figure { image, label } => BlockKind::Figure { image: inline(image), label },
         rin::BlockKind::CodeBlock { lang, code, code_span } => BlockKind::CodeBlock { lang, code, code_span },
@@ -99,16 +99,10 @@ fn block(b: rin::Block) -> Block {
             rows: t.rows.into_iter().map(cells).collect(),
             caption: t.caption.map(inlines),
             label: t.label,
-            html: false,
-            headless: false,
         }),
-        rin::BlockKind::Container { kind, title, label, blocks: bs } => BlockKind::Container {
-            kind: container_kind(kind),
-            title: inlines(title),
-            label,
-            blocks: blocks(bs),
-            fence: Fence::Colons,
-        },
+        rin::BlockKind::Container { kind, title, label, blocks: bs } => {
+            BlockKind::Container { kind: container_kind(kind), title: inlines(title), label, blocks: blocks(bs) }
+        }
         rin::BlockKind::FootnoteDef { id, blocks: bs } => BlockKind::FootnoteDef { id, blocks: blocks(bs) },
         rin::BlockKind::ThematicBreak => BlockKind::ThematicBreak,
         rin::BlockKind::PageBreak => BlockKind::PageBreak,
