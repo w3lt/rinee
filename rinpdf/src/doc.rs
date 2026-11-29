@@ -30,9 +30,11 @@ pub enum Block {
         level: u8,
         content: Vec<Inline>,
     },
-    /// An image, not drawn yet: its path is shown, then its caption.
+    /// An image and its caption. `image` is the file `path` names, a JPEG
+    /// or PNG; a figure whose image is missing or unreadable shows its path.
     Figure {
         path: String,
+        image: Option<Vec<u8>>,
         caption: Vec<Inline>,
     },
     Code(String),
