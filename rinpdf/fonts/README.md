@@ -7,5 +7,9 @@ PDF. Each font is under the SIL Open Font License 1.1; its licence is beside it.
 |---|---|---|---|
 | `STIXTwoText-*.ttf` | STIX Two Text | 2.13 b171 | <https://github.com/stipub/stixfonts>, `fonts/static_ttf` |
 | `NotoSansMono-Regular.ttf` | Noto Sans Mono | 2.014 | <https://github.com/notofonts/notofonts.github.io>, `fonts/NotoSansMono/unhinted/ttf` |
+| `NotoSerifCJKjp-*.otf` | Noto Serif CJK JP | 2.003 | <https://github.com/notofonts/noto-cjk>, `Serif/OTF/Japanese` |
 
-They cover Latin (Vietnamese included), Greek and Cyrillic.
+STIX Two Text and Noto Sans Mono cover Latin (Vietnamese included), Greek
+and Cyrillic. Noto Serif CJK covers Chinese, Japanese and Korean, drawing
+characters the three share in their Japanese forms; text takes from it the
+characters the others lack.
