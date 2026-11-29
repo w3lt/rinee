@@ -1200,34 +1200,6 @@ async fn export_pdf(ui: Ui, again: bool) {
     }
 }
 
-/// Exports the document as one tall PNG image, laid out as the PDF is.
-async fn export_image(ui: Ui) {
-    let Some(ed) = editor() else { return };
-    let (markdown, doc_path) = {
-        let ed = ed.borrow();
-        (ed.text().to_owned(), ed.path().map(str::to_owned))
-    };
-    let Some(out) = tauri::pick_save(tauri::PNG, Some(current_default_name(".png")), "Export Image").await else {
-        return;
-    };
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Args {
-        markdown: String,
-        doc_path: Option<String>,
-        out_path: String,
-    }
-    ui.busy.set(Some("Exporting image…"));
-    let result: Result<Vec<String>, String> =
-        tauri::invoke("export_png", &Args { markdown, doc_path, out_path: out.clone() }).await;
-    ui.busy.set(None);
-    match result {
-        Ok(warnings) if warnings.is_empty() => flash(ui, format!("Exported {}", file_name(Some(&out)))),
-        Ok(warnings) => flash(ui, format!("Exported with {} warning(s): {}", warnings.len(), warnings.join("; "))),
-        Err(e) => tauri::show_error("Image export failed", &e).await,
-    }
-}
-
 /// Prints the document as its PDF export.
 async fn print(ui: Ui) {
     let Some(ed) = editor() else { return };
@@ -1665,7 +1637,6 @@ fn on_menu(ui: Ui, id: &str) {
         "show_in_folder" => spawn_local(show_in_folder(ui)),
         "revert" => spawn_local(revert(ui)),
         "export_docx" => spawn_local(export_docx(ui)),
-        "export_image" => spawn_local(export_image(ui)),
         "open_custom_css" => spawn_local(async {
             if let Err(e) = tauri::invoke::<_, ()>("open_custom_css", &()).await {
                 tauri::show_error("Cannot open custom.css", &e).await;

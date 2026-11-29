@@ -244,22 +244,6 @@ async fn format_citations(
 
 /// A Mermaid diagram as SVG, drawn off the main thread (a panic in the
 /// renderer comes back as an error).
-/// The document as one tall PNG image, written to `out_path`; its
-/// warnings, or why it failed.
-#[tauri::command]
-async fn export_png(markdown: String, doc_path: Option<String>, out_path: String) -> Result<Vec<String>, Vec<String>> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = files::document_root(doc_path.as_deref());
-        let png = COMPILER
-            .markdown_to_png(&markdown, &root)
-            .map_err(|errs| errs.iter().map(ToString::to_string).collect::<Vec<_>>())?;
-        files::write_atomic(Path::new(&out_path), &png.bytes).map_err(|e| vec![e])?;
-        Ok(png.warnings.iter().map(ToString::to_string).collect())
-    })
-    .await
-    .map_err(|e| vec![e.to_string()])?
-}
-
 #[tauri::command]
 async fn render_diagram(code: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || rinee_core::diagram::svg(&code))
@@ -701,7 +685,6 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         write_clipboard_text,
         export_pdf,
         export_docx,
-        export_png,
         format_citations,
         render_math,
         render_diagram,

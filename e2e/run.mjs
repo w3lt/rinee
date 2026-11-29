@@ -811,7 +811,6 @@ try {
           return 2;
         }
         if (cmd === "export_pdf") return [];
-        if (cmd === "export_png") { await new Promise(r => setTimeout(r, 150)); return []; }
         if (cmd === "print_pdf") return preset("printWarnings", []);
         if (cmd === "clipboard_text") return "<b>bold</b> *as typed*";
         if (cmd === "documents_under") return window.__under ?? [];
@@ -1956,20 +1955,6 @@ try {
       && a.docPath === "/docs/notes/plan.md";
     results.push(ok);
     console.log(ok ? "  ok  File > Export Word sends the document to be written" : `FAIL  export Word (${JSON.stringify(a)})`);
-  }
-  {
-    await reloadApp({ disk: "# Plan\n\nShip it.", savePath: "/docs/out/plan.png" });
-    await openFile("/docs/notes/plan.md");
-    await evaluate(`__listeners["menu"][0]({ payload: "export_image" })`);
-    await sleep(60);
-    const working = await evaluate("document.querySelector('.status-msg').textContent");
-    await sleep(200);
-    const done = await evaluate("document.querySelector('.status-msg').textContent");
-    const a = await evaluate("__args.export_png");
-    const ok = a?.outPath === "/docs/out/plan.png" && a.markdown === "# Plan\n\nShip it."
-      && a.docPath === "/docs/notes/plan.md" && working === "Exporting image…" && done === "Exported plan.png";
-    results.push(ok);
-    console.log(ok ? "  ok  File > Export Image sends the document to be drawn" : `FAIL  export image (${JSON.stringify(a)}, ${working}, ${done})`);
   }
   {
     await reloadApp();
