@@ -1,8 +1,10 @@
 //! Block parsing.
 //!
-//! The parser works on lines. Blocks that hold blocks strip their prefixes
-//! and parse what is left; every line keeps the source offset of its first
-//! byte, so spans always point into the original text.
+//! The parser works on lines. A block starts at the margin: the start of a
+//! line, or of what is left of it once the blocks holding it take their
+//! prefixes (`> `, a list item's indentation). Indentation is spaces, and
+//! spaces ending a line don't count. Every line keeps the source offset of
+//! its first byte, so spans always point into the original text.
 
 use crate::ast::*;
 use crate::inline;
@@ -10,7 +12,7 @@ use crate::inline;
 /// Parses a whole document. Line endings must be `\n`.
 pub fn parse(src: &str) -> Document {
     let lines = split_lines(src);
-    let (front_matter, first) = front_matter(src, &lines);
+    let (front_matter, first) = front_matter(&lines);
     let blocks = Parser { src }.blocks(&lines[first..]);
     Document { front_matter, blocks }
 }
@@ -31,45 +33,28 @@ impl<'a> Line<'a> {
         self.text.trim().is_empty()
     }
 
-    /// Indentation in columns, a tab to the next multiple of 4.
-    fn indent(&self) -> usize {
-        let mut col = 0;
-        for c in self.text.chars() {
-            match c {
-                ' ' => col += 1,
-                '\t' => col += 4 - col % 4,
-                _ => break,
-            }
-        }
-        col
+    /// The line without the spaces ending it: what marker lines compare.
+    fn marker(&self) -> &'a str {
+        self.text.trim_end()
     }
 
-    /// The line without up to `cols` columns of indentation.
-    fn dedent(&self, cols: usize) -> Line<'a> {
-        let mut col = 0;
-        let mut bytes = 0;
-        for c in self.text.chars() {
-            if col >= cols {
-                break;
-            }
-            match c {
-                ' ' => col += 1,
-                '\t' => col += 4 - col % 4,
-                _ => break,
-            }
-            bytes += 1;
-        }
-        self.skip(bytes)
+    /// How many spaces start it.
+    fn indent(&self) -> usize {
+        self.text.bytes().take_while(|&c| c == b' ').count()
+    }
+
+    /// The line without up to `n` spaces starting it.
+    fn dedent(&self, n: usize) -> Line<'a> {
+        self.skip(self.indent().min(n))
     }
 
     fn skip(&self, bytes: usize) -> Line<'a> {
         Line { start: self.start + bytes, text: &self.text[bytes..] }
     }
 
-    /// The line without its indentation, if that is at most 3 columns: a
-    /// block may start on it.
-    fn block_start(&self) -> Option<Line<'a>> {
-        (self.indent() <= 3).then(|| self.dedent(3))
+    /// Whether it starts at the margin, where a block may start.
+    fn at_margin(&self) -> bool {
+        !self.text.starts_with(' ')
     }
 
     /// The span of the text without surrounding whitespace.
@@ -91,29 +76,25 @@ fn split_lines(src: &str) -> Vec<Line<'_>> {
         .collect()
 }
 
-/// `---`, `key: value` lines and `---` or `...` opening the document: the
-/// front matter and the line after it.
-fn front_matter(src: &str, lines: &[Line]) -> (Option<FrontMatter>, usize) {
-    if lines.first().is_none_or(|l| l.text.trim_end() != "---") {
+/// `---`, `key: value` lines and `---` opening the document: the front
+/// matter and the line after it. A value is taken as written.
+fn front_matter(lines: &[Line]) -> (Option<FrontMatter>, usize) {
+    if lines[0].marker() != "---" {
         return (None, 0);
     }
-    let Some(close) = lines.iter().skip(1).position(|l| matches!(l.text.trim_end(), "---" | "...")) else {
+    let Some(close) = lines.iter().skip(1).position(|l| l.marker() == "---").map(|c| c + 1) else {
         return (None, 0);
-    };
-    let close = close + 1;
-    let unquote = |v: &str| -> String {
-        let quoted = |q: char| v.strip_prefix(q).and_then(|v| v.strip_suffix(q));
-        quoted('"').or_else(|| quoted('\'')).unwrap_or(v).to_owned()
     };
     let entries = lines[1..close]
         .iter()
-        .filter_map(|l| l.text.split_once(':'))
-        .map(|(k, v)| (k.trim(), v.trim()))
-        .filter(|(k, _)| !k.is_empty() && !k.starts_with('#'))
-        .map(|(k, v)| (k.to_owned(), unquote(v)))
+        .filter_map(|l| {
+            let (key, value) = l.marker().split_once(':')?;
+            let key_ok = !key.is_empty() && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
+            let value = if value.is_empty() { Some("") } else { value.strip_prefix(' ') };
+            Some((key.to_owned(), value.filter(|_| key_ok)?.to_owned()))
+        })
         .collect();
-    let span = 0..lines[close].end().min(src.len());
-    (Some(FrontMatter { span, entries }), close + 1)
+    (Some(FrontMatter { span: 0..lines[close].end(), entries }), close + 1)
 }
 
 struct Parser<'a> {
@@ -139,18 +120,20 @@ impl<'a> Parser<'a> {
     /// The block starting at line `i`, and the line after it.
     fn block(&self, lines: &[Line<'a>], i: usize) -> (Block, usize) {
         let one_line = |b: Option<Block>| b.map(|b| (b, i + 1));
-        self.code_block(lines, i)
-            .or_else(|| self.math_block(lines, i))
-            .or_else(|| self.container(lines, i))
-            .or_else(|| one_line(self.heading(lines[i])))
-            .or_else(|| one_line(thematic_break(lines[i])))
-            .or_else(|| one_line(page_break(lines[i])))
-            .or_else(|| self.quote(lines, i))
-            .or_else(|| self.list(lines, i))
-            .or_else(|| self.footnote_def(lines, i))
-            .or_else(|| self.table(lines, i))
-            .or_else(|| self.def_list(lines, i))
-            .unwrap_or_else(|| self.paragraph(lines, i))
+        let started = || {
+            self.code_block(lines, i)
+                .or_else(|| self.math_block(lines, i))
+                .or_else(|| self.container(lines, i))
+                .or_else(|| one_line(self.heading(lines[i])))
+                .or_else(|| one_line(thematic_break(lines[i])))
+                .or_else(|| one_line(page_break(lines[i])))
+                .or_else(|| self.quote(lines, i))
+                .or_else(|| self.list(lines, i))
+                .or_else(|| self.footnote_def(lines, i))
+                .or_else(|| self.table(lines, i))
+                .or_else(|| self.def_list(lines, i))
+        };
+        lines[i].at_margin().then(started).flatten().unwrap_or_else(|| self.paragraph(lines, i))
     }
 
     fn inlines(&self, segments: &[Span]) -> Vec<Inline> {
@@ -162,150 +145,104 @@ impl<'a> Parser<'a> {
         if span.is_empty() { Vec::new() } else { self.inlines(&[span]) }
     }
 
-    /// ```` ```lang ```` (or `~~~`) to a fence of the same kind at least as
-    /// long, or the end of the document.
+    /// Three or more backticks and the language, one word, to a line of as
+    /// many backticks, or the end of what holds it.
     fn code_block(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
         let open = lines[i];
-        let indent = open.indent();
-        let l = open.block_start()?;
-        let (ch, n) = fence(l.text)?;
-        let info = l.text[n..].trim();
-        if ch == '`' && info.contains('`') {
+        let n = fence(open.text)?;
+        let lang = &open.marker()[n..];
+        if lang.contains(|c: char| c == '`' || c.is_whitespace()) {
             return None;
         }
-        let lang = inline::unescape(info.split_whitespace().next().unwrap_or(""));
-        let closes = |line: &Line| {
-            line.block_start()
-                .and_then(|c| fence(c.text).filter(|&(cch, cn)| cch == ch && cn >= n && c.text[cn..].trim().is_empty()))
-                .is_some()
-        };
-        let close = (i + 1..lines.len()).find(|&j| closes(&lines[j]));
-        let body: Vec<Line> = lines[i + 1..close.unwrap_or(lines.len())].iter().map(|l| l.dedent(indent)).collect();
+        let close = (i + 1..lines.len()).find(|&j| lines[j].marker().len() == n && fence(lines[j].text) == Some(n));
+        let body = &lines[i + 1..close.unwrap_or(lines.len())];
         let code = body.iter().map(|l| l.text).collect::<Vec<_>>().join("\n");
         let code_span = match (body.first(), body.last()) {
             (Some(f), Some(l)) => f.start..l.end(),
             _ => open.end()..open.end(),
         };
         let last = close.unwrap_or(lines.len() - 1);
-        let kind = BlockKind::CodeBlock { lang, code, code_span };
+        let kind = BlockKind::CodeBlock { lang: lang.to_owned(), code, code_span };
         Some((Block { kind, span: open.start..lines[last].end() }, last + 1))
     }
 
-    /// `$$ math $$ {#label}` on a line, or `$$` lines around it.
+    /// `$$` on a line, the formula's lines, and `$$` or `$$ {#label}`.
     fn math_block(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
-        let open = lines[i];
-        let rest = open.block_start()?.text.strip_prefix("$$")?;
-        if let Some(close) = rest.find("$$") {
-            let label = lone_label(&rest[close + 2..])?;
-            let kind = BlockKind::MathBlock { math: rest[..close].trim().to_owned(), label };
-            return Some((Block { kind, span: open.start..open.end() }, i + 1));
-        }
-        if !rest.trim().is_empty() {
+        if lines[i].marker() != "$$" {
             return None;
         }
-        let mut body = Vec::new();
-        for (j, line) in lines.iter().enumerate().skip(i + 1) {
-            let t = line.text.trim();
-            let label = if let Some(after) = t.strip_prefix("$$") {
-                lone_label(after)?
-            } else if let Some(before) = t.strip_suffix("$$") {
-                body.push(before.trim_end());
-                None
-            } else {
-                body.push(line.text);
-                continue;
-            };
-            let kind = BlockKind::MathBlock { math: body.join("\n"), label };
-            return Some((Block { kind, span: open.start..line.end() }, j + 1));
-        }
-        None
+        let (j, label) = (i + 1..lines.len()).find_map(|j| {
+            let label = lone_label(lines[j].marker().strip_prefix("$$")?)?;
+            Some((j, label))
+        })?;
+        let math = lines[i + 1..j].iter().map(|l| l.text).collect::<Vec<_>>().join("\n");
+        let kind = BlockKind::MathBlock { math, label };
+        Some((Block { kind, span: lines[i].start..lines[j].end() }, j + 1))
     }
 
     /// `::: kind Title {#label}` to the `:::` that closes it, or the end of
     /// what holds it; containers nest.
     fn container(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
-        let open = lines[i];
-        let l = open.block_start()?;
-        let colons = l.text.bytes().take_while(|&c| c == b':').count();
-        if colons < 3 {
-            return None;
-        }
-        let rest = l.skip(colons);
-        let name = rest.text.trim_start();
-        let name_len = name.bytes().take_while(u8::is_ascii_alphabetic).count();
-        let kind = ContainerKind::from_name(&name[..name_len])?;
-        let title_line = rest.skip(rest.text.len() - name.len() + name_len);
-        let (title_span, label) = split_label(title_line.trimmed_span(), self.src);
-        let title = self.inlines_of(title_span);
+        let (kind, title_span, label) = self.container_head(lines[i])?;
         let mut depth = 0usize;
-        let mut close = None;
-        for (j, line) in lines.iter().enumerate().skip(i + 1) {
-            let t = line.text.trim();
-            let c = t.bytes().take_while(|&c| c == b':').count();
-            if c < 3 || line.indent() > 3 {
-                continue;
-            }
-            if !t[c..].trim().is_empty() {
+        let close = (i + 1..lines.len()).find(|&j| {
+            if self.container_head(lines[j]).is_some() {
                 depth += 1;
-            } else if depth > 0 {
+            } else if lines[j].marker() == ":::" {
+                if depth == 0 {
+                    return true;
+                }
                 depth -= 1;
-            } else {
-                close = Some(j);
-                break;
             }
-        }
+            false
+        });
         let (inner_end, next) = close.map_or((lines.len(), lines.len()), |j| (j, j + 1));
         let blocks = self.blocks(&lines[i + 1..inner_end]);
-        let end = lines[next - 1].end();
-        let kind = BlockKind::Container { kind, title, label, blocks };
-        Some((Block { kind, span: open.start..end }, next))
+        let kind = BlockKind::Container { kind, title: self.inlines_of(title_span), label, blocks };
+        Some((Block { kind, span: lines[i].start..lines[next - 1].end() }, next))
     }
 
-    /// `[^id]: text`, further lines indented 4 columns or lazy.
-    fn footnote_def(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
-        let l = lines[i].block_start()?;
-        let r = l.text.strip_prefix("[^")?;
-        let id_len = r.bytes().take_while(|&c| inline::is_label_byte(c)).count();
-        if id_len == 0 || !r[id_len..].starts_with("]:") {
+    /// `::: kind`, then a space and the title: the kind, the title's span
+    /// and its label.
+    fn container_head(&self, line: Line<'a>) -> Option<(ContainerKind, Span, Option<String>)> {
+        let rest = line.text.strip_prefix("::: ")?;
+        let name_len = rest.bytes().take_while(u8::is_ascii_lowercase).count();
+        let kind = ContainerKind::from_name(&rest[..name_len])?;
+        let after = line.skip(4 + name_len);
+        if !(after.text.is_empty() || after.text.starts_with(' ')) {
             return None;
         }
-        let first = l.skip(2 + id_len + 2);
-        let first = first.skip(first.text.len() - first.text.trim_start().len());
-        let (inner, j) = self.indented_body(lines, i, first, |l, _| !l.text.trim_start().starts_with("[^"));
+        let (title, label) = split_label(after.trimmed_span(), self.src);
+        Some((kind, title, label))
+    }
+
+    /// `[^id]: text`, further lines indented 4 spaces.
+    fn footnote_def(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let (id, first) = footnote_head(lines[i])?;
+        let (inner, j) = indented_body(lines, i, first, 4);
         let span = lines[i].start..inner.last().map_or(lines[i].end(), Line::end);
-        let kind = BlockKind::FootnoteDef { id: r[..id_len].to_owned(), blocks: self.blocks(&inner) };
+        let kind = BlockKind::FootnoteDef { id: id.to_owned(), blocks: self.blocks(&inner) };
         Some((Block { kind, span }, j))
     }
 
-    /// `#` to `######`, a space and the title, maybe closed by `#`s and
-    /// labelled `{#label}`.
+    /// `#` to `######`, then a space and the title, maybe labelled
+    /// `{#label}`; or the `#`s alone.
     fn heading(&self, line: Line<'a>) -> Option<Block> {
-        let l = line.block_start()?;
-        let level = l.text.bytes().take_while(|&c| c == b'#').count();
-        let rest = l.skip(level);
-        if !(1..=6).contains(&level) || !(rest.text.is_empty() || rest.text.starts_with([' ', '\t'])) {
+        let level = line.text.bytes().take_while(|&c| c == b'#').count();
+        let rest = line.skip(level);
+        if !(1..=6).contains(&level) || !(rest.marker().is_empty() || rest.text.starts_with(' ')) {
             return None;
         }
-        let mut span = rest.trimmed_span();
-        let t = &self.src[span.clone()];
-        let without = t.trim_end_matches('#');
-        if without.len() < t.len() && (without.is_empty() || without.ends_with([' ', '\t'])) {
-            span.end = span.start + without.trim_end().len();
-        }
-        let (span, label) = split_label(span, self.src);
+        let (span, label) = split_label(rest.trimmed_span(), self.src);
         let kind = BlockKind::Heading { level: level as u8, content: self.inlines_of(span), label };
         Some(Block { kind, span: line.start..line.end() })
     }
 
-    /// Lines up to a blank one or one starting another block; a figure when
-    /// they hold just an image.
+    /// Lines up to a blank one or one starting a block; a figure when they
+    /// hold just an image.
     fn paragraph(&self, lines: &[Line<'a>], i: usize) -> (Block, usize) {
         let j = (i + 1..lines.len()).find(|&j| lines[j].is_blank() || self.interrupts(lines[j])).unwrap_or(lines.len());
-        let mut segments: Vec<Span> =
-            lines[i..j].iter().map(|l| l.start + l.text.len() - l.text.trim_start().len()..l.end()).collect();
-        if let Some(last) = segments.last_mut() {
-            last.end = last.start + self.src[last.clone()].trim_end().len();
-        }
+        let segments: Vec<Span> = lines[i..j].iter().map(Line::trimmed_span).collect();
         let inlines = self.inlines(&segments);
         let kind = match inlines.as_slice() {
             [image @ Inline { kind: InlineKind::Image { id, .. }, .. }] => {
@@ -316,85 +253,51 @@ impl<'a> Parser<'a> {
         (Block { kind, span: lines[i].start..lines[j - 1].end() }, j)
     }
 
-    /// Whether `line` starts a block that ends a paragraph.
+    /// Whether `line` starts a block that ends a paragraph: any block that
+    /// starts on one line.
     fn interrupts(&self, line: Line<'a>) -> bool {
-        let Some(l) = line.block_start() else { return false };
-        fence(l.text).is_some()
-            || l.text.starts_with("$$")
-            || (l.text.starts_with(":::")
-                && l.text.trim_start_matches(':').trim_start().starts_with(|c: char| c.is_ascii_alphabetic()))
-            || self.heading(line).is_some()
-            || thematic_break(line).is_some()
-            || page_break(line).is_some()
-            || l.text.starts_with('>')
-            // A list interrupts a paragraph when it starts at 1 and holds text.
-            || list_marker(line).is_some_and(|m| (!m.ordered || m.number == 1) && !line.skip(m.content_offset).is_blank())
+        line.at_margin()
+            && (fence(line.text).is_some()
+                || line.marker() == "$$"
+                || self.container_head(line).is_some()
+                || self.heading(line).is_some()
+                || thematic_break(line).is_some()
+                || page_break(line).is_some()
+                || quote_line(line).is_some()
+                || list_marker(line).is_some()
+                || footnote_head(line).is_some())
     }
 
-    /// `> ` before each line; a paragraph's later lines may leave it out,
-    /// unless they would continue code.
+    /// `> ` before each line (`>` alone on an empty one).
     fn quote(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
-        let strip = |line: &Line<'a>| {
-            let l = line.block_start()?;
-            let r = l.text.strip_prefix('>')?;
-            Some(l.skip(1 + usize::from(r.starts_with(' '))))
-        };
-        strip(&lines[i])?;
-        let mut inner = Vec::new();
-        let mut j = i;
-        let mut last_blank = false;
-        // Whether it may hold code, which a lazy line can't continue.
-        let mut may_code = false;
-        while j < lines.len() {
-            if let Some(l) = strip(&lines[j]) {
-                last_blank = l.is_blank();
-                may_code |= !last_blank && l.block_start().is_none_or(|s| fence(s.text).is_some());
-                inner.push(l);
-            } else if !lines[j].is_blank()
-                && !last_blank
-                && !self.interrupts(lines[j])
-                && (!may_code
-                    || !matches!(self.blocks(&inner).last().map(|b| &b.kind), Some(BlockKind::CodeBlock { .. })))
-            {
-                inner.push(lines[j]);
-            } else {
-                break;
-            }
-            j += 1;
-        }
+        quote_line(lines[i])?;
+        let inner: Vec<Line> = lines[i..].iter().map_while(|&l| quote_line(l)).collect();
+        let j = i + inner.len();
         let kind = BlockKind::Quote(self.blocks(&inner));
         Some((Block { kind, span: lines[i].start..lines[j - 1].end() }, j))
     }
 
-    /// A header row, an alignment row, then rows up to a line that isn't
-    /// one; `: Caption {#label}` may follow.
+    /// A header row, an alignment row, then rows as wide; `: Caption
+    /// {#label}` may follow. Rows start and end with `|`.
     fn table(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
-        let head = lines[i].block_start()?;
-        let delim = lines.get(i + 1)?.block_start()?;
-        if !head.text.contains('|') {
-            return None;
-        }
+        let header_cells = row_cells(lines[i])?;
         let aligns: Vec<Align> =
-            split_cells(delim).iter().map(|c| column_align(&self.src[c.clone()])).collect::<Option<_>>()?;
-        let header_cells = split_cells(head);
-        if aligns.is_empty() || header_cells.len() != aligns.len() {
+            row_cells(*lines.get(i + 1)?)?.iter().map(|c| column_align(&self.src[c.clone()])).collect::<Option<_>>()?;
+        if header_cells.len() != aligns.len() {
             return None;
         }
-        let cols = aligns.len();
-        let header = self.cells(&header_cells, cols, head.end());
+        let header = self.cells(&header_cells);
         let mut rows = Vec::new();
         let mut j = i + 2;
-        let mut end = delim.end();
-        while let Some(&l) = lines.get(j).filter(|l| !l.is_blank() && l.text.contains('|') && !self.interrupts(**l)) {
-            let l = l.dedent(3);
-            rows.push(self.cells(&split_cells(l), cols, l.end()));
-            end = l.end();
+        while let Some(cells) = lines.get(j).and_then(|&l| row_cells(l)).filter(|c| c.len() == aligns.len()) {
+            rows.push(self.cells(&cells));
             j += 1;
         }
+        let mut end = lines[j - 1].end();
         let (mut caption, mut label) = (None, None);
-        if let Some(l) = lines.get(j).and_then(Line::block_start).filter(|l| l.text.starts_with(": ")) {
+        if let Some(l) = lines.get(j).filter(|l| l.text.starts_with(": ")) {
             let (span, lab) = split_label(l.skip(2).trimmed_span(), self.src);
-            caption = Some(self.inlines(&[span]));
+            caption = Some(self.inlines_of(span));
             label = lab;
             end = l.end();
             j += 1;
@@ -403,13 +306,10 @@ impl<'a> Parser<'a> {
         Some((Block { kind: BlockKind::Table(table), span: lines[i].start..end }, j))
     }
 
-    /// A row's cells, `cols` of them: missing ones empty at `row_end`.
-    fn cells(&self, spans: &[Span], cols: usize, row_end: usize) -> Vec<Cell> {
-        (0..cols)
-            .map(|c| {
-                let Some(span) = spans.get(c) else {
-                    return Cell { span: row_end..row_end, content: Vec::new(), merge: Merge::None };
-                };
+    fn cells(&self, spans: &[Span]) -> Vec<Cell> {
+        spans
+            .iter()
+            .map(|span| {
                 let merge = match &self.src[span.clone()] {
                     "<" => Merge::Left,
                     "^" => Merge::Up,
@@ -422,110 +322,69 @@ impl<'a> Parser<'a> {
             .collect()
     }
 
-    /// Where the definitions of a term on line `i` start: the next line, or
-    /// the one after a blank line.
-    fn term_at(&self, lines: &[Line<'a>], i: usize) -> Option<usize> {
+    /// Whether line `i` is a term: a line of text with a definition right
+    /// under it.
+    fn is_term(&self, lines: &[Line<'a>], i: usize) -> bool {
         let line = lines[i];
-        if line.is_blank() || def_marker(line).is_some() || self.interrupts(line) || list_marker(line).is_some() {
-            return None;
-        }
-        let k = if lines.get(i + 1)?.is_blank() { i + 2 } else { i + 1 };
-        def_marker(*lines.get(k)?).map(|_| k)
+        !line.is_blank()
+            && line.at_margin()
+            && def_marker(line).is_none()
+            && !self.interrupts(line)
+            && lines.get(i + 1).is_some_and(|&l| def_marker(l).is_some())
     }
 
     /// Terms, each followed by one or more `: ` definitions.
     fn def_list(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        if !self.is_term(lines, i) {
+            return None;
+        }
         let mut items = Vec::new();
-        let (mut j, mut k) = (i, self.term_at(lines, i)?);
-        // After at most a blank line.
-        let skip_blank = |j: usize| if lines.get(j).is_some_and(Line::is_blank) { j + 1 } else { j };
+        let mut j = i;
         loop {
             let term = self.paragraph(&lines[j..=j], 0).0;
             let mut defs = Vec::new();
-            loop {
-                let (def, next) = self.definition(lines, k);
+            j += 1;
+            while lines.get(j).is_some_and(|&l| def_marker(l).is_some()) {
+                let (def, next) = self.definition(lines, j);
                 defs.push(def);
                 j = next;
-                match lines.get(skip_blank(j)) {
-                    Some(&l) if def_marker(l).is_some() => k = skip_blank(j),
-                    _ => break,
-                }
             }
             items.push(DefItem { term, defs });
-            let next = skip_blank(j);
-            match (next < lines.len()).then(|| self.term_at(lines, next)).flatten() {
-                Some(nk) => (j, k) = (next, nk),
-                None => break,
+            match (j..lines.len()).find(|&k| !lines[k].is_blank()) {
+                Some(next) if self.is_term(lines, next) => j = next,
+                _ => break,
             }
         }
         let end = items.last().and_then(|it| it.defs.last()).map_or(lines[i].end(), |d| d.span.end);
         Some((Block { kind: BlockKind::DefList(items), span: lines[i].start..end }, j))
     }
 
-    /// The definition on line `i`, further paragraphs indented 4 spaces, and
-    /// the line after it.
+    /// The definition on line `i`, further lines indented 4 spaces, and the
+    /// line after it.
     fn definition(&self, lines: &[Line<'a>], i: usize) -> (Definition, usize) {
         let line = lines[i];
-        let first = line.skip(def_marker(line).unwrap_or(0));
-        let marker = line.start + (line.text.len() - line.text.trim_start().len())..first.start;
-        let (inner, j) =
-            self.indented_body(lines, i, first, |l, j| def_marker(l).is_none() && self.term_at(lines, j).is_none());
-        let span = marker.start..inner.last().map_or(line.end(), Line::end);
-        (Definition { span, marker, blocks: self.blocks(&inner) }, j)
+        let first = line.skip(2);
+        let (inner, j) = indented_body(lines, i, first, 4);
+        let span = line.start..inner.last().map_or(line.end(), Line::end);
+        (Definition { span, marker: line.start..first.start, blocks: self.blocks(&inner) }, j)
     }
 
-    /// What follows `first`, the text on line `i` after a marker: lines
-    /// indented 4 columns, blank lines between them, and lazy lines that
-    /// `lazy` allows continuing a paragraph. The lines, and the line after.
-    fn indented_body(
-        &self,
-        lines: &[Line<'a>],
-        i: usize,
-        first: Line<'a>,
-        lazy: impl Fn(Line<'a>, usize) -> bool,
-    ) -> (Vec<Line<'a>>, usize) {
-        let mut inner = vec![first];
-        let mut j = i + 1;
-        let mut last_blank = false;
-        while let Some(&l) = lines.get(j) {
-            if l.is_blank() {
-                inner.push(l);
-            } else if l.indent() >= 4 {
-                inner.push(l.dedent(4));
-            } else if last_blank || self.interrupts(l) || !lazy(l, j) {
-                break;
-            } else {
-                inner.push(l);
-            }
-            last_blank = l.is_blank();
-            j += 1;
-        }
-        while inner.len() > 1 && inner.last().is_some_and(Line::is_blank) {
-            inner.pop();
-            j -= 1;
-        }
-        (inner, j)
-    }
-
-    /// Items with the same kind of marker, blank lines between them allowed.
+    /// Items of one kind, bullets or numbers, blank lines between them
+    /// allowed.
     fn list(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
         let first = list_marker(lines[i])?;
         let mut items = Vec::new();
         let mut j = i;
         let mut tight = true;
         let mut blank_before = false;
-        // `* * *` is a rule, not an item.
-        while let Some(m) = lines.get(j).and_then(|&l| list_marker(l)).filter(|m| m.same_list(&first)) {
-            if thematic_break(lines[j]).is_some() {
-                break;
-            }
-            let (item, next, blank_inside, blank_after) = self.list_item(lines, j, &m);
+        while let Some(m) = lines.get(j).and_then(|&l| list_marker(l)).filter(|m| m.ordered == first.ordered) {
+            let (item, next, blank_inside) = self.list_item(lines, j, &m);
             tight &= !blank_before && !blank_inside;
             items.push(item);
-            blank_before = blank_after;
+            blank_before = false;
             j = next;
             let k = (j..lines.len()).find(|&k| !lines[k].is_blank()).unwrap_or(lines.len());
-            if k > j && lines.get(k).and_then(|&l| list_marker(l)).is_some_and(|n| n.same_list(&first)) {
+            if k > j && lines.get(k).and_then(|&l| list_marker(l)).is_some_and(|n| n.ordered == first.ordered) {
                 blank_before = true;
                 j = k;
             }
@@ -535,69 +394,83 @@ impl<'a> Parser<'a> {
         Some((Block { kind: BlockKind::List(list), span }, j))
     }
 
-    /// The item at line `i`, the line after it, whether a blank line
-    /// separates two of its blocks, and whether one follows it.
-    fn list_item(&self, lines: &[Line<'a>], i: usize, m: &Marker) -> (ListItem, usize, bool, bool) {
+    /// The item at line `i`, the line after it, and whether a blank line
+    /// separates two of its blocks.
+    fn list_item(&self, lines: &[Line<'a>], i: usize, m: &Marker) -> (ListItem, usize, bool) {
         let line = lines[i];
-        let mut first = line.skip(m.content_offset);
-        let mut marker = line.start + m.marker_start..line.start + m.marker_end;
+        let mut first = line.skip(m.width.min(line.text.len()));
+        let mut marker = line.start..line.start + m.width - 1;
         let mut task = None;
-        for (pat, done) in [("[ ] ", false), ("[x] ", true), ("[X] ", true)] {
-            if first.text.starts_with(pat) || first.text == pat.trim_end() {
+        for (pat, done) in [("[ ]", false), ("[x]", true)] {
+            if first.text.strip_prefix(pat).is_some_and(|r| r.is_empty() || r.starts_with(' ')) {
                 task = Some(done);
                 marker.end = first.start + 3;
-                first = first.skip(pat.len().min(first.text.len()));
+                first = first.skip((pat.len() + 1).min(first.text.len()));
                 break;
             }
         }
-        let mut inner = vec![first];
-        let mut j = i + 1;
-        let mut last_blank = first.is_blank();
-        while let Some(&l) = lines.get(j) {
-            if l.is_blank() || l.indent() >= m.width {
-                inner.push(l.dedent(m.width));
-                last_blank = l.is_blank();
-            } else if !last_blank && !self.interrupts(l) && list_marker(l).is_none() {
-                inner.push(l);
-            } else {
-                break;
-            }
-            j += 1;
-        }
-        // Blank lines after it belong to the list, not the item.
-        let mut blank_after = false;
-        while inner.len() > 1 && inner.last().is_some_and(Line::is_blank) {
-            inner.pop();
-            j -= 1;
-            blank_after = true;
-        }
+        let (inner, j) = indented_body(lines, i, first, m.width);
         let end = inner.last().map_or(line.end(), Line::end).max(marker.end);
         let blocks = self.blocks(&inner);
         let blank_inside =
             blocks.windows(2).any(|w| self.src[w[0].span.end..w[1].span.start].matches('\n').count() >= 2);
-        (ListItem { span: line.start..end, marker, task, blocks }, j, blank_inside, blank_after)
+        (ListItem { span: line.start..end, marker, task, blocks }, j, blank_inside)
     }
 }
 
-/// Where a definition's text starts in `line`, if it is one: `:` and a
-/// space or tab, indented at most 3 columns.
-fn def_marker(line: Line) -> Option<usize> {
-    let l = line.block_start()?;
-    let rest = l.text.strip_prefix(':')?;
-    let ws = rest.len() - rest.trim_start_matches([' ', '\t']).len();
-    (ws > 0).then(|| l.start - line.start + 1 + ws)
+/// `first`, the text after a marker on line `i`, and the lines after it
+/// indented `width` spaces, blank lines between them: the lines, without
+/// that indentation, and the line after the last.
+fn indented_body<'a>(lines: &[Line<'a>], i: usize, first: Line<'a>, width: usize) -> (Vec<Line<'a>>, usize) {
+    let mut inner = vec![first];
+    let mut j = i + 1;
+    while let Some(&l) = lines.get(j).filter(|l| l.is_blank() || l.indent() >= width) {
+        inner.push(l.dedent(width));
+        j += 1;
+    }
+    while inner.len() > 1 && inner.last().is_some_and(Line::is_blank) {
+        inner.pop();
+        j -= 1;
+    }
+    (inner, j)
 }
 
-/// A table row's cells, trimmed: split at `|` outside code and not after
-/// `\`, without the row's optional outer pipes.
-fn split_cells(line: Line) -> Vec<Span> {
-    let t = line.text;
+/// What a quote line holds: after `> `, or nothing after a lone `>`.
+fn quote_line(line: Line) -> Option<Line> {
+    if line.marker() == ">" {
+        return Some(line.skip(line.text.len()));
+    }
+    line.text.starts_with("> ").then(|| line.skip(2))
+}
+
+/// `[^id]: ` starting a line: the id and the text after it.
+fn footnote_head(line: Line<'_>) -> Option<(&str, Line<'_>)> {
+    let r = line.text.strip_prefix("[^")?;
+    let id_len = r.bytes().take_while(|&c| inline::is_label_byte(c)).count();
+    if id_len == 0 || !r[id_len..].starts_with("]: ") {
+        return None;
+    }
+    Some((&r[..id_len], line.skip(2 + id_len + 3)))
+}
+
+/// Where a definition's text starts in `line`, if it is one: after `: `.
+fn def_marker(line: Line) -> Option<usize> {
+    line.text.starts_with(": ").then_some(2)
+}
+
+/// A table row's cells, trimmed: between the `|` starting and ending the
+/// line, split at `|` outside code and not after `\`.
+fn row_cells(line: Line) -> Option<Vec<Span>> {
+    let t = line.marker();
+    if !t.starts_with('|') || !t.ends_with('|') || t.len() < 2 || t.ends_with("\\|") {
+        return None;
+    }
     let b = t.as_bytes();
     let mut cells = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
+    let mut start = 1;
+    let mut i = 1;
     let mut in_code = 0usize;
-    while i < b.len() {
+    while i < b.len() - 1 {
         match b[i] {
             b'\\' => i += 1,
             b'`' => {
@@ -617,29 +490,28 @@ fn split_cells(line: Line) -> Vec<Span> {
         }
         i += 1;
     }
-    cells.push(start..b.len());
-    let mut spans: Vec<Span> =
-        cells.into_iter().map(|r| Line { start: line.start + r.start, text: &t[r] }.trimmed_span()).collect();
-    if t.trim_start().starts_with('|') {
-        spans.remove(0);
-    }
-    if t.trim_end().ends_with('|') && !t.trim_end().ends_with("\\|") && !spans.is_empty() {
-        spans.pop();
-    }
-    spans
+    cells.push(start..b.len() - 1);
+    Some(cells.into_iter().map(|r| Line { start: line.start + r.start, text: &t[r] }.trimmed_span()).collect())
 }
 
-/// `---`, `:--`, `--:` or `:-:`: how the column aligns.
+/// `---`, `:-:` or `--:` (dashes as many as you like): how the column
+/// aligns.
 fn column_align(cell: &str) -> Option<Align> {
-    let dashes = cell.trim_start_matches(':').trim_end_matches(':');
+    let (centered, rest) = match cell.strip_prefix(':') {
+        Some(r) => (true, r.strip_suffix(':')?),
+        None => (false, cell),
+    };
+    let (right, dashes) = match rest.strip_suffix(':') {
+        Some(d) if !centered => (true, d),
+        _ => (false, rest),
+    };
     if dashes.is_empty() || !dashes.bytes().all(|c| c == b'-') {
         return None;
     }
-    Some(match (cell.starts_with(':'), cell.len() > 1 && cell.ends_with(':')) {
-        (true, true) => Align::Center,
-        (true, false) => Align::Left,
+    Some(match (centered, right) {
+        (true, _) => Align::Center,
         (false, true) => Align::Right,
-        (false, false) => Align::None,
+        (false, false) => Align::Left,
     })
 }
 
@@ -654,87 +526,46 @@ fn unescape_pipes(inlines: &mut [Inline]) {
     }
 }
 
-/// A list item's marker on a line.
+/// A list item's marker starting a line.
 struct Marker {
     ordered: bool,
     number: u64,
-    /// The bullet, or the `.` or `)` after a number.
-    ch: u8,
-    marker_start: usize,
-    marker_end: usize,
-    /// Where the item's text starts in the line.
-    content_offset: usize,
-    /// The indentation, in columns, its further lines need.
+    /// The marker and the space after it: the indentation further lines need.
     width: usize,
 }
 
-impl Marker {
-    fn same_list(&self, other: &Marker) -> bool {
-        self.ordered == other.ordered && self.ch == other.ch
-    }
-}
-
-/// `-`, `*` or `+`, or up to 9 digits and `.` or `)`, then a space or the
-/// line's end, indented at most 3 columns.
+/// `- `, or up to 9 digits, `.` and a space; or the marker alone on the line.
 fn list_marker(line: Line) -> Option<Marker> {
-    let indent = line.indent();
-    if indent > 3 {
-        return None;
-    }
-    let lead = line.text.len() - line.text.trim_start_matches([' ', '\t']).len();
-    let t = &line.text[lead..];
-    let b = t.as_bytes();
-    let (ordered, number, ch, len) = match *b.first()? {
-        c @ (b'-' | b'*' | b'+') => (false, 0, c, 1),
+    let b = line.text.as_bytes();
+    let (ordered, number, len) = match *b.first()? {
+        b'-' => (false, 0, 1),
         c if c.is_ascii_digit() => {
             let digits = b.iter().take_while(|c| c.is_ascii_digit()).count();
-            let d = *b.get(digits).filter(|&&d| digits <= 9 && matches!(d, b'.' | b')'))?;
-            (true, t[..digits].parse().ok()?, d, digits + 1)
+            if digits > 9 || b.get(digits) != Some(&b'.') {
+                return None;
+            }
+            (true, line.text[..digits].parse().ok()?, digits + 1)
         }
         _ => return None,
     };
-    let after = &t[len..];
-    if !(after.is_empty() || after.starts_with([' ', '\t'])) {
-        return None;
-    }
-    let spaces = after.bytes().take_while(|&c| c == b' ').count();
-    let spaces = if spaces == 0 || spaces > 4 || after.trim().is_empty() { 1 } else { spaces };
-    Some(Marker {
-        ordered,
-        number,
-        ch,
-        marker_start: lead,
-        marker_end: lead + len,
-        content_offset: (lead + len + spaces).min(line.text.len()),
-        width: indent + len + spaces,
-    })
+    let after = &line.text[len..];
+    (after.starts_with(' ') || after.trim_end().is_empty()).then_some(Marker { ordered, number, width: len + 1 })
 }
 
-/// `---`, `***` or `___`, spaces between allowed.
+/// `---` on a line of its own.
 fn thematic_break(line: Line) -> Option<Block> {
-    let mut chars = line.block_start()?.text.chars().filter(|c| !c.is_whitespace());
-    let first = chars.next().filter(|c| matches!(c, '-' | '*' | '_'))?;
-    let mut n = 1;
-    for c in chars {
-        if c != first {
-            return None;
-        }
-        n += 1;
-    }
-    (n >= 3).then(|| Block { kind: BlockKind::ThematicBreak, span: line.start..line.end() })
+    (line.marker() == "---").then(|| Block { kind: BlockKind::ThematicBreak, span: line.start..line.end() })
 }
 
 /// `\newpage` on a line of its own.
 fn page_break(line: Line) -> Option<Block> {
-    (line.block_start()?.text.trim_end() == "\\newpage")
-        .then(|| Block { kind: BlockKind::PageBreak, span: line.start..line.end() })
+    (line.marker() == "\\newpage").then(|| Block { kind: BlockKind::PageBreak, span: line.start..line.end() })
 }
 
-/// The fence character and length a code fence starts with.
-fn fence(t: &str) -> Option<(char, usize)> {
-    let ch = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let n = t.bytes().take_while(|&b| b == ch as u8).count();
-    (n >= 3).then_some((ch, n))
+/// How many backticks open a code block on `t`: three or more.
+fn fence(t: &str) -> Option<usize> {
+    let n = t.bytes().take_while(|&b| b == b'`').count();
+    (n >= 3).then_some(n)
 }
 
 /// A span without a `{#label}` ending it, and the label.
@@ -750,13 +581,13 @@ fn split_label(span: Span, src: &str) -> (Span, Option<String>) {
     (span, None)
 }
 
-/// The label `after` holds, if it is blank (`Some(None)`) or a lone
-/// `{#label}`; `None` if it is anything else.
+/// The label `after` holds: `Some(None)` if it is empty, `Some(label)` if it
+/// is a space and `{#label}`, and `None` if it is anything else.
 fn lone_label(after: &str) -> Option<Option<String>> {
-    let t = after.trim();
-    if t.is_empty() {
+    if after.is_empty() {
         return Some(None);
     }
+    let t = after.strip_prefix(' ')?;
     match inline::attrs(t, 0)? {
         (pairs, Some(id), end) if pairs.is_empty() && end == t.len() => Some(Some(id)),
         _ => None,
@@ -775,27 +606,49 @@ mod tests {
         plain_text(inl)
     }
 
+    fn kinds(s: &str) -> Vec<&'static str> {
+        blocks(s)
+            .iter()
+            .map(|b| match b.kind {
+                BlockKind::Paragraph(_) => "p",
+                BlockKind::Heading { .. } => "h",
+                BlockKind::Figure { .. } => "fig",
+                BlockKind::CodeBlock { .. } => "code",
+                BlockKind::MathBlock { .. } => "math",
+                BlockKind::Quote(_) => "quote",
+                BlockKind::List(_) => "list",
+                BlockKind::DefList(_) => "defs",
+                BlockKind::Table(_) => "table",
+                BlockKind::Container { .. } => "box",
+                BlockKind::FootnoteDef { .. } => "note",
+                BlockKind::ThematicBreak => "rule",
+                BlockKind::PageBreak => "page",
+            })
+            .collect()
+    }
+
     #[test]
     fn front_matter() {
-        let doc = parse("---\ntitle: \"A: B\"\n# note: skipped\ntoc: true\n---\n# H");
+        let doc = parse("---\ntitle: \"A: B\"\ntoc: true\nempty:\nno-space:x\n# note: a\n---\n# H");
         let fm = doc.front_matter.unwrap();
-        assert_eq!(fm.get("title"), Some("A: B"));
+        assert_eq!(fm.get("title"), Some("\"A: B\""));
         assert_eq!(fm.get("toc"), Some("true"));
-        assert_eq!(fm.entries.len(), 2);
-        assert_eq!(fm.span, 0..47);
+        assert_eq!(fm.get("empty"), Some(""));
+        assert_eq!(fm.entries.len(), 3);
+        assert_eq!(fm.span, 0..59);
         assert_eq!(doc.blocks.len(), 1);
         assert!(parse("---\nno close").front_matter.is_none());
+        assert!(parse("---\na: b\n...\n").front_matter.is_none());
     }
 
     #[test]
     fn headings() {
-        let b = blocks("# One {#sec-one}\n###### Six ##\n####### seven\n#nospace\n##");
+        let b = blocks("# One {#sec-one}\n###### Six ##\n####### seven\n\n#nospace\n\n##\n\n # indented");
         let BlockKind::Heading { level, content, label } = &b[0].kind else { panic!() };
         assert_eq!((*level, text(content).as_str(), label.as_deref()), (1, "One", Some("sec-one")));
         let BlockKind::Heading { level, content, .. } = &b[1].kind else { panic!() };
-        assert_eq!((*level, text(content).as_str()), (6, "Six"));
-        assert!(matches!(&b[2].kind, BlockKind::Paragraph(_)));
-        assert!(matches!(&b[3].kind, BlockKind::Heading { level: 2, content, .. } if content.is_empty()));
+        assert_eq!((*level, text(content).as_str()), (6, "Six ##"));
+        assert_eq!(kinds("####### seven\n\n#nospace\n\n##\n\n # indented"), ["p", "p", "h", "p"]);
     }
 
     #[test]
@@ -806,44 +659,44 @@ mod tests {
         assert_eq!(b[0].span, 0..11);
         let BlockKind::Paragraph(i) = &b[0].kind else { panic!() };
         assert_eq!(text(i), "one two");
-        assert!(matches!(b[2].kind, BlockKind::Heading { .. }));
+        assert_eq!(kinds("text\n- item\ntext\n> q\ntext\n[^a]: n"), ["p", "list", "p", "quote", "p", "note"]);
+        assert_eq!(kinds("text\n2. item"), ["p", "list"]);
     }
 
     #[test]
     fn code_blocks() {
-        let src = "```rust\nfn a() {}\n\n  b\n````\nafter\n~~~\nopen";
+        let src = "```rust\nfn a() {}\n\n  b\n````\n```\nafter\n```\nopen";
         let b = blocks(src);
         let BlockKind::CodeBlock { lang, code, code_span } = &b[0].kind else { panic!() };
-        assert_eq!((lang.as_str(), code.as_str()), ("rust", "fn a() {}\n\n  b"));
-        assert_eq!(&src[code_span.clone()], "fn a() {}\n\n  b");
-        assert_eq!(&src[b[0].span.clone()], "```rust\nfn a() {}\n\n  b\n````");
+        assert_eq!((lang.as_str(), code.as_str()), ("rust", "fn a() {}\n\n  b\n````"));
+        assert_eq!(&src[code_span.clone()], "fn a() {}\n\n  b\n````");
+        assert_eq!(&src[b[0].span.clone()], "```rust\nfn a() {}\n\n  b\n````\n```");
         let BlockKind::CodeBlock { code, .. } = &b[2].kind else { panic!() };
         assert_eq!(code, "open");
         let BlockKind::CodeBlock { code, code_span, .. } = &blocks("```")[0].kind else { panic!() };
         assert_eq!((code.as_str(), code_span.clone()), ("", 3..3));
+        assert_eq!(kinds("~~~\nx\n~~~\n\n ```\nx"), ["p", "p"]);
+        assert_eq!(kinds("``` rust\nx\n```"), ["p", "code"]);
     }
 
     #[test]
     fn math_blocks() {
-        let b = blocks("$$ x^2 $$ {#eq-a}\n\n$$\na\nb\n$$ {#eq-b}\n\n$$\nc $$\n\n$$ y $$ z");
-        assert!(
-            matches!(&b[0].kind, BlockKind::MathBlock { math, label } if math == "x^2" && label.as_deref() == Some("eq-a"))
-        );
+        let b = blocks("$$\nx^2\n$$\n\n$$\na\nb\n$$ {#eq-b}");
+        assert!(matches!(&b[0].kind, BlockKind::MathBlock { math, label: None } if math == "x^2"));
         assert!(
             matches!(&b[1].kind, BlockKind::MathBlock { math, label } if math == "a\nb" && label.as_deref() == Some("eq-b"))
         );
-        assert!(matches!(&b[2].kind, BlockKind::MathBlock { math, label: None } if math == "c"));
-        assert!(matches!(&b[3].kind, BlockKind::Paragraph(_)));
+        assert_eq!(kinds("$$ x^2 $$"), ["p"]);
+        assert_eq!(kinds("$$\nc $$"), ["p"]);
+        assert_eq!(kinds("$$\nc\n$$ z"), ["p"]);
     }
 
     #[test]
     fn rules_and_page_breaks() {
-        let b = blocks("---\n\n* * *\n\n__\n\n\\newpage\n\n\\pagebreak");
-        assert!(matches!(b[0].kind, BlockKind::ThematicBreak));
-        assert!(matches!(b[1].kind, BlockKind::ThematicBreak));
-        assert!(matches!(b[2].kind, BlockKind::Paragraph(_)));
-        assert!(matches!(b[3].kind, BlockKind::PageBreak));
-        assert!(matches!(b[4].kind, BlockKind::Paragraph(_)));
+        assert_eq!(
+            kinds("---\n\n***\n\n___\n\n- - -\n\n\\newpage\n\n\\pagebreak"),
+            ["rule", "p", "p", "list", "page", "p"]
+        );
     }
 
     #[test]
@@ -861,26 +714,20 @@ mod tests {
     }
 
     #[test]
-    fn quotes_with_lazy_lines() {
-        let src = "> a\nb\n> > c\n\nd";
+    fn quotes_need_a_marker_on_every_line() {
+        let src = "> a\n>\n> > c\nd";
         let b = blocks(src);
-        assert_eq!(&src[b[0].span.clone()], "> a\nb\n> > c");
+        assert_eq!(&src[b[0].span.clone()], "> a\n>\n> > c");
         let BlockKind::Quote(inner) = &b[0].kind else { panic!() };
-        let BlockKind::Paragraph(i) = &inner[0].kind else { panic!() };
-        assert_eq!(text(i), "a b");
+        assert!(matches!(&inner[0].kind, BlockKind::Paragraph(_)));
         assert!(matches!(&inner[1].kind, BlockKind::Quote(_)));
         assert!(matches!(&b[1].kind, BlockKind::Paragraph(_)));
-    }
-
-    #[test]
-    fn code_in_a_quote_has_no_lazy_lines() {
-        let b = blocks("> ```\n> code\nafter");
-        assert_eq!(b.len(), 2);
+        assert_eq!(kinds(">no space"), ["p"]);
     }
 
     #[test]
     fn lists() {
-        let src = "- a\n- [x] b\n  more\n- [ ]\n\n1. one\n2) two";
+        let src = "- a\n- [x] b\n  more\n- [ ]\n\n1. one\n2. two\n\n* star\n+ plus\n1) paren";
         let b = blocks(src);
         let l = list(&b[0]);
         assert!(l.tight && !l.ordered);
@@ -888,8 +735,18 @@ mod tests {
         assert_eq!(&src[l.items[1].marker.clone()], "- [x]");
         assert_eq!(&src[l.items[1].span.clone()], "- [x] b\n  more");
         let l = list(&b[1]);
-        assert!(l.ordered && l.start == 1 && l.items.len() == 1);
-        assert_eq!(list(&b[2]).items.len(), 1);
+        assert!(l.ordered && l.start == 1 && l.items.len() == 2);
+        assert_eq!(kinds("* star\n+ plus\n1) paren\n- [X] big"), ["p", "list"]);
+    }
+
+    #[test]
+    fn list_items_take_only_indented_lines() {
+        let b = blocks("- a\nlazy\n- b\n   deeper");
+        assert_eq!(list(&b[0]).items.len(), 1);
+        assert!(matches!(b[1].kind, BlockKind::Paragraph(_)));
+        let l = list(&b[2]);
+        let BlockKind::Paragraph(i) = &l.items[0].blocks[0].kind else { panic!() };
+        assert_eq!(text(i), "b deeper");
     }
 
     #[test]
@@ -901,17 +758,7 @@ mod tests {
         let inner = list(&l.items[1].blocks[1]);
         assert!(inner.tight && inner.items.len() == 2);
         assert!(!list(&blocks("- a\n\n  b")[0]).tight);
-    }
-
-    #[test]
-    fn lists_and_paragraphs() {
-        // A list starting at 2 doesn't interrupt a paragraph; at 1 it does.
-        assert_eq!(blocks("text\n2. no").len(), 1);
-        assert_eq!(blocks("text\n1. yes").len(), 2);
-        assert_eq!(blocks("text\n- yes").len(), 2);
-        // A rule ends a list.
-        let b = blocks("- a\n* * *");
-        assert!(matches!(b[1].kind, BlockKind::ThematicBreak));
+        assert!(list(&blocks("- a\n- b\n\nafter")[0]).tight);
     }
 
     fn table(b: &Block) -> &Table {
@@ -921,15 +768,13 @@ mod tests {
 
     #[test]
     fn tables() {
-        let src =
-            "| Tool | Time |\n|:-----|-----:|\n| `a\\|b` | 1.2s |\n| < | ^ |\n| short |\n: Speeds {#tbl-speed}\nafter";
+        let src = "| Tool | Time |\n|------|-----:|\n| `a\\|b` | 1.2s |\n| < | ^ |\n: Speeds {#tbl-speed}\nafter";
         let b = blocks(src);
         let t = table(&b[0]);
         assert_eq!(t.aligns, [Align::Left, Align::Right]);
         assert_eq!(text(&t.header[0].content), "Tool");
         assert!(matches!(&t.rows[0][0].content[0].kind, InlineKind::Code { code, .. } if code == "a|b"));
         assert_eq!((t.rows[1][0].merge, t.rows[1][1].merge), (Merge::Left, Merge::Up));
-        assert!(t.rows[2][1].content.is_empty() && t.rows[2][1].span.is_empty());
         assert_eq!(text(t.caption.as_ref().unwrap()), "Speeds");
         assert_eq!(t.label.as_deref(), Some("tbl-speed"));
         assert_eq!(&src[b[0].span.clone()], &src[..src.len() - 6]);
@@ -937,10 +782,13 @@ mod tests {
     }
 
     #[test]
-    fn tables_need_an_alignment_row_as_wide_as_the_header() {
-        assert!(matches!(blocks("a | b\n--- | ---")[0].kind, BlockKind::Table(_)));
-        assert!(matches!(blocks("a | b\n---")[0].kind, BlockKind::Paragraph(_)));
-        assert!(matches!(blocks("a | b\n--- | x")[0].kind, BlockKind::Paragraph(_)));
+    fn tables_are_strict() {
+        assert_eq!(table(&blocks("| a | b |\n|:-:|---|")[0]).aligns, [Align::Center, Align::Left]);
+        assert_eq!(kinds("a | b\n--- | ---"), ["p"]);
+        assert_eq!(kinds("| a | b |\n|---|"), ["p"]);
+        assert_eq!(kinds("| a |\n|:--|"), ["p"]);
+        // A row of another width ends the table.
+        assert_eq!(kinds("| a | b |\n|---|---|\n| 1 |"), ["table", "p"]);
     }
 
     fn def_items(b: &Block) -> Vec<(String, Vec<String>)> {
@@ -962,18 +810,20 @@ mod tests {
 
     #[test]
     fn definition_lists() {
-        let src = "Rin\n: A language\n: Short\n  lazily\n\nrinc\n\n: Its compiler\n\n    More.\n\nAfter";
+        let src = "Rin\n: A language\n: Short\n    more\n\nrinc\n: Its compiler\n\n    Second.\n\nAfter";
         let b = blocks(src);
         assert_eq!(
             def_items(&b[0]),
             [
-                ("Rin".to_owned(), vec!["A language".to_owned(), "Short lazily".to_owned()]),
-                ("rinc".to_owned(), vec!["Its compiler|More.".to_owned()]),
+                ("Rin".to_owned(), vec!["A language".to_owned(), "Short more".to_owned()]),
+                ("rinc".to_owned(), vec!["Its compiler|Second.".to_owned()]),
             ]
         );
         let BlockKind::DefList(items) = &b[0].kind else { panic!() };
         assert_eq!(&src[items[0].defs[0].marker.clone()], ": ");
         assert!(matches!(b[1].kind, BlockKind::Paragraph(_)));
+        // The definition must be right under its term.
+        assert_eq!(kinds("Term\n\n: def"), ["p", "p"]);
     }
 
     #[test]
@@ -993,23 +843,32 @@ mod tests {
     }
 
     #[test]
-    fn containers_open_to_the_end_and_unknown_kinds_are_text() {
+    fn containers_are_strict() {
         let b = blocks("text\n::: tip\nopen");
         assert!(
             matches!(&b[1].kind, BlockKind::Container { kind: ContainerKind::Tip, blocks, .. } if blocks.len() == 1)
         );
         assert_eq!(b[1].span.end, 17);
-        assert!(matches!(blocks("::: nope\nx\n:::")[0].kind, BlockKind::Paragraph(_)));
+        assert_eq!(kinds("::: nope\nx\n:::"), ["p"]);
+        assert_eq!(kinds("::: Note\nx"), ["p"]);
+        assert_eq!(kinds(":::note\nx"), ["p"]);
+        assert_eq!(kinds("::: notes\nx"), ["p"]);
     }
 
     #[test]
     fn footnote_definitions() {
-        let src = "See[^a].\n\n[^a]: First\nlazy\n\n    Second.\n[^b]: Next\n\nafter";
+        let src = "See[^a].\n\n[^a]: First\n    more\n\n    Second.\nafter";
         let b = blocks(src);
         let BlockKind::FootnoteDef { id, blocks: inner } = &b[1].kind else { panic!() };
         assert_eq!((id.as_str(), inner.len()), ("a", 2));
-        assert_eq!(&src[b[1].span.clone()], "[^a]: First\nlazy\n\n    Second.");
-        assert!(matches!(&b[2].kind, BlockKind::FootnoteDef { id, .. } if id == "b"));
-        assert_eq!(b.len(), 4);
+        assert_eq!(&src[b[1].span.clone()], "[^a]: First\n    more\n\n    Second.");
+        assert_eq!(b.len(), 3);
+        assert_eq!(kinds("[^a]:x"), ["p"]);
+    }
+
+    #[test]
+    fn blocks_start_at_the_margin() {
+        assert_eq!(kinds(" - a\n\n > q\n\n ---\n\n ::: note\n x"), ["p", "p", "p", "p"]);
+        assert_eq!(kinds("\t# tab"), ["p"]);
     }
 }

@@ -118,9 +118,9 @@ pub struct Definition {
     pub blocks: Vec<Block>,
 }
 
+/// How a table column aligns: `---`, `:-:` or `--:` under its header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
-    None,
     Left,
     Center,
     Right,

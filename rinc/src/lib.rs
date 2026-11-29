@@ -10,20 +10,25 @@
 //!
 //! | Feature | Syntax |
 //! |---|---|
-//! | Front matter | `---`, `key: value` lines, `---` (or `...`), first in the document |
+//! | Front matter | `---`, `key: value` lines, `---`, first in the document; values are taken as written |
 //! | Headings | `#` to `######`, a space, the title, optionally `{#label}` |
 //! | Paragraphs | lines of text, ended by a blank line or a block that starts |
-//! | Code | ```` ```lang ```` … ```` ``` ```` (or `~~~`), the closing fence at least as long |
-//! | Math | `$$ … $$`, on one line or several, optionally `{#label}` after the closing `$$` |
-//! | Quotes | `> ` before each line; a paragraph's later lines may leave it out |
-//! | Lists | `-`, `*` or `+`, or `1.` / `1)`; `[ ]` or `[x]` after the marker for tasks |
-//! | Definition lists | a term on its own line, then `: ` and its definition (several may follow) |
-//! | Tables | pipe tables, a `:--`, `:-:` or `--:` row under the header; a cell of `<` or `^` merges left or up; `: Caption {#label}` on the line after |
+//! | Code | ```` ```lang ```` … ```` ``` ````: three or more backticks and the language (one word, optional), closed by as many |
+//! | Math | `$$` on a line, the formula on one line or several, then `$$`, or `$$ {#label}` |
+//! | Quotes | `> ` before each line (`>` alone on an empty one) |
+//! | Lists | `- ` or `1. `; `[ ]` or `[x]` after the marker for tasks; further lines indented to the item's text |
+//! | Definition lists | a term on its own line, then `: ` and a definition under it (several may follow); further lines indented 4 spaces |
+//! | Tables | `\|`-delimited rows, `\|` at both ends; a `---`, `:-:` or `--:` row under the header; every row as wide; a cell of `<` or `^` merges left or up; `: Caption {#label}` on the line after |
 //! | Figures | an image alone in a paragraph |
 //! | Containers | `::: kind Title {#label}` … `:::`: `note`, `tip`, `warning`, `important`, `caution`, `details`, `theorem`, `lemma`, `definition`, `proof`, `example`; they nest |
 //! | Footnotes | `[^id]: text`, further lines indented 4 spaces |
-//! | Rules | `---`, `***` or `___` |
+//! | Rules | `---` |
 //! | Page breaks | `\newpage` on a line of its own |
+//!
+//! A block starts at the margin: a line starting with a space continues a
+//! paragraph, or belongs to the list item, definition or footnote it is
+//! indented under. Indentation is spaces. Every line of a block carries its
+//! marker; nothing continues a block without it.
 //!
 //! # Inlines
 //!
