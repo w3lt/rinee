@@ -11,12 +11,23 @@ pub struct Page {
     pub links: Vec<Link>,
 }
 
-/// A rectangle on a page that opens `url`.
+/// A rectangle on a page that opens a web address or goes to a place in
+/// the document.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
     /// Left, bottom, right, top, in points.
     pub rect: [f32; 4],
-    pub url: String,
+    pub target: Target,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    Url(String),
+    /// A page, counting from 0, at `y` points from its bottom.
+    Place {
+        page: usize,
+        y: f32,
+    },
 }
 
 /// An image embedded in the PDF; page content draws the `n`-th, counting
@@ -169,11 +180,15 @@ pub fn write(
         w.stream(id + 1, "", page.content.as_bytes());
         for (link, &lid) in page.links.iter().zip(&links) {
             let [x0, y0, x1, y1] = link.rect.map(num);
-            let body = format!(
-                "<< /Type /Annot /Subtype /Link /Rect [{x0} {y0} {x1} {y1}] /Border [0 0 0] \
-                 /A << /S /URI /URI {} >> >>",
-                hex(link.url.as_bytes())
-            );
+            let action = match &link.target {
+                Target::Url(url) => format!("/A << /S /URI /URI {} >>", hex(url.as_bytes())),
+                Target::Place { page, y } => match ids.get(*page) {
+                    Some(p) => format!("/Dest [{p} 0 R /XYZ null {} null]", num(*y)),
+                    None => String::new(),
+                },
+            };
+            let body =
+                format!("<< /Type /Annot /Subtype /Link /Rect [{x0} {y0} {x1} {y1}] /Border [0 0 0] {action} >>");
             w.object(lid, &body);
         }
     }
@@ -487,7 +502,10 @@ mod tests {
     fn the_cross_reference_table_points_at_each_object() {
         let page = Page {
             content: "BT /F1 12 Tf 72 720 Td <48> Tj ET".into(),
-            links: vec![Link { rect: [0.0, 0.0, 10.0, 10.0], url: "https://example.com".into() }],
+            links: vec![
+                Link { rect: [0.0, 0.0, 10.0, 10.0], target: Target::Url("https://example.com".into()) },
+                Link { rect: [0.0, 0.0, 10.0, 10.0], target: Target::Place { page: 1, y: 500.0 } },
+            ],
         };
         let font = FontFile {
             resource: "F1",
@@ -529,16 +547,18 @@ mod tests {
         let xref = text.rfind("startxref\n").unwrap();
         let start: usize = text[xref + 10..].lines().next().unwrap().parse().unwrap();
         // The catalog, pages and metadata; the font's five objects; each
-        // page, its content and its link.
-        assert!(at(start).starts_with(b"xref\n0 15\n"));
+        // page, its content and its two links.
+        assert!(at(start).starts_with(b"xref\n0 17\n"));
         let table = std::str::from_utf8(&pdf[start..]).unwrap();
-        for (i, entry) in table.lines().skip(3).take(14).enumerate() {
+        for (i, entry) in table.lines().skip(3).take(16).enumerate() {
             let offset: usize = entry[..10].parse().unwrap();
             assert!(at(offset).starts_with(format!("{} 0 obj", i + 1).as_bytes()), "object {}", i + 1);
         }
         assert!(text.contains("/ToUnicode 8 0 R"));
         assert!(text.contains("/Resources << /Font << /F1 4 0 R >> >>"));
         assert!(text.contains("/Count 2"));
+        assert!(text.contains("/A << /S /URI /URI <68747470"), "a web link");
+        assert!(text.contains("/Dest [13 0 R /XYZ null 500 null]"), "a link to the second page");
         assert!(text.ends_with("%%EOF\n"));
     }
 }
