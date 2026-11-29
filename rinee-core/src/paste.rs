@@ -33,8 +33,8 @@ pub fn has_formatting(nodes: &[Node]) -> bool {
                 "b" | "strong" => !style_says(attrs, "font-weight", &["normal", "400"]),
                 "em" | "i" | "a" | "code" | "pre" | "ul" | "ol" | "dl" | "table" | "blockquote" | "del" | "s"
                 | "strike" | "mark" | "sub" | "sup" | "hr" | "img" | "math" | "h1" | "h2" | "h3" | "h4" | "h5"
-                | "h6" | "u" | "ins" | "kbd" => true,
-                _ => bold(attrs) || italic(attrs) || underline(attrs),
+                | "h6" | "kbd" => true,
+                _ => bold(attrs) || italic(attrs),
             };
             marked || has_formatting(children)
         }
@@ -346,18 +346,19 @@ fn inline(n: &Node, out: &mut String) {
                 "em" | "i" | "cite" => wrap(out, "*", &inner()),
                 "del" | "s" | "strike" => wrap(out, "~~", &inner()),
                 "mark" => wrap(out, "==", &inner()),
-                "u" | "ins" => wrap_tag(out, "u", &inner()),
-                "kbd" => wrap_tag(out, "kbd", &inner()),
-                // `~` and `^` hold no spaces: one that does takes the tag.
+                // Rin has no underline: the text stays, plain.
+                "u" | "ins" => out.push_str(&inner()),
+                // `~` and `^` hold no spaces: one that does stays plain.
                 "sub" | "sup" => {
                     let text = inner();
                     if text.trim().contains(char::is_whitespace) {
-                        wrap_tag(out, tag, &text);
+                        out.push_str(&text);
                     } else {
                         wrap(out, if tag == "sub" { "~" } else { "^" }, &text);
                     }
                 }
-                "code" | "samp" => {
+                // A key to press reads as code.
+                "code" | "samp" | "kbd" => {
                     let code = text_of(n);
                     let code = code.trim();
                     if !code.is_empty() {
@@ -409,16 +410,11 @@ fn inline(n: &Node, out: &mut String) {
                         (false, true) => "*",
                         (false, false) => "",
                     };
-                    let mut text = inner();
-                    if !mark.is_empty() {
-                        let mut marked = String::new();
-                        wrap(&mut marked, mark, &text);
-                        text = marked;
-                    }
-                    if underline(attrs) {
-                        wrap_tag(out, "u", &text);
-                    } else {
+                    let text = inner();
+                    if mark.is_empty() {
                         out.push_str(&text);
+                    } else {
+                        wrap(out, mark, &text);
                     }
                 }
             }
@@ -440,18 +436,6 @@ fn wrap(out: &mut String, mark: &str, text: &str) {
 }
 
 /// `text` in `<tag>` and `</tag>`, spaces at its ends left outside.
-fn wrap_tag(out: &mut String, tag: &str, text: &str) {
-    let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
-    let trimmed = text.trim_matches(|c| c == ' ' || c == '\n');
-    if trimmed.is_empty() {
-        out.push_str(text);
-        return;
-    }
-    let lead = &text[..text.len() - text.trim_start_matches([' ', '\n']).len()];
-    let tail = &text[text.trim_end_matches([' ', '\n']).len()..];
-    out.push_str(&format!("{lead}{open}{trimmed}{close}{tail}"));
-}
-
 /// A paragraph from inline Markdown: spaces tidied, line breaks kept as
 /// hard breaks, and a line start that would begin a block escaped.
 fn paragraph(inline: &str) -> String {
@@ -621,8 +605,8 @@ fn rows_of(nodes: &[Node], rows: &mut Vec<Vec<String>>) {
     }
 }
 
-/// A table cell's Markdown on one line: its paragraphs and line breaks
-/// (as word processors put them in cells) kept apart by `<br>`.
+/// A table cell's Rin on one line: its paragraphs and line breaks (as word
+/// processors put them in cells) joined by spaces, as a row holds no break.
 fn cell(children: &[Node]) -> String {
     fn lines(nodes: &[Node], out: &mut Vec<String>) {
         let mut run: Vec<&Node> = Vec::new();
@@ -649,7 +633,7 @@ fn cell(children: &[Node]) -> String {
     let mut out = Vec::new();
     lines(children, &mut out);
     out.retain(|l| !l.is_empty());
-    out.join("<br>").replace('|', "\\|")
+    out.join(" ").replace('|', "\\|")
 }
 
 fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -671,17 +655,6 @@ fn bold(attrs: &[(String, String)]) -> bool {
 
 fn italic(attrs: &[(String, String)]) -> bool {
     style_says(attrs, "font-style", &["italic", "oblique"])
-}
-
-/// `text-decoration: underline` (or its `-line`), alone or among others.
-fn underline(attrs: &[(String, String)]) -> bool {
-    attr(attrs, "style").is_some_and(|s| {
-        s.split(';').filter_map(|d| d.split_once(':')).any(|(k, v)| {
-            let k = k.trim().to_ascii_lowercase();
-            (k == "text-decoration" || k == "text-decoration-line")
-                && v.split_whitespace().any(|w| w.eq_ignore_ascii_case("underline"))
-        })
-    })
 }
 
 #[cfg(test)]
@@ -746,17 +719,11 @@ mod tests {
         )];
         assert!(has_formatting(&html));
         let md = to_markdown(&html);
-        assert_eq!(md, "CO~2~ at 10^-3^ bar, the <sup>two words</sup> and \\~home\\~ or 2\\^n\\^");
+        assert_eq!(md, "CO~2~ at 10^-3^ bar, the two words and \\~home\\~ or 2\\^n\\^");
         let doc = crate::parse(&md);
         let crate::ast::BlockKind::Paragraph(inlines) = &doc.blocks[0].kind else { panic!() };
         let kinds: Vec<_> = inlines.iter().filter(|i| !i.children().is_empty()).map(|i| &i.kind).collect();
-        assert!(
-            matches!(
-                kinds[..],
-                [crate::ast::InlineKind::Sub(_), crate::ast::InlineKind::Sup(_), crate::ast::InlineKind::Sup(_)]
-            ),
-            "{kinds:?}"
-        );
+        assert!(matches!(kinds[..], [crate::ast::InlineKind::Sub(_), crate::ast::InlineKind::Sup(_)]), "{kinds:?}");
     }
 
     #[test]
@@ -777,11 +744,8 @@ mod tests {
             ],
         )];
         assert!(has_formatting(&html));
-        assert!(has_formatting(&[span("text-decoration:underline", "x")]));
-        assert_eq!(
-            to_markdown(&html),
-            "<u>under</u> and <u>styled</u>, <u>**both**</u>, press <kbd>Ctrl</kbd>+<kbd>S</kbd>"
-        );
+        assert!(!has_formatting(&[span("text-decoration:underline", "x")]));
+        assert_eq!(to_markdown(&html), "under and styled, **both**, press `Ctrl`+`S`");
     }
 
     #[test]
@@ -868,9 +832,8 @@ mod tests {
             ],
         );
         let md = to_markdown(&[table]);
-        assert_eq!(md, "| Step |\n| --- |\n| Run setup<br>then *restart* |\n| one<br>two |");
-        let crate::ast::BlockKind::Table(t) = &crate::parse(&md).blocks[0].kind else { panic!("{md}") };
-        assert!(matches!(t.rows[0][0].content[1].kind, crate::ast::InlineKind::HardBreak));
+        assert_eq!(md, "| Step |\n| --- |\n| Run setup then *restart* |\n| one two |");
+        assert!(matches!(&crate::parse(&md).blocks[0].kind, crate::ast::BlockKind::Table(_)), "{md}");
     }
 
     #[test]
