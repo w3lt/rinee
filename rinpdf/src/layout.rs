@@ -374,6 +374,10 @@ impl Layout {
         let pad = 6.0;
         let columns = (((self.right - self.left - 2.0 * pad) / Font::Mono.width(" ", CODE)) as usize).max(1);
         self.gap(GAP / 2.0);
+        // The padding stays with the lines it pads, on their page.
+        if self.y - pad / 2.0 - CODE * LEADING < MARGIN_Y {
+            self.new_page();
+        }
         self.decos.push(Deco { x: self.left, width: self.right - self.left, gray: 0.95 });
         self.advance(pad / 2.0);
         for line in code.lines() {
@@ -386,7 +390,9 @@ impl Layout {
                 self.draw_words(&[w], self.left + pad, top - CODE * LEADING + CODE * 0.3);
             }
         }
-        self.advance(pad / 2.0);
+        if self.y - pad / 2.0 >= MARGIN_Y {
+            self.advance(pad / 2.0);
+        }
         self.decos.pop();
         self.gap(GAP);
     }
