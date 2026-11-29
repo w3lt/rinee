@@ -46,7 +46,8 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
     let numbering = refs::numbering(doc);
     let mut defs = HashMap::new();
     footnote_defs(&doc.blocks, &mut defs);
-    let l = Lower { numbering: &numbering, res };
+    let slugs = crate::outline::slugs(doc).into_iter().collect();
+    let l = Lower { doc, numbering: &numbering, slugs, res };
     // The footnotes in the order the text refers to them.
     let count = numbering.footnotes.values().map(|(n, _)| *n).max().unwrap_or(0);
     let mut notes = vec![Vec::new(); count];
@@ -82,7 +83,10 @@ fn footnote_defs<'a>(blocks: &'a [Block], out: &mut HashMap<&'a str, &'a [Block]
 }
 
 struct Lower<'a> {
+    doc: &'a Document,
     numbering: &'a Numbering,
+    /// Each heading's slug, a name `#` links use, by where it starts.
+    slugs: HashMap<usize, String>,
     res: &'a dyn PdfResources,
 }
 
@@ -92,8 +96,24 @@ impl Lower<'_> {
         self.numbering.blocks.get(&b.span.start).map(String::as_str)
     }
 
+    /// The blocks, each after the anchors references and `#` links to it
+    /// go to: its label, and a heading's slug.
     fn blocks(&self, blocks: &[Block]) -> Vec<pdf::Block> {
-        blocks.iter().filter_map(|b| self.block(b)).collect()
+        let mut out = Vec::with_capacity(blocks.len());
+        for b in blocks {
+            let label = match &b.kind {
+                BlockKind::Heading { label, .. }
+                | BlockKind::Figure { label, .. }
+                | BlockKind::MathBlock { label, .. }
+                | BlockKind::Container { label, .. }
+                | BlockKind::Table(Table { label, .. }) => label.as_ref(),
+                _ => None,
+            };
+            let slug = self.slugs.get(&b.span.start).filter(|s| Some(*s) != label);
+            out.extend(label.into_iter().chain(slug).map(|name| pdf::Block::Anchor(name.clone())));
+            out.extend(self.block(b));
+        }
+        out
     }
 
     fn block(&self, b: &Block) -> Option<pdf::Block> {
@@ -212,13 +232,16 @@ impl Lower<'_> {
                 background: *background,
                 children: self.inlines(children),
             },
-            InlineKind::Link { url, children, .. } => {
-                pdf::Inline::Link { url: url.clone(), children: self.inlines(children) }
-            }
+            InlineKind::Link { url, children, .. } => match url.strip_prefix('#') {
+                Some(name) if crate::outline::anchor_target(self.doc, url).is_some() => {
+                    pdf::Inline::Ref { target: name.to_owned(), children: self.inlines(children) }
+                }
+                _ => pdf::Inline::Link { url: url.clone(), children: self.inlines(children) },
+            },
             // Images in text are not drawn yet: their alt text stands in.
             InlineKind::Image { alt, .. } => pdf::Inline::Emph(vec![text(alt.clone())]),
             InlineKind::Ref(label) => match self.numbering.targets.get(label) {
-                Some(t) => text(t.text.clone()),
+                Some(t) => pdf::Inline::Ref { target: label.clone(), children: vec![text(t.text.clone())] },
                 None => text(format!("@{label}")),
             },
             InlineKind::FootnoteRef(id) => match self.numbering.footnotes.get(id) {
@@ -240,6 +263,17 @@ mod tests {
 
     fn t(s: &str) -> I {
         I::Text(s.into())
+    }
+
+    #[test]
+    fn labels_and_slugs_are_anchors_links_go_to() {
+        let doc = lowered("# Intro {#intro}\n\n## Next Part\n\nSee @intro, [next](#next-part) and [web](#nowhere).\n");
+        assert_eq!(doc.blocks[0], B::Anchor("intro".into()), "the label; the slug is the same");
+        assert_eq!(doc.blocks[2], B::Anchor("next-part".into()));
+        let B::Paragraph(p) = &doc.blocks[4] else { panic!("{:?}", doc.blocks[4]) };
+        assert_eq!(p[1], I::Ref { target: "intro".into(), children: vec![t("Intro")] });
+        assert_eq!(p[3], I::Ref { target: "next-part".into(), children: vec![t("next")] });
+        assert!(matches!(&p[5], I::Link { url, .. } if url == "#nowhere"), "{:?}", p[5]);
     }
 
     #[test]
@@ -268,12 +302,17 @@ mod tests {
                    ![Cat](cat.png){#fig-cat}\n\n$$\nx\n$$ {#eq}\n\n::: theorem Big\nIt holds.\n:::\n";
         let doc = lowered(src);
         assert_eq!(doc.paper, pdf::Paper::Letter);
-        assert_eq!(doc.blocks[0], B::Heading { level: 1, content: vec![t("1 "), t("A")] });
-        assert_eq!(doc.blocks[1], B::Heading { level: 2, content: vec![t("1.1 "), t("B")] });
-        assert_eq!(doc.blocks[2], B::Paragraph(vec![t("See "), t("Section 1.1"), t(" and "), t("Figure 1"), t(".")]));
-        assert_eq!(doc.blocks[3], B::Figure { path: "cat.png".into(), image: None, caption: vec![t("Figure 1: Cat")] });
-        assert_eq!(doc.blocks[4], B::Math { source: "x".into(), number: Some("(1)".into()) });
-        let B::Callout { heading, .. } = &doc.blocks[5] else { panic!("{:?}", doc.blocks[5]) };
+        let blocks: Vec<&B> = doc.blocks.iter().filter(|b| !matches!(b, B::Anchor(_))).collect();
+        let r = |target: &str, s: &str| I::Ref { target: target.into(), children: vec![t(s)] };
+        assert_eq!(blocks[0], &B::Heading { level: 1, content: vec![t("1 "), t("A")] });
+        assert_eq!(blocks[1], &B::Heading { level: 2, content: vec![t("1.1 "), t("B")] });
+        assert_eq!(
+            blocks[2],
+            &B::Paragraph(vec![t("See "), r("b", "Section 1.1"), t(" and "), r("fig-cat", "Figure 1"), t(".")])
+        );
+        assert_eq!(blocks[3], &B::Figure { path: "cat.png".into(), image: None, caption: vec![t("Figure 1: Cat")] });
+        assert_eq!(blocks[4], &B::Math { source: "x".into(), number: Some("(1)".into()) });
+        let B::Callout { heading, .. } = blocks[5] else { panic!("{:?}", blocks[5]) };
         assert_eq!(heading, &[t("Theorem 1"), t(" — "), t("Big")]);
     }
 
