@@ -158,17 +158,19 @@ fn show_in_folder(path: String) -> Result<(), String> {
     tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| format!("Cannot show {path}: {e}"))
 }
 
-/// The PDF of a Rin document.
-fn pdf_of(markdown: &str) -> Vec<u8> {
-    rinee_core::pdf::to_pdf(&rinee_core::parse(&markdown.replace("\r\n", "\n").replace('\r', "\n")))
+/// The PDF of a Rin document, its images found beside `doc_path`.
+fn pdf_of(markdown: &str, doc_path: Option<&str>) -> Vec<u8> {
+    let root = files::document_root(doc_path);
+    let doc = rinee_core::parse(&markdown.replace("\r\n", "\n").replace('\r', "\n"));
+    rinee_core::pdf::to_pdf_with(&doc, &docx::Images { root: &root })
 }
 
 /// Exports to PDF; returns the warnings, or the errors on failure. rinpdf
-/// has no warnings yet; the document's path will find its images.
+/// has no warnings yet.
 #[tauri::command]
-async fn export_pdf(markdown: String, out_path: String) -> Result<Vec<String>, Vec<String>> {
+async fn export_pdf(markdown: String, doc_path: Option<String>, out_path: String) -> Result<Vec<String>, Vec<String>> {
     tauri::async_runtime::spawn_blocking(move || {
-        files::write_atomic(Path::new(&out_path), &pdf_of(&markdown)).map_err(|e| vec![e])?;
+        files::write_atomic(Path::new(&out_path), &pdf_of(&markdown, doc_path.as_deref())).map_err(|e| vec![e])?;
         Ok(Vec::new())
     })
     .await
@@ -189,9 +191,12 @@ fn export_typst(markdown: String, out_path: String) -> Result<(), String> {
 async fn print_pdf<R: Runtime>(
     window: tauri::Window<R>,
     markdown: String,
+    doc_path: Option<String>,
     title: String,
 ) -> Result<Vec<String>, Vec<String>> {
-    let pdf = tauri::async_runtime::spawn_blocking(move || pdf_of(&markdown)).await.map_err(|e| vec![e.to_string()])?;
+    let pdf = tauri::async_runtime::spawn_blocking(move || pdf_of(&markdown, doc_path.as_deref()))
+        .await
+        .map_err(|e| vec![e.to_string()])?;
     print::print(&window, pdf, title).map_err(|e| vec![e])?;
     Ok(Vec::new())
 }
