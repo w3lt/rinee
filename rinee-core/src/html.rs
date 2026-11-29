@@ -152,7 +152,7 @@ pub fn layout(src: &str, doc: &Document) -> Vec<Piece> {
 /// Renders one piece. Offsets inside are relative to the piece start, so a
 /// piece renders identically wherever it is in the document.
 pub fn render_piece(src: &str, doc: &Document, piece: &Piece, sel: Range<usize>, res: &dyn Resources) -> String {
-    let mut r = Renderer { src, doc, base: piece.span.start, sel, res, out: String::new(), html_lists: 0 };
+    let mut r = Renderer { src, base: piece.span.start, sel, res, out: String::new(), html_lists: 0 };
     match piece.kind {
         PieceKind::Block(i) => r.block(&doc.blocks[i], true),
         PieceKind::FrontMatter => r.front_matter(&piece.span),
@@ -211,8 +211,6 @@ fn blank_lines(src: &str, gap: Span, at_start: bool, at_end: bool, out: &mut Vec
 
 struct Renderer<'a> {
     src: &'a str,
-    /// The whole document, which a table of contents lists.
-    doc: &'a Document,
     base: usize,
     sel: Range<usize>,
     res: &'a dyn Resources,
@@ -347,34 +345,6 @@ impl Renderer<'_> {
         );
     }
 
-    /// A `[TOC]` line, away from the caret: the headings, numbered, each
-    /// marked with its place among them (`data-toc`) for a click to reach.
-    fn contents(&mut self, span: &Span) {
-        self.widget_open("span", "toc", span);
-        let title = crate::locale::of(self.doc).outline;
-        let _ = write!(self.out, "<span class=\"toc-title\">{}</span>", escape(title));
-        let headings: Vec<(usize, u8, String)> = (self.doc.blocks.iter())
-            .filter_map(|b| match &b.kind {
-                BlockKind::Heading { level, content, .. } => Some((b.span.start, *level, plain_text(content))),
-                _ => None,
-            })
-            .collect();
-        let top = headings.iter().map(|h| h.1).min().unwrap_or(1);
-        for (k, (start, level, title)) in headings.iter().enumerate() {
-            let number = self.res.number(*start).map(|n| format!("{} ", escape(&n))).unwrap_or_default();
-            let indent = f32::from(level - top) * 1.2;
-            let _ = write!(
-                self.out,
-                "<span class=\"toc-item\" data-toc=\"{k}\" style=\"padding-left:{indent}em\">{number}{}</span>",
-                escape(title)
-            );
-        }
-        if headings.is_empty() {
-            self.out.push_str("<span class=\"toc-empty\">Headings appear here.</span>");
-        }
-        self.out.push_str("</span>");
-    }
-
     fn front_matter(&mut self, span: &Span) {
         let _ = write!(self.out, "<div class=\"b frontmatter{}\" spellcheck=\"false\">", self.on(span));
         self.run(span.clone(), "");
@@ -390,7 +360,6 @@ impl Renderer<'_> {
             BlockKind::CodeBlock { .. } => "code".to_owned(),
             BlockKind::MathBlock { .. } => "mathblock".to_owned(),
             BlockKind::Quote(_) => "quote".to_owned(),
-            BlockKind::Aligned { .. } => "aligned".to_owned(),
             BlockKind::List(l) => if l.ordered { "list ol" } else { "list ul" }.to_owned(),
             BlockKind::DefList(_) => "dl".to_owned(),
             BlockKind::Table(_) => "table".to_owned(),
@@ -400,9 +369,6 @@ impl Renderer<'_> {
             BlockKind::FootnoteDef { .. } => "fndef".to_owned(),
             BlockKind::ThematicBreak => "hr".to_owned(),
             BlockKind::PageBreak => "pagebreak".to_owned(),
-            BlockKind::Contents => "toc".to_owned(),
-            BlockKind::LinkDef { .. } => "linkdef".to_owned(),
-            BlockKind::Comment => "comment".to_owned(),
         };
         let num = self.res.number(b.span.start);
         let extra = match (&b.kind, &num) {
@@ -418,7 +384,7 @@ impl Renderer<'_> {
             _ => String::new(),
         };
         let extra = match &b.kind {
-            BlockKind::Aligned { align, .. } | BlockKind::Heading { align, .. } if *align != Align::None => {
+            BlockKind::Heading { align, .. } if *align != Align::None => {
                 format!("{extra} style=\"text-align:{}\"", align.name())
             }
             _ => extra,
@@ -496,14 +462,6 @@ impl Renderer<'_> {
                 self.gap(last..b.span.end, Gap::MarkerLines);
             }
             BlockKind::Quote(blocks) => self.blocks(blocks, b.span.clone(), Gap::Marker),
-            // Its tags, on lines of their own or around the text, are markers.
-            BlockKind::Aligned { blocks, .. } => {
-                let first = blocks.first().map_or(b.span.end, |f| f.span.start);
-                let last = blocks.last().map_or(first, |l| l.span.end);
-                self.gap(b.span.start..first, Gap::MarkerLines);
-                self.blocks(blocks, first..last, Gap::Plain);
-                self.gap(last..b.span.end, Gap::MarkerLines);
-            }
             // Written with tags: those hidden, each item's drawn as a
             // bullet or its number.
             BlockKind::List(l) if self.src[b.span.clone()].trim_start().starts_with('<') => {
@@ -586,9 +544,6 @@ impl Renderer<'_> {
                 self.blocks(blocks, body_start..b.span.end, Gap::Plain);
             }
             BlockKind::ThematicBreak | BlockKind::PageBreak => self.run(b.span.clone(), "rule"),
-            BlockKind::Contents if self.active(&b.span) => self.run(b.span.clone(), ""),
-            BlockKind::Contents => self.contents(&b.span),
-            BlockKind::LinkDef { .. } | BlockKind::Comment => self.run(b.span.clone(), ""),
         }
         let _ = write!(self.out, "</{tag}>");
     }

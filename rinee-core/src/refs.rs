@@ -107,9 +107,7 @@ impl<'a> Cited<'a> {
                 BlockKind::FootnoteDef { id, blocks } => {
                     self.notes.entry(id).or_insert(blocks);
                 }
-                BlockKind::Quote(inner)
-                | BlockKind::Container { blocks: inner, .. }
-                | BlockKind::Aligned { blocks: inner, .. } => self.collect(inner),
+                BlockKind::Quote(inner) | BlockKind::Container { blocks: inner, .. } => self.collect(inner),
                 BlockKind::List(l) => l.items.iter().for_each(|it| self.collect(&it.blocks)),
                 BlockKind::DefList(items) => {
                     items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| self.collect(bs))
@@ -124,7 +122,7 @@ impl<'a> Cited<'a> {
             match &b.kind {
                 BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => self.inlines(i),
                 BlockKind::Figure { image, .. } => self.inlines(std::slice::from_ref(image)),
-                BlockKind::Quote(inner) | BlockKind::Aligned { blocks: inner, .. } => self.blocks(inner),
+                BlockKind::Quote(inner) => self.blocks(inner),
                 BlockKind::Container { title, blocks, .. } => {
                     self.inlines(title);
                     self.blocks(blocks);
@@ -143,10 +141,7 @@ impl<'a> Cited<'a> {
                 | BlockKind::CodeBlock { .. }
                 | BlockKind::MathBlock { .. }
                 | BlockKind::ThematicBreak
-                | BlockKind::PageBreak
-                | BlockKind::Contents
-                | BlockKind::Comment
-                | BlockKind::LinkDef { .. } => {}
+                | BlockKind::PageBreak => {}
             }
         }
     }
@@ -266,7 +261,7 @@ impl Counters {
                     }
                     self.walk(blocks);
                 }
-                BlockKind::Quote(blocks) | BlockKind::Aligned { blocks, .. } => self.walk(blocks),
+                BlockKind::Quote(blocks) => self.walk(blocks),
                 BlockKind::List(l) => {
                     for item in &l.items {
                         self.walk(&item.blocks);

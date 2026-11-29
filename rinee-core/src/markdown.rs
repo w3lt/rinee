@@ -58,9 +58,7 @@ fn footnote_ids(blocks: &[Block]) -> std::collections::HashSet<String> {
                 ids.insert(id.clone());
                 ids.extend(footnote_ids(blocks));
             }
-            BlockKind::Quote(bs) | BlockKind::Container { blocks: bs, .. } | BlockKind::Aligned { blocks: bs, .. } => {
-                ids.extend(footnote_ids(bs))
-            }
+            BlockKind::Quote(bs) | BlockKind::Container { blocks: bs, .. } => ids.extend(footnote_ids(bs)),
             BlockKind::List(l) => l.items.iter().for_each(|it| ids.extend(footnote_ids(&it.blocks))),
             _ => {}
         }
@@ -149,10 +147,6 @@ impl Writer<'_> {
                 }
                 BlockKind::Figure { image, .. } => edits.push((b.span.clone(), self.figure(b, image))),
                 BlockKind::Table(t) => self.table(b, t, edits),
-                BlockKind::Contents => {
-                    let list = self.contents_list().unwrap_or_default();
-                    edits.push((b.span.clone(), list.trim_end().to_owned()));
-                }
                 BlockKind::PageBreak => {
                     // Its line, and the blank one after it.
                     let rest = &self.src[b.span.end..];
@@ -190,9 +184,7 @@ impl Writer<'_> {
                         edits.push((first.span.start..first.span.start, format!("{n} ")));
                     }
                 }
-                BlockKind::Quote(bs)
-                | BlockKind::FootnoteDef { blocks: bs, .. }
-                | BlockKind::Aligned { blocks: bs, .. } => self.blocks(bs, edits),
+                BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => self.blocks(bs, edits),
                 BlockKind::List(l) => l.items.iter().for_each(|it| self.blocks(&it.blocks, edits)),
                 _ => {}
             }

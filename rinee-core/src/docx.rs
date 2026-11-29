@@ -442,9 +442,7 @@ impl<'a> Writer<'a> {
     fn collect(&mut self, blocks: &'a [Block]) {
         for b in blocks {
             match &b.kind {
-                BlockKind::Container { blocks, .. } | BlockKind::Quote(blocks) | BlockKind::Aligned { blocks, .. } => {
-                    self.collect(blocks)
-                }
+                BlockKind::Container { blocks, .. } | BlockKind::Quote(blocks) => self.collect(blocks),
                 BlockKind::List(l) => {
                     for it in &l.items {
                         self.collect(&it.blocks);
@@ -647,8 +645,6 @@ impl<'a> Writer<'a> {
                 self.body.push_str("</w:p>");
             }
             BlockKind::Quote(inner) => self.blocks(inner, Context { quote: true, ..cx }),
-            BlockKind::Aligned { align: Align::None, blocks } => self.blocks(blocks, cx),
-            BlockKind::Aligned { align, blocks } => self.blocks(blocks, Context { align: Some(*align), ..cx }),
             BlockKind::Container { kind, title, blocks, .. } => {
                 // Named as in the PDF: "Theorem 2 (Title)", "Tip: Title". A
                 // callout is a one-cell table, ruled at the left and tinted,
@@ -778,8 +774,6 @@ impl<'a> Writer<'a> {
                  w:color=\"D0D7DE\"/></w:pBdr></w:pPr></w:p>",
             ),
             BlockKind::PageBreak => self.body.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"),
-            BlockKind::Contents => self.toc(self.doc),
-            BlockKind::LinkDef { .. } | BlockKind::Comment => {}
             BlockKind::FootnoteDef { .. } => {}
         }
     }

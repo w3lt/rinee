@@ -156,9 +156,7 @@ impl<'a> Writer<'a> {
     fn collect(&mut self, blocks: &'a [Block]) {
         for b in blocks {
             match &b.kind {
-                BlockKind::Container { blocks, .. } | BlockKind::Quote(blocks) | BlockKind::Aligned { blocks, .. } => {
-                    self.collect(blocks)
-                }
+                BlockKind::Container { blocks, .. } | BlockKind::Quote(blocks) => self.collect(blocks),
                 BlockKind::List(l) => {
                     for it in &l.items {
                         self.collect(&it.blocks);
@@ -299,12 +297,6 @@ impl<'a> Writer<'a> {
                     let _ = write!(self.out, "$ {body} $\n\n");
                 }
             }
-            BlockKind::Aligned { align: Align::None, blocks } => blocks.iter().for_each(|b| self.block(b)),
-            BlockKind::Aligned { align, blocks } => {
-                let _ = write!(self.out, "#align({})[", align.name());
-                self.blocks_content(blocks);
-                self.out.push_str("];\n\n");
-            }
             BlockKind::Quote(blocks) => {
                 self.out.push_str("#quote(block: true)[");
                 self.blocks_content(blocks);
@@ -337,8 +329,6 @@ impl<'a> Writer<'a> {
             BlockKind::ThematicBreak => self.out.push_str("#rinee-rule();\n\n"),
             // Weak: none at the top of a page, as after the contents.
             BlockKind::PageBreak => self.out.push_str("#pagebreak(weak: true)\n\n"),
-            BlockKind::Contents => self.out.push_str("#outline(indent: auto)\n\n"),
-            BlockKind::LinkDef { .. } | BlockKind::Comment => {}
         }
     }
 

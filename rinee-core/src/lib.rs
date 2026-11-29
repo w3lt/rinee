@@ -51,9 +51,7 @@ mod guide_tests {
         for b in blocks {
             match &b.kind {
                 BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => inl(i, out),
-                BlockKind::Quote(bs)
-                | BlockKind::FootnoteDef { blocks: bs, .. }
-                | BlockKind::Aligned { blocks: bs, .. } => refs(bs, out),
+                BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => refs(bs, out),
                 BlockKind::Container { title, blocks, .. } => {
                     inl(title, out);
                     refs(blocks, out);

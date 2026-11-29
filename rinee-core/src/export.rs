@@ -270,9 +270,7 @@ fn collect_footnotes(blocks: &[Block], defs: &mut HashMap<String, Vec<Block>>) {
             BlockKind::FootnoteDef { id, blocks } => {
                 defs.entry(id.clone()).or_insert_with(|| blocks.clone());
             }
-            BlockKind::Quote(inner)
-            | BlockKind::Container { blocks: inner, .. }
-            | BlockKind::Aligned { blocks: inner, .. } => collect_footnotes(inner, defs),
+            BlockKind::Quote(inner) | BlockKind::Container { blocks: inner, .. } => collect_footnotes(inner, defs),
             BlockKind::List(l) => l.items.iter().for_each(|i| collect_footnotes(&i.blocks, defs)),
             BlockKind::DefList(items) => {
                 items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| collect_footnotes(bs, defs))
@@ -378,12 +376,6 @@ impl Writer<'_> {
                 let body = self.res.math(math, true).unwrap_or_else(|| format!("<code>{}</code>", escape(math.trim())));
                 let _ = writeln!(self.out, "<p{id} class=\"math\" style=\"text-align:center\">{body}{n}</p>");
             }
-            BlockKind::Aligned { align: crate::ast::Align::None, blocks } => self.blocks(blocks),
-            BlockKind::Aligned { align, blocks } => {
-                let _ = writeln!(self.out, "<div style=\"text-align:{}\">", align.name());
-                self.blocks(blocks);
-                self.out.push_str("</div>\n");
-            }
             BlockKind::Quote(inner) => {
                 self.out.push_str(
                     "<blockquote style=\"border-left:3px solid #d0d7de;margin:0;padding-left:1em;color:#57606a\">\n",
@@ -442,11 +434,6 @@ impl Writer<'_> {
             BlockKind::FootnoteDef { .. } => {}
             BlockKind::ThematicBreak => self.out.push_str("<hr>\n"),
             BlockKind::PageBreak => self.out.push_str("<div style=\"break-after:page\"></div>\n"),
-            BlockKind::Contents => {
-                let doc = self.doc;
-                self.toc(&doc.blocks, crate::locale::of(doc).outline);
-            }
-            BlockKind::LinkDef { .. } | BlockKind::Comment => {}
         }
     }
 
