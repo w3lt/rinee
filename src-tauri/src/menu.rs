@@ -201,7 +201,6 @@ pub fn build<R: Runtime>(
     let format = SubmenuBuilder::new(app, "Format")
         .item(&item("bold", "Bold", Some("CmdOrCtrl+B"))?)
         .item(&item("italic", "Italic", Some("CmdOrCtrl+I"))?)
-        .item(&item("underline", "Underline", Some("CmdOrCtrl+U"))?)
         .item(&item("strike", "Strikethrough", Some("CmdOrCtrl+Shift+X"))?)
         .item(&item("highlight", "Highlight", Some("CmdOrCtrl+Shift+H"))?)
         .item(&item("subscript", "Subscript", None)?)

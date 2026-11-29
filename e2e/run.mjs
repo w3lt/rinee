@@ -284,8 +284,7 @@ try {
   await test("types inside a word", "ab|cd", () => type("X"), "abX|cd");
   await test("types after bold", "a **b**|", () => type("c"), "a **b**c|");
   await test("typing ~ twice over a selection strikes it", "a |word| b", () => type("~~"), "a ~~|word|~~ b");
-  await test("⌘U underlines the selection", "a |word| b", () => key("u", { cmd: true }), "a <u>|word|</u> b");
-  await test("⌘U again takes the underline off", "a <u>|word|</u> b", () => key("u", { cmd: true }), "a |word| b");
+  await test("⌘U writes nothing: Rin has no underline", "a |word| b", () => key("u", { cmd: true }), "a |word| b");
   await test("types inside bold", "a **b|**", () => type("c"), "a **bc|**");
   await test("backspace", "abc|", () => key("Backspace"), "ab|");
   await test("backspace emoji", "a😀|", () => key("Backspace"), "a|");
@@ -471,11 +470,11 @@ try {
       ed.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertReplacementText", data: "report", targetRanges: [range], bubbles: true, cancelable: true }));
     })()`);
   }, "The report| is ready.");
-  await test("the system's Font menu underlines and sets superscripts", "a |b| c", async () => {
+  await test("the system's Font menu sets superscripts, and can't underline", "a |b| c", async () => {
     const format = (inputType) => evaluate(`document.querySelector(".editor").dispatchEvent(new InputEvent("beforeinput", { inputType: "${inputType}", bubbles: true, cancelable: true }))`);
     await format("formatUnderline");
     await format("formatSuperscript");
-  }, "a <u>^|b|^</u> c");
+  }, "a ^|b|^ c");
   await test("the system's Font menu sets subscripts", "H|2|O", async () => {
     await evaluate(`document.querySelector(".editor").dispatchEvent(new InputEvent("beforeinput", { inputType: "formatSubscript", bubbles: true, cancelable: true }))`);
   }, "H~|2|~O");
