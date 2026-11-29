@@ -683,9 +683,9 @@ const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
 
 /// Markers that wrap a one-line selection typed over it: twice for bold,
 /// strike or highlight.
-const MARKS: [char; 6] = ['*', '_', '`', '~', '=', '$'];
+const MARKS: [char; 5] = ['*', '`', '~', '=', '$'];
 
-/// Types a bracket the way editors pair them: an opener, or a Markdown
+/// Types a bracket the way editors pair them: an opener, or a Rin
 /// marker, over a one-line selection wraps it; an opener before whitespace, a closer or the end
 /// adds its closer; a closer just before the same closer, left open on its
 /// line, steps over it. False when `text` is not handled here.
@@ -1949,6 +1949,8 @@ mod tests {
         // Markers too: twice makes bold.
         assert!(type_bracket(&mut buf, "*") && type_bracket(&mut buf, "*"));
         assert_eq!((buf.text(), buf.selection().range()), ("a [**word**] here", 5..9));
+        // `_` marks nothing in Rin: it is typed over the selection.
+        assert!(!type_bracket(&mut buf, "_"));
         // Not with nothing selected, nor over lines.
         buf.set_selection(Selection::caret(0));
         assert!(!type_bracket(&mut buf, "="));
