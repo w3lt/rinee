@@ -375,7 +375,7 @@ fn inline(n: &Node, out: &mut String) {
                             out.push_str(&format!(
                                 "[{}]({})",
                                 text.trim(),
-                                href.replace(' ', "%20").replace(')', "%29")
+                                href.replace(' ', "%20").replace('(', "%28").replace(')', "%29")
                             ));
                         }
                         _ => out.push_str(&text),
@@ -399,7 +399,11 @@ fn inline(n: &Node, out: &mut String) {
                 "img" => {
                     if let Some(src) = attr(attrs, "src").filter(|s| !s.is_empty() && !s.starts_with("data:")) {
                         let alt = attr(attrs, "alt").unwrap_or_default();
-                        out.push_str(&format!("![{}]({})", escape(&collapse(alt)), src.replace(' ', "%20")));
+                        out.push_str(&format!(
+                            "![{}]({})",
+                            escape(&collapse(alt)),
+                            src.replace(' ', "%20").replace('(', "%28").replace(')', "%29")
+                        ));
                     }
                 }
                 // Styled spans, as word processors write them.
@@ -563,7 +567,10 @@ fn code_block(pre: &Node) -> String {
     };
     let code = text_of(pre);
     let code = code.trim_matches('\n');
-    let fence = if code.contains("```") { "~~~~" } else { "```" };
+    // Longer than any line of backticks in it, which would close it.
+    let ticks =
+        code.lines().filter(|l| !l.is_empty() && l.trim_end().bytes().all(|c| c == b'`')).map(|l| l.trim_end().len());
+    let fence = "`".repeat(ticks.max().map_or(3, |n| (n + 1).max(3)));
     format!("{fence}{lang}\n{code}\n{fence}")
 }
 
@@ -804,6 +811,9 @@ mod tests {
         let pre =
             el("pre", vec![Node::element("code", &[("class", "language-rust")], vec![t("fn main() {\n    *x\n}\n")])]);
         assert_eq!(to_markdown(&[pre]), "```rust\nfn main() {\n    *x\n}\n```");
+        // Code holding a fence gets a longer one.
+        let pre = el("pre", vec![el("code", vec![t("```\nx\n````")])]);
+        assert_eq!(to_markdown(&[pre]), "`````\n```\nx\n````\n`````");
         let table = el(
             "table",
             vec![el(

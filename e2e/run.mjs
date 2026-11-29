@@ -862,7 +862,7 @@ try {
     await pasteImage("shot 1.png");
     await sleep(100);
     await expectEq(calls("write_file", "save_image"), "write_file,save_image");
-  }, "one two\n\n![](<assets/shot 1.png>)|\n\nthree");
+  }, "one two\n\n![](assets/shot%201.png)|\n\nthree");
   await test("a dropped image is linked where it lands", "first\n\nsecond", async () => {
     await evaluate(`(() => {
       const r = document.querySelector(".editor .b").getBoundingClientRect();

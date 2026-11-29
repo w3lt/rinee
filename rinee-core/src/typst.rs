@@ -129,6 +129,12 @@ fn heading_label(at: usize) -> String {
 }
 
 impl<'a> Writer<'a> {
+    /// An image at `url`: a local one by its file's path.
+    fn image(&self, url: &str, alt: &str, attrs: &[(String, String)]) -> String {
+        let path = if url.contains("://") { url.to_owned() } else { crate::rin::local_path(url) };
+        image_call(&path, alt, attrs, (self.image_ok)(&path))
+    }
+
     fn new(doc: &'a Document, image_ok: &'a dyn Fn(&str) -> bool) -> Self {
         let mut w = Self {
             out: String::new(),
@@ -260,7 +266,7 @@ impl<'a> Writer<'a> {
             BlockKind::Figure { image, label } => {
                 let InlineKind::Image { url, alt, attrs, .. } = &image.kind else { return };
                 // Its kind said outright: a placeholder is no image to Typst.
-                let _ = write!(self.out, "#figure({}, kind: image", image_call(url, alt, attrs, (self.image_ok)(url)));
+                let _ = write!(self.out, "#figure({}, kind: image", self.image(url, alt, attrs));
                 if !alt.trim().is_empty() {
                     let _ = write!(self.out, ", caption: [{}]", escape_text(alt, true));
                 }
@@ -582,7 +588,7 @@ impl<'a> Writer<'a> {
                 self.wrap(&open, children);
             }
             InlineKind::Image { url, alt, attrs, .. } => {
-                let _ = write!(self.out, "#box({});", image_call(url, alt, attrs, (self.image_ok)(url)));
+                let _ = write!(self.out, "#box({});", self.image(url, alt, attrs));
             }
             InlineKind::Ref(label) => self.reference(label),
             InlineKind::Note { content, .. } => {
@@ -1054,6 +1060,9 @@ mod tests {
         let t = to_typst_with(&parse("![A \"bar\" chart](c.png){width=50%}\n\nLogo ![ ](l.png)"), &|_| true);
         assert!(t.contains("image(\"c.png\", width: 50%, alt: \"A \\\"bar\\\" chart\")"), "{t}");
         assert!(t.contains("#box(image(\"l.png\"));"), "{t}");
+        // A local image by its file's path; a web address as it is.
+        let t = to_typst_with(&parse("![](my%20p.png) ![](https://x.org/a%20b.png)"), &|_| true);
+        assert!(t.contains("image(\"my p.png\")") && t.contains("image(\"https://x.org/a%20b.png\")"), "{t}");
     }
 
     #[test]

@@ -246,9 +246,7 @@ impl Editor {
         if paths.is_empty() {
             return;
         }
-        let link = |p: &String| {
-            if p.contains([' ', '(', ')', '<', '>']) { format!("![](<{p}>)") } else { format!("![]({p})") }
-        };
+        let link = |p: &String| format!("![]({})", rinee_core::rin::address(p));
         let text = paths.iter().map(link).collect::<Vec<_>>().join("\n\n");
         self.parse();
         edit::insert_block(&mut self.buf, &self.doc, &text);

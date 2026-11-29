@@ -208,7 +208,8 @@ impl rinee_core::docx::DocxResources for DocxParts<'_> {
             return None;
         }
         // As Typst finds it for the PDF: inside the document's folder.
-        let path = VirtualPath::new(format!("/{url}")).ok()?.realize(self.root).ok()?;
+        let local = rinee_core::rin::local_path(url);
+        let path = VirtualPath::new(format!("/{local}")).ok()?.realize(self.root).ok()?;
         let data = std::fs::read(path).ok()?;
         let detected = ExchangeFormat::detect(&data)?;
         let format = match detected {
