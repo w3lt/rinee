@@ -93,7 +93,7 @@ impl Lower<'_> {
                     (Some(m), true) => m.to_owned(),
                     (None, _) => alt.to_owned(),
                 };
-                pdf::Block::Figure { path, caption: vec![pdf::Inline::Text(caption)] }
+                pdf::Block::Figure { path, image: None, caption: vec![pdf::Inline::Text(caption)] }
             }
             BlockKind::CodeBlock { code, .. } => pdf::Block::Code(code.clone()),
             BlockKind::MathBlock { math, .. } => {
@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(doc.blocks[0], B::Heading { level: 1, content: vec![t("1 "), t("A")] });
         assert_eq!(doc.blocks[1], B::Heading { level: 2, content: vec![t("1.1 "), t("B")] });
         assert_eq!(doc.blocks[2], B::Paragraph(vec![t("See "), t("Section 1.1"), t(" and "), t("Figure 1"), t(".")]));
-        assert_eq!(doc.blocks[3], B::Figure { path: "cat.png".into(), caption: vec![t("Figure 1: Cat")] });
+        assert_eq!(doc.blocks[3], B::Figure { path: "cat.png".into(), image: None, caption: vec![t("Figure 1: Cat")] });
         assert_eq!(doc.blocks[4], B::Math { source: "x".into(), number: Some("(1)".into()) });
         let B::Callout { heading, .. } = &doc.blocks[5] else { panic!("{:?}", doc.blocks[5]) };
         assert_eq!(heading, &[t("Theorem 1"), t(" — "), t("Big")]);

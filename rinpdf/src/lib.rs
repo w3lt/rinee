@@ -5,11 +5,12 @@
 //! in STIX Two Text and Noto Sans Mono, bundled with rinpdf, shaped and
 //! kerned; a PDF embeds the glyphs it uses. They cover Latin (Vietnamese
 //! included), Greek and Cyrillic; a character they lack shows as a box.
-//! Images and formulas are not drawn yet: a figure shows its path and
-//! caption, and a formula is set as written.
+//! Figures draw JPEG and PNG images; formulas are not typeset yet, but set
+//! as written.
 
 pub mod doc;
 mod font;
+mod image;
 mod layout;
 mod pdf;
 
@@ -64,7 +65,7 @@ mod tests {
                 Inline::Link { url: "https://example.com".into(), children: text("link") },
                 Inline::Note(1),
             ]),
-            Block::Figure { path: "cat.png".into(), caption: text("Figure 1: A cat") },
+            Block::Figure { path: "cat.png".into(), image: None, caption: text("Figure 1: A cat") },
             Block::Code("fn main() {}".into()),
             Block::Math { source: "x^2".into(), number: Some("(1)".into()) },
             Block::Quote(vec![Block::Paragraph(text("quoted"))]),

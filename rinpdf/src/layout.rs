@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use crate::doc::{Align, Block, Document, Inline, Paper, Table};
 use crate::font::{Font, Shaped, Used};
-use crate::pdf::{self, FontFile, Info, Link, Mark, Page, hex, num};
+use crate::pdf::{self, FontFile, ImageFile, Info, Link, Mark, Page, hex, num};
 
 /// A4 and US Letter, in points.
 const A4: (f32, f32) = (595.28, 841.89);
@@ -45,8 +45,9 @@ pub fn document(doc: &Document) -> Vec<u8> {
     l.notes(&doc.notes);
     let info = Info { title: doc.title.clone(), author: doc.author.clone() };
     let marks = std::mem::take(&mut l.marks);
+    let images = std::mem::take(&mut l.images);
     let (pages, fonts) = l.finish();
-    pdf::write(&pages, &fonts, &marks, size, &info)
+    pdf::write(&pages, &fonts, &images, &marks, size, &info)
 }
 
 /// How a run of text is set.
@@ -232,6 +233,8 @@ struct Layout {
     used: Used,
     /// The headings so far, for the outline.
     marks: Vec<Mark>,
+    /// The images drawn so far.
+    images: Vec<ImageFile>,
 }
 
 impl Layout {
@@ -248,6 +251,7 @@ impl Layout {
             tight: false,
             used: Used::default(),
             marks: Vec::new(),
+            images: Vec::new(),
         }
     }
 
@@ -330,9 +334,14 @@ impl Layout {
                 self.paragraph(content, &Style::new(Font::Bold, size), Align::Left);
                 self.gap(size * 0.4);
             }
-            Block::Figure { path, caption } => {
-                // Images are not drawn yet: the figure shows where it is.
-                self.text_line(&format!("[{path}]"), &Style::new(Font::Mono, CODE), Align::Center);
+            Block::Figure { path, image, caption } => {
+                match image.as_deref().and_then(crate::image::read) {
+                    Some(file) => self.picture(file),
+                    // A figure without its image shows where it is.
+                    None => {
+                        self.text_line(&format!("[{path}]"), &Style::new(Font::Mono, CODE), Align::Center);
+                    }
+                }
                 self.paragraph(caption, &Style::new(Font::Regular, BODY), Align::Center);
                 self.gap(GAP);
             }
@@ -429,6 +438,21 @@ impl Layout {
         for (i, blocks) in notes.iter().enumerate() {
             self.item(&format!("{}.", i + 1), blocks, false);
         }
+    }
+
+    /// Draws an image, centered: its pixels at 96 an inch, made smaller to
+    /// fit the column, and a page with a caption under it.
+    fn picture(&mut self, file: ImageFile) {
+        let (w, h) = (file.width as f32 * 0.75, file.height as f32 * 0.75);
+        let room = self.top() - MARGIN_Y - 2.0 * BODY * LEADING;
+        let scale = ((self.right - self.left) / w).min(room / h).min(1.0);
+        let (w, h) = (w * scale, h * scale);
+        let top = self.advance(h);
+        let x = (self.left + self.right - w) / 2.0;
+        self.images.push(file);
+        let n = self.images.len();
+        let _ = writeln!(self.page.content, "q {} 0 0 {} {} {} cm /Im{n} Do Q", num(w), num(h), num(x), num(top - h));
+        self.gap(GAP / 2.0);
     }
 
     fn code(&mut self, code: &str) {
