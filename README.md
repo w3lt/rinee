@@ -2,8 +2,8 @@
 
 A lightweight, open-source editor for Rin documents, with live, in-place rendering:
 you write in one surface, and syntax appears only around the caret. Documents
-export to PDF typeset by [Typst](https://typst.app), so reports, proposals and
-math notes come out print-ready.
+export to PDF, written by rinee's own `rinpdf`, so reports, proposals and
+math notes come out ready to share.
 
 rinee is built for documents meant to be read: benchmarks, tool comparisons,
 proposals, mathematical notes. Its language, Rin, is Markdown with what those
@@ -121,14 +121,14 @@ By @thm-conv and @eq-geom, the series converges.
 - **⌘⌥⇧F** (Edit › Find in Folder…) finds text in every document under the Files panel's folder, or this one's: each line found is listed with its document and line number, and **Enter** opens it with the text selected. With nothing selected it shows the last search again.
 - **⌘⇧F**, or the sidebar button at the left of the status bar, shows the Files panel: the folders and documents in this one's folder (click a folder to open it), to switch between documents; right-click one to open it in a new window, rename it or show it in Finder, or a folder to make a new document in it; **+ New Document** at its foot makes an untitled one there and opens it to be named (unsaved changes are asked about first; a document open in another window comes forward). From the keyboard (**⌥⇧Tab** from the document reaches it), **↑/↓**, **Home** and **End** move through it, **→/←** open and close a folder, and **Enter** opens a document.
 - **⌘⇧O** shows the outline; drag an entry to move its section, or move through it with **↑/↓** and **Enter**. Drag a sidebar's edge to widen or narrow it (double-click the edge for the usual width), or all the way left to hide it; the width is kept for next time. Sections, figures, tables and equations are numbered as in the PDF, and references read as what they point to ("Table 2"). A reference to a missing label is underlined in red. Typing **@** suggests the document's labels, and its bibliography's keys: **↑/↓** pick, **Enter** or **Tab** takes one.
-- **Diagrams:** a ```` ```mermaid ```` code block draws its diagram (flowcharts, sequence, class, state and ER diagrams, pie and Gantt charts, mind maps and more) once the caret leaves it; one that can't be drawn is underlined, the reason its tooltip. **Insert › Diagram** starts one. The PDF (and Print), HTML and Word exports draw it too.
+- **Diagrams:** a ```` ```mermaid ```` code block draws its diagram (flowcharts, sequence, class, state and ER diagrams, pie and Gantt charts, mind maps and more) once the caret leaves it; one that can't be drawn is underlined, the reason its tooltip. **Insert › Diagram** starts one. The HTML and Word exports draw it too.
 - Typing a language after a code fence (```` ```ru ````) suggests the ones rinee highlights.
 - Code blocks are highlighted for Rust, Python, JavaScript/TypeScript, C-family languages, Go, Java, shell, SQL, R, MATLAB/Octave, Julia, JSON, Mermaid, YAML and TOML, in the editor and in HTML and rich copies.
 - Paste a screenshot, drop image files or use **Insert › Image…** (⇧⌘I) to add figures. They are stored in an `assets` folder next to the document (files already beside it are linked in place). Dropping a Rin or Markdown file opens it.
 - **⌘P** prints the document as its PDF, so the pages match the export.
 - **File › Export Markdown…** saves the document as Markdown other tools read, such as GitHub: highlights, colors, sub- and superscripts become HTML tags, callouts GitHub alerts, theorems numbered quotes, references their text ("Figure 1"), and captions numbered lines; `toc: true` writes a linked contents list after the front matter. Formulas become LaTeX as GitHub reads it (inline as ``$`…`$``, displayed as `math` code blocks, numbered with `\tag`); one with an error stays as written.
 - **File › Export Typst…** saves the Typst source the PDF is made from, to carry on in Typst; save it beside the document so its images and bibliography are found.
-- **⌘⇧E** exports to PDF; **⌘⌥E** exports again to the same file without asking. An image the PDF can't use (missing, not a picture, or on the web) is drawn as a red placeholder naming it, and the export says which.
+- **⌘⇧E** exports to PDF; **⌘⌥E** exports again to the same file without asking. The PDF is set in the standard PDF fonts, Times and Courier. It doesn't draw images (a figure shows its path), formulas (set as written), diagrams or the bibliography yet, nor follow `toc`, `abstract`, `lang`, `font` or `fontsize`, and characters outside Windows-1252 show as `?`.
 - **File › Export Image…** saves the document as one tall PNG, laid out as the PDF is (a page break starts a new stretch).
 - **File › Export Word…** saves a `.docx` with Word's own heading, list, quote, caption and footnote styles, so its navigation pane and table of contents work (`toc: true` puts one after the title, its entries linked; Word adds the page numbers when you update it; pages are numbered at the foot, as in the PDF): numbering, references, theorems and callouts, tables (merged and shaded cells included), links to pages and to headings, and footnotes come through. Formulas become Word equations you can edit (numbered ones keep their number at the margin); PNG, JPEG and GIF images from the document's folder are embedded at their set width (SVG, WebP and web images are written as their alt text).
 - Saving or exporting a document that has no file yet offers its `title`, or else its first heading, as the file name.

@@ -164,16 +164,13 @@ fn show_in_folder(path: String) -> Result<(), String> {
     tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| format!("Cannot show {path}: {e}"))
 }
 
-/// Exports to PDF; returns the warnings, or the errors on failure.
+/// Exports to PDF; returns the warnings, or the errors on failure. rinpdf
+/// has no warnings yet; the document's path will find its images.
 #[tauri::command]
-async fn export_pdf(markdown: String, doc_path: Option<String>, out_path: String) -> Result<Vec<String>, Vec<String>> {
+async fn export_pdf(markdown: String, out_path: String) -> Result<Vec<String>, Vec<String>> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = files::document_root(doc_path.as_deref());
-        let pdf = COMPILER
-            .markdown_to_pdf(&markdown, &root)
-            .map_err(|errs| errs.iter().map(ToString::to_string).collect::<Vec<_>>())?;
-        files::write_atomic(Path::new(&out_path), &pdf.bytes).map_err(|e| vec![e])?;
-        Ok(pdf.warnings.iter().map(ToString::to_string).collect())
+        files::write_atomic(Path::new(&out_path), &rinpdf::pdf(&markdown)).map_err(|e| vec![e])?;
+        Ok(Vec::new())
     })
     .await
     .map_err(|e| vec![e.to_string()])?
@@ -192,19 +189,12 @@ fn export_typst(markdown: String, out_path: String) -> Result<(), String> {
 async fn print_pdf<R: Runtime>(
     window: tauri::Window<R>,
     markdown: String,
-    doc_path: Option<String>,
     title: String,
 ) -> Result<Vec<String>, Vec<String>> {
-    let pdf = tauri::async_runtime::spawn_blocking(move || {
-        let root = files::document_root(doc_path.as_deref());
-        COMPILER
-            .markdown_to_pdf(&markdown, &root)
-            .map_err(|errs| errs.iter().map(ToString::to_string).collect::<Vec<_>>())
-    })
-    .await
-    .map_err(|e| vec![e.to_string()])??;
-    print::print(&window, pdf.bytes, title).map_err(|e| vec![e])?;
-    Ok(pdf.warnings.iter().map(ToString::to_string).collect())
+    let pdf =
+        tauri::async_runtime::spawn_blocking(move || rinpdf::pdf(&markdown)).await.map_err(|e| vec![e.to_string()])?;
+    print::print(&window, pdf, title).map_err(|e| vec![e])?;
+    Ok(Vec::new())
 }
 
 /// Writes the document as a Word file, its formulas as Word equations and
