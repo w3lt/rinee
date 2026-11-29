@@ -48,5 +48,6 @@
 
 pub mod ast;
 pub mod color;
+pub mod inline;
 
 pub use color::Color;
