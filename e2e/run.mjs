@@ -823,14 +823,12 @@ try {
         }
         if (cmd === "list_folder") return window.__folders?.[args.dir] ?? { folders: [], documents: window.__docs ?? [] };
         if (cmd === "drop_info") return window.__dropInfo ?? { text: null, copy: false };
-        if (cmd === "render_math" && args.math.includes("\\\\")) throw "unknown variable: lpha. LaTeX hint";
-        if (cmd === "render_math" && args.math.trim() === "drawn") return '<svg class="drawn"></svg>';
         if (cmd === "render_diagram") {
           if (args.code.includes("A --> B")) return '<svg class="drawn"><text>A</text><text>B</text></svg>';
           throw "unexpected token";
         }
         if (cmd === "image_src" && args.url === "shown.png") return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-        if (cmd === "render_math" || cmd === "image_src") throw "unavailable";
+        if (cmd === "image_src") throw "unavailable";
         return null;
       } },
       webviewWindow: { getCurrentWebviewWindow: () => ({ listen: async (name, cb) => { (__listeners[name] ??= []).push(cb); return () => {}; } }) },
@@ -1175,9 +1173,9 @@ try {
     await load("See $\\alpha$ here.\n\nEnd", 23);
     await sleep(150);
     const title = await evaluate("document.querySelector('.math-error')?.title");
-    const ok = title === "unknown variable: lpha. LaTeX hint";
+    const ok = title === "`\\` escapes ASCII punctuation only; write `@alpha`";
     results.push(ok);
-    console.log(ok ? "  ok  a formula that fails to render says why" : `FAIL  math error (${title})`);
+    console.log(ok ? "  ok  a formula that doesn't parse says why" : `FAIL  math error (${title})`);
   }
 
   {
@@ -1464,14 +1462,14 @@ try {
   }
   {
     await reloadApp();
-    await load("---\ntitle: Q4 plan\n---\nShip **today**, $drawn$ and $raw$.\n\nEnd", 0);
+    await load("---\ntitle: Q4 plan\n---\nShip **today** and $raw$.\n\nEnd", 0);
     await sleep(150);
     await evaluate(`__listeners["menu"][0]({ payload: "export_html" })`);
     await sleep(100);
     const a = await evaluate("__args.write_file");
     const ok = !!a && a.path === "/docs/report.md" && a.text.startsWith("<!doctype html>")
       && a.text.includes("<title>Q4 plan</title>")
-      && a.text.includes('<p>Ship <strong>today</strong>, <svg class="drawn"></svg> and <code class="math">raw</code>.</p>');
+      && a.text.includes('<p>Ship <strong>today</strong> and <code class="math">raw</code>.</p>');
     results.push(ok);
     console.log(ok ? "  ok  export HTML saves a web page" : `FAIL  export HTML (${JSON.stringify(a)?.slice(0, 200)})`);
   }

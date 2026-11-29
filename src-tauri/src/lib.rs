@@ -12,16 +12,10 @@ mod theme;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::Mutex;
 
-use rinee_pdf::Compiler;
 use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime, State, WindowEvent};
-
-/// Loaded once: scanning system fonts takes a moment, so it starts at launch.
-static COMPILER: LazyLock<Compiler> = LazyLock::new(Compiler::new);
-
-const MATH_CACHE_LIMIT: usize = 4000;
 
 #[derive(Default)]
 struct AppState {
@@ -29,7 +23,6 @@ struct AppState {
     dirty: Mutex<std::collections::HashSet<String>>,
     /// The file each window shows, by label, for those with one.
     paths: Mutex<HashMap<String, String>>,
-    math_cache: Mutex<HashMap<(String, bool), Result<String, String>>>,
     /// Files for windows to open once their frontend asks, by label: the
     /// file the app was launched with, or one sent to a new window.
     pending_open: Mutex<HashMap<String, String>>,
@@ -220,24 +213,6 @@ async fn render_diagram(code: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || rinee_core::diagram::svg(&code))
         .await
         .map_err(|_| "the diagram could not be drawn".to_owned())?
-}
-
-#[tauri::command]
-async fn render_math(state: State<'_, AppState>, math: String, display: bool) -> Result<String, String> {
-    let key = (math, display);
-    if let Some(hit) = state.math_cache.lock().unwrap().get(&key) {
-        return hit.clone();
-    }
-    let (math, display) = key.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || COMPILER.math_svg(&math, display).map(|m| m.svg))
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut cache = state.math_cache.lock().unwrap();
-    if cache.len() >= MATH_CACHE_LIMIT {
-        cache.clear();
-    }
-    cache.insert(key, result.clone());
-    result
 }
 
 #[tauri::command]
@@ -656,7 +631,6 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         write_clipboard_text,
         export_pdf,
         export_docx,
-        render_math,
         render_diagram,
         images_under,
         image_src,
@@ -701,7 +675,6 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().with_filter(|label| label == "main").build())
         .manage(state)
         .setup(|app| {
-            std::thread::spawn(|| LazyLock::force(&COMPILER));
             let dir = data_dir(app.handle());
             if let Some(look) = dir.as_ref().ok().and_then(|d| theme::load(d)) {
                 app.set_theme(Some(look));

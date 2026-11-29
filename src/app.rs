@@ -1232,10 +1232,6 @@ async fn export_html(ui: Ui) {
         out: &'a str,
     }
     impl rinee_core::export::PageResources for Page<'_> {
-        // Formulas as the editor drew them; any not drawn yet stay source.
-        fn math(&self, math: &str, display: bool) -> Option<String> {
-            self.ed.rendered_math(math, display)
-        }
         // Diagrams as the editor drew them.
         fn diagram(&self, code: &str) -> Option<String> {
             self.ed.rendered_diagram(code)

@@ -92,16 +92,13 @@ fn saving_over_changes_made_elsewhere_needs_confirmation() {
 }
 
 #[test]
-fn images_and_math() {
+fn images_and_diagrams() {
     let (_app, w) = app();
     let dir = temp_dir("img");
     std::fs::write(dir.join("a.svg"), "<svg/>").unwrap();
     let doc = dir.join("doc.md").to_string_lossy().into_owned();
     let src = call(&w, "image_src", json!({ "docPath": doc, "url": "a.svg" })).unwrap();
     assert!(src.as_str().unwrap().starts_with("data:image/svg+xml;base64,"));
-    let svg = call(&w, "render_math", json!({ "math": "x^2", "display": false })).unwrap();
-    assert!(svg.as_str().unwrap().starts_with("<svg"));
-    assert!(call(&w, "render_math", json!({ "math": "frac(", "display": true })).is_err());
     let svg = call(&w, "render_diagram", json!({ "code": "flowchart LR\n  A --> B" })).unwrap();
     assert!(svg.as_str().unwrap().starts_with("<svg"));
     assert!(call(&w, "render_diagram", json!({ "code": "flowchart LR\n  A -->" })).is_err());
