@@ -199,11 +199,14 @@ struct UsedFont {
 
 impl Used {
     /// The number `glyph` of `font` has in the PDF, remembering it and the
-    /// text it shows.
+    /// text it shows. The missing-glyph box stands for any character, so it
+    /// shows U+FFFD, the replacement character.
     pub fn code(&mut self, font: Font, glyph: &Glyph) -> u16 {
         let used = self.fonts.entry(font).or_default();
         let code = used.glyphs.remap(glyph.id);
-        if !glyph.text.is_empty() {
+        if code == 0 {
+            used.text.insert(0, "\u{fffd}".into());
+        } else if !glyph.text.is_empty() {
             used.text.entry(code).or_insert_with(|| glyph.text.clone());
         }
         code
@@ -301,6 +304,15 @@ mod tests {
         let texts: String = glyphs.iter().map(|g| g.text.as_str()).collect();
         assert_eq!(texts, "e\u{302}\u{301}x");
         assert!(glyphs.iter().all(|g| g.id != 0));
+    }
+
+    #[test]
+    fn the_box_shows_the_replacement_character() {
+        let mut used = Used::default();
+        for g in &Font::Regular.shape("漢字").glyphs {
+            assert_eq!(used.code(Font::Regular, g), 0);
+        }
+        assert_eq!(used.files()[0].text, [(0, "\u{fffd}".to_owned())]);
     }
 
     #[test]
