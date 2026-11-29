@@ -2,7 +2,6 @@
 //! are written in Rin, which rinc parses.
 
 pub mod ast;
-pub mod block;
 pub mod buffer;
 pub mod color;
 pub mod diagram;
@@ -13,7 +12,6 @@ pub mod export;
 pub mod find;
 pub mod highlight;
 pub mod html;
-pub mod inline;
 pub mod latex;
 pub mod locale;
 pub mod markdown;
