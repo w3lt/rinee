@@ -23,6 +23,8 @@ fn number_notes(blocks: &mut [Block], n: &mut usize) {
         match &mut b.kind {
             BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => number_inline_notes(i, n),
             BlockKind::Figure { image, .. } => number_inline_notes(std::slice::from_mut(image), n),
+            BlockKind::Quote(bs) => number_notes(bs, n),
+            BlockKind::List(l) => l.items.iter_mut().for_each(|it| number_notes(&mut it.blocks, n)),
             _ => {}
         }
     }
@@ -170,6 +172,8 @@ impl<'a> Parser<'a> {
             .or_else(|| one_line(self.heading(lines[i])))
             .or_else(|| one_line(thematic_break(lines[i])))
             .or_else(|| one_line(page_break(lines[i])))
+            .or_else(|| self.quote(lines, i))
+            .or_else(|| self.list(lines, i))
             .unwrap_or_else(|| self.paragraph(lines, i))
     }
 
@@ -288,7 +292,172 @@ impl<'a> Parser<'a> {
             || self.heading(line).is_some()
             || thematic_break(line).is_some()
             || page_break(line).is_some()
+            || l.text.starts_with('>')
+            // A list interrupts a paragraph when it starts at 1 and holds text.
+            || list_marker(line).is_some_and(|m| (!m.ordered || m.number == 1) && !line.skip(m.content_offset).is_blank())
     }
+
+    /// `> ` before each line; a paragraph's later lines may leave it out,
+    /// unless they would continue code.
+    fn quote(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let strip = |line: &Line<'a>| {
+            let l = line.block_start()?;
+            let r = l.text.strip_prefix('>')?;
+            Some(l.skip(1 + usize::from(r.starts_with(' '))))
+        };
+        strip(&lines[i])?;
+        let mut inner = Vec::new();
+        let mut j = i;
+        let mut last_blank = false;
+        // Whether it may hold code, which a lazy line can't continue.
+        let mut may_code = false;
+        while j < lines.len() {
+            if let Some(l) = strip(&lines[j]) {
+                last_blank = l.is_blank();
+                may_code |= !last_blank && l.block_start().is_none_or(|s| fence(s.text).is_some());
+                inner.push(l);
+            } else if !lines[j].is_blank()
+                && !last_blank
+                && !self.interrupts(lines[j])
+                && (!may_code
+                    || !matches!(self.blocks(&inner).last().map(|b| &b.kind), Some(BlockKind::CodeBlock { .. })))
+            {
+                inner.push(lines[j]);
+            } else {
+                break;
+            }
+            j += 1;
+        }
+        let kind = BlockKind::Quote(self.blocks(&inner));
+        Some((Block { kind, span: lines[i].start..lines[j - 1].end() }, j))
+    }
+
+    /// Items with the same kind of marker, blank lines between them allowed.
+    fn list(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let first = list_marker(lines[i])?;
+        let mut items = Vec::new();
+        let mut j = i;
+        let mut tight = true;
+        let mut blank_before = false;
+        // `* * *` is a rule, not an item.
+        while let Some(m) = lines.get(j).and_then(|&l| list_marker(l)).filter(|m| m.same_list(&first)) {
+            if thematic_break(lines[j]).is_some() {
+                break;
+            }
+            let (item, next, blank_inside, blank_after) = self.list_item(lines, j, &m);
+            tight &= !blank_before && !blank_inside;
+            items.push(item);
+            blank_before = blank_after;
+            j = next;
+            let k = (j..lines.len()).find(|&k| !lines[k].is_blank()).unwrap_or(lines.len());
+            if k > j && lines.get(k).and_then(|&l| list_marker(l)).is_some_and(|n| n.same_list(&first)) {
+                blank_before = true;
+                j = k;
+            }
+        }
+        let span = lines[i].start..items.last().map_or(lines[i].end(), |it: &ListItem| it.span.end);
+        let list = List { ordered: first.ordered, start: first.number, tight, items };
+        Some((Block { kind: BlockKind::List(list), span }, j))
+    }
+
+    /// The item at line `i`, the line after it, whether a blank line
+    /// separates two of its blocks, and whether one follows it.
+    fn list_item(&self, lines: &[Line<'a>], i: usize, m: &Marker) -> (ListItem, usize, bool, bool) {
+        let line = lines[i];
+        let mut first = line.skip(m.content_offset);
+        let mut marker = line.start + m.marker_start..line.start + m.marker_end;
+        let mut task = None;
+        for (pat, done) in [("[ ] ", false), ("[x] ", true), ("[X] ", true)] {
+            if first.text.starts_with(pat) || first.text == pat.trim_end() {
+                task = Some(done);
+                marker.end = first.start + 3;
+                first = first.skip(pat.len().min(first.text.len()));
+                break;
+            }
+        }
+        let mut inner = vec![first];
+        let mut j = i + 1;
+        let mut last_blank = first.is_blank();
+        while let Some(&l) = lines.get(j) {
+            if l.is_blank() || l.indent() >= m.width {
+                inner.push(l.dedent(m.width));
+                last_blank = l.is_blank();
+            } else if !last_blank && !self.interrupts(l) && list_marker(l).is_none() {
+                inner.push(l);
+            } else {
+                break;
+            }
+            j += 1;
+        }
+        // Blank lines after it belong to the list, not the item.
+        let mut blank_after = false;
+        while inner.len() > 1 && inner.last().is_some_and(Line::is_blank) {
+            inner.pop();
+            j -= 1;
+            blank_after = true;
+        }
+        let end = inner.last().map_or(line.end(), Line::end).max(marker.end);
+        let blocks = self.blocks(&inner);
+        let blank_inside =
+            blocks.windows(2).any(|w| self.src[w[0].span.end..w[1].span.start].matches('\n').count() >= 2);
+        (ListItem { span: line.start..end, marker, task, blocks }, j, blank_inside, blank_after)
+    }
+}
+
+/// A list item's marker on a line.
+struct Marker {
+    ordered: bool,
+    number: u64,
+    /// The bullet, or the `.` or `)` after a number.
+    ch: u8,
+    marker_start: usize,
+    marker_end: usize,
+    /// Where the item's text starts in the line.
+    content_offset: usize,
+    /// The indentation, in columns, its further lines need.
+    width: usize,
+}
+
+impl Marker {
+    fn same_list(&self, other: &Marker) -> bool {
+        self.ordered == other.ordered && self.ch == other.ch
+    }
+}
+
+/// `-`, `*` or `+`, or up to 9 digits and `.` or `)`, then a space or the
+/// line's end, indented at most 3 columns.
+fn list_marker(line: Line) -> Option<Marker> {
+    let indent = line.indent();
+    if indent > 3 {
+        return None;
+    }
+    let lead = line.text.len() - line.text.trim_start_matches([' ', '\t']).len();
+    let t = &line.text[lead..];
+    let b = t.as_bytes();
+    let (ordered, number, ch, len) = match *b.first()? {
+        c @ (b'-' | b'*' | b'+') => (false, 0, c, 1),
+        c if c.is_ascii_digit() => {
+            let digits = b.iter().take_while(|c| c.is_ascii_digit()).count();
+            let d = *b.get(digits).filter(|&&d| digits <= 9 && matches!(d, b'.' | b')'))?;
+            (true, t[..digits].parse().ok()?, d, digits + 1)
+        }
+        _ => return None,
+    };
+    let after = &t[len..];
+    if !(after.is_empty() || after.starts_with([' ', '\t'])) {
+        return None;
+    }
+    let spaces = after.bytes().take_while(|&c| c == b' ').count();
+    let spaces = if spaces == 0 || spaces > 4 || after.trim().is_empty() { 1 } else { spaces };
+    Some(Marker {
+        ordered,
+        number,
+        ch,
+        marker_start: lead,
+        marker_end: lead + len,
+        content_offset: (lead + len + spaces).min(line.text.len()),
+        width: indent + len + spaces,
+    })
 }
 
 /// `---`, `***` or `___`, spaces between allowed.
@@ -434,6 +603,65 @@ mod tests {
         assert_eq!(label.as_deref(), Some("fig-cat"));
         assert!(matches!(&image.kind, InlineKind::Image { url, .. } if url == "cat.png"));
         assert!(matches!(b[1].kind, BlockKind::Paragraph(_)));
+    }
+
+    fn list(b: &Block) -> &List {
+        let BlockKind::List(l) = &b.kind else { panic!("{b:?}") };
+        l
+    }
+
+    #[test]
+    fn quotes_with_lazy_lines() {
+        let src = "> a\nb\n> > c\n\nd";
+        let b = blocks(src);
+        assert_eq!(&src[b[0].span.clone()], "> a\nb\n> > c");
+        let BlockKind::Quote(inner) = &b[0].kind else { panic!() };
+        let BlockKind::Paragraph(i) = &inner[0].kind else { panic!() };
+        assert_eq!(text(i), "a b");
+        assert!(matches!(&inner[1].kind, BlockKind::Quote(_)));
+        assert!(matches!(&b[1].kind, BlockKind::Paragraph(_)));
+    }
+
+    #[test]
+    fn code_in_a_quote_has_no_lazy_lines() {
+        let b = blocks("> ```\n> code\nafter");
+        assert_eq!(b.len(), 2);
+    }
+
+    #[test]
+    fn lists() {
+        let src = "- a\n- [x] b\n  more\n- [ ]\n\n1. one\n2) two";
+        let b = blocks(src);
+        let l = list(&b[0]);
+        assert!(l.tight && !l.ordered);
+        assert_eq!(l.items.iter().map(|it| it.task).collect::<Vec<_>>(), [None, Some(true), Some(false)]);
+        assert_eq!(&src[l.items[1].marker.clone()], "- [x]");
+        assert_eq!(&src[l.items[1].span.clone()], "- [x] b\n  more");
+        let l = list(&b[1]);
+        assert!(l.ordered && l.start == 1 && l.items.len() == 1);
+        assert_eq!(list(&b[2]).items.len(), 1);
+    }
+
+    #[test]
+    fn loose_lists_and_nesting() {
+        let l = blocks("- a\n\n- b\n  - c\n  - d")[0].clone();
+        let l = list(&l);
+        assert!(!l.tight);
+        assert_eq!(l.items.len(), 2);
+        let inner = list(&l.items[1].blocks[1]);
+        assert!(inner.tight && inner.items.len() == 2);
+        assert!(!list(&blocks("- a\n\n  b")[0]).tight);
+    }
+
+    #[test]
+    fn lists_and_paragraphs() {
+        // A list starting at 2 doesn't interrupt a paragraph; at 1 it does.
+        assert_eq!(blocks("text\n2. no").len(), 1);
+        assert_eq!(blocks("text\n1. yes").len(), 2);
+        assert_eq!(blocks("text\n- yes").len(), 2);
+        // A rule ends a list.
+        let b = blocks("- a\n* * *");
+        assert!(matches!(b[1].kind, BlockKind::ThematicBreak));
     }
 
     #[test]
