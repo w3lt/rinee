@@ -90,7 +90,7 @@ By @thm-conv and @eq-geom, the series converges.
 ## Using the editor
 
 - Markers hide when the caret moves away; click or arrow into formatted text to edit its syntax.
-- **Enter** continues lists, quotes, definitions and table rows; on an empty item it ends the list. **Shift+Enter** inserts a line break (`<br>` in a table cell).
+- **Enter** continues lists, quotes, definitions and table rows; on an empty item it ends the list. **Shift+Enter** inserts a line break (`\` ending the line); a table cell can't hold one.
 - **Tab** / **Shift+Tab** indent and outdent list items.
 - **⌘L** selects the caret's line (again, the next line too) and **⌘D** the word at the caret.
 - **⌥↑** / **⌥↓** move the current line, or the selected lines, up or down: reorder list items, tasks and table rows (a table's header stays in place). **⌥⌘↑** / **⌥⌘↓** move the whole section around the caret, subsections included, past the one beside it.

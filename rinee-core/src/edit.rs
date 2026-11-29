@@ -22,9 +22,9 @@ pub fn newline(buf: &mut Buffer, doc: &Document, soft: bool) {
         format!("\n{indent}")
     } else if ctx == Some(Ctx::Table) {
         let trimmed = line.trim();
-        // A cell can't hold a newline: Shift+Enter breaks its line with `<br>`.
+        // A cell can't hold a line break, so Shift+Enter in a row does
+        // nothing.
         if soft && trimmed.starts_with('|') {
-            buf.replace(sel.range(), "<br>", EditKind::Other);
             return;
         }
         // Enter anywhere in a row adds a row below it rather than
@@ -2107,9 +2107,9 @@ mod tests {
     }
 
     #[test]
-    fn shift_enter_in_a_table_cell_breaks_its_line() {
+    fn shift_enter_in_a_table_cell_does_nothing() {
         let soft = |t: &str| run(t, |b, d| newline(b, d, true));
-        assert_eq!(soft("| a | b |\n|---|---|\n| one‸ two | |"), "| a | b |\n|---|---|\n| one<br>| two | |");
+        assert_eq!(soft("| a | b |\n|---|---|\n| one‸ two | |"), "| a | b |\n|---|---|\n| one| two | |");
     }
 
     #[test]

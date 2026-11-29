@@ -324,7 +324,7 @@ try {
   await test("enter ends an empty item", "- a\n- |", () => key("Enter"), "- a\n|");
   await test("enter numbers items", "1. a|", async () => { await key("Enter"); await type("b"); }, "1. a\n2. b|");
   await test("shift+enter breaks a line", "a|", () => key("Enter", { shift: true }), "a\\\n|");
-  await test("shift+enter in a table cell breaks its line with <br>", "| a |\n|---|\n| x‸ |", () => key("Enter", { shift: true }), "| a |\n|---|\n| x<br>‸ |");
+  await test("shift+enter in a table cell does nothing", "| a |\n|---|\n| x‸ |", () => key("Enter", { shift: true }), "| a |\n|---|\n| x‸ |");
   await test("enter in code", "```\nx|\n```", async () => { await key("Enter"); await type("y"); }, "```\nx\ny|\n```");
 
   console.log("lists");
