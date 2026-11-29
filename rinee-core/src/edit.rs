@@ -197,74 +197,12 @@ pub fn link(buf: &mut Buffer) {
     buf.replace_with_selection(r, &replacement, Selection::caret(caret), EditKind::Other);
 }
 
-/// `<h1 …>…</h1>` to `<h6>` filling `line`: its level, and where its
-/// text starts and ends.
-fn html_heading(line: &str) -> Option<(u8, usize, usize)> {
-    let b = line.as_bytes();
-    if b.len() < 4 || b[0] != b'<' || !b[1].eq_ignore_ascii_case(&b'h') || !(b'1'..=b'6').contains(&b[2]) {
-        return None;
-    }
-    if !(b[3] == b'>' || b[3].is_ascii_whitespace()) {
-        return None;
-    }
-    let level = b[2] - b'0';
-    let open = line.find('>')? + 1;
-    let t = line.trim_end();
-    let close = format!("</h{level}>");
-    let ends =
-        t.len() >= open + close.len() && t.as_bytes()[t.len() - close.len()..].eq_ignore_ascii_case(close.as_bytes());
-    ends.then_some((level, open, t.len() - close.len()))
-}
-
 /// Makes the caret's line a heading of `level` (0 for a paragraph).
 pub fn set_heading(buf: &mut Buffer, level: u8) {
     let sel = buf.selection();
     let src = buf.text();
     let ls = line_start(src, sel.head);
     let line = &src[ls..line_end(src, sel.head)];
-    if let Some((_, open, close)) = html_heading(line) {
-        // Its tags renamed, their attributes kept; an aligned one made a
-        // paragraph stays aligned.
-        let attrs = &line[3..open - 1];
-        let (new_open, new_close) = match level.min(6) {
-            0 if attrs.trim().is_empty() => (String::new(), String::new()),
-            0 => (format!("<p{attrs}>"), "</p>".to_owned()),
-            n => (format!("<h{n}{attrs}>"), format!("</h{n}>")),
-        };
-        let text = &line[open..close];
-        let end = line.trim_end().len();
-        let replacement = format!("{new_open}{text}{new_close}");
-        let shift = |p: usize| ls + new_open.len() + (p - ls).clamp(open, close) - open;
-        let new_sel = Selection::new(shift(sel.anchor.max(ls)), shift(sel.head));
-        buf.replace_with_selection(ls..ls + end, &replacement, new_sel, EditKind::Other);
-        return;
-    }
-    if let Some((span, _)) = setext_heading_at(src, sel.head) {
-        // Underlined: its text, on one line, gets the `#`s instead.
-        let under = span.start + src[span.clone()].rfind('\n').unwrap_or(0);
-        // Later lines lose the quote or list indentation the underline has.
-        let underline = &src[under + 1..span.end];
-        let inset = &underline[..underline.find(['=', '-']).unwrap_or(0)];
-        let text = src[span.start..under]
-            .lines()
-            .enumerate()
-            .map(
-                |(i, l)| {
-                    if i == 0 { l } else { l.strip_prefix(inset).or(l.strip_prefix(inset.trim_end())).unwrap_or(l) }
-                },
-            )
-            .map(str::trim)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let prefix = if level == 0 { String::new() } else { format!("{} ", "#".repeat(level.min(6) as usize)) };
-        let first_line = src[span.start..].find('\n').map_or(span.end, |n| span.start + n);
-        // From the text's start, past the line's indentation.
-        let lead = src[span.start..first_line].len() - src[span.start..first_line].trim_start().len();
-        let at = if sel.head <= first_line { sel.head.saturating_sub(span.start + lead) } else { text.len() };
-        let caret = span.start + prefix.len() + at.min(text.len());
-        buf.replace_with_selection(span, &format!("{prefix}{text}"), Selection::caret(caret), EditKind::Other);
-        return;
-    }
     let hashes = line.bytes().take_while(|&c| c == b'#').count();
     let old_prefix = if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
         hashes + 1
@@ -280,26 +218,6 @@ pub fn set_heading(buf: &mut Buffer, level: u8) {
     buf.replace_with_selection(ls..ls + old_prefix, &new_prefix, new_sel, EditKind::Other);
 }
 
-/// The setext heading (text underlined with `===` or `---`) holding
-/// `caret`, if any: its span, underline included, and level.
-fn setext_heading_at(src: &str, caret: usize) -> Option<(Range<usize>, u8)> {
-    fn find(blocks: &[Block], src: &str, caret: usize) -> Option<(Range<usize>, u8)> {
-        blocks.iter().filter(|b| b.span.start <= caret && caret <= b.span.end).find_map(|b| match &b.kind {
-            BlockKind::Heading { level, .. }
-                if src[b.span.clone()].contains('\n') && !src[b.span.clone()].starts_with(['#', '<']) =>
-            {
-                Some((b.span.clone(), *level))
-            }
-            BlockKind::Quote(bs)
-            | BlockKind::FootnoteDef { blocks: bs, .. }
-            | BlockKind::Container { blocks: bs, .. } => find(bs, src, caret),
-            BlockKind::List(l) => l.items.iter().find_map(|it| find(&it.blocks, src, caret)),
-            _ => None,
-        })
-    }
-    find(&crate::parse(src).blocks, src, caret)
-}
-
 /// Raises (`up`) or lowers the caret line one step on the ladder
 /// paragraph, Heading 6, …, Heading 1: Paragraph › Increase and Decrease
 /// Heading Level. Heading 1 can't go higher, nor a paragraph lower.
@@ -308,12 +226,10 @@ pub fn shift_heading(buf: &mut Buffer, up: bool) {
     let caret = buf.selection().head;
     let line = &src[line_start(src, caret)..line_end(src, caret)];
     let hashes = line.bytes().take_while(|&c| c == b'#').count();
-    let level = if let Some((_, level)) = setext_heading_at(src, caret) {
-        level
-    } else if (1..=6).contains(&hashes) && (line.len() == hashes || line[hashes..].starts_with(' ')) {
+    let level = if (1..=6).contains(&hashes) && (line.len() == hashes || line[hashes..].starts_with(' ')) {
         hashes as u8
     } else {
-        html_heading(line).map_or(0, |(level, ..)| level)
+        0
     };
     let to = match (level, up) {
         (1, true) | (0, false) => return,
