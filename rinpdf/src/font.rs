@@ -13,8 +13,9 @@ use read_fonts::TableProvider;
 use read_fonts::model::{Blob, Font as Face};
 use subsetter::GlyphRemapper;
 
-use crate::doc::Family;
+use crate::doc::{FaceFile, Family};
 use crate::pdf::{Descriptor, FontFile};
+use read_fonts::types::NameId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Font {
@@ -344,13 +345,64 @@ impl Fonts {
     }
 }
 
+impl Family {
+    /// The faces of the family called `name` (as its fonts name it, in any
+    /// case) among `files`, those first preferred: for regular, bold,
+    /// italic and bold italic, the face of the nearest weight, regular
+    /// below 600 and bold above. `None` if no face is of the family.
+    pub fn find(name: &str, files: impl IntoIterator<Item = Arc<Vec<u8>>>) -> Option<Family> {
+        let wanted = words(name);
+        let mut best: [Option<(u16, FaceFile)>; 4] = Default::default();
+        for data in files {
+            let count = match read_fonts::FileRef::new(&data) {
+                Ok(read_fonts::FileRef::Collection(c)) => c.len(),
+                Ok(read_fonts::FileRef::Font(_)) => 1,
+                Err(_) => 0,
+            };
+            for index in 0..count {
+                let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = data.clone();
+                let Some(face) = Face::new(Blob::from(shared), index) else { continue };
+                let names = face.names();
+                let named = [NameId::TYPOGRAPHIC_FAMILY_NAME, NameId::FAMILY_NAME].into_iter().any(|id| {
+                    names
+                        .get(id)
+                        .and_then(|n| n.english_or_first())
+                        .is_some_and(|n| words(&n.name().to_string()) == wanted)
+                });
+                if !named {
+                    continue;
+                }
+                let os2 = face.tables().os2().ok();
+                let weight = os2.as_ref().map_or(400, |o| o.us_weight_class());
+                let italic = os2.as_ref().is_some_and(|o| o.fs_selection().bits() & 0x201 != 0);
+                let bold = weight >= 600;
+                let slot = usize::from(bold) + 2 * usize::from(italic);
+                let off = weight.abs_diff(if bold { 700 } else { 400 });
+                if best[slot].as_ref().is_none_or(|(o, _)| off < *o) {
+                    best[slot] = Some((off, FaceFile { data: data.clone(), index }));
+                }
+            }
+        }
+        if best.iter().all(Option::is_none) {
+            return None;
+        }
+        let [regular, bold, italic, bold_italic] = best.map(|b| b.map(|(_, file)| file));
+        Some(Family { name: name.to_owned(), regular, bold, italic, bold_italic })
+    }
+}
+
+/// A name's words, lowercase: how family names are compared.
+fn words(name: &str) -> Vec<String> {
+    name.split_whitespace().map(str::to_lowercase).collect()
+}
+
 /// The text faces' styles, in [`Font`]'s order.
 const STYLES: [&str; 4] = ["regular", "bold", "italic", "bold italic"];
 
 /// The face's PostScript name, as a PDF names fonts: printable ASCII, no
 /// spaces.
 fn postscript_name(face: &Face) -> Option<String> {
-    let name = face.names().get(read_fonts::types::NameId::POSTSCRIPT_NAME)?.english_or_first()?;
+    let name = face.names().get(NameId::POSTSCRIPT_NAME)?.english_or_first()?;
     let name = ascii(&name.name().to_string());
     (!name.is_empty()).then_some(name)
 }
@@ -620,5 +672,20 @@ mod tests {
         let mut sorted = [vec![0], codes].concat();
         sorted.sort();
         assert_eq!(file.widths.iter().map(|w| w.0).collect::<Vec<_>>(), sorted);
+    }
+
+    #[test]
+    fn finds_a_familys_faces_by_its_name() {
+        let stix = [Font::Regular, Font::Bold, Font::Italic, Font::BoldItalic, Font::Mono];
+        let files: Vec<Arc<Vec<u8>>> = stix.iter().map(|f| Arc::new(f.bundled().to_vec())).collect();
+        let family = Family::find("stix two  TEXT", files.clone()).unwrap();
+        let faces = [&family.regular, &family.bold, &family.italic, &family.bold_italic];
+        for (face, file) in faces.into_iter().zip(&files) {
+            assert_eq!(face.as_ref().map(|f| &f.data), Some(file));
+        }
+        let mono = Family::find("Noto Sans Mono", files.clone()).unwrap();
+        assert!(mono.regular.is_some() && mono.bold.is_none() && mono.italic.is_none());
+        assert_eq!(Family::find("Garamond", files), None);
+        assert_eq!(Family::find("Noto Sans Mono", [Arc::new(b"junk".to_vec())]), None);
     }
 }
