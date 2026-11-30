@@ -369,7 +369,7 @@ fn save_asset(doc_path: &str, name: &str, bytes: &[u8]) -> Result<String, String
     Ok(format!("{ASSETS_DIR}/{}", path.file_name().unwrap_or_default().to_string_lossy()))
 }
 
-/// A file name safe in Markdown links and on every platform.
+/// A file name safe in Rin links and on every platform.
 fn sanitize_file_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for c in name.chars() {
@@ -402,7 +402,7 @@ fn unique_path(dir: &Path, name: &str) -> PathBuf {
     (1..).map(|n| dir.join(format!("{stem}-{n}{ext}"))).find(|p| !p.exists()).expect("some name is free")
 }
 
-/// A relative path written with `/`, as Markdown links use.
+/// A relative path written with `/`, as Rin links use.
 fn relative_url(rel: &Path) -> String {
     rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
 }

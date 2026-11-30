@@ -1,7 +1,7 @@
 //! The syntax tree of a rinee document.
 //!
 //! Every node keeps the byte range of source text it was parsed from, so the
-//! editor can map between rendered text and the raw Markdown. Syntax markers
+//! editor can map between rendered text and the Rin source. Syntax markers
 //! (`**`, `# `, `{red}`, ...) are the parts of a node's span not covered by its
 //! children.
 

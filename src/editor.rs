@@ -159,7 +159,7 @@ pub struct Editor {
     dragging: Option<std::ops::Range<usize>>,
     /// Whether the caret's line is kept at the middle of the window.
     typewriter: bool,
-    /// Every block shows its Markdown, as if the caret were in it.
+    /// Every block shows its Rin source, as if the caret were in it.
     source_mode: bool,
     on_status: Option<Rc<dyn Fn(Status)>>,
     search: Option<Search>,
@@ -432,7 +432,7 @@ impl Editor {
         let _ = self.root.class_list().toggle_with_force("typewriter", on);
     }
 
-    /// Shows the Markdown of every block, formulas and tables as their
+    /// Shows the Rin source of every block, formulas and tables as their
     /// source, or only around the caret again.
     pub fn set_source_mode(&mut self, on: bool) {
         if self.source_mode != on {

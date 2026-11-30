@@ -1064,7 +1064,7 @@ try {
     await sleep(100);
     const args = await evaluate("JSON.stringify(__args.print_pdf)");
     const msg = await evaluate("document.querySelector('.status-msg').textContent");
-    const ok = args === JSON.stringify({ markdown: "# Plan", docPath: "/docs/p.rin", title: "p.rin" })
+    const ok = args === JSON.stringify({ source: "# Plan", docPath: "/docs/p.rin", title: "p.rin" })
       && msg === "Printing with 1 warning(s): image x.png was not found";
     results.push(ok);
     console.log(ok ? "  ok  Print sends the document as a PDF" : `FAIL  Print sends the document (${args}, ${msg})`);
@@ -1873,7 +1873,7 @@ try {
   }
 
   {
-    // Source mode shows every block's Markdown, wherever the caret is.
+    // Source mode shows every block's Rin source, wherever the caret is.
     await reloadApp();
     const src = "# One\n\nSome **bold** and $x$.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
     await load(src, 0);
@@ -1893,7 +1893,7 @@ try {
     const ok = all && !before.includes("**") && !after.includes("**") && typed === "!" + src &&
       menu === '{"id":"toggle_source_mode","checked":true}';
     results.push(ok);
-    console.log(ok ? "  ok  source mode shows all the Markdown" : `FAIL  source mode (${JSON.stringify(source)} / ${JSON.stringify(after)} / ${menu} / ${JSON.stringify(typed)})`);
+    console.log(ok ? "  ok  source mode shows all the Rin source" : `FAIL  source mode (${JSON.stringify(source)} / ${JSON.stringify(after)} / ${menu} / ${JSON.stringify(typed)})`);
   }
 
   {

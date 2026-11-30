@@ -135,12 +135,11 @@ fn export_pdf_writes_a_file() {
     let dir = temp_dir("pdf");
     let out = dir.join("out.pdf").to_string_lossy().into_owned();
     let warnings =
-        call(&w, "export_pdf", json!({ "markdown": "# Title\n\nHello $x$.", "docPath": null, "outPath": out }))
-            .unwrap();
+        call(&w, "export_pdf", json!({ "source": "# Title\n\nHello $x$.", "docPath": null, "outPath": out })).unwrap();
     assert_eq!(warnings, json!([]));
     assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF"));
     let missing = dir.join("no/such/dir/out.pdf").to_string_lossy().into_owned();
-    assert!(call(&w, "export_pdf", json!({ "markdown": "x", "docPath": null, "outPath": missing })).is_err());
+    assert!(call(&w, "export_pdf", json!({ "source": "x", "docPath": null, "outPath": missing })).is_err());
     std::fs::remove_dir_all(dir).ok();
 }
 
@@ -153,7 +152,7 @@ fn export_pdf_draws_the_images_beside_the_document() {
     std::fs::write(dir.join("dot.png"), png).unwrap();
     let doc = dir.join("doc.rin").to_string_lossy().into_owned();
     let out = dir.join("out.pdf").to_string_lossy().into_owned();
-    call(&w, "export_pdf", json!({ "markdown": "![Dot](dot.png)\n", "docPath": doc, "outPath": out })).unwrap();
+    call(&w, "export_pdf", json!({ "source": "![Dot](dot.png)\n", "docPath": doc, "outPath": out })).unwrap();
     let pdf = String::from_utf8_lossy(&std::fs::read(&out).unwrap()).into_owned();
     assert!(pdf.contains("/Subtype /Image /Width 1 /Height 1"), "the image is drawn");
     std::fs::remove_dir_all(dir).ok();
@@ -167,8 +166,7 @@ fn export_pdf_sets_the_font_beside_the_document_or_fails() {
     std::fs::write(dir.join("fonts/mono.ttf"), include_bytes!("../../rinpdf/fonts/NotoSansMono-Regular.ttf")).unwrap();
     let doc = dir.join("doc.rin").to_string_lossy().into_owned();
     let out = dir.join("out.pdf").to_string_lossy().into_owned();
-    let export =
-        |markdown: &str| call(&w, "export_pdf", json!({ "markdown": markdown, "docPath": doc, "outPath": out }));
+    let export = |source: &str| call(&w, "export_pdf", json!({ "source": source, "docPath": doc, "outPath": out }));
     export("---\nfont: Noto Sans Mono\n---\nHi\n").unwrap();
     let pdf = String::from_utf8_lossy(&std::fs::read(&out).unwrap()).into_owned();
     assert!(pdf.contains("+NotoSansMono-Regular") && !pdf.contains("STIXTwoText-Regular"));
