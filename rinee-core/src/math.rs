@@ -3,13 +3,14 @@
 //! The document keeps a formula's Rin source; it is parsed and lowered
 //! where it meets a backend.
 
+use rinc::Severity;
+use rinc::math::Mode;
 use rinc::math::ast::{Expr, ExprKind, Postfix};
 use rinc::math::library::{Class, Structure, Style};
-use rinc::math::{Mode, Severity};
 
 use crate::ast::{Block, BlockKind, DefItem, Document, Inline, InlineKind};
 
-pub use rinc::math::{Diagnostic, library};
+pub use rinc::math::library;
 
 pub(crate) fn mode(display: bool) -> Mode {
     if display { Mode::Display } else { Mode::Inline }

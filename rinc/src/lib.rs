@@ -55,8 +55,10 @@
 pub mod ast;
 mod block;
 pub mod color;
+mod diagnostic;
 pub mod inline;
 pub mod math;
 
 pub use block::parse;
 pub use color::Color;
+pub use diagnostic::{Diagnostic, Severity};

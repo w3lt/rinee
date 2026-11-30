@@ -1,6 +1,7 @@
 //! Runs every test case listed in `spec/math.md`.
 
-use rinc::math::{Mode, Severity, parse};
+use rinc::Severity;
+use rinc::math::{Mode, parse};
 
 const SPEC: &str = include_str!("../spec/math.md");
 
@@ -17,7 +18,7 @@ fn check(case: &str) -> Result<(), String> {
     let src = src.replace('⏎', "\n");
     let parsed = parse(&src, Mode::Display);
     let first = |sev| parsed.diagnostics.iter().find(|d| d.severity == sev);
-    let describe = |d: &rinc::math::Diagnostic| match &d.help {
+    let describe = |d: &rinc::Diagnostic| match &d.help {
         Some(h) => format!("{}; help: {h}", d.message),
         None => d.message.clone(),
     };

@@ -12,6 +12,8 @@ mod parser;
 
 pub use ast::Formula;
 
+use crate::{Diagnostic, Severity};
+
 pub type Span = std::ops::Range<usize>;
 
 /// Inline math is one line; display math may hold several.
@@ -19,45 +21,6 @@ pub type Span = std::ops::Range<usize>;
 pub enum Mode {
     Inline,
     Display,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Severity {
-    /// The formula can't be drawn.
-    Error,
-    /// The formula is drawn, but could be written more simply.
-    Warning,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Diagnostic {
-    pub severity: Severity,
-    /// The byte range of the formula's source it concerns.
-    pub span: Span,
-    pub message: String,
-    /// What to write instead.
-    pub help: Option<String>,
-}
-
-impl Diagnostic {
-    pub(crate) fn error(span: Span, message: impl Into<String>) -> Self {
-        Self { severity: Severity::Error, span, message: message.into(), help: None }
-    }
-
-    pub(crate) fn help(mut self, help: impl Into<String>) -> Self {
-        self.help = Some(help.into());
-        self
-    }
-}
-
-impl std::fmt::Display for Diagnostic {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)?;
-        if let Some(h) = &self.help {
-            write!(f, "; {h}")?;
-        }
-        Ok(())
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,12 +87,7 @@ fn needless_groups(src: &str, mode: Mode, formula: &Formula) -> Vec<Diagnostic> 
         let other = parser::parse(&blanked, mode);
         if other.is_ok() && other.formula.shape_with(false) == shape {
             let inner = src[g.start + 2..g.end - 1].trim();
-            out.push(Diagnostic {
-                severity: Severity::Warning,
-                span: g,
-                message: "`@(…)` changes nothing here".into(),
-                help: Some(format!("write `{inner}`")),
-            });
+            out.push(Diagnostic::warning(g, "`@(…)` changes nothing here").help(format!("write `{inner}`")));
         }
     }
     out

@@ -1,8 +1,9 @@
 //! Tokens of Rin math. Whitespace only separates them; a line break is a
 //! token only outside brackets, where it ends a line of display math.
 
+use super::Span;
 use super::library::{self, Entry};
-use super::{Diagnostic, Span};
+use crate::Diagnostic;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Tok {

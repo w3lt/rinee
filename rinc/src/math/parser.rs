@@ -5,7 +5,8 @@
 use super::ast::{Expr, ExprKind, Formula, Line, Op, Postfix};
 use super::lexer::{Tok, lex};
 use super::library::{self, Class, Entry, Structure};
-use super::{Diagnostic, Mode, Parsed, Span};
+use super::{Mode, Parsed, Span};
+use crate::Diagnostic;
 
 pub(crate) fn parse(src: &str, mode: Mode) -> Parsed {
     let mut diags = Vec::new();
