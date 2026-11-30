@@ -8,13 +8,35 @@ use rinpdf::doc as pdf;
 use crate::ast::*;
 use crate::refs::{self, Numbering};
 
-/// The PDF of `doc`.
+/// What the PDF takes from outside the document. Without it, figures show
+/// their image's path.
+pub trait PdfResources {
+    /// The file an image's URL names: a JPEG or PNG to draw.
+    fn image(&self, _url: &str) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+struct NoResources;
+impl PdfResources for NoResources {}
+
+/// The PDF of `doc`, its figures showing their image's path.
 pub fn to_pdf(doc: &Document) -> Vec<u8> {
-    rinpdf::pdf(&lower(doc))
+    to_pdf_with(doc, &NoResources)
+}
+
+/// The PDF of `doc`, with what `res` provides.
+pub fn to_pdf_with(doc: &Document, res: &dyn PdfResources) -> Vec<u8> {
+    rinpdf::pdf(&lower_with(doc, res))
 }
 
 /// `doc` as rinpdf's document.
 pub fn lower(doc: &Document) -> pdf::Document {
+    lower_with(doc, &NoResources)
+}
+
+/// `doc` as rinpdf's document, with what `res` provides.
+pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
     let fm = doc.front_matter.as_ref();
     let get = |key| fm.and_then(|f| f.get(key)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
     let paper = match get("paper").map(|p| p.to_ascii_lowercase()).as_deref() {
@@ -24,7 +46,7 @@ pub fn lower(doc: &Document) -> pdf::Document {
     let numbering = refs::numbering(doc);
     let mut defs = HashMap::new();
     footnote_defs(&doc.blocks, &mut defs);
-    let l = Lower { numbering: &numbering };
+    let l = Lower { numbering: &numbering, res };
     // The footnotes in the order the text refers to them.
     let count = numbering.footnotes.values().map(|(n, _)| *n).max().unwrap_or(0);
     let mut notes = vec![Vec::new(); count];
@@ -61,6 +83,7 @@ fn footnote_defs<'a>(blocks: &'a [Block], out: &mut HashMap<&'a str, &'a [Block]
 
 struct Lower<'a> {
     numbering: &'a Numbering,
+    res: &'a dyn PdfResources,
 }
 
 impl Lower<'_> {
@@ -93,7 +116,8 @@ impl Lower<'_> {
                     (Some(m), true) => m.to_owned(),
                     (None, _) => alt.to_owned(),
                 };
-                pdf::Block::Figure { path, image: None, caption: vec![pdf::Inline::Text(caption)] }
+                let image = self.res.image(&path);
+                pdf::Block::Figure { path, image, caption: vec![pdf::Inline::Text(caption)] }
             }
             BlockKind::CodeBlock { code, .. } => pdf::Block::Code(code.clone()),
             BlockKind::MathBlock { math, .. } => {
@@ -216,6 +240,26 @@ mod tests {
 
     fn t(s: &str) -> I {
         I::Text(s.into())
+    }
+
+    #[test]
+    fn figures_take_their_image_from_the_resources() {
+        struct Cat;
+        impl PdfResources for Cat {
+            fn image(&self, url: &str) -> Option<Vec<u8>> {
+                (url == "cat.png").then(|| b"bytes".to_vec())
+            }
+        }
+        let doc = lower_with(&crate::parse("![A](cat.png)\n\n![B](dog.png)\n"), &Cat);
+        let images: Vec<_> = doc
+            .blocks
+            .iter()
+            .map(|b| match b {
+                B::Figure { image, .. } => image.clone(),
+                _ => panic!("{b:?}"),
+            })
+            .collect();
+        assert_eq!(images, [Some(b"bytes".to_vec()), None]);
     }
 
     #[test]
