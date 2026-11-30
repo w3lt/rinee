@@ -761,6 +761,7 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
                     };
                     restyle(only()?, variant)
                 }
+                Structure::Accent(accent) => Math::Accent { accent, base: Box::new(only()?) },
                 Structure::Sqrt => Math::Radical { index: None, body: Box::new(only()?) },
                 Structure::Root => match rows.as_slice() {
                     [row] => match row.as_slice() {
@@ -812,6 +813,7 @@ fn restyle(m: rinpdf::doc::Math, variant: rinpdf::doc::Variant) -> rinpdf::doc::
         Math::Large { text, sub, sup, beside } => {
             Math::Large { text, sub: sub.map(boxed), sup: sup.map(boxed), beside }
         }
+        Math::Accent { accent, base } => Math::Accent { accent, base: boxed(base) },
         other => other,
     }
 }
