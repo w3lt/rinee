@@ -27,7 +27,7 @@ const LINK: [u8; 3] = [26, 86, 168];
 const HIGHLIGHT: [u8; 3] = [255, 236, 128];
 
 /// The PDF of `doc`.
-pub fn document(doc: &Document) -> Result<Vec<u8>, FontError> {
+pub fn document(doc: &Document) -> Result<crate::Pdf, FontError> {
     let size = match doc.paper {
         Paper::A4 => A4,
         Paper::Letter => US_LETTER,
@@ -73,9 +73,12 @@ pub fn document(doc: &Document) -> Result<Vec<u8>, FontError> {
     let info = Info { title: doc.title.clone(), author: doc.author.clone(), lang: doc.lang.clone() };
     let marks = std::mem::take(&mut l.marks);
     let images = std::mem::take(&mut l.images);
-    let (pages, fonts) = l.finish()?;
-    Ok(pdf::write(&pages, &fonts, &images, &marks, size, &info))
+    let (pages, fonts, missing) = l.finish()?;
+    Ok(crate::Pdf { bytes: pdf::write(&pages, &fonts, &images, &marks, size, &info), missing })
 }
+
+/// A layout's pages, the fonts to embed, and the characters no font has.
+type Finished = (Vec<Page>, Vec<FontFile>, Vec<char>);
 
 /// The headings in `blocks`, wherever they are, in order: as many as
 /// the layout makes outline marks of.
@@ -479,9 +482,9 @@ impl Layout {
         out
     }
 
-    /// The pages, and the fonts they show. A link to a place that isn't
-    /// there is left out.
-    fn finish(mut self) -> Result<(Vec<Page>, Vec<FontFile>), FontError> {
+    /// The pages, the fonts they show, and the characters no font has. A
+    /// link to a place that isn't there is left out.
+    fn finish(mut self) -> Result<Finished, FontError> {
         self.new_page();
         for (page, rect, dest) in std::mem::take(&mut self.internal) {
             if let (Some(&(to, y)), Some(p)) = (self.places.get(&dest), self.pages.get_mut(page)) {
@@ -490,7 +493,7 @@ impl Layout {
         }
         self.fonts.check(&self.used)?;
         let files = self.used.files(&self.fonts);
-        Ok((self.pages, files))
+        Ok((self.pages, files, self.used.missing().to_vec()))
     }
 
     /// Takes `h` points of the page for a line or a box, starting a page

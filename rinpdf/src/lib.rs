@@ -5,7 +5,8 @@
 //! in STIX Two Text and Noto Sans Mono, bundled with rinpdf, or in a font
 //! the document brings, shaped and kerned; Noto Serif CJK sets the Chinese,
 //! Japanese and Korean they lack. A PDF embeds the glyphs it uses; a
-//! character no font has shows as a box. rinpdf finds no fonts itself: the
+//! character no font has shows as a box, and [`Pdf::missing`] says which.
+//! rinpdf finds no fonts itself: the
 //! caller reads the files.
 //! Figures draw JPEG and PNG images. Formulas are typeset in STIX Two Math,
 //! from their structure ([`doc::Math`]); one that couldn't be read is set
@@ -21,8 +22,17 @@ mod svg;
 
 pub use font::FontError;
 
+/// A document written as PDF.
+#[derive(Debug)]
+pub struct Pdf {
+    pub bytes: Vec<u8>,
+    /// The characters no font has, each shown as a box, in the order they
+    /// first appear.
+    pub missing: Vec<char>,
+}
+
 /// The PDF of `doc`; it fails only on the document's own font.
-pub fn pdf(doc: &doc::Document) -> Result<Vec<u8>, FontError> {
+pub fn pdf(doc: &doc::Document) -> Result<Pdf, FontError> {
     layout::document(doc)
 }
 
@@ -65,7 +75,7 @@ mod tests {
 
     #[test]
     fn an_empty_document_is_one_blank_page() {
-        let pdf = pdf(&Document::default()).unwrap();
+        let pdf = pdf(&Document::default()).unwrap().bytes;
         assert!(pdf.starts_with(b"%PDF-1.7\n"));
         assert!(pdf.ends_with(b"%%EOF\n"));
         assert_eq!(pdf.windows(10).filter(|w| w == b"/Type /Pag").count(), 2);
@@ -110,7 +120,7 @@ mod tests {
             notes: vec![vec![Block::Paragraph(text("A note."))]],
             ..Document::default()
         };
-        let pdf = pdf(&doc).unwrap();
+        let pdf = pdf(&doc).unwrap().bytes;
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("/MediaBox [0 0 612 792]"));
         assert!(text.contains("/Count 2"), "the page break starts a second page");
@@ -120,7 +130,7 @@ mod tests {
     #[test]
     fn embeds_the_glyphs_it_uses_and_their_text() {
         let doc = Document { blocks: vec![Block::Paragraph(text("Tiếng Việt"))], ..Document::default() };
-        let bytes = pdf(&doc).unwrap();
+        let bytes = pdf(&doc).unwrap().bytes;
         let pdf = String::from_utf8_lossy(&bytes).into_owned();
         assert_eq!(pdf.matches("/FontFile2").count(), 1, "the text and page number are in one face");
         assert!(pdf.contains("+STIXTwoText-Regular /Encoding /Identity-H"));
@@ -128,10 +138,23 @@ mod tests {
     }
 
     #[test]
+    fn says_which_characters_no_font_has() {
+        let doc = Document {
+            blocks: vec![Block::Paragraph(text("A 🦀, 日本 and ب, then 🦀 again")), Block::Code("x = ب".into())],
+            ..Document::default()
+        };
+        assert_eq!(pdf(&doc).unwrap().missing, ['🦀', 'ب'], "each once, in order; CJK has a fallback");
+        let plain = Document {
+            blocks: vec![Block::Paragraph(text("Tiếng Việt, Ελληνικά"))], ..Document::default()
+        };
+        assert!(pdf(&plain).unwrap().missing.is_empty());
+    }
+
+    #[test]
     fn its_headings_are_the_outline() {
         let heading = |level, t: &str| Block::Heading { level, content: vec![Inline::Strong(text(t))] };
         let doc = Document { blocks: vec![heading(1, "One"), heading(2, "Two")], ..Document::default() };
-        let pdf = String::from_utf8_lossy(&pdf(&doc).unwrap()).into_owned();
+        let pdf = String::from_utf8_lossy(&pdf(&doc).unwrap().bytes).into_owned();
         assert!(pdf.contains("/Type /Outlines /First"));
         assert!(pdf.contains("/Title <FEFF004F006E0065>"), "One, without its bold");
     }
@@ -152,7 +175,7 @@ mod tests {
             notes: vec![vec![Block::Paragraph(text("A note."))]],
             ..Document::default()
         };
-        let pdf = String::from_utf8_lossy(&pdf(&doc).unwrap()).into_owned();
+        let pdf = String::from_utf8_lossy(&pdf(&doc).unwrap().bytes).into_owned();
         let dests: Vec<&str> = pdf.match_indices("/Dest [").map(|(i, _)| &pdf[i..i + 12]).collect();
         // The heading's bookmark, the reference and the note number; the
         // reference to nothing is no link.
@@ -168,7 +191,7 @@ mod tests {
             Block::Code("code".into()),
         ];
         let doc = Document { font_size: Some(22.0), blocks, ..Document::default() };
-        let content = streams(&pdf(&doc).unwrap());
+        let content = streams(&pdf(&doc).unwrap().bytes);
         // The text, a first-level heading and code, twice their usual size.
         for size in [" 22 Tf", " 36 Tf", " 18 Tf"] {
             assert!(content.contains(size), "{size}");
@@ -184,7 +207,7 @@ mod tests {
             blocks: vec![Block::Paragraph(text("Body."))],
             ..Document::default()
         };
-        let content = streams(&pdf(&doc).unwrap());
+        let content = streams(&pdf(&doc).unwrap().bytes);
         // The title, the heading (bold), its text (smaller), then the body.
         let sizes: Vec<&str> =
             content.match_indices(" Tf").map(|(i, _)| &content[content[..i].rfind('/').unwrap()..i]).collect();
@@ -199,7 +222,7 @@ mod tests {
             blocks: vec![heading(1, "One"), heading(2, "Two"), Block::PageBreak, heading(1, "Three")],
             ..Document::default()
         };
-        let pdf = String::from_utf8_lossy(&pdf(&doc).unwrap()).into_owned();
+        let pdf = String::from_utf8_lossy(&pdf(&doc).unwrap().bytes).into_owned();
         // The contents' page, then the text's two.
         assert!(pdf.contains("/Type /Pages /Kids [") && pdf.contains("/Count 3 >>"));
         // Its three entries, linking to the headings; the outline's marks.
@@ -222,7 +245,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let pdf = pdf(&doc).unwrap();
+        let pdf = pdf(&doc).unwrap().bytes;
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("+STIXTwoMath-Regular"), "the math font is embedded");
         assert_eq!(streams(&pdf).matches("/F8 11 Tf").count(), 2, "inline and displayed, at the text's size");
@@ -236,7 +259,7 @@ mod tests {
             blocks: vec![Block::Paragraph(text("Hi"))],
             ..Document::default()
         };
-        let pdf = String::from_utf8_lossy(&pdf(&doc).unwrap()).into_owned();
+        let pdf = String::from_utf8_lossy(&pdf(&doc).unwrap().bytes).into_owned();
         assert!(pdf.contains("+NotoSansMono-Regular") && !pdf.contains("STIXTwoText"));
     }
 
@@ -261,7 +284,7 @@ mod tests {
     #[test]
     fn long_text_flows_onto_more_pages() {
         let doc = Document { blocks: vec![Block::Paragraph(text(&"word ".repeat(20_000)))], ..Document::default() };
-        let text = String::from_utf8_lossy(&pdf(&doc).unwrap()).into_owned();
+        let text = String::from_utf8_lossy(&pdf(&doc).unwrap().bytes).into_owned();
         let pages: usize = text.split("/Count ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
         assert!(pages > 10, "{pages} pages");
     }

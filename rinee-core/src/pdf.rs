@@ -58,7 +58,17 @@ pub fn to_pdf_with(doc: &Document, res: &dyn PdfResources) -> Result<Exported, V
         None
     } else {
         match rinpdf::pdf(&lowered) {
-            Ok(pdf) => Some(pdf),
+            Ok(pdf) => {
+                for &c in &pdf.missing {
+                    let d = Diagnostic::warning(
+                        first_place(doc, c),
+                        format!("no font has “{c}” (U+{:04X}); the PDF shows a box", u32::from(c)),
+                    )
+                    .help("set a `font` that has it in the front matter");
+                    diagnostics.push(d);
+                }
+                Some(pdf.bytes)
+            }
             Err(e) => {
                 diagnostics.push(Diagnostic::error(font_span(doc), e.to_string()));
                 None
@@ -70,6 +80,45 @@ pub fn to_pdf_with(doc: &Document, res: &dyn PdfResources) -> Result<Exported, V
         Some(pdf) => Ok(Exported { pdf, warnings: diagnostics }),
         None => Err(diagnostics),
     }
+}
+
+/// Where `c` first appears in `doc`'s text: in its source when the text is
+/// as written, else the run of text holding it; the document's start if
+/// only rinee's own words have it.
+fn first_place(doc: &Document, c: char) -> Span {
+    let within = |text: &str, span: &Span| {
+        let at = text.find(c)?;
+        Some(match text.len() == span.len() {
+            true => span.start + at..span.start + at + c.len_utf8(),
+            false => span.clone(),
+        })
+    };
+    let in_math = |math: &str, lines: &[Span]| {
+        let at = math.find(c)?;
+        Some(rinc::math::in_source(lines, at)..rinc::math::in_source(lines, at + c.len_utf8()))
+    };
+    let mut places: Vec<Span> = Vec::new();
+    for e in doc.front_matter.iter().flat_map(|f| &f.entries) {
+        places.extend(within(&e.value, &e.value_span));
+    }
+    each_block(&doc.blocks, &mut |b| match &b.kind {
+        BlockKind::CodeBlock { code, code_span, .. } => places.extend(within(code, code_span)),
+        BlockKind::MathBlock { math, lines, .. } => places.extend(in_math(math, lines)),
+        _ => {}
+    });
+    each_inline(&doc.blocks, &mut |i| {
+        places.extend(match &i.kind {
+            InlineKind::Text(t) => within(t, &i.span),
+            InlineKind::Escape(e) => (*e == c).then(|| i.span.clone()),
+            InlineKind::Code { code, content } => within(code, content),
+            InlineKind::Math { math, content } => in_math(math, std::slice::from_ref(content)),
+            InlineKind::Image { alt, title, .. } => {
+                (alt.contains(c) || title.as_ref().is_some_and(|t| t.contains(c))).then(|| i.span.clone())
+            }
+            _ => None,
+        })
+    });
+    places.into_iter().min_by_key(|p| p.start).unwrap_or(0..0)
 }
 
 /// Where the front matter names the font, or the document's start.
@@ -630,5 +679,22 @@ mod tests {
         assert!(ok.pdf.starts_with(b"%PDF"));
         assert_eq!(ok.warnings.len(), 1, "{:?}", ok.warnings);
         assert!(!ok.warnings[0].is_error());
+    }
+
+    #[test]
+    fn a_character_no_font_has_is_a_warning_where_it_first_is() {
+        let src = "---\ntitle: Crabs\n---\n\nA `🦀` crab, $\"ب\"$ and 🦀.\n\n```\nب 🦀\n```\n";
+        let ok = to_pdf(&crate::parse(src)).unwrap();
+        let places: Vec<(&str, String)> =
+            ok.warnings.iter().map(|d| (&src[d.span.clone()], d.message.clone())).collect();
+        assert_eq!(
+            places,
+            [
+                ("🦀", "no font has “🦀” (U+1F980); the PDF shows a box".to_owned()),
+                ("ب", "no font has “ب” (U+0628); the PDF shows a box".to_owned()),
+            ]
+        );
+        assert!(ok.warnings.iter().all(|d| !d.is_error()));
+        assert!(to_pdf(&crate::parse("Tiếng Việt, Ελληνικά, 日本語")).unwrap().warnings.is_empty());
     }
 }

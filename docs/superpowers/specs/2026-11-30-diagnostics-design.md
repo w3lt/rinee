@@ -53,9 +53,9 @@ rinc stays zero-dependency.
 | Stage | Where | Reports |
 |---|---|---|
 | Parsing | `rinc::parse` → `Document::diagnostics` | malformed blocks, front matter syntax, labels, math syntax and math warnings |
-| Semantic checks | `rinee_core::check(&Document)` | references, footnotes, duplicate labels, `#anchor` links, front matter values, image attributes, formulas the typesetter can't set yet, characters no font has |
+| Semantic checks | `rinee_core::check(&Document)` | references, footnotes, duplicate labels, `#anchor` links, front matter values, image attributes |
 | Resources | the host's resource layer (PDF export, editor image loading) | missing or unreadable images, remote images in a PDF, fonts |
-| PDF lowering | `rinee_core::pdf` | anything only lowering can know |
+| PDF lowering | `rinee_core::pdf` | anything only lowering can know: formulas the typesetter can't set yet, characters no font has |
 
 `rinee_core::check` returns the parse diagnostics plus its own, sorted by
 position. The editor and the export both call it, so they agree.
@@ -114,6 +114,13 @@ Semantic (rinee-core):
   source);
 - a character none of the document's fonts has (warning; it prints as a
   box).
+
+*(call, PR 10)* Both of these are reported where the PDF is made, not in
+`check`: typesetting every formula again cost ~10 ms per keystroke on a
+document of 1600 formulas, and font coverage would link every font,
+the CJK one included, into the editor's WebAssembly. rinpdf reports the
+characters it drew as a box, and the export points each at its first
+place in the source.
 
 Resources:
 - an image file that is missing, unreadable, or neither PNG nor JPEG

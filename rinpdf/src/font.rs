@@ -476,6 +476,8 @@ pub struct Glyph {
 #[derive(Debug, Default)]
 pub struct Used {
     fonts: BTreeMap<Font, UsedFont>,
+    /// The characters shown as the missing-glyph box, as first drawn.
+    missing: Vec<char>,
 }
 
 #[derive(Debug, Default)]
@@ -491,15 +493,28 @@ impl Used {
     /// embeds it whole. The missing-glyph box stands for any character, so
     /// it shows U+FFFD, the replacement character.
     pub fn code(&mut self, fonts: &Fonts, font: Font, glyph: &Glyph) -> u16 {
-        let used = self.fonts.entry(font).or_default();
-        let subset = used.glyphs.remap(glyph.id);
+        let subset = self.fonts.entry(font).or_default().glyphs.remap(glyph.id);
         let code = if fonts.faces[font as usize].whole { glyph.id } else { subset };
+        if glyph.id == 0 {
+            for c in glyph.text.chars() {
+                if !self.missing.contains(&c) {
+                    self.missing.push(c);
+                }
+            }
+        }
+        let used = self.fonts.entry(font).or_default();
         if code == 0 {
             used.text.insert(0, "\u{fffd}".into());
         } else if !glyph.text.is_empty() {
             used.text.entry(code).or_insert_with(|| glyph.text.clone());
         }
         code
+    }
+
+    /// The characters no font has, shown as the missing-glyph box, in the
+    /// order they were first drawn.
+    pub fn missing(&self) -> &[char] {
+        &self.missing
     }
 
     /// The fonts to embed: each one's glyphs that the document uses.
@@ -645,6 +660,7 @@ mod tests {
             assert_eq!(used.code(&Fonts::default(), Font::Regular, g), 0);
         }
         assert_eq!(used.files(&Fonts::default())[0].text, [(0, "\u{fffd}".to_owned())]);
+        assert_eq!(used.missing(), ['漢', '字']);
     }
 
     #[test]
