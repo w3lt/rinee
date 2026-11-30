@@ -123,6 +123,15 @@ fn pasted_and_dropped_images() {
 }
 
 #[test]
+fn formulas_are_typeset_as_svg() {
+    let (_app, w) = app();
+    let svg = call(&w, "render_math", json!({ "math": "x^2", "display": false })).unwrap();
+    assert!(svg.as_str().unwrap().starts_with("<svg"), "{svg}");
+    // One with errors is shown as written.
+    assert_eq!(call(&w, "render_math", json!({ "math": "e^-x^2", "display": true })).unwrap(), Value::Null);
+}
+
+#[test]
 fn export_pdf_writes_a_file() {
     let (_app, w) = app();
     let dir = temp_dir("pdf");

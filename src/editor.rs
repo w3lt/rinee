@@ -74,6 +74,10 @@ struct Search {
 /// Painting this many highlights is plenty; beyond it they only slow typing.
 const MAX_PAINTED_MATCHES: usize = 1000;
 
+/// How many typeset formulas the editor keeps. Past it they are let go,
+/// and those still shown are typeset again.
+const MATH_CACHE_LIMIT: usize = 2000;
+
 #[derive(Clone, Debug, PartialEq)]
 enum Res {
     Pending,
@@ -119,6 +123,8 @@ pub struct Editor {
     parsed_rev: Option<u64>,
     view: Vec<ViewBlock>,
     elems: Vec<Element>,
+    /// Formulas typeset, by their source and whether they are displayed.
+    math: HashMap<(String, bool), Res>,
     images: HashMap<String, Res>,
     /// Rendered pieces by (kind, source text, selection key).
     piece_cache: HashMap<PieceKey, String>,
@@ -189,6 +195,7 @@ impl Editor {
                 parsed_rev: None,
                 view: Vec::new(),
                 elems: Vec::new(),
+                math: HashMap::new(),
                 images: HashMap::new(),
                 piece_cache: HashMap::new(),
                 numbering: refs::Numbering::default(),
@@ -740,8 +747,10 @@ impl Editor {
     fn render(&mut self) -> bool {
         self.parse();
         let lookup = Lookup {
+            math: &self.math,
             images: &self.images,
             numbering: &self.numbering,
+            missing_math: Default::default(),
             missing_images: Default::default(),
             anchors: &self.anchors,
         };
@@ -769,6 +778,7 @@ impl Editor {
             new_view.push(ViewBlock { span: piece.span.clone(), html });
         }
         self.piece_cache = cache;
+        let missing_math = lookup.missing_math.into_inner();
         let missing_images = lookup.missing_images.into_inner();
 
         let old = &self.view;
@@ -822,15 +832,45 @@ impl Editor {
         self.view = new_view;
         // An empty document shows a placeholder.
         let _ = self.root.toggle_attribute_with_force("data-empty", self.buf.text().is_empty());
-        self.fetch(missing_images);
+        self.fetch(missing_math, missing_images);
         self.paint_search();
         changed
     }
 
-    /// Requests images the view is waiting for.
-    fn fetch(&mut self, images: Vec<String>) {
+    /// Requests the formulas and images the view is waiting for.
+    fn fetch(&mut self, math: Vec<(String, bool)>, images: Vec<String>) {
         if !tauri::available() {
             return;
+        }
+        if self.math.len() + math.len() > MATH_CACHE_LIMIT {
+            // Mostly formulas typed on the way to the ones shown now.
+            self.math.retain(|_, r| matches!(r, Res::Pending));
+        }
+        for key in math {
+            if self.math.contains_key(&key) {
+                continue;
+            }
+            self.math.insert(key.clone(), Res::Pending);
+            let me = self.me.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                #[derive(Serialize)]
+                struct Args<'a> {
+                    math: &'a str,
+                    display: bool,
+                }
+                let r: Result<Option<String>, String> =
+                    tauri::invoke("render_math", &Args { math: &key.0, display: key.1 }).await;
+                if let Some(ed) = me.upgrade() {
+                    let mut ed = ed.borrow_mut();
+                    // One the PDF sets as written shows as its source.
+                    let typeset = r.ok().flatten();
+                    let shown = typeset.is_some();
+                    ed.math.insert(key, typeset.map_or_else(|| Res::Failed(String::new()), Res::Ready));
+                    if shown {
+                        ed.refresh();
+                    }
+                }
+            });
         }
         for url in images {
             if self.images.contains_key(&url) {
@@ -1473,8 +1513,10 @@ impl Editor {
 
 /// Looks up rendered resources, noting which are missing.
 struct Lookup<'a> {
+    math: &'a HashMap<(String, bool), Res>,
     images: &'a HashMap<String, Res>,
     numbering: &'a refs::Numbering,
+    missing_math: RefCell<Vec<(String, bool)>>,
     missing_images: RefCell<Vec<String>>,
     anchors: &'a std::collections::HashSet<String>,
 }
@@ -1505,7 +1547,21 @@ impl Resources for Lookup<'_> {
         }
     }
 
-    /// Formulas show as their source; one that doesn't parse says why.
+    /// A formula typeset as the PDF sets it, once the backend has.
+    fn math_svg(&self, math: &str, display: bool) -> Option<String> {
+        let key = (math.to_owned(), display);
+        match self.math.get(&key) {
+            Some(Res::Ready(svg)) => Some(svg.clone()),
+            Some(_) => None,
+            None => {
+                self.missing_math.borrow_mut().push(key);
+                None
+            }
+        }
+    }
+
+    /// A formula not typeset shows as its source; one that doesn't parse
+    /// says why.
     fn math_error(&self, math: &str, display: bool) -> Option<String> {
         rinee_core::math::error(math, display)
     }
