@@ -64,13 +64,6 @@ fn write_file(path: String, text: String, expected_modified: Option<u64>) -> Res
     {
         return Err(CHANGED_ON_DISK.to_owned());
     }
-    // The editor works in `\n`; a file that ended its lines in `\r\n` keeps
-    // doing so.
-    let mut text = if files::uses_crlf(path) { text.replace("\r\n", "\n").replace('\n', "\r\n") } else { text };
-    // So does one that began with a UTF-8 byte order mark.
-    if files::starts_with_bom(path) && !text.starts_with('\u{feff}') {
-        text.insert(0, '\u{feff}');
-    }
     files::write_atomic(path, text.as_bytes())?;
     Ok(files::modified_ms(path))
 }
