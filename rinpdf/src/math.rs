@@ -4,7 +4,7 @@
 use read_fonts::TableProvider;
 use read_fonts::tables::glyf::Glyf;
 use read_fonts::tables::loca::Loca;
-use read_fonts::tables::math::{MathConstant as C, MathConstants};
+use read_fonts::tables::math::{MathConstant as C, MathConstants, MathGlyphInfo};
 use read_fonts::types::GlyphId;
 
 use crate::doc::{Class, Math, Variant};
@@ -19,6 +19,9 @@ pub struct Laid {
     pub ascent: f32,
     pub descent: f32,
     pub items: Vec<Item>,
+    /// How far its last glyph leans past its width, if it is a glyph: a
+    /// superscript goes that much further right.
+    italic: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +97,17 @@ impl Style {
         Self { level, ..self }
     }
 
+    /// The style of a superscript: a script's size, or a script's script's.
+    fn superscript(self) -> Self {
+        let level = if self.is_script() { Level::ScriptScript } else { Level::Script };
+        Self { level, ..self }
+    }
+
+    /// The style of a subscript: as a superscript's, cramped.
+    fn subscript(self) -> Self {
+        Self { cramped: true, ..self.superscript() }
+    }
+
     /// The style of a fraction's denominator: as the numerator, cramped.
     fn denominator(self) -> Self {
         Self { cramped: true, ..self.numerator() }
@@ -107,6 +121,7 @@ struct Setter<'a> {
     units_per_em: f32,
     outlines: Option<(Loca<'a>, Glyf<'a>)>,
     constants: Option<MathConstants<'a>>,
+    glyphs: Option<MathGlyphInfo<'a>>,
 }
 
 impl<'a> Setter<'a> {
@@ -114,8 +129,10 @@ impl<'a> Setter<'a> {
         let face = fonts.face(Font::Math);
         let tables = face.tables();
         let outlines = tables.loca(None).ok().zip(tables.glyf().ok());
-        let constants = tables.math().ok().and_then(|m| m.math_constants().ok());
-        Self { fonts, size, units_per_em: f32::from(face.units_per_em()), outlines, constants }
+        let table = tables.math().ok();
+        let constants = table.as_ref().and_then(|m| m.math_constants().ok());
+        let glyphs = table.as_ref().and_then(|m| m.math_glyph_info().ok());
+        Self { fonts, size, units_per_em: f32::from(face.units_per_em()), outlines, constants, glyphs }
     }
 
     /// The size `style` sets at.
@@ -149,7 +166,67 @@ impl<'a> Setter<'a> {
             Math::Atom { text, variant, .. } => self.atom(text, *variant, style),
             Math::Row(items) => self.row(items, style),
             Math::Fraction { numerator, denominator } => self.fraction(numerator, denominator, style),
+            Math::Scripts { base, sub, sup } => self.scripts(base, sub.as_deref(), sup.as_deref(), style),
         }
+    }
+
+    /// `base` with its scripts at its right: the superscript raised past the
+    /// top of its base, the subscript lowered, and apart if both.
+    fn scripts(&self, base: &Math, sub: Option<&Math>, sup: Option<&Math>, style: Style) -> Laid {
+        let base_laid = self.lay(base, style);
+        let sup = sup.map(|s| self.lay(s, style.superscript()));
+        let sub = sub.map(|s| self.lay(s, style.subscript()));
+        // A glyph's scripts sit by where the font puts them; a bigger base's
+        // by its top and bottom.
+        let glyph = matches!(base, Math::Atom { .. });
+        let script = style.superscript();
+        let (drop_up, drop_down) = if glyph {
+            (0.0, 0.0)
+        } else {
+            (
+                base_laid.ascent - self.constant(C::SuperscriptBaselineDropMax, script),
+                base_laid.descent + self.constant(C::SubscriptBaselineDropMin, script),
+            )
+        };
+        let c = |constant| self.constant(constant, style);
+        let mut up = sup.as_ref().map_or(0.0, |s| {
+            let shift = c(if style.cramped { C::SuperscriptShiftUpCramped } else { C::SuperscriptShiftUp });
+            shift.max(drop_up).max(c(C::SuperscriptBottomMin) + s.descent)
+        });
+        let mut down =
+            sub.as_ref().map_or(0.0, |s| c(C::SubscriptShiftDown).max(drop_down).max(s.ascent - c(C::SubscriptTopMax)));
+        if let (Some(sup), Some(sub)) = (&sup, &sub) {
+            let gap = (up - sup.descent) - (sub.ascent - down);
+            let least = c(C::SubSuperscriptGapMin);
+            if gap < least {
+                down += least - gap;
+                let lift = c(C::SuperscriptBottomMaxWithSubscript) - (up - sup.descent);
+                if lift > 0.0 {
+                    up += lift;
+                    down -= lift;
+                }
+            }
+        }
+        let (width, italic) = (base_laid.width, base_laid.italic);
+        let mut laid = Laid::default();
+        laid.put(base_laid, 0.0, 0.0);
+        let mut end = width;
+        if let Some(s) = sup {
+            end = end.max(width + italic + s.width);
+            laid.put(s, width + italic, up);
+        }
+        if let Some(s) = sub {
+            end = end.max(width + s.width);
+            laid.put(s, width, -down);
+        }
+        laid.width = end + c(C::SpaceAfterScript);
+        laid
+    }
+
+    /// How far `glyph` leans past its width, in em.
+    fn italic(&self, glyph: u16) -> f32 {
+        let info = self.glyphs.as_ref().and_then(|g| g.math_italics_correction_info()?.ok());
+        info.and_then(|i| i.correction(GlyphId::new(glyph.into()))).map_or(0.0, |v| v as f32 / self.units_per_em)
     }
 
     /// `numerator` over `denominator`, centered on the math axis, a bar
@@ -184,7 +261,15 @@ impl<'a> Setter<'a> {
         let text: String = text.chars().map(|c| alphabet(c, variant)).collect();
         let mut laid = Laid::default();
         let mut x = 0.0;
-        for g in self.fonts.shape(Font::Math, &text).glyphs {
+        // Scripts take the glyphs the font draws for their size.
+        let ssty = match style.level {
+            Level::Display | Level::Text => 0,
+            Level::Script => 1,
+            Level::ScriptScript => 2,
+        };
+        let features = [harfrust::Feature::new(harfrust::Tag::new(b"ssty"), ssty, ..)];
+        for g in self.fonts.shape_with(Font::Math, &text, &features).glyphs {
+            laid.italic = self.italic(g.id) * size;
             let (up, down) = self.extent(g.id);
             laid.ascent = laid.ascent.max(up * size);
             laid.descent = laid.descent.max(down * size);
@@ -216,16 +301,18 @@ impl<'a> Setter<'a> {
     }
 }
 
-/// The class each of `items` is spaced as: a binary operator that lacks an
-/// operand on either side is an ordinary atom, as a sign is.
+/// The class each of `items` is spaced as, a scripted atom's being the
+/// atom's: a binary operator that lacks an operand on either side is an
+/// ordinary atom, as a sign is.
 fn classes(items: &[Math]) -> Vec<Class> {
-    let mut out: Vec<Class> = items
-        .iter()
-        .map(|m| match m {
+    fn class(m: &Math) -> Class {
+        match m {
             Math::Atom { class, .. } => *class,
+            Math::Scripts { base, .. } => class(base),
             _ => Class::Ordinary,
-        })
-        .collect();
+        }
+    }
+    let mut out: Vec<Class> = items.iter().map(class).collect();
     for i in 0..out.len() {
         let before = i.checked_sub(1).map(|j| out[j]);
         let after = out.get(i + 1).copied();
@@ -417,5 +504,43 @@ mod tests {
             .text(),
             "1/()"
         );
+    }
+
+    #[test]
+    fn scripts_go_up_and_down_at_the_right_of_their_base() {
+        let f = |sub: bool, sup: bool| {
+            let x = Math::Atom { text: "f".into(), class: Class::Ordinary, variant: Variant::Italic };
+            let script = |t: &str| Some(Box::new(atom(t, Class::Ordinary)));
+            let m = Math::Scripts {
+                base: Box::new(x),
+                sub: if sub { script("i") } else { None },
+                sup: if sup { script("2") } else { None },
+            };
+            laid(&m)
+        };
+        let base = laid(&Math::Atom { text: "f".into(), class: Class::Ordinary, variant: Variant::Italic });
+        let at = |l: &Laid, n: usize| match &l.items[n] {
+            Item::Glyph { x, y, size, .. } => (*x, *y, *size),
+            i => panic!("{i:?}"),
+        };
+        let (sx, sy, size) = at(&f(false, true), 1);
+        assert!(size == 7.0 && sy > 2.0, "a superscript is smaller and raised: {sy}");
+        assert!(sx > base.width, "an italic f's superscript clears its lean: {sx} {}", base.width);
+        let (bx, by, _) = at(&f(true, false), 1);
+        assert!(by < 0.0 && (bx - base.width).abs() < 1e-4, "a subscript is lowered, right by its base");
+        let both = f(true, true);
+        let ((_, up, _), (_, down, _)) = (at(&both, 1), at(&both, 2));
+        assert!(up >= sy && down <= by, "both, they are kept apart");
+        let mu = 10.0 / 18.0;
+        let row = |items| laid(&Math::Row(items));
+        let sin2 = Math::Scripts {
+            base: Box::new(atom("sin", Class::Operator)),
+            sub: None,
+            sup: Some(Box::new(atom("2", Class::Ordinary))),
+        };
+        let spaced = row(vec![sin2.clone(), atom("x", Class::Ordinary)]).width
+            - laid(&sin2).width
+            - laid(&atom("x", Class::Ordinary)).width;
+        assert!((spaced - 3.0 * mu).abs() < 1e-3, "a scripted operator is spaced as one: {spaced}");
     }
 }

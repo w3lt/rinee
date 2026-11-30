@@ -677,6 +677,29 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
         }
         ExprKind::Juxt(items) => Math::Row(items.iter().map(pdf).collect::<Option<_>>()?),
         ExprKind::Group(inner) => pdf(inner)?,
+        ExprKind::Scripts { base, sub, sup } => {
+            // No script, or one rinpdf typesets.
+            let script = |s: &Option<Box<Expr>>| match s {
+                None => Some(None),
+                Some(e) => pdf(e).map(|m| Some(Box::new(m))),
+            };
+            Math::Scripts { base: Box::new(pdf(base)?), sub: script(sub)?, sup: script(sup)? }
+        }
+        // Primes are a superscript, as they are written by hand.
+        ExprKind::Postfix { base, op: Postfix::Primes(n) } => {
+            let primes = match n {
+                1 => "′".to_owned(),
+                2 => "″".to_owned(),
+                3 => "‴".to_owned(),
+                n => "′".repeat(usize::from(*n)),
+            };
+            let sup = Some(Box::new(atom(&primes, C::Ordinary, Variant::Upright)));
+            Math::Scripts { base: Box::new(pdf(base)?), sub: None, sup }
+        }
+        ExprKind::Postfix { base, op: Postfix::Factorial } => {
+            Math::Row(vec![pdf(base)?, atom("!", C::Closing, Variant::Upright)])
+        }
+
         ExprKind::Frac { num, den } => {
             Math::Fraction { numerator: Box::new(pdf(num)?), denominator: Box::new(pdf(den)?) }
         }
@@ -826,7 +849,11 @@ mod tests {
             ]
         );
         assert_eq!(to_pdf("a  +\n b ^", true), Formula::Written("a + b ^".into()), "an error");
-        let Formula::Set(f) = to_pdf("@(a+b)/c", false) else { panic!() };
-        assert_eq!(f.text(), "(a+b)/c");
+        let text = |src| match to_pdf(src, false) {
+            Formula::Set(f) => f.text(),
+            Formula::Written(w) => panic!("{w}"),
+        };
+        assert_eq!(text("@(a+b)/c"), "(a+b)/c");
+        assert_eq!(text("x_i^2 + f'' + n!"), "x_i^2+f^″+n!");
     }
 }

@@ -281,15 +281,24 @@ impl Fonts {
 
     /// The glyphs that set `text`, left to right.
     pub fn shape(&self, font: Font, text: &str) -> Shaped {
+        self.shape_with(font, text, &[])
+    }
+
+    /// As [`Self::shape`], with OpenType `features` on.
+    pub fn shape_with(&self, font: Font, text: &str, features: &[harfrust::Feature]) -> Shaped {
         let face = self.face(font);
         let mut buffer = Buffer::new();
         buffer.push_str(text);
         buffer.guess_segment_properties();
+        // A math font keeps its math features under the math script.
+        if font == Font::Math {
+            buffer.set_script(Some(harfrust::Script::MATH));
+        }
         // Right-to-left scripts are not supported: text is set in the order
         // it is written.
         buffer.set_direction(Direction::LeftToRight);
         // It fails only on a buffer that is already shaped.
-        let _ = harfrust::shape(&ShaperFont::new(face), &mut buffer, ShapeOptions::new());
+        let _ = harfrust::shape(&ShaperFont::new(face), &mut buffer, ShapeOptions::new().features(features));
         let scale = self.scale(font);
         let infos = buffer.glyph_infos();
         let mut glyphs = Vec::with_capacity(infos.len());
