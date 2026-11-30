@@ -91,11 +91,15 @@ fn walk_inlines(bs: &[Block], f: &mut impl FnMut(&Inline)) {
 }
 
 /// The Rin formula `src` typeset as SVG, as the PDF sets it (see
-/// `rinpdf::formula_svg`); `None` when the PDF sets it as written, because
-/// it has errors or holds what rinpdf doesn't typeset yet.
-pub fn to_svg(src: &str, display: bool) -> Option<String> {
+/// `rinpdf::formula_svg`), its text in `font`, the family the front matter
+/// names; `None` when the PDF sets it as written, because it has errors or
+/// holds what rinpdf doesn't typeset yet. A family that can't set the text
+/// leaves it in STIX Two Text here; the PDF's export says why.
+pub fn to_svg(src: &str, display: bool, font: Option<&rinpdf::doc::Family>) -> Option<String> {
     match to_pdf(src, display) {
-        rinpdf::doc::Formula::Set(math) => Some(rinpdf::formula_svg(&math, display)),
+        rinpdf::doc::Formula::Set(math) => {
+            rinpdf::formula_svg(&math, display, font).or_else(|_| rinpdf::formula_svg(&math, display, None)).ok()
+        }
         rinpdf::doc::Formula::Written(_) => None,
     }
 }
@@ -376,10 +380,14 @@ mod tests {
 
     #[test]
     fn formulas_become_svg_unless_written_out() {
-        let svg = to_svg("@(a+b)/2", true).unwrap();
+        let svg = to_svg("@(a+b)/2", true, None).unwrap();
         assert!(svg.starts_with("<svg") && svg.contains("<path ") && svg.contains("<rect "), "{svg}");
-        assert_ne!(to_svg("@sum_i x_i", false), to_svg("@sum_i x_i", true));
-        assert_eq!(to_svg("e^-x^2", false), None);
+        assert_ne!(to_svg("@sum_i x_i", false, None), to_svg("@sum_i x_i", true, None));
+        assert_eq!(to_svg("e^-x^2", false, None), None);
+        // Its text in the document's font.
+        let mono = std::sync::Arc::new(include_bytes!("../../rinpdf/fonts/NotoSansMono-Regular.ttf").to_vec());
+        let mono = rinpdf::doc::Family::find("Noto Sans Mono", [mono]).unwrap();
+        assert_ne!(to_svg("\"if\" x", false, Some(&mono)), to_svg("\"if\" x", false, None));
     }
 
     #[test]

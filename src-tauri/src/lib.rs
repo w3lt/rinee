@@ -133,7 +133,7 @@ fn show_in_folder(path: String) -> Result<(), String> {
 /// when the PDF sets it as written, as one with errors.
 #[tauri::command]
 async fn render_math(math: String, display: bool) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || rinee_core::math::to_svg(&math, display))
+    tauri::async_runtime::spawn_blocking(move || rinee_core::math::to_svg(&math, display, None))
         .await
         .map_err(|e| e.to_string())
 }

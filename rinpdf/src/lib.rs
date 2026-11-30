@@ -28,9 +28,11 @@ pub fn pdf(doc: &doc::Document) -> Result<Vec<u8>, FontError> {
 
 /// `math` as SVG, set and drawn as in a PDF: in display style, or in a
 /// line of text. It is sized in `em`s of the text around it, sits on its
-/// baseline and takes its color.
-pub fn formula_svg(math: &doc::Math, display: bool) -> String {
-    svg::formula(math, display)
+/// baseline and takes its color. Its text is set in `font`, the document's
+/// family, or else in STIX Two Text; it fails only on that font, as a PDF
+/// would.
+pub fn formula_svg(math: &doc::Math, display: bool, font: Option<&doc::Family>) -> Result<String, FontError> {
+    svg::formula(math, display, font)
 }
 
 #[cfg(test)]
