@@ -153,6 +153,9 @@ pub enum Math {
     Space(f32),
     /// Words, upright in the text's font.
     Text(String),
+    /// A base and the combining character over it: a hat, a bar, a tilde,
+    /// a dot or two, an arrow.
+    Accent { accent: char, base: Box<Math> },
 }
 
 impl Math {
@@ -177,6 +180,7 @@ impl Math {
             }
             Self::Space(_) => " ".into(),
             Self::Text(text) => text.clone(),
+            Self::Accent { accent, base } => format!("{}{accent}", base.operand()),
             Self::Large { text, sub, sup, .. } => {
                 let mut out = text.clone();
                 for (mark, script) in [("_", sub), ("^", sup)] {
@@ -206,7 +210,8 @@ impl Math {
             | Self::Fenced { .. }
             | Self::Large { .. }
             | Self::Space(_)
-            | Self::Text(_) => self.text(),
+            | Self::Text(_)
+            | Self::Accent { .. } => self.text(),
             _ => format!("({})", self.text()),
         }
     }

@@ -159,6 +159,67 @@ impl<'a> Setter<'a> {
         units as f32 / self.units_per_em * self.size_of(style)
     }
 
+    /// Where `glyph`'s ink starts and ends, right of where it is drawn, in
+    /// em.
+    fn ink(&self, glyph: u16) -> (f32, f32) {
+        let Some((loca, glyf)) = &self.outlines else { return (0.0, 0.0) };
+        match loca.get_glyf(GlyphId::new(glyph.into()), glyf) {
+            Ok(Some(g)) => (f32::from(g.x_min()) / self.units_per_em, f32::from(g.x_max()) / self.units_per_em),
+            _ => (0.0, 0.0),
+        }
+    }
+
+    /// Where an accent over `glyph` goes, or `glyph` as an accent is
+    /// centered: the font's point, or the middle of its ink; in em.
+    fn accent_point(&self, glyph: u16) -> f32 {
+        let attachment = self.glyphs.as_ref().and_then(|g| g.math_top_accent_attachment()?.ok());
+        match attachment.and_then(|a| a.attachment(GlyphId::new(glyph.into()))) {
+            Some(units) => units as f32 / self.units_per_em,
+            None => {
+                let (left, right) = self.ink(glyph);
+                (left + right) / 2.0
+            }
+        }
+    }
+
+    /// `base` with `accent` (a combining character) over it, as wide as it
+    /// but for half an em if the font has one so wide, over its accent
+    /// point; raised as far as it is taller than an x.
+    fn accent(&self, accent: char, base: &Math, style: Style) -> Laid {
+        let size = self.size_of(style);
+        let base_laid = self.lay(base, Style { cramped: true, ..style });
+        let glyph_point = |l: &Laid| match l.items.as_slice() {
+            [Item::Glyph { x, size, font: Font::Math, glyph, .. }] => Some(x + self.accent_point(glyph.id) * size),
+            _ => None,
+        };
+        let under = match base {
+            Math::Atom { .. } => glyph_point(&base_laid),
+            _ => None,
+        }
+        .unwrap_or((base_laid.width + base_laid.italic) / 2.0);
+        // A bar over more than a letter is a line over it all.
+        if accent == '\u{304}' && !matches!(base, Math::Atom { .. }) {
+            let c = |constant| self.constant(constant, style);
+            let (gap, bar) = (c(C::OverbarVerticalGap), c(C::OverbarRuleThickness));
+            let mut laid = base_laid.clone();
+            laid.rule(0.0, base_laid.ascent + gap, base_laid.width, bar);
+            laid.ascent += c(C::OverbarExtraAscender);
+            return laid;
+        }
+        let (mark, _) = self.stretched(accent, base_laid.width - size * 0.5, StretchAxis::Horizontal, style);
+        let over = match mark.items.as_slice() {
+            [_] => glyph_point(&mark).unwrap_or(mark.width / 2.0),
+            _ => mark.width / 2.0,
+        };
+        let raise = (base_laid.ascent - self.constant(C::AccentBaseHeight, style)).max(0.0);
+        let (width, italic) = (base_laid.width, base_laid.italic);
+        let mut laid = Laid::default();
+        laid.put(base_laid, 0.0, 0.0);
+        laid.put(mark, under - over, raise);
+        (laid.width, laid.italic) = (width, italic);
+        laid
+    }
+
     /// How far `glyph` reaches above its baseline and below it, in em.
     fn extent(&self, glyph: u16) -> (f32, f32) {
         let Some((loca, glyf)) = &self.outlines else { return (0.0, 0.0) };
@@ -178,6 +239,7 @@ impl<'a> Setter<'a> {
             Math::Radical { index, body } => self.radical(index.as_deref(), body, style),
             Math::Large { text, sub, sup, beside } => self.large(text, sub.as_deref(), sup.as_deref(), *beside, style),
             Math::Text(text) => self.text(text, style),
+            Math::Accent { accent, base } => self.accent(*accent, base, style),
             Math::Space(mu) => Laid { width: mu * self.size_of(style) / 18.0, ..Laid::default() },
         }
     }
@@ -214,7 +276,7 @@ impl<'a> Setter<'a> {
     /// as it is if that is tall enough, or else grown and centered on the
     /// math axis.
     fn delimiter(&self, c: char, height: f32, style: Style) -> Laid {
-        let (laid, grown) = self.stretched(c, height, style);
+        let (laid, grown) = self.stretched(c, height, StretchAxis::Vertical, style);
         if !grown {
             return laid;
         }
@@ -224,20 +286,27 @@ impl<'a> Setter<'a> {
         centered
     }
 
-    /// The glyph for `c`, at least `height` tall if the font can make it
-    /// so: as it is if that is tall enough, or else a bigger version of it,
-    /// or one built of pieces; and whether it is grown.
-    fn stretched(&self, c: char, height: f32, style: Style) -> (Laid, bool) {
+    /// The glyph for `c`, at least `length` tall (or wide, along `axis`)
+    /// if the font can make it so: as it is if that is long enough, or else
+    /// a bigger version of it, or one built of pieces; and whether it is
+    /// grown.
+    fn stretched(&self, c: char, length: f32, axis: StretchAxis, style: Style) -> (Laid, bool) {
         let size = self.size_of(style);
         let plain = self.atom(&c.to_string(), Variant::Upright, style);
         let Some(Item::Glyph { glyph, .. }) = plain.items.first() else { return (plain, false) };
-        if plain.ascent + plain.descent >= height {
+        let (left, right) = self.ink(glyph.id);
+        let long = match axis {
+            StretchAxis::Vertical => plain.ascent + plain.descent,
+            StretchAxis::Horizontal => (right - left) * size,
+        };
+        if long >= length {
             return (plain, false);
         }
+        let height = length;
         let em = |units: f32| units / self.units_per_em * size;
         let construction = self.variants.as_ref().and_then(|v| {
             let id = GlyphId::new(glyph.id.into());
-            Some((v.glyph_construction(id, StretchAxis::Vertical)?, v.min_connector_overlap()))
+            Some((v.glyph_construction(id, axis)?, v.min_connector_overlap()))
         });
         let Some((construction, overlap)) = construction else { return (plain, false) };
         let text = glyph.text.clone();
@@ -249,8 +318,8 @@ impl<'a> Setter<'a> {
         let assembly = construction.glyph_assembly().and_then(Result::ok);
         match (tall, assembly) {
             (None, Some(assembly)) => {
-                // Pieces from the bottom up, the extenders repeated until
-                // they reach, overlapping evenly.
+                // Pieces from the bottom up (or left to right), the
+                // extenders repeated until they reach, overlapping evenly.
                 let parts: Vec<_> = assembly
                     .part_records()
                     .iter()
@@ -277,16 +346,25 @@ impl<'a> Setter<'a> {
                 let most = pieces.windows(2).map(|w| w[0].2.1.min(w[1].2.0)).fold(f32::INFINITY, f32::min);
                 let total: f32 = pieces.iter().map(|p| p.1).sum();
                 let overlap = ((total - height) / joints).clamp(least, most.max(least));
-                let mut y = 0.0;
+                let mut at = 0.0;
                 for (i, (id, advance, _, _)) in pieces.into_iter().enumerate() {
-                    let (_, below) = self.extent(id);
+                    let (up, below) = self.extent(id);
                     let text = if i == 0 { text.clone() } else { String::new() };
                     let glyph = glyph_of(id, text);
-                    laid.items.push(Item::Glyph { x: 0.0, y: y + below * size, size, font: Font::Math, glyph });
-                    laid.width = laid.width.max(self.fonts.advance(Font::Math, id) * size / 1000.0);
-                    y += advance - overlap;
+                    if axis == StretchAxis::Vertical {
+                        laid.items.push(Item::Glyph { x: 0.0, y: at + below * size, size, font: Font::Math, glyph });
+                        laid.width = laid.width.max(self.fonts.advance(Font::Math, id) * size / 1000.0);
+                    } else {
+                        laid.items.push(Item::Glyph { x: at, y: 0.0, size, font: Font::Math, glyph });
+                        (laid.ascent, laid.descent) = (laid.ascent.max(up * size), laid.descent.max(below * size));
+                    }
+                    at += advance - overlap;
                 }
-                laid.ascent = y + overlap;
+                if axis == StretchAxis::Vertical {
+                    laid.ascent = at + overlap;
+                } else {
+                    laid.width = at + overlap;
+                }
             }
             _ => {
                 let variant = tall.or(variants.last());
@@ -308,7 +386,7 @@ impl<'a> Setter<'a> {
         let display = style.level == Level::Display;
         let mut gap = c(if display { C::RadicalDisplayStyleVerticalGap } else { C::RadicalVerticalGap });
         let bar = c(C::RadicalRuleThickness);
-        let (sign, _) = self.stretched('√', body.ascent + body.descent + gap + bar, style);
+        let (sign, _) = self.stretched('√', body.ascent + body.descent + gap + bar, StretchAxis::Vertical, style);
         // A taller sign than needed leaves the body in its middle.
         let tall = sign.ascent + sign.descent;
         gap += ((tall - (body.ascent + body.descent + gap + bar)) / 2.0).max(0.0);
@@ -415,7 +493,7 @@ impl<'a> Setter<'a> {
                 });
                 let c = text.chars().next().unwrap_or(' ');
                 let italic = op.italic;
-                (op, _) = self.stretched(c, least, style);
+                (op, _) = self.stretched(c, least, StretchAxis::Vertical, style);
                 // A bigger glyph leans further.
                 if let Some(Item::Glyph { glyph, size, .. }) = op.items.first() {
                     op.italic = self.italic(glyph.id) * size;
@@ -559,7 +637,7 @@ fn classes(items: &[Math]) -> Vec<(Class, Class)> {
     fn class(m: &Math) -> (Class, Class) {
         match m {
             Math::Atom { class, .. } => (*class, *class),
-            Math::Scripts { base, .. } => class(base),
+            Math::Scripts { base, .. } | Math::Accent { base, .. } => class(base),
             Math::Fenced { .. } => (Class::Opening, Class::Closing),
             Math::Large { .. } => (Class::Operator, Class::Operator),
             _ => (Class::Ordinary, Class::Ordinary),
@@ -909,5 +987,34 @@ mod tests {
         let axis = Setter::new(&fonts, 10.0).constant(C::AxisHeight, Style::DISPLAY);
         let alone = lay_out(&fonts, &Math::Large { text: "∑".into(), sub: None, sup: None, beside: false }, 10.0, true);
         assert!(((alone.ascent - alone.descent) / 2.0 - axis).abs() < 0.01, "on the axis");
+    }
+
+    #[test]
+    fn an_accent_goes_over_its_base_and_widens_with_it() {
+        let fonts = Fonts::default();
+        let x = Math::Atom { text: "x".into(), class: Class::Ordinary, variant: Variant::Italic };
+        let accent =
+            |c: char, base: Math| lay_out(&fonts, &Math::Accent { accent: c, base: Box::new(base) }, 10.0, false);
+        let hat = accent('\u{302}', x.clone());
+        let plain = laid(&x);
+        let Item::Glyph { x: hx, y: hy, glyph: ref mark, .. } = hat.items[1] else { panic!() };
+        let setter = Setter::new(&fonts, 10.0);
+        let (left, right) = setter.ink(mark.id);
+        let middle = hx + (left + right) / 2.0 * 10.0;
+        assert!(hat.width == plain.width && hy >= 0.0, "{hat:?}");
+        assert!(middle > plain.width * 0.4 && middle < plain.width * 0.9, "its ink over the x, leaning: {middle}");
+        assert!(hat.ascent > plain.ascent + 1.0);
+        let xyz = Math::Row(
+            ["x", "y", "z"]
+                .map(|t| Math::Atom { text: t.into(), class: Class::Ordinary, variant: Variant::Italic })
+                .into(),
+        );
+        let wide = accent('\u{302}', xyz.clone());
+        let Item::Glyph { glyph: small, .. } = &hat.items[1] else { panic!() };
+        let Item::Glyph { glyph: big, .. } = &wide.items[3] else { panic!() };
+        assert!(big.advance > small.advance, "a wider hat");
+        let bar = accent('\u{304}', xyz);
+        let Some(Item::Rule { width, .. }) = bar.items.last() else { panic!("{bar:?}") };
+        assert!((width - bar.width).abs() < 1e-4, "a bar over a row is a line over it all");
     }
 }
