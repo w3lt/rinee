@@ -1,7 +1,8 @@
 //! The fonts rinpdf sets text in, bundled with it: STIX Two Text and Noto
-//! Sans Mono, which cover Latin (Vietnamese included), Greek and Cyrillic.
-//! Text is shaped by HarfBuzz's rules (harfrust), so it is kerned; a
-//! character a font lacks shows as its missing-glyph box. A PDF embeds the
+//! Sans Mono, which cover Latin (Vietnamese included), Greek and Cyrillic,
+//! and Noto Serif CJK JP, which sets the Chinese, Japanese and Korean they
+//! lack. Text is shaped by HarfBuzz's rules (harfrust), so it is kerned; a
+//! character no font has shows as the missing-glyph box. A PDF embeds the
 //! glyphs it uses of each font.
 
 use std::collections::BTreeMap;
@@ -21,10 +22,14 @@ pub enum Font {
     Italic,
     BoldItalic,
     Mono,
+    /// Noto Serif CJK, for what the others lack.
+    CjkRegular,
+    CjkBold,
 }
 
 impl Font {
-    pub const ALL: [Font; 5] = [Self::Regular, Self::Bold, Self::Italic, Self::BoldItalic, Self::Mono];
+    pub const ALL: [Font; 7] =
+        [Self::Regular, Self::Bold, Self::Italic, Self::BoldItalic, Self::Mono, Self::CjkRegular, Self::CjkBold];
 
     /// The text face for text that is `bold`, `italic`, both or neither.
     pub fn styled(bold: bool, italic: bool) -> Self {
@@ -52,6 +57,8 @@ impl Font {
             Self::Italic => "STIXTwoText-Italic",
             Self::BoldItalic => "STIXTwoText-BoldItalic",
             Self::Mono => "NotoSansMono-Regular",
+            Self::CjkRegular => "NotoSerifCJKjp-Regular",
+            Self::CjkBold => "NotoSerifCJKjp-Bold",
         }
     }
 
@@ -63,6 +70,8 @@ impl Font {
             Self::Italic => "F3",
             Self::BoldItalic => "F4",
             Self::Mono => "F5",
+            Self::CjkRegular => "F6",
+            Self::CjkBold => "F7",
         }
     }
 
@@ -74,11 +83,49 @@ impl Font {
             Self::Italic => include_bytes!("../fonts/STIXTwoText-Italic.ttf"),
             Self::BoldItalic => include_bytes!("../fonts/STIXTwoText-BoldItalic.ttf"),
             Self::Mono => include_bytes!("../fonts/NotoSansMono-Regular.ttf"),
+            Self::CjkRegular => include_bytes!("../fonts/NotoSerifCJKjp-Regular.otf"),
+            Self::CjkBold => include_bytes!("../fonts/NotoSerifCJKjp-Bold.otf"),
         }
     }
 
+    /// The font for the characters this one lacks.
+    fn fallback(self) -> Option<Font> {
+        match self {
+            Self::Regular | Self::Italic | Self::Mono => Some(Self::CjkRegular),
+            Self::Bold | Self::BoldItalic => Some(Self::CjkBold),
+            Self::CjkRegular | Self::CjkBold => None,
+        }
+    }
+
+    /// `text` in pieces, each with the font that sets it: this one, or its
+    /// fallback for the characters this one lacks and the fallback has. A
+    /// combining mark or a space goes with what comes before it.
+    pub fn segments(self, text: &str) -> Vec<(&str, Font)> {
+        let own = self.face().charmap();
+        let fallback = self.fallback().map(|f| (f, f.face().charmap()));
+        let mut out = Vec::new();
+        let (mut start, mut current) = (0, None);
+        for (i, c) in text.char_indices() {
+            let font = match &fallback {
+                _ if is_mark(c) || c.is_whitespace() => current.unwrap_or(self),
+                Some((f, map)) if own.map_unicode(c).is_none() && map.map_unicode(c).is_some() => *f,
+                _ => self,
+            };
+            if current != Some(font) {
+                if let Some(cur) = current {
+                    out.push((&text[start..i], cur));
+                }
+                (start, current) = (i, Some(font));
+            }
+        }
+        if let Some(cur) = current {
+            out.push((&text[start..], cur));
+        }
+        out
+    }
+
     fn face(self) -> &'static Face {
-        static FACES: OnceLock<[Face; 5]> = OnceLock::new();
+        static FACES: OnceLock<[Face; 7]> = OnceLock::new();
         let faces = FACES.get_or_init(|| Font::ALL.map(|f| Face::new(f.data(), 0).expect("a bundled font")));
         &faces[self as usize]
     }
@@ -140,8 +187,13 @@ impl Font {
         let bbox = head.map_or([0.0; 4], |h| [h.x_min(), h.y_min(), h.x_max(), h.y_max()].map(units));
         let cap_height = tables.os2().ok().and_then(|o| o.s_cap_height()).map_or(700.0, units);
         let italic_angle = tables.post().map_or(0.0, |p| p.italic_angle().to_f32());
-        // Nonsymbolic, and fixed-pitch or serif; italic.
-        let mut flags = 32 | if self == Self::Mono { 1 } else { 2 };
+        // Fixed-pitch or serif; symbolic (beyond Adobe's Latin set) or
+        // not; italic.
+        let mut flags = match self {
+            Self::Mono => 32 | 1,
+            Self::CjkRegular | Self::CjkBold => 4 | 2,
+            _ => 32 | 2,
+        };
         if self.is_italic() {
             flags |= 64;
         }
@@ -154,6 +206,12 @@ impl Font {
             cap_height,
         }
     }
+}
+
+/// Whether `c` is a combining mark, drawn over or under the character
+/// before it.
+fn is_mark(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}' | '\u{20d0}'..='\u{20ff}' | '\u{fe20}'..='\u{fe2f}')
 }
 
 /// Glyphs that set a run of text.
@@ -225,6 +283,7 @@ impl Used {
                     descriptor: font.descriptor(),
                     widths: originals.iter().map(|&g| font.advance(g)).collect(),
                     text: used.text.iter().map(|(&code, text)| (code, text.clone())).collect(),
+                    cff: data.starts_with(b"OTTO"),
                     data,
                 }
             })
@@ -266,7 +325,11 @@ mod tests {
         }
         let files = used.files();
         assert_eq!(files.len(), Font::ALL.len());
-        assert!(files.iter().all(|f| f.data.starts_with(&[0, 1, 0, 0])), "TrueType files");
+        for file in &files {
+            let cjk = file.name.contains("CJK");
+            assert_eq!(file.cff, cjk, "{}", file.name);
+            assert!(file.data.starts_with(if cjk { b"OTTO" } else { &[0, 1, 0, 0] }), "{}", file.name);
+        }
     }
 
     #[test]
@@ -289,7 +352,26 @@ mod tests {
     }
 
     #[test]
+    fn cjk_comes_from_the_fallback() {
+        assert_eq!(
+            Font::Regular.segments("日本語 and 中文、한국어"),
+            [("日本語 ", Font::CjkRegular), ("and ", Font::Regular), ("中文、한국어", Font::CjkRegular)]
+        );
+        assert_eq!(Font::BoldItalic.segments("x漢"), [("x", Font::BoldItalic), ("漢", Font::CjkBold)]);
+        assert_eq!(
+            Font::Mono.segments("a = \"字\""),
+            [("a = \"", Font::Mono), ("字", Font::CjkRegular), ("\"", Font::Mono)]
+        );
+        assert_eq!(Font::Regular.segments("e\u{301}"), [("e\u{301}", Font::Regular)], "a mark stays with its letter");
+        for text in ["日本語のかなカナ", "中文简体字", "한국어"] {
+            assert!(Font::CjkRegular.shape(text).glyphs.iter().all(|g| g.id != 0), "{text}");
+        }
+    }
+
+    #[test]
     fn a_missing_character_is_the_box_and_keeps_its_text() {
+        // Neither font has a private-use character.
+        assert_eq!(Font::Regular.segments("a\u{f8ff}b"), [("a\u{f8ff}b", Font::Regular)]);
         let glyphs = Font::Regular.shape("a漢b").glyphs;
         assert_eq!(glyphs[1].id, 0);
         let texts: Vec<&str> = glyphs.iter().map(|g| g.text.as_str()).collect();
