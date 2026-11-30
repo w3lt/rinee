@@ -1122,6 +1122,10 @@ impl Editor {
             // After `](#`, the headings a link can go to.
             reference
                 .or_else(|| {
+                    let r = edit::citation_prefix(text, &self.doc, sel.head)?;
+                    Some((r.clone(), rinee_core::cite::suggestions(&self.doc, &text[r])))
+                })
+                .or_else(|| {
                     let r = edit::anchor_prefix(text, &self.doc, sel.head)?;
                     let items = outline::anchor_suggestions(&self.doc, &text[r.clone()]);
                     Some((r, items))

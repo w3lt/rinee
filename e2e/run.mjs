@@ -500,6 +500,16 @@ try {
     await sleep(30);
     await expectEq("document.querySelectorAll('.completion').length", 0);
   }, refDoc + "@ref(tbl-speed‸)");
+  const citeDoc = "@source(knuth, type=book, title=\"The TeXbook\")\n@source(lamport, type=book, title=\"LaTeX\")\n\nSee ";
+  await test("typing @cite( suggests sources, Enter takes one", citeDoc + "‸", async () => {
+    await type("@cite(k");
+    await sleep(80);
+    await expectEq(
+      "[...document.querySelectorAll('.completion li')].map(li => [...li.children].map(c => c.textContent).join(' ')).join(' / ')",
+      "knuth The TeXbook",
+    );
+    await key("Enter");
+  }, citeDoc + "@cite(knuth‸)");
   await test("arrows pick a suggestion, Escape closes", refDoc + "‸", async () => {
     await type("@ref(");
     await key("ArrowDown");

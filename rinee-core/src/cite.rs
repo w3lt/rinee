@@ -94,6 +94,24 @@ pub fn bibliography(doc: &Document) -> Bibliography {
     Bibliography { citations, entries }
 }
 
+/// The declared sources whose ids hold `prefix` (those starting with it
+/// first), each with its title: what typing a citation may complete.
+pub fn suggestions(doc: &Document, prefix: &str) -> Vec<(String, String)> {
+    let prefix = prefix.to_ascii_lowercase();
+    let mut found: Vec<(bool, String, String)> = Vec::new();
+    each_block(&doc.blocks, &mut |b| {
+        let BlockKind::Source(s) = &b.kind else { return };
+        let id = s.id.to_ascii_lowercase();
+        if s.id.is_empty() || !id.contains(&prefix) || found.iter().any(|f| f.1 == s.id) {
+            return;
+        }
+        let title = text_of(s, "title").map(|t| crate::ast::plain_text(&t)).unwrap_or_default();
+        found.push((!id.starts_with(&prefix), s.id.clone(), title));
+    });
+    found.sort();
+    found.into_iter().map(|(_, id, title)| (id, title)).collect()
+}
+
 /// Where in a source a citation points: `p. 12`, `ch. 3`, `Sec. 2.1`.
 fn locator(args: &[crate::ast::Arg]) -> Option<String> {
     args.iter().find_map(|a| {
@@ -403,6 +421,14 @@ mod tests {
         let doc = crate::parse(&src);
         let b = bibliography(&doc);
         assert_eq!(b.citations[&src.find("@cite(knuth;").unwrap()], "[1, ch. 2], [3], [?]");
+    }
+
+    #[test]
+    fn sources_are_suggested_by_id() {
+        let doc = crate::parse(SOURCES);
+        let ids: Vec<String> = suggestions(&doc, "a").into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, ["a", "lamport"], "starting with it first");
+        assert_eq!(suggestions(&doc, "knu"), [("knuth".to_owned(), "The TeXbook".to_owned())]);
     }
 
     #[test]

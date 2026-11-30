@@ -939,6 +939,23 @@ pub fn reference_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range
     before.is_none_or(|c| !c.is_alphanumeric() && c != '_').then_some(start..caret)
 }
 
+/// The source id being typed that ends at `caret`, right after `@cite(` or
+/// a `;` in one (empty right after them), outside code and math: where
+/// completing a citation would put the id.
+pub fn citation_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usize>> {
+    if matches!(context(&doc.blocks, caret), Some(Ctx::Code | Ctx::Math)) {
+        return None;
+    }
+    let b = src.as_bytes();
+    let start = caret - b[..caret].iter().rev().take_while(|&&c| rinc::inline::is_label_byte(c)).count();
+    let line = &src[src[..start].rfind('\n').map_or(0, |i| i + 1)..start];
+    let open = line.rfind("@cite(")?;
+    let inside = line[open + "@cite(".len()..].trim_end_matches(' ');
+    let before = line[..open].chars().next_back();
+    let after_word = before.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    (!after_word && !inside.contains(')') && (inside.is_empty() || inside.ends_with(';'))).then_some(start..caret)
+}
+
 /// The `:shortcode` being typed that ends at `caret`, colon included, at
 /// least two characters after the colon: where completing an emoji would
 /// go. Not in code, math or the front matter, nor after a letter or digit
@@ -2143,6 +2160,23 @@ mod tests {
         assert_eq!(at("See (tbl|"), None);
         assert_eq!(at("```\n@ref(x|\n```"), None);
         assert_eq!(at("$$\n@ref(x|\n$$"), None);
+    }
+
+    #[test]
+    fn finds_the_source_being_cited() {
+        let at = |t: &str| {
+            let c = t.find('|').unwrap();
+            let src = t.replacen('|', "", 1);
+            citation_prefix(&src, &crate::parse(&src), c).map(|r| src[r].to_owned())
+        };
+        assert_eq!(at("See @cite(|)").as_deref(), Some(""));
+        assert_eq!(at("See @cite(knu|)").as_deref(), Some("knu"));
+        assert_eq!(at("See @cite(a; b|)").as_deref(), Some("b"));
+        assert_eq!(at("See @cite(a, page=\"1\"; |)").as_deref(), Some(""));
+        assert_eq!(at("See @cite(a, pa|)"), None, "an argument, not a source");
+        assert_eq!(at("See @cite(a) and b|"), None);
+        assert_eq!(at("a@cite(b|"), None);
+        assert_eq!(at("```\n@cite(x|\n```"), None);
     }
 
     #[test]
