@@ -58,6 +58,14 @@ impl std::fmt::Debug for FaceFile {
     }
 }
 
+/// A length on the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Length {
+    Points(f32),
+    /// A percentage of the column's width.
+    Percent(f32),
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Paper {
     #[default]
@@ -76,15 +84,20 @@ pub enum Block {
     },
     /// An image and its caption. `image` is the file `path` names, a JPEG
     /// or PNG; a figure whose image is missing or unreadable shows its path.
+    /// Its size is its pixels' at 96 an inch, unless `width` or `height`
+    /// says otherwise (one alone keeps its proportions); it is made smaller
+    /// to fit the column and a page.
     Figure {
         path: String,
         image: Option<Vec<u8>>,
+        width: Option<Length>,
+        height: Option<Length>,
         caption: Vec<Inline>,
     },
     Code(String),
-    /// A displayed formula, set as written, and its number ("(1)").
+    /// A displayed formula and its number ("(1)").
     Math {
-        source: String,
+        formula: Formula,
         number: Option<String>,
     },
     Quote(Vec<Block>),
@@ -106,6 +119,151 @@ pub enum Block {
     PageBreak,
     /// A place `Inline::Ref` links go to, named: where the next block starts.
     Anchor(String),
+}
+
+/// A formula: typeset, or set as written when it can't be.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Formula {
+    Set(Math),
+    Written(String),
+}
+
+/// A formula's structure, which rinpdf typesets in STIX Two Math.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Math {
+    /// Characters drawn as one: a letter, a number, an operator, a
+    /// function's name.
+    Atom { text: String, class: Class, variant: Variant },
+    /// Side by side, spaced as their classes say.
+    Row(Vec<Math>),
+    /// One over the other, a bar between.
+    Fraction { numerator: Box<Math>, denominator: Box<Math> },
+    /// A base and its subscript, superscript or both, set smaller.
+    Scripts { base: Box<Math>, sub: Option<Box<Math>>, sup: Option<Box<Math>> },
+    /// Between brackets as tall as it is: `(`, `[`, `{`, `|`, `‖`, `⌊`,
+    /// `⌋`, `⌈`, `⌉` and their closing pairs, or none.
+    Fenced { open: Option<char>, close: Option<char>, body: Box<Math> },
+    /// A root: square, or of `index`.
+    Radical { index: Option<Box<Math>>, body: Box<Math> },
+    /// A large operator, a symbol such as ∑ (bigger in display style) or a
+    /// name such as lim, and its limits: below and above it in display
+    /// style, beside it otherwise, and always `beside` it if so (∫).
+    Large { text: String, sub: Option<Box<Math>>, sup: Option<Box<Math>>, beside: bool },
+    /// Space, in eighteenths of an em.
+    Space(f32),
+    /// Words, upright in the text's font.
+    Text(String),
+    /// A base and the combining character over it: a hat, a bar, a tilde,
+    /// a dot or two, an arrow.
+    Accent { accent: char, base: Box<Math> },
+    /// One over the other, without a bar: a binomial's numbers.
+    Stack { top: Box<Math>, bottom: Box<Math> },
+    /// Rows of cells in columns, as a matrix's or a case's; each cell
+    /// aligned in its column, left or centered.
+    Table { rows: Vec<Vec<Math>>, align: Align },
+    /// Lines of a displayed formula, one under another, each centered.
+    Lines(Vec<Math>),
+    /// Lines of a displayed formula lined up: each line's first part ends
+    /// where the others' do, and its second part, which starts with a
+    /// relation, starts there.
+    Aligned(Vec<(Math, Math)>),
+}
+
+impl Math {
+    /// `text` of `class`, upright.
+    pub fn atom(text: &str, class: Class) -> Self {
+        Self::Atom { text: text.to_owned(), class, variant: Variant::Upright }
+    }
+
+    /// The characters it shows, in order.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Atom { text, .. } => text.clone(),
+            Self::Row(items) => items.iter().map(Self::text).collect(),
+            Self::Fraction { numerator, denominator } => {
+                format!("{}/{}", numerator.operand(), denominator.operand())
+            }
+            Self::Fenced { open, close, body } => {
+                open.iter().copied().chain(body.text().chars()).chain(*close).collect()
+            }
+            Self::Radical { index, body } => {
+                format!("{}√{}", index.as_ref().map(|i| i.operand()).unwrap_or_default(), body.operand())
+            }
+            Self::Space(_) => " ".into(),
+            Self::Text(text) => text.clone(),
+            Self::Accent { accent, base } => format!("{}{accent}", base.operand()),
+            Self::Lines(lines) => lines.iter().map(Self::text).collect::<Vec<_>>().join("\n"),
+            Self::Aligned(lines) => lines.iter().map(|(a, b)| a.text() + &b.text()).collect::<Vec<_>>().join("\n"),
+            Self::Stack { top, bottom } => format!("{}¦{}", top.operand(), bottom.operand()),
+            Self::Table { rows, .. } => {
+                let row = |r: &Vec<Math>| r.iter().map(Self::text).collect::<Vec<_>>().join(", ");
+                rows.iter().map(row).collect::<Vec<_>>().join("; ")
+            }
+            Self::Large { text, sub, sup, .. } => {
+                let mut out = text.clone();
+                for (mark, script) in [("_", sub), ("^", sup)] {
+                    if let Some(s) = script {
+                        out = format!("{out}{mark}{}", s.operand());
+                    }
+                }
+                out
+            }
+            Self::Scripts { base, sub, sup } => {
+                let mut out = base.operand();
+                for (mark, script) in [("_", sub), ("^", sup)] {
+                    if let Some(s) = script {
+                        out = format!("{out}{mark}{}", s.operand());
+                    }
+                }
+                out
+            }
+        }
+    }
+
+    /// Its text as an operand: bracketed if it has parts.
+    fn operand(&self) -> String {
+        match self {
+            Self::Atom { .. }
+            | Self::Scripts { .. }
+            | Self::Fenced { .. }
+            | Self::Large { .. }
+            | Self::Space(_)
+            | Self::Text(_)
+            | Self::Accent { .. } => self.text(),
+            _ => format!("({})", self.text()),
+        }
+    }
+}
+
+/// How an atom is spaced from its neighbors, as in TeX: a binary
+/// operator with no operand on one side is spaced as an ordinary atom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    /// A letter, a number, a symbol.
+    Ordinary,
+    /// A function's name or a large operator: sin, ∑.
+    Operator,
+    /// Joins two operands: +, ×.
+    Binary,
+    /// =, <, →.
+    Relation,
+    Opening,
+    Closing,
+    /// A comma.
+    Punctuation,
+}
+
+/// The alphabet an atom's letters (and, but for italic, digits) are drawn
+/// in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Variant {
+    Upright,
+    /// Latin and lower-case Greek letters slanted, as variables are.
+    Italic,
+    Bold,
+    DoubleStruck,
+    Calligraphic,
+    Fraktur,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -132,8 +290,8 @@ pub enum Inline {
     /// A line break.
     Break,
     Code(String),
-    /// A formula in the text, set as written.
-    Math(String),
+    /// A formula in the text.
+    Math(Formula),
     Emph(Vec<Inline>),
     Strong(Vec<Inline>),
     Strike(Vec<Inline>),

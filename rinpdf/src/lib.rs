@@ -7,13 +7,15 @@
 //! Japanese and Korean they lack. A PDF embeds the glyphs it uses; a
 //! character no font has shows as a box. rinpdf finds no fonts itself: the
 //! caller reads the files.
-//! Figures draw JPEG and PNG images; formulas are not typeset yet, but set
+//! Figures draw JPEG and PNG images. Formulas are typeset in STIX Two Math,
+//! from their structure ([`doc::Math`]); one that couldn't be read is set
 //! as written.
 
 pub mod doc;
 mod font;
 mod image;
 mod layout;
+mod math;
 mod pdf;
 
 pub use font::FontError;
@@ -69,9 +71,15 @@ mod tests {
                 Inline::Link { url: "https://example.com".into(), children: text("link") },
                 Inline::Note(1),
             ]),
-            Block::Figure { path: "cat.png".into(), image: None, caption: text("Figure 1: A cat") },
+            Block::Figure {
+                path: "cat.png".into(),
+                image: None,
+                width: None,
+                height: None,
+                caption: text("Figure 1: A cat"),
+            },
             Block::Code("fn main() {}".into()),
-            Block::Math { source: "x^2".into(), number: Some("(1)".into()) },
+            Block::Math { formula: Formula::Written("x^2".into()), number: Some("(1)".into()) },
             Block::Quote(vec![Block::Paragraph(text("quoted"))]),
             Block::List { tight: true, items: vec![("1.".into(), vec![Block::Paragraph(text("one"))])] },
             Block::Definitions(vec![(text("Term"), vec![vec![Block::Paragraph(text("meaning"))]])]),
@@ -187,6 +195,22 @@ mod tests {
     fn family(regular: Option<&'static [u8]>) -> Family {
         let file = |data: &[u8]| FaceFile { data: std::sync::Arc::new(data.to_vec()), index: 0 };
         Family { name: "Mono".into(), regular: regular.map(file), ..Family::default() }
+    }
+
+    #[test]
+    fn formulas_are_typeset_in_stix_two_math() {
+        let x = Math::Atom { text: "x".into(), class: Class::Ordinary, variant: Variant::Italic };
+        let doc = Document {
+            blocks: vec![
+                Block::Paragraph(vec![Inline::Text("Let ".into()), Inline::Math(Formula::Set(x.clone()))]),
+                Block::Math { formula: Formula::Set(x), number: None },
+            ],
+            ..Default::default()
+        };
+        let pdf = pdf(&doc).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("+STIXTwoMath-Regular"), "the math font is embedded");
+        assert_eq!(streams(&pdf).matches("/F8 11 Tf").count(), 2, "inline and displayed, at the text's size");
     }
 
     #[test]
