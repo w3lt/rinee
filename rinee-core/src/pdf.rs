@@ -80,7 +80,8 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
     let slugs = crate::outline::slugs(doc).into_iter().collect();
     let quotes = Quotes::for_lang(fm.and_then(|f| f.get("lang")).unwrap_or(""));
     let quoter = RefCell::new(Quoter::new(quotes));
-    let l = Lower { doc, numbering: &numbering, slugs, res, quotes, quoter, depth: cell::Cell::new(0) };
+    let em = font_size.unwrap_or(11.0);
+    let l = Lower { doc, numbering: &numbering, slugs, res, quotes, quoter, depth: cell::Cell::new(0), em };
     // The footnotes in the order the text refers to them.
     let count = numbering.footnotes.values().map(|(n, _)| *n).max().unwrap_or(0);
     let mut notes = vec![Vec::new(); count];
@@ -111,6 +112,20 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
     }
 }
 
+/// An image's `width` or `height`, as the DOCX reads it: a percentage of
+/// the column, or a length in `cm`, `mm`, `in`, `pt`, `em` (of `em` points)
+/// or pixels (`px`, or no unit), 96 to an inch.
+fn length(v: &str, em: f32) -> Option<pdf::Length> {
+    let v = v.trim();
+    let units = [("%", 0.0), ("cm", 72.0 / 2.54), ("mm", 72.0 / 25.4), ("in", 72.0), ("pt", 1.0), ("em", em)];
+    let (n, per) = units
+        .iter()
+        .find_map(|(u, per)| v.strip_suffix(u).map(|n| (n, *per)))
+        .unwrap_or((v.strip_suffix("px").unwrap_or(v), 0.75));
+    let n: f32 = n.trim().parse().ok().filter(|n: &f32| n.is_finite() && *n > 0.0)?;
+    Some(if per == 0.0 { pdf::Length::Percent(n) } else { pdf::Length::Points(n * per) })
+}
+
 /// Each footnote's text, by id, wherever it is defined.
 fn footnote_defs<'a>(blocks: &'a [Block], out: &mut HashMap<&'a str, &'a [Block]>) {
     for b in blocks {
@@ -136,6 +151,8 @@ struct Lower<'a> {
     numbering: &'a Numbering,
     /// Each heading's slug, a name `#` links use, by where it starts.
     slugs: HashMap<usize, String>,
+    /// The text's size, in points: an `em` of an image's size.
+    em: f32,
     res: &'a dyn PdfResources,
 }
 
@@ -176,17 +193,19 @@ impl Lower<'_> {
                 pdf::Block::Heading { level: *level, content: text }
             }
             BlockKind::Figure { image, .. } => {
-                let (path, alt) = match &image.kind {
-                    InlineKind::Image { url, alt, .. } => (url.clone(), alt.as_str()),
-                    _ => (String::new(), ""),
+                let (path, alt, attrs) = match &image.kind {
+                    InlineKind::Image { url, alt, attrs, .. } => (url.clone(), alt.as_str(), attrs.as_slice()),
+                    _ => (String::new(), "", &[][..]),
                 };
+                let size = |key: &str| attrs.iter().find(|(k, _)| k == key).and_then(|(_, v)| length(v, self.em));
                 let caption = match (self.mark(b), alt.is_empty()) {
                     (Some(m), false) => format!("{m}: {alt}"),
                     (Some(m), true) => m.to_owned(),
                     (None, _) => alt.to_owned(),
                 };
                 let image = self.res.image(&path);
-                pdf::Block::Figure { path, image, caption: vec![pdf::Inline::Text(caption)] }
+                let (width, height) = (size("width"), size("height"));
+                pdf::Block::Figure { path, image, width, height, caption: vec![pdf::Inline::Text(caption)] }
             }
             BlockKind::CodeBlock { code, .. } => pdf::Block::Code(code.clone()),
             BlockKind::MathBlock { math, .. } => {
@@ -387,6 +406,19 @@ mod tests {
     }
 
     #[test]
+    fn figures_take_their_size_as_the_docx_does() {
+        let size = |attrs: &str| match lowered(&format!("![A](a.png){{{attrs}}}\n")).blocks.last() {
+            Some(B::Figure { width, height, .. }) => (*width, *height),
+            b => panic!("{b:?}"),
+        };
+        use pdf::Length::{Percent, Points};
+        assert_eq!(size("width=60%"), (Some(Percent(60.0)), None));
+        assert_eq!(size("width=1in height=96"), (Some(Points(72.0)), Some(Points(72.0))));
+        assert_eq!(size("width=2em"), (Some(Points(22.0)), None));
+        assert_eq!(size("width=-3cm height=x"), (None, None), "not a size");
+    }
+
+    #[test]
     fn figures_take_their_image_from_the_resources() {
         struct Cat;
         impl PdfResources for Cat {
@@ -424,7 +456,14 @@ mod tests {
             blocks[2],
             &B::Paragraph(vec![t("See "), r("b", "Section 1.1"), t(" and "), r("fig-cat", "Figure 1"), t(".")])
         );
-        assert_eq!(blocks[3], &B::Figure { path: "cat.png".into(), image: None, caption: vec![t("Figure 1: Cat")] });
+        let figure = B::Figure {
+            path: "cat.png".into(),
+            image: None,
+            width: None,
+            height: None,
+            caption: vec![t("Figure 1: Cat")],
+        };
+        assert_eq!(blocks[3], &figure);
         assert_eq!(blocks[4], &B::Math { source: "x".into(), number: Some("(1)".into()) });
         let B::Callout { heading, .. } = blocks[5] else { panic!("{:?}", blocks[5]) };
         assert_eq!(heading, &[t("Theorem 1"), t(" — "), t("Big")]);
