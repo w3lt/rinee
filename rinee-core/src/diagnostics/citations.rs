@@ -1,4 +1,4 @@
-//! Citations and the sources they name.
+//! Citations, the sources they name, and where those are listed.
 
 use rinc::Diagnostic;
 
@@ -9,14 +9,21 @@ const LOCATORS: &[&str] = &["page", "chapter", "section"];
 
 pub(super) fn check(doc: &Document, out: &mut Vec<Diagnostic>) {
     let mut sources = Vec::new();
-    each_block(&doc.blocks, &mut |b| {
-        if let BlockKind::Source(s) = &b.kind {
-            sources.push(s);
-        }
+    let mut lists = Vec::new();
+    each_block(&doc.blocks, &mut |b| match &b.kind {
+        BlockKind::Source(s) => sources.push(s),
+        BlockKind::References => lists.push(b.span.clone()),
+        _ => {}
     });
+    for list in lists.iter().skip(1) {
+        let d = Diagnostic::error(list.clone(), "the sources are listed already");
+        out.push(d.help("keep one `@references()`"));
+    }
+    let mut first_cite = None;
     let mut cited: Vec<&str> = Vec::new();
     each_inline(&doc.blocks, &mut |i| {
         let InlineKind::Cite(items) = &i.kind else { return };
+        first_cite.get_or_insert(i.span.clone());
         for c in items {
             cited.push(&c.source);
             if !sources.iter().any(|s| s.id == c.source) {
@@ -35,6 +42,10 @@ pub(super) fn check(doc: &Document, out: &mut Vec<Diagnostic>) {
             }
         }
     });
+    if let Some(cite) = first_cite.filter(|_| lists.is_empty()) {
+        let d = Diagnostic::warning(cite, "the cited sources are listed nowhere");
+        out.push(d.help("write `@references()` on a line of its own, where the list goes"));
+    }
     for s in sources {
         if !s.id.is_empty() && !cited.contains(&s.id.as_str()) {
             let d = Diagnostic::warning(s.id_span.clone(), format!("nothing cites the source `{}`", s.id));
@@ -56,7 +67,7 @@ mod tests {
     #[test]
     fn a_citation_names_a_declared_source() {
         let src = "@source(a, type=book, title=\"A\")\n@source(b, type=book, title=\"B\")\n\n\
-                   As @cite(a, page=\"12\"; c, chapter=\"3\", line=\"4\", section=5) shows.";
+                   As @cite(a, page=\"12\"; c, chapter=\"3\", line=\"4\", section=5) shows.\n\n@references()";
         assert_eq!(
             found(src),
             [
@@ -70,7 +81,15 @@ mod tests {
 
     #[test]
     fn a_source_is_cited_from_anywhere() {
-        let src = "@source(a, type=book, title=\"A\")\n\n- Item @cite(a).\n";
+        let src = "@source(a, type=book, title=\"A\")\n\n- Item @cite(a).\n\n@references()";
         assert_eq!(found(src), []);
+    }
+
+    #[test]
+    fn the_sources_are_listed_once() {
+        let src = "@source(a, type=book, title=\"A\")\n\nAs @cite(a) shows.";
+        assert_eq!(found(src), [(false, "@cite(a)".into(), "the cited sources are listed nowhere".into())]);
+        let src = "@source(a, type=book, title=\"A\")\n\nAs @cite(a) shows.\n\n@references()\n\n@references()";
+        assert_eq!(found(src), [(true, "@references()".into(), "the sources are listed already".into())]);
     }
 }

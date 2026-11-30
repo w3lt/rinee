@@ -25,6 +25,7 @@
 //! | Rules | `---` |
 //! | Page breaks | `\newpage` on a line of its own |
 //! | Sources | `@source(id, key=value, …)` at the document's start, after the front matter: a work to cite; it may run over several lines, none blank |
+//! | Reference list | `@references()` on a line of its own: where the cited sources are listed |
 //!
 //! A block starts at the margin: a line starting with a space continues a
 //! paragraph, or belongs to the list item, definition or footnote it is

@@ -424,6 +424,8 @@ impl Parser<'_> {
             ("ref", _) => Diagnostic::error(i..open, "`@ref` is written `@ref(label)`"),
             ("source", _) => Diagnostic::error(i..open, "`@source(…)` is a block of its own")
                 .help("start a line with it, at the document's start"),
+            ("references", _) => Diagnostic::error(i..open, "`@references()` is a block of its own")
+                .help("write `@references()` on a line of its own, where the list goes"),
             (_, Some(b'(')) => Diagnostic::error(i..open, format!("there is no command `@{name}`"))
                 .help(format!("text holds {COMMANDS}; write `\\@` for an at sign")),
             _ => {

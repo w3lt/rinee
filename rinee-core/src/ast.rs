@@ -76,6 +76,9 @@ pub enum BlockKind {
     /// `@source(id, key=value, …)`: a work the document cites, declared at
     /// its start. It shows nothing where it stands.
     Source(Source),
+    /// `@references()` on a line of its own: where the cited sources are
+    /// listed.
+    References,
 }
 
 /// A source a citation names, and what it adds (`page="12"`).
@@ -476,7 +479,8 @@ pub fn readable_blocks(bs: &[Block]) -> String {
                 BlockKind::MathBlock { .. }
                 | BlockKind::ThematicBreak
                 | BlockKind::PageBreak
-                | BlockKind::Source(_) => {}
+                | BlockKind::Source(_)
+                | BlockKind::References => {}
             }
         }
     }

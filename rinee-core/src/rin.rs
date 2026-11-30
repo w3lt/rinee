@@ -105,6 +105,7 @@ fn block(b: rin::Block) -> Block {
         rin::BlockKind::FootnoteDef { id, blocks: bs } => BlockKind::FootnoteDef { id, blocks: blocks(bs) },
         rin::BlockKind::ThematicBreak => BlockKind::ThematicBreak,
         rin::BlockKind::PageBreak => BlockKind::PageBreak,
+        rin::BlockKind::References => BlockKind::References,
         rin::BlockKind::Source(s) => {
             BlockKind::Source(Source { id: s.id, id_span: s.id_span, fields: s.fields.into_iter().map(arg).collect() })
         }

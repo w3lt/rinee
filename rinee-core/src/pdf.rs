@@ -404,6 +404,8 @@ impl Lower<'_> {
             BlockKind::PageBreak => pdf::Block::PageBreak,
             // A declaration: what cites it shows it.
             BlockKind::Source(_) => return None,
+            // Nothing cited, as a document with citations isn't exported yet.
+            BlockKind::References => return None,
         })
     }
 
@@ -693,7 +695,7 @@ mod tests {
 
     #[test]
     fn citations_are_not_set_yet() {
-        let src = "@source(a, type=book, title=\"A\")\n\nAs @cite(a) shows.";
+        let src = "@source(a, type=book, title=\"A\")\n\nAs @cite(a) shows.\n\n@references()";
         let errors: Vec<String> = to_pdf(&crate::parse(src)).unwrap_err().iter().map(|d| d.message.clone()).collect();
         assert_eq!(errors, ["the PDF can't set citations yet"]);
     }

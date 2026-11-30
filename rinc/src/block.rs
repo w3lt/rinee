@@ -195,6 +195,7 @@ impl<'a> Parser<'a> {
                 .or_else(|| one_line(self.heading(lines[i])))
                 .or_else(|| one_line(thematic_break(lines[i])))
                 .or_else(|| one_line(page_break(lines[i])))
+                .or_else(|| one_line(self.references(lines[i])))
                 .or_else(|| self.quote(lines, i))
                 .or_else(|| self.list(lines, i))
                 .or_else(|| self.footnote_def(lines, i))
@@ -272,6 +273,18 @@ impl<'a> Parser<'a> {
         fields.iter_mut().for_each(|f| map.arg(f));
         let source = Source { id, id_span: map.span(&id_span), fields };
         Some((Block { kind: BlockKind::Source(source), span: lines[i].start..end }, next))
+    }
+
+    /// `@references()` alone on `line`.
+    fn references(&self, line: Line<'a>) -> Option<Block> {
+        if !line.text.starts_with("@references(") {
+            return None;
+        }
+        if line.marker() != "@references()" {
+            let d = Diagnostic::error(line.trimmed_span(), "`@references()` takes nothing, on a line of its own");
+            self.report(d.help("write `@references()` where the list goes"));
+        }
+        Some(Block { kind: BlockKind::References, span: line.trimmed_span() })
     }
 
     /// Three or more backticks and the language, one word, to a line of as
@@ -425,6 +438,7 @@ impl<'a> Parser<'a> {
                 || line.marker() == "$$"
                 || line.marker().starts_with(":::")
                 || line.text.starts_with("@source(")
+                || line.text.starts_with("@references(")
                 || self.heading(line).is_some()
                 || thematic_break(line).is_some()
                 || page_break(line).is_some()
@@ -819,6 +833,7 @@ mod tests {
                 BlockKind::ThematicBreak => "rule",
                 BlockKind::PageBreak => "page",
                 BlockKind::Source(_) => "source",
+                BlockKind::References => "refs",
             })
             .collect()
     }
@@ -846,6 +861,18 @@ mod tests {
         let BlockKind::Source(s) = &doc.blocks[1].kind else { panic!() };
         let ValueKind::Format(title) = &s.fields[1].value.kind else { panic!() };
         assert_eq!(&src[title[1].span.clone()], "*study*");
+    }
+
+    #[test]
+    fn the_references_stand_alone() {
+        assert_eq!(kinds("Text\n@references()\n\n@references(x)"), ["p", "refs", "refs"]);
+        assert_eq!(
+            errors("@references(x)\n\nSee @references()."),
+            [
+                ("@references(x)", "`@references()` takes nothing, on a line of its own".into()),
+                ("@references", "`@references()` is a block of its own".into()),
+            ]
+        );
     }
 
     #[test]

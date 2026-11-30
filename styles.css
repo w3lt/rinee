@@ -692,7 +692,8 @@ code.i {
   pointer-events: none;
 }
 .b.frontmatter,
-.b.source {
+.b.source,
+.b.references {
   font-family: var(--font-mono);
   font-size: 0.78em;
   line-height: 1.5;

@@ -117,6 +117,9 @@ pub enum BlockKind {
     /// `@source(id, key=value, …)`: a work the document cites, declared at
     /// its start. It shows nothing where it stands.
     Source(Source),
+    /// `@references()` on a line of its own: where the cited sources are
+    /// listed.
+    References,
 }
 
 /// A source a citation names, and what it adds (`page="12"`).

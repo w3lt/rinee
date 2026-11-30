@@ -342,6 +342,7 @@ impl Renderer<'_> {
             BlockKind::ThematicBreak => "hr".to_owned(),
             BlockKind::PageBreak => "pagebreak".to_owned(),
             BlockKind::Source(_) => "source".to_owned(),
+            BlockKind::References => "references".to_owned(),
         };
         let num = self.res.number(b.span.start);
         let extra = match (&b.kind, &num) {
@@ -358,7 +359,10 @@ impl Renderer<'_> {
         };
         // Code and math are not prose to spell-check.
         let spell = match b.kind {
-            BlockKind::CodeBlock { .. } | BlockKind::MathBlock { .. } | BlockKind::Source(_) => " spellcheck=\"false\"",
+            BlockKind::CodeBlock { .. }
+            | BlockKind::MathBlock { .. }
+            | BlockKind::Source(_)
+            | BlockKind::References => " spellcheck=\"false\"",
             _ => "",
         };
         let _ = write!(self.out, "<{tag} class=\"{base} {class}{}\"{extra}{spell}>", self.on(&b.span));
@@ -444,7 +448,7 @@ impl Renderer<'_> {
             }
             BlockKind::ThematicBreak | BlockKind::PageBreak => self.run(b.span.clone(), "rule"),
             // As written.
-            BlockKind::Source(_) => self.run(b.span.clone(), "src"),
+            BlockKind::Source(_) | BlockKind::References => self.run(b.span.clone(), "src"),
         }
         let _ = write!(self.out, "</{tag}>");
     }
