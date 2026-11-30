@@ -1838,6 +1838,28 @@ try {
     console.log(ok ? "  ok  a sidebar's edge drags to another width, remembered, or hides it" : `FAIL  sidebar width (${[w0, dragged, saved, arrowed, reset, narrowest, dimmed, hidden, reopened]})`);
   }
   {
+    // View › Sources lists the declared sources; the search narrows them,
+    // and one clicked takes the caret to its declaration.
+    await reloadApp();
+    await load("@source(knuth, type=book, title=\"The TeXbook\", year=1984)\n@source(lamport, type=book, title=\"LaTeX\")\n\nSee @cite(knuth).\n\n@references()", 0);
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_sources" })`);
+    await sleep(100);
+    const items = () => evaluate("[...document.querySelectorAll('.source-item')].map(i => i.textContent).join(' / ')");
+    const listed = await items();
+    const remembered = await evaluate("localStorage.getItem('rinee.sources')");
+    await evaluate(`(i => { i.value = "lat"; i.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector(".sources-search"))`);
+    await sleep(50);
+    const searched = await items();
+    await evaluate("document.querySelector('.source-item').click()");
+    await sleep(50);
+    const sel = await evaluate("Array.from(wasmBindings.rinee_selection()).join()");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_sources" })`);
+    const ok = listed === "knuthThe TeXbook, 1984. / lamportnot citedLaTeX." && remembered === "1"
+      && searched === "lamportnot citedLaTeX." && sel === "58,58";
+    results.push(ok);
+    console.log(ok ? "  ok  the Sources panel lists, searches and goes to sources" : `FAIL  sources panel (${JSON.stringify([listed, remembered, searched, sel])})`);
+  }
+  {
     // In a narrow window the sidebars give way, the document keeping room.
     await reloadApp();
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); __listeners["menu"][0]({ payload: "toggle_outline" })`);

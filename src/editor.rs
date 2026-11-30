@@ -39,6 +39,8 @@ pub struct Status {
     /// How many errors and warnings the document has.
     pub errors: usize,
     pub warnings: usize,
+    /// The declared sources, for the Sources panel.
+    pub sources: Vec<rinee_core::sources::Listed>,
 }
 
 /// Labels offered while typing a reference, and where to show them.
@@ -747,6 +749,7 @@ impl Editor {
             let diagnostics = self.all_diagnostics();
             let errors = diagnostics.iter().filter(|d| d.is_error()).count();
             f(Status {
+                sources: rinee_core::sources::listed(self.buf.text(), &self.doc),
                 errors,
                 warnings: diagnostics.len() - errors,
                 completion,
