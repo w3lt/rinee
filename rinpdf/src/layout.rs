@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use crate::doc::{Align, Block, Document, Inline, Paper, Table};
+use crate::doc::{Align, Block, Document, Inline, Length, Paper, Table};
 use crate::font::{Font, FontError, Fonts, Shaped, Used};
 use crate::pdf::{self, FontFile, ImageFile, Info, Link, Mark, Page, Target, hex, num};
 
@@ -539,9 +539,9 @@ impl Layout {
                 self.paragraph(content, &Style::new(Font::Bold, size), Align::Left);
                 self.gap(size * 0.4);
             }
-            Block::Figure { path, image, caption } => {
+            Block::Figure { path, image, width, height, caption } => {
                 match image.as_deref().and_then(crate::image::read) {
-                    Some(file) => self.picture(file),
+                    Some(file) => self.picture(file, *width, *height),
                     // A figure without its image shows where it is.
                     None => {
                         self.text_line(&format!("[{path}]"), &Style::new(Font::Mono, self.mono), Align::Center);
@@ -707,10 +707,21 @@ impl Layout {
 
     /// Draws an image, centered: its pixels at 96 an inch, made smaller to
     /// fit the column, and a page with a caption under it.
-    fn picture(&mut self, file: ImageFile) {
+    fn picture(&mut self, file: ImageFile, width: Option<Length>, height: Option<Length>) {
         let (w, h) = (file.width as f32 * 0.75, file.height as f32 * 0.75);
+        let column = self.right - self.left;
+        let length = |l: Length| match l {
+            Length::Points(p) => p,
+            Length::Percent(p) => p / 100.0 * column,
+        };
+        let (w, h) = match (width.map(length), height.map(length)) {
+            (Some(sw), Some(sh)) => (sw, sh),
+            (Some(sw), None) => (sw, h * sw / w),
+            (None, Some(sh)) => (w * sh / h, sh),
+            (None, None) => (w, h),
+        };
         let room = self.top() - MARGIN_Y - 2.0 * self.body * LEADING;
-        let scale = ((self.right - self.left) / w).min(room / h).min(1.0);
+        let scale = (column / w).min(room / h).min(1.0);
         let (w, h) = (w * scale, h * scale);
         let top = self.advance(h);
         let x = (self.left + self.right - w) / 2.0;
@@ -1171,6 +1182,35 @@ mod tests {
         let spaces = files[0].text.iter().filter(|(_, t)| t == " ").count();
         assert_eq!(spaces, 1);
         assert_eq!(l.page.content.matches("] TJ").count(), 2, "the space ends the first word's glyphs");
+    }
+
+    #[test]
+    fn a_picture_takes_the_size_it_is_given_within_the_column() {
+        let drawn = |width, height| {
+            let mut l = Layout::new(A4);
+            let file = ImageFile {
+                width: 200,
+                height: 100,
+                color: "/DeviceGray",
+                decode: None,
+                jpeg: false,
+                data: vec![0; 200 * 100],
+                alpha: None,
+            };
+            l.picture(file, width, height);
+            let at = l.page.content.find(" cm /Im1").unwrap();
+            let size: Vec<f32> = l.page.content[2..at].split(' ').map(|n| n.parse().unwrap()).collect();
+            (size[0], size[3])
+        };
+        let column = A4.0 - 2.0 * MARGIN_X;
+        assert_eq!(drawn(None, None), (150.0, 75.0), "its pixels at 96 an inch");
+        assert_eq!(drawn(Some(Length::Points(60.0)), None), (60.0, 30.0));
+        assert_eq!(drawn(None, Some(Length::Points(60.0))), (120.0, 60.0));
+        assert_eq!(drawn(Some(Length::Points(10.0)), Some(Length::Points(20.0))), (10.0, 20.0));
+        let half = drawn(Some(Length::Percent(50.0)), None).0;
+        assert!((half - column / 2.0).abs() < 0.01, "{half}");
+        let all = drawn(Some(Length::Percent(200.0)), None).0;
+        assert!((all - column).abs() < 0.01, "no wider than the column: {all}");
     }
 
     #[test]
