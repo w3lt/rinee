@@ -10,9 +10,10 @@ use std::sync::{Arc, OnceLock};
 
 use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
 use read_fonts::TableProvider;
-use read_fonts::model::Font as Face;
+use read_fonts::model::{Blob, Font as Face};
 use subsetter::GlyphRemapper;
 
+use crate::doc::Family;
 use crate::pdf::{Descriptor, FontFile};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -98,11 +99,49 @@ impl Font {
     }
 }
 
+/// A font file's bytes: bundled with rinpdf, or the document's own.
+#[derive(Clone)]
+enum Bytes {
+    Bundled(&'static [u8]),
+    Own(Arc<Vec<u8>>),
+}
+
+impl Bytes {
+    fn get(&self) -> &[u8] {
+        match self {
+            Self::Bundled(b) => b,
+            Self::Own(b) => b,
+        }
+    }
+}
+
+/// Why a document's own font can't set it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FontError {
+    /// A face's file isn't a font rinpdf reads.
+    Unreadable { family: String, style: &'static str },
+    /// The document uses a face the family lacks.
+    Missing { family: String, style: &'static str },
+}
+
+impl std::fmt::Display for FontError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable { family, style } => write!(f, "The {style} face of the font “{family}” can't be read."),
+            Self::Missing { family, style } => {
+                write!(f, "The font “{family}” has no {style} face, which the document uses.")
+            }
+        }
+    }
+}
+
+impl std::error::Error for FontError {}
+
 /// A face of a font file, read: the file, which of its faces (a collection
 /// has several), and its PostScript name.
 #[derive(Clone)]
 struct Loaded {
-    bytes: &'static [u8],
+    bytes: Bytes,
     index: u32,
     face: Face,
     name: String,
@@ -113,6 +152,9 @@ struct Loaded {
 #[derive(Clone)]
 pub struct Fonts {
     faces: Arc<[Loaded; 7]>,
+    /// The text's family, if the document brings it, and which of its
+    /// faces it lacks (bundled ones stand in, so long as nothing uses them).
+    family: Option<(String, [bool; 4])>,
 }
 
 impl Default for Fonts {
@@ -121,8 +163,9 @@ impl Default for Fonts {
         static BUNDLED: OnceLock<Fonts> = OnceLock::new();
         BUNDLED
             .get_or_init(|| Fonts {
+                family: None,
                 faces: Arc::new(Font::ALL.map(|f| Loaded {
-                    bytes: f.bundled(),
+                    bytes: Bytes::Bundled(f.bundled()),
                     index: 0,
                     face: Face::new(f.bundled(), 0).expect("a bundled font"),
                     name: f.bundled_name().to_owned(),
@@ -133,6 +176,35 @@ impl Default for Fonts {
 }
 
 impl Fonts {
+    /// The bundled fonts, with `family` for the text.
+    pub fn with_text(family: &Family) -> Result<Self, FontError> {
+        let mut faces = (*Self::default().faces).clone();
+        let mut missing = [false; 4];
+        let files = [&family.regular, &family.bold, &family.italic, &family.bold_italic];
+        for (i, file) in files.into_iter().enumerate() {
+            let Some(file) = file else {
+                missing[i] = true;
+                continue;
+            };
+            let unreadable = || FontError::Unreadable { family: family.name.clone(), style: STYLES[i] };
+            let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = file.data.clone();
+            let face = Face::new(Blob::from(shared), file.index).ok_or_else(unreadable)?;
+            let name = postscript_name(&face).unwrap_or_else(|| format!("{}-{}", ascii(&family.name), STYLES[i]));
+            faces[i] = Loaded { bytes: Bytes::Own(file.data.clone()), index: file.index, face, name };
+        }
+        Ok(Self { faces: Arc::new(faces), family: Some((family.name.clone(), missing)) })
+    }
+
+    /// Fails if the document uses a face of its own family that the family
+    /// lacks.
+    pub fn check(&self, used: &Used) -> Result<(), FontError> {
+        let Some((family, missing)) = &self.family else { return Ok(()) };
+        match used.fonts.keys().find(|&&f| (f as usize) < 4 && missing[f as usize]) {
+            Some(&f) => Err(FontError::Missing { family: family.clone(), style: STYLES[f as usize] }),
+            None => Ok(()),
+        }
+    }
+
     /// `text` in pieces, each with the font that sets it: this one, or its
     /// fallback for the characters this one lacks and the fallback has. A
     /// combining mark or a space goes with what comes before it.
@@ -248,6 +320,21 @@ impl Fonts {
     }
 }
 
+/// The text faces' styles, in [`Font`]'s order.
+const STYLES: [&str; 4] = ["regular", "bold", "italic", "bold italic"];
+
+/// The face's PostScript name, as a PDF names fonts: printable ASCII, no
+/// spaces.
+fn postscript_name(face: &Face) -> Option<String> {
+    let name = face.names().get(read_fonts::types::NameId::POSTSCRIPT_NAME)?.english_or_first()?;
+    let name = ascii(&name.name().to_string());
+    (!name.is_empty()).then_some(name)
+}
+
+fn ascii(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_graphic() && !"[](){}<>/%#".contains(*c)).collect()
+}
+
 /// Whether `c` is a combining mark, drawn over or under the character
 /// before it.
 fn is_mark(c: char) -> bool {
@@ -316,7 +403,7 @@ impl Used {
             .iter()
             .map(|(&font, used)| {
                 let loaded = &fonts.faces[font as usize];
-                let data = subsetter::subset(loaded.bytes, loaded.index, &used.glyphs).expect("a font subsets");
+                let data = subsetter::subset(loaded.bytes.get(), loaded.index, &used.glyphs).expect("a font subsets");
                 let originals: Vec<u16> = used.glyphs.remapped_gids().collect();
                 FontFile {
                     resource: font.resource(),
