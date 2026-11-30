@@ -648,9 +648,21 @@ fn latex_symbol(e: &Entry) -> String {
 pub(crate) fn to_pdf(src: &str, display: bool) -> rinpdf::doc::Formula {
     use rinpdf::doc::Formula;
     let parsed = rinc::math::parse(src, mode(display));
-    let set = match parsed.formula.lines.as_slice() {
-        [line] if parsed.is_ok() => pdf(&line.expr),
-        _ => None,
+    let lines = &parsed.formula.lines;
+    let set = match lines.as_slice() {
+        _ if !parsed.is_ok() => None,
+        [line] => pdf(&line.expr),
+        // Lined up at their first relations if one continues another, as
+        // the Typst export has them.
+        _ if lines.iter().any(|l| l.continues) => {
+            let parts = |l: &rinc::math::ast::Line| {
+                let (mut left, mut right) = (Vec::new(), Vec::new());
+                pdf_aligned(&l.expr, &mut left, &mut right)?;
+                Some((rinpdf::doc::Math::Row(left), rinpdf::doc::Math::Row(right)))
+            };
+            lines.iter().map(parts).collect::<Option<_>>().map(rinpdf::doc::Math::Aligned)
+        }
+        _ => lines.iter().map(|l| pdf(&l.expr)).collect::<Option<_>>().map(rinpdf::doc::Math::Lines),
     };
     set.map_or_else(|| Formula::Written(src.split_whitespace().collect::<Vec<_>>().join(" ")), Formula::Set)
 }
@@ -817,6 +829,35 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
     })
 }
 
+/// `e` in two parts, `left` of its first relation and `right` from it on:
+/// the relation of its outermost chain of relations, or of its first item
+/// if that is a list. Whether it has one.
+fn pdf_aligned(e: &Expr, left: &mut Vec<rinpdf::doc::Math>, right: &mut Vec<rinpdf::doc::Math>) -> Option<bool> {
+    use rinpdf::doc::{Math, Variant};
+    let ExprKind::Infix { first, rest } = &e.kind else {
+        left.push(pdf(e)?);
+        return Some(false);
+    };
+    let class = rest.first().map(|(op, _)| op.entry.class);
+    let aligns = matches!(class, Some(Class::Relation | Class::Arrow));
+    let mut placed = match first {
+        None => false,
+        Some(f) if aligns || class == Some(Class::Separator) => pdf_aligned(f, left, right)?,
+        Some(f) => {
+            left.push(pdf(f)?);
+            false
+        }
+    };
+    for (op, x) in rest {
+        placed |= aligns;
+        let side = if placed { &mut *right } else { &mut *left };
+        let text = op.entry.text.to_owned();
+        side.push(Math::Atom { text, class: pdf_class(op.entry.class)?, variant: Variant::Upright });
+        side.push(pdf(x)?);
+    }
+    Some(placed)
+}
+
 /// `m` with its letters and digits in `variant`'s alphabet.
 fn restyle(m: rinpdf::doc::Math, variant: rinpdf::doc::Variant) -> rinpdf::doc::Math {
     use rinpdf::doc::{Class as C, Math};
@@ -839,6 +880,10 @@ fn restyle(m: rinpdf::doc::Math, variant: rinpdf::doc::Variant) -> rinpdf::doc::
         Math::Accent { accent, base } => Math::Accent { accent, base: boxed(base) },
         Math::Stack { top, bottom } => Math::Stack { top: boxed(top), bottom: boxed(bottom) },
         Math::Table { rows, align } => Math::Table { rows: rows.into_iter().map(all).collect(), align },
+        Math::Lines(lines) => Math::Lines(all(lines)),
+        Math::Aligned(lines) => {
+            Math::Aligned(lines.into_iter().map(|(a, b)| (restyle(a, variant), restyle(b, variant))).collect())
+        }
         other => other,
     }
 }
@@ -971,6 +1016,11 @@ mod tests {
             ]
         );
         assert_eq!(to_pdf("a  +\n b ^", true), Formula::Written("a + b ^".into()), "an error");
+        let Formula::Set(Math::Aligned(lines)) = to_pdf("a = b\n  = c\nd -> e", true) else { panic!() };
+        let texts: Vec<(String, String)> = lines.iter().map(|(l, r)| (l.text(), r.text())).collect();
+        assert_eq!(texts, [("a".into(), "=b".into()), ("".into(), "=c".into()), ("d".into(), "→e".into())]);
+        let Formula::Set(Math::Lines(lines)) = to_pdf("a = b\nc = d", true) else { panic!() };
+        assert_eq!(lines.len(), 2);
         let text = |src| match to_pdf(src, false) {
             Formula::Set(f) => f.text(),
             Formula::Written(w) => panic!("{w}"),

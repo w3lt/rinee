@@ -161,6 +161,12 @@ pub enum Math {
     /// Rows of cells in columns, as a matrix's or a case's; each cell
     /// aligned in its column, left or centered.
     Table { rows: Vec<Vec<Math>>, align: Align },
+    /// Lines of a displayed formula, one under another, each centered.
+    Lines(Vec<Math>),
+    /// Lines of a displayed formula lined up: each line's first part ends
+    /// where the others' do, and its second part, which starts with a
+    /// relation, starts there.
+    Aligned(Vec<(Math, Math)>),
 }
 
 impl Math {
@@ -186,6 +192,8 @@ impl Math {
             Self::Space(_) => " ".into(),
             Self::Text(text) => text.clone(),
             Self::Accent { accent, base } => format!("{}{accent}", base.operand()),
+            Self::Lines(lines) => lines.iter().map(Self::text).collect::<Vec<_>>().join("\n"),
+            Self::Aligned(lines) => lines.iter().map(|(a, b)| a.text() + &b.text()).collect::<Vec<_>>().join("\n"),
             Self::Stack { top, bottom } => format!("{}¦{}", top.operand(), bottom.operand()),
             Self::Table { rows, .. } => {
                 let row = |r: &Vec<Math>| r.iter().map(Self::text).collect::<Vec<_>>().join(", ");
