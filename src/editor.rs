@@ -470,6 +470,52 @@ impl Editor {
         self.after_edit();
     }
 
+    /// Where the source `id` is declared.
+    fn source_span(&mut self, id: &str) -> Option<std::ops::Range<usize>> {
+        self.parse();
+        let listed = rinee_core::sources::listed(self.buf.text(), &self.doc, &[]);
+        listed.into_iter().find(|s| s.id == id).map(|s| s.span)
+    }
+
+    /// Declares a source as `declaration` writes it: in place of the
+    /// source `id`'s declaration, or, without an id, after the other
+    /// sources. One undoable edit, the caret kept where it was in the text;
+    /// false if no source `id` is declared.
+    pub fn set_source(&mut self, id: Option<&str>, declaration: &str) -> bool {
+        self.sync_selection();
+        let edit = match id {
+            Some(id) => match self.source_span(id) {
+                Some(span) => (span, declaration.to_owned()),
+                None => return false,
+            },
+            None => {
+                self.parse();
+                rinee_core::sources::insertion(self.buf.text(), &self.doc, declaration)
+            }
+        };
+        rinee_core::sources::apply(&mut self.buf, edit);
+        self.render();
+        self.notify();
+        true
+    }
+
+    /// Removes the source `id`'s declaration, as one undoable edit.
+    pub fn remove_source(&mut self, id: &str) {
+        self.sync_selection();
+        let Some(span) = self.source_span(id) else { return };
+        let range = rinee_core::sources::removal(self.buf.text(), span);
+        rinee_core::sources::apply(&mut self.buf, (range, String::new()));
+        self.render();
+        self.notify();
+    }
+
+    /// Selects the source `id`'s declaration and shows it.
+    pub fn go_to_source(&mut self, id: &str) {
+        let Some(span) = self.source_span(id) else { return };
+        self.go_to(span.start);
+        self.select(span.start, span.end);
+    }
+
     /// Inserts the block template `name` (see `rinee_core::templates`)
     /// after the caret's block, with the caret inside it.
     pub fn insert_template(&mut self, name: &str) {
@@ -749,7 +795,7 @@ impl Editor {
             let diagnostics = self.all_diagnostics();
             let errors = diagnostics.iter().filter(|d| d.is_error()).count();
             f(Status {
-                sources: rinee_core::sources::listed(self.buf.text(), &self.doc),
+                sources: rinee_core::sources::listed(self.buf.text(), &self.doc, &self.diagnostics),
                 errors,
                 warnings: diagnostics.len() - errors,
                 completion,

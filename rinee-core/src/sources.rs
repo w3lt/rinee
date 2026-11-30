@@ -5,7 +5,10 @@
 
 use std::ops::Range;
 
+use rinc::Diagnostic;
+
 use crate::ast::{BlockKind, Document, InlineKind, each_inline, plain_text};
+use crate::buffer::{Buffer, EditKind, Selection};
 
 /// What a new source starts as.
 pub const TEMPLATE: &str = "@source(id, type=book, title=\"\")";
@@ -22,6 +25,8 @@ pub struct Listed {
     pub entry: String,
     /// Whether the document cites it.
     pub cited: bool,
+    /// What is wrong in its declaration.
+    pub errors: Vec<String>,
 }
 
 impl Listed {
@@ -32,8 +37,9 @@ impl Listed {
     }
 }
 
-/// The document's sources, in the order declared.
-pub fn listed(src: &str, doc: &Document) -> Vec<Listed> {
+/// The document's sources, in the order declared, with the errors of
+/// `diagnostics` in each.
+pub fn listed(src: &str, doc: &Document, diagnostics: &[Diagnostic]) -> Vec<Listed> {
     let mut cited: Vec<&str> = Vec::new();
     each_inline(&doc.blocks, &mut |i| {
         if let InlineKind::Cite(items) = &i.kind {
@@ -49,6 +55,11 @@ pub fn listed(src: &str, doc: &Document) -> Vec<Listed> {
             declaration: src[b.span.clone()].to_owned(),
             entry: plain_text(&crate::cite::entry(doc, s)),
             cited: cited.contains(&s.id.as_str()),
+            errors: diagnostics
+                .iter()
+                .filter(|d| d.is_error() && b.span.start <= d.span.start && d.span.end <= b.span.end)
+                .map(|d| d.message.clone())
+                .collect(),
         });
     });
     out
@@ -79,6 +90,20 @@ pub fn removal(src: &str, span: Range<usize>) -> Range<usize> {
     span.start..end
 }
 
+/// Makes `edit` as one undoable change, the selection kept where it was
+/// in the text around it (at the edit's start, if it was inside).
+pub fn apply(buf: &mut Buffer, (range, text): (Range<usize>, String)) {
+    let map = |pos: usize| match pos {
+        p if p <= range.start => p,
+        p if p >= range.end => p - range.len() + text.len(),
+        _ => range.start,
+    };
+    let sel = buf.selection();
+    let after = Selection::new(map(sel.anchor), map(sel.head));
+    buf.replace_with_selection(range.clone(), &text, after, EditKind::Other);
+    buf.break_undo_group();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,12 +119,37 @@ mod tests {
     fn sources_are_listed_with_their_entry() {
         let src = "@source(b, type=book, title=\"Beta\",\n  year=2001)\n@source(a, type=misc, title=\"Alpha\")\n\nSee @cite(a).";
         let doc = crate::parse(src);
-        let listed = listed(src, &doc);
+        let listed = listed(src, &doc, &crate::diagnostics::check(&doc));
         let shown: Vec<(&str, &str, bool)> =
             listed.iter().map(|l| (l.id.as_str(), l.entry.as_str(), l.cited)).collect();
         assert_eq!(shown, [("b", "Beta, 2001.", false), ("a", "“Alpha.”", true)]);
         assert_eq!(listed[0].declaration, "@source(b, type=book, title=\"Beta\",\n  year=2001)");
         assert!(listed[0].matches("BET") && listed[0].matches("2001") && !listed[0].matches("alpha"));
+        assert!(listed.iter().all(|l| l.errors.is_empty()));
+    }
+
+    #[test]
+    fn a_source_has_its_errors() {
+        let src = "@source(a, type=novel)\n\n@cite(a)";
+        let doc = crate::parse(src);
+        let listed = listed(src, &doc, &crate::diagnostics::check(&doc));
+        assert_eq!(listed[0].errors, ["the source `a` has no `title`", "`novel` isn't a type of work"]);
+    }
+
+    #[test]
+    fn an_edit_keeps_the_selection_where_it_was() {
+        let mut buf = Buffer::new("@source(a, type=book, title=\"A\")\n\nText here.");
+        buf.set_selection(Selection::new(37, 41));
+        apply(&mut buf, (8..9, "alpha".to_owned()));
+        assert_eq!(buf.text(), "@source(alpha, type=book, title=\"A\")\n\nText here.");
+        assert_eq!(buf.selection(), Selection::new(41, 45));
+        apply(&mut buf, (0..10, String::new()));
+        assert_eq!(buf.selection(), Selection::new(31, 35));
+        buf.set_selection(Selection::caret(3));
+        apply(&mut buf, (0..5, "x".to_owned()));
+        assert_eq!(buf.selection(), Selection::caret(0));
+        buf.undo();
+        assert_eq!(buf.text(), "pha, type=book, title=\"A\")\n\nText here.");
     }
 
     #[test]
@@ -126,7 +176,7 @@ mod tests {
     fn removing_a_source_takes_its_lines() {
         let src = "@source(a, type=book,\n  title=\"A\")\n@source(b, type=book, title=\"B\")\n\nText.";
         let doc = crate::parse(src);
-        let listed = listed(src, &doc);
+        let listed = listed(src, &doc, &[]);
         let gone = removal(src, listed[0].span.clone());
         assert_eq!(edited(src, (gone, String::new())), "@source(b, type=book, title=\"B\")\n\nText.");
     }

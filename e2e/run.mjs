@@ -1839,7 +1839,7 @@ try {
   }
   {
     // View › Sources lists the declared sources; the search narrows them,
-    // and one clicked takes the caret to its declaration.
+    // and one clicked opens to be edited, its Show selecting its declaration.
     await reloadApp();
     await load("@source(knuth, type=book, title=\"The TeXbook\", year=1984)\n@source(lamport, type=book, title=\"LaTeX\")\n\nSee @cite(knuth).\n\n@references()", 0);
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_sources" })`);
@@ -1852,12 +1852,54 @@ try {
     const searched = await items();
     await evaluate("document.querySelector('.source-item').click()");
     await sleep(50);
+    const opened = await evaluate("document.querySelector('.source-text')?.value");
+    await evaluate("document.querySelector('.source-goto').click()");
+    await sleep(50);
     const sel = await evaluate("Array.from(wasmBindings.rinee_selection()).join()");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_sources" })`);
     const ok = listed === "knuthThe TeXbook, 1984. / lamportnot citedLaTeX." && remembered === "1"
-      && searched === "lamportnot citedLaTeX." && sel === "58,58";
+      && searched === "lamportnot citedLaTeX." && opened === "@source(lamport, type=book, title=\"LaTeX\")" && sel === "58,100";
     results.push(ok);
-    console.log(ok ? "  ok  the Sources panel lists, searches and goes to sources" : `FAIL  sources panel (${JSON.stringify([listed, remembered, searched, sel])})`);
+    console.log(ok ? "  ok  the Sources panel lists, searches and goes to sources" : `FAIL  sources panel (${JSON.stringify([listed, remembered, searched, opened, sel])})`);
+  }
+  {
+    // The Sources panel edits, adds and removes declarations, each one
+    // undoable edit that keeps the caret where it was.
+    await reloadApp();
+    const doc = "@source(a, type=book, title=\"A\")\n\nSee @cite(a) and more.";
+    await load(doc);
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_sources" })`);
+    await sleep(100);
+    const text = () => evaluate("wasmBindings.rinee_text()");
+    const write = (t) => evaluate(`(a => { a.value = ${JSON.stringify(t)}; a.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector(".source-text"))`);
+    const click = async (sel, i = 0) => { await evaluate(`document.querySelectorAll(${JSON.stringify(sel)})[${i}].click()`); await sleep(50); };
+    await click(".source-item");
+    await write("@source(a, type=book, title=\"Alpha\")");
+    await click(".source-save");
+    const edited = await text();
+    const caret = await evaluate("Array.from(wasmBindings.rinee_selection()).join()");
+    await click(".sources-add");
+    const template = await evaluate("(a => [a.value, a.selectionStart, a.selectionEnd].join())(document.querySelector('.source-text'))");
+    await write("@source(b, type=novel, title=\"B\")");
+    await key("Enter", { cmd: true });
+    await sleep(50);
+    const added = await text();
+    const errors = await evaluate("[...document.querySelectorAll('.source-errors li')].map(li => li.textContent).join()");
+    await click(".source-item", 1);
+    await click(".source-remove");
+    const removed = await text();
+    await evaluate(`__listeners["menu"][0]({ payload: "undo" })`);
+    await sleep(50);
+    const undone = await text();
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_sources" })`);
+    const alpha = "@source(a, type=book, title=\"Alpha\")";
+    const b = "@source(b, type=novel, title=\"B\")";
+    const ok = edited === `${alpha}\n\nSee @cite(a) and more.` && caret === `${doc.length + 4},${doc.length + 4}`
+      && template === "@source(id, type=book, title=\"\"),8,10"
+      && added === `${alpha}\n${b}\n\nSee @cite(a) and more.` && errors === "`novel` isn't a type of work"
+      && removed === edited && undone === added;
+    results.push(ok);
+    console.log(ok ? "  ok  the Sources panel edits, adds and removes sources" : `FAIL  sources editing (${JSON.stringify([edited, caret, template, added, errors, removed, undone])})`);
   }
   {
     // In a narrow window the sidebars give way, the document keeping room.
