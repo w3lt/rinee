@@ -134,6 +134,37 @@ mod tests {
     }
 
     #[test]
+    fn the_font_size_sets_the_text_and_what_goes_with_it() {
+        let blocks = vec![
+            Block::Heading { level: 1, content: text("One") },
+            Block::Paragraph(text("Text.")),
+            Block::Code("code".into()),
+        ];
+        let doc = Document { font_size: Some(22.0), blocks, ..Document::default() };
+        let content = streams(&pdf(&doc));
+        // The text, a first-level heading and code, twice their usual size.
+        for size in [" 22 Tf", " 36 Tf", " 18 Tf"] {
+            assert!(content.contains(size), "{size}");
+        }
+        assert!(!content.contains(" 11 Tf"));
+    }
+
+    #[test]
+    fn the_abstract_goes_under_the_title() {
+        let doc = Document {
+            title: Some("T".into()),
+            abstract_: Some(("Résumé".into(), text("Briefly."))),
+            blocks: vec![Block::Paragraph(text("Body."))],
+            ..Document::default()
+        };
+        let content = streams(&pdf(&doc));
+        // The title, the heading (bold), its text (smaller), then the body.
+        let sizes: Vec<&str> =
+            content.match_indices(" Tf").map(|(i, _)| &content[content[..i].rfind('/').unwrap()..i]).collect();
+        assert_eq!(&sizes[..4], ["/F2 20", "/F2 11", "/F1 10.12", "/F1 11"]);
+    }
+
+    #[test]
     fn long_text_flows_onto_more_pages() {
         let doc = Document { blocks: vec![Block::Paragraph(text(&"word ".repeat(20_000)))], ..Document::default() };
         let text = String::from_utf8_lossy(&pdf(&doc)).into_owned();

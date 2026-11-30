@@ -7,7 +7,15 @@ pub struct Document {
     pub subtitle: Option<String>,
     pub author: Option<String>,
     pub date: Option<String>,
+    /// Under the title: its heading ("Abstract", in the document's
+    /// language) and text.
+    pub abstract_: Option<(String, Vec<Inline>)>,
+    /// The language the text is in, such as `en` or `pt-BR`.
+    pub lang: Option<String>,
     pub paper: Paper,
+    /// The size of the text, in points (11 if none); headings, code and
+    /// notes are set in proportion.
+    pub font_size: Option<f32>,
     pub blocks: Vec<Block>,
     /// The footnotes, set after the text: `Inline::Note(n)` is the n-th,
     /// counting from 1.

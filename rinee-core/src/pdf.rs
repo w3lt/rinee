@@ -1,11 +1,13 @@
 //! The PDF of a document, set by rinpdf: rinee's tree lowered to rinpdf's
 //! document, numbered as the editor numbers it.
 
+use std::cell::{self, RefCell};
 use std::collections::HashMap;
 
 use rinpdf::doc as pdf;
 
 use crate::ast::*;
+use crate::quotes::{Quoter, Quotes};
 use crate::refs::{self, Numbering};
 
 /// What the PDF takes from outside the document. Without it, figures show
@@ -43,11 +45,17 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
         Some("letter" | "us-letter") => pdf::Paper::Letter,
         _ => pdf::Paper::A4,
     };
+    // As the DOCX reads it: points, from 6 to 24.
+    let font_size = get("fontsize")
+        .and_then(|s| s.trim_end_matches("pt").trim().parse::<f32>().ok())
+        .filter(|s| (6.0..=24.0).contains(s));
     let numbering = refs::numbering(doc);
     let mut defs = HashMap::new();
     footnote_defs(&doc.blocks, &mut defs);
     let slugs = crate::outline::slugs(doc).into_iter().collect();
-    let l = Lower { doc, numbering: &numbering, slugs, res };
+    let quotes = Quotes::for_lang(fm.and_then(|f| f.get("lang")).unwrap_or(""));
+    let quoter = RefCell::new(Quoter::new(quotes));
+    let l = Lower { doc, numbering: &numbering, slugs, res, quotes, quoter, depth: cell::Cell::new(0) };
     // The footnotes in the order the text refers to them.
     let count = numbering.footnotes.values().map(|(n, _)| *n).max().unwrap_or(0);
     let mut notes = vec![Vec::new(); count];
@@ -61,7 +69,14 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
         subtitle: get("subtitle"),
         author: get("author"),
         date: get("date"),
+        // Plain text, as the other exports take it.
+        abstract_: get("abstract").map(|a| {
+            let text = Quoter::new(quotes).text(&a);
+            (crate::locale::of(doc).abstract_.to_owned(), vec![pdf::Inline::Text(text)])
+        }),
+        lang: get("lang"),
         paper,
+        font_size,
         blocks: l.blocks(&doc.blocks),
         notes,
     }
@@ -83,6 +98,11 @@ fn footnote_defs<'a>(blocks: &'a [Block], out: &mut HashMap<&'a str, &'a [Block]
 }
 
 struct Lower<'a> {
+    /// The language's quotes, curled in each paragraph's text as the other
+    /// exports curl them; `depth` is how deep in a paragraph's inlines.
+    quotes: Quotes,
+    quoter: RefCell<Quoter>,
+    depth: cell::Cell<usize>,
     doc: &'a Document,
     numbering: &'a Numbering,
     /// Each heading's slug, a name `#` links use, by where it starts.
@@ -209,17 +229,46 @@ impl Lower<'_> {
     }
 
     fn inlines(&self, inlines: &[Inline]) -> Vec<pdf::Inline> {
-        inlines.iter().map(|i| self.inline(i)).collect()
+        let depth = self.depth.get();
+        if depth == 0 {
+            *self.quoter.borrow_mut() = Quoter::new(self.quotes);
+        }
+        self.depth.set(depth + 1);
+        let out = inlines.iter().map(|i| self.inline(i)).collect();
+        self.depth.set(depth);
+        out
+    }
+
+    /// Notes what comes before the next text, for its quotes.
+    fn skip(&self, before: Option<char>) {
+        self.quoter.borrow_mut().skip(before);
     }
 
     fn inline(&self, i: &Inline) -> pdf::Inline {
         let text = |t: String| pdf::Inline::Text(t);
+        // Formulas, pictures and notes stand as objects before what follows.
+        if matches!(i.kind, InlineKind::Math { .. } | InlineKind::Image { .. } | InlineKind::FootnoteRef(_)) {
+            self.skip(Some('\u{FFFC}'));
+        }
         match &i.kind {
-            InlineKind::Text(t) => text(t.clone()),
-            InlineKind::Escape(c) => text(c.to_string()),
-            InlineKind::SoftBreak => text(" ".into()),
-            InlineKind::HardBreak => pdf::Inline::Break,
-            InlineKind::Code { code, .. } => pdf::Inline::Code(code.clone()),
+            InlineKind::Text(t) => text(self.quoter.borrow_mut().text(t)),
+            // An escaped quote stays straight.
+            InlineKind::Escape(c) => {
+                self.skip(Some(*c));
+                text(c.to_string())
+            }
+            InlineKind::SoftBreak => {
+                self.skip(Some(' '));
+                text(" ".into())
+            }
+            InlineKind::HardBreak => {
+                self.skip(Some('\n'));
+                pdf::Inline::Break
+            }
+            InlineKind::Code { code, .. } => {
+                self.skip(code.chars().last());
+                pdf::Inline::Code(code.clone())
+            }
             InlineKind::Math { math, .. } => pdf::Inline::Math(math.clone()),
             InlineKind::Emph(c) => pdf::Inline::Emph(self.inlines(c)),
             InlineKind::Strong(c) => pdf::Inline::Strong(self.inlines(c)),
@@ -240,10 +289,16 @@ impl Lower<'_> {
             },
             // Images in text are not drawn yet: their alt text stands in.
             InlineKind::Image { alt, .. } => pdf::Inline::Emph(vec![text(alt.clone())]),
-            InlineKind::Ref(label) => match self.numbering.targets.get(label) {
-                Some(t) => pdf::Inline::Ref { target: label.clone(), children: vec![text(t.text.clone())] },
-                None => text(format!("@{label}")),
-            },
+            InlineKind::Ref(label) => {
+                let target = self.numbering.targets.get(label);
+                let read = target.map_or_else(|| format!("@{label}"), |t| t.text.clone());
+                self.skip(read.chars().last());
+                if target.is_some() {
+                    pdf::Inline::Ref { target: label.clone(), children: vec![text(read)] }
+                } else {
+                    text(read)
+                }
+            }
             InlineKind::FootnoteRef(id) => match self.numbering.footnotes.get(id) {
                 Some((n, _)) if *n > 0 => pdf::Inline::Note(*n),
                 _ => text(format!("[^{id}]")),
@@ -263,6 +318,25 @@ mod tests {
 
     fn t(s: &str) -> I {
         I::Text(s.into())
+    }
+
+    #[test]
+    fn the_abstract_has_a_heading_in_the_language() {
+        let doc = lowered("---\nlang: de\nabstract: Kurz \"gesagt\".\n---\n");
+        assert_eq!(doc.abstract_, Some(("Zusammenfassung".into(), vec![t("Kurz „gesagt“.")])));
+        assert_eq!(lowered("---\nabstract:  \n---\n").abstract_, None);
+    }
+
+    #[test]
+    fn quotes_curl_as_the_language_has_them() {
+        let para = |src: &str| match lowered(src).blocks.into_iter().next() {
+            Some(B::Paragraph(p)) => p,
+            b => panic!("{b:?}"),
+        };
+        assert_eq!(para("\"Hi,\" it's 5'.")[0], t("“Hi,” it’s 5′."));
+        assert_eq!(para("---\nlang: de\n---\n\"Ja\" `\"`\\\"")[0], t("„Ja“ "));
+        let p = para("---\nlang: de\n---\n\"Ja\" `\"`\\\"");
+        assert_eq!(p[2], t("\""), "escaped, it stays straight");
     }
 
     #[test]
@@ -302,6 +376,10 @@ mod tests {
                    ![Cat](cat.png){#fig-cat}\n\n$$\nx\n$$ {#eq}\n\n::: theorem Big\nIt holds.\n:::\n";
         let doc = lowered(src);
         assert_eq!(doc.paper, pdf::Paper::Letter);
+        assert_eq!(doc.font_size, None);
+        assert_eq!((doc.lang, lowered("---\nlang: vi\n---\n").lang), (None, Some("vi".into())));
+        assert_eq!(lowered("---\nfontsize: 12pt\n---\n").font_size, Some(12.0));
+        assert_eq!(lowered("---\nfontsize: 40\n---\n").font_size, None, "out of range");
         let blocks: Vec<&B> = doc.blocks.iter().filter(|b| !matches!(b, B::Anchor(_))).collect();
         let r = |target: &str, s: &str| I::Ref { target: target.into(), children: vec![t(s)] };
         assert_eq!(blocks[0], &B::Heading { level: 1, content: vec![t("1 "), t("A")] });
