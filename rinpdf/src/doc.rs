@@ -156,6 +156,11 @@ pub enum Math {
     /// A base and the combining character over it: a hat, a bar, a tilde,
     /// a dot or two, an arrow.
     Accent { accent: char, base: Box<Math> },
+    /// One over the other, without a bar: a binomial's numbers.
+    Stack { top: Box<Math>, bottom: Box<Math> },
+    /// Rows of cells in columns, as a matrix's or a case's; each cell
+    /// aligned in its column, left or centered.
+    Table { rows: Vec<Vec<Math>>, align: Align },
 }
 
 impl Math {
@@ -181,6 +186,11 @@ impl Math {
             Self::Space(_) => " ".into(),
             Self::Text(text) => text.clone(),
             Self::Accent { accent, base } => format!("{}{accent}", base.operand()),
+            Self::Stack { top, bottom } => format!("{}¦{}", top.operand(), bottom.operand()),
+            Self::Table { rows, .. } => {
+                let row = |r: &Vec<Math>| r.iter().map(Self::text).collect::<Vec<_>>().join(", ");
+                rows.iter().map(row).collect::<Vec<_>>().join("; ")
+            }
             Self::Large { text, sub, sup, .. } => {
                 let mut out = text.clone();
                 for (mark, script) in [("_", sub), ("^", sup)] {
