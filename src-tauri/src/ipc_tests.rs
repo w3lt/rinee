@@ -162,6 +162,26 @@ fn export_pdf_draws_the_images_beside_the_document() {
 }
 
 #[test]
+fn export_pdf_sets_the_font_beside_the_document_or_fails() {
+    let (_app, w) = app();
+    let dir = temp_dir("pdf-font");
+    std::fs::create_dir_all(dir.join("fonts")).unwrap();
+    std::fs::write(dir.join("fonts/mono.ttf"), include_bytes!("../../rinpdf/fonts/NotoSansMono-Regular.ttf")).unwrap();
+    let doc = dir.join("doc.md").to_string_lossy().into_owned();
+    let out = dir.join("out.pdf").to_string_lossy().into_owned();
+    let export =
+        |markdown: &str| call(&w, "export_pdf", json!({ "markdown": markdown, "docPath": doc, "outPath": out }));
+    export("---\nfont: Noto Sans Mono\n---\nHi\n").unwrap();
+    let pdf = String::from_utf8_lossy(&std::fs::read(&out).unwrap()).into_owned();
+    assert!(pdf.contains("+NotoSansMono-Regular") && !pdf.contains("STIXTwoText-Regular"));
+    std::fs::remove_file(&out).unwrap();
+    let err = export("---\nfont: Noto Sans Mono\n---\n# Bold\n").unwrap_err();
+    assert!(err.to_string().contains("has no bold face"), "{err}");
+    assert!(!std::path::Path::new(&out).exists(), "no PDF");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn export_docx_writes_a_file() {
     let (_app, w) = app();
     let dir = temp_dir("docx");

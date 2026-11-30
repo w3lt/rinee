@@ -1,19 +1,21 @@
 //! The fonts rinpdf sets text in, bundled with it: STIX Two Text and Noto
 //! Sans Mono, which cover Latin (Vietnamese included), Greek and Cyrillic,
 //! and Noto Serif CJK JP, which sets the Chinese, Japanese and Korean they
-//! lack. Text is shaped by HarfBuzz's rules (harfrust), so it is kerned; a
+//! lack; and STIX Two Math, for formulas. Text is shaped by HarfBuzz's rules (harfrust), so it is kerned; a
 //! character no font has shows as the missing-glyph box. A PDF embeds the
 //! glyphs it uses of each font.
 
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
 use read_fonts::TableProvider;
-use read_fonts::model::Font as Face;
+use read_fonts::model::{Blob, Font as Face};
 use subsetter::GlyphRemapper;
 
+use crate::doc::{FaceFile, Family};
 use crate::pdf::{Descriptor, FontFile};
+use read_fonts::types::NameId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Font {
@@ -25,11 +27,21 @@ pub enum Font {
     /// Noto Serif CJK, for what the others lack.
     CjkRegular,
     CjkBold,
+    /// STIX Two Math, for formulas.
+    Math,
 }
 
 impl Font {
-    pub const ALL: [Font; 7] =
-        [Self::Regular, Self::Bold, Self::Italic, Self::BoldItalic, Self::Mono, Self::CjkRegular, Self::CjkBold];
+    pub const ALL: [Font; 8] = [
+        Self::Regular,
+        Self::Bold,
+        Self::Italic,
+        Self::BoldItalic,
+        Self::Mono,
+        Self::CjkRegular,
+        Self::CjkBold,
+        Self::Math,
+    ];
 
     /// The text face for text that is `bold`, `italic`, both or neither.
     pub fn styled(bold: bool, italic: bool) -> Self {
@@ -49,8 +61,8 @@ impl Font {
         matches!(self, Self::Italic | Self::BoldItalic)
     }
 
-    /// The font's PostScript name.
-    fn base_name(self) -> &'static str {
+    /// The bundled font's PostScript name.
+    fn bundled_name(self) -> &'static str {
         match self {
             Self::Regular => "STIXTwoText-Regular",
             Self::Bold => "STIXTwoText-Bold",
@@ -59,6 +71,7 @@ impl Font {
             Self::Mono => "NotoSansMono-Regular",
             Self::CjkRegular => "NotoSerifCJKjp-Regular",
             Self::CjkBold => "NotoSerifCJKjp-Bold",
+            Self::Math => "STIXTwoMath-Regular",
         }
     }
 
@@ -72,11 +85,12 @@ impl Font {
             Self::Mono => "F5",
             Self::CjkRegular => "F6",
             Self::CjkBold => "F7",
+            Self::Math => "F8",
         }
     }
 
-    /// The font file.
-    fn data(self) -> &'static [u8] {
+    /// The bundled font file.
+    fn bundled(self) -> &'static [u8] {
         match self {
             Self::Regular => include_bytes!("../fonts/STIXTwoText-Regular.ttf"),
             Self::Bold => include_bytes!("../fonts/STIXTwoText-Bold.ttf"),
@@ -85,6 +99,7 @@ impl Font {
             Self::Mono => include_bytes!("../fonts/NotoSansMono-Regular.ttf"),
             Self::CjkRegular => include_bytes!("../fonts/NotoSerifCJKjp-Regular.otf"),
             Self::CjkBold => include_bytes!("../fonts/NotoSerifCJKjp-Bold.otf"),
+            Self::Math => include_bytes!("../fonts/STIXTwoMath-Regular.ttf"),
         }
     }
 
@@ -93,23 +108,154 @@ impl Font {
         match self {
             Self::Regular | Self::Italic | Self::Mono => Some(Self::CjkRegular),
             Self::Bold | Self::BoldItalic => Some(Self::CjkBold),
-            Self::CjkRegular | Self::CjkBold => None,
+            Self::CjkRegular | Self::CjkBold | Self::Math => None,
+        }
+    }
+}
+
+/// A font file's bytes: bundled with rinpdf, or the document's own.
+#[derive(Clone)]
+enum Bytes {
+    Bundled(&'static [u8]),
+    Own(Arc<Vec<u8>>),
+}
+
+impl Bytes {
+    fn get(&self) -> &[u8] {
+        match self {
+            Self::Bundled(b) => b,
+            Self::Own(b) => b,
+        }
+    }
+}
+
+/// Why a document's own font can't set it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FontError {
+    /// A face's file isn't a font rinpdf reads.
+    Unreadable { family: String, style: &'static str },
+    /// The document uses a face the family lacks.
+    Missing { family: String, style: &'static str },
+    /// The font's license doesn't allow embedding it, or only its bitmaps.
+    NotEmbeddable { family: String },
+    /// The font may only be embedded whole, which a face of a collection
+    /// can't be.
+    WholeCollection { family: String },
+}
+
+impl std::fmt::Display for FontError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable { family, style } => write!(f, "The {style} face of the font “{family}” can't be read."),
+            Self::Missing { family, style } => {
+                write!(f, "The font “{family}” has no {style} face, which the document uses.")
+            }
+            Self::NotEmbeddable { family } => write!(f, "The font “{family}” doesn't allow embedding in a PDF."),
+            Self::WholeCollection { family } => {
+                write!(f, "The font “{family}” may only be embedded whole, which can't be done from a font collection.")
+            }
+        }
+    }
+}
+
+impl std::error::Error for FontError {}
+
+/// A face of a font file, read: the file, which of its faces (a collection
+/// has several), and its PostScript name.
+#[derive(Clone)]
+struct Loaded {
+    bytes: Bytes,
+    index: u32,
+    face: Face,
+    name: String,
+    /// Whether its license forbids subsetting it: then it is embedded
+    /// whole, its glyphs numbered as in the font.
+    whole: bool,
+}
+
+/// The faces a document is set in, one for each [`Font`]: the bundled
+/// ones unless the document brings its own. Cloning it is cheap.
+#[derive(Clone)]
+pub struct Fonts {
+    faces: Arc<[Loaded; 8]>,
+    /// The text's family, if the document brings it, and which of its
+    /// faces it lacks (bundled ones stand in, so long as nothing uses them).
+    family: Option<(String, [bool; 4])>,
+}
+
+impl Default for Fonts {
+    /// The bundled fonts.
+    fn default() -> Self {
+        static BUNDLED: OnceLock<Fonts> = OnceLock::new();
+        BUNDLED
+            .get_or_init(|| Fonts {
+                family: None,
+                faces: Arc::new(Font::ALL.map(|f| Loaded {
+                    bytes: Bytes::Bundled(f.bundled()),
+                    index: 0,
+                    face: Face::new(f.bundled(), 0).expect("a bundled font"),
+                    name: f.bundled_name().to_owned(),
+                    whole: false,
+                })),
+            })
+            .clone()
+    }
+}
+
+impl Fonts {
+    /// The bundled fonts, with `family` for the text.
+    pub fn with_text(family: &Family) -> Result<Self, FontError> {
+        let mut faces = (*Self::default().faces).clone();
+        let mut missing = [false; 4];
+        let files = [&family.regular, &family.bold, &family.italic, &family.bold_italic];
+        for (i, file) in files.into_iter().enumerate() {
+            let Some(file) = file else {
+                missing[i] = true;
+                continue;
+            };
+            let unreadable = || FontError::Unreadable { family: family.name.clone(), style: STYLES[i] };
+            let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = file.data.clone();
+            let face = Face::new(Blob::from(shared), file.index).ok_or_else(unreadable)?;
+            // The license's embedding rights (OS/2 fsType): restricted, unless
+            // print-and-preview or editable embedding is allowed too; or bitmaps
+            // only, while rinpdf embeds outlines.
+            let rights = face.tables().os2().map_or(0, |o| o.fs_type());
+            if (rights & 0x2 != 0 && rights & 0xc == 0) || rights & 0x200 != 0 {
+                return Err(FontError::NotEmbeddable { family: family.name.clone() });
+            }
+            let whole = rights & 0x100 != 0;
+            if whole && file.data.starts_with(b"ttcf") {
+                return Err(FontError::WholeCollection { family: family.name.clone() });
+            }
+            let name = postscript_name(&face).unwrap_or_else(|| format!("{}-{}", ascii(&family.name), STYLES[i]));
+            faces[i] = Loaded { bytes: Bytes::Own(file.data.clone()), index: file.index, face, name, whole };
+        }
+        Ok(Self { faces: Arc::new(faces), family: Some((family.name.clone(), missing)) })
+    }
+
+    /// Fails if the document uses a face of its own family that the family
+    /// lacks.
+    pub fn check(&self, used: &Used) -> Result<(), FontError> {
+        let Some((family, missing)) = &self.family else { return Ok(()) };
+        match used.fonts.keys().find(|&&f| (f as usize) < 4 && missing[f as usize]) {
+            Some(&f) => Err(FontError::Missing { family: family.clone(), style: STYLES[f as usize] }),
+            None => Ok(()),
         }
     }
 
     /// `text` in pieces, each with the font that sets it: this one, or its
     /// fallback for the characters this one lacks and the fallback has. A
     /// combining mark or a space goes with what comes before it.
-    pub fn segments(self, text: &str) -> Vec<(&str, Font)> {
-        let own = self.face().charmap();
-        let fallback = self.fallback().map(|f| (f, f.face().charmap()));
+    pub fn segments<'t>(&self, font: Font, text: &'t str) -> Vec<(&'t str, Font)> {
+        let own = self.face(font).charmap();
+        let fallback = font.fallback().map(|f| (f, self.face(f).charmap()));
         let mut out = Vec::new();
         let (mut start, mut current) = (0, None);
         for (i, c) in text.char_indices() {
             let font = match &fallback {
-                _ if is_mark(c) || c.is_whitespace() => current.unwrap_or(self),
+                _ if is_mark(c) || c.is_whitespace() => current.unwrap_or(font),
                 Some((f, map)) if own.map_unicode(c).is_none() && map.map_unicode(c).is_some() => *f,
-                _ => self,
+                _ => font,
             };
             if current != Some(font) {
                 if let Some(cur) = current {
@@ -124,29 +270,36 @@ impl Font {
         out
     }
 
-    fn face(self) -> &'static Face {
-        static FACES: OnceLock<[Face; 7]> = OnceLock::new();
-        let faces = FACES.get_or_init(|| Font::ALL.map(|f| Face::new(f.data(), 0).expect("a bundled font")));
-        &faces[self as usize]
+    pub(crate) fn face(&self, font: Font) -> &Face {
+        &self.faces[font as usize].face
     }
 
     /// Thousandths of the font size in each of the font's units.
-    fn scale(self) -> f32 {
-        1000.0 / f32::from(self.face().units_per_em())
+    fn scale(&self, font: Font) -> f32 {
+        1000.0 / f32::from(self.face(font).units_per_em())
     }
 
     /// The glyphs that set `text`, left to right.
-    pub fn shape(self, text: &str) -> Shaped {
-        let face = self.face();
+    pub fn shape(&self, font: Font, text: &str) -> Shaped {
+        self.shape_with(font, text, &[])
+    }
+
+    /// As [`Self::shape`], with OpenType `features` on.
+    pub fn shape_with(&self, font: Font, text: &str, features: &[harfrust::Feature]) -> Shaped {
+        let face = self.face(font);
         let mut buffer = Buffer::new();
         buffer.push_str(text);
         buffer.guess_segment_properties();
+        // A math font keeps its math features under the math script.
+        if font == Font::Math {
+            buffer.set_script(Some(harfrust::Script::MATH));
+        }
         // Right-to-left scripts are not supported: text is set in the order
         // it is written.
         buffer.set_direction(Direction::LeftToRight);
         // It fails only on a buffer that is already shaped.
-        let _ = harfrust::shape(&ShaperFont::new(face), &mut buffer, ShapeOptions::new());
-        let scale = self.scale();
+        let _ = harfrust::shape(&ShaperFont::new(face), &mut buffer, ShapeOptions::new().features(features));
+        let scale = self.scale(font);
         let infos = buffer.glyph_infos();
         let mut glyphs = Vec::with_capacity(infos.len());
         for (i, (info, pos)) in infos.iter().zip(buffer.glyph_positions()).enumerate() {
@@ -169,25 +322,25 @@ impl Font {
     }
 
     /// How wide `text` is, set at `size` points.
-    pub fn width(self, text: &str, size: f32) -> f32 {
-        self.shape(text).width(size)
+    pub fn width(&self, font: Font, text: &str, size: f32) -> f32 {
+        self.shape(font, text).width(size)
     }
 
     /// The width the font gives `glyph`, in thousandths of the font size.
-    pub fn advance(self, glyph: u16) -> f32 {
-        self.face().glyph_metrics().h_advance(glyph.into()) * self.scale()
+    pub fn advance(&self, font: Font, glyph: u16) -> f32 {
+        self.face(font).glyph_metrics().h_advance(glyph.into()) * self.scale(font)
     }
 
     /// The font's space, which shows nothing but copies as a space.
-    pub fn space(self) -> Glyph {
-        let id = self.face().charmap().map_unicode(' ').map_or(0, |g| g.to_u32() as u16);
-        Glyph { id, advance: self.advance(id), offset: (0.0, 0.0), text: " ".into() }
+    pub fn space(&self, font: Font) -> Glyph {
+        let id = self.face(font).charmap().map_unicode(' ').map_or(0, |g| g.to_u32() as u16);
+        Glyph { id, advance: self.advance(font, id), offset: (0.0, 0.0), text: " ".into() }
     }
 
     /// What the PDF says of the font, in thousandths of the font size.
-    fn descriptor(self) -> Descriptor {
-        let tables = self.face().tables();
-        let scale = self.scale();
+    fn descriptor(&self, font: Font) -> Descriptor {
+        let tables = self.face(font).tables();
+        let scale = self.scale(font);
         let units = |v: i16| f32::from(v) * scale;
         let (head, hhea) = (tables.head().ok(), tables.hhea().ok());
         let bbox = head.map_or([0.0; 4], |h| [h.x_min(), h.y_min(), h.x_max(), h.y_max()].map(units));
@@ -195,12 +348,12 @@ impl Font {
         let italic_angle = tables.post().map_or(0.0, |p| p.italic_angle().to_f32());
         // Fixed-pitch or serif; symbolic (beyond Adobe's Latin set) or
         // not; italic.
-        let mut flags = match self {
-            Self::Mono => 32 | 1,
-            Self::CjkRegular | Self::CjkBold => 4 | 2,
+        let mut flags = match font {
+            Font::Mono => 32 | 1,
+            Font::CjkRegular | Font::CjkBold | Font::Math => 4 | 2,
             _ => 32 | 2,
         };
-        if self.is_italic() {
+        if font.is_italic() {
             flags |= 64;
         }
         Descriptor {
@@ -212,6 +365,77 @@ impl Font {
             cap_height,
         }
     }
+}
+
+impl Family {
+    /// The faces of the family called `name` (as its fonts name it, in any
+    /// case) among `files`, those first preferred: for regular, bold,
+    /// italic and bold italic, the face of the nearest weight, regular
+    /// below 600 and bold above. `None` if no face is of the family.
+    pub fn find(name: &str, files: impl IntoIterator<Item = Arc<Vec<u8>>>) -> Option<Family> {
+        let wanted = words(name);
+        let mut best: [Option<(u16, FaceFile)>; 4] = Default::default();
+        for data in files {
+            let count = match read_fonts::FileRef::new(&data) {
+                Ok(read_fonts::FileRef::Collection(c)) => c.len(),
+                Ok(read_fonts::FileRef::Font(_)) => 1,
+                Err(_) => 0,
+            };
+            for index in 0..count {
+                let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = data.clone();
+                let Some(face) = Face::new(Blob::from(shared), index) else { continue };
+                let names = face.names();
+                let named = [NameId::TYPOGRAPHIC_FAMILY_NAME, NameId::FAMILY_NAME].into_iter().any(|id| {
+                    names
+                        .get(id)
+                        .and_then(|n| n.english_or_first())
+                        .is_some_and(|n| words(&n.name().to_string()) == wanted)
+                });
+                if !named {
+                    continue;
+                }
+                let os2 = face.tables().os2().ok();
+                let weight = os2.as_ref().map_or(400, |o| o.us_weight_class());
+                // Italic or oblique by any of the ways a font says so, as some
+                // forget one.
+                let tables = face.tables();
+                let italic = os2.as_ref().is_some_and(|o| o.fs_selection().bits() & 0x201 != 0)
+                    || tables.head().is_ok_and(|h| h.mac_style().bits() & 0x2 != 0)
+                    || tables.post().is_ok_and(|p| p.italic_angle().to_f32() != 0.0);
+                let bold = weight >= 600;
+                let slot = usize::from(bold) + 2 * usize::from(italic);
+                let off = weight.abs_diff(if bold { 700 } else { 400 });
+                if best[slot].as_ref().is_none_or(|(o, _)| off < *o) {
+                    best[slot] = Some((off, FaceFile { data: data.clone(), index }));
+                }
+            }
+        }
+        if best.iter().all(Option::is_none) {
+            return None;
+        }
+        let [regular, bold, italic, bold_italic] = best.map(|b| b.map(|(_, file)| file));
+        Some(Family { name: name.to_owned(), regular, bold, italic, bold_italic })
+    }
+}
+
+/// A name's words, lowercase: how family names are compared.
+fn words(name: &str) -> Vec<String> {
+    name.split_whitespace().map(str::to_lowercase).collect()
+}
+
+/// The text faces' styles, in [`Font`]'s order.
+const STYLES: [&str; 4] = ["regular", "bold", "italic", "bold italic"];
+
+/// The face's PostScript name, as a PDF names fonts: printable ASCII, no
+/// spaces.
+fn postscript_name(face: &Face) -> Option<String> {
+    let name = face.names().get(NameId::POSTSCRIPT_NAME)?.english_or_first()?;
+    let name = ascii(&name.name().to_string());
+    (!name.is_empty()).then_some(name)
+}
+
+fn ascii(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_graphic() && !"[](){}<>/%#".contains(*c)).collect()
 }
 
 /// Whether `c` is a combining mark, drawn over or under the character
@@ -263,11 +487,13 @@ struct UsedFont {
 
 impl Used {
     /// The number `glyph` of `font` has in the PDF, remembering it and the
-    /// text it shows. The missing-glyph box stands for any character, so it
-    /// shows U+FFFD, the replacement character.
-    pub fn code(&mut self, font: Font, glyph: &Glyph) -> u16 {
+    /// text it shows: its number in the subset, or in the font if `fonts`
+    /// embeds it whole. The missing-glyph box stands for any character, so
+    /// it shows U+FFFD, the replacement character.
+    pub fn code(&mut self, fonts: &Fonts, font: Font, glyph: &Glyph) -> u16 {
         let used = self.fonts.entry(font).or_default();
-        let code = used.glyphs.remap(glyph.id);
+        let subset = used.glyphs.remap(glyph.id);
+        let code = if fonts.faces[font as usize].whole { glyph.id } else { subset };
         if code == 0 {
             used.text.insert(0, "\u{fffd}".into());
         } else if !glyph.text.is_empty() {
@@ -277,17 +503,28 @@ impl Used {
     }
 
     /// The fonts to embed: each one's glyphs that the document uses.
-    pub fn files(&self) -> Vec<FontFile> {
+    pub fn files(&self, fonts: &Fonts) -> Vec<FontFile> {
         self.fonts
             .iter()
             .map(|(&font, used)| {
-                let data = subsetter::subset(font.data(), 0, &used.glyphs).expect("a bundled font subsets");
+                let loaded = &fonts.faces[font as usize];
                 let originals: Vec<u16> = used.glyphs.remapped_gids().collect();
+                let (data, name, widths) = if loaded.whole {
+                    let mut glyphs = originals;
+                    glyphs.sort_unstable();
+                    let widths = glyphs.iter().map(|&g| (g, fonts.advance(font, g))).collect();
+                    (loaded.bytes.get().to_vec(), loaded.name.clone(), widths)
+                } else {
+                    let data =
+                        subsetter::subset(loaded.bytes.get(), loaded.index, &used.glyphs).expect("a font subsets");
+                    let widths = (0..).zip(&originals).map(|(code, &g)| (code, fonts.advance(font, g))).collect();
+                    (data, format!("{}+{}", tag(&originals), loaded.name), widths)
+                };
                 FontFile {
                     resource: font.resource(),
-                    name: format!("{}+{}", tag(&originals), font.base_name()),
-                    descriptor: font.descriptor(),
-                    widths: originals.iter().map(|&g| font.advance(g)).collect(),
+                    name,
+                    descriptor: fonts.descriptor(font),
+                    widths,
                     text: used.text.iter().map(|(&code, text)| (code, text.clone())).collect(),
                     cff: data.starts_with(b"OTTO"),
                     data,
@@ -323,13 +560,13 @@ mod tests {
     fn every_font_loads_and_subsets() {
         let mut used = Used::default();
         for f in Font::ALL {
-            let shaped = f.shape("Aa");
+            let shaped = Fonts::default().shape(f, "Aa");
             assert!(shaped.glyphs.iter().all(|g| g.id != 0), "{f:?}");
             for g in &shaped.glyphs {
-                used.code(f, g);
+                used.code(&Fonts::default(), f, g);
             }
         }
-        let files = used.files();
+        let files = used.files(&Fonts::default());
         assert_eq!(files.len(), Font::ALL.len());
         for file in &files {
             let cjk = file.name.contains("CJK");
@@ -341,18 +578,18 @@ mod tests {
     #[test]
     fn measures_shaped_text() {
         // Noto Sans Mono is 600 thousandths throughout.
-        assert_eq!(Font::Mono.width("Hi", 10.0), 12.0);
-        assert!(Font::Bold.width("Hi", 10.0) > Font::Regular.width("Hi", 10.0));
+        assert_eq!(Fonts::default().width(Font::Mono, "Hi", 10.0), 12.0);
+        assert!(Fonts::default().width(Font::Bold, "Hi", 10.0) > Fonts::default().width(Font::Regular, "Hi", 10.0));
         // Kerning brings A and V closer than their own widths.
-        let av = Font::Regular.shape("AV");
-        assert!(av.glyphs[0].advance < Font::Regular.advance(av.glyphs[0].id));
+        let av = Fonts::default().shape(Font::Regular, "AV");
+        assert!(av.glyphs[0].advance < Fonts::default().advance(Font::Regular, av.glyphs[0].id));
     }
 
     #[test]
     fn sets_vietnamese_greek_and_cyrillic() {
         for text in ["Tiếng Việt: ơ ư ă đ", "Ελληνικά", "Кириллица"] {
             for f in Font::ALL {
-                assert!(f.shape(text).glyphs.iter().all(|g| g.id != 0), "{f:?} {text}");
+                assert!(Fonts::default().shape(f, text).glyphs.iter().all(|g| g.id != 0), "{f:?} {text}");
             }
         }
     }
@@ -360,25 +597,32 @@ mod tests {
     #[test]
     fn cjk_comes_from_the_fallback() {
         assert_eq!(
-            Font::Regular.segments("日本語 and 中文、한국어"),
+            Fonts::default().segments(Font::Regular, "日本語 and 中文、한국어"),
             [("日本語 ", Font::CjkRegular), ("and ", Font::Regular), ("中文、한국어", Font::CjkRegular)]
         );
-        assert_eq!(Font::BoldItalic.segments("x漢"), [("x", Font::BoldItalic), ("漢", Font::CjkBold)]);
         assert_eq!(
-            Font::Mono.segments("a = \"字\""),
+            Fonts::default().segments(Font::BoldItalic, "x漢"),
+            [("x", Font::BoldItalic), ("漢", Font::CjkBold)]
+        );
+        assert_eq!(
+            Fonts::default().segments(Font::Mono, "a = \"字\""),
             [("a = \"", Font::Mono), ("字", Font::CjkRegular), ("\"", Font::Mono)]
         );
-        assert_eq!(Font::Regular.segments("e\u{301}"), [("e\u{301}", Font::Regular)], "a mark stays with its letter");
+        assert_eq!(
+            Fonts::default().segments(Font::Regular, "e\u{301}"),
+            [("e\u{301}", Font::Regular)],
+            "a mark stays with its letter"
+        );
         for text in ["日本語のかなカナ", "中文简体字", "한국어"] {
-            assert!(Font::CjkRegular.shape(text).glyphs.iter().all(|g| g.id != 0), "{text}");
+            assert!(Fonts::default().shape(Font::CjkRegular, text).glyphs.iter().all(|g| g.id != 0), "{text}");
         }
     }
 
     #[test]
     fn a_missing_character_is_the_box_and_keeps_its_text() {
         // Neither font has a private-use character.
-        assert_eq!(Font::Regular.segments("a\u{f8ff}b"), [("a\u{f8ff}b", Font::Regular)]);
-        let glyphs = Font::Regular.shape("a漢b").glyphs;
+        assert_eq!(Fonts::default().segments(Font::Regular, "a\u{f8ff}b"), [("a\u{f8ff}b", Font::Regular)]);
+        let glyphs = Fonts::default().shape(Font::Regular, "a漢b").glyphs;
         assert_eq!(glyphs[1].id, 0);
         let texts: Vec<&str> = glyphs.iter().map(|g| g.text.as_str()).collect();
         assert_eq!(texts, ["a", "漢", "b"]);
@@ -388,7 +632,7 @@ mod tests {
     fn a_cluster_of_glyphs_shows_its_text_once() {
         // e and a combining circumflex and acute: one character's worth of
         // text, however many glyphs set it.
-        let glyphs = Font::Regular.shape("e\u{302}\u{301}x").glyphs;
+        let glyphs = Fonts::default().shape(Font::Regular, "e\u{302}\u{301}x").glyphs;
         let texts: String = glyphs.iter().map(|g| g.text.as_str()).collect();
         assert_eq!(texts, "e\u{302}\u{301}x");
         assert!(glyphs.iter().all(|g| g.id != 0));
@@ -397,25 +641,91 @@ mod tests {
     #[test]
     fn the_box_shows_the_replacement_character() {
         let mut used = Used::default();
-        for g in &Font::Regular.shape("漢字").glyphs {
-            assert_eq!(used.code(Font::Regular, g), 0);
+        for g in &Fonts::default().shape(Font::Regular, "漢字").glyphs {
+            assert_eq!(used.code(&Fonts::default(), Font::Regular, g), 0);
         }
-        assert_eq!(used.files()[0].text, [(0, "\u{fffd}".to_owned())]);
+        assert_eq!(used.files(&Fonts::default())[0].text, [(0, "\u{fffd}".to_owned())]);
     }
 
     #[test]
     fn numbers_glyphs_for_the_subset_from_zero() {
         let mut used = Used::default();
-        let shaped = Font::Regular.shape("abba");
-        let codes: Vec<u16> = shaped.glyphs.iter().map(|g| used.code(Font::Regular, g)).collect();
+        let shaped = Fonts::default().shape(Font::Regular, "abba");
+        let codes: Vec<u16> = shaped.glyphs.iter().map(|g| used.code(&Fonts::default(), Font::Regular, g)).collect();
         assert_eq!(codes, [1, 2, 2, 1], "0 is the missing-glyph box");
-        let files = used.files();
+        let files = used.files(&Fonts::default());
         assert_eq!(files.len(), 1);
         let file = &files[0];
         assert!(file.name.ends_with("+STIXTwoText-Regular"));
         assert_eq!(file.name.find('+'), Some(6));
         assert_eq!(file.widths.len(), 3);
         assert_eq!(file.text, [(1, "a".to_owned()), (2, "b".to_owned())]);
-        assert!(file.data.len() < Font::Regular.data().len() / 10, "{} bytes", file.data.len());
+        assert!(file.data.len() < Font::Regular.bundled().len() / 10, "{} bytes", file.data.len());
+    }
+
+    /// Noto Sans Mono with embedding rights `rights`, as a family.
+    fn with_rights(rights: u16) -> Family {
+        let mut data = Font::Mono.bundled().to_vec();
+        let tables = usize::from(u16::from_be_bytes([data[4], data[5]]));
+        let record = (0..tables).map(|i| 12 + 16 * i).find(|&r| &data[r..r + 4] == b"OS/2").unwrap();
+        let os2 = u32::from_be_bytes(data[record + 8..record + 12].try_into().unwrap()) as usize;
+        data[os2 + 8..os2 + 10].copy_from_slice(&rights.to_be_bytes());
+        let regular = Some(crate::doc::FaceFile { data: Arc::new(data), index: 0 });
+        Family { name: "Mono".into(), regular, ..Family::default() }
+    }
+
+    #[test]
+    fn follows_the_licenses_embedding_rights() {
+        let refused = |rights| matches!(Fonts::with_text(&with_rights(rights)), Err(FontError::NotEmbeddable { .. }));
+        assert!(refused(0x2), "restricted");
+        assert!(refused(0x200), "bitmaps only");
+        assert!(!refused(0x2 | 0x4), "restricted, but print and preview");
+        assert!(!refused(0x8), "editable");
+        assert!(!refused(0));
+    }
+
+    #[test]
+    fn a_font_that_may_not_be_subset_is_embedded_whole() {
+        let family = with_rights(0x100);
+        let fonts = Fonts::with_text(&family).unwrap();
+        let mut used = Used::default();
+        let glyphs = fonts.shape(Font::Regular, "ba").glyphs;
+        let codes: Vec<u16> = glyphs.iter().map(|g| used.code(&fonts, Font::Regular, g)).collect();
+        assert_eq!(codes, glyphs.iter().map(|g| g.id).collect::<Vec<_>>(), "numbered as in the font");
+        let file = &used.files(&fonts)[0];
+        assert_eq!(file.data, **family.regular.as_ref().unwrap().data);
+        assert_eq!(file.name, "NotoSansMono-Regular", "no subset tag");
+        // With .notdef, which every font has.
+        let mut sorted = [vec![0], codes].concat();
+        sorted.sort();
+        assert_eq!(file.widths.iter().map(|w| w.0).collect::<Vec<_>>(), sorted);
+    }
+
+    #[test]
+    fn finds_a_familys_faces_by_its_name() {
+        let stix = [Font::Regular, Font::Bold, Font::Italic, Font::BoldItalic, Font::Mono];
+        let files: Vec<Arc<Vec<u8>>> = stix.iter().map(|f| Arc::new(f.bundled().to_vec())).collect();
+        let family = Family::find("stix two  TEXT", files.clone()).unwrap();
+        let faces = [&family.regular, &family.bold, &family.italic, &family.bold_italic];
+        for (face, file) in faces.into_iter().zip(&files) {
+            assert_eq!(face.as_ref().map(|f| &f.data), Some(file));
+        }
+        let mono = Family::find("Noto Sans Mono", files.clone()).unwrap();
+        assert!(mono.regular.is_some() && mono.bold.is_none() && mono.italic.is_none());
+        assert_eq!(Family::find("Garamond", files), None);
+        assert_eq!(Family::find("Noto Sans Mono", [Arc::new(b"junk".to_vec())]), None);
+    }
+
+    #[test]
+    fn a_face_is_italic_by_any_sign_of_it() {
+        // STIX Two Text Italic, its OS/2 italic bit cleared, as some fonts
+        // have it: its slant still tells.
+        let mut data = Font::Italic.bundled().to_vec();
+        let tables = usize::from(u16::from_be_bytes([data[4], data[5]]));
+        let record = (0..tables).map(|i| 12 + 16 * i).find(|&r| &data[r..r + 4] == b"OS/2").unwrap();
+        let os2 = u32::from_be_bytes(data[record + 8..record + 12].try_into().unwrap()) as usize;
+        data[os2 + 63] &= !1;
+        let family = Family::find("STIX Two Text", [Arc::new(data)]).unwrap();
+        assert!(family.italic.is_some() && family.regular.is_none());
     }
 }
