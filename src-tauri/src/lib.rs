@@ -1,6 +1,7 @@
 mod docx;
 mod drop;
 mod files;
+mod fonts;
 #[cfg(test)]
 mod ipc_tests;
 pub mod menu;
@@ -158,19 +159,21 @@ fn show_in_folder(path: String) -> Result<(), String> {
     tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| format!("Cannot show {path}: {e}"))
 }
 
-/// The PDF of a Rin document, its images found beside `doc_path`.
-fn pdf_of(markdown: &str, doc_path: Option<&str>) -> Vec<u8> {
+/// The PDF of a Rin document, its images found beside `doc_path`; or why
+/// it can't be made, such as a font it names that isn't found.
+fn pdf_of(markdown: &str, doc_path: Option<&str>) -> Result<Vec<u8>, String> {
     let root = files::document_root(doc_path);
     let doc = rinee_core::parse(&markdown.replace("\r\n", "\n").replace('\r', "\n"));
     rinee_core::pdf::to_pdf_with(&doc, &docx::Images { root: &root })
 }
 
-/// Exports to PDF; returns the warnings, or the errors on failure. rinpdf
-/// has no warnings yet.
+/// Exports to PDF; returns the warnings, or the errors on failure (no PDF
+/// is written). rinpdf has no warnings yet.
 #[tauri::command]
 async fn export_pdf(markdown: String, doc_path: Option<String>, out_path: String) -> Result<Vec<String>, Vec<String>> {
     tauri::async_runtime::spawn_blocking(move || {
-        files::write_atomic(Path::new(&out_path), &pdf_of(&markdown, doc_path.as_deref())).map_err(|e| vec![e])?;
+        let pdf = pdf_of(&markdown, doc_path.as_deref()).map_err(|e| vec![e])?;
+        files::write_atomic(Path::new(&out_path), &pdf).map_err(|e| vec![e])?;
         Ok(Vec::new())
     })
     .await
@@ -196,7 +199,8 @@ async fn print_pdf<R: Runtime>(
 ) -> Result<Vec<String>, Vec<String>> {
     let pdf = tauri::async_runtime::spawn_blocking(move || pdf_of(&markdown, doc_path.as_deref()))
         .await
-        .map_err(|e| vec![e.to_string()])?;
+        .map_err(|e| vec![e.to_string()])?
+        .map_err(|e| vec![e])?;
     print::print(&window, pdf, title).map_err(|e| vec![e])?;
     Ok(Vec::new())
 }
