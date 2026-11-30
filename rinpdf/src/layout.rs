@@ -920,7 +920,7 @@ impl Layout {
         let _ = write!(self.page.content, "{} rg BT", rgb(color.unwrap_or_default()));
         let mut current = None;
         for item in &laid.items {
-            let Item::Glyph { x: gx, y: gy, size, glyph } = item;
+            let Item::Glyph { x: gx, y: gy, size, glyph } = item else { continue };
             if current != Some(*size) {
                 let _ = write!(self.page.content, " /{} {} Tf", font.resource(), num(*size));
                 current = Some(*size);
@@ -929,6 +929,12 @@ impl Layout {
             let _ = write!(self.page.content, " 1 0 0 1 {} {} Tm {} Tj", num(x + gx), num(y + gy), hex(&code));
         }
         self.page.content.push_str(" ET\n");
+        for item in &laid.items {
+            if let Item::Rule { x: rx, y: ry, width, height } = item {
+                let rect = [x + rx, y + ry, *width, *height].map(num).join(" ");
+                let _ = writeln!(self.page.content, "{rect} re f");
+            }
+        }
     }
 
     fn draw_marker(&mut self, baseline: f32) {

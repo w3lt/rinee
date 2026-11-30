@@ -677,6 +677,9 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
         }
         ExprKind::Juxt(items) => Math::Row(items.iter().map(pdf).collect::<Option<_>>()?),
         ExprKind::Group(inner) => pdf(inner)?,
+        ExprKind::Frac { num, den } => {
+            Math::Fraction { numerator: Box::new(pdf(num)?), denominator: Box::new(pdf(den)?) }
+        }
         ExprKind::Signed { sign, operand } => {
             Math::Row(vec![atom(sign.entry.text, C::Binary, Variant::Upright), pdf(operand)?])
         }
@@ -823,5 +826,7 @@ mod tests {
             ]
         );
         assert_eq!(to_pdf("a  +\n b ^", true), Formula::Written("a + b ^".into()), "an error");
+        let Formula::Set(f) = to_pdf("@(a+b)/c", false) else { panic!() };
+        assert_eq!(f.text(), "(a+b)/c");
     }
 }

@@ -136,6 +136,8 @@ pub enum Math {
     Atom { text: String, class: Class, variant: Variant },
     /// Side by side, spaced as their classes say.
     Row(Vec<Math>),
+    /// One over the other, a bar between.
+    Fraction { numerator: Box<Math>, denominator: Box<Math> },
 }
 
 impl Math {
@@ -149,6 +151,17 @@ impl Math {
         match self {
             Self::Atom { text, .. } => text.clone(),
             Self::Row(items) => items.iter().map(Self::text).collect(),
+            Self::Fraction { numerator, denominator } => {
+                format!("{}/{}", numerator.operand(), denominator.operand())
+            }
+        }
+    }
+
+    /// Its text as an operand: bracketed if it has parts.
+    fn operand(&self) -> String {
+        match self {
+            Self::Atom { .. } => self.text(),
+            _ => format!("({})", self.text()),
         }
     }
 }

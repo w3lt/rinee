@@ -4,6 +4,7 @@
 use read_fonts::TableProvider;
 use read_fonts::tables::glyf::Glyf;
 use read_fonts::tables::loca::Loca;
+use read_fonts::tables::math::{MathConstant as C, MathConstants};
 use read_fonts::types::GlyphId;
 
 use crate::doc::{Class, Math, Variant};
@@ -25,6 +26,8 @@ pub enum Item {
     /// A glyph of STIX Two Math at `size` points, its baseline's left end
     /// at `x`, `y`.
     Glyph { x: f32, y: f32, size: f32, glyph: Glyph },
+    /// A filled rectangle, from its lower left corner: a fraction's bar.
+    Rule { x: f32, y: f32, width: f32, height: f32 },
 }
 
 impl Laid {
@@ -35,7 +38,16 @@ impl Laid {
         self.width = self.width.max(x + other.width);
         self.items.extend(other.items.into_iter().map(|item| match item {
             Item::Glyph { x: gx, y: gy, size, glyph } => Item::Glyph { x: gx + x, y: gy + y, size, glyph },
+            Item::Rule { x: rx, y: ry, width, height } => Item::Rule { x: rx + x, y: ry + y, width, height },
         }));
+    }
+
+    /// A rule, reaching as far as it does.
+    fn rule(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        self.ascent = self.ascent.max(y + height);
+        self.descent = self.descent.max(-y);
+        self.width = self.width.max(x + width);
+        self.items.push(Item::Rule { x, y, width, height });
     }
 }
 
@@ -47,21 +59,45 @@ pub fn lay_out(fonts: &Fonts, math: &Math, size: f32, display: bool) -> Laid {
 }
 
 /// How a part of a formula is set, as in TeX: in display style, as a
-/// formula of its own, or in text style, in a line of text.
+/// formula of its own; in text style, in a line of text; or smaller, in
+/// scripts and fractions. Cramped, under a bar, superscripts rise less.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Style {
     level: Level,
+    cramped: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Level {
     Display,
     Text,
+    Script,
+    ScriptScript,
 }
 
 impl Style {
-    const DISPLAY: Self = Self { level: Level::Display };
-    const TEXT: Self = Self { level: Level::Text };
+    const DISPLAY: Self = Self { level: Level::Display, cramped: false };
+    const TEXT: Self = Self { level: Level::Text, cramped: false };
+
+    fn is_script(self) -> bool {
+        self.level >= Level::Script
+    }
+
+    /// The style of a fraction's numerator: a size smaller, but for display
+    /// style's.
+    fn numerator(self) -> Self {
+        let level = match self.level {
+            Level::Display => Level::Text,
+            Level::Text => Level::Script,
+            Level::Script | Level::ScriptScript => Level::ScriptScript,
+        };
+        Self { level, ..self }
+    }
+
+    /// The style of a fraction's denominator: as the numerator, cramped.
+    fn denominator(self) -> Self {
+        Self { cramped: true, ..self.numerator() }
+    }
 }
 
 struct Setter<'a> {
@@ -70,6 +106,7 @@ struct Setter<'a> {
     size: f32,
     units_per_em: f32,
     outlines: Option<(Loca<'a>, Glyf<'a>)>,
+    constants: Option<MathConstants<'a>>,
 }
 
 impl<'a> Setter<'a> {
@@ -77,14 +114,25 @@ impl<'a> Setter<'a> {
         let face = fonts.face(Font::Math);
         let tables = face.tables();
         let outlines = tables.loca(None).ok().zip(tables.glyf().ok());
-        Self { fonts, size, units_per_em: f32::from(face.units_per_em()), outlines }
+        let constants = tables.math().ok().and_then(|m| m.math_constants().ok());
+        Self { fonts, size, units_per_em: f32::from(face.units_per_em()), outlines, constants }
     }
 
     /// The size `style` sets at.
     fn size_of(&self, style: Style) -> f32 {
-        match style.level {
-            Level::Display | Level::Text => self.size,
-        }
+        let percent = |c| self.constants.as_ref().map_or(100.0, |t| t.constant(c) as f32) / 100.0;
+        self.size
+            * match style.level {
+                Level::Display | Level::Text => 1.0,
+                Level::Script => percent(C::ScriptPercentScaleDown),
+                Level::ScriptScript => percent(C::ScriptScriptPercentScaleDown),
+            }
+    }
+
+    /// The font's `constant`, in points at `style`'s size.
+    fn constant(&self, constant: C, style: Style) -> f32 {
+        let units = self.constants.as_ref().map_or(0, |t| t.constant(constant));
+        units as f32 / self.units_per_em * self.size_of(style)
     }
 
     /// How far `glyph` reaches above its baseline and below it, in em.
@@ -100,7 +148,34 @@ impl<'a> Setter<'a> {
         match math {
             Math::Atom { text, variant, .. } => self.atom(text, *variant, style),
             Math::Row(items) => self.row(items, style),
+            Math::Fraction { numerator, denominator } => self.fraction(numerator, denominator, style),
         }
+    }
+
+    /// `numerator` over `denominator`, centered on the math axis, a bar
+    /// between them.
+    fn fraction(&self, numerator: &Math, denominator: &Math, style: Style) -> Laid {
+        let display = style.level == Level::Display;
+        let pick = |d, t| self.constant(if display { d } else { t }, style);
+        let num = self.lay(numerator, style.numerator());
+        let den = self.lay(denominator, style.denominator());
+        let axis = self.constant(C::AxisHeight, style);
+        let bar = self.constant(C::FractionRuleThickness, style);
+        let up = pick(C::FractionNumeratorDisplayStyleShiftUp, C::FractionNumeratorShiftUp)
+            .max(axis + bar / 2.0 + pick(C::FractionNumDisplayStyleGapMin, C::FractionNumeratorGapMin) + num.descent);
+        let down = pick(C::FractionDenominatorDisplayStyleShiftDown, C::FractionDenominatorShiftDown).max(
+            den.ascent + pick(C::FractionDenomDisplayStyleGapMin, C::FractionDenominatorGapMin) - (axis - bar / 2.0),
+        );
+        // A little room at either side, as TeX leaves.
+        let pad = self.size_of(style) * 0.12;
+        let inner = num.width.max(den.width);
+        let mut laid = Laid::default();
+        let (nw, dw) = (num.width, den.width);
+        laid.put(num, pad + (inner - nw) / 2.0, up);
+        laid.put(den, pad + (inner - dw) / 2.0, -down);
+        laid.rule(pad, axis - bar / 2.0, inner, bar);
+        laid.width = inner + 2.0 * pad;
+        laid
     }
 
     /// `text`'s characters in `variant`'s alphabet, side by side.
@@ -129,7 +204,7 @@ impl<'a> Setter<'a> {
         let mut x = 0.0;
         for (i, item) in items.iter().enumerate() {
             if i > 0 {
-                x += space(classes[i - 1], classes[i]) * mu;
+                x += space(classes[i - 1], classes[i], style) * mu;
             }
             let part = self.lay(item, style);
             let width = part.width;
@@ -166,20 +241,22 @@ fn classes(items: &[Math]) -> Vec<Class> {
 }
 
 /// The space between atoms of classes `left` and `right`, in eighteenths
-/// of an em, as TeX sets it: thin, medium or thick.
-fn space(left: Class, right: Class) -> f32 {
+/// of an em, as TeX sets it: thin, medium or thick, and in scripts only
+/// the thin space around an operator.
+fn space(left: Class, right: Class, style: Style) -> f32 {
     use Class::*;
     const THIN: f32 = 3.0;
     const MEDIUM: f32 = 4.0;
     const THICK: f32 = 5.0;
-    match (left, right) {
-        (Ordinary | Closing, Operator) | (Operator, Ordinary | Operator) => THIN,
-        (Binary, _) | (_, Binary) => MEDIUM,
-        (Relation, Relation | Closing | Punctuation) | (Opening, Relation) => 0.0,
-        (Relation, _) | (_, Relation) => THICK,
-        (Punctuation, _) => THIN,
-        _ => 0.0,
-    }
+    let (space, in_scripts) = match (left, right) {
+        (Ordinary | Closing, Operator) | (Operator, Ordinary | Operator) => (THIN, true),
+        (Binary, _) | (_, Binary) => (MEDIUM, false),
+        (Relation, Relation | Closing | Punctuation) | (Opening, Relation) => (0.0, false),
+        (Relation, _) | (_, Relation) => (THICK, false),
+        (Punctuation, _) => (THIN, false),
+        _ => (0.0, false),
+    };
+    if style.is_script() && !in_scripts { 0.0 } else { space }
 }
 
 /// `c` in `variant`'s alphabet, from Unicode's mathematical alphanumeric
@@ -304,5 +381,41 @@ mod tests {
         assert_eq!(gaps(vec![a(), atom(",", Class::Punctuation), a()]), [0.0, 3.0]);
         assert_eq!(gaps(vec![atom("sin", Class::Operator), a()]), [0.0, 0.0, 3.0]);
         assert_eq!(gaps(vec![atom("(", Class::Opening), plus(), a(), atom(")", Class::Closing)]), [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_fraction_stands_over_the_axis_a_bar_between() {
+        let frac = |display| {
+            let f = Math::Fraction {
+                numerator: Box::new(atom("1", Class::Ordinary)),
+                denominator: Box::new(Math::Row(vec![atom("2", Class::Ordinary), atom("x", Class::Ordinary)])),
+            };
+            lay_out(&Fonts::default(), &f, 10.0, display)
+        };
+        let (text, display) = (frac(false), frac(true));
+        let ys = |l: &Laid| -> Vec<(f32, f32)> {
+            l.items
+                .iter()
+                .map(|i| match i {
+                    Item::Glyph { y, size, .. } => (*y, *size),
+                    Item::Rule { y, height, .. } => (*y, *height),
+                })
+                .collect()
+        };
+        let [(up, num), (down, den), _, (bar, thick)] = ys(&text)[..] else { panic!("{text:?}") };
+        assert!(up > bar + thick && down < bar && down < 0.0 && bar > 0.0, "{text:?}");
+        assert!(num < 10.0 && num == den, "script size in text style: {num}");
+        let [(dup, dnum), ..] = ys(&display)[..] else { panic!() };
+        assert!(dup > up && dnum == 10.0, "display style is bigger and further apart");
+        let Item::Rule { width, x, .. } = text.items[3] else { panic!() };
+        assert!(x > 0.0 && (width + 2.0 * x - text.width).abs() < 1e-4, "the bar spans it, but for a little room");
+        assert_eq!(
+            Math::Fraction {
+                numerator: Box::new(atom("1", Class::Ordinary)),
+                denominator: Box::new(Math::Row(vec![]))
+            }
+            .text(),
+            "1/()"
+        );
     }
 }
