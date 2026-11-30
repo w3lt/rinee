@@ -1,7 +1,7 @@
 //! The fonts rinpdf sets text in, bundled with it: STIX Two Text and Noto
 //! Sans Mono, which cover Latin (Vietnamese included), Greek and Cyrillic,
 //! and Noto Serif CJK JP, which sets the Chinese, Japanese and Korean they
-//! lack. Text is shaped by HarfBuzz's rules (harfrust), so it is kerned; a
+//! lack; and STIX Two Math, for formulas. Text is shaped by HarfBuzz's rules (harfrust), so it is kerned; a
 //! character no font has shows as the missing-glyph box. A PDF embeds the
 //! glyphs it uses of each font.
 
@@ -27,11 +27,21 @@ pub enum Font {
     /// Noto Serif CJK, for what the others lack.
     CjkRegular,
     CjkBold,
+    /// STIX Two Math, for formulas.
+    Math,
 }
 
 impl Font {
-    pub const ALL: [Font; 7] =
-        [Self::Regular, Self::Bold, Self::Italic, Self::BoldItalic, Self::Mono, Self::CjkRegular, Self::CjkBold];
+    pub const ALL: [Font; 8] = [
+        Self::Regular,
+        Self::Bold,
+        Self::Italic,
+        Self::BoldItalic,
+        Self::Mono,
+        Self::CjkRegular,
+        Self::CjkBold,
+        Self::Math,
+    ];
 
     /// The text face for text that is `bold`, `italic`, both or neither.
     pub fn styled(bold: bool, italic: bool) -> Self {
@@ -61,6 +71,7 @@ impl Font {
             Self::Mono => "NotoSansMono-Regular",
             Self::CjkRegular => "NotoSerifCJKjp-Regular",
             Self::CjkBold => "NotoSerifCJKjp-Bold",
+            Self::Math => "STIXTwoMath-Regular",
         }
     }
 
@@ -74,6 +85,7 @@ impl Font {
             Self::Mono => "F5",
             Self::CjkRegular => "F6",
             Self::CjkBold => "F7",
+            Self::Math => "F8",
         }
     }
 
@@ -87,6 +99,7 @@ impl Font {
             Self::Mono => include_bytes!("../fonts/NotoSansMono-Regular.ttf"),
             Self::CjkRegular => include_bytes!("../fonts/NotoSerifCJKjp-Regular.otf"),
             Self::CjkBold => include_bytes!("../fonts/NotoSerifCJKjp-Bold.otf"),
+            Self::Math => include_bytes!("../fonts/STIXTwoMath-Regular.ttf"),
         }
     }
 
@@ -95,7 +108,7 @@ impl Font {
         match self {
             Self::Regular | Self::Italic | Self::Mono => Some(Self::CjkRegular),
             Self::Bold | Self::BoldItalic => Some(Self::CjkBold),
-            Self::CjkRegular | Self::CjkBold => None,
+            Self::CjkRegular | Self::CjkBold | Self::Math => None,
         }
     }
 }
@@ -164,7 +177,7 @@ struct Loaded {
 /// ones unless the document brings its own. Cloning it is cheap.
 #[derive(Clone)]
 pub struct Fonts {
-    faces: Arc<[Loaded; 7]>,
+    faces: Arc<[Loaded; 8]>,
     /// The text's family, if the document brings it, and which of its
     /// faces it lacks (bundled ones stand in, so long as nothing uses them).
     family: Option<(String, [bool; 4])>,
@@ -257,7 +270,7 @@ impl Fonts {
         out
     }
 
-    fn face(&self, font: Font) -> &Face {
+    pub(crate) fn face(&self, font: Font) -> &Face {
         &self.faces[font as usize].face
     }
 
@@ -328,7 +341,7 @@ impl Fonts {
         // not; italic.
         let mut flags = match font {
             Font::Mono => 32 | 1,
-            Font::CjkRegular | Font::CjkBold => 4 | 2,
+            Font::CjkRegular | Font::CjkBold | Font::Math => 4 | 2,
             _ => 32 | 2,
         };
         if font.is_italic() {

@@ -643,6 +643,71 @@ fn latex_symbol(e: &Entry) -> String {
     format!("\\{cmd}")
 }
 
+/// The formula `src` for rinpdf to typeset; set as written if it has
+/// errors, or holds what rinpdf doesn't typeset yet.
+pub(crate) fn to_pdf(src: &str, display: bool) -> rinpdf::doc::Formula {
+    use rinpdf::doc::Formula;
+    let parsed = rinc::math::parse(src, mode(display));
+    let set = match parsed.formula.lines.as_slice() {
+        [line] if parsed.is_ok() => pdf(&line.expr),
+        _ => None,
+    };
+    set.map_or_else(|| Formula::Written(src.split_whitespace().collect::<Vec<_>>().join(" ")), Formula::Set)
+}
+
+/// `e` as rinpdf's formula, if rinpdf typesets all of it.
+fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
+    use rinpdf::doc::{Class as C, Math, Variant};
+    let atom = |text: &str, class, variant| Math::Atom { text: text.to_owned(), class, variant };
+    Some(match &e.kind {
+        ExprKind::Number(n) => atom(n, C::Ordinary, Variant::Upright),
+        ExprKind::Letter(c) => atom(&c.to_string(), C::Ordinary, Variant::Italic),
+        ExprKind::Escape(c) => atom(&c.to_string(), C::Ordinary, Variant::Upright),
+        // An operator alone, as a sign is: `*` is then the asterisk.
+        ExprKind::Lone(entry) if entry.name == "*" => atom("∗", C::Ordinary, Variant::Upright),
+        ExprKind::Lone(entry) => atom(entry.text, C::Ordinary, Variant::Upright),
+        ExprKind::Symbol(entry) => {
+            let (class, variant) = match entry.class {
+                // Letters slant, as variables do; symbols have no slant.
+                Class::Ordinary => (C::Ordinary, Variant::Italic),
+                Class::Function | Class::Limit => (C::Operator, Variant::Upright),
+                _ => (pdf_class(entry.class)?, Variant::Upright),
+            };
+            atom(entry.text, class, variant)
+        }
+        ExprKind::Juxt(items) => Math::Row(items.iter().map(pdf).collect::<Option<_>>()?),
+        ExprKind::Group(inner) => pdf(inner)?,
+        ExprKind::Signed { sign, operand } => {
+            Math::Row(vec![atom(sign.entry.text, C::Binary, Variant::Upright), pdf(operand)?])
+        }
+        ExprKind::Infix { first, rest } => {
+            let mut row = Vec::new();
+            if let Some(first) = first {
+                row.push(pdf(first)?);
+            }
+            for (op, operand) in rest {
+                row.push(atom(op.entry.text, pdf_class(op.entry.class)?, Variant::Upright));
+                row.push(pdf(operand)?);
+            }
+            Math::Row(row)
+        }
+        _ => return None,
+    })
+}
+
+/// How an operator of `class` is spaced.
+fn pdf_class(class: Class) -> Option<rinpdf::doc::Class> {
+    use rinpdf::doc::Class as C;
+    Some(match class {
+        Class::Sum | Class::Product => C::Binary,
+        Class::Relation | Class::Arrow => C::Relation,
+        Class::Separator => C::Punctuation,
+        Class::Ordinary => C::Ordinary,
+        Class::Function | Class::Limit => C::Operator,
+        Class::Large | Class::Structure(_) => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -735,5 +800,28 @@ mod tests {
         assert_eq!(tex("{1, 2}"), "\\left\\{ 1, 2 \\right\\}");
         assert_eq!(tex("@argmax_x f"), "\\operatorname*{arg\\,max}_{x} f");
         assert_eq!(to_latex("@foo", false), None);
+    }
+
+    #[test]
+    fn formulas_lower_to_rinpdfs_structure_or_stay_as_written() {
+        use rinpdf::doc::{Class as C, Formula, Math, Variant as V};
+        let atom = |t: &str, c, v| Math::Atom { text: t.into(), class: c, variant: v };
+        let Formula::Set(Math::Row(row)) = to_pdf("2x + @alpha = -@sin y", false) else { panic!() };
+        assert_eq!(
+            row,
+            [
+                Math::Row(vec![
+                    Math::Row(vec![atom("2", C::Ordinary, V::Upright), atom("x", C::Ordinary, V::Italic)]),
+                    atom("+", C::Binary, V::Upright),
+                    atom("α", C::Ordinary, V::Italic),
+                ]),
+                atom("=", C::Relation, V::Upright),
+                Math::Row(vec![
+                    atom("−", C::Binary, V::Upright),
+                    Math::Row(vec![atom("sin", C::Operator, V::Upright), atom("y", C::Ordinary, V::Italic)]),
+                ]),
+            ]
+        );
+        assert_eq!(to_pdf("a  +\n b ^", true), Formula::Written("a + b ^".into()), "an error");
     }
 }

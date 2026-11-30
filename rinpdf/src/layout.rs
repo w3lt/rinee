@@ -2,9 +2,11 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
-use crate::doc::{Align, Block, Document, Inline, Length, Paper, Table};
+use crate::doc::{Align, Block, Document, Formula, Inline, Length, Math, Paper, Table};
 use crate::font::{Font, FontError, Fonts, Shaped, Used};
+use crate::math::{self, Item, Laid};
 use crate::pdf::{self, FontFile, ImageFile, Info, Link, Mark, Page, Target, hex, num};
 
 /// A4 and US Letter, in points.
@@ -131,12 +133,18 @@ impl Style {
     }
 }
 
-/// Text in one style, and the glyphs that set it.
+/// Text in one style, and the glyphs that set it: shaped, or a formula's.
 #[derive(Clone, Debug, PartialEq)]
 struct Run {
     text: String,
-    glyphs: Shaped,
+    shown: Shown,
     style: Style,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Shown {
+    Glyphs(Shaped),
+    Formula(Arc<Laid>),
 }
 
 impl Run {
@@ -148,14 +156,17 @@ impl Run {
             .into_iter()
             .map(|(text, font)| Self {
                 text: text.to_owned(),
-                glyphs: fonts.shape(font, text),
+                shown: Shown::Glyphs(fonts.shape(font, text)),
                 style: Style { font, ..style.clone() },
             })
             .collect()
     }
 
     fn width(&self) -> f32 {
-        self.glyphs.width(self.style.size)
+        match &self.shown {
+            Shown::Glyphs(glyphs) => glyphs.width(self.style.size),
+            Shown::Formula(laid) => laid.width,
+        }
     }
 }
 
@@ -218,6 +229,18 @@ impl Words {
 
     fn push(&mut self, text: &str, style: &Style) {
         let runs = Run::split(&self.fonts, text, style);
+        self.push_runs(runs);
+    }
+
+    /// `math` typeset in a line of text.
+    fn formula(&mut self, math: &Math, style: &Style) {
+        let laid = math::lay_out(&self.fonts, math, style.size, false);
+        self.push_runs(vec![Run { text: math.text(), shown: Shown::Formula(Arc::new(laid)), style: style.clone() }]);
+    }
+
+    /// `runs` after what comes before, or as a word of their own after a
+    /// space or a line break.
+    fn push_runs(&mut self, runs: Vec<Run>) {
         let width = runs.iter().map(Run::width).sum();
         match self.out.last_mut() {
             Some(last) if self.space.is_none() && !self.newline => {
@@ -551,8 +574,8 @@ impl Layout {
                 self.gap(GAP);
             }
             Block::Code(code) => self.code(code),
-            Block::Math { source, number } => {
-                // Formulas are set as written until rinpdf typesets math.
+            Block::Math { formula: Formula::Set(math), number } => self.display(math, number.as_deref()),
+            Block::Math { formula: Formula::Written(source), number } => {
                 let mut words = Words::new(&self.fonts);
                 words
                     .text(&source.split_whitespace().collect::<Vec<_>>().join(" "), &Style::new(Font::Mono, self.body));
@@ -836,16 +859,15 @@ impl Layout {
         let empty: &[Word] = &[];
         let mut baseline = self.y;
         let lines = if lines.is_empty() { vec![empty] } else { lines };
-        let sizes: Vec<f32> =
-            lines.iter().map(|l| l.iter().flat_map(|w| &w.parts).map(|r| r.style.size).fold(size, f32::max)).collect();
+        // Each line's height, and how far its baseline is above its foot.
+        let heights: Vec<(f32, f32)> = lines.iter().map(|l| line_height(l, size)).collect();
         let n = lines.len();
         for (i, &line) in lines.iter().enumerate() {
             let ends_paragraph = lines.get(i + 1).is_none_or(|next| next.first().is_none_or(|w| w.newline));
             let stretch = if justify && !ends_paragraph { spread(line, width) } else { (0.0, false) };
-            let biggest = sizes[i];
-            let h = biggest * LEADING;
+            let (h, below) = heights[i];
             let together = (i == 0 && n >= 2) || (i == n.saturating_sub(2) && n >= 4);
-            if together && self.y < self.top() && self.y - h - sizes[i + 1] * LEADING < self.bottom {
+            if together && self.y < self.top() && self.y - h - heights[i + 1].0 < self.bottom {
                 self.new_page();
             }
             // The line's footnotes go at the foot of its page.
@@ -860,7 +882,7 @@ impl Layout {
             self.bottom += foot(self);
             self.foot.extend(notes);
             let top = self.advance(h);
-            baseline = top - h + biggest * 0.3;
+            baseline = top - h + below;
             self.draw_marker(baseline);
             let w = line_width(line);
             let x = match align {
@@ -871,6 +893,42 @@ impl Layout {
             self.draw_stretched(line, x, baseline, stretch);
         }
         baseline
+    }
+
+    /// `math` displayed: centered on lines of its own, its number at the
+    /// right.
+    fn display(&mut self, math: &Math, number: Option<&str>) {
+        let laid = math::lay_out(&self.fonts, math, self.body, true);
+        let pad = self.body * 0.3;
+        let (above, below) = (laid.ascent.max(self.body * 1.1), laid.descent.max(self.body * 0.3));
+        let top = self.advance(pad + above + below + pad);
+        let baseline = top - pad - above;
+        self.draw_marker(baseline);
+        let x = (self.left + self.right - laid.width) / 2.0;
+        self.draw_formula(&laid, x, baseline, None);
+        if let Some(n) = number {
+            let number = word(&self.fonts, n, Style::new(Font::Regular, self.body));
+            let x = self.right - number.width;
+            self.draw_words(&[number], x, baseline);
+        }
+        self.gap(GAP);
+    }
+
+    /// Draws `laid` with its baseline's left end at `x`, `y`.
+    fn draw_formula(&mut self, laid: &Laid, x: f32, y: f32, color: Option<[u8; 3]>) {
+        let font = Font::Math;
+        let _ = write!(self.page.content, "{} rg BT", rgb(color.unwrap_or_default()));
+        let mut current = None;
+        for item in &laid.items {
+            let Item::Glyph { x: gx, y: gy, size, glyph } = item;
+            if current != Some(*size) {
+                let _ = write!(self.page.content, " /{} {} Tf", font.resource(), num(*size));
+                current = Some(*size);
+            }
+            let code = self.used.code(&self.fonts, font, glyph).to_be_bytes();
+            let _ = write!(self.page.content, " 1 0 0 1 {} {} Tm {} Tj", num(x + gx), num(y + gy), hex(&code));
+        }
+        self.page.content.push_str(" ET\n");
     }
 
     fn draw_marker(&mut self, baseline: f32) {
@@ -906,6 +964,34 @@ impl Layout {
     /// Draws `run` with its baseline at `y`, and then a space if `space`;
     /// returns the run's width.
     fn draw_run(&mut self, run: &Run, x: f32, y: f32, space: bool) -> f32 {
+        let glyphs = match &run.shown {
+            Shown::Glyphs(glyphs) => glyphs,
+            Shown::Formula(laid) => {
+                let y = y + run.style.rise;
+                self.draw_formula(laid, x, y, run.style.color);
+                if space {
+                    // Copied, it is followed by a space too.
+                    let font = Font::Regular;
+                    let code = self.used.code(&self.fonts, font, &self.fonts.space(font)).to_be_bytes();
+                    let at = format!("{} {}", num(x + laid.width), num(y));
+                    let size = num(run.style.size);
+                    let _ = writeln!(
+                        self.page.content,
+                        "BT /{} {size} Tf 1 0 0 1 {at} Tm {} Tj ET",
+                        font.resource(),
+                        hex(&code)
+                    );
+                }
+                if let Some(dest) = &run.style.link {
+                    let rect = [x, y - laid.descent, x + laid.width, y + laid.ascent];
+                    match dest {
+                        Dest::Url(url) => self.page.links.push(Link { rect, target: Target::Url(url.clone()) }),
+                        dest => self.internal.push((self.pages.len(), rect, dest.clone())),
+                    }
+                }
+                return laid.width;
+            }
+        };
         let style = &run.style;
         let size = style.size;
         let width = run.width();
@@ -922,7 +1008,7 @@ impl Layout {
         let mut shown = Vec::new();
         let mut pen = x;
         let mut open = false;
-        for g in &run.glyphs.glyphs {
+        for g in &glyphs.glyphs {
             let code = self.used.code(&self.fonts, font, g).to_be_bytes();
             if g.offset == (0.0, 0.0) {
                 if !open {
@@ -979,8 +1065,8 @@ fn inlines(inlines: &[Inline], style: &Style, out: &mut Words) {
         match i {
             Inline::Text(t) => out.text(t, style),
             Inline::Break => out.newline(),
-            // Formulas are set as written until rinpdf typesets math.
-            Inline::Code(text) | Inline::Math(text) => {
+            Inline::Math(Formula::Set(math)) => out.formula(math, style),
+            Inline::Code(text) | Inline::Math(Formula::Written(text)) => {
                 out.text(text, &Style { font: Font::Mono, size: style.size * 0.92, ..style.clone() })
             }
             Inline::Emph(c) => {
@@ -1031,7 +1117,8 @@ fn plain(inlines: &[Inline]) -> String {
     let mut out = String::new();
     for i in inlines {
         match i {
-            Inline::Text(t) | Inline::Code(t) | Inline::Math(t) => out.push_str(t),
+            Inline::Text(t) | Inline::Code(t) | Inline::Math(Formula::Written(t)) => out.push_str(t),
+            Inline::Math(Formula::Set(math)) => out.push_str(&math.text()),
             Inline::Break => out.push(' '),
             Inline::Emph(c)
             | Inline::Strong(c)
@@ -1046,6 +1133,25 @@ fn plain(inlines: &[Inline]) -> String {
         }
     }
     out
+}
+
+/// How tall a line of `words` is, its text `size` or bigger, and how far
+/// its baseline is above its foot: room for its formulas, which may reach
+/// higher or lower than text.
+fn line_height(words: &[Word], size: f32) -> (f32, f32) {
+    let runs = || words.iter().flat_map(|w| &w.parts);
+    let biggest = runs().map(|r| r.style.size).fold(size, f32::max);
+    let (mut above, mut below) = (biggest * LEADING - biggest * 0.3, biggest * 0.3);
+    let mut taller = false;
+    for run in runs() {
+        if let Shown::Formula(laid) = &run.shown {
+            let clear = run.style.size * 0.1;
+            let (up, down) = (laid.ascent + run.style.rise + clear, laid.descent - run.style.rise + clear);
+            taller |= up > above || down > below;
+            (above, below) = (above.max(up), below.max(down));
+        }
+    }
+    if taller { (above + below, below) } else { (biggest * LEADING, biggest * 0.3) }
 }
 
 /// `text` in `style` as one word.
