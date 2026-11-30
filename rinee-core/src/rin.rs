@@ -51,11 +51,6 @@ pub fn local_path(url: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| url.to_owned())
 }
 
-/// The inlines made of `segments` of `src`.
-pub fn parse_inlines(src: &str, segments: &[Span]) -> Vec<Inline> {
-    inlines(rinc::inline::parse(src, segments))
-}
-
 fn blocks(bs: Vec<rin::Block>) -> Vec<Block> {
     bs.into_iter().map(block).collect()
 }

@@ -157,8 +157,7 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
                 None => Some(None),
                 Some(e) => pdf(e).map(|m| Some(Box::new(m))),
             };
-            // Integrals' limits are beside them, as in the Typst and LaTeX
-            // exports.
+            // Integrals' limits are beside them.
             let beside = matches!(op.name, "int" | "iint" | "iiint" | "oint");
             let large = Math::Large { text: op.text.to_owned(), sub: script(sub)?, sup: script(sup)?, beside };
             Math::Row(vec![large, pdf(body)?])

@@ -152,7 +152,7 @@ pub struct Cell {
 }
 
 impl Align {
-    /// As CSS and Typst name it.
+    /// As CSS names it.
     pub fn name(self) -> &'static str {
         match self {
             Align::None => "left",

@@ -62,7 +62,7 @@ pub fn numbering(doc: &Document) -> Numbering {
 
 /// The level of the document's biggest heading: numbers count from there,
 /// so a document of `###` headings numbers them 1, 2, … and not 0.0.1.
-pub fn top_heading_level(doc: &Document) -> u8 {
+fn top_heading_level(doc: &Document) -> u8 {
     let levels = doc.blocks.iter().filter_map(|b| match b.kind {
         BlockKind::Heading { level, .. } => Some(level),
         _ => None,

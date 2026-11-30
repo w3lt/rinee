@@ -1,6 +1,6 @@
 //! The words numbered things are called by, in the document's language,
-//! so the editor and HTML export read as the PDF does. Taken from Typst's
-//! own translations; a language not listed falls back to English.
+//! so the editor reads as the PDF does. Taken from Typst's own
+//! translations; a language not listed falls back to English.
 
 /// What figures, tables, equations, sections and the table of contents
 /// are called.

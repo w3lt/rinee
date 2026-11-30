@@ -70,7 +70,7 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
         Some("letter" | "us-letter") => pdf::Paper::Letter,
         _ => pdf::Paper::A4,
     };
-    // As the DOCX reads it: points, from 6 to 24.
+    // Points, from 6 to 24.
     let font_size = get("fontsize")
         .and_then(|s| s.trim_end_matches("pt").trim().parse::<f32>().ok())
         .filter(|s| (6.0..=24.0).contains(s));
@@ -95,13 +95,12 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
         subtitle: get("subtitle"),
         author: get("author"),
         date: get("date"),
-        // Plain text, as the other exports take it.
+        // Plain text.
         abstract_: get("abstract").map(|a| {
             let text = Quoter::new(quotes).text(&a);
             (crate::locale::of(doc).abstract_.to_owned(), vec![pdf::Inline::Text(text)])
         }),
         lang: get("lang"),
-        // As the DOCX reads it.
         toc: matches!(get("toc").map(|t| t.to_ascii_lowercase()).as_deref(), Some("true" | "yes" | "on" | "1"))
             .then(|| crate::locale::of(doc).outline.to_owned()),
         paper,
@@ -112,7 +111,7 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
     }
 }
 
-/// An image's `width` or `height`, as the DOCX reads it: a percentage of
+/// An image's `width` or `height`: a percentage of
 /// the column, or a length in `cm`, `mm`, `in`, `pt`, `em` (of `em` points)
 /// or pixels (`px`, or no unit), 96 to an inch.
 fn length(v: &str, em: f32) -> Option<pdf::Length> {
@@ -406,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn figures_take_their_size_as_the_docx_does() {
+    fn figures_take_their_set_size() {
         let size = |attrs: &str| match lowered(&format!("![A](a.png){{{attrs}}}\n")).blocks.last() {
             Some(B::Figure { width, height, .. }) => (*width, *height),
             b => panic!("{b:?}"),
