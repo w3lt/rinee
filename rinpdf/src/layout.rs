@@ -909,7 +909,12 @@ impl Layout {
         if let Some(n) = number {
             let number = word(&self.fonts, n, Style::new(Font::Regular, self.body));
             let x = self.right - number.width;
-            self.draw_words(&[number], x, baseline);
+            // By the middle of a formula of lines.
+            let middle = match math {
+                Math::Lines(_) | Math::Aligned(_) => (laid.ascent - laid.descent) / 2.0 - self.body * 0.25,
+                _ => 0.0,
+            };
+            self.draw_words(&[number], x, baseline + middle);
         }
         self.gap(GAP);
     }

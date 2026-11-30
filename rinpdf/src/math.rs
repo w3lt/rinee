@@ -242,6 +242,32 @@ impl<'a> Setter<'a> {
             Math::Accent { accent, base } => self.accent(*accent, base, style),
             Math::Stack { top, bottom } => self.stack(top, bottom, style),
             Math::Table { rows, align } => self.table(rows, *align, style),
+            Math::Lines(lines) => {
+                let lines: Vec<Laid> = lines.iter().map(|l| self.lay(l, style)).collect();
+                let width = lines.iter().map(|l| l.width).fold(0.0, f32::max);
+                let placed = lines.into_iter().map(|l| ((width - l.width) / 2.0, l)).collect();
+                self.stacked(placed, width, style)
+            }
+            Math::Aligned(lines) => {
+                let lines: Vec<(Laid, Laid)> =
+                    lines.iter().map(|(a, b)| (self.lay(a, style), self.lay(b, style))).collect();
+                let left = lines.iter().map(|(a, _)| a.width).fold(0.0, f32::max);
+                // The space before a relation, whatever comes before it.
+                let gap = space(Class::Ordinary, Class::Relation, style) * self.size_of(style) / 18.0;
+                let mut width: f32 = 0.0;
+                let placed = lines
+                    .into_iter()
+                    .map(|(a, b)| {
+                        let mut line = Laid::default();
+                        width = width.max(left + gap + b.width);
+                        let aw = a.width;
+                        line.put(a, left - aw, 0.0);
+                        line.put(b, left + gap, 0.0);
+                        (0.0, line)
+                    })
+                    .collect();
+                self.stacked(placed, width, style)
+            }
             Math::Space(mu) => Laid { width: mu * self.size_of(style) / 18.0, ..Laid::default() },
         }
     }
@@ -566,6 +592,24 @@ impl<'a> Setter<'a> {
         laid.put(den, pad + (inner - dw) / 2.0, -down);
         laid.rule(pad, axis - bar / 2.0, inner, bar);
         laid.width = inner + 2.0 * pad;
+        laid
+    }
+
+    /// `lines`, each at its own left, one under another, a little apart;
+    /// the baseline is the first's.
+    fn stacked(&self, lines: Vec<(f32, Laid)>, width: f32, style: Style) -> Laid {
+        let size = self.size_of(style);
+        let mut laid = Laid::default();
+        let mut y = 0.0;
+        for (i, (x, line)) in lines.into_iter().enumerate() {
+            if i > 0 {
+                y -= size * 0.4 + line.ascent.max(size * 0.75);
+            }
+            let down = line.descent.max(size * 0.25);
+            laid.put(line, x, y);
+            y -= down;
+        }
+        laid.width = width;
         laid
     }
 
@@ -1124,5 +1168,32 @@ mod tests {
             lay_out(&fonts, &Math::Stack { top: Box::new(cell("n")), bottom: Box::new(cell("k")) }, 10.0, false);
         assert!(stack.items.iter().all(|i| matches!(i, Item::Glyph { .. })), "no bar");
         assert_eq!(Math::Table { rows, align: Align::Left }.text(), "1, 22; 333, 4");
+    }
+
+    #[test]
+    fn lines_line_up_at_their_relations() {
+        let fonts = Fonts::default();
+        let rel = || atom("=", Class::Relation);
+        let row = |items: Vec<Math>| Math::Row(items);
+        let lines = Math::Aligned(vec![
+            (row(vec![atom("aaa", Class::Ordinary)]), row(vec![rel(), atom("b", Class::Ordinary)])),
+            (row(vec![]), row(vec![rel(), atom("c", Class::Ordinary)])),
+        ]);
+        let laid = lay_out(&fonts, &lines, 10.0, true);
+        let equals: Vec<(f32, f32)> = laid
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Glyph { x, y, glyph, .. } if glyph.text == "=" => Some((*x, *y)),
+                _ => None,
+            })
+            .collect();
+        let [(x1, y1), (x2, y2)] = equals[..] else { panic!("{equals:?}") };
+        assert!((x1 - x2).abs() < 1e-4 && y2 < y1 - 10.0, "one under the other: {equals:?}");
+        let centered =
+            lay_out(&fonts, &Math::Lines(vec![atom("a", Class::Ordinary), atom("aaa", Class::Ordinary)]), 10.0, true);
+        let Item::Glyph { x, .. } = centered.items[0] else { panic!() };
+        assert!(x > 0.0, "a shorter line is centered");
+        assert_eq!(lines.text(), "aaa=b\n=c");
     }
 }
