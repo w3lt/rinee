@@ -23,10 +23,8 @@ pub fn not_a_document(path: &Path) -> Option<String> {
     (!is_document(path)).then(|| format!("{name} is not a Rin document: rinee opens and saves only .rin files."))
 }
 
-/// Reads a document, normalizing line endings to `\n`. Text that is not
-/// UTF-8 is read as UTF-16 when it starts with a byte order mark, and
-/// otherwise as Windows-1252 (which older editors saved); saving writes
-/// UTF-8.
+/// Reads a document: UTF-8 text, its line endings made `\n` and a byte
+/// order mark dropped, as rinc reads Rin.
 pub fn read_document(path: &Path) -> Result<String, String> {
     if let Some(e) = not_a_document(path) {
         return Err(e);
@@ -42,65 +40,12 @@ pub fn read_document(path: &Path) -> Result<String, String> {
         ));
     }
     let bytes = fs::read(path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
-    let text = decode(bytes).ok_or_else(|| format!("{} is not a text file", path.display()))?;
+    let text = String::from_utf8(bytes)
+        .ok()
+        .filter(|t| !t.contains('\0'))
+        .ok_or_else(|| format!("{} is not UTF-8 text", path.display()))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
-}
-
-/// Whether the file at `path` ends its lines with `\r\n`, as Windows
-/// editors write them, judged by its first line: saving keeps them so, and
-/// a Windows file doesn't change on every line when edited here.
-pub fn uses_crlf(path: &Path) -> bool {
-    use std::io::{BufRead, BufReader, Read};
-    let Ok(f) = fs::File::open(path) else { return false };
-    let mut head = Vec::new();
-    if BufReader::new(f.take(1 << 16)).read_until(b'\n', &mut head).is_err() || head.pop() != Some(b'\n') {
-        return false;
-    }
-    // In UTF-16 a zero byte sits between `\r` and `\n`.
-    if head.last() == Some(&0) {
-        head.pop();
-    }
-    head.last() == Some(&b'\r')
-}
-
-/// Whether the file at `path` is UTF-8 starting with a byte order mark, as
-/// some Windows programs write it: saving keeps the mark.
-pub fn starts_with_bom(path: &Path) -> bool {
-    use std::io::Read;
-    let mut head = [0u8; 3];
-    fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && head == [0xef, 0xbb, 0xbf]
-}
-
-/// The text `bytes` hold; `None` for binary data.
-fn decode(bytes: Vec<u8>) -> Option<String> {
-    let utf16 = |be: bool| {
-        let units = bytes[2..]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&c| if be { u16::from_be_bytes(c) } else { u16::from_le_bytes(c) });
-        char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect()
-    };
-    match bytes.get(..2) {
-        Some([0xff, 0xfe]) => return Some(utf16(false)),
-        Some([0xfe, 0xff]) => return Some(utf16(true)),
-        _ => {}
-    }
-    if bytes.contains(&0) {
-        return None;
-    }
-    Some(String::from_utf8(bytes).unwrap_or_else(|e| windows_1252(e.as_bytes())))
-}
-
-/// Windows-1252: Latin-1, with punctuation such as curly quotes and dashes
-/// at 0x80-0x9F.
-fn windows_1252(bytes: &[u8]) -> String {
-    const HIGH: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘',
-        '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
-    ];
-    bytes.iter().map(|&b| if (0x80..0xa0).contains(&b) { HIGH[usize::from(b - 0x80)] } else { char::from(b) }).collect()
 }
 
 /// The folders and the documents in `dir`, each by name as people sort
@@ -646,28 +591,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_line_endings_are_noticed() {
-        let dir = std::env::temp_dir().join(format!("rinee-crlf-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let file = |name: &str, bytes: &[u8]| {
-            let p = dir.join(name);
-            fs::write(&p, bytes).unwrap();
-            uses_crlf(&p)
-        };
-        assert!(file("w.rin", b"# Hi\r\nthere\n"));
-        assert!(!file("u.rin", b"# Hi\nthere\r\n"));
-        assert!(!file("one.rin", b"no line end"));
-        let le: Vec<u8> = [0xff, 0xfe].into_iter().chain("a\r\nb".encode_utf16().flat_map(u16::to_le_bytes)).collect();
-        let be: Vec<u8> = [0xfe, 0xff].into_iter().chain("a\r\nb".encode_utf16().flat_map(u16::to_be_bytes)).collect();
-        assert!(file("le.rin", &le) && file("be.rin", &be));
-        assert!(!uses_crlf(&dir.join("missing.rin")));
-        let p = dir.join("bom.rin");
-        fs::write(&p, "\u{feff}# Hi").unwrap();
-        assert!(starts_with_bom(&p) && !starts_with_bom(&dir.join("w.rin")) && !starts_with_bom(&dir.join("le.rin")));
-        fs::remove_dir_all(dir).ok();
-    }
-
-    #[test]
     fn reading_normalizes_line_endings_and_bom() {
         let d = temp_dir("read");
         let p = d.join("a.rin");
@@ -677,28 +600,27 @@ mod tests {
     }
 
     #[test]
-    fn reading_decodes_older_text() {
+    fn reading_takes_only_utf8_text() {
         let d = temp_dir("encodings");
         let read = |name: &str, bytes: &[u8]| {
             let p = d.join(name);
             fs::write(&p, bytes).unwrap();
             read_document(&p)
         };
-        // Windows-1252, as older editors saved: "Café – “ok”".
-        assert_eq!(read("w.rin", b"Caf\xe9 \x96 \x93ok\x94\r\n").unwrap(), "Café – “ok”\n");
-        // UTF-16 with its byte order mark, both ways round.
-        let le: Vec<u8> = [0xff, 0xfe].into_iter().chain("é\r\n€".encode_utf16().flat_map(u16::to_le_bytes)).collect();
-        let be: Vec<u8> = [0xfe, 0xff].into_iter().chain("é\r\n€".encode_utf16().flat_map(u16::to_be_bytes)).collect();
-        assert_eq!(read("le.rin", &le).unwrap(), "é\n€");
-        assert_eq!(read("be.rin", &be).unwrap(), "é\n€");
+        assert_eq!(read("u.rin", "Café – “ok”".as_bytes()).unwrap(), "Café – “ok”");
+        // Windows-1252, UTF-16 and binary data are not Rin documents.
+        let utf16: Vec<u8> = [0xff, 0xfe].into_iter().chain("é".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        for (name, bytes) in
+            [("w.rin", &b"Caf\xe9"[..]), ("le.rin", &utf16), ("x.rin", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")]
+        {
+            let err = read(name, bytes).unwrap_err();
+            assert!(err.ends_with(&format!("{name} is not UTF-8 text")), "{err}");
+        }
         // Nor is a huge one (a log, a data dump): it would hang the editor.
         let big = d.join("big.rin");
         fs::File::create(&big).unwrap().set_len(MAX_DOCUMENT_BYTES + 1).unwrap();
         let err = read_document(&big).unwrap_err();
         assert!(err.ends_with("big.rin is too large to open (21 MB; rinee opens documents up to 20 MB)."), "{err}");
-        // A binary file is no document.
-        let err = read("x.rin", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap_err();
-        assert!(err.ends_with("x.rin is not a text file"), "{err}");
         fs::remove_dir_all(d).ok();
     }
 

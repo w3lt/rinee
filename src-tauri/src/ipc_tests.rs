@@ -57,20 +57,13 @@ fn files_round_trip() {
     assert_eq!(call(&w, "file_modified", json!({ "path": path })).unwrap(), json!(modified));
     assert!(call(&w, "read_file", json!({ "path": dir.join("missing.rin") })).is_err());
     assert_eq!(call(&w, "file_modified", json!({ "path": dir.join("missing.rin") })).unwrap(), Value::Null);
-    // A file with Windows line endings keeps them when saved; others get `\n`.
+    // Reading makes line endings `\n` and drops a byte order mark; saving
+    // writes exactly the editor's text.
     let win = dir.join("win.rin");
-    std::fs::write(&win, "# Hi\r\n\r\nold\r\n").unwrap();
+    std::fs::write(&win, "\u{feff}# Hi\r\n\r\nold\r\n").unwrap();
+    assert_eq!(call(&w, "read_file", json!({ "path": win })).unwrap()["text"], "# Hi\n\nold\n");
     call(&w, "write_file", json!({ "path": win, "text": "# Hi\n\nnew\n" })).unwrap();
-    assert_eq!(std::fs::read_to_string(&win).unwrap(), "# Hi\r\n\r\nnew\r\n");
-    let bom = dir.join("bom.rin");
-    std::fs::write(&bom, "\u{feff}# Hi\n").unwrap();
-    assert_eq!(call(&w, "read_file", json!({ "path": bom })).unwrap()["text"], "# Hi\n");
-    call(&w, "write_file", json!({ "path": bom, "text": "# Hi\n\nnew\n" })).unwrap();
-    assert_eq!(std::fs::read_to_string(&bom).unwrap(), "\u{feff}# Hi\n\nnew\n");
-    let unix = dir.join("unix.rin");
-    std::fs::write(&unix, "# Hi\n").unwrap();
-    call(&w, "write_file", json!({ "path": unix, "text": "# Hi\n\nnew\n" })).unwrap();
-    assert_eq!(std::fs::read_to_string(&unix).unwrap(), "# Hi\n\nnew\n");
+    assert_eq!(std::fs::read_to_string(&win).unwrap(), "# Hi\n\nnew\n");
     // rinee opens and saves only Rin documents.
     for name in ["notes.md", "notes.txt", "notes"] {
         let other = dir.join(name);
