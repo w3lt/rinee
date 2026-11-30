@@ -162,7 +162,6 @@ fn random_text_parses_draws_and_exports() {
         let (a, b) = (r.at(&s), r.at(&s));
         let _ = rinee_core::html::render(&s, &doc, a.min(b)..a.max(b), &rinee_core::html::NoResources);
         let _ = rinee_core::export::to_html(&doc);
-        let _ = rinee_core::markdown::export(&s, &doc, &|u| u.to_owned());
     }
 }
 

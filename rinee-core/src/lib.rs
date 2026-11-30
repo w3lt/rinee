@@ -11,7 +11,6 @@ pub mod find;
 pub mod highlight;
 pub mod html;
 pub mod locale;
-pub mod markdown;
 pub mod math;
 pub mod outline;
 pub mod pdf;

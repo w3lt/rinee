@@ -127,7 +127,6 @@ pub fn build<R: Runtime>(
         .item(&item("export_pdf", "Export PDF…", Some("CmdOrCtrl+Shift+E"))?)
         .item(&item("export_pdf_again", "Export PDF Again", Some("CmdOrCtrl+Alt+E"))?)
         .item(&item("export_html", "Export HTML…", None)?)
-        .item(&item("export_markdown", "Export Markdown…", None)?)
         .separator()
         .item(&item("print", "Print…", Some("CmdOrCtrl+P"))?)
         .separator()
