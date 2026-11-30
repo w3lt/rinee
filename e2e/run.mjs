@@ -459,7 +459,8 @@ try {
   await test("renaming a heading marks the links it loses", "See [the plan](#plan).\n\n# Plan‸", async () => {
     await expectEq("document.querySelectorAll('.link.missing').length", 0);
     await type("s");
-    await expectEq("document.querySelector('.link.missing')?.title", "No heading named #plan");
+    await expectEq("document.querySelector('.link.missing')?.title",
+      "no heading is labeled or titled `#plan`; link to a heading's label, or to its title written as the outline shows it");
     await key("Backspace");
     await expectEq("document.querySelectorAll('.link.missing').length", 0);
   }, "See [the plan](#plan).\n\n# Plan‸");
@@ -643,7 +644,7 @@ try {
 
   await test("a footnote with no note is marked, until it has one", "See[^n].\n\n|", async () => {
     const title = "document.querySelector('.i.fnref')?.title";
-    await expectEq(title, "No such footnote");
+    await expectEq(title, "there is no footnote `[^n]`; write it on a line of its own: `[^n]: …`");
     await type("[^n]: Here.");
     await sleep(30);
     await expectEq(title, "Here.");

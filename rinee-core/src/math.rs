@@ -13,12 +13,6 @@ pub(crate) fn mode(display: bool) -> Mode {
     if display { Mode::Display } else { Mode::Inline }
 }
 
-/// The first error of the Rin formula `src`, as one line, or `None` when
-/// it parses.
-pub fn error(src: &str, display: bool) -> Option<String> {
-    rinc::math::parse(src, mode(display)).errors().next().map(ToString::to_string)
-}
-
 /// The Rin formula `src` typeset as SVG, as the PDF sets it (see
 /// `rinpdf::formula_svg`), its text in `font`, the family the front matter
 /// names; `None` when the PDF sets it as written, because it has errors or
@@ -324,12 +318,6 @@ fn pdf_class(class: Class) -> Option<rinpdf::doc::Class> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn errors_are_returned() {
-        assert_eq!(error("e^-x^2", false).as_deref(), Some("two superscripts on one base; write `e^@(-x^2)`"));
-        assert_eq!(error("e^-x", false), None);
-    }
 
     #[test]
     fn formulas_become_svg_unless_written_out() {

@@ -24,13 +24,10 @@ pub trait Resources {
         None
     }
 
-    /// Why a formula failed to render, if it did.
-    fn math_error(&self, _math: &str, _display: bool) -> Option<String> {
-        None
-    }
-
-    /// Why an image failed to load, if it did.
-    fn image_error(&self, _url: &str) -> Option<String> {
+    /// What is wrong within `span` of the source: its first error, as the
+    /// host reports it. A formula, image, reference, footnote or `#` link
+    /// with one is marked, and says it on hover.
+    fn error_at(&self, _span: &Range<usize>) -> Option<String> {
         None
     }
 
@@ -224,6 +221,11 @@ impl Renderer<'_> {
         if self.active(span) { " on" } else { "" }
     }
 
+    /// A `title` attribute saying what is wrong within `span`, if anything.
+    fn error_title(&self, span: &Span) -> String {
+        self.res.error_at(span).map(|e| format!(" title=\"{}\"", escape(&e))).unwrap_or_default()
+    }
+
     fn rel(&self, pos: usize) -> usize {
         pos - self.base
     }
@@ -370,15 +372,16 @@ impl Renderer<'_> {
                 self.code(code_span.clone(), lang, &class);
                 self.gap(code_span.end..b.span.end, Gap::MarkerLines);
             }
-            BlockKind::MathBlock { math, .. } => {
+            BlockKind::MathBlock { math, lines, .. } => {
                 let svg = (!self.active(&b.span)).then(|| self.res.math_svg(math, true)).flatten();
+                let formula = lines.first().zip(lines.last()).map_or(b.span.clone(), |(f, l)| f.start..l.end);
                 match svg {
                     Some(svg) => {
                         self.widget_open("span", "math display", &b.span);
                         self.out.push_str(&svg);
                         self.out.push_str("</span>");
                     }
-                    None => match (!self.active(&b.span)).then(|| self.res.math_error(math, true)).flatten() {
+                    None => match (!self.active(&b.span)).then(|| self.res.error_at(&formula)).flatten() {
                         Some(error) => {
                             let _ = write!(self.out, "<span class=\"math-error\" title=\"{}\">", escape(&error));
                             self.run(b.span.clone(), "src");
@@ -596,7 +599,7 @@ impl Renderer<'_> {
                     self.widget_open("span", "math", &span);
                     self.out.push_str(&svg);
                     self.out.push_str("</span>");
-                } else if let Some(error) = (!self.active(&span)).then(|| self.res.math_error(math, false)).flatten() {
+                } else if let Some(error) = (!self.active(&span)).then(|| self.res.error_at(&span)).flatten() {
                     let _ = write!(
                         self.out,
                         "<span class=\"i mathsrc math-error\" title=\"{}\" spellcheck=\"false\">",
@@ -634,7 +637,7 @@ impl Renderer<'_> {
             InlineKind::Link { url, title, .. } => {
                 let missing = url.strip_prefix('#').is_some_and(|a| !self.res.has_anchor(a));
                 let (class, title) = if missing {
-                    ("link missing", format!(" title=\"No heading named {}\"", escape(url)))
+                    ("link missing", self.error_title(&span))
                 } else {
                     // Its own title, as a browser shows it.
                     ("link", title.as_ref().map(|t| format!(" title=\"{}\"", escape(t))).unwrap_or_default())
@@ -657,7 +660,7 @@ impl Renderer<'_> {
                     self.out.push_str("</span>");
                 } else {
                     // Away from the caret, one that failed to load says why.
-                    match (!self.active(&span)).then(|| self.res.image_error(url)).flatten() {
+                    match (!self.active(&span)).then(|| self.res.error_at(&span)).flatten() {
                         Some(error) => {
                             let _ =
                                 write!(self.out, "<span class=\"i imgsrc image-error\" title=\"{}\">", escape(&error));
@@ -674,7 +677,7 @@ impl Renderer<'_> {
                 RefTarget::Unknown => self.run(span, "ref"),
                 RefTarget::Missing => {
                     let _ =
-                        write!(self.out, "<span class=\"i ref missing{}\" title=\"No such label\">", self.on(&span));
+                        write!(self.out, "<span class=\"i ref missing{}\"{}>", self.on(&span), self.error_title(&span));
                     self.run(span, "");
                     self.out.push_str("</span>");
                 }
@@ -690,8 +693,9 @@ impl Renderer<'_> {
                 NoteTarget::Missing => {
                     let _ = write!(
                         self.out,
-                        "<span class=\"i fnref missing{}\" title=\"No such footnote\">",
-                        self.on(&span)
+                        "<span class=\"i fnref missing{}\"{}>",
+                        self.on(&span),
+                        self.error_title(&span)
                     );
                     self.run(span, "");
                     self.out.push_str("</span>");
@@ -844,6 +848,9 @@ mod tests {
 
     struct All;
     impl Resources for All {
+        fn error_at(&self, span: &Range<usize>) -> Option<String> {
+            Some(format!("wrong at {}", span.start))
+        }
         fn has_anchor(&self, anchor: &str) -> bool {
             anchor == "plan"
         }
@@ -896,27 +903,24 @@ mod tests {
     fn failed_formulas_say_why() {
         struct Broken;
         impl Resources for Broken {
-            fn math_error(&self, math: &str, _: bool) -> Option<String> {
-                Some(format!("bad <{math}>"))
-            }
-            fn image_error(&self, url: &str) -> Option<String> {
-                Some(format!("{url} was not found"))
+            fn error_at(&self, span: &Range<usize>) -> Option<String> {
+                Some(format!("bad <{span:?}>"))
             }
         }
         let src = "See $\\alpha$ here.\n\n$$\n\\beta\n$$";
         let html: String =
             render(src, &parse(src), src.len()..src.len(), &Broken).into_iter().map(|b| b.html).collect();
-        assert!(html.contains("class=\"i mathsrc math-error\" title=\"bad &lt;\\alpha&gt;\""), "{html}");
+        assert!(html.contains("class=\"i mathsrc math-error\" title=\"bad &lt;4..12&gt;\""), "{html}");
         // The block holding the caret is being edited: no complaint yet.
-        assert!(!html.contains("\\beta&gt;"), "{html}");
+        assert!(!html.contains("23..28"), "{html}");
         let html: String = render(src, &parse(src), 0..0, &Broken).into_iter().map(|b| b.html).collect();
-        assert!(html.contains("<span class=\"math-error\" title=\"bad &lt;\\beta&gt;\">"), "{html}");
+        assert!(html.contains("<span class=\"math-error\" title=\"bad &lt;23..28&gt;\">"), "the formula's lines");
         assert_tiles(src, 0..0, &Broken);
         // So does an image that failed to load, away from the caret.
         let src = "A ![x](gone.png) b";
         let away = render(src, &parse(src), src.len()..src.len(), &Broken);
         assert!(
-            away[0].html.contains("<span class=\"i imgsrc image-error\" title=\"gone.png was not found\">"),
+            away[0].html.contains("<span class=\"i imgsrc image-error\" title=\"bad &lt;2..16&gt;\">"),
             "{}",
             away[0].html
         );
@@ -982,10 +986,7 @@ mod tests {
         let src = "[a](#plan) [b](#gone) [c](https://x.org/#gone)";
         let html = &render(src, &parse(src), 0..0, &All)[0].html;
         assert!(html.contains("<span class=\"i link on\" data-href=\"#plan\">"), "{html}");
-        assert!(
-            html.contains("<span class=\"i link missing\" data-href=\"#gone\" title=\"No heading named #gone\">"),
-            "{html}"
-        );
+        assert!(html.contains("<span class=\"i link missing\" data-href=\"#gone\" title=\"wrong at 11\">"), "{html}");
         assert!(html.contains("<span class=\"i link\" data-href=\"https://x.org/#gone\">"), "{html}");
     }
 
@@ -1011,7 +1012,7 @@ mod tests {
         assert!(away[0].html.contains("<span class=\"fnref\" data-o=\"7\">[^none]</span>"), "{}", away[0].html);
         assert!(
             away[0].html.contains(
-                "<span class=\"i fnref missing\" title=\"No such footnote\"><span data-o=\"14\">[^gone]</span></span>"
+                "<span class=\"i fnref missing\" title=\"wrong at 14\"><span data-o=\"14\">[^gone]</span></span>"
             ),
             "{}",
             away[0].html
@@ -1029,7 +1030,7 @@ mod tests {
         ));
         assert!(
             away[0].html.contains(
-                "<span class=\"i ref missing\" title=\"No such label\"><span data-o=\"15\">@nope</span></span>"
+                "<span class=\"i ref missing\" title=\"wrong at 15\"><span data-o=\"15\">@nope</span></span>"
             )
         );
         let near = render(src, &parse(src), 5..5, &All);

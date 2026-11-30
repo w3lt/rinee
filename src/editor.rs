@@ -117,7 +117,9 @@ pub enum Format {
 
 /// A rendered piece is reusable while its kind, text, relation to the
 /// selection and block numbers stay the same.
-type PieceKey = (u8, String, Option<(usize, usize)>, Vec<String>);
+/// A piece's kind, text, relation to the selection, block numbers, and the
+/// errors in it (where in the piece, and what they say).
+type PieceKey = (u8, String, Option<(usize, usize)>, Vec<String>, Vec<(usize, usize, String)>);
 
 pub struct Editor {
     root: HtmlElement,
@@ -806,7 +808,10 @@ impl Editor {
     /// invalidates the DOM selection).
     fn render(&mut self) -> bool {
         self.parse();
+        let errors: Vec<rinee_core::Diagnostic> =
+            self.all_diagnostics().into_iter().filter(rinee_core::Diagnostic::is_error).collect();
         let lookup = Lookup {
+            errors: &errors,
             math: &self.math,
             images: &self.images,
             numbering: &self.numbering,
@@ -829,7 +834,15 @@ impl Editor {
             };
             let numbers: Vec<String> =
                 self.numbering.blocks.range(piece.span.clone()).map(|(_, n)| n.clone()).collect();
-            let key = (kind, text[piece.span.clone()].to_owned(), html::selection_key(piece, &sel), numbers);
+            // The errors are sorted by where they start.
+            let first = errors.partition_point(|d| d.span.start < piece.span.start);
+            let errors_in = errors[first..]
+                .iter()
+                .take_while(|d| d.span.start < piece.span.end)
+                .filter(|d| d.span.end <= piece.span.end)
+                .map(|d| (d.span.start - piece.span.start, d.span.end - piece.span.start, d.to_string()))
+                .collect();
+            let key = (kind, text[piece.span.clone()].to_owned(), html::selection_key(piece, &sel), numbers, errors_in);
             let html = match self.piece_cache.remove(&key) {
                 Some(h) => h,
                 None => html::render_piece(text, &self.doc, piece, sel.clone(), &lookup),
@@ -1587,6 +1600,8 @@ impl Editor {
 
 /// Looks up rendered resources, noting which are missing.
 struct Lookup<'a> {
+    /// The document's errors, in source order.
+    errors: &'a [rinee_core::Diagnostic],
     math: &'a HashMap<(String, bool), Res>,
     images: &'a HashMap<String, Res>,
     numbering: &'a refs::Numbering,
@@ -1632,17 +1647,11 @@ impl Resources for Lookup<'_> {
         }
     }
 
-    /// A formula not typeset shows as its source; one that doesn't parse
-    /// says why.
-    fn math_error(&self, math: &str, display: bool) -> Option<String> {
-        rinee_core::math::error(math, display)
-    }
-
-    fn image_error(&self, url: &str) -> Option<String> {
-        match self.images.get(url) {
-            Some(Res::Failed(error)) => Some(error.clone()),
-            _ => None,
-        }
+    /// The first error within `span`, as the status bar says it.
+    fn error_at(&self, span: &std::ops::Range<usize>) -> Option<String> {
+        let first = self.errors.partition_point(|d| d.span.start < span.start);
+        let mut within = self.errors[first..].iter().take_while(|d| d.span.start <= span.end);
+        within.find(|d| d.span.end <= span.end).map(ToString::to_string)
     }
 
     fn image_src(&self, url: &str) -> Option<String> {
