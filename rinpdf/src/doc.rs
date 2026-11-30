@@ -143,6 +143,8 @@ pub enum Math {
     /// Between brackets as tall as it is: `(`, `[`, `{`, `|`, `‖`, `⌊`,
     /// `⌋`, `⌈`, `⌉` and their closing pairs, or none.
     Fenced { open: Option<char>, close: Option<char>, body: Box<Math> },
+    /// A root: square, or of `index`.
+    Radical { index: Option<Box<Math>>, body: Box<Math> },
 }
 
 impl Math {
@@ -161,6 +163,9 @@ impl Math {
             }
             Self::Fenced { open, close, body } => {
                 open.iter().copied().chain(body.text().chars()).chain(*close).collect()
+            }
+            Self::Radical { index, body } => {
+                format!("{}√{}", index.as_ref().map(|i| i.operand()).unwrap_or_default(), body.operand())
             }
             Self::Scripts { base, sub, sup } => {
                 let mut out = base.operand();

@@ -140,13 +140,17 @@ impl<'a> Setter<'a> {
 
     /// The size `style` sets at.
     fn size_of(&self, style: Style) -> f32 {
-        let percent = |c| self.constants.as_ref().map_or(100.0, |t| t.constant(c) as f32) / 100.0;
         self.size
             * match style.level {
                 Level::Display | Level::Text => 1.0,
-                Level::Script => percent(C::ScriptPercentScaleDown),
-                Level::ScriptScript => percent(C::ScriptScriptPercentScaleDown),
+                Level::Script => self.percent(C::ScriptPercentScaleDown),
+                Level::ScriptScript => self.percent(C::ScriptScriptPercentScaleDown),
             }
+    }
+
+    /// The font's `constant` that is a percentage, as a fraction.
+    fn percent(&self, constant: C) -> f32 {
+        self.constants.as_ref().map_or(100.0, |t| t.constant(constant) as f32) / 100.0
     }
 
     /// The font's `constant`, in points at `style`'s size.
@@ -171,6 +175,7 @@ impl<'a> Setter<'a> {
             Math::Fraction { numerator, denominator } => self.fraction(numerator, denominator, style),
             Math::Scripts { base, sub, sup } => self.scripts(base, sub.as_deref(), sup.as_deref(), style),
             Math::Fenced { open, close, body } => self.fenced(*open, *close, body, style),
+            Math::Radical { index, body } => self.radical(index.as_deref(), body, style),
         }
     }
 
@@ -203,21 +208,35 @@ impl<'a> Setter<'a> {
     }
 
     /// The bracket `c`, at least `height` tall if the font can make it so:
-    /// as it is if that is tall enough, or else a bigger version of it, or
-    /// one built of pieces, centered on the math axis.
+    /// as it is if that is tall enough, or else grown and centered on the
+    /// math axis.
     fn delimiter(&self, c: char, height: f32, style: Style) -> Laid {
+        let (laid, grown) = self.stretched(c, height, style);
+        if !grown {
+            return laid;
+        }
+        let shift = self.constant(C::AxisHeight, style) - (laid.ascent - laid.descent) / 2.0;
+        let mut centered = Laid { width: laid.width, ..Laid::default() };
+        centered.put(laid, 0.0, shift);
+        centered
+    }
+
+    /// The glyph for `c`, at least `height` tall if the font can make it
+    /// so: as it is if that is tall enough, or else a bigger version of it,
+    /// or one built of pieces; and whether it is grown.
+    fn stretched(&self, c: char, height: f32, style: Style) -> (Laid, bool) {
         let size = self.size_of(style);
         let plain = self.atom(&c.to_string(), Variant::Upright, style);
-        let Some(Item::Glyph { glyph, .. }) = plain.items.first() else { return plain };
+        let Some(Item::Glyph { glyph, .. }) = plain.items.first() else { return (plain, false) };
         if plain.ascent + plain.descent >= height {
-            return plain;
+            return (plain, false);
         }
         let em = |units: f32| units / self.units_per_em * size;
         let construction = self.variants.as_ref().and_then(|v| {
             let id = GlyphId::new(glyph.id.into());
             Some((v.glyph_construction(id, StretchAxis::Vertical)?, v.min_connector_overlap()))
         });
-        let Some((construction, overlap)) = construction else { return plain };
+        let Some((construction, overlap)) = construction else { return (plain, false) };
         let text = glyph.text.clone();
         let glyph_of =
             |id: u16, text: String| Glyph { id, advance: self.fonts.advance(Font::Math, id), offset: (0.0, 0.0), text };
@@ -274,11 +293,42 @@ impl<'a> Setter<'a> {
                 (laid.ascent, laid.descent) = (up * size, down * size);
             }
         }
-        // Centered on the axis.
-        let shift = self.constant(C::AxisHeight, style) - (laid.ascent - laid.descent) / 2.0;
-        let mut centered = Laid { width: laid.width, ..Laid::default() };
-        centered.put(laid, 0.0, shift);
-        centered
+        (laid, true)
+    }
+
+    /// The root of `body` (the square root, without `index`): a radical
+    /// sign as tall as it, its bar over it, the index in its crook.
+    fn radical(&self, index: Option<&Math>, body: &Math, style: Style) -> Laid {
+        let body = self.lay(body, Style { cramped: true, ..style });
+        let c = |constant| self.constant(constant, style);
+        let display = style.level == Level::Display;
+        let mut gap = c(if display { C::RadicalDisplayStyleVerticalGap } else { C::RadicalVerticalGap });
+        let bar = c(C::RadicalRuleThickness);
+        let (sign, _) = self.stretched('√', body.ascent + body.descent + gap + bar, style);
+        // A taller sign than needed leaves the body in its middle.
+        let tall = sign.ascent + sign.descent;
+        gap += ((tall - (body.ascent + body.descent + gap + bar)) / 2.0).max(0.0);
+        let top = body.ascent + gap + bar;
+        let shift = top - sign.ascent;
+        let mut laid = Laid::default();
+        let mut x = 0.0;
+        if let Some(index) = index {
+            let index = self.lay(index, Style { level: Level::ScriptScript, cramped: false });
+            let before = c(C::RadicalKernBeforeDegree);
+            let bottom = shift - sign.descent + self.percent(C::RadicalDegreeBottomRaisePercent) * tall;
+            let width = index.width;
+            laid.put(index, before, bottom);
+            x = (before + width + c(C::RadicalKernAfterDegree)).max(0.0);
+        }
+        let sign_width = sign.width;
+        laid.put(sign, x, shift);
+        x += sign_width;
+        laid.rule(x, top - bar, body.width, bar);
+        let width = body.width;
+        laid.put(body, x, 0.0);
+        laid.ascent = laid.ascent.max(top + c(C::RadicalExtraAscender));
+        laid.width = x + width;
+        laid
     }
 
     /// `base` with its scripts at its right: the superscript raised past the
@@ -698,5 +748,30 @@ mod tests {
         let apart = lay_out(&fonts, &atom("sin", Class::Operator), 10.0, false).width
             + lay_out(&fonts, &fenced(atom("x", Class::Ordinary)), 10.0, false).width;
         assert!((sin.width - apart).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_root_covers_its_body_its_index_in_the_crook() {
+        let fonts = Fonts::default();
+        let x = atom("x", Class::Ordinary);
+        let root = |index: Option<Math>, body: Math| {
+            lay_out(&fonts, &Math::Radical { index: index.map(Box::new), body: Box::new(body) }, 10.0, false)
+        };
+        let sqrt = root(None, x.clone());
+        let body = laid(&x);
+        let Some(Item::Rule { x: bar_x, y: bar_y, width, height }) =
+            sqrt.items.iter().find(|i| matches!(i, Item::Rule { .. })).cloned()
+        else {
+            panic!()
+        };
+        assert!(bar_y > body.ascent && (width - body.width).abs() < 1e-4 && height > 0.0, "the bar is over the body");
+        assert!((sqrt.width - (bar_x + width)).abs() < 1e-4 && sqrt.ascent >= bar_y + height);
+        let frac = Math::Fraction { numerator: Box::new(x.clone()), denominator: Box::new(x.clone()) };
+        let tall = root(None, frac);
+        assert!(tall.ascent + tall.descent > sqrt.ascent + sqrt.descent, "the sign grows");
+        let cube = root(Some(atom("3", Class::Ordinary)), x.clone());
+        let Item::Glyph { size, y, .. } = &cube.items[0] else { panic!() };
+        assert!(*size < 7.0 && *y > 0.0, "the index is a script's script, raised: {size} {y}");
+        assert!(cube.width > sqrt.width);
     }
 }
