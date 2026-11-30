@@ -138,6 +138,8 @@ pub enum Math {
     Row(Vec<Math>),
     /// One over the other, a bar between.
     Fraction { numerator: Box<Math>, denominator: Box<Math> },
+    /// A base and its subscript, superscript or both, set smaller.
+    Scripts { base: Box<Math>, sub: Option<Box<Math>>, sup: Option<Box<Math>> },
 }
 
 impl Math {
@@ -154,13 +156,22 @@ impl Math {
             Self::Fraction { numerator, denominator } => {
                 format!("{}/{}", numerator.operand(), denominator.operand())
             }
+            Self::Scripts { base, sub, sup } => {
+                let mut out = base.operand();
+                for (mark, script) in [("_", sub), ("^", sup)] {
+                    if let Some(s) = script {
+                        out = format!("{out}{mark}{}", s.operand());
+                    }
+                }
+                out
+            }
         }
     }
 
     /// Its text as an operand: bracketed if it has parts.
     fn operand(&self) -> String {
         match self {
-            Self::Atom { .. } => self.text(),
+            Self::Atom { .. } | Self::Scripts { .. } => self.text(),
             _ => format!("({})", self.text()),
         }
     }
