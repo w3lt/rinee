@@ -374,7 +374,12 @@ impl Family {
                 }
                 let os2 = face.tables().os2().ok();
                 let weight = os2.as_ref().map_or(400, |o| o.us_weight_class());
-                let italic = os2.as_ref().is_some_and(|o| o.fs_selection().bits() & 0x201 != 0);
+                // Italic or oblique by any of the ways a font says so, as some
+                // forget one.
+                let tables = face.tables();
+                let italic = os2.as_ref().is_some_and(|o| o.fs_selection().bits() & 0x201 != 0)
+                    || tables.head().is_ok_and(|h| h.mac_style().bits() & 0x2 != 0)
+                    || tables.post().is_ok_and(|p| p.italic_angle().to_f32() != 0.0);
                 let bold = weight >= 600;
                 let slot = usize::from(bold) + 2 * usize::from(italic);
                 let off = weight.abs_diff(if bold { 700 } else { 400 });
@@ -687,5 +692,18 @@ mod tests {
         assert!(mono.regular.is_some() && mono.bold.is_none() && mono.italic.is_none());
         assert_eq!(Family::find("Garamond", files), None);
         assert_eq!(Family::find("Noto Sans Mono", [Arc::new(b"junk".to_vec())]), None);
+    }
+
+    #[test]
+    fn a_face_is_italic_by_any_sign_of_it() {
+        // STIX Two Text Italic, its OS/2 italic bit cleared, as some fonts
+        // have it: its slant still tells.
+        let mut data = Font::Italic.bundled().to_vec();
+        let tables = usize::from(u16::from_be_bytes([data[4], data[5]]));
+        let record = (0..tables).map(|i| 12 + 16 * i).find(|&r| &data[r..r + 4] == b"OS/2").unwrap();
+        let os2 = u32::from_be_bytes(data[record + 8..record + 12].try_into().unwrap()) as usize;
+        data[os2 + 63] &= !1;
+        let family = Family::find("STIX Two Text", [Arc::new(data)]).unwrap();
+        assert!(family.italic.is_some() && family.regular.is_none());
     }
 }
