@@ -49,28 +49,37 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
 fn files_round_trip() {
     let (_app, w) = app();
     let dir = temp_dir("files");
-    let path = dir.join("doc.md").to_string_lossy().into_owned();
+    let path = dir.join("doc.rin").to_string_lossy().into_owned();
     let written = call(&w, "write_file", json!({ "path": path, "text": "# Hi\r\n" })).unwrap();
     let modified = written.as_u64().expect("modification time");
     let opened = call(&w, "read_file", json!({ "path": path })).unwrap();
     assert_eq!(opened, json!({ "path": path, "text": "# Hi\n", "modified": modified }));
     assert_eq!(call(&w, "file_modified", json!({ "path": path })).unwrap(), json!(modified));
-    assert!(call(&w, "read_file", json!({ "path": dir.join("missing.md") })).is_err());
-    assert_eq!(call(&w, "file_modified", json!({ "path": dir.join("missing.md") })).unwrap(), Value::Null);
+    assert!(call(&w, "read_file", json!({ "path": dir.join("missing.rin") })).is_err());
+    assert_eq!(call(&w, "file_modified", json!({ "path": dir.join("missing.rin") })).unwrap(), Value::Null);
     // A file with Windows line endings keeps them when saved; others get `\n`.
-    let win = dir.join("win.md");
+    let win = dir.join("win.rin");
     std::fs::write(&win, "# Hi\r\n\r\nold\r\n").unwrap();
     call(&w, "write_file", json!({ "path": win, "text": "# Hi\n\nnew\n" })).unwrap();
     assert_eq!(std::fs::read_to_string(&win).unwrap(), "# Hi\r\n\r\nnew\r\n");
-    let bom = dir.join("bom.md");
+    let bom = dir.join("bom.rin");
     std::fs::write(&bom, "\u{feff}# Hi\n").unwrap();
     assert_eq!(call(&w, "read_file", json!({ "path": bom })).unwrap()["text"], "# Hi\n");
     call(&w, "write_file", json!({ "path": bom, "text": "# Hi\n\nnew\n" })).unwrap();
     assert_eq!(std::fs::read_to_string(&bom).unwrap(), "\u{feff}# Hi\n\nnew\n");
-    let unix = dir.join("unix.md");
+    let unix = dir.join("unix.rin");
     std::fs::write(&unix, "# Hi\n").unwrap();
     call(&w, "write_file", json!({ "path": unix, "text": "# Hi\n\nnew\n" })).unwrap();
     assert_eq!(std::fs::read_to_string(&unix).unwrap(), "# Hi\n\nnew\n");
+    // rinee opens and saves only Rin documents.
+    for name in ["notes.md", "notes.txt", "notes"] {
+        let other = dir.join(name);
+        std::fs::write(&other, "# Hi\n").unwrap();
+        let err = call(&w, "read_file", json!({ "path": other })).unwrap_err().to_string();
+        assert!(err.contains("is not a Rin document"), "{err}");
+        assert!(call(&w, "write_file", json!({ "path": other, "text": "x" })).is_err());
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "# Hi\n");
+    }
     std::fs::remove_dir_all(dir).ok();
 }
 
@@ -78,7 +87,7 @@ fn files_round_trip() {
 fn saving_over_changes_made_elsewhere_needs_confirmation() {
     let (_app, w) = app();
     let dir = temp_dir("conflict");
-    let path = dir.join("doc.md").to_string_lossy().into_owned();
+    let path = dir.join("doc.rin").to_string_lossy().into_owned();
     let ours = call(&w, "write_file", json!({ "path": path, "text": "ours" })).unwrap();
     // Another program saves later.
     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -96,7 +105,7 @@ fn images() {
     let (_app, w) = app();
     let dir = temp_dir("img");
     std::fs::write(dir.join("a.svg"), "<svg/>").unwrap();
-    let doc = dir.join("doc.md").to_string_lossy().into_owned();
+    let doc = dir.join("doc.rin").to_string_lossy().into_owned();
     let src = call(&w, "image_src", json!({ "docPath": doc, "url": "a.svg" })).unwrap();
     assert!(src.as_str().unwrap().starts_with("data:image/svg+xml;base64,"));
     std::fs::remove_dir_all(dir).ok();
@@ -106,7 +115,7 @@ fn images() {
 fn pasted_and_dropped_images() {
     let (_app, w) = app();
     let dir = temp_dir("assets");
-    let doc = dir.join("doc.md").to_string_lossy().into_owned();
+    let doc = dir.join("doc.rin").to_string_lossy().into_owned();
     let pasted = call(
         &w,
         "save_image",
@@ -142,7 +151,7 @@ fn export_pdf_draws_the_images_beside_the_document() {
     // A 1 × 1 gray PNG.
     let png = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x00\x00\x00\x00\x3a\x7e\x9bU\x00\x00\x00\x0aIDATx\x9cch\x00\x00\x00\x82\x00\x81w\xcdr\xb6\x00\x00\x00\x00IEND\xaeB\x60\x82";
     std::fs::write(dir.join("dot.png"), png).unwrap();
-    let doc = dir.join("doc.md").to_string_lossy().into_owned();
+    let doc = dir.join("doc.rin").to_string_lossy().into_owned();
     let out = dir.join("out.pdf").to_string_lossy().into_owned();
     call(&w, "export_pdf", json!({ "markdown": "![Dot](dot.png)\n", "docPath": doc, "outPath": out })).unwrap();
     let pdf = String::from_utf8_lossy(&std::fs::read(&out).unwrap()).into_owned();
@@ -156,7 +165,7 @@ fn export_pdf_sets_the_font_beside_the_document_or_fails() {
     let dir = temp_dir("pdf-font");
     std::fs::create_dir_all(dir.join("fonts")).unwrap();
     std::fs::write(dir.join("fonts/mono.ttf"), include_bytes!("../../rinpdf/fonts/NotoSansMono-Regular.ttf")).unwrap();
-    let doc = dir.join("doc.md").to_string_lossy().into_owned();
+    let doc = dir.join("doc.rin").to_string_lossy().into_owned();
     let out = dir.join("out.pdf").to_string_lossy().into_owned();
     let export =
         |markdown: &str| call(&w, "export_pdf", json!({ "markdown": markdown, "docPath": doc, "outPath": out }));
@@ -178,26 +187,26 @@ fn dirty_flag_and_pending_open() {
     let other = WebviewWindowBuilder::new(&app, "w2", Default::default()).build().expect("window");
     let dirty = || app.state::<AppState>().dirty.lock().unwrap().clone();
     assert_eq!(dirty(), ["main".to_owned()].into());
-    call(&other, "set_document", json!({ "dirty": true, "path": "/d/a.md" })).unwrap();
+    call(&other, "set_document", json!({ "dirty": true, "path": "/d/a.rin" })).unwrap();
     call(&w, "set_document", json!({ "dirty": false })).unwrap();
     assert_eq!(dirty(), ["w2".to_owned()].into());
     // A file already showing in a window brings that window forward.
-    assert_eq!(call(&w, "show_document", json!({ "path": "/d/a.md" })).unwrap(), json!(true));
-    assert_eq!(call(&w, "show_document", json!({ "path": "/d/b.md" })).unwrap(), json!(false));
+    assert_eq!(call(&w, "show_document", json!({ "path": "/d/a.rin" })).unwrap(), json!(true));
+    assert_eq!(call(&w, "show_document", json!({ "path": "/d/b.rin" })).unwrap(), json!(false));
     call(&other, "set_document", json!({ "dirty": true, "path": null })).unwrap();
-    assert_eq!(call(&w, "show_document", json!({ "path": "/d/a.md" })).unwrap(), json!(false));
+    assert_eq!(call(&w, "show_document", json!({ "path": "/d/a.rin" })).unwrap(), json!(false));
     assert_eq!(call(&w, "take_pending_open", json!({})).unwrap(), Value::Null);
-    call(&w, "set_title", json!({ "title": "doc.md — rinee" })).unwrap();
+    call(&w, "set_title", json!({ "title": "doc.rin — rinee" })).unwrap();
 }
 
 #[test]
 fn files_go_to_the_window_that_opens_them() {
     let (app, w) = app();
     // A window in use asks for a new one, which takes the file when ready.
-    call(&w, "open_in_new_window", json!({ "path": "/d/a.md" })).unwrap();
+    call(&w, "open_in_new_window", json!({ "path": "/d/a.rin" })).unwrap();
     let a = app.get_webview_window("doc-2").expect("new window");
     assert_eq!(call(&w, "take_pending_open", json!({})).unwrap(), Value::Null);
-    assert_eq!(call(&a, "take_pending_open", json!({})).unwrap(), json!("/d/a.md"));
+    assert_eq!(call(&a, "take_pending_open", json!({})).unwrap(), json!("/d/a.rin"));
     assert_eq!(call(&a, "take_pending_open", json!({})).unwrap(), Value::Null);
 
     // From the system, the active window gets the first file (also kept
@@ -207,15 +216,15 @@ fn files_go_to_the_window_that_opens_them() {
         let (tx, label) = (tx.clone(), window.label().to_owned());
         window.listen("open-file", move |e| tx.send((label.clone(), e.payload().to_owned())).unwrap());
     }
-    crate::open_files(app.handle(), vec!["/d/b.md".into(), "/d/c.md".into()]);
+    crate::open_files(app.handle(), vec!["/d/b.rin".into(), "/d/c.rin".into()]);
     let got: Vec<(String, String)> = rx.try_iter().collect();
     assert_eq!(got.len(), 1);
     let (label, payload) = &got[0];
-    assert_eq!(payload, "\"/d/b.md\"");
+    assert_eq!(payload, "\"/d/b.rin\"");
     let first = app.get_webview_window(label).unwrap();
-    assert_eq!(call(&first, "take_pending_open", json!({})).unwrap(), json!("/d/b.md"));
+    assert_eq!(call(&first, "take_pending_open", json!({})).unwrap(), json!("/d/b.rin"));
     let c = app.get_webview_window("doc-3").expect("a window for the second file");
-    assert_eq!(call(&c, "take_pending_open", json!({})).unwrap(), json!("/d/c.md"));
+    assert_eq!(call(&c, "take_pending_open", json!({})).unwrap(), json!("/d/c.rin"));
 }
 
 #[test]
@@ -223,8 +232,8 @@ fn recovery_round_trip() {
     let dir = temp_dir("recovery");
     let (_app, w) = app_in(dir.clone());
     assert_eq!(call(&w, "take_recovery", json!({})).unwrap(), Value::Null);
-    call(&w, "save_recovery", json!({ "path": "/d/a.md", "text": "unsaved" })).unwrap();
-    assert_eq!(call(&w, "take_recovery", json!({})).unwrap(), json!({ "path": "/d/a.md", "text": "unsaved" }));
+    call(&w, "save_recovery", json!({ "path": "/d/a.rin", "text": "unsaved" })).unwrap();
+    assert_eq!(call(&w, "take_recovery", json!({})).unwrap(), json!({ "path": "/d/a.rin", "text": "unsaved" }));
     call(&w, "clear_recovery", json!({})).unwrap();
     assert_eq!(call(&w, "take_recovery", json!({})).unwrap(), Value::Null);
     std::fs::remove_dir_all(dir).ok();
@@ -250,11 +259,11 @@ fn custom_stylesheet() {
 fn recent_documents() {
     let dir = temp_dir("recent");
     let (app, w) = app_in(dir.clone());
-    for path in ["/w/report/notes.md", "/w/plan/notes.md", "/w/report/notes.md"] {
+    for path in ["/w/report/notes.rin", "/w/plan/notes.rin", "/w/report/notes.rin"] {
         call(&w, "add_recent", json!({ "path": path })).unwrap();
     }
     let saved: Vec<String> = serde_json::from_slice(&std::fs::read(dir.join("recent.json")).unwrap()).unwrap();
-    assert_eq!(saved, ["/w/report/notes.md", "/w/plan/notes.md"]);
+    assert_eq!(saved, ["/w/report/notes.rin", "/w/plan/notes.rin"]);
     let listed = app.state::<AppState>().recent.lock().unwrap().clone();
     assert_eq!(listed, saved);
 
@@ -262,7 +271,7 @@ fn recent_documents() {
     let (tx, rx) = std::sync::mpsc::channel();
     w.listen("open-file", move |e| tx.send(e.payload().to_owned()).unwrap());
     crate::on_menu(app.handle(), "recent:1");
-    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap(), "\"/w/plan/notes.md\"");
+    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap(), "\"/w/plan/notes.rin\"");
 
     // New Window opens another; Quit goes to every window.
     crate::on_menu(app.handle(), "new_window");
@@ -310,24 +319,24 @@ fn renaming_follows_the_document() {
     let data = temp_dir("rename-data");
     let (app, w) = app_in(data.clone());
     let dir = temp_dir("rename");
-    let path = dir.join("draft.md").to_string_lossy().into_owned();
+    let path = dir.join("draft.rin").to_string_lossy().into_owned();
     std::fs::write(&path, "x").unwrap();
     call(&w, "add_recent", json!({ "path": path })).unwrap();
-    call(&w, "add_recent", json!({ "path": "/w/other.md" })).unwrap();
+    call(&w, "add_recent", json!({ "path": "/w/other.rin" })).unwrap();
     call(&w, "set_document", json!({ "dirty": false, "path": path })).unwrap();
     let renamed = call(&w, "rename_document", json!({ "path": path, "name": "final" })).unwrap();
-    let to = dir.join("final.md").to_string_lossy().into_owned();
+    let to = dir.join("final.rin").to_string_lossy().into_owned();
     assert_eq!(renamed, json!(to));
-    assert_eq!(*app.state::<AppState>().recent.lock().unwrap(), ["/w/other.md", to.as_str()]);
+    assert_eq!(*app.state::<AppState>().recent.lock().unwrap(), ["/w/other.rin", to.as_str()]);
     assert_eq!(app.state::<AppState>().paths.lock().unwrap().get("main"), Some(&to));
     assert!(call(&w, "rename_document", json!({ "path": to, "name": "a/b" })).is_err());
     // Another document, from the Files panel: renamed, Open Recent
     // following it, while the window keeps its own.
-    let other = dir.join("notes.md").to_string_lossy().into_owned();
+    let other = dir.join("notes.rin").to_string_lossy().into_owned();
     std::fs::write(&other, "notes").unwrap();
     call(&w, "add_recent", json!({ "path": other })).unwrap();
     let moved = call(&w, "rename_file", json!({ "path": other, "name": "ideas" })).unwrap();
-    let ideas = dir.join("ideas.md").to_string_lossy().into_owned();
+    let ideas = dir.join("ideas.rin").to_string_lossy().into_owned();
     assert_eq!(moved, json!(ideas));
     assert_eq!(std::fs::read_to_string(&ideas).unwrap(), "notes");
     assert_eq!(app.state::<AppState>().recent.lock().unwrap()[0], ideas);

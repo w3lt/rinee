@@ -66,7 +66,7 @@ mod tests {
     fn saves_loads_and_clears() {
         let dir = std::env::temp_dir().join(format!("rinee-recovery-{}", std::process::id()));
         assert_eq!(load(&dir, "main"), None);
-        let r = Recovery { path: Some("/docs/a.md".into()), text: "# Draft\n".into() };
+        let r = Recovery { path: Some("/docs/a.rin".into()), text: "# Draft\n".into() };
         save(&dir, "main", &r).unwrap();
         assert_eq!(load(&dir, "main"), Some(r.clone()));
         // Each window keeps its own.

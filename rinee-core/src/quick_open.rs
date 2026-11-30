@@ -71,27 +71,27 @@ mod tests {
     #[test]
     fn ranks_names_then_folders_then_scattered_letters() {
         let paths: Vec<String> =
-            ["/w/notes/plan.md", "/w/Report.md", "/w/reports/q4.md", "/w/draft/pre-report.rin", "/w/rpt-old.md"]
+            ["/w/notes/plan.rin", "/w/Report.rin", "/w/reports/q4.rin", "/w/draft/pre-report.rin", "/w/rpt-old.rin"]
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect();
         let names =
             |q: &str| -> Vec<&str> { rank(q, &paths, "/w").into_iter().map(|i| relative(&paths[i], "/w")).collect() };
-        assert_eq!(names("rep"), ["Report.md", "draft/pre-report.rin", "reports/q4.md"]);
-        assert_eq!(names("RPT"), ["rpt-old.md", "Report.md", "reports/q4.md", "draft/pre-report.rin"]);
-        assert_eq!(names("notes plan"), ["notes/plan.md"]);
+        assert_eq!(names("rep"), ["Report.rin", "draft/pre-report.rin", "reports/q4.rin"]);
+        assert_eq!(names("RPT"), ["rpt-old.rin", "Report.rin", "reports/q4.rin", "draft/pre-report.rin"]);
+        assert_eq!(names("notes plan"), ["notes/plan.rin"]);
         assert_eq!(names("zzz"), Vec::<&str>::new());
         assert_eq!(rank("", &paths, "/w"), [0, 1, 2, 3, 4]);
-        assert_eq!(relative("C:\\w\\a.md", "C:\\w"), "a.md");
+        assert_eq!(relative("C:\\w\\a.rin", "C:\\w"), "a.rin");
     }
 
     #[test]
     fn links_to_documents_nearby() {
-        let paths = ["/d/ideas.md", "/d/sub/old notes.md", "/d/plan.md"].map(str::to_owned);
+        let paths = ["/d/ideas.rin", "/d/sub/old notes.rin", "/d/plan.rin"].map(str::to_owned);
         let s = |t: &str| link_suggestions(t, &paths, "/d").into_iter().map(|(l, _)| l).collect::<Vec<_>>();
-        assert_eq!(s(""), ["ideas.md", "sub/old%20notes.md", "plan.md"]);
-        assert_eq!(s("old%20n"), ["sub/old%20notes.md"]);
-        assert_eq!(link_suggestions("pl", &paths, "/d"), [("plan.md".to_owned(), "plan.md".to_owned())]);
+        assert_eq!(s(""), ["ideas.rin", "sub/old%20notes.rin", "plan.rin"]);
+        assert_eq!(s("old%20n"), ["sub/old%20notes.rin"]);
+        assert_eq!(link_suggestions("pl", &paths, "/d"), [("plan.rin".to_owned(), "plan.rin".to_owned())]);
         assert!(s("https:").is_empty());
     }
 }

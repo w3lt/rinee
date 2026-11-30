@@ -797,7 +797,7 @@ try {
         if (cmd === "create_document") return args.dir + "/Untitled.rin";
         if (cmd === "rename_document" || cmd === "rename_file") {
           if (args.name.includes("/")) throw "“" + args.name + "” cannot be a file name.";
-          return args.path.replace(/[^/]*$/, args.name.includes(".") ? args.name : args.name + ".md");
+          return args.path.replace(/[^/]*$/, /\.rin$/i.test(args.name) ? args.name : args.name + ".rin");
         }
         if (cmd === "list_folder") return window.__folders?.[args.dir] ?? { folders: [], documents: window.__docs ?? [] };
         if (cmd === "drop_info") return window.__dropInfo ?? { text: null, copy: false };
@@ -806,7 +806,7 @@ try {
         return null;
       } },
       webviewWindow: { getCurrentWebviewWindow: () => ({ listen: async (name, cb) => { (__listeners[name] ??= []).push(cb); return () => {}; } }) },
-      dialog: { save: async (options) => { __calls.push("dialog_save"); __args.dialog_save = options; return preset("savePath", "/docs/report.md"); }, open: async () => { __calls.push("dialog_open"); return window.__openPath ?? null; }, message: async () => { document.activeElement?.blur(); return preset("answer", "Ok"); } },
+      dialog: { save: async (options) => { __calls.push("dialog_save"); __args.dialog_save = options; return preset("savePath", "/docs/report.rin"); }, open: async () => { __calls.push("dialog_open"); return window.__openPath ?? null; }, message: async () => { document.activeElement?.blur(); return preset("answer", "Ok"); } },
       opener: { openUrl: async () => {} },
     };` });
   async function reloadApp(presets = {}) {
@@ -938,7 +938,7 @@ try {
     await expectEq("JSON.stringify(__args.save_recovery)", JSON.stringify({ text: "drafts" }));
   }, "drafts|");
   {
-    await reloadApp({ recovery: { path: "/docs/a.md", text: "saved plus more" }, disk: "saved" });
+    await reloadApp({ recovery: { path: "/docs/a.rin", text: "saved plus more" }, disk: "saved" });
     const ok = (await evaluate("wasmBindings.rinee_text()")) === "saved plus more"
       && (await evaluate("document.querySelector('.status-file').textContent")).includes("edited")
       && !(await evaluate("__calls.includes('clear_recovery')"));
@@ -963,7 +963,7 @@ try {
   };
   {
     await reloadApp({ disk: "mine", conflict: true, answer: "Replace" });
-    await openFile("/docs/a.md");
+    await openFile("/docs/a.rin");
     await evaluate("document.querySelector('.editor').focus()");
     await type("!");
     await evaluate(`__listeners["menu"][0]({ payload: "save" })`);
@@ -976,7 +976,7 @@ try {
   }
   {
     await reloadApp({ disk: "old", modified: 5 });
-    await openFile("/docs/a.md");
+    await openFile("/docs/a.rin");
     await evaluate(`sessionStorage.setItem("disk", JSON.stringify("new text")); sessionStorage.setItem("modified", "7")`);
     await evaluate("window.dispatchEvent(new Event('focus'))");
     await sleep(150);
@@ -989,10 +989,10 @@ try {
     // A window in use leaves its document alone and asks for a new window.
     await reloadApp({ disk: "other" });
     await type("mine");
-    await openFile("/docs/b.md");
+    await openFile("/docs/b.rin");
     const text = await evaluate("wasmBindings.rinee_text()");
     const args = await evaluate("JSON.stringify(__args.open_in_new_window ?? null)");
-    const ok = text === "mine" && args === JSON.stringify({ path: "/docs/b.md" }) && !(await evaluate("__calls.includes('read_file')"));
+    const ok = text === "mine" && args === JSON.stringify({ path: "/docs/b.rin" }) && !(await evaluate("__calls.includes('read_file')"));
     results.push(ok);
     console.log(ok ? "  ok  a file opened from outside gets its own window when this one is in use" : `FAIL  a file opened from outside gets its own window (${JSON.stringify(text)}, ${args})`);
   }
@@ -1000,31 +1000,31 @@ try {
     // File › Open follows the same rule, without asking about this window's work.
     await reloadApp({ disk: "other" });
     await type("mine");
-    await evaluate(`window.__openPath = "/docs/c.md"; __listeners["menu"][0]({ payload: "open" })`);
+    await evaluate(`window.__openPath = "/docs/c.rin"; __listeners["menu"][0]({ payload: "open" })`);
     await sleep(150);
     await evaluate("window.__openPath = null");
     const text = await evaluate("wasmBindings.rinee_text()");
     const args = await evaluate("JSON.stringify(__args.open_in_new_window ?? null)");
-    const ok = text === "mine" && args === JSON.stringify({ path: "/docs/c.md" }) && !(await evaluate("__calls.includes('message')"));
+    const ok = text === "mine" && args === JSON.stringify({ path: "/docs/c.rin" }) && !(await evaluate("__calls.includes('message')"));
     results.push(ok);
     console.log(ok ? "  ok  File › Open puts a file in a new window when this one is in use" : `FAIL  File › Open puts a file in a new window (${JSON.stringify(text)}, ${args})`);
   }
   {
     // Dropped documents: the first fills this blank window, the next gets its own.
     await reloadApp({ disk: "dropped" });
-    await evaluate(`__listeners["tauri://drag-drop"][0]({ payload: { paths: ["/docs/d.md", "/docs/e.md"], position: { x: 10, y: 10 } } })`);
+    await evaluate(`__listeners["tauri://drag-drop"][0]({ payload: { paths: ["/docs/d.rin", "/docs/e.rin"], position: { x: 10, y: 10 } } })`);
     await sleep(200);
     const text = await evaluate("wasmBindings.rinee_text()");
     const read = await evaluate("JSON.stringify(__args.read_file)");
     const other = await evaluate("JSON.stringify(__args.open_in_new_window ?? null)");
-    const ok = text === "dropped" && read === JSON.stringify({ path: "/docs/d.md" }) && other === JSON.stringify({ path: "/docs/e.md" });
+    const ok = text === "dropped" && read === JSON.stringify({ path: "/docs/d.rin" }) && other === JSON.stringify({ path: "/docs/e.rin" });
     results.push(ok);
     console.log(ok ? "  ok  dropped documents open like any other" : `FAIL  dropped documents open like any other (${JSON.stringify(text)}, ${read}, ${other})`);
   }
   for (const [answer, want, clean] of [["Revert", "saved", true], ["Cancel", "saved!", false]]) {
     // Revert to Saved: asks, then reloads the file (or keeps the changes).
     await reloadApp({ disk: "saved", answer });
-    await openFile("/docs/r.md");
+    await openFile("/docs/r.rin");
     await evaluate("document.querySelector('.editor').focus()");
     await key("End");
     await type("!");
@@ -1037,14 +1037,14 @@ try {
     console.log(ok ? `  ok  Revert to Saved, answered ${answer}` : `FAIL  Revert to Saved, answered ${answer} (${JSON.stringify(text)}, edited=${edited})`);
   }
   {
-    // Save As keeps an open file's name and extension: a .md stays .md.
+    // Save As offers the open file's own name.
     await reloadApp({ disk: "# Plan", savePath: null });
-    await openFile("/docs/a.md");
+    await openFile("/docs/a.rin");
     await evaluate(`__listeners["menu"][0]({ payload: "save_as" })`);
     await sleep(100);
     const name = await evaluate("__args.dialog_save?.defaultPath");
-    results.push(name === "/docs/a.md");
-    console.log(name === "/docs/a.md" ? "  ok  Save As keeps a .md file's name" : `FAIL  Save As keeps a .md file's name (${name})`);
+    results.push(name === "/docs/a.rin");
+    console.log(name === "/docs/a.rin" ? "  ok  Save As offers the file's own name" : `FAIL  Save As offers the file's own name (${name})`);
   }
   for (const [text, expected] of [["Notes\n\n## Q3 *Report*: draft\n", "Q3 Report draft.rin"], ["Just text.", "Untitled.rin"]]) {
     // A document not saved yet is offered a name from its first heading.
@@ -1059,12 +1059,12 @@ try {
   {
     // Print sends the document, and says when the PDF has warnings.
     await reloadApp({ disk: "# Plan", printWarnings: ["image x.png was not found"] });
-    await openFile("/docs/p.md");
+    await openFile("/docs/p.rin");
     await evaluate(`__listeners["menu"][0]({ payload: "print" })`);
     await sleep(100);
     const args = await evaluate("JSON.stringify(__args.print_pdf)");
     const msg = await evaluate("document.querySelector('.status-msg').textContent");
-    const ok = args === JSON.stringify({ markdown: "# Plan", docPath: "/docs/p.md", title: "p.md" })
+    const ok = args === JSON.stringify({ markdown: "# Plan", docPath: "/docs/p.rin", title: "p.rin" })
       && msg === "Printing with 1 warning(s): image x.png was not found";
     results.push(ok);
     console.log(ok ? "  ok  Print sends the document as a PDF" : `FAIL  Print sends the document (${args}, ${msg})`);
@@ -1076,21 +1076,21 @@ try {
     await sleep(50);
     const msg = await evaluate("document.querySelector('.status-msg').textContent");
     const askedBefore = await evaluate("__calls.includes('show_in_folder')");
-    await openFile("/docs/f.md");
+    await openFile("/docs/f.rin");
     await evaluate(`__listeners["menu"][0]({ payload: "show_in_folder" })`);
     await sleep(50);
     const args = await evaluate("JSON.stringify(__args.show_in_folder)");
-    const ok = msg === "This document has no file yet: save it first" && !askedBefore && args === JSON.stringify({ path: "/docs/f.md" });
+    const ok = msg === "This document has no file yet: save it first" && !askedBefore && args === JSON.stringify({ path: "/docs/f.rin" });
     results.push(ok);
     console.log(ok ? "  ok  Show in Finder shows the document's file" : `FAIL  Show in Finder (${msg}, ${askedBefore}, ${args})`);
   }
   {
     // A file another window already shows is brought forward, not reopened.
     await reloadApp({ disk: "other", shown: true });
-    await openFile("/docs/b.md");
+    await openFile("/docs/b.rin");
     const calls = await evaluate("JSON.stringify(__calls.filter(c => ['read_file', 'open_in_new_window'].includes(c)))");
     const asked = await evaluate("JSON.stringify(__args.show_document)");
-    const ok = calls === "[]" && asked === JSON.stringify({ path: "/docs/b.md" });
+    const ok = calls === "[]" && asked === JSON.stringify({ path: "/docs/b.rin" });
     results.push(ok);
     console.log(ok ? "  ok  a file already open in a window brings that window forward" : `FAIL  a file already open brings its window forward (${calls}, ${asked})`);
   }
@@ -1205,8 +1205,8 @@ try {
 
   {
     await reloadApp({ disk: "See [the ideas]" });
-    await openFile("/docs/notes/plan.md");
-    await evaluate(`window.__under = ["/docs/notes/plan.md", "/docs/notes/ideas.md", "/docs/notes/old/team notes.md"]`);
+    await openFile("/docs/notes/plan.rin");
+    await evaluate(`window.__under = ["/docs/notes/plan.rin", "/docs/notes/ideas.rin", "/docs/notes/old/team notes.rin"]`);
     await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(15, 15)");
     await type("(");
     await sleep(80);
@@ -1217,15 +1217,15 @@ try {
     await key("Enter");
     const s = await state();
     await evaluate("window.__under = null");
-    const ok = all === "ideas.md / old/team%20notes.md" && some === "old/team%20notes.md"
-      && s.text === "See [the ideas](old/team%20notes.md)";
+    const ok = all === "ideas.rin / old/team%20notes.rin" && some === "old/team%20notes.rin"
+      && s.text === "See [the ideas](old/team%20notes.rin)";
     results.push(ok);
     console.log(ok ? "  ok  a link's path suggests the documents nearby" : `FAIL  link paths (${all} | ${some} | ${JSON.stringify(s)})`);
   }
   {
     await reloadApp({ disk: "A chart: ![chart]" });
-    await openFile("/docs/notes/plan.md");
-    await evaluate(`window.__under = ["/docs/notes/ideas.md"]; window.__images = ["/docs/notes/assets/chart.png", "/docs/notes/logo.svg"]`);
+    await openFile("/docs/notes/plan.rin");
+    await evaluate(`window.__under = ["/docs/notes/ideas.rin"]; window.__images = ["/docs/notes/assets/chart.png", "/docs/notes/logo.svg"]`);
     await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(17, 17)");
     await type("(ch");
     await sleep(80);
@@ -1361,7 +1361,7 @@ try {
     await sleep(100);
     const seen = await evaluate(calls("dialog_save", "export_pdf"));
     const out = await evaluate("__args.export_pdf?.outPath");
-    const ok = seen === "dialog_save,export_pdf,export_pdf" && out === "/docs/report.md";
+    const ok = seen === "dialog_save,export_pdf,export_pdf" && out === "/docs/report.rin";
     results.push(ok);
     console.log(ok ? "  ok  exporting again reuses the last PDF's path" : `FAIL  export again (${seen}, ${out})`);
   }
@@ -1403,8 +1403,8 @@ try {
   }
   {
     await reloadApp({ disk: "Other text" });
-    await evaluate(`window.__docs = ["/docs/a.md", "/docs/b.rin"]`);
-    await openFile("/docs/a.md");
+    await evaluate(`window.__docs = ["/docs/a.rin", "/docs/b.rin"]`);
+    await openFile("/docs/a.rin");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
     await sleep(100);
     const items = await evaluate(`[...document.querySelectorAll(".files .outline-item")].map(b => b.textContent + (b.getAttribute("aria-current") === "page" ? "*" : ""))`);
@@ -1413,7 +1413,7 @@ try {
     const read = await evaluate("JSON.stringify(__args.read_file)");
     const now = await evaluate(`[...document.querySelectorAll(".files .outline-item")].map(b => b.getAttribute("aria-current") === "page")`);
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); window.__docs = null`);
-    const ok = JSON.stringify(items) === '["a.md*","b.rin"]' && read === JSON.stringify({ path: "/docs/b.rin" })
+    const ok = JSON.stringify(items) === '["a.rin*","b.rin"]' && read === JSON.stringify({ path: "/docs/b.rin" })
       && JSON.stringify(now) === "[false,true]";
     results.push(ok);
     console.log(ok ? "  ok  the Files panel lists the documents beside this one and opens them" : `FAIL  Files panel (${JSON.stringify(items)}, ${read}, ${JSON.stringify(now)})`);
@@ -1421,10 +1421,10 @@ try {
   {
     await reloadApp({ disk: "Text" });
     await evaluate(`window.__folders = {
-      "/docs": { folders: ["/docs/notes"], documents: ["/docs/a.md"] },
-      "/docs/notes": { folders: [], documents: ["/docs/notes/c.md"] },
+      "/docs": { folders: ["/docs/notes"], documents: ["/docs/a.rin"] },
+      "/docs/notes": { folders: [], documents: ["/docs/notes/c.rin"] },
     }`);
-    await openFile("/docs/a.md");
+    await openFile("/docs/a.rin");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
     await sleep(100);
     const entries = `[...document.querySelectorAll(".files .outline-item")].map(b => b.textContent.trim() + "@" + b.style.paddingLeft).join(" ")`;
@@ -1432,7 +1432,7 @@ try {
     await evaluate(`document.querySelector(".files .folder").click()`);
     await sleep(100);
     const opened = await evaluate(entries);
-    await evaluate(`[...document.querySelectorAll(".files .outline-item")].find(b => b.textContent.includes("c.md")).click()`);
+    await evaluate(`[...document.querySelectorAll(".files .outline-item")].find(b => b.textContent.includes("c.rin")).click()`);
     await sleep(150);
     const read = await evaluate("__args.read_file?.path");
     const after = await evaluate(entries);
@@ -1440,16 +1440,16 @@ try {
     await sleep(100);
     const shut = await evaluate(entries);
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); window.__folders = null`);
-    const ok = closed === "▸ notes@10px a.md@10px" && opened === "▾ notes@10px c.md@24px a.md@10px"
-      && read === "/docs/notes/c.md" && after === opened && shut === closed;
+    const ok = closed === "▸ notes@10px a.rin@10px" && opened === "▾ notes@10px c.rin@24px a.rin@10px"
+      && read === "/docs/notes/c.rin" && after === opened && shut === closed;
     results.push(ok);
     console.log(ok ? "  ok  the Files panel opens folders and their documents" : `FAIL  Files folders (${closed} | ${opened} | ${read} | ${after} | ${shut})`);
   }
   {
     // A right click on a document or folder there asks for its menu.
     await reloadApp({ disk: "Text" });
-    await evaluate(`window.__folders = { "/docs": { folders: ["/docs/notes"], documents: ["/docs/a.md"] } }`);
-    await openFile("/docs/a.md");
+    await evaluate(`window.__folders = { "/docs": { folders: ["/docs/notes"], documents: ["/docs/a.rin"] } }`);
+    await openFile("/docs/a.rin");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
     await sleep(100);
     const right = (sel) => evaluate(`(() => {
@@ -1464,15 +1464,15 @@ try {
     await sleep(50);
     const folder = await evaluate("JSON.stringify(__args.file_menu)");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); window.__folders = null`);
-    const ok = docPrevented && doc === '{"path":"/docs/a.md","document":true}' && folder === '{"path":"/docs/notes","document":false}';
+    const ok = docPrevented && doc === '{"path":"/docs/a.rin","document":true}' && folder === '{"path":"/docs/notes","document":false}';
     results.push(ok);
     console.log(ok ? "  ok  a right click in the Files panel asks for the file's menu" : `FAIL  Files menu (${docPrevented} ${doc} ${folder})`);
   }
   {
     // A long list: the document open is scrolled into sight, once.
     await reloadApp({ disk: "Text" });
-    await evaluate(`window.__docs = Array.from({ length: 60 }, (_, i) => "/docs/d" + i + ".md")`);
-    await openFile("/docs/d50.md");
+    await evaluate(`window.__docs = Array.from({ length: 60 }, (_, i) => "/docs/d" + i + ".rin")`);
+    await openFile("/docs/d50.rin");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
     await sleep(200);
     const inSight = () => evaluate(`(() => {
@@ -1494,10 +1494,10 @@ try {
     // The Files panel from the keyboard: arrows move and open, Home and End.
     await reloadApp({ disk: "Text" });
     await evaluate(`window.__folders = {
-      "/docs": { folders: ["/docs/notes"], documents: ["/docs/a.md"] },
-      "/docs/notes": { folders: [], documents: ["/docs/notes/c.md"] },
+      "/docs": { folders: ["/docs/notes"], documents: ["/docs/a.rin"] },
+      "/docs/notes": { folders: [], documents: ["/docs/notes/c.rin"] },
     }`);
-    await openFile("/docs/a.md");
+    await openFile("/docs/a.rin");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
     await sleep(100);
     const focused = () => evaluate("document.activeElement.textContent.trim()");
@@ -1523,27 +1523,27 @@ try {
     seen.push(await count(), await focused());
     const text = await evaluate("wasmBindings.rinee_text()");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); window.__folders = null`);
-    const ok = JSON.stringify(seen) === JSON.stringify(["-1,0", 3, "c.md", "solid", "+ New Document", "a.md", "▾ notes", 2, "▸ notes"]) && text === "Text";
+    const ok = JSON.stringify(seen) === JSON.stringify(["-1,0", 3, "c.rin", "solid", "+ New Document", "a.rin", "▾ notes", 2, "▸ notes"]) && text === "Text";
     results.push(ok);
     console.log(ok ? "  ok  the Files panel moves and opens folders from the keyboard" : `FAIL  Files keys (${JSON.stringify(seen)} ${JSON.stringify(text)})`);
   }
   {
     await reloadApp({ disk: "Text" });
     await evaluate(`window.__folders = {
-      "/docs": { folders: ["/docs/notes"], documents: ["/docs/a.md"] },
-      "/docs/notes": { folders: [], documents: ["/docs/notes/c.md"] },
+      "/docs": { folders: ["/docs/notes"], documents: ["/docs/a.rin"] },
+      "/docs/notes": { folders: [], documents: ["/docs/notes/c.rin"] },
     }`);
-    await openFile("/docs/a.md");
+    await openFile("/docs/a.rin");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
     await sleep(100);
-    await evaluate(`window.__under = ["/docs/notes/c.md"]; __listeners["menu"][0]({ payload: "quick_open" })`);
+    await evaluate(`window.__under = ["/docs/notes/c.rin"]; __listeners["menu"][0]({ payload: "quick_open" })`);
     await sleep(100);
     await key("Enter");
     await sleep(200);
     await evaluate("window.__under = null");
     const shown = await evaluate(`[...document.querySelectorAll(".files .outline-item")].map(b => b.textContent.trim() + (b.classList.contains("current") ? "*" : "")).join(" ")`);
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" }); window.__folders = null`);
-    const ok = shown === "▾ notes c.md* a.md";
+    const ok = shown === "▾ notes c.rin* a.rin";
     results.push(ok);
     console.log(ok ? "  ok  the Files panel opens the folders down to the document" : `FAIL  Files reveal (${shown})`);
   }
@@ -1562,7 +1562,7 @@ try {
   }
   {
     await reloadApp({ disk: "Text" });
-    await openFile("/docs/draft.md");
+    await openFile("/docs/draft.rin");
     await type("!");
     await evaluate(`__listeners["menu"][0]({ payload: "rename" })`);
     await sleep(100);
@@ -1581,8 +1581,8 @@ try {
     await sleep(150);
     const refused = await evaluate(`document.querySelector(".rename-error")?.textContent`);
     await key("Escape");
-    const ok = picked === "draft" && asked === JSON.stringify({ path: "/docs/draft.md", name: "final.md" })
-      && status === "final.md • edited" && closed && refused === "“a/b” cannot be a file name.";
+    const ok = picked === "draft" && asked === JSON.stringify({ path: "/docs/draft.rin", name: "final.rin" })
+      && status === "final.rin • edited" && closed && refused === "“a/b” cannot be a file name.";
     results.push(ok);
     console.log(ok ? "  ok  File › Rename… renames the document, unsaved changes kept" : `FAIL  Rename (${picked} | ${asked} | ${status} | ${closed} | ${refused})`);
   }
@@ -1590,8 +1590,8 @@ try {
     // Rename… from another document's right click in the Files panel
     // renames that one, this window's staying as it is.
     await reloadApp({ disk: "Text" });
-    await openFile("/docs/draft.md");
-    await evaluate(`__listeners["menu"][0]({ payload: "rename:/docs/notes.md" })`);
+    await openFile("/docs/draft.rin");
+    await evaluate(`__listeners["menu"][0]({ payload: "rename:/docs/notes.rin" })`);
     await sleep(100);
     const picked = await evaluate(`(i => i.value.slice(i.selectionStart, i.selectionEnd))(document.querySelector(".rename-input"))`);
     await type("ideas");
@@ -1601,14 +1601,14 @@ try {
     const own = await evaluate("JSON.stringify(__args.rename_document ?? null)");
     const status = await evaluate(`document.querySelector(".status-file").textContent`);
     const closed = await evaluate(`!document.querySelector(".rename-input")`);
-    const ok = picked === "notes" && asked === JSON.stringify({ path: "/docs/notes.md", name: "ideas.md" })
-      && own === "null" && status === "draft.md" && closed;
+    const ok = picked === "notes" && asked === JSON.stringify({ path: "/docs/notes.rin", name: "ideas.rin" })
+      && own === "null" && status === "draft.rin" && closed;
     results.push(ok);
     console.log(ok ? "  ok  Rename… in the Files panel renames another document" : `FAIL  Rename other (${picked} | ${asked} | ${own} | ${status} | ${closed})`);
   }
   for (const answer of ["Cancel", "Don't Save"]) {
     await reloadApp({ disk: "Text", answer });
-    await openFile("/docs/a.md");
+    await openFile("/docs/a.rin");
     await type("!");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
     await sleep(100);
@@ -1620,7 +1620,7 @@ try {
     if (naming) await key("Escape");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_files" })`);
     const ok = answer === "Cancel"
-      ? made === "null" && read === "/docs/a.md" && naming === null
+      ? made === "null" && read === "/docs/a.rin" && naming === null
       : made === JSON.stringify({ dir: "/docs" }) && read === "/docs/Untitled.rin" && naming === "Untitled";
     results.push(ok);
     console.log(ok ? `  ok  New Document in the Files panel, unsaved changes answered ${answer}` : `FAIL  New Document, ${answer} (${made} | ${read} | ${naming})`);
@@ -1628,7 +1628,7 @@ try {
   {
     // A folder's New Document, from its right click's menu, makes one there.
     await reloadApp({ disk: "Text" });
-    await openFile("/docs/a.md");
+    await openFile("/docs/a.rin");
     await evaluate(`__listeners["menu"][0]({ payload: "new_in:/docs/notes" })`);
     await sleep(200);
     const made = await evaluate("JSON.stringify(__args.create_document ?? null)");
@@ -1642,10 +1642,10 @@ try {
   {
     await reloadApp({ disk: "budget notes\n\nThe Budget is set." });
     await evaluate(`window.__hits = [
-      { path: "/docs/x/b.md", line: 3, text: "The Budget is set." },
-      { path: "/docs/c.md", line: 1, text: "budget" },
+      { path: "/docs/x/b.rin", line: 3, text: "The Budget is set." },
+      { path: "/docs/c.rin", line: 1, text: "budget" },
     ]`);
-    await openFile("/docs/a.md");
+    await openFile("/docs/a.rin");
     await evaluate(`__listeners["menu"][0]({ payload: "find_in_folder" })`);
     await sleep(100);
     await type("budget");
@@ -1666,15 +1666,15 @@ try {
     const again = await evaluate(`document.querySelector(".quick-input")?.value + " " + document.querySelectorAll(".search-hit").length`);
     await key("Escape");
     await evaluate("window.__hits = null");
-    const ok = asked === JSON.stringify({ dir: "/docs", query: "budget" }) && shown === "x/b.md:3* c.md:1"
-      && read === "/docs/x/b.md" && sel === "18,24" && fromSelection === "Budget" && again === "Budget 2";
+    const ok = asked === JSON.stringify({ dir: "/docs", query: "budget" }) && shown === "x/b.rin:3* c.rin:1"
+      && read === "/docs/x/b.rin" && sel === "18,24" && fromSelection === "Budget" && again === "Budget 2";
     results.push(ok);
     console.log(ok ? "  ok  Find in Folder lists the lines found and opens one at the text" : `FAIL  Find in Folder (${asked} | ${shown} | ${read} | ${sel} | ${fromSelection} | ${again})`);
   }
   {
     await reloadApp({ disk: "Text" });
-    await evaluate(`window.__under =["/docs/a.md", "/docs/q4/report.md", "/docs/old/reports.rin", "/docs/plan.md"]`);
-    await openFile("/docs/a.md");
+    await evaluate(`window.__under =["/docs/a.rin", "/docs/q4/report.rin", "/docs/old/reports.rin", "/docs/plan.rin"]`);
+    await openFile("/docs/a.rin");
     await evaluate(`__listeners["menu"][0]({ payload: "quick_open" })`);
     await sleep(100);
     const focused = await evaluate(`document.activeElement?.className`);
@@ -1689,7 +1689,7 @@ try {
     const read = await evaluate("__args.read_file?.path");
     const closed = await evaluate(`!document.querySelector(".quick")`);
     await evaluate("window.__under = null");
-    const ok = focused?.includes("quick-input") && shown === "q4/report.md* old/reports.rin" && read === "/docs/old/reports.rin" && closed
+    const ok = focused?.includes("quick-input") && shown === "q4/report.rin* old/reports.rin" && read === "/docs/old/reports.rin" && closed
       && announced === "combobox,old/reports.rin,true,option";
     results.push(ok);
     console.log(ok ? "  ok  Quick Open finds a document by name and opens it" : `FAIL  Quick Open (${focused} | ${shown} | ${read} | ${closed} | ${announced})`);
@@ -1967,7 +1967,7 @@ try {
   console.log("auto save");
   {
     await reloadApp({ disk: "draft" });
-    await openFile("/docs/auto.md");
+    await openFile("/docs/auto.rin");
     await evaluate("wasmBindings.rinee_select(5, 5)");
     await type("!");
     await sleep(2600);
@@ -1977,13 +1977,13 @@ try {
     await sleep(2600);
     const a = await evaluate("__args.write_file");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_auto_save" })`);
-    const ok = before === 0 && a?.path === "/docs/auto.md" && a.text === "draft!?";
+    const ok = before === 0 && a?.path === "/docs/auto.rin" && a.text === "draft!?";
     results.push(ok);
     console.log(ok ? "  ok  auto save saves a document after a pause, only when on" : `FAIL  auto save (${before}, ${JSON.stringify(a)})`);
   }
   {
     await reloadApp({ disk: "draft", writeError: true });
-    await openFile("/docs/auto.md");
+    await openFile("/docs/auto.rin");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_auto_save" })`);
     await evaluate("wasmBindings.rinee_select(5, 5)");
     await type("!");
@@ -2000,12 +2000,12 @@ try {
   console.log("recent documents");
   {
     await reloadApp({ disk: "text" });
-    await openFile("/docs/a.md");
+    await openFile("/docs/a.rin");
     const opened = await evaluate("__args.add_recent?.path");
     await evaluate(`__listeners["menu"][0]({ payload: "save_as" })`);
     await sleep(150);
     const saved = await evaluate("__args.add_recent?.path");
-    const ok = opened === "/docs/a.md" && saved === "/docs/report.md";
+    const ok = opened === "/docs/a.rin" && saved === "/docs/report.rin";
     results.push(ok);
     console.log(ok ? "  ok  opened and saved documents are remembered" : `FAIL  opened and saved documents are remembered (${opened}, ${saved})`);
   }

@@ -83,7 +83,7 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, s).unwrap();
         };
-        write("a.md", "# Budget\n\nThe budget is set.\nNothing here.");
+        write("a.rin", "# Budget\n\nThe budget is set.\nNothing here.");
         write("x/b.rin", "  Over BUDGET  ");
         write("x/notes.txt", "budget");
         let found: Vec<(String, usize, String)> = search(&d, " budget ")
@@ -93,7 +93,7 @@ mod tests {
                 (rel, h.line, h.text)
             })
             .collect();
-        let want = [("a.md", 1, "# Budget"), ("a.md", 3, "The budget is set."), ("x/b.rin", 1, "Over BUDGET")];
+        let want = [("a.rin", 1, "# Budget"), ("a.rin", 3, "The budget is set."), ("x/b.rin", 1, "Over BUDGET")];
         assert_eq!(found, want.map(|(p, l, t)| (p.to_owned(), l, t.to_owned())));
         assert!(search(&d, "  ").is_empty());
         std::fs::remove_dir_all(d).ok();

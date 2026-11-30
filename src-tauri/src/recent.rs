@@ -53,21 +53,21 @@ mod tests {
 
     #[test]
     fn newest_first_without_duplicates() {
-        let list = add(add(add(Vec::new(), "/a.md"), "/b.md"), "/a.md");
-        assert_eq!(list, ["/a.md", "/b.md"]);
-        let many = (0..15).fold(Vec::new(), |l, i| add(l, &format!("/{i}.md")));
+        let list = add(add(add(Vec::new(), "/a.rin"), "/b.rin"), "/a.rin");
+        assert_eq!(list, ["/a.rin", "/b.rin"]);
+        let many = (0..15).fold(Vec::new(), |l, i| add(l, &format!("/{i}.rin")));
         assert_eq!(many.len(), MAX);
-        assert_eq!(many[0], "/14.md");
+        assert_eq!(many[0], "/14.rin");
     }
 
     #[test]
     fn round_trips_and_forgets_missing_files() {
         let dir = std::env::temp_dir().join(format!("rinee-recent-{}", std::process::id()));
-        let doc = dir.join("doc.md");
+        let doc = dir.join("doc.rin");
         fs::create_dir_all(&dir).unwrap();
         fs::write(&doc, "x").unwrap();
         let doc = doc.to_string_lossy().into_owned();
-        save(&dir, &[doc.clone(), "/no/such/file.md".into()]).unwrap();
+        save(&dir, &[doc.clone(), "/no/such/file.rin".into()]).unwrap();
         assert_eq!(load(&dir), [doc]);
         fs::remove_dir_all(&dir).unwrap();
         assert!(load(&dir).is_empty());
@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn same_names_show_their_folder() {
-        let list = ["/w/report/notes.md".to_owned(), "/w/plan/notes.md".to_owned(), "/w/idea.md".to_owned()];
-        assert_eq!(labels(&list), ["notes.md — report", "notes.md — plan", "idea.md"]);
+        let list = ["/w/report/notes.rin".to_owned(), "/w/plan/notes.rin".to_owned(), "/w/idea.rin".to_owned()];
+        assert_eq!(labels(&list), ["notes.rin — report", "notes.rin — plan", "idea.rin"]);
     }
 }

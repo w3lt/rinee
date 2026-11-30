@@ -54,6 +54,9 @@ fn read_file(path: String) -> Result<OpenedFile, String> {
 #[tauri::command]
 fn write_file(path: String, text: String, expected_modified: Option<u64>) -> Result<Option<u64>, String> {
     let path = Path::new(&path);
+    if let Some(e) = files::not_a_document(path) {
+        return Err(e);
+    }
     // Someone else changed the file since we read or wrote it: don't
     // overwrite their work unless asked again without `expected_modified`.
     if let Some(expected) = expected_modified

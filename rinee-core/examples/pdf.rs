@@ -1,4 +1,4 @@
-//! `cargo run -p rinee-core --example pdf -- input.md output.pdf` writes a
+//! `cargo run -p rinee-core --example pdf -- input.rin output.pdf` writes a
 //! Rin document as PDF, its images found beside it.
 
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ impl rinee_core::pdf::PdfResources for Images {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [input, output] = args.as_slice() else {
-        eprintln!("usage: pdf <input.md> <output.pdf>");
+        eprintln!("usage: pdf <input.rin> <output.pdf>");
         return ExitCode::from(2);
     };
     let source = match std::fs::read_to_string(input) {

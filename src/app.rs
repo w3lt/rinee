@@ -931,10 +931,10 @@ async fn save(save_as: bool) -> bool {
     let path = match current.clone().filter(|_| !save_as) {
         Some(p) => p,
         None => {
-            // A new document is a rinee document; Save As keeps the file's own
-            // name and extension (a `.md` stays `.md`).
+            // Save As offers the file's own name; a new document gets one
+            // from its title.
             let default = current.unwrap_or_else(|| current_default_name(".rin"));
-            match tauri::pick_save(tauri::MARKDOWN, Some(default), "Save Document").await {
+            match tauri::pick_save(tauri::RIN, Some(default), "Save Document").await {
                 Some(p) => p,
                 None => return false,
             }
@@ -1281,7 +1281,7 @@ async fn add_images(ui: Ui, images: Vec<ImageSource>) {
 }
 
 /// Files dropped on the window: images are linked where they land, a
-/// Markdown file is opened.
+/// Rin document is opened.
 fn on_drop(ui: Ui, payload: JsValue) {
     #[derive(serde::Deserialize)]
     struct Position {
@@ -1372,7 +1372,7 @@ fn on_menu(ui: Ui, id: &str) {
             }
         }),
         "open" => spawn_local(async move {
-            if let Some(path) = tauri::pick_open(tauri::MARKDOWN).await {
+            if let Some(path) = tauri::pick_open(tauri::RIN).await {
                 open_here_or_new_window(path).await;
             }
         }),

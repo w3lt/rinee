@@ -115,17 +115,17 @@ By @thm-conv and @eq-geom, the series converges.
 - Typing a link's address (`[text](`) suggests the documents in this one's folder and below, and an image's (`![alt](`) the pictures there, written as the link needs them.
 - **⌘⇧P** (File › Quick Open…) finds a document under the Files panel's folder, or this one's, by a few letters of its name or path: **↑/↓** pick, **Enter** opens it.
 - **Emoji:** type `:` and a few letters of a GitHub shortcode (`:tada`) to pick from matching emoji; **Enter** puts the emoji itself in the text.
-- **File › Rename…** renames the document in its folder (type a name without an extension to keep its own); unsaved changes stay unsaved, and Open Recent follows it.
+- **File › Rename…** renames the document in its folder (it stays a `.rin` file); unsaved changes stay unsaved, and Open Recent follows it.
 - **⌘⌥⇧F** (Edit › Find in Folder…) finds text in every document under the Files panel's folder, or this one's: each line found is listed with its document and line number, and **Enter** opens it with the text selected. With nothing selected it shows the last search again.
 - **⌘⇧F**, or the sidebar button at the left of the status bar, shows the Files panel: the folders and documents in this one's folder (click a folder to open it), to switch between documents; right-click one to open it in a new window, rename it or show it in Finder, or a folder to make a new document in it; **+ New Document** at its foot makes an untitled one there and opens it to be named (unsaved changes are asked about first; a document open in another window comes forward). From the keyboard (**⌥⇧Tab** from the document reaches it), **↑/↓**, **Home** and **End** move through it, **→/←** open and close a folder, and **Enter** opens a document.
 - **⌘⇧O** shows the outline; drag an entry to move its section, or move through it with **↑/↓** and **Enter**. Drag a sidebar's edge to widen or narrow it (double-click the edge for the usual width), or all the way left to hide it; the width is kept for next time. Sections, figures, tables and equations are numbered as in the PDF, and references read as what they point to ("Table 2"). A reference to a missing label is underlined in red. Typing **@** suggests the document's labels: **↑/↓** pick, **Enter** or **Tab** takes one.
 - Typing a language after a code fence (```` ```ru ````) suggests the ones rinee highlights.
 - Code blocks are highlighted for Rust, Python, JavaScript/TypeScript, C-family languages, Go, Java, shell, SQL, R, MATLAB/Octave, Julia, JSON, Mermaid, YAML and TOML, in the editor.
-- Paste a screenshot, drop image files or use **Insert › Image…** (⇧⌘I) to add figures. They are stored in an `assets` folder next to the document (files already beside it are linked in place). Dropping a Rin or Markdown file opens it.
+- Paste a screenshot, drop image files or use **Insert › Image…** (⇧⌘I) to add figures. They are stored in an `assets` folder next to the document (files already beside it are linked in place). Dropping a `.rin` document opens it.
 - **⌘P** prints the document as its PDF, so the pages match the export.
 - **⌘⇧E** exports to PDF; **⌘⌥E** exports again to the same file without asking. The PDF is set in STIX Two Text and Noto Sans Mono, its formulas in STIX Two Math, with Noto Serif CJK (Japanese forms) for Chinese, Japanese and Korean; rinee embeds them. They cover Latin (Vietnamese included), Greek, Cyrillic and CJK; a character none has shows as a box. Figures show their PNG or JPEG image, found beside the document, at their set `width` or `height` (other images show their path). The front matter's `font` sets the text instead of STIX Two Text (see above), and `fontsize`, `lang`, `abstract` and `toc` are followed. Formulas are typeset, in STIX Two Math whatever `font` says; one with an error is set as written. The bibliography isn't yet: citations read `@key`.
 - Saving or exporting a document that has no file yet offers its `title`, or else its first heading, as the file name.
-- New documents are saved as `.rin` files. `.md`, `.markdown` and `.txt` files open as Rin and keep their extension when saved: Markdown written the way Rin writes it reads the same, and what Rin doesn't read (HTML, `_emphasis_`, `*` bullets, setext headings, …) shows as text.
+- rinee opens and saves Rin documents, `.rin` files, and no other kind.
 - **File › Auto Save** saves a document that already has a file after each pause in typing. It is off until you turn it on.
 - Unsaved work is kept aside as you type. If rinee closes without saving, it offers to restore that work at the next launch.
 - If another program changes the open file, rinee reloads it when there are no unsaved changes. Otherwise saving asks before replacing the other version.
@@ -153,7 +153,7 @@ Without the Tauri CLI, run `trunk serve` in one terminal and
 Export from the command line:
 
 ```sh
-cargo run --release -p rinee-core --example pdf -- report.md report.pdf
+cargo run --release -p rinee-core --example pdf -- report.rin report.pdf
 ```
 
 ## Layout

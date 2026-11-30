@@ -2,9 +2,9 @@
 
 /// Each starter's name, as the menu id uses it, and its text.
 const STARTERS: &[(&str, &str)] = &[
-    ("report", include_str!("starters/report.md")),
-    ("proposal", include_str!("starters/proposal.md")),
-    ("math", include_str!("starters/math.md")),
+    ("report", include_str!("starters/report.rin")),
+    ("proposal", include_str!("starters/proposal.rin")),
+    ("math", include_str!("starters/math.rin")),
 ];
 
 /// The names, in the menu's order.

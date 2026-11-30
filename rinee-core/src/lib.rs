@@ -25,7 +25,7 @@ pub use color::Color;
 pub use rin::parse;
 
 /// A document showing Rin, for the Help menu.
-pub const GUIDE: &str = include_str!("guide.md");
+pub const GUIDE: &str = include_str!("guide.rin");
 
 #[cfg(test)]
 mod guide_tests {

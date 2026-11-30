@@ -115,9 +115,8 @@ struct FileDialogOptions {
     title: Option<&'static str>,
 }
 
-/// rinee's own documents first: `.rin` is Markdown with rinee's
-/// extensions. Markdown and text files open and save as they are.
-pub const MARKDOWN: (&str, &[&str]) = ("rinee or Markdown", &["rin", "md", "markdown", "txt"]);
+/// Rin documents, the only files rinee opens and saves.
+pub const RIN: (&str, &[&str]) = ("Rin Document", &["rin"]);
 pub const PDF: (&str, &[&str]) = ("PDF", &["pdf"]);
 
 pub const IMAGES: (&str, &[&str]) = ("Images", &["png", "jpg", "jpeg", "gif", "svg", "webp"]);
