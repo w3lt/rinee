@@ -30,6 +30,10 @@ pub(super) fn check(doc: &Document, out: &mut Vec<Diagnostic>) {
         let d = match key {
             "toc" | "numbering" if fm::flag(value).is_none() => Some(wrong("`true` or `false`")),
             "paper" if fm::paper(value).is_none() => Some(wrong("`a4` or `letter`")),
+            "citation-style" if fm::citation_style(value).is_none() => {
+                let names: Vec<String> = fm::CITATION_STYLES.iter().map(|(n, _)| format!("`{n}`")).collect();
+                Some(wrong("a citation style").help(format!("the styles are {}", names.join(", "))))
+            }
             "fontsize" if fm::font_size(value).is_none() => Some(
                 wrong(&format!("a size from {} to {} points", FONT_SIZES.start(), FONT_SIZES.end()))
                     .help("write it as `11pt` or `10.5pt`"),
@@ -60,7 +64,7 @@ mod tests {
     #[test]
     fn known_keys_with_valid_values_are_fine() {
         let src = "---\ntitle: T\nsubtitle: S\nauthor: A\ndate: 2026\nabstract: X\ntoc: true\nnumbering: false\n\
-                   paper: letter\nlang: de\nfont: Inter\nfontsize: 10.5pt\n---\nText";
+                   paper: letter\nlang: de\nfont: Inter\nfontsize: 10.5pt\ncitation-style: ieee\n---\nText";
         assert_eq!(found(src), []);
     }
 
@@ -78,9 +82,9 @@ mod tests {
 
     #[test]
     fn values_are_checked() {
-        let d = found("---\ntoc: yes\npaper: A4\nfontsize: 30pt\nlang: English\n---\nText");
+        let d = found("---\ntoc: yes\npaper: A4\nfontsize: 30pt\nlang: English\ncitation-style: apa\n---\nText");
         let spans: Vec<&str> = d.iter().map(|(_, s, _)| s.as_str()).collect();
-        assert_eq!(spans, ["yes", "A4", "30pt", "English"], "{d:?}");
+        assert_eq!(spans, ["yes", "A4", "30pt", "English", "apa"], "{d:?}");
         assert!(d.iter().all(|(e, _, _)| *e));
     }
 

@@ -61,7 +61,7 @@ biggest heading used, so a document of `##` headings starts at 1),
 "Tabelle 1" in the editor and the PDF alike), `font` (a font family's name: for the PDF, from a
 `fonts` folder beside the document or the fonts installed; the export fails, saying why, if it isn't found,
 its license forbids embedding, or it lacks a face the document uses, such as bold for headings; the editor sets
-formulas' text in it too, or in STIX Two Text if it can't be used), `fontsize` (`6pt` to `24pt`, e.g. `11pt` or `10.5pt`). Any other key, or a value not written this way, is an error; a language rinee has no words for is a warning, and references then read in English.
+formulas' text in it too, or in STIX Two Text if it can't be used), `fontsize` (`6pt` to `24pt`, e.g. `11pt` or `10.5pt`), `citation-style` (how citations and the list of sources are written: `ieee`, the default). Any other key, or a value not written this way, is an error; a language rinee has no words for is a warning, and references then read in English.
 
 ```rin
 ---
