@@ -5,16 +5,23 @@ use std::cell::{self, RefCell};
 use std::collections::HashMap;
 
 use rinpdf::doc as pdf;
+pub use rinpdf::doc::{FaceFile, Family};
 
 use crate::ast::*;
 use crate::quotes::{Quoter, Quotes};
 use crate::refs::{self, Numbering};
 
 /// What the PDF takes from outside the document. Without it, figures show
-/// their image's path.
+/// their image's path and only the bundled fonts are found.
 pub trait PdfResources {
     /// The file an image's URL names: a JPEG or PNG to draw.
     fn image(&self, _url: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// The faces of the font family the front matter's `font` names, from
+    /// the document's `fonts` folder or the fonts installed.
+    fn font(&self, _family: &str) -> Option<pdf::Family> {
         None
     }
 }
@@ -22,14 +29,32 @@ pub trait PdfResources {
 struct NoResources;
 impl PdfResources for NoResources {}
 
-/// The PDF of `doc`, its figures showing their image's path.
-pub fn to_pdf(doc: &Document) -> Vec<u8> {
+/// The PDF of `doc`, its figures showing their image's path; or why it
+/// can't be made.
+pub fn to_pdf(doc: &Document) -> Result<Vec<u8>, String> {
     to_pdf_with(doc, &NoResources)
 }
 
-/// The PDF of `doc`, with what `res` provides.
-pub fn to_pdf_with(doc: &Document, res: &dyn PdfResources) -> Vec<u8> {
-    rinpdf::pdf(&lower_with(doc, res))
+/// The PDF of `doc`, with what `res` provides; or why it can't be made: a
+/// font the front matter names that isn't found, or can't set the text.
+pub fn to_pdf_with(doc: &Document, res: &dyn PdfResources) -> Result<Vec<u8>, String> {
+    let mut lowered = lower_with(doc, res);
+    lowered.font = font(doc, res)?;
+    rinpdf::pdf(&lowered).map_err(|e| e.to_string())
+}
+
+/// The text's font family, as the front matter's `font` names it: none for
+/// STIX Two Text, which is bundled and set by default.
+fn font(doc: &Document, res: &dyn PdfResources) -> Result<Option<pdf::Family>, String> {
+    let name = doc.front_matter.as_ref().and_then(|f| f.get("font")).map(str::trim).unwrap_or_default();
+    let words: Vec<String> = name.split_whitespace().map(str::to_lowercase).collect();
+    if name.is_empty() || words == ["stix", "two", "text"] {
+        return Ok(None);
+    }
+    match res.font(name) {
+        Some(family) => Ok(Some(family)),
+        None => Err(format!("The font “{name}” is neither in the document's fonts folder nor installed.")),
+    }
 }
 
 /// `doc` as rinpdf's document.
@@ -80,6 +105,7 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
             .then(|| crate::locale::of(doc).outline.to_owned()),
         paper,
         font_size,
+        font: None,
         blocks: l.blocks(&doc.blocks),
         notes,
     }
@@ -421,6 +447,29 @@ mod tests {
             (doc.title.as_deref(), doc.author.as_deref(), doc.paper),
             (Some("Plan"), Some("Me"), pdf::Paper::A4)
         );
-        assert!(to_pdf(&crate::parse("# Hi\n")).starts_with(b"%PDF"));
+        assert!(to_pdf(&crate::parse("# Hi\n")).unwrap().starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn the_front_matters_font_sets_the_text_or_says_why_not() {
+        struct Mono;
+        impl PdfResources for Mono {
+            fn font(&self, family: &str) -> Option<pdf::Family> {
+                let data = std::sync::Arc::new(include_bytes!("../../rinpdf/fonts/NotoSansMono-Regular.ttf").to_vec());
+                pdf::Family::find(family, [data])
+            }
+        }
+        let pdf = |src: &str| to_pdf_with(&crate::parse(src), &Mono);
+        assert!(pdf("---\nfont: STIX Two Text\n---\nHi\n").is_ok(), "bundled");
+        let mono = String::from_utf8_lossy(&pdf("---\nfont: Noto Sans Mono\n---\nHi\n").unwrap()).into_owned();
+        assert!(mono.contains("+NotoSansMono-Regular") && !mono.contains("STIXTwoText-Regular"));
+        assert_eq!(
+            pdf("---\nfont: Noto Sans Mono\n---\n# Hi\n").unwrap_err(),
+            "The font “Noto Sans Mono” has no bold face, which the document uses."
+        );
+        assert_eq!(
+            pdf("---\nfont: Garamond\n---\nHi\n").unwrap_err(),
+            "The font “Garamond” is neither in the document's fonts folder nor installed."
+        );
     }
 }
