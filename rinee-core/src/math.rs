@@ -723,6 +723,14 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
                 Structure::Norm => fence('‖', '‖')?,
                 Structure::Floor => fence('⌊', '⌋')?,
                 Structure::Ceil => fence('⌈', '⌉')?,
+                Structure::Sqrt => Math::Radical { index: None, body: Box::new(only()?) },
+                Structure::Root => match rows.as_slice() {
+                    [row] => match row.as_slice() {
+                        [n, x] => Math::Radical { index: Some(Box::new(pdf(n)?)), body: Box::new(pdf(x)?) },
+                        _ => return None,
+                    },
+                    _ => return None,
+                },
                 _ => return None,
             }
         }
@@ -882,5 +890,6 @@ mod tests {
         assert_eq!(text("@(a+b)/c"), "(a+b)/c");
         assert_eq!(text("x_i^2 + f'' + n!"), "x_i^2+f^″+n!");
         assert_eq!(text("f(x) = [0, 1) + @abs(@floor(y))"), "f(x)=[0,1)+|⌊y⌋|");
+        assert_eq!(text("@sqrt(2) + @root(3, x+1)"), "√2+3√(x+1)");
     }
 }
