@@ -5,6 +5,7 @@ use std::cell::{self, RefCell};
 use std::collections::HashMap;
 
 use rinpdf::doc as pdf;
+pub use rinpdf::doc::{FaceFile, Family};
 
 use crate::ast::*;
 use crate::quotes::{Quoter, Quotes};
