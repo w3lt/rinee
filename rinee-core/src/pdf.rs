@@ -1,18 +1,27 @@
 //! The PDF of a document, set by rinpdf: rinee's tree lowered to rinpdf's
 //! document, numbered as the editor numbers it.
 
+use std::cell::{self, RefCell};
 use std::collections::HashMap;
 
 use rinpdf::doc as pdf;
+pub use rinpdf::doc::{FaceFile, Family};
 
 use crate::ast::*;
+use crate::quotes::{Quoter, Quotes};
 use crate::refs::{self, Numbering};
 
 /// What the PDF takes from outside the document. Without it, figures show
-/// their image's path.
+/// their image's path and only the bundled fonts are found.
 pub trait PdfResources {
     /// The file an image's URL names: a JPEG or PNG to draw.
     fn image(&self, _url: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// The faces of the font family the front matter's `font` names, from
+    /// the document's `fonts` folder or the fonts installed.
+    fn font(&self, _family: &str) -> Option<pdf::Family> {
         None
     }
 }
@@ -20,14 +29,32 @@ pub trait PdfResources {
 struct NoResources;
 impl PdfResources for NoResources {}
 
-/// The PDF of `doc`, its figures showing their image's path.
-pub fn to_pdf(doc: &Document) -> Vec<u8> {
+/// The PDF of `doc`, its figures showing their image's path; or why it
+/// can't be made.
+pub fn to_pdf(doc: &Document) -> Result<Vec<u8>, String> {
     to_pdf_with(doc, &NoResources)
 }
 
-/// The PDF of `doc`, with what `res` provides.
-pub fn to_pdf_with(doc: &Document, res: &dyn PdfResources) -> Vec<u8> {
-    rinpdf::pdf(&lower_with(doc, res))
+/// The PDF of `doc`, with what `res` provides; or why it can't be made: a
+/// font the front matter names that isn't found, or can't set the text.
+pub fn to_pdf_with(doc: &Document, res: &dyn PdfResources) -> Result<Vec<u8>, String> {
+    let mut lowered = lower_with(doc, res);
+    lowered.font = font(doc, res)?;
+    rinpdf::pdf(&lowered).map_err(|e| e.to_string())
+}
+
+/// The text's font family, as the front matter's `font` names it: none for
+/// STIX Two Text, which is bundled and set by default.
+fn font(doc: &Document, res: &dyn PdfResources) -> Result<Option<pdf::Family>, String> {
+    let name = doc.front_matter.as_ref().and_then(|f| f.get("font")).map(str::trim).unwrap_or_default();
+    let words: Vec<String> = name.split_whitespace().map(str::to_lowercase).collect();
+    if name.is_empty() || words == ["stix", "two", "text"] {
+        return Ok(None);
+    }
+    match res.font(name) {
+        Some(family) => Ok(Some(family)),
+        None => Err(format!("The font “{name}” is neither in the document's fonts folder nor installed.")),
+    }
 }
 
 /// `doc` as rinpdf's document.
@@ -43,10 +70,18 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
         Some("letter" | "us-letter") => pdf::Paper::Letter,
         _ => pdf::Paper::A4,
     };
+    // As the DOCX reads it: points, from 6 to 24.
+    let font_size = get("fontsize")
+        .and_then(|s| s.trim_end_matches("pt").trim().parse::<f32>().ok())
+        .filter(|s| (6.0..=24.0).contains(s));
     let numbering = refs::numbering(doc);
     let mut defs = HashMap::new();
     footnote_defs(&doc.blocks, &mut defs);
-    let l = Lower { numbering: &numbering, res };
+    let slugs = crate::outline::slugs(doc).into_iter().collect();
+    let quotes = Quotes::for_lang(fm.and_then(|f| f.get("lang")).unwrap_or(""));
+    let quoter = RefCell::new(Quoter::new(quotes));
+    let em = font_size.unwrap_or(11.0);
+    let l = Lower { doc, numbering: &numbering, slugs, res, quotes, quoter, depth: cell::Cell::new(0), em };
     // The footnotes in the order the text refers to them.
     let count = numbering.footnotes.values().map(|(n, _)| *n).max().unwrap_or(0);
     let mut notes = vec![Vec::new(); count];
@@ -60,10 +95,35 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
         subtitle: get("subtitle"),
         author: get("author"),
         date: get("date"),
+        // Plain text, as the other exports take it.
+        abstract_: get("abstract").map(|a| {
+            let text = Quoter::new(quotes).text(&a);
+            (crate::locale::of(doc).abstract_.to_owned(), vec![pdf::Inline::Text(text)])
+        }),
+        lang: get("lang"),
+        // As the DOCX reads it.
+        toc: matches!(get("toc").map(|t| t.to_ascii_lowercase()).as_deref(), Some("true" | "yes" | "on" | "1"))
+            .then(|| crate::locale::of(doc).outline.to_owned()),
         paper,
+        font_size,
+        font: None,
         blocks: l.blocks(&doc.blocks),
         notes,
     }
+}
+
+/// An image's `width` or `height`, as the DOCX reads it: a percentage of
+/// the column, or a length in `cm`, `mm`, `in`, `pt`, `em` (of `em` points)
+/// or pixels (`px`, or no unit), 96 to an inch.
+fn length(v: &str, em: f32) -> Option<pdf::Length> {
+    let v = v.trim();
+    let units = [("%", 0.0), ("cm", 72.0 / 2.54), ("mm", 72.0 / 25.4), ("in", 72.0), ("pt", 1.0), ("em", em)];
+    let (n, per) = units
+        .iter()
+        .find_map(|(u, per)| v.strip_suffix(u).map(|n| (n, *per)))
+        .unwrap_or((v.strip_suffix("px").unwrap_or(v), 0.75));
+    let n: f32 = n.trim().parse().ok().filter(|n: &f32| n.is_finite() && *n > 0.0)?;
+    Some(if per == 0.0 { pdf::Length::Percent(n) } else { pdf::Length::Points(n * per) })
 }
 
 /// Each footnote's text, by id, wherever it is defined.
@@ -82,7 +142,17 @@ fn footnote_defs<'a>(blocks: &'a [Block], out: &mut HashMap<&'a str, &'a [Block]
 }
 
 struct Lower<'a> {
+    /// The language's quotes, curled in each paragraph's text as the other
+    /// exports curl them; `depth` is how deep in a paragraph's inlines.
+    quotes: Quotes,
+    quoter: RefCell<Quoter>,
+    depth: cell::Cell<usize>,
+    doc: &'a Document,
     numbering: &'a Numbering,
+    /// Each heading's slug, a name `#` links use, by where it starts.
+    slugs: HashMap<usize, String>,
+    /// The text's size, in points: an `em` of an image's size.
+    em: f32,
     res: &'a dyn PdfResources,
 }
 
@@ -92,8 +162,24 @@ impl Lower<'_> {
         self.numbering.blocks.get(&b.span.start).map(String::as_str)
     }
 
+    /// The blocks, each after the anchors references and `#` links to it
+    /// go to: its label, and a heading's slug.
     fn blocks(&self, blocks: &[Block]) -> Vec<pdf::Block> {
-        blocks.iter().filter_map(|b| self.block(b)).collect()
+        let mut out = Vec::with_capacity(blocks.len());
+        for b in blocks {
+            let label = match &b.kind {
+                BlockKind::Heading { label, .. }
+                | BlockKind::Figure { label, .. }
+                | BlockKind::MathBlock { label, .. }
+                | BlockKind::Container { label, .. }
+                | BlockKind::Table(Table { label, .. }) => label.as_ref(),
+                _ => None,
+            };
+            let slug = self.slugs.get(&b.span.start).filter(|s| Some(*s) != label);
+            out.extend(label.into_iter().chain(slug).map(|name| pdf::Block::Anchor(name.clone())));
+            out.extend(self.block(b));
+        }
+        out
     }
 
     fn block(&self, b: &Block) -> Option<pdf::Block> {
@@ -107,21 +193,23 @@ impl Lower<'_> {
                 pdf::Block::Heading { level: *level, content: text }
             }
             BlockKind::Figure { image, .. } => {
-                let (path, alt) = match &image.kind {
-                    InlineKind::Image { url, alt, .. } => (url.clone(), alt.as_str()),
-                    _ => (String::new(), ""),
+                let (path, alt, attrs) = match &image.kind {
+                    InlineKind::Image { url, alt, attrs, .. } => (url.clone(), alt.as_str(), attrs.as_slice()),
+                    _ => (String::new(), "", &[][..]),
                 };
+                let size = |key: &str| attrs.iter().find(|(k, _)| k == key).and_then(|(_, v)| length(v, self.em));
                 let caption = match (self.mark(b), alt.is_empty()) {
                     (Some(m), false) => format!("{m}: {alt}"),
                     (Some(m), true) => m.to_owned(),
                     (None, _) => alt.to_owned(),
                 };
                 let image = self.res.image(&path);
-                pdf::Block::Figure { path, image, caption: vec![pdf::Inline::Text(caption)] }
+                let (width, height) = (size("width"), size("height"));
+                pdf::Block::Figure { path, image, width, height, caption: vec![pdf::Inline::Text(caption)] }
             }
             BlockKind::CodeBlock { code, .. } => pdf::Block::Code(code.clone()),
             BlockKind::MathBlock { math, .. } => {
-                pdf::Block::Math { source: math.clone(), number: self.mark(b).map(str::to_owned) }
+                pdf::Block::Math { formula: crate::math::to_pdf(math, true), number: self.mark(b).map(str::to_owned) }
             }
             BlockKind::Quote(inner) => pdf::Block::Quote(self.blocks(inner)),
             BlockKind::List(list) => {
@@ -189,18 +277,47 @@ impl Lower<'_> {
     }
 
     fn inlines(&self, inlines: &[Inline]) -> Vec<pdf::Inline> {
-        inlines.iter().map(|i| self.inline(i)).collect()
+        let depth = self.depth.get();
+        if depth == 0 {
+            *self.quoter.borrow_mut() = Quoter::new(self.quotes);
+        }
+        self.depth.set(depth + 1);
+        let out = inlines.iter().map(|i| self.inline(i)).collect();
+        self.depth.set(depth);
+        out
+    }
+
+    /// Notes what comes before the next text, for its quotes.
+    fn skip(&self, before: Option<char>) {
+        self.quoter.borrow_mut().skip(before);
     }
 
     fn inline(&self, i: &Inline) -> pdf::Inline {
         let text = |t: String| pdf::Inline::Text(t);
+        // Formulas, pictures and notes stand as objects before what follows.
+        if matches!(i.kind, InlineKind::Math { .. } | InlineKind::Image { .. } | InlineKind::FootnoteRef(_)) {
+            self.skip(Some('\u{FFFC}'));
+        }
         match &i.kind {
-            InlineKind::Text(t) => text(t.clone()),
-            InlineKind::Escape(c) => text(c.to_string()),
-            InlineKind::SoftBreak => text(" ".into()),
-            InlineKind::HardBreak => pdf::Inline::Break,
-            InlineKind::Code { code, .. } => pdf::Inline::Code(code.clone()),
-            InlineKind::Math { math, .. } => pdf::Inline::Math(math.clone()),
+            InlineKind::Text(t) => text(self.quoter.borrow_mut().text(t)),
+            // An escaped quote stays straight.
+            InlineKind::Escape(c) => {
+                self.skip(Some(*c));
+                text(c.to_string())
+            }
+            InlineKind::SoftBreak => {
+                self.skip(Some(' '));
+                text(" ".into())
+            }
+            InlineKind::HardBreak => {
+                self.skip(Some('\n'));
+                pdf::Inline::Break
+            }
+            InlineKind::Code { code, .. } => {
+                self.skip(code.chars().last());
+                pdf::Inline::Code(code.clone())
+            }
+            InlineKind::Math { math, .. } => pdf::Inline::Math(crate::math::to_pdf(math, false)),
             InlineKind::Emph(c) => pdf::Inline::Emph(self.inlines(c)),
             InlineKind::Strong(c) => pdf::Inline::Strong(self.inlines(c)),
             InlineKind::Strike(c) => pdf::Inline::Strike(self.inlines(c)),
@@ -212,15 +329,24 @@ impl Lower<'_> {
                 background: *background,
                 children: self.inlines(children),
             },
-            InlineKind::Link { url, children, .. } => {
-                pdf::Inline::Link { url: url.clone(), children: self.inlines(children) }
-            }
+            InlineKind::Link { url, children, .. } => match url.strip_prefix('#') {
+                Some(name) if crate::outline::anchor_target(self.doc, url).is_some() => {
+                    pdf::Inline::Ref { target: name.to_owned(), children: self.inlines(children) }
+                }
+                _ => pdf::Inline::Link { url: url.clone(), children: self.inlines(children) },
+            },
             // Images in text are not drawn yet: their alt text stands in.
             InlineKind::Image { alt, .. } => pdf::Inline::Emph(vec![text(alt.clone())]),
-            InlineKind::Ref(label) => match self.numbering.targets.get(label) {
-                Some(t) => text(t.text.clone()),
-                None => text(format!("@{label}")),
-            },
+            InlineKind::Ref(label) => {
+                let target = self.numbering.targets.get(label);
+                let read = target.map_or_else(|| format!("@{label}"), |t| t.text.clone());
+                self.skip(read.chars().last());
+                if target.is_some() {
+                    pdf::Inline::Ref { target: label.clone(), children: vec![text(read)] }
+                } else {
+                    text(read)
+                }
+            }
             InlineKind::FootnoteRef(id) => match self.numbering.footnotes.get(id) {
                 Some((n, _)) if *n > 0 => pdf::Inline::Note(*n),
                 _ => text(format!("[^{id}]")),
@@ -240,6 +366,56 @@ mod tests {
 
     fn t(s: &str) -> I {
         I::Text(s.into())
+    }
+
+    #[test]
+    fn the_abstract_has_a_heading_in_the_language() {
+        let doc = lowered("---\nlang: de\nabstract: Kurz \"gesagt\".\n---\n");
+        assert_eq!(doc.abstract_, Some(("Zusammenfassung".into(), vec![t("Kurz „gesagt“.")])));
+        assert_eq!(lowered("---\nabstract:  \n---\n").abstract_, None);
+    }
+
+    #[test]
+    fn toc_asks_for_contents_in_the_language() {
+        assert_eq!(lowered("---\ntoc: true\nlang: fr\n---\n").toc.as_deref(), Some("Table des matières"));
+        assert_eq!(lowered("---\ntoc: no\n---\n").toc, None);
+        assert_eq!(lowered("").toc, None);
+    }
+
+    #[test]
+    fn quotes_curl_as_the_language_has_them() {
+        let para = |src: &str| match lowered(src).blocks.into_iter().next() {
+            Some(B::Paragraph(p)) => p,
+            b => panic!("{b:?}"),
+        };
+        assert_eq!(para("\"Hi,\" it's 5'.")[0], t("“Hi,” it’s 5′."));
+        assert_eq!(para("---\nlang: de\n---\n\"Ja\" `\"`\\\"")[0], t("„Ja“ "));
+        let p = para("---\nlang: de\n---\n\"Ja\" `\"`\\\"");
+        assert_eq!(p[2], t("\""), "escaped, it stays straight");
+    }
+
+    #[test]
+    fn labels_and_slugs_are_anchors_links_go_to() {
+        let doc = lowered("# Intro {#intro}\n\n## Next Part\n\nSee @intro, [next](#next-part) and [web](#nowhere).\n");
+        assert_eq!(doc.blocks[0], B::Anchor("intro".into()), "the label; the slug is the same");
+        assert_eq!(doc.blocks[2], B::Anchor("next-part".into()));
+        let B::Paragraph(p) = &doc.blocks[4] else { panic!("{:?}", doc.blocks[4]) };
+        assert_eq!(p[1], I::Ref { target: "intro".into(), children: vec![t("Intro")] });
+        assert_eq!(p[3], I::Ref { target: "next-part".into(), children: vec![t("next")] });
+        assert!(matches!(&p[5], I::Link { url, .. } if url == "#nowhere"), "{:?}", p[5]);
+    }
+
+    #[test]
+    fn figures_take_their_size_as_the_docx_does() {
+        let size = |attrs: &str| match lowered(&format!("![A](a.png){{{attrs}}}\n")).blocks.last() {
+            Some(B::Figure { width, height, .. }) => (*width, *height),
+            b => panic!("{b:?}"),
+        };
+        use pdf::Length::{Percent, Points};
+        assert_eq!(size("width=60%"), (Some(Percent(60.0)), None));
+        assert_eq!(size("width=1in height=96"), (Some(Points(72.0)), Some(Points(72.0))));
+        assert_eq!(size("width=2em"), (Some(Points(22.0)), None));
+        assert_eq!(size("width=-3cm height=x"), (None, None), "not a size");
     }
 
     #[test]
@@ -268,12 +444,29 @@ mod tests {
                    ![Cat](cat.png){#fig-cat}\n\n$$\nx\n$$ {#eq}\n\n::: theorem Big\nIt holds.\n:::\n";
         let doc = lowered(src);
         assert_eq!(doc.paper, pdf::Paper::Letter);
-        assert_eq!(doc.blocks[0], B::Heading { level: 1, content: vec![t("1 "), t("A")] });
-        assert_eq!(doc.blocks[1], B::Heading { level: 2, content: vec![t("1.1 "), t("B")] });
-        assert_eq!(doc.blocks[2], B::Paragraph(vec![t("See "), t("Section 1.1"), t(" and "), t("Figure 1"), t(".")]));
-        assert_eq!(doc.blocks[3], B::Figure { path: "cat.png".into(), image: None, caption: vec![t("Figure 1: Cat")] });
-        assert_eq!(doc.blocks[4], B::Math { source: "x".into(), number: Some("(1)".into()) });
-        let B::Callout { heading, .. } = &doc.blocks[5] else { panic!("{:?}", doc.blocks[5]) };
+        assert_eq!(doc.font_size, None);
+        assert_eq!((doc.lang, lowered("---\nlang: vi\n---\n").lang), (None, Some("vi".into())));
+        assert_eq!(lowered("---\nfontsize: 12pt\n---\n").font_size, Some(12.0));
+        assert_eq!(lowered("---\nfontsize: 40\n---\n").font_size, None, "out of range");
+        let blocks: Vec<&B> = doc.blocks.iter().filter(|b| !matches!(b, B::Anchor(_))).collect();
+        let r = |target: &str, s: &str| I::Ref { target: target.into(), children: vec![t(s)] };
+        assert_eq!(blocks[0], &B::Heading { level: 1, content: vec![t("1 "), t("A")] });
+        assert_eq!(blocks[1], &B::Heading { level: 2, content: vec![t("1.1 "), t("B")] });
+        assert_eq!(
+            blocks[2],
+            &B::Paragraph(vec![t("See "), r("b", "Section 1.1"), t(" and "), r("fig-cat", "Figure 1"), t(".")])
+        );
+        let figure = B::Figure {
+            path: "cat.png".into(),
+            image: None,
+            width: None,
+            height: None,
+            caption: vec![t("Figure 1: Cat")],
+        };
+        assert_eq!(blocks[3], &figure);
+        let x = pdf::Math::Atom { text: "x".into(), class: pdf::Class::Ordinary, variant: pdf::Variant::Italic };
+        assert_eq!(blocks[4], &B::Math { formula: pdf::Formula::Set(x), number: Some("(1)".into()) });
+        let B::Callout { heading, .. } = blocks[5] else { panic!("{:?}", blocks[5]) };
         assert_eq!(heading, &[t("Theorem 1"), t(" — "), t("Big")]);
     }
 
@@ -294,6 +487,29 @@ mod tests {
             (doc.title.as_deref(), doc.author.as_deref(), doc.paper),
             (Some("Plan"), Some("Me"), pdf::Paper::A4)
         );
-        assert!(to_pdf(&crate::parse("# Hi\n")).starts_with(b"%PDF"));
+        assert!(to_pdf(&crate::parse("# Hi\n")).unwrap().starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn the_front_matters_font_sets_the_text_or_says_why_not() {
+        struct Mono;
+        impl PdfResources for Mono {
+            fn font(&self, family: &str) -> Option<pdf::Family> {
+                let data = std::sync::Arc::new(include_bytes!("../../rinpdf/fonts/NotoSansMono-Regular.ttf").to_vec());
+                pdf::Family::find(family, [data])
+            }
+        }
+        let pdf = |src: &str| to_pdf_with(&crate::parse(src), &Mono);
+        assert!(pdf("---\nfont: STIX Two Text\n---\nHi\n").is_ok(), "bundled");
+        let mono = String::from_utf8_lossy(&pdf("---\nfont: Noto Sans Mono\n---\nHi\n").unwrap()).into_owned();
+        assert!(mono.contains("+NotoSansMono-Regular") && !mono.contains("STIXTwoText-Regular"));
+        assert_eq!(
+            pdf("---\nfont: Noto Sans Mono\n---\n# Hi\n").unwrap_err(),
+            "The font “Noto Sans Mono” has no bold face, which the document uses."
+        );
+        assert_eq!(
+            pdf("---\nfont: Garamond\n---\nHi\n").unwrap_err(),
+            "The font “Garamond” is neither in the document's fonts folder nor installed."
+        );
     }
 }

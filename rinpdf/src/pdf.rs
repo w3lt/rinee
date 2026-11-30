@@ -11,12 +11,23 @@ pub struct Page {
     pub links: Vec<Link>,
 }
 
-/// A rectangle on a page that opens `url`.
+/// A rectangle on a page that opens a web address or goes to a place in
+/// the document.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
     /// Left, bottom, right, top, in points.
     pub rect: [f32; 4],
-    pub url: String,
+    pub target: Target,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    Url(String),
+    /// A page, counting from 0, at `y` points from its bottom.
+    Place {
+        page: usize,
+        y: f32,
+    },
 }
 
 /// An image embedded in the PDF; page content draws the `n`-th, counting
@@ -52,6 +63,8 @@ pub struct Mark {
 pub struct Info {
     pub title: Option<String>,
     pub author: Option<String>,
+    /// The language the text is in, such as `en` or `pt-BR`.
+    pub lang: Option<String>,
 }
 
 /// An OpenType font embedded in the PDF, its glyphs numbered from 0: the
@@ -63,8 +76,9 @@ pub struct FontFile {
     /// Its PostScript name, after the tag that names its subset.
     pub name: String,
     pub descriptor: Descriptor,
-    /// Each glyph's width, in thousandths of the font size.
-    pub widths: Vec<f32>,
+    /// The glyphs' widths by their numbers, in order, in thousandths of the
+    /// font size.
+    pub widths: Vec<(u16, f32)>,
     /// The text glyphs show, for copying and searching.
     pub text: Vec<(u16, String)>,
     /// The font file.
@@ -126,7 +140,8 @@ pub fn write(
     let mut w = Writer { out: b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec(), offsets: vec![0; first] };
 
     let outlines = if marks.is_empty() { String::new() } else { format!(" /Outlines {outline} 0 R") };
-    w.object(CATALOG, &format!("<< /Type /Catalog /Pages {PAGES} 0 R{outlines} >>"));
+    let lang = info.lang.as_deref().map_or(String::new(), |l| format!(" /Lang {}", text_string(l)));
+    w.object(CATALOG, &format!("<< /Type /Catalog /Pages {PAGES} 0 R{outlines}{lang} >>"));
     let kids: Vec<String> = ids.iter().map(|id| format!("{id} 0 R")).collect();
     w.object(PAGES, &format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()));
     let mut meta = String::from("<< /Producer (rinpdf)");
@@ -169,11 +184,15 @@ pub fn write(
         w.stream(id + 1, "", page.content.as_bytes());
         for (link, &lid) in page.links.iter().zip(&links) {
             let [x0, y0, x1, y1] = link.rect.map(num);
-            let body = format!(
-                "<< /Type /Annot /Subtype /Link /Rect [{x0} {y0} {x1} {y1}] /Border [0 0 0] \
-                 /A << /S /URI /URI {} >> >>",
-                hex(link.url.as_bytes())
-            );
+            let action = match &link.target {
+                Target::Url(url) => format!("/A << /S /URI /URI {} >>", hex(url.as_bytes())),
+                Target::Place { page, y } => match ids.get(*page) {
+                    Some(p) => format!("/Dest [{p} 0 R /XYZ null {} null]", num(*y)),
+                    None => String::new(),
+                },
+            };
+            let body =
+                format!("<< /Type /Annot /Subtype /Link /Rect [{x0} {y0} {x1} {y1}] /Border [0 0 0] {action} >>");
             w.object(lid, &body);
         }
     }
@@ -287,7 +306,24 @@ impl Writer {
                  /DescendantFonts [{cid} 0 R] /ToUnicode {text} 0 R >>"
             ),
         );
-        let widths: Vec<String> = font.widths.iter().map(|&w| num(w)).collect();
+        // Runs of consecutive numbers, each its first and its widths.
+        let mut widths = String::new();
+        let mut next = None;
+        for &(code, w) in &font.widths {
+            if next != Some(code) {
+                if next.is_some() {
+                    widths.push_str("] ");
+                }
+                let _ = write!(widths, "{code} [");
+            } else {
+                widths.push(' ');
+            }
+            widths.push_str(&num(w));
+            next = code.checked_add(1);
+        }
+        if next.is_some() {
+            widths.push(']');
+        }
         let (subtype, gids, file_key) = if font.cff {
             ("CIDFontType0", "", "FontFile3")
         } else {
@@ -298,8 +334,7 @@ impl Writer {
             &format!(
                 "<< /Type /Font /Subtype /{subtype} /BaseFont /{name} \
                  /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
-                 /FontDescriptor {descriptor} 0 R /W [0 [{}]]{gids} >>",
-                widths.join(" ")
+                 /FontDescriptor {descriptor} 0 R /W [{widths}]{gids} >>"
             ),
         );
         let d = &font.descriptor;
@@ -448,7 +483,7 @@ mod tests {
                 descent: -120.0,
                 cap_height: 733.0,
             },
-            widths: vec![1000.0],
+            widths: vec![(0, 1000.0)],
             text: vec![],
             data: b"OTTO".to_vec(),
             cff: true,
@@ -487,7 +522,10 @@ mod tests {
     fn the_cross_reference_table_points_at_each_object() {
         let page = Page {
             content: "BT /F1 12 Tf 72 720 Td <48> Tj ET".into(),
-            links: vec![Link { rect: [0.0, 0.0, 10.0, 10.0], url: "https://example.com".into() }],
+            links: vec![
+                Link { rect: [0.0, 0.0, 10.0, 10.0], target: Target::Url("https://example.com".into()) },
+                Link { rect: [0.0, 0.0, 10.0, 10.0], target: Target::Place { page: 1, y: 500.0 } },
+            ],
         };
         let font = FontFile {
             resource: "F1",
@@ -500,7 +538,7 @@ mod tests {
                 descent: -200.0,
                 cap_height: 700.0,
             },
-            widths: vec![500.0, 600.0],
+            widths: vec![(0, 500.0), (1, 600.0), (7, 700.0)],
             text: vec![(1, "H".into())],
             data: b"\x00\x01binary\xff".to_vec(),
             cff: false,
@@ -511,7 +549,7 @@ mod tests {
             &[],
             &[],
             (595.0, 842.0),
-            &Info { title: Some("T".into()), author: None },
+            &Info { title: Some("T".into()), author: None, lang: Some("vi".into()) },
         );
         // Streams are compressed; the font file is as long as its stream
         // says, and the file's length is the uncompressed one.
@@ -529,16 +567,20 @@ mod tests {
         let xref = text.rfind("startxref\n").unwrap();
         let start: usize = text[xref + 10..].lines().next().unwrap().parse().unwrap();
         // The catalog, pages and metadata; the font's five objects; each
-        // page, its content and its link.
-        assert!(at(start).starts_with(b"xref\n0 15\n"));
+        // page, its content and its two links.
+        assert!(at(start).starts_with(b"xref\n0 17\n"));
         let table = std::str::from_utf8(&pdf[start..]).unwrap();
-        for (i, entry) in table.lines().skip(3).take(14).enumerate() {
+        for (i, entry) in table.lines().skip(3).take(16).enumerate() {
             let offset: usize = entry[..10].parse().unwrap();
             assert!(at(offset).starts_with(format!("{} 0 obj", i + 1).as_bytes()), "object {}", i + 1);
         }
         assert!(text.contains("/ToUnicode 8 0 R"));
         assert!(text.contains("/Resources << /Font << /F1 4 0 R >> >>"));
         assert!(text.contains("/Count 2"));
+        assert!(text.contains("/Lang <FEFF00760069>"), "the language");
+        assert!(text.contains("/W [0 [500 600] 7 [700]]"), "widths in runs of numbers");
+        assert!(text.contains("/A << /S /URI /URI <68747470"), "a web link");
+        assert!(text.contains("/Dest [13 0 R /XYZ null 500 null]"), "a link to the second page");
         assert!(text.ends_with("%%EOF\n"));
     }
 }
