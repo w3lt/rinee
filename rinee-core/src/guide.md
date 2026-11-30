@@ -28,9 +28,8 @@ with {bg:yellow}bg:{/}.
 
 Formulas read the way they look: `x^2` is $x^2$, `a/b` is $a/b$ and
 `@sqrt(x)` is $@sqrt(x)$. Names start with `@`, as in $@alpha + @beta$, and
-`@(…)` groups without being drawn: $e^@(i@pi) = -1$. Pasted LaTeX, like
-`\frac{a}{b}`, turns into Rin math with **Format › Convert LaTeX Math**. A
-labeled block is numbered:
+`@(…)` groups without being drawn: $e^@(i@pi) = -1$. A labeled block is
+numbered:
 
 $$
 @sum_@(n=0)^@infinity r^n = 1/@(1 - r)

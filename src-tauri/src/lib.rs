@@ -73,14 +73,6 @@ fn write_file(path: String, text: String, expected_modified: Option<u64>) -> Res
 }
 
 /// When a file was last modified, if it exists.
-/// The clipboard's text, for Paste as Plain Text: the webview can only
-/// read the clipboard in a paste event, which brings its formatting.
-#[tauri::command]
-fn clipboard_text<R: Runtime>(app: tauri::AppHandle<R>) -> Result<String, String> {
-    use tauri_plugin_clipboard_manager::ClipboardExt;
-    app.clipboard().read_text().map_err(|e| e.to_string())
-}
-
 /// Puts formatted text on the clipboard, with plain text for apps that
 /// take only that: Copy as Rich Text, which the webview can only do in a
 /// user gesture.
@@ -621,7 +613,6 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         create_document,
         show_in_folder,
         print_pdf,
-        clipboard_text,
         write_clipboard_html,
         write_clipboard_text,
         export_pdf,

@@ -385,9 +385,6 @@ try {
   await test("pasted formatting pastes as its text", "Notes\n\n‸", async () => {
     await pasteHtml("<h2>Plan</h2><p>Ship <b>today</b>.</p>", "Plan\nShip today.");
   }, "Notes\n\nPlan\nShip today.‸");
-  await test("an AI chat's LaTeX pastes as Rin math", "‸", async () => {
-    await pasteHtml("", "Area \\(\\pi r^2\\), and\n\n\\[\n\\frac{a}{b}\n\\]");
-  }, "Area $@pi r^2$, and\n\n$$\na/b\n$$‸");
   const cmdClick = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent("click", { metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }))`);
   await test("cmd-clicking a #link goes to its heading", "See [the plan](#next-steps).\n\n# Intro\n\n## Next steps\n\nDo it.‸", async () => {
     await cmdClick('[data-href="#next-steps"]');
@@ -794,7 +791,6 @@ try {
         }
         if (cmd === "export_pdf") return [];
         if (cmd === "print_pdf") return preset("printWarnings", []);
-        if (cmd === "clipboard_text") return "<b>bold</b> *as typed*";
         if (cmd === "documents_under") return window.__under ?? [];
         if (cmd === "images_under") return window.__images ?? [];
         if (cmd === "search_folder") return window.__hits ?? [];
@@ -1825,36 +1821,6 @@ try {
     const ok = text.startsWith("---\ntitle: Proposal title") && title === "Untitled — rinee";
     results.push(ok);
     console.log(ok ? "  ok  File > New from Template starts an untitled document" : `FAIL  new from template (${title}, ${text.slice(0, 40)})`);
-  }
-
-  {
-    await reloadApp();
-    await load("Let $\\frac{1}{2}$ and $\\foo$ and $x^2$.\n\n$$\n\\sum_{i=1}^{n} \\alpha_i\n$$", 0);
-    await evaluate("wasmBindings.rinee_select(4, 4)");
-    await evaluate(`__listeners["menu"][0]({ payload: "convert_latex" })`);
-    await sleep(100);
-    const one = await evaluate("wasmBindings.rinee_text()");
-    const msg1 = await evaluate("document.querySelector('.status-msg').textContent");
-    await evaluate("wasmBindings.rinee_select(29, 29)");
-    await evaluate(`__listeners["menu"][0]({ payload: "convert_latex" })`);
-    await sleep(100);
-    const all = await evaluate("wasmBindings.rinee_text()");
-    const msg2 = await evaluate("document.querySelector('.status-msg').textContent");
-    const ok = one.startsWith("Let $1/2$ and $\\foo$") && msg1 === "Converted 1 formula."
-      && all === "Let $1/2$ and $\\foo$ and $x^2$.\n\n$$\n@sum_@(i=1)^n @alpha_i\n$$"
-      && msg2 === "Converted 1 formula. Left as written: \\foo has no Rin math.";
-    results.push(ok);
-    console.log(ok ? "  ok  Format > Convert LaTeX Math rewrites formulas as Rin" : `FAIL  convert LaTeX (${JSON.stringify([one, msg1, all, msg2])})`);
-  }
-  {
-    await reloadApp();
-    await load("See ", 4);
-    await evaluate(`__listeners["menu"][0]({ payload: "paste_plain" })`);
-    await sleep(100);
-    const text = await evaluate("wasmBindings.rinee_text()");
-    const ok = text === "See <b>bold</b> *as typed*";
-    results.push(ok);
-    console.log(ok ? "  ok  Paste as Plain Text pastes the clipboard's text as it is" : `FAIL  paste as plain text (${JSON.stringify(text)})`);
   }
 
   {

@@ -144,7 +144,6 @@ pub fn build<R: Runtime>(
         .item(&item("copy_rich", "Copy as Rich Text", Some("CmdOrCtrl+Alt+C"))?)
         .item(&item("copy_html", "Copy as HTML Code", None)?)
         .paste()
-        .item(&item("paste_plain", "Paste as Plain Text", Some("CmdOrCtrl+Shift+V"))?)
         // The native item, so ⌘A also works in dialogs and panels; the
         // editor widens it over syntax hidden at the ends.
         .select_all()
@@ -205,7 +204,6 @@ pub fn build<R: Runtime>(
         .item(&item("superscript", "Superscript", None)?)
         .item(&item("code", "Inline Code", Some("CmdOrCtrl+E"))?)
         .item(&item("math", "Inline Math", Some("CmdOrCtrl+M"))?)
-        .item(&item("convert_latex", "Convert LaTeX Math", None)?)
         .item(&item("link", "Link", Some("CmdOrCtrl+K"))?)
         .separator()
         .item(&item("color", "Text Color…", Some("CmdOrCtrl+Shift+C"))?)

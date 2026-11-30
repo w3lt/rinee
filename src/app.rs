@@ -1548,20 +1548,6 @@ fn on_menu(ui: Ui, id: &str) {
                 flash(ui, "Put the caret in a table. Its header stays first, and its last column stays.".to_owned());
             }
         }
-        "convert_latex" => {
-            let (n, unknown) = ed.borrow_mut().convert_latex_math();
-            let done = match n {
-                0 => String::new(),
-                1 => "Converted 1 formula. ".to_owned(),
-                n => format!("Converted {n} formulas. "),
-            };
-            let msg = match (n, unknown.as_slice()) {
-                (0, []) => "No LaTeX math to convert here.".to_owned(),
-                (_, []) => done.trim_end().to_owned(),
-                (_, problems) => format!("{done}Left as written: {}.", problems.join("; ")),
-            };
-            flash(ui, msg);
-        }
         "format_table" => {
             if !ed.borrow_mut().format_table() {
                 flash(
@@ -1630,12 +1616,6 @@ fn on_menu(ui: Ui, id: &str) {
                 });
             }
         }
-        "paste_plain" => spawn_local(async move {
-            match tauri::invoke::<_, String>("clipboard_text", &()).await {
-                Ok(text) => ed.borrow_mut().paste_text(&text),
-                Err(_) => flash(ui, "There's no text to paste.".to_owned()),
-            }
-        }),
         "move_line_up" => ed.borrow_mut().move_lines(true),
         "move_line_down" => ed.borrow_mut().move_lines(false),
         "move_section_up" | "move_section_down" => {

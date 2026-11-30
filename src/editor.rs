@@ -470,16 +470,6 @@ impl Editor {
     }
 
     /// Moves the lines holding the selection up or down one line.
-    /// Pastes `text` as it is, whatever formatting it was copied with.
-    pub fn paste_text(&mut self, text: &str) {
-        self.sync_selection();
-        if !text.is_empty() {
-            edit::paste(&mut self.buf, text);
-            self.after_edit();
-        }
-        self.focus();
-    }
-
     pub fn move_lines(&mut self, up: bool) {
         self.sync_selection();
         if edit::move_lines(&mut self.buf, up) {
@@ -536,18 +526,6 @@ impl Editor {
             TableOp::Align(a) => edit::align_column(&mut self.buf, &self.doc, a),
         };
         if done {
-            self.after_edit();
-        }
-        self.focus();
-        done
-    }
-
-    /// Rewrites LaTeX formulas as Rin math (see `edit::convert_latex_math`).
-    pub fn convert_latex_math(&mut self) -> (usize, Vec<String>) {
-        self.sync_selection();
-        self.parse();
-        let done = edit::convert_latex_math(&mut self.buf, &self.doc);
-        if done.0 > 0 {
             self.after_edit();
         }
         self.focus();
@@ -1551,13 +1529,6 @@ impl Editor {
             return;
         }
         self.sync_selection();
-        self.parse();
-        let text = if edit::takes_formatting(&self.doc, self.buf.selection().range().start) {
-            // Plain text's LaTeX math, from an AI chat, say, in rinee's form.
-            rinee_core::paste::latex_text(&text).unwrap_or(text)
-        } else {
-            text
-        };
         edit::paste(&mut self.buf, &text);
         self.after_edit();
     }

@@ -177,7 +177,7 @@ fn random_edits_keep_the_selection_on_characters() {
             buf.set_selection(Selection::new(a, if r.below(2) == 0 { a } else { b }));
             let before = (buf.text().to_owned(), buf.selection());
             let doc = rinee_core::parse(buf.text());
-            let op = r.below(24);
+            let op = r.below(23);
             match op {
                 0 => e::newline(&mut buf, &doc, false),
                 1 => e::newline(&mut buf, &doc, true),
@@ -193,15 +193,14 @@ fn random_edits_keep_the_selection_on_characters() {
                 11 => drop(e::delete_pair(&mut buf)),
                 12 => e::paste(&mut buf, PIECES[r.below(PIECES.len())]),
                 13 => drop(e::kill_line(&mut buf, &doc)),
-                14 => drop(e::convert_latex_math(&mut buf, &doc)),
-                15 => drop(e::format_table(&mut buf, &doc)),
-                16 => drop(e::insert_column(&mut buf, &doc, r.below(2) == 0)),
-                17 => drop(e::delete_column(&mut buf, &doc)),
-                18 => drop(e::insert_row(&mut buf, &doc, r.below(2) == 0)),
-                19 => drop(e::delete_row(&mut buf, &doc)),
-                20 => buf.delete_backward(),
-                21 => buf.insert(PIECES[r.below(PIECES.len())]),
-                22 => e::insert_footnote(&mut buf),
+                14 => drop(e::format_table(&mut buf, &doc)),
+                15 => drop(e::insert_column(&mut buf, &doc, r.below(2) == 0)),
+                16 => drop(e::delete_column(&mut buf, &doc)),
+                17 => drop(e::insert_row(&mut buf, &doc, r.below(2) == 0)),
+                18 => drop(e::delete_row(&mut buf, &doc)),
+                19 => buf.delete_backward(),
+                20 => buf.insert(PIECES[r.below(PIECES.len())]),
+                21 => e::insert_footnote(&mut buf),
                 _ => {
                     let to = r.at(buf.text());
                     let from = e::widen_deletion(&doc, a.min(b)..a.max(b));
