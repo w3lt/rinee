@@ -25,12 +25,26 @@ pub struct Document {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FrontMatter {
     pub span: Span,
-    pub entries: Vec<(String, String)>,
+    pub entries: Vec<Entry>,
+}
+
+/// A `key: value` line of the front matter.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Entry {
+    pub key: String,
+    /// As written.
+    pub value: String,
+    /// Source range of the value.
+    pub value_span: Span,
 }
 
 impl FrontMatter {
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.entries.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+        self.entry(key).map(|e| e.value.as_str())
+    }
+
+    pub fn entry(&self, key: &str) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.key == key)
     }
 }
 

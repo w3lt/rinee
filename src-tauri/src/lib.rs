@@ -147,29 +147,38 @@ async fn render_math(
     .map_err(|e| e.to_string())
 }
 
-/// The PDF of a Rin document, its images found beside `doc_path`; or why
-/// it can't be made, such as a font it names that isn't found.
-fn pdf_of(source: &str, doc_path: Option<&str>) -> Result<Vec<u8>, String> {
+/// The PDF of a Rin document, its images found beside `doc_path`, and its
+/// warnings; or its diagnostics, errors first, when it has errors. Each is
+/// one line naming the line of the source it is about.
+fn pdf_of(source: &str, doc_path: Option<&str>) -> Result<(Vec<u8>, Vec<String>), Vec<String>> {
     let root = files::document_root(doc_path);
-    let doc = rinee_core::parse(&source.replace("\r\n", "\n").replace('\r', "\n"));
-    rinee_core::pdf::to_pdf_with(&doc, &resources::Beside { root: &root })
+    let source = source.replace("\r\n", "\n").replace('\r', "\n");
+    let doc = rinee_core::parse(&source);
+    let describe = |d: &rinee_core::Diagnostic| rinee_core::diagnostics::describe(&source, d);
+    match rinee_core::pdf::to_pdf_with(&doc, &resources::Beside { root: &root }) {
+        Ok(exported) => Ok((exported.pdf, exported.warnings.iter().map(describe).collect())),
+        Err(mut diagnostics) => {
+            diagnostics.sort_by_key(|d| !d.is_error());
+            Err(diagnostics.iter().map(describe).collect())
+        }
+    }
 }
 
-/// Exports to PDF; returns the warnings, or the errors on failure (no PDF
-/// is written). rinpdf has no warnings yet.
+/// Exports to PDF; returns the warnings, or the diagnostics when the
+/// document has errors (no PDF is written then).
 #[tauri::command]
 async fn export_pdf(source: String, doc_path: Option<String>, out_path: String) -> Result<Vec<String>, Vec<String>> {
     tauri::async_runtime::spawn_blocking(move || {
-        let pdf = pdf_of(&source, doc_path.as_deref()).map_err(|e| vec![e])?;
+        let (pdf, warnings) = pdf_of(&source, doc_path.as_deref())?;
         files::write_atomic(Path::new(&out_path), &pdf).map_err(|e| vec![e])?;
-        Ok(Vec::new())
+        Ok(warnings)
     })
     .await
     .map_err(|e| vec![e.to_string()])?
 }
 
-/// Prints the document as its PDF; returns the warnings, or the errors
-/// when it can't be made.
+/// Prints the document as its PDF; returns the warnings, or the
+/// diagnostics when the document has errors.
 #[tauri::command]
 async fn print_pdf<R: Runtime>(
     window: tauri::Window<R>,
@@ -177,12 +186,11 @@ async fn print_pdf<R: Runtime>(
     doc_path: Option<String>,
     title: String,
 ) -> Result<Vec<String>, Vec<String>> {
-    let pdf = tauri::async_runtime::spawn_blocking(move || pdf_of(&source, doc_path.as_deref()))
+    let (pdf, warnings) = tauri::async_runtime::spawn_blocking(move || pdf_of(&source, doc_path.as_deref()))
         .await
-        .map_err(|e| vec![e.to_string()])?
-        .map_err(|e| vec![e])?;
+        .map_err(|e| vec![e.to_string()])??;
     print::print(&window, pdf, title).map_err(|e| vec![e])?;
-    Ok(Vec::new())
+    Ok(warnings)
 }
 
 #[tauri::command]

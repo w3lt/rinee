@@ -19,17 +19,7 @@ pub struct Document {
     pub diagnostics: Vec<rinc::Diagnostic>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct FrontMatter {
-    pub span: Span,
-    pub entries: Vec<(String, String)>,
-}
-
-impl FrontMatter {
-    pub fn get(&self, key: &str) -> Option<&str> {
-        self.entries.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
-    }
-}
+pub use rinc::ast::{Entry, FrontMatter};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {

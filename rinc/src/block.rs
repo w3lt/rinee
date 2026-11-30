@@ -93,7 +93,9 @@ fn front_matter(lines: &[Line]) -> (Option<FrontMatter>, usize) {
             let (key, value) = l.marker().split_once(':')?;
             let key_ok = !key.is_empty() && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
             let value = if value.is_empty() { Some("") } else { value.strip_prefix(' ') };
-            Some((key.to_owned(), value.filter(|_| key_ok)?.to_owned()))
+            let value = value.filter(|_| key_ok)?;
+            let start = l.start + l.marker().len() - value.len();
+            Some(Entry { key: key.to_owned(), value: value.to_owned(), value_span: start..start + value.len() })
         })
         .collect();
     (Some(FrontMatter { span: 0..lines[close].end(), entries }), close + 1)
@@ -638,6 +640,8 @@ mod tests {
         assert_eq!(fm.get("toc"), Some("true"));
         assert_eq!(fm.get("empty"), Some(""));
         assert_eq!(fm.entries.len(), 3);
+        let toc = fm.entry("toc").unwrap();
+        assert_eq!(&"---\ntitle: \"A: B\"\ntoc: true"[toc.value_span.clone()], "true");
         assert_eq!(fm.span, 0..59);
         assert_eq!(doc.blocks.len(), 1);
         assert!(parse("---\nno close").front_matter.is_none());

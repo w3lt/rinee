@@ -8,6 +8,7 @@ use rinpdf::doc as pdf;
 pub use rinpdf::doc::{FaceFile, Family};
 
 use crate::ast::*;
+use crate::diagnostics::{self, Diagnostic};
 use crate::quotes::{Quoter, Quotes};
 use crate::refs::{self, Numbering};
 
@@ -29,18 +30,50 @@ pub trait PdfResources {
 struct NoResources;
 impl PdfResources for NoResources {}
 
-/// The PDF of `doc`, its figures showing their image's path; or why it
-/// can't be made.
-pub fn to_pdf(doc: &Document) -> Result<Vec<u8>, String> {
+/// A document's PDF, and the warnings found making it.
+#[derive(Debug)]
+pub struct Exported {
+    pub pdf: Vec<u8>,
+    pub warnings: Vec<Diagnostic>,
+}
+
+/// The PDF of `doc`, its figures showing their image's path; or, when it
+/// has errors, every diagnostic found (errors and warnings).
+pub fn to_pdf(doc: &Document) -> Result<Exported, Vec<Diagnostic>> {
     to_pdf_with(doc, &NoResources)
 }
 
-/// The PDF of `doc`, with what `res` provides; or why it can't be made: a
-/// font the front matter names that isn't found, or can't set the text.
-pub fn to_pdf_with(doc: &Document, res: &dyn PdfResources) -> Result<Vec<u8>, String> {
+/// The PDF of `doc`, with what `res` provides; or, when anything is an
+/// error, every diagnostic found, in source order. No PDF is made from a
+/// document with errors.
+pub fn to_pdf_with(doc: &Document, res: &dyn PdfResources) -> Result<Exported, Vec<Diagnostic>> {
+    let mut diagnostics = diagnostics::check(doc);
     let mut lowered = lower_with(doc, res);
-    lowered.font = font(doc, res)?;
-    rinpdf::pdf(&lowered).map_err(|e| e.to_string())
+    match font(doc, res) {
+        Ok(font) => lowered.font = font,
+        Err(d) => diagnostics.push(d),
+    }
+    let pdf = if diagnostics::has_errors(&diagnostics) {
+        None
+    } else {
+        match rinpdf::pdf(&lowered) {
+            Ok(pdf) => Some(pdf),
+            Err(e) => {
+                diagnostics.push(Diagnostic::error(font_span(doc), e.to_string()));
+                None
+            }
+        }
+    };
+    diagnostics::sort(&mut diagnostics);
+    match pdf {
+        Some(pdf) => Ok(Exported { pdf, warnings: diagnostics }),
+        None => Err(diagnostics),
+    }
+}
+
+/// Where the front matter names the font, or the document's start.
+fn font_span(doc: &Document) -> std::ops::Range<usize> {
+    doc.front_matter.as_ref().and_then(|f| f.entry("font")).map_or(0..0, |e| e.value_span.clone())
 }
 
 /// The name of the text's font family, as the front matter's `font` gives
@@ -53,11 +86,14 @@ pub fn text_font(doc: &Document) -> Option<&str> {
 
 /// The text's font family, as the front matter's `font` names it: none for
 /// STIX Two Text.
-fn font(doc: &Document, res: &dyn PdfResources) -> Result<Option<pdf::Family>, String> {
+fn font(doc: &Document, res: &dyn PdfResources) -> Result<Option<pdf::Family>, Diagnostic> {
     let Some(name) = text_font(doc) else { return Ok(None) };
     match res.font(name) {
         Some(family) => Ok(Some(family)),
-        None => Err(format!("The font “{name}” is neither in the document's fonts folder nor installed.")),
+        None => Err(Diagnostic::error(
+            font_span(doc),
+            format!("The font “{name}” is neither in the document's fonts folder nor installed."),
+        )),
     }
 }
 
@@ -490,7 +526,7 @@ mod tests {
             (doc.title.as_deref(), doc.author.as_deref(), doc.paper),
             (Some("Plan"), Some("Me"), pdf::Paper::A4)
         );
-        assert!(to_pdf(&crate::parse("# Hi\n")).unwrap().starts_with(b"%PDF"));
+        assert!(to_pdf(&crate::parse("# Hi\n")).unwrap().pdf.starts_with(b"%PDF"));
     }
 
     #[test]
@@ -504,15 +540,31 @@ mod tests {
         }
         let pdf = |src: &str| to_pdf_with(&crate::parse(src), &Mono);
         assert!(pdf("---\nfont: STIX Two Text\n---\nHi\n").is_ok(), "bundled");
-        let mono = String::from_utf8_lossy(&pdf("---\nfont: Noto Sans Mono\n---\nHi\n").unwrap()).into_owned();
+        let mono = String::from_utf8_lossy(&pdf("---\nfont: Noto Sans Mono\n---\nHi\n").unwrap().pdf).into_owned();
         assert!(mono.contains("+NotoSansMono-Regular") && !mono.contains("STIXTwoText-Regular"));
+        let error = |src: &str| {
+            let d = pdf(src).unwrap_err();
+            assert_eq!(d.len(), 1, "{d:?}");
+            assert!(d[0].is_error());
+            (src[d[0].span.clone()].to_owned(), d[0].message.clone())
+        };
         assert_eq!(
-            pdf("---\nfont: Noto Sans Mono\n---\n# Hi\n").unwrap_err(),
-            "The font “Noto Sans Mono” has no bold face, which the document uses."
+            error("---\nfont: Noto Sans Mono\n---\n# Hi\n"),
+            ("Noto Sans Mono".into(), "The font “Noto Sans Mono” has no bold face, which the document uses.".into())
         );
         assert_eq!(
-            pdf("---\nfont: Garamond\n---\nHi\n").unwrap_err(),
-            "The font “Garamond” is neither in the document's fonts folder nor installed."
+            error("---\nfont: Garamond\n---\nHi\n"),
+            ("Garamond".into(), "The font “Garamond” is neither in the document's fonts folder nor installed.".into())
         );
+    }
+
+    #[test]
+    fn errors_stop_the_export_and_warnings_come_with_it() {
+        let d = to_pdf(&crate::parse("Text $x + (y$.\n")).unwrap_err();
+        assert!(d.iter().any(Diagnostic::is_error), "{d:?}");
+        let ok = to_pdf(&crate::parse("Text $@(x)$.\n")).unwrap();
+        assert!(ok.pdf.starts_with(b"%PDF"));
+        assert_eq!(ok.warnings.len(), 1, "{:?}", ok.warnings);
+        assert!(!ok.warnings[0].is_error());
     }
 }

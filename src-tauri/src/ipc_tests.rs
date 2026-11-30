@@ -165,6 +165,21 @@ fn export_pdf_writes_a_file() {
 }
 
 #[test]
+fn export_pdf_fails_on_errors_and_reports_warnings() {
+    let (_app, w) = app();
+    let dir = temp_dir("pdf-diagnostics");
+    let out = dir.join("out.pdf").to_string_lossy().into_owned();
+    let export = |source: &str| call(&w, "export_pdf", json!({ "source": source, "docPath": null, "outPath": out }));
+    let err = export("# T\n\nSee $x + (y$.\n").unwrap_err();
+    assert_eq!(err, json!(["Line 3: unclosed `(`"]));
+    assert!(!std::path::Path::new(&out).exists(), "no PDF");
+    let warnings = export("See $@(x)$.\n").unwrap();
+    assert_eq!(warnings.as_array().map(Vec::len), Some(1), "{warnings}");
+    assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF"));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn export_pdf_draws_the_images_beside_the_document() {
     let (_app, w) = app();
     let dir = temp_dir("pdf-image");

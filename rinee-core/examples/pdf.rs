@@ -27,10 +27,14 @@ fn main() -> ExitCode {
         }
     };
     let images = Images(Path::new(input).parent().unwrap_or(Path::new("")).to_path_buf());
+    let describe = |d| eprintln!("{input}: {}", rinee_core::diagnostics::describe(&source, d));
     let pdf = match rinee_core::pdf::to_pdf_with(&rinee_core::parse(&source), &images) {
-        Ok(pdf) => pdf,
-        Err(e) => {
-            eprintln!("{e}");
+        Ok(exported) => {
+            exported.warnings.iter().for_each(describe);
+            exported.pdf
+        }
+        Err(diagnostics) => {
+            diagnostics.iter().for_each(describe);
             return ExitCode::FAILURE;
         }
     };
