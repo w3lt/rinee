@@ -176,6 +176,8 @@ impl<'a> Setter<'a> {
             Math::Scripts { base, sub, sup } => self.scripts(base, sub.as_deref(), sup.as_deref(), style),
             Math::Fenced { open, close, body } => self.fenced(*open, *close, body, style),
             Math::Radical { index, body } => self.radical(index.as_deref(), body, style),
+            Math::Large { text, sub, sup, beside } => self.large(text, sub.as_deref(), sup.as_deref(), *beside, style),
+            Math::Space(mu) => Laid { width: mu * self.size_of(style) / 18.0, ..Laid::default() },
         }
     }
 
@@ -337,9 +339,21 @@ impl<'a> Setter<'a> {
         let base_laid = self.lay(base, style);
         let sup = sup.map(|s| self.lay(s, style.superscript()));
         let sub = sub.map(|s| self.lay(s, style.subscript()));
-        // A glyph's scripts sit by where the font puts them; a bigger base's
-        // by its top and bottom.
-        let glyph = matches!(base, Math::Atom { .. });
+        self.attach(base_laid, matches!(base, Math::Atom { .. }), sub, sup, false, style)
+    }
+
+    /// `base_laid` with its scripts, laid out, at its right. A `glyph`'s
+    /// scripts sit by where the font puts them; a bigger base's by its top
+    /// and bottom. A large operator's subscript tucks in under its lean.
+    fn attach(
+        &self,
+        base_laid: Laid,
+        glyph: bool,
+        sub: Option<Laid>,
+        sup: Option<Laid>,
+        large: bool,
+        style: Style,
+    ) -> Laid {
         let script = style.superscript();
         let (drop_up, drop_down) = if glyph {
             (0.0, 0.0)
@@ -377,10 +391,67 @@ impl<'a> Setter<'a> {
             laid.put(s, width + italic, up);
         }
         if let Some(s) = sub {
-            end = end.max(width + s.width);
-            laid.put(s, width, -down);
+            let x = if large { width - italic } else { width };
+            end = end.max(x + s.width);
+            laid.put(s, x, -down);
         }
         laid.width = end + c(C::SpaceAfterScript);
+        laid
+    }
+
+    /// A large operator: a symbol (bigger in display style, on the math
+    /// axis) or a name, its limits below and above it in display style,
+    /// or else at its right as scripts, as they always are `beside` it.
+    fn large(&self, text: &str, sub: Option<&Math>, sup: Option<&Math>, beside: bool, style: Style) -> Laid {
+        let display = style.level == Level::Display;
+        let mut op = self.atom(text, Variant::Upright, style);
+        let symbol = text.chars().count() == 1;
+        if symbol {
+            if display {
+                let least = self.constants.as_ref().map_or(0.0, |t| {
+                    f32::from(t.display_operator_min_height().to_u16()) / self.units_per_em * self.size_of(style)
+                });
+                let c = text.chars().next().unwrap_or(' ');
+                let italic = op.italic;
+                (op, _) = self.stretched(c, least, style);
+                // A bigger glyph leans further.
+                if let Some(Item::Glyph { glyph, size, .. }) = op.items.first() {
+                    op.italic = self.italic(glyph.id) * size;
+                } else {
+                    op.italic = italic;
+                }
+            }
+            let shift = self.constant(C::AxisHeight, style) - (op.ascent - op.descent) / 2.0;
+            let mut centered = Laid { width: op.width, italic: op.italic, ..Laid::default() };
+            centered.put(op, 0.0, shift);
+            op = centered;
+        }
+        let sup = sup.map(|s| self.lay(s, style.superscript()));
+        let sub = sub.map(|s| self.lay(s, style.subscript()));
+        if !display || beside {
+            // Its scripts by its top and bottom, as a big base's are.
+            return self.attach(op, false, sub, sup, symbol, style);
+        }
+        // Limits, centered on it, a symbol's leaning as it does.
+        let c = |constant| self.constant(constant, style);
+        let width = [Some(op.width), sub.as_ref().map(|s| s.width), sup.as_ref().map(|s| s.width)]
+            .into_iter()
+            .flatten()
+            .fold(0.0, f32::max);
+        let (op_width, italic, top, bottom) = (op.width, op.italic, op.ascent, op.descent);
+        let mut laid = Laid::default();
+        if let Some(s) = sup {
+            let rise = c(C::UpperLimitBaselineRiseMin).max(c(C::UpperLimitGapMin) + s.descent);
+            let x = (width - s.width + italic) / 2.0;
+            laid.put(s, x, top + rise);
+        }
+        if let Some(s) = sub {
+            let drop = c(C::LowerLimitBaselineDropMin).max(c(C::LowerLimitGapMin) + s.ascent);
+            let x = (width - s.width - italic) / 2.0;
+            laid.put(s, x, -(bottom + drop));
+        }
+        laid.put(op, (width - op_width) / 2.0, 0.0);
+        laid.width = width;
         laid
     }
 
@@ -472,6 +543,7 @@ fn classes(items: &[Math]) -> Vec<(Class, Class)> {
             Math::Atom { class, .. } => (*class, *class),
             Math::Scripts { base, .. } => class(base),
             Math::Fenced { .. } => (Class::Opening, Class::Closing),
+            Math::Large { .. } => (Class::Operator, Class::Operator),
             _ => (Class::Ordinary, Class::Ordinary),
         }
     }
@@ -773,5 +845,51 @@ mod tests {
         let Item::Glyph { size, y, .. } = &cube.items[0] else { panic!() };
         assert!(*size < 7.0 && *y > 0.0, "the index is a script's script, raised: {size} {y}");
         assert!(cube.width > sqrt.width);
+    }
+
+    #[test]
+    fn a_large_operator_takes_limits_in_display_style_and_scripts_inline() {
+        let fonts = Fonts::default();
+        let sum = |beside| Math::Large {
+            text: "∑".into(),
+            sub: Some(Box::new(atom("i", Class::Ordinary))),
+            sup: Some(Box::new(atom("n", Class::Ordinary))),
+            beside,
+        };
+        let glyphs = |l: &Laid| -> Vec<(f32, f32, f32)> {
+            l.items
+                .iter()
+                .filter_map(|i| if let Item::Glyph { x, y, size, .. } = i { Some((*x, *y, *size)) } else { None })
+                .collect()
+        };
+        let display = lay_out(&fonts, &sum(false), 10.0, true);
+        let [(nx, ny, _), (ix, iy, _), (ox, _, osize)] = glyphs(&display)[..] else { panic!("{display:?}") };
+        assert!(ny > 5.0 && iy < -5.0, "limits above and below: {ny} {iy}");
+        assert!(nx > ox && ix > ox && osize == 10.0, "centered over it");
+        let inline = lay_out(&fonts, &sum(false), 10.0, false);
+        let [(ox, _, _), (nx, _, _), (ix, _, _)] = glyphs(&inline)[..] else { panic!("{inline:?}") };
+        assert!(
+            nx > ox && ix > ox && inline.ascent + inline.descent < display.ascent + display.descent,
+            "beside, smaller"
+        );
+        let integral = lay_out(
+            &fonts,
+            &Math::Large {
+                text: "∫".into(), sub: Some(Box::new(atom("0", Class::Ordinary))), sup: None, beside: true
+            },
+            10.0,
+            true,
+        );
+        let [(ox, _, _), (zx, zy, _)] = glyphs(&integral)[..] else { panic!("{integral:?}") };
+        assert!(zx > ox && zy < 0.0, "an integral's limits are beside it");
+        let big = |text: &str| {
+            let l =
+                lay_out(&fonts, &Math::Large { text: text.into(), sub: None, sup: None, beside: false }, 10.0, true);
+            l.ascent + l.descent
+        };
+        assert!(big("∑") > 12.0, "bigger in display style: {}", big("∑"));
+        let axis = Setter::new(&fonts, 10.0).constant(C::AxisHeight, Style::DISPLAY);
+        let alone = lay_out(&fonts, &Math::Large { text: "∑".into(), sub: None, sup: None, beside: false }, 10.0, true);
+        assert!(((alone.ascent - alone.descent) / 2.0 - axis).abs() < 0.01, "on the axis");
     }
 }
