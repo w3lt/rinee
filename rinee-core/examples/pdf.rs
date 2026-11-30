@@ -27,7 +27,13 @@ fn main() -> ExitCode {
         }
     };
     let images = Images(Path::new(input).parent().unwrap_or(Path::new("")).to_path_buf());
-    let pdf = rinee_core::pdf::to_pdf_with(&rinee_core::parse(&source), &images);
+    let pdf = match rinee_core::pdf::to_pdf_with(&rinee_core::parse(&source), &images) {
+        Ok(pdf) => pdf,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
     if let Err(e) = std::fs::write(output, pdf) {
         eprintln!("cannot write {output}: {e}");
         return ExitCode::FAILURE;
