@@ -4,7 +4,7 @@
 use read_fonts::TableProvider;
 use read_fonts::tables::glyf::Glyf;
 use read_fonts::tables::loca::Loca;
-use read_fonts::tables::math::{MathConstant as C, MathConstants, MathGlyphInfo};
+use read_fonts::tables::math::{MathConstant as C, MathConstants, MathGlyphInfo, MathVariants, PartFlags, StretchAxis};
 use read_fonts::types::GlyphId;
 
 use crate::doc::{Class, Math, Variant};
@@ -122,6 +122,7 @@ struct Setter<'a> {
     outlines: Option<(Loca<'a>, Glyf<'a>)>,
     constants: Option<MathConstants<'a>>,
     glyphs: Option<MathGlyphInfo<'a>>,
+    variants: Option<MathVariants<'a>>,
 }
 
 impl<'a> Setter<'a> {
@@ -132,7 +133,9 @@ impl<'a> Setter<'a> {
         let table = tables.math().ok();
         let constants = table.as_ref().and_then(|m| m.math_constants().ok());
         let glyphs = table.as_ref().and_then(|m| m.math_glyph_info().ok());
-        Self { fonts, size, units_per_em: f32::from(face.units_per_em()), outlines, constants, glyphs }
+        let variants = table.as_ref().and_then(|m| m.math_variants().ok());
+        let units_per_em = f32::from(face.units_per_em());
+        Self { fonts, size, units_per_em, outlines, constants, glyphs, variants }
     }
 
     /// The size `style` sets at.
@@ -167,7 +170,115 @@ impl<'a> Setter<'a> {
             Math::Row(items) => self.row(items, style),
             Math::Fraction { numerator, denominator } => self.fraction(numerator, denominator, style),
             Math::Scripts { base, sub, sup } => self.scripts(base, sub.as_deref(), sup.as_deref(), style),
+            Math::Fenced { open, close, body } => self.fenced(*open, *close, body, style),
         }
+    }
+
+    /// `body` between brackets that reach as far above and below the math
+    /// axis as it does, nearly.
+    fn fenced(&self, open: Option<char>, close: Option<char>, body: &Math, style: Style) -> Laid {
+        let body = self.lay(body, style);
+        let axis = self.constant(C::AxisHeight, style);
+        let reach = (body.ascent - axis).max(body.descent + axis);
+        // As TeX: no shorter than 90% of it, nor by more than half an em.
+        let height = (2.0 * reach * 0.901).max(2.0 * reach - self.size_of(style) * 0.5);
+        let mut laid = Laid::default();
+        let mut x = 0.0;
+        if let Some(c) = open {
+            let d = self.delimiter(c, height, style);
+            x = d.width;
+            laid.put(d, 0.0, 0.0);
+        }
+        let width = body.width;
+        laid.put(body, x, 0.0);
+        x += width;
+        if let Some(c) = close {
+            let d = self.delimiter(c, height, style);
+            let w = d.width;
+            laid.put(d, x, 0.0);
+            x += w;
+        }
+        laid.width = x;
+        laid
+    }
+
+    /// The bracket `c`, at least `height` tall if the font can make it so:
+    /// as it is if that is tall enough, or else a bigger version of it, or
+    /// one built of pieces, centered on the math axis.
+    fn delimiter(&self, c: char, height: f32, style: Style) -> Laid {
+        let size = self.size_of(style);
+        let plain = self.atom(&c.to_string(), Variant::Upright, style);
+        let Some(Item::Glyph { glyph, .. }) = plain.items.first() else { return plain };
+        if plain.ascent + plain.descent >= height {
+            return plain;
+        }
+        let em = |units: f32| units / self.units_per_em * size;
+        let construction = self.variants.as_ref().and_then(|v| {
+            let id = GlyphId::new(glyph.id.into());
+            Some((v.glyph_construction(id, StretchAxis::Vertical)?, v.min_connector_overlap()))
+        });
+        let Some((construction, overlap)) = construction else { return plain };
+        let text = glyph.text.clone();
+        let glyph_of =
+            |id: u16, text: String| Glyph { id, advance: self.fonts.advance(Font::Math, id), offset: (0.0, 0.0), text };
+        let mut laid = Laid::default();
+        let variants = construction.math_glyph_variant_records();
+        let tall = variants.iter().find(|v| em(f32::from(v.advance_measurement().to_u16())) >= height);
+        let assembly = construction.glyph_assembly().and_then(Result::ok);
+        match (tall, assembly) {
+            (None, Some(assembly)) => {
+                // Pieces from the bottom up, the extenders repeated until
+                // they reach, overlapping evenly.
+                let parts: Vec<_> = assembly
+                    .part_records()
+                    .iter()
+                    .map(|p| {
+                        let extender = p.part_flags().contains(PartFlags::EXTENDER_FLAG);
+                        let connectors = (
+                            em(f32::from(p.start_connector_length().to_u16())),
+                            em(f32::from(p.end_connector_length().to_u16())),
+                        );
+                        (p.glyph_id().to_u16(), em(f32::from(p.full_advance().to_u16())), connectors, extender)
+                    })
+                    .collect();
+                let least = em(f32::from(overlap.to_u16()));
+                let mut pieces = Vec::new();
+                for repeats in 0..64 {
+                    pieces =
+                        parts.iter().flat_map(|p| std::iter::repeat_n(*p, if p.3 { repeats } else { 1 })).collect();
+                    let longest: f32 = pieces.iter().map(|p| p.1).sum::<f32>() - least * (pieces.len() - 1) as f32;
+                    if longest >= height {
+                        break;
+                    }
+                }
+                let joints = pieces.len().saturating_sub(1).max(1) as f32;
+                let most = pieces.windows(2).map(|w| w[0].2.1.min(w[1].2.0)).fold(f32::INFINITY, f32::min);
+                let total: f32 = pieces.iter().map(|p| p.1).sum();
+                let overlap = ((total - height) / joints).clamp(least, most.max(least));
+                let mut y = 0.0;
+                for (i, (id, advance, _, _)) in pieces.into_iter().enumerate() {
+                    let (_, below) = self.extent(id);
+                    let text = if i == 0 { text.clone() } else { String::new() };
+                    laid.items.push(Item::Glyph { x: 0.0, y: y + below * size, size, glyph: glyph_of(id, text) });
+                    laid.width = laid.width.max(self.fonts.advance(Font::Math, id) * size / 1000.0);
+                    y += advance - overlap;
+                }
+                laid.ascent = y + overlap;
+            }
+            _ => {
+                let variant = tall.or(variants.last());
+                let id = variant.map_or(glyph.id, |v| v.variant_glyph().to_u16());
+                let (up, down) = self.extent(id);
+                laid.items.push(Item::Glyph { x: 0.0, y: 0.0, size, glyph: glyph_of(id, text) });
+                laid.width = self.fonts.advance(Font::Math, id) * size / 1000.0;
+                (laid.ascent, laid.descent) = (up * size, down * size);
+            }
+        }
+        // Centered on the axis.
+        let shift = self.constant(C::AxisHeight, style) - (laid.ascent - laid.descent) / 2.0;
+        let mut centered = Laid { width: laid.width, ..Laid::default() };
+        centered.put(laid, 0.0, shift);
+        centered
     }
 
     /// `base` with its scripts at its right: the superscript raised past the
@@ -289,7 +400,7 @@ impl<'a> Setter<'a> {
         let mut x = 0.0;
         for (i, item) in items.iter().enumerate() {
             if i > 0 {
-                x += space(classes[i - 1], classes[i], style) * mu;
+                x += space(classes[i - 1].1, classes[i].0, style) * mu;
             }
             let part = self.lay(item, style);
             let width = part.width;
@@ -301,27 +412,29 @@ impl<'a> Setter<'a> {
     }
 }
 
-/// The class each of `items` is spaced as, a scripted atom's being the
-/// atom's: a binary operator that lacks an operand on either side is an
-/// ordinary atom, as a sign is.
-fn classes(items: &[Math]) -> Vec<Class> {
-    fn class(m: &Math) -> Class {
+/// The classes each of `items` is spaced as at its left and its right: a
+/// scripted atom's are the atom's, a bracketed part's an opening and a
+/// closing bracket's. A binary operator that lacks an operand on either
+/// side is an ordinary atom, as a sign is.
+fn classes(items: &[Math]) -> Vec<(Class, Class)> {
+    fn class(m: &Math) -> (Class, Class) {
         match m {
-            Math::Atom { class, .. } => *class,
+            Math::Atom { class, .. } => (*class, *class),
             Math::Scripts { base, .. } => class(base),
-            _ => Class::Ordinary,
+            Math::Fenced { .. } => (Class::Opening, Class::Closing),
+            _ => (Class::Ordinary, Class::Ordinary),
         }
     }
-    let mut out: Vec<Class> = items.iter().map(class).collect();
+    let mut out: Vec<(Class, Class)> = items.iter().map(class).collect();
     for i in 0..out.len() {
-        let before = i.checked_sub(1).map(|j| out[j]);
-        let after = out.get(i + 1).copied();
+        let before = i.checked_sub(1).map(|j| out[j].1);
+        let after = out.get(i + 1).map(|c| c.0);
         let no_left = before.is_none_or(|c| {
             matches!(c, Class::Binary | Class::Operator | Class::Relation | Class::Opening | Class::Punctuation)
         });
         let no_right = after.is_none_or(|c| matches!(c, Class::Relation | Class::Closing | Class::Punctuation));
-        if out[i] == Class::Binary && (no_left || no_right) {
-            out[i] = Class::Ordinary;
+        if out[i].0 == Class::Binary && (no_left || no_right) {
+            out[i] = (Class::Ordinary, Class::Ordinary);
         }
     }
     out
@@ -542,5 +655,48 @@ mod tests {
             - laid(&sin2).width
             - laid(&atom("x", Class::Ordinary)).width;
         assert!((spaced - 3.0 * mu).abs() < 1e-3, "a scripted operator is spaced as one: {spaced}");
+    }
+
+    #[test]
+    fn brackets_grow_with_what_they_hold() {
+        let fonts = Fonts::default();
+        let setter = Setter::new(&fonts, 10.0);
+        let tall = |l: &Laid| l.ascent + l.descent;
+        let plain = setter.delimiter('(', 1.0, Style::TEXT);
+        assert_eq!(plain.items.len(), 1);
+        let bigger = setter.delimiter('(', 20.0, Style::TEXT);
+        assert!(bigger.items.len() == 1 && tall(&bigger) >= 20.0 && tall(&bigger) < 30.0, "a variant: {bigger:?}");
+        let built = setter.delimiter('(', 100.0, Style::TEXT);
+        assert!(built.items.len() > 2 && tall(&built) >= 99.0 && tall(&built) < 110.0, "pieces: {}", tall(&built));
+        let axis = setter.constant(C::AxisHeight, Style::TEXT);
+        assert!(((built.ascent - built.descent) / 2.0 - axis).abs() < 0.01, "centered on the axis");
+        let texts: Vec<&str> = built
+            .items
+            .iter()
+            .map(|i| match i {
+                Item::Glyph { glyph, .. } => glyph.text.as_str(),
+                Item::Rule { .. } => "",
+            })
+            .collect();
+        assert_eq!(texts.iter().filter(|t| !t.is_empty()).collect::<Vec<_>>(), [&"("], "it copies once");
+        // A fraction in display style takes taller brackets than a letter.
+        let fenced = |body| Math::Fenced { open: Some('('), close: Some(')'), body: Box::new(body) };
+        let frac = Math::Fraction {
+            numerator: Box::new(atom("1", Class::Ordinary)),
+            denominator: Box::new(atom("2", Class::Ordinary)),
+        };
+        let height = |m: &Math| tall(&lay_out(&fonts, m, 10.0, true));
+        assert!(height(&fenced(frac.clone())) > height(&frac), "it covers the fraction");
+        assert!(height(&fenced(atom("x", Class::Ordinary))) < 12.0);
+        // sin(x): no space after the operator before a bracket.
+        let sin = lay_out(
+            &fonts,
+            &Math::Row(vec![atom("sin", Class::Operator), fenced(atom("x", Class::Ordinary))]),
+            10.0,
+            false,
+        );
+        let apart = lay_out(&fonts, &atom("sin", Class::Operator), 10.0, false).width
+            + lay_out(&fonts, &fenced(atom("x", Class::Ordinary)), 10.0, false).width;
+        assert!((sin.width - apart).abs() < 1e-3);
     }
 }

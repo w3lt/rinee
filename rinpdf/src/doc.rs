@@ -140,6 +140,9 @@ pub enum Math {
     Fraction { numerator: Box<Math>, denominator: Box<Math> },
     /// A base and its subscript, superscript or both, set smaller.
     Scripts { base: Box<Math>, sub: Option<Box<Math>>, sup: Option<Box<Math>> },
+    /// Between brackets as tall as it is: `(`, `[`, `{`, `|`, `‖`, `⌊`,
+    /// `⌋`, `⌈`, `⌉` and their closing pairs, or none.
+    Fenced { open: Option<char>, close: Option<char>, body: Box<Math> },
 }
 
 impl Math {
@@ -156,6 +159,9 @@ impl Math {
             Self::Fraction { numerator, denominator } => {
                 format!("{}/{}", numerator.operand(), denominator.operand())
             }
+            Self::Fenced { open, close, body } => {
+                open.iter().copied().chain(body.text().chars()).chain(*close).collect()
+            }
             Self::Scripts { base, sub, sup } => {
                 let mut out = base.operand();
                 for (mark, script) in [("_", sub), ("^", sup)] {
@@ -171,7 +177,7 @@ impl Math {
     /// Its text as an operand: bracketed if it has parts.
     fn operand(&self) -> String {
         match self {
-            Self::Atom { .. } | Self::Scripts { .. } => self.text(),
+            Self::Atom { .. } | Self::Scripts { .. } | Self::Fenced { .. } => self.text(),
             _ => format!("({})", self.text()),
         }
     }
