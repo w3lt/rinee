@@ -73,7 +73,6 @@ const CHROME =
   (process.platform === "darwin"
     ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
     : "google-chrome");
-const PORT = 9300 + Math.floor(Math.random() * 500);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -82,7 +81,8 @@ const chrome = spawn(
   CHROME,
   [
     "--headless=new",
-    `--remote-debugging-port=${PORT}`,
+    // A free port, which Chrome writes to DevToolsActivePort in the profile.
+    "--remote-debugging-port=0",
     `--user-data-dir=${profile}`,
     "--no-first-run",
     "--window-size=1100,900",
@@ -93,17 +93,22 @@ const chrome = spawn(
   { stdio: "ignore" },
 );
 
+// A cold CI runner can take a while to start Chrome.
+let chromeExit = null;
+chrome.on("exit", (code, signal) => (chromeExit = signal ?? code));
 async function connect() {
-  for (let i = 0; i < 100; i++) {
+  const portFile = join(profile, "DevToolsActivePort");
+  for (let i = 0; i < 600 && chromeExit === null; i++) {
     try {
-      const res = await fetch(`http://127.0.0.1:${PORT}/json/list`);
+      const port = readFileSync(portFile, "utf8").split("\n")[0];
+      const res = await fetch(`http://127.0.0.1:${port}/json/list`);
       const pages = await res.json();
       const page = pages.find((p) => p.type === "page");
       if (page) return page.webSocketDebuggerUrl;
     } catch {}
     await sleep(100);
   }
-  throw new Error("Chrome did not start");
+  throw new Error(chromeExit === null ? "Chrome did not start within 60s" : `Chrome exited (${chromeExit})`);
 }
 
 const ws = new WebSocket(await connect());
