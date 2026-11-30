@@ -165,6 +165,22 @@ mod tests {
     }
 
     #[test]
+    fn the_contents_list_the_headings_and_link_to_them() {
+        let heading = |level, s: &str| Block::Heading { level, content: text(s) };
+        let doc = Document {
+            toc: Some("Contents".into()),
+            blocks: vec![heading(1, "One"), heading(2, "Two"), Block::PageBreak, heading(1, "Three")],
+            ..Document::default()
+        };
+        let pdf = String::from_utf8_lossy(&pdf(&doc)).into_owned();
+        // The contents' page, then the text's two.
+        assert!(pdf.contains("/Type /Pages /Kids [") && pdf.contains("/Count 3 >>"));
+        // Its three entries, linking to the headings; the outline's marks.
+        let links = pdf.matches("/Subtype /Link").count();
+        assert_eq!(links, 3);
+    }
+
+    #[test]
     fn long_text_flows_onto_more_pages() {
         let doc = Document { blocks: vec![Block::Paragraph(text(&"word ".repeat(20_000)))], ..Document::default() };
         let text = String::from_utf8_lossy(&pdf(&doc)).into_owned();

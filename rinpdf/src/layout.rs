@@ -56,14 +56,42 @@ pub fn document(doc: &Document) -> Vec<u8> {
     if doc.title.is_some() || doc.abstract_.is_some() {
         l.gap(3.0 * GAP);
     }
+    if let Some(heading) = &doc.toc {
+        let mut entries = Vec::new();
+        headings(&doc.blocks, &mut entries);
+        l.contents(heading, &entries);
+    }
     l.notes = doc.notes.clone();
     l.blocks(&doc.blocks);
     l.leftover_notes();
+    l.number_contents();
     let info = Info { title: doc.title.clone(), author: doc.author.clone(), lang: doc.lang.clone() };
     let marks = std::mem::take(&mut l.marks);
     let images = std::mem::take(&mut l.images);
     let (pages, fonts) = l.finish();
     pdf::write(&pages, &fonts, &images, &marks, size, &info)
+}
+
+/// The headings in `blocks`, wherever they are, in order: as many as
+/// the layout makes outline marks of.
+fn headings<'a>(blocks: &'a [Block], out: &mut Vec<(u8, &'a [Inline])>) {
+    for b in blocks {
+        match b {
+            Block::Heading { level, content } => out.push((*level, content)),
+            Block::Quote(inner) | Block::Callout { blocks: inner, .. } => headings(inner, out),
+            Block::List { items, .. } => items.iter().for_each(|(_, inner)| headings(inner, out)),
+            Block::Definitions(items) => items.iter().flat_map(|(_, defs)| defs).for_each(|d| headings(d, out)),
+            _ => {}
+        }
+    }
+}
+
+/// An entry of the table of contents, its page number to come: where its
+/// last line is and where its text ends.
+struct Entry {
+    page: usize,
+    baseline: f32,
+    end: f32,
 }
 
 /// How a run of text is set.
@@ -305,6 +333,8 @@ struct Layout {
     foot: Vec<Fragment>,
     /// While a footnote is set apart, the places in it.
     apart: Option<Vec<(Dest, f32)>>,
+    /// The table of contents' entries, one for each mark.
+    contents: Vec<Entry>,
 }
 
 impl Layout {
@@ -332,6 +362,7 @@ impl Layout {
             placed: Default::default(),
             foot: Vec::new(),
             apart: None,
+            contents: Vec::new(),
         }
     }
 
@@ -381,6 +412,8 @@ impl Layout {
         let marker = self.marker.take();
         let pending = std::mem::take(&mut self.pending);
         let internal = self.internal.len();
+        // A heading in a note is no mark of the outline.
+        let marks = self.marks.len();
         (self.y, self.bottom, self.left, self.right, self.tight, self.body, self.mono) =
             (0.0, f32::NEG_INFINITY, MARGIN_X, self.size.0 - MARGIN_X, true, note, note * CODE / BODY);
         self.apart = Some(Vec::new());
@@ -388,6 +421,7 @@ impl Layout {
         self.item(&format!("{n}."), &blocks, true);
         let height = -self.y;
         let places = self.apart.take().unwrap_or_default();
+        self.marks.truncate(marks);
         let internal = self.internal.split_off(internal).into_iter().map(|(_, rect, dest)| (rect, dest)).collect();
         let set = std::mem::replace(&mut self.page, page);
         (self.y, self.bottom, self.left, self.right, self.tight, self.body, self.mono) = saved;
@@ -585,6 +619,60 @@ impl Layout {
         if self.marker.is_some() {
             // An empty item.
             self.lines(&[], self.body, Align::Left);
+        }
+    }
+
+    /// The table of contents: `heading`, then an entry for each of
+    /// `headings`, indented by level, and a new page. Their page numbers
+    /// come once the text is set.
+    fn contents(&mut self, heading: &str, headings: &[(u8, &[Inline])]) {
+        if headings.is_empty() {
+            return;
+        }
+        let size = 18.0 * self.body / BODY;
+        self.text_line(heading, &Style::new(Font::Bold, size), Align::Left);
+        self.gap(size * 0.4);
+        let (left, right) = (self.left, self.right);
+        for (level, content) in headings {
+            // Room on the right for the page number.
+            self.left = left + f32::from(level.clamp(&1, &6) - 1) * INDENT;
+            self.right = right - 3.0 * self.body;
+            // A note's number is for the heading itself.
+            let content: Vec<Inline> = content.iter().filter(|i| !matches!(i, Inline::Note(_))).cloned().collect();
+            let mut words = Words::default();
+            inlines(&content, &Style::new(Font::Regular, self.body), &mut words);
+            let end = self.left + wrap(&words.out, self.right - self.left).last().map_or(0.0, |l| line_width(l));
+            let baseline = self.set(&words.out, self.body, Align::Left, false);
+            self.contents.push(Entry { page: self.pages.len(), baseline, end });
+        }
+        (self.left, self.right) = (left, right);
+        if self.y < self.top() {
+            self.new_page();
+        }
+    }
+
+    /// Gives the table of contents' entries their page numbers, after a
+    /// line of dots, and links them to their headings.
+    fn number_contents(&mut self) {
+        let size = self.body;
+        let style = Style::new(Font::Regular, size);
+        let dots = Font::Regular.width(". ", size);
+        for (entry, mark) in std::mem::take(&mut self.contents).into_iter().zip(self.marks.clone()) {
+            let Some(page) = self.pages.get_mut(entry.page) else { continue };
+            std::mem::swap(&mut self.page, page);
+            let number = word(&(mark.page + 1).to_string(), style.clone());
+            let x = MARGIN_X + (self.size.0 - 2.0 * MARGIN_X) - number.width;
+            let room = x - entry.end - size;
+            if room > dots {
+                let n = (room / dots) as usize;
+                let mut leader = Words::default();
+                leader.text(&vec!["."; n].join(" "), &style);
+                self.draw_words(&leader.out, x - size * 0.5 - line_width(&leader.out), entry.baseline);
+            }
+            self.draw_words(&[number], x, entry.baseline);
+            let rect = [MARGIN_X, entry.baseline - size * 0.25, x + size * 2.0, entry.baseline + size * 0.9];
+            self.page.links.push(Link { rect, target: Target::Place { page: mark.page, y: mark.y } });
+            std::mem::swap(&mut self.page, &mut self.pages[entry.page]);
         }
     }
 

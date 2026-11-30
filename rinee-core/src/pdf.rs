@@ -75,6 +75,9 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
             (crate::locale::of(doc).abstract_.to_owned(), vec![pdf::Inline::Text(text)])
         }),
         lang: get("lang"),
+        // As the DOCX reads it.
+        toc: matches!(get("toc").map(|t| t.to_ascii_lowercase()).as_deref(), Some("true" | "yes" | "on" | "1"))
+            .then(|| crate::locale::of(doc).outline.to_owned()),
         paper,
         font_size,
         blocks: l.blocks(&doc.blocks),
@@ -325,6 +328,13 @@ mod tests {
         let doc = lowered("---\nlang: de\nabstract: Kurz \"gesagt\".\n---\n");
         assert_eq!(doc.abstract_, Some(("Zusammenfassung".into(), vec![t("Kurz „gesagt“.")])));
         assert_eq!(lowered("---\nabstract:  \n---\n").abstract_, None);
+    }
+
+    #[test]
+    fn toc_asks_for_contents_in_the_language() {
+        assert_eq!(lowered("---\ntoc: true\nlang: fr\n---\n").toc.as_deref(), Some("Table des matières"));
+        assert_eq!(lowered("---\ntoc: no\n---\n").toc, None);
+        assert_eq!(lowered("").toc, None);
     }
 
     #[test]

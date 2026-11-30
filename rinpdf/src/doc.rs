@@ -12,6 +12,9 @@ pub struct Document {
     pub abstract_: Option<(String, Vec<Inline>)>,
     /// The language the text is in, such as `en` or `pt-BR`.
     pub lang: Option<String>,
+    /// A table of contents after the title, under this heading
+    /// ("Contents", in the document's language).
+    pub toc: Option<String>,
     pub paper: Paper,
     /// The size of the text, in points (11 if none); headings, code and
     /// notes are set in proportion.
