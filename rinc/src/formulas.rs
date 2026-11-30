@@ -6,18 +6,41 @@ use crate::Diagnostic;
 use crate::ast::{Block, BlockKind, InlineKind, Span, each_block, each_inline};
 use crate::math::{self, Mode};
 
-pub(crate) fn diagnostics(blocks: &[Block]) -> Vec<Diagnostic> {
+pub(crate) fn diagnostics(src: &str, blocks: &[Block]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     each_block(blocks, &mut |b| {
         if let BlockKind::MathBlock { math, lines, .. } = &b.kind {
             out.extend(placed(math, Mode::Display, lines));
         }
     });
-    each_inline(blocks, &mut |i| {
-        if let InlineKind::Math { math, content } = &i.kind {
-            out.extend(placed(math, Mode::Inline, std::slice::from_ref(content)));
-        }
+    each_inline(blocks, &mut |i| match &i.kind {
+        InlineKind::Math { math, content } => out.extend(placed(math, Mode::Inline, std::slice::from_ref(content))),
+        // A `$` left in text opened no formula: `\$` is an escape, not text.
+        InlineKind::Text(t) if t.contains('$') => out.extend(lone_dollars(src, i.span.clone())),
+        _ => {}
     });
+    out
+}
+
+/// The `$`s in the text at `span`, each opening a formula that doesn't
+/// close on its line, or `$$` that only opens display math on a line of
+/// its own.
+fn lone_dollars(src: &str, span: Span) -> Vec<Diagnostic> {
+    let text = &src[span.clone()];
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(found) = text[at..].find('$') {
+        let start = at + found;
+        let run = text[start..].bytes().take_while(|&b| b == b'$').count();
+        let place = span.start + start..span.start + start + run;
+        out.push(match run {
+            1 => Diagnostic::error(place, "this `$` opens a formula that isn't closed on its line")
+                .help("close it with `$`, or write `\\$` for a dollar sign"),
+            _ => Diagnostic::error(place, "display math is `$$` on a line of its own")
+                .help("write `\\$` for each dollar sign"),
+        });
+        at = start + run;
+    }
     out
 }
 
@@ -69,6 +92,20 @@ mod tests {
     fn formulas_anywhere_are_checked() {
         let src = "- item $(x$\n\n| h |\n|---|\n| $(y$ |\n\n[^n]: note $(z$";
         assert_eq!(diags(src).len(), 3, "{:?}", diags(src));
+    }
+
+    #[test]
+    fn a_lone_dollar_is_an_error() {
+        let src = "Costs $5 today.\n\nAnd \\$6, `$x` in code, and $$ here.\n\n$a$ fine.";
+        let d = crate::parse(src).diagnostics;
+        let found: Vec<(&str, &str)> = d.iter().map(|d| (&src[d.span.clone()], d.message.as_str())).collect();
+        assert_eq!(
+            found,
+            [
+                ("$", "this `$` opens a formula that isn't closed on its line"),
+                ("$$", "display math is `$$` on a line of its own"),
+            ]
+        );
     }
 
     #[test]

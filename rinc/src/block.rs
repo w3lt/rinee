@@ -19,8 +19,11 @@ pub fn parse(src: &str) -> Document {
     diagnostics.extend(parser.diagnostics.into_inner());
     let labels = crate::labels::labels(src, &blocks);
     diagnostics.extend(crate::labels::malformed(src, &blocks));
-    diagnostics.extend(crate::formulas::diagnostics(&blocks));
+    diagnostics.extend(crate::formulas::diagnostics(src, &blocks));
+    // The first word on a span stands: an unclosed `$$` block is also a
+    // `$$` left in text.
     diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
+    diagnostics.dedup_by(|later, first| later.span == first.span);
     Document { front_matter, blocks, labels, diagnostics }
 }
 
@@ -221,28 +224,34 @@ impl<'a> Parser<'a> {
         if lines[i].marker() != "$$" {
             return None;
         }
-        let close = (i + 1..lines.len()).find_map(|j| {
-            let label = lone_label(lines[j].marker().strip_prefix("$$")?)?;
-            Some((j, label))
-        });
-        let Some((j, label)) = close else {
-            // A `$$` line with more after it, or none at all.
-            let d = match (i + 1..lines.len()).find(|&j| lines[j].text.starts_with("$$")) {
-                Some(j) => Diagnostic::error(
-                    lines[j].start..lines[j].start + lines[j].marker().len(),
-                    "after the closing `$$`, only a label may follow",
-                )
-                .help("write `$$`, or `$$ {#label}`"),
-                None => Diagnostic::error(lines[i].start..lines[i].start + 2, "this formula isn't closed")
-                    .help("end it with `$$` on a line of its own"),
-            };
-            self.report(d);
-            return None;
+        // The first line starting with `$$` closes it; one with more than a
+        // label after the `$$` is reported, as is a formula never closed,
+        // which runs to the end of what holds it.
+        let close = (i + 1..lines.len()).find(|&j| lines[j].text.starts_with("$$"));
+        let label = match close.map(|j| (j, lone_label(&lines[j].marker()[2..]))) {
+            Some((_, Some(label))) => label,
+            Some((j, None)) => {
+                let line = lines[j].start..lines[j].start + lines[j].marker().len();
+                self.report(
+                    Diagnostic::error(line, "after the closing `$$`, only a label may follow")
+                        .help("write `$$`, or `$$ {#label}`"),
+                );
+                None
+            }
+            None => {
+                self.report(
+                    Diagnostic::error(lines[i].start..lines[i].start + 2, "this formula isn't closed")
+                        .help("end it with `$$` on a line of its own"),
+                );
+                None
+            }
         };
+        let j = close.unwrap_or(lines.len());
         let body = &lines[i + 1..j];
         let math = body.iter().map(|l| l.text).collect::<Vec<_>>().join("\n");
         let kind = BlockKind::MathBlock { math, lines: body.iter().map(|l| l.start..l.end()).collect(), label };
-        Some((Block { kind, span: lines[i].start..lines[j].end() }, j + 1))
+        let last = close.unwrap_or(lines.len() - 1);
+        Some((Block { kind, span: lines[i].start..lines[last].end() }, last + 1))
     }
 
     /// `::: kind Title {#label}` to the `:::` that closes it, or the end of
@@ -812,8 +821,10 @@ mod tests {
             matches!(&b[1].kind, BlockKind::MathBlock { math, label, .. } if math == "a\nb" && label.as_deref() == Some("eq-b"))
         );
         assert_eq!(kinds("$$ x^2 $$"), ["p"]);
-        assert_eq!(kinds("$$\nc $$"), ["p"]);
-        assert_eq!(kinds("$$\nc\n$$ z"), ["p"]);
+        // Unclosed, or closed with more than a label: still a formula, and
+        // an error.
+        assert_eq!(kinds("$$\nc $$"), ["math"]);
+        assert_eq!(kinds("$$\nc\n$$ z"), ["math"]);
     }
 
     #[test]
@@ -1006,7 +1017,7 @@ mod tests {
         };
         assert_eq!(errors("````rust\nfn x\n```"), ["````rust: this code block isn't closed"]);
         assert_eq!(errors("```\nx\n```"), Vec::<String>::new());
-        assert_eq!(errors("$$\nx^2\n\ntext"), ["$$: this formula isn't closed"]);
+        assert_eq!(errors("$$\nx^2"), ["$$: this formula isn't closed"]);
         assert_eq!(errors("$$\nx\n$$ junk"), ["$$ junk: after the closing `$$`, only a label may follow"]);
     }
 
