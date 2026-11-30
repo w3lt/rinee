@@ -40,6 +40,20 @@ impl Parsed {
     }
 }
 
+/// Where offset `at` of a formula is in its document, when the formula's
+/// lines (which it joins with `\n`) stand at `lines` there.
+pub fn in_source(lines: &[Span], at: usize) -> usize {
+    let mut start = 0;
+    for line in lines {
+        let len = line.end - line.start;
+        if at <= start + len {
+            return line.start + (at - start);
+        }
+        start += len + 1;
+    }
+    lines.last().map_or(0, |l| l.end)
+}
+
 /// Parses a formula: the text between `$` and `$`, or between `$$` lines.
 pub fn parse(src: &str, mode: Mode) -> Parsed {
     let mut parsed = parser::parse(src, mode);

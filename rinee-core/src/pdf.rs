@@ -109,7 +109,8 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
 }
 
 /// `doc` as rinpdf's document, with what `res` provides, and what it
-/// couldn't provide: images that can't be read or drawn.
+/// couldn't provide: images that can't be read or drawn, and formulas it
+/// can't typeset.
 fn lower_checked(doc: &Document, res: &dyn PdfResources) -> (pdf::Document, Vec<Diagnostic>) {
     let fm = doc.front_matter.as_ref();
     let get = |key| fm.and_then(|f| f.get(key)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
@@ -202,11 +203,26 @@ struct Lower<'a> {
     /// The text's size, in points: an `em` of an image's size.
     em: f32,
     res: &'a dyn PdfResources,
-    /// What the resources couldn't provide.
+    /// What the resources couldn't provide, and what the PDF can't set.
     diagnostics: RefCell<Vec<Diagnostic>>,
 }
 
 impl Lower<'_> {
+    /// The formula `math`, written on `lines` of the source, for rinpdf; set
+    /// as written, with an error, if the PDF can't typeset it yet. (Every
+    /// formula that parses is typeset today: this keeps a gap, should one
+    /// open, from passing quietly.)
+    fn formula(&self, math: &str, display: bool, lines: &[crate::ast::Span]) -> pdf::Formula {
+        let (formula, untypeset) = crate::math::typeset(math, display);
+        if let Some(part) = untypeset {
+            let at = rinc::math::in_source(lines, part.start)..rinc::math::in_source(lines, part.end);
+            let d = Diagnostic::error(at, format!("the PDF can't typeset `{}` yet", &math[part]))
+                .help("write the formula with what the PDF typesets");
+            self.diagnostics.borrow_mut().push(d);
+        }
+        formula
+    }
+
     /// How the block starting at `b` is numbered where it stands.
     fn mark(&self, b: &Block) -> Option<&str> {
         self.numbering.blocks.get(&b.span.start).map(String::as_str)
@@ -272,8 +288,8 @@ impl Lower<'_> {
                 pdf::Block::Figure { path, image, width, height, caption: vec![pdf::Inline::Text(caption)] }
             }
             BlockKind::CodeBlock { code, .. } => pdf::Block::Code(code.clone()),
-            BlockKind::MathBlock { math, .. } => {
-                pdf::Block::Math { formula: crate::math::to_pdf(math, true), number: self.mark(b).map(str::to_owned) }
+            BlockKind::MathBlock { math, lines, .. } => {
+                pdf::Block::Math { formula: self.formula(math, true, lines), number: self.mark(b).map(str::to_owned) }
             }
             BlockKind::Quote(inner) => pdf::Block::Quote(self.blocks(inner)),
             BlockKind::List(list) => {
@@ -381,7 +397,9 @@ impl Lower<'_> {
                 self.skip(code.chars().last());
                 pdf::Inline::Code(code.clone())
             }
-            InlineKind::Math { math, .. } => pdf::Inline::Math(crate::math::to_pdf(math, false)),
+            InlineKind::Math { math, content } => {
+                pdf::Inline::Math(self.formula(math, false, std::slice::from_ref(content)))
+            }
             InlineKind::Emph(c) => pdf::Inline::Emph(self.inlines(c)),
             InlineKind::Strong(c) => pdf::Inline::Strong(self.inlines(c)),
             InlineKind::Strike(c) => pdf::Inline::Strike(self.inlines(c)),

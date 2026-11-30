@@ -36,6 +36,13 @@ pub fn to_svg(src: &str, display: bool, font: Option<&rinpdf::doc::Family>) -> O
 /// The formula `src` for rinpdf to typeset; set as written if it has
 /// errors, or holds what rinpdf doesn't typeset yet.
 pub(crate) fn to_pdf(src: &str, display: bool) -> rinpdf::doc::Formula {
+    typeset(src, display).0
+}
+
+/// `to_pdf`, and what of `src` the PDF can't typeset yet when it parses but
+/// is set as written: the smallest part it can't set (its range in `src`),
+/// or the whole formula when each part can be set but not together.
+pub(crate) fn typeset(src: &str, display: bool) -> (rinpdf::doc::Formula, Option<std::ops::Range<usize>>) {
     use rinpdf::doc::Formula;
     let parsed = rinc::math::parse(src, mode(display));
     let lines = &parsed.formula.lines;
@@ -53,7 +60,24 @@ pub(crate) fn to_pdf(src: &str, display: bool) -> rinpdf::doc::Formula {
         }
         _ => lines.iter().map(|l| pdf(&l.expr)).collect::<Option<_>>().map(rinpdf::doc::Math::Lines),
     };
-    set.map_or_else(|| Formula::Written(src.split_whitespace().collect::<Vec<_>>().join(" ")), Formula::Set)
+    match set {
+        Some(set) => (Formula::Set(set), None),
+        None => {
+            let written = Formula::Written(src.split_whitespace().collect::<Vec<_>>().join(" "));
+            if !parsed.is_ok() {
+                return (written, None);
+            }
+            let mut smallest: Option<std::ops::Range<usize>> = None;
+            for line in lines {
+                line.expr.walk(&mut |e| {
+                    if pdf(e).is_none() && smallest.as_ref().is_none_or(|s| e.span.len() < s.len()) {
+                        smallest = Some(e.span.clone());
+                    }
+                });
+            }
+            (written, Some(smallest.unwrap_or(0..src.len())))
+        }
+    }
 }
 
 /// `e` as rinpdf's formula, if rinpdf typesets all of it.
@@ -317,6 +341,24 @@ mod tests {
         let mono = std::sync::Arc::new(include_bytes!("../../rinpdf/fonts/NotoSansMono-Regular.ttf").to_vec());
         let mono = rinpdf::doc::Family::find("Noto Sans Mono", [mono]).unwrap();
         assert_ne!(to_svg("\"if\" x", false, Some(&mono)), to_svg("\"if\" x", false, None));
+    }
+
+    #[test]
+    fn every_formula_of_the_spec_is_typeset() {
+        // The spec's formulas (`rinc/spec/math.md`), each that parses.
+        let spec = include_str!("../../rinc/spec/math.md");
+        let (_, tail) = spec.split_once("## Test cases").unwrap();
+        let (_, block) = tail.split_once("```text\n").unwrap();
+        let (block, _) = block.split_once("```").unwrap();
+        let formulas: Vec<String> = block
+            .lines()
+            .filter_map(|l| l.split_once(" ⟶ ").map(|(src, _)| src.replace('⏎', "\n")))
+            .filter(|src| rinc::math::parse(src, rinc::math::Mode::Display).is_ok())
+            .collect();
+        assert!(formulas.len() > 50, "{}", formulas.len());
+        let untypeset: Vec<&String> = formulas.iter().filter(|f| typeset(f, true).1.is_some()).collect();
+        assert!(untypeset.is_empty(), "{untypeset:?}");
+        assert_eq!(typeset("x + (y", false).1, None, "an error says what is wrong");
     }
 
     #[test]

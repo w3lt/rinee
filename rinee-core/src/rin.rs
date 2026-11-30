@@ -67,7 +67,7 @@ fn block(b: rin::Block) -> Block {
         }
         rin::BlockKind::Figure { image, label } => BlockKind::Figure { image: inline(image), label },
         rin::BlockKind::CodeBlock { lang, code, code_span } => BlockKind::CodeBlock { lang, code, code_span },
-        rin::BlockKind::MathBlock { math, label, .. } => BlockKind::MathBlock { math, label },
+        rin::BlockKind::MathBlock { math, lines, label } => BlockKind::MathBlock { math, lines, label },
         rin::BlockKind::Quote(bs) => BlockKind::Quote(blocks(bs)),
         rin::BlockKind::List(l) => BlockKind::List(List {
             ordered: l.ordered,

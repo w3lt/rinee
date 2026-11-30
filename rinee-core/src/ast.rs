@@ -50,6 +50,9 @@ pub enum BlockKind {
     },
     MathBlock {
         math: String,
+        /// Source range of each of the formula's lines, which `math` joins
+        /// with `\n`.
+        lines: Vec<Span>,
         label: Option<String>,
     },
     Quote(Vec<Block>),

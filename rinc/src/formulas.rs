@@ -47,21 +47,9 @@ fn lone_dollars(src: &str, span: Span) -> Vec<Diagnostic> {
 /// The diagnostics of formula `math`, whose lines (joined with `\n`) stand
 /// at `lines` in the source.
 fn placed(math: &str, mode: Mode, lines: &[Span]) -> Vec<Diagnostic> {
-    let at = |offset: usize| {
-        // The line holding `offset`: each line is followed by one `\n`.
-        let mut start = 0;
-        for line in lines {
-            let len = line.end - line.start;
-            if offset <= start + len {
-                return line.start + (offset - start);
-            }
-            start += len + 1;
-        }
-        lines.last().map_or(0, |l| l.end)
-    };
     let mut out = math::parse(math, mode).diagnostics;
     for d in &mut out {
-        d.span = at(d.span.start)..at(d.span.end);
+        d.span = math::in_source(lines, d.span.start)..math::in_source(lines, d.span.end);
     }
     out
 }
