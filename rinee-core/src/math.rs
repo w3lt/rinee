@@ -700,6 +700,32 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
             Math::Row(vec![pdf(base)?, atom("!", C::Closing, Variant::Upright)])
         }
 
+        ExprKind::Fenced { open, close, body } => {
+            let body = match body {
+                Some(b) => pdf(b)?,
+                None => Math::Row(Vec::new()),
+            };
+            Math::Fenced { open: Some(*open), close: Some(*close), body: Box::new(body) }
+        }
+        ExprKind::Call { entry, rows } => {
+            let Class::Structure(structure) = entry.class else { return None };
+            let only = || match rows.as_slice() {
+                [row] => match row.as_slice() {
+                    [e] => pdf(e),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let fence =
+                |open, close| Some(Math::Fenced { open: Some(open), close: Some(close), body: Box::new(only()?) });
+            match structure {
+                Structure::Abs => fence('|', '|')?,
+                Structure::Norm => fence('‖', '‖')?,
+                Structure::Floor => fence('⌊', '⌋')?,
+                Structure::Ceil => fence('⌈', '⌉')?,
+                _ => return None,
+            }
+        }
         ExprKind::Frac { num, den } => {
             Math::Fraction { numerator: Box::new(pdf(num)?), denominator: Box::new(pdf(den)?) }
         }
@@ -855,5 +881,6 @@ mod tests {
         };
         assert_eq!(text("@(a+b)/c"), "(a+b)/c");
         assert_eq!(text("x_i^2 + f'' + n!"), "x_i^2+f^″+n!");
+        assert_eq!(text("f(x) = [0, 1) + @abs(@floor(y))"), "f(x)=[0,1)+|⌊y⌋|");
     }
 }
