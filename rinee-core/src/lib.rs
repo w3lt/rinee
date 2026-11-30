@@ -8,6 +8,7 @@ pub mod diagnostics;
 pub mod edit;
 pub mod emoji;
 pub mod find;
+pub mod front_matter;
 pub mod highlight;
 pub mod html;
 pub mod locale;

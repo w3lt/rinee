@@ -37,11 +37,7 @@ pub fn targets(doc: &Document) -> HashMap<String, Target> {
 
 /// Numbers the document like the PDF does.
 pub fn numbering(doc: &Document) -> Numbering {
-    let numbered = doc
-        .front_matter
-        .as_ref()
-        .and_then(|f| f.get("numbering"))
-        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1"));
+    let numbered = crate::front_matter::numbering(doc);
     let top = usize::from(top_heading_level(doc));
     let mut c = Counters { numbered, top, words: crate::locale::of(doc), ..Counters::default() };
     c.walk(&doc.blocks);

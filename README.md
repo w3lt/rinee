@@ -51,15 +51,15 @@ it as itself. Straight quotes become curly in the PDF, as the document's
 language writes them; `\"` keeps one straight. Nothing inside code or math
 is interpreted.
 
-Front matter values are taken as written. Keys: `title`, `subtitle`, `author`, `date`, `abstract` (a
+Front matter is `key: value` lines, each key once; values are taken as written. Keys: `title`, `subtitle`, `author`, `date`, `abstract` (a
 summary set under the title, headed "Abstract" in the document's language), `toc` (`true` for a
-table of contents), `numbering` (`true` to number headings, which are unnumbered otherwise; numbers count from the
+table of contents, or `false`), `numbering` (`true` to number headings, which are unnumbered otherwise, or `false`; numbers count from the
 biggest heading used, so a document of `##` headings starts at 1),
-`paper` (`a4`, `letter`, …), `lang` (e.g. `de`: references then read
+`paper` (`a4` or `letter`), `lang` (a language tag, e.g. `de` or `pt-BR`: references then read
 "Tabelle 1" in the editor and the PDF alike), `font` (a font family's name: for the PDF, from a
 `fonts` folder beside the document or the fonts installed; the export fails, saying why, if it isn't found,
 its license forbids embedding, or it lacks a face the document uses, such as bold for headings; the editor sets
-formulas' text in it too, or in STIX Two Text if it can't be used), `fontsize` (e.g. `11pt`).
+formulas' text in it too, or in STIX Two Text if it can't be used), `fontsize` (`6pt` to `24pt`, e.g. `11pt` or `10.5pt`). Any other key, or a value not written this way, is an error; a language rinee has no words for is a warning, and references then read in English.
 
 ```rin
 ---

@@ -106,14 +106,8 @@ pub fn lower(doc: &Document) -> pdf::Document {
 pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
     let fm = doc.front_matter.as_ref();
     let get = |key| fm.and_then(|f| f.get(key)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
-    let paper = match get("paper").map(|p| p.to_ascii_lowercase()).as_deref() {
-        Some("letter" | "us-letter") => pdf::Paper::Letter,
-        _ => pdf::Paper::A4,
-    };
-    // Points, from 6 to 24.
-    let font_size = get("fontsize")
-        .and_then(|s| s.trim_end_matches("pt").trim().parse::<f32>().ok())
-        .filter(|s| (6.0..=24.0).contains(s));
+    let paper = crate::front_matter::paper_of(doc);
+    let font_size = crate::front_matter::font_size_of(doc);
     let numbering = refs::numbering(doc);
     let mut defs = HashMap::new();
     footnote_defs(&doc.blocks, &mut defs);
@@ -141,8 +135,7 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
             (crate::locale::of(doc).abstract_.to_owned(), vec![pdf::Inline::Text(text)])
         }),
         lang: get("lang"),
-        toc: matches!(get("toc").map(|t| t.to_ascii_lowercase()).as_deref(), Some("true" | "yes" | "on" | "1"))
-            .then(|| crate::locale::of(doc).outline.to_owned()),
+        toc: crate::front_matter::toc(doc).then(|| crate::locale::of(doc).outline.to_owned()),
         paper,
         font_size,
         font: None,

@@ -6,16 +6,17 @@
 //! spaces ending a line don't count. Every line keeps the source offset of
 //! its first byte, so spans always point into the original text.
 
+use crate::Diagnostic;
 use crate::ast::*;
 use crate::inline;
 
 /// Parses a whole document. Line endings must be `\n`.
 pub fn parse(src: &str) -> Document {
     let lines = split_lines(src);
-    let (front_matter, first) = front_matter(&lines);
+    let (front_matter, first, mut diagnostics) = front_matter(&lines);
     let blocks = Parser { src }.blocks(&lines[first..]);
     let labels = crate::labels::labels(src, &blocks);
-    let mut diagnostics = crate::formulas::diagnostics(&blocks);
+    diagnostics.extend(crate::formulas::diagnostics(&blocks));
     diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
     Document { front_matter, blocks, labels, diagnostics }
 }
@@ -80,26 +81,47 @@ fn split_lines(src: &str) -> Vec<Line<'_>> {
 }
 
 /// `---`, `key: value` lines and `---` opening the document: the front
-/// matter and the line after it. A value is taken as written.
-fn front_matter(lines: &[Line]) -> (Option<FrontMatter>, usize) {
+/// matter, the line after it, and what is wrong with its lines. A value is
+/// taken as written; blank lines are allowed.
+fn front_matter(lines: &[Line]) -> (Option<FrontMatter>, usize, Vec<Diagnostic>) {
     if lines[0].marker() != "---" {
-        return (None, 0);
+        return (None, 0, Vec::new());
     }
     let Some(close) = lines.iter().skip(1).position(|l| l.marker() == "---").map(|c| c + 1) else {
-        return (None, 0);
+        return (None, 0, Vec::new());
     };
-    let entries = lines[1..close]
-        .iter()
-        .filter_map(|l| {
-            let (key, value) = l.marker().split_once(':')?;
-            let key_ok = !key.is_empty() && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
-            let value = if value.is_empty() { Some("") } else { value.strip_prefix(' ') };
-            let value = value.filter(|_| key_ok)?;
-            let start = l.start + l.marker().len() - value.len();
-            Some(Entry { key: key.to_owned(), value: value.to_owned(), value_span: start..start + value.len() })
-        })
-        .collect();
-    (Some(FrontMatter { span: 0..lines[close].end(), entries }), close + 1)
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut diagnostics = Vec::new();
+    for l in lines[1..close].iter().filter(|l| !l.is_blank()) {
+        let line = l.start..l.start + l.marker().len();
+        let Some((key, value)) = l.marker().split_once(':') else {
+            diagnostics.push(Diagnostic::error(line, "a front matter line is `key: value`"));
+            continue;
+        };
+        let key_span = l.start..l.start + key.len();
+        if key.is_empty() || !key.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
+            let d = Diagnostic::error(key_span, "a front matter key is lower-case letters, digits and `-`");
+            diagnostics.push(d.help("write `key: value`, the key at the start of the line"));
+            continue;
+        }
+        let value = match value.strip_prefix(' ') {
+            Some(v) if !v.starts_with(char::is_whitespace) => v,
+            _ if value.is_empty() => value,
+            _ => {
+                let d = Diagnostic::error(line, format!("`{key}:` is followed by one space, then the value"));
+                diagnostics.push(d.help(format!("write `{key}: {}`", value.trim())));
+                continue;
+            }
+        };
+        if entries.iter().any(|e| e.key == key) {
+            let d = Diagnostic::error(key_span, format!("`{key}` is set already"));
+            diagnostics.push(d.help("set each key once"));
+            continue;
+        }
+        let start = l.start + l.marker().len() - value.len();
+        entries.push(Entry { key: key.to_owned(), value: value.to_owned(), value_span: start..start + value.len() });
+    }
+    (Some(FrontMatter { span: 0..lines[close].end(), entries }), close + 1, diagnostics)
 }
 
 struct Parser<'a> {
@@ -647,6 +669,27 @@ mod tests {
         assert_eq!(doc.blocks.len(), 1);
         assert!(parse("---\nno close").front_matter.is_none());
         assert!(parse("---\na: b\n...\n").front_matter.is_none());
+    }
+
+    #[test]
+    fn front_matter_lines_that_are_not_key_value_are_errors() {
+        let src = "---\ntitle: A\n\nno-space:x\n# note: a\nTitle: B\ntitle: C\nwide:  x\njust words\n---\nText";
+        let doc = parse(src);
+        let found: Vec<(&str, &str)> =
+            doc.diagnostics.iter().map(|d| (&src[d.span.clone()], d.message.as_str())).collect();
+        assert_eq!(
+            found,
+            [
+                ("no-space:x", "`no-space:` is followed by one space, then the value"),
+                ("# note", "a front matter key is lower-case letters, digits and `-`"),
+                ("Title", "a front matter key is lower-case letters, digits and `-`"),
+                ("title", "`title` is set already"),
+                ("wide:  x", "`wide:` is followed by one space, then the value"),
+                ("just words", "a front matter line is `key: value`"),
+            ]
+        );
+        // The first value stands.
+        assert_eq!(doc.front_matter.unwrap().get("title"), Some("A"));
     }
 
     #[test]

@@ -242,10 +242,21 @@ impl Default for Words {
 }
 
 /// The words for `lang`, a language code such as `de` or `pt-BR`, as the
-/// front matter gives it.
+/// front matter gives it; English for a language rinee has none for.
 pub fn words(lang: &str) -> Words {
-    let code = lang.trim().split(['-', '_']).next().unwrap_or("").to_ascii_lowercase();
+    let code = language(lang);
     WORDS.iter().find(|(l, _)| *l == code).map_or(WORDS[0].1, |(_, w)| *w)
+}
+
+/// Whether rinee has words for `lang`.
+pub fn knows(lang: &str) -> bool {
+    let code = language(lang);
+    WORDS.iter().any(|(l, _)| *l == code)
+}
+
+/// The language of a tag: `pt` of `pt-BR`.
+fn language(tag: &str) -> String {
+    tag.trim().split(['-', '_']).next().unwrap_or("").to_ascii_lowercase()
 }
 
 /// The document's words, from its front matter's `lang`.
