@@ -261,6 +261,13 @@ enum Part {
     Quoted(Vec<Inline>),
 }
 
+/// The entry for `s` in the document's citation style, whether cited or
+/// not: what the Source Manager shows of it.
+pub fn entry(doc: &Document, s: &Source) -> Vec<Inline> {
+    let CitationStyle::Ieee = crate::front_matter::citation_style_of(doc);
+    ieee_entry(s)
+}
+
 /// The entry for `s`: its parts joined by commas, ended by a period.
 fn ieee_entry(s: &Source) -> Vec<Inline> {
     let plain = |t: String| Part::Plain(vec![text(t)]);

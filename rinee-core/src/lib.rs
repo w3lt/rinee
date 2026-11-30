@@ -20,6 +20,7 @@ pub mod quick_open;
 pub mod quotes;
 pub mod refs;
 pub mod rin;
+pub mod sources;
 pub mod starters;
 pub mod templates;
 
