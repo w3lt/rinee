@@ -3,6 +3,7 @@
 
 pub mod ast;
 pub mod buffer;
+pub mod cite;
 pub mod color;
 pub mod diagnostics;
 pub mod edit;
