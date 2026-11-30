@@ -7,7 +7,7 @@ use read_fonts::tables::loca::Loca;
 use read_fonts::tables::math::{MathConstant as C, MathConstants, MathGlyphInfo, MathVariants, PartFlags, StretchAxis};
 use read_fonts::types::GlyphId;
 
-use crate::doc::{Class, Math, Variant};
+use crate::doc::{Align, Class, Math, Variant};
 use crate::font::{Font, Fonts, Glyph};
 
 /// A formula laid out: what it draws, from the left end of its baseline,
@@ -240,6 +240,8 @@ impl<'a> Setter<'a> {
             Math::Large { text, sub, sup, beside } => self.large(text, sub.as_deref(), sup.as_deref(), *beside, style),
             Math::Text(text) => self.text(text, style),
             Math::Accent { accent, base } => self.accent(*accent, base, style),
+            Math::Stack { top, bottom } => self.stack(top, bottom, style),
+            Math::Table { rows, align } => self.table(rows, *align, style),
             Math::Space(mu) => Laid { width: mu * self.size_of(style) / 18.0, ..Laid::default() },
         }
     }
@@ -565,6 +567,76 @@ impl<'a> Setter<'a> {
         laid.rule(pad, axis - bar / 2.0, inner, bar);
         laid.width = inner + 2.0 * pad;
         laid
+    }
+
+    /// `top` over `bottom`, without a bar, as a binomial's numbers are.
+    fn stack(&self, top: &Math, bottom: &Math, style: Style) -> Laid {
+        let display = style.level == Level::Display;
+        let pick = |d, t| self.constant(if display { d } else { t }, style);
+        let top = self.lay(top, style.numerator());
+        let bottom = self.lay(bottom, style.denominator());
+        let mut up = pick(C::StackTopDisplayStyleShiftUp, C::StackTopShiftUp);
+        let mut down = pick(C::StackBottomDisplayStyleShiftDown, C::StackBottomShiftDown);
+        let gap = (up - top.descent) - (bottom.ascent - down);
+        let least = pick(C::StackDisplayStyleGapMin, C::StackGapMin);
+        if gap < least {
+            up += (least - gap) / 2.0;
+            down += (least - gap) / 2.0;
+        }
+        let pad = self.size_of(style) * 0.12;
+        let inner = top.width.max(bottom.width);
+        let (tw, bw) = (top.width, bottom.width);
+        let mut laid = Laid::default();
+        laid.put(top, pad + (inner - tw) / 2.0, up);
+        laid.put(bottom, pad + (inner - bw) / 2.0, -down);
+        laid.width = inner + 2.0 * pad;
+        laid
+    }
+
+    /// `rows` of cells in columns, each cell aligned in its column as
+    /// `align` says, an em between columns; centered on the math axis. In
+    /// display style the cells are in text style.
+    fn table(&self, rows: &[Vec<Math>], align: Align, style: Style) -> Laid {
+        let style = if style.level == Level::Display { Style { level: Level::Text, ..style } } else { style };
+        let size = self.size_of(style);
+        let cells: Vec<Vec<Laid>> = rows.iter().map(|r| r.iter().map(|c| self.lay(c, style)).collect()).collect();
+        let columns = cells.iter().map(Vec::len).max().unwrap_or(0);
+        let widths: Vec<f32> =
+            (0..columns).map(|j| cells.iter().filter_map(|r| r.get(j)).map(|c| c.width).fold(0.0, f32::max)).collect();
+        // An em between columns, and a little room at either side.
+        let (gap, pad) = (size, size * 0.12);
+        // Rows a line apart at least, as text's are.
+        let (strut_up, strut_down, between) = (size * 0.75, size * 0.25, size * 0.25);
+        let mut laid = Laid::default();
+        let mut y = 0.0;
+        for (i, row) in cells.into_iter().enumerate() {
+            let up = row.iter().map(|c| c.ascent).fold(strut_up, f32::max);
+            let down = row.iter().map(|c| c.descent).fold(strut_down, f32::max);
+            if i > 0 {
+                y -= between + up;
+            }
+            let mut x = pad;
+            for (j, cell) in row.into_iter().enumerate() {
+                let room = widths[j] - cell.width;
+                let at = match align {
+                    Align::Left => x,
+                    Align::Center => x + room / 2.0,
+                    Align::Right => x + room,
+                };
+                laid.put(cell, at, y);
+                x += widths[j] + gap;
+            }
+            if i == 0 {
+                laid.ascent = laid.ascent.max(up);
+            }
+            y -= down;
+        }
+        laid.descent = laid.descent.max(-y);
+        laid.width = widths.iter().sum::<f32>() + gap * columns.saturating_sub(1) as f32 + 2.0 * pad;
+        let shift = self.constant(C::AxisHeight, style) - (laid.ascent - laid.descent) / 2.0;
+        let mut centered = Laid { width: laid.width, ..Laid::default() };
+        centered.put(laid, 0.0, shift);
+        centered
     }
 
     /// `text`'s characters in `variant`'s alphabet, side by side.
@@ -1016,5 +1088,41 @@ mod tests {
         let bar = accent('\u{304}', xyz);
         let Some(Item::Rule { width, .. }) = bar.items.last() else { panic!("{bar:?}") };
         assert!((width - bar.width).abs() < 1e-4, "a bar over a row is a line over it all");
+    }
+
+    #[test]
+    fn a_table_sets_its_cells_in_columns_on_the_axis() {
+        let fonts = Fonts::default();
+        let cell = |t: &str| atom(t, Class::Ordinary);
+        let rows = vec![vec![cell("1"), cell("22")], vec![cell("333"), cell("4")]];
+        let table = |align| lay_out(&fonts, &Math::Table { rows: rows.clone(), align }, 10.0, true);
+        let starts = |l: &Laid| -> Vec<(f32, f32)> {
+            l.items
+                .iter()
+                .filter_map(|i| {
+                    if let Item::Glyph { x, y, glyph, .. } = i {
+                        (!glyph.text.is_empty()).then_some((*x, *y))
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        };
+        let left = starts(&table(Align::Left));
+        // 1, 2, 2, 3, 3, 3, 4: the first of each cell's glyphs.
+        let (one, two, three, four) = (left[0], left[1], left[3], left[6]);
+        assert!(one.0 == three.0 && two.0 == four.0 && two.0 > one.0, "columns: {left:?}");
+        assert!(one.1 == two.1 && three.1 < one.1, "rows, top down");
+        let centered = starts(&table(Align::Center));
+        assert!(centered[0].0 > one.0, "a narrow cell is centered in its column");
+        let t = table(Align::Center);
+        let axis = Setter::new(&fonts, 10.0).constant(C::AxisHeight, Style::TEXT);
+        assert!(((t.ascent - t.descent) / 2.0 - axis).abs() < 0.01, "centered on the axis");
+        let Item::Glyph { size, .. } = t.items[0] else { panic!() };
+        assert_eq!(size, 10.0, "text style in display");
+        let stack =
+            lay_out(&fonts, &Math::Stack { top: Box::new(cell("n")), bottom: Box::new(cell("k")) }, 10.0, false);
+        assert!(stack.items.iter().all(|i| matches!(i, Item::Glyph { .. })), "no bar");
+        assert_eq!(Math::Table { rows, align: Align::Left }.text(), "1, 22; 333, 4");
     }
 }

@@ -761,6 +761,29 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
                     };
                     restyle(only()?, variant)
                 }
+                Structure::Vec | Structure::Mat | Structure::Cases => {
+                    let cells = |r: &Vec<Expr>| r.iter().map(pdf).collect::<Option<Vec<_>>>();
+                    let mut table: Vec<Vec<Math>> = rows.iter().map(cells).collect::<Option<_>>()?;
+                    if structure == Structure::Vec {
+                        // A vector's entries are one row, set as a column.
+                        table = table.into_iter().flatten().map(|c| vec![c]).collect();
+                    }
+                    let cases = structure == Structure::Cases;
+                    let align = if cases { rinpdf::doc::Align::Left } else { rinpdf::doc::Align::Center };
+                    let body = Box::new(Math::Table { rows: table, align });
+                    let (open, close) = if cases { ('{', None) } else { ('(', Some(')')) };
+                    Math::Fenced { open: Some(open), close, body }
+                }
+                Structure::Binom => match rows.as_slice() {
+                    [row] => match row.as_slice() {
+                        [n, k] => {
+                            let body = Box::new(Math::Stack { top: Box::new(pdf(n)?), bottom: Box::new(pdf(k)?) });
+                            Math::Fenced { open: Some('('), close: Some(')'), body }
+                        }
+                        _ => return None,
+                    },
+                    _ => return None,
+                },
                 Structure::Accent(accent) => Math::Accent { accent, base: Box::new(only()?) },
                 Structure::Sqrt => Math::Radical { index: None, body: Box::new(only()?) },
                 Structure::Root => match rows.as_slice() {
@@ -814,6 +837,8 @@ fn restyle(m: rinpdf::doc::Math, variant: rinpdf::doc::Variant) -> rinpdf::doc::
             Math::Large { text, sub: sub.map(boxed), sup: sup.map(boxed), beside }
         }
         Math::Accent { accent, base } => Math::Accent { accent, base: boxed(base) },
+        Math::Stack { top, bottom } => Math::Stack { top: boxed(top), bottom: boxed(bottom) },
+        Math::Table { rows, align } => Math::Table { rows: rows.into_iter().map(all).collect(), align },
         other => other,
     }
 }
@@ -966,6 +991,10 @@ mod tests {
         );
         assert_eq!(row[2], scripts(atom("v", C::Ordinary, V::Bold), Some(atom("1", C::Ordinary, V::Bold)), None));
         assert_eq!(row[4], Math::Text("if x".into()));
+        assert_eq!(
+            text("@binom(n, k) + @vec(1, 2) + @mat(a, b; c, d) + @cases(1, x > 0; 0)"),
+            "(n¦k)+(1; 2)+(a, b; c, d)+{1, x>0; 0"
+        );
         assert_eq!(text("@sum_(i=1)^n i + @int_0^1 x @dx"), "∑_(i=1)^ni+∫_0^1x dx");
     }
 }
