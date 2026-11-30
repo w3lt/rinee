@@ -56,6 +56,7 @@ pub mod ast;
 mod block;
 pub mod color;
 mod diagnostic;
+mod formulas;
 pub mod inline;
 pub mod math;
 

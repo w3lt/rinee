@@ -3,12 +3,9 @@
 //! The document keeps a formula's Rin source; it is parsed and lowered
 //! where it meets a backend.
 
-use rinc::Severity;
 use rinc::math::Mode;
 use rinc::math::ast::{Expr, ExprKind, Postfix};
 use rinc::math::library::{Class, Structure, Style};
-
-use crate::ast::{Block, BlockKind, DefItem, Document, Inline, InlineKind};
 
 pub use rinc::math::library;
 
@@ -20,75 +17,6 @@ pub(crate) fn mode(display: bool) -> Mode {
 /// it parses.
 pub fn error(src: &str, display: bool) -> Option<String> {
     rinc::math::parse(src, mode(display)).errors().next().map(ToString::to_string)
-}
-
-/// A problem with a formula, and the line of the document it is on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Problem {
-    pub line: usize,
-    pub error: bool,
-    pub message: String,
-}
-
-/// The errors and warnings of every formula in `doc`, parsed from `src`.
-pub fn problems(src: &str, doc: &Document) -> Vec<Problem> {
-    let mut out = Vec::new();
-    let line_of = |at: usize| src[..at.min(src.len())].matches('\n').count() + 1;
-    let mut add = |math: &str, display: bool, first_line: usize| {
-        for d in rinc::math::parse(math, mode(display)).diagnostics {
-            let line = first_line + math[..d.span.start.min(math.len())].matches('\n').count();
-            out.push(Problem { line, error: d.severity == Severity::Error, message: d.to_string() });
-        }
-    };
-    walk_blocks(&doc.blocks, &mut |b| {
-        if let BlockKind::MathBlock { math, .. } = &b.kind {
-            add(math, true, line_of(b.span.start) + 1);
-        }
-    });
-    walk_inlines(&doc.blocks, &mut |i| {
-        if let InlineKind::Math { math, content } = &i.kind {
-            add(math, false, line_of(content.start));
-        }
-    });
-    out.sort_by_key(|p| p.line);
-    out
-}
-
-fn walk_blocks(bs: &[Block], f: &mut impl FnMut(&Block)) {
-    for b in bs {
-        f(b);
-        match &b.kind {
-            BlockKind::Quote(inner)
-            | BlockKind::FootnoteDef { blocks: inner, .. }
-            | BlockKind::Container { blocks: inner, .. } => walk_blocks(inner, f),
-            BlockKind::List(l) => l.items.iter().for_each(|it| walk_blocks(&it.blocks, f)),
-            BlockKind::DefList(items) => items.iter().flat_map(DefItem::parts).for_each(|bs| walk_blocks(bs, f)),
-            _ => {}
-        }
-    }
-}
-
-fn walk_inlines(bs: &[Block], f: &mut impl FnMut(&Inline)) {
-    fn each(is: &[Inline], f: &mut impl FnMut(&Inline)) {
-        for i in is {
-            f(i);
-            each(i.children(), f);
-        }
-    }
-    walk_blocks(bs, &mut |b| match &b.kind {
-        BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } | BlockKind::Container { title: i, .. } => {
-            each(i, f)
-        }
-        BlockKind::Table(t) => {
-            for row in std::iter::once(&t.header).chain(&t.rows) {
-                row.iter().for_each(|c| each(&c.content, f));
-            }
-            if let Some(c) = &t.caption {
-                each(c, f);
-            }
-        }
-        _ => {}
-    });
 }
 
 /// The Rin formula `src` typeset as SVG, as the PDF sets it (see
@@ -389,15 +317,6 @@ mod tests {
         let mono = std::sync::Arc::new(include_bytes!("../../rinpdf/fonts/NotoSansMono-Regular.ttf").to_vec());
         let mono = rinpdf::doc::Family::find("Noto Sans Mono", [mono]).unwrap();
         assert_ne!(to_svg("\"if\" x", false, Some(&mono)), to_svg("\"if\" x", false, None));
-    }
-
-    #[test]
-    fn problems_carry_document_lines() {
-        let src = "# T\n\nSee $a/b/c$ and $@(x)$.\n\n$$\nx = 1\n@foo\n$$\n";
-        let doc = crate::parse(src);
-        let p = problems(src, &doc);
-        let lines: Vec<(usize, bool)> = p.iter().map(|p| (p.line, p.error)).collect();
-        assert_eq!(lines, [(3, true), (3, false), (7, true)], "{p:?}");
     }
 
     #[test]

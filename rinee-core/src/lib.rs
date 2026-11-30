@@ -23,6 +23,7 @@ pub mod templates;
 pub use buffer::{Buffer, EditKind, Selection};
 pub use color::Color;
 pub use rin::parse;
+pub use rinc::{Diagnostic, Severity};
 
 /// A document showing Rin, for the Help menu.
 pub const GUIDE: &str = include_str!("guide.rin");

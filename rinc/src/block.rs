@@ -14,7 +14,9 @@ pub fn parse(src: &str) -> Document {
     let lines = split_lines(src);
     let (front_matter, first) = front_matter(&lines);
     let blocks = Parser { src }.blocks(&lines[first..]);
-    Document { front_matter, blocks }
+    let mut diagnostics = crate::formulas::diagnostics(&blocks);
+    diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
+    Document { front_matter, blocks, diagnostics }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -175,8 +177,9 @@ impl<'a> Parser<'a> {
             let label = lone_label(lines[j].marker().strip_prefix("$$")?)?;
             Some((j, label))
         })?;
-        let math = lines[i + 1..j].iter().map(|l| l.text).collect::<Vec<_>>().join("\n");
-        let kind = BlockKind::MathBlock { math, label };
+        let body = &lines[i + 1..j];
+        let math = body.iter().map(|l| l.text).collect::<Vec<_>>().join("\n");
+        let kind = BlockKind::MathBlock { math, lines: body.iter().map(|l| l.start..l.end()).collect(), label };
         Some((Block { kind, span: lines[i].start..lines[j].end() }, j + 1))
     }
 
@@ -682,9 +685,9 @@ mod tests {
     #[test]
     fn math_blocks() {
         let b = blocks("$$\nx^2\n$$\n\n$$\na\nb\n$$ {#eq-b}");
-        assert!(matches!(&b[0].kind, BlockKind::MathBlock { math, label: None } if math == "x^2"));
+        assert!(matches!(&b[0].kind, BlockKind::MathBlock { math, label: None, .. } if math == "x^2"));
         assert!(
-            matches!(&b[1].kind, BlockKind::MathBlock { math, label } if math == "a\nb" && label.as_deref() == Some("eq-b"))
+            matches!(&b[1].kind, BlockKind::MathBlock { math, label, .. } if math == "a\nb" && label.as_deref() == Some("eq-b"))
         );
         assert_eq!(kinds("$$ x^2 $$"), ["p"]);
         assert_eq!(kinds("$$\nc $$"), ["p"]);

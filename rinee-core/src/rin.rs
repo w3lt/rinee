@@ -9,7 +9,7 @@ use crate::color::Color;
 pub fn parse(src: &str) -> Document {
     let doc = rinc::parse(src);
     let front_matter = doc.front_matter.map(|f| FrontMatter { span: f.span, entries: f.entries });
-    Document { front_matter, blocks: blocks(doc.blocks) }
+    Document { front_matter, blocks: blocks(doc.blocks), diagnostics: doc.diagnostics }
 }
 
 /// `path`, a file's path, as an address Rin reads: `%`, whitespace,
@@ -63,7 +63,7 @@ fn block(b: rin::Block) -> Block {
         }
         rin::BlockKind::Figure { image, label } => BlockKind::Figure { image: inline(image), label },
         rin::BlockKind::CodeBlock { lang, code, code_span } => BlockKind::CodeBlock { lang, code, code_span },
-        rin::BlockKind::MathBlock { math, label } => BlockKind::MathBlock { math, label },
+        rin::BlockKind::MathBlock { math, label, .. } => BlockKind::MathBlock { math, label },
         rin::BlockKind::Quote(bs) => BlockKind::Quote(blocks(bs)),
         rin::BlockKind::List(l) => BlockKind::List(List {
             ordered: l.ordered,
@@ -177,6 +177,15 @@ fn inline(i: rin::Inline) -> Inline {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn parse_diagnostics_carry_over() {
+        let src = "Text $x + (y$.";
+        let doc = crate::parse(src);
+        let [d] = doc.diagnostics.as_slice() else { panic!("{:?}", doc.diagnostics) };
+        assert!(d.is_error());
+        assert_eq!(&src[d.span.clone()], "(");
+    }
     use super::*;
 
     #[test]

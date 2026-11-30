@@ -7,6 +7,7 @@
 
 use std::ops::Range;
 
+use crate::Diagnostic;
 use crate::color::Color;
 
 pub type Span = Range<usize>;
@@ -15,6 +16,9 @@ pub type Span = Range<usize>;
 pub struct Document {
     pub front_matter: Option<FrontMatter>,
     pub blocks: Vec<Block>,
+    /// What parsing found wrong, in source order. The tree is still the
+    /// best reading of the source.
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 /// `---`, `key: value` lines, then `---` (or `...`), opening the document.
@@ -60,6 +64,9 @@ pub enum BlockKind {
     /// `$$ … $$ {#label}`, on one line or several.
     MathBlock {
         math: String,
+        /// Source range of each of the formula's lines, which `math` joins
+        /// with `\n`.
+        lines: Vec<Span>,
         label: Option<String>,
     },
     Quote(Vec<Block>),
@@ -298,6 +305,49 @@ impl Inline {
             _ => &mut [],
         }
     }
+}
+
+/// Calls `f` on every block, holders before what they hold.
+pub fn each_block<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Block)) {
+    for b in blocks {
+        f(b);
+        match &b.kind {
+            BlockKind::Quote(inner)
+            | BlockKind::Container { blocks: inner, .. }
+            | BlockKind::FootnoteDef { blocks: inner, .. } => each_block(inner, f),
+            BlockKind::List(l) => l.items.iter().for_each(|it| each_block(&it.blocks, f)),
+            BlockKind::DefList(items) => {
+                for item in items {
+                    each_block(std::slice::from_ref(&item.term), f);
+                    item.defs.iter().for_each(|d| each_block(&d.blocks, f));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Calls `f` on every inline of every block, styles before what they hold.
+pub fn each_inline<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Inline)) {
+    fn each<'a>(inlines: &'a [Inline], f: &mut impl FnMut(&'a Inline)) {
+        for i in inlines {
+            f(i);
+            each(i.children(), f);
+        }
+    }
+    each_block(blocks, &mut |b| match &b.kind {
+        BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } | BlockKind::Container { title: i, .. } => {
+            each(i, f)
+        }
+        BlockKind::Figure { image, .. } => each(std::slice::from_ref(image), f),
+        BlockKind::Table(t) => {
+            std::iter::once(&t.header).chain(&t.rows).flatten().for_each(|c| each(&c.content, f));
+            if let Some(c) = &t.caption {
+                each(c, f);
+            }
+        }
+        _ => {}
+    });
 }
 
 /// The plain text of some inlines, without any markup.

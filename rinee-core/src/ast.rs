@@ -15,6 +15,8 @@ pub type Span = Range<usize>;
 pub struct Document {
     pub front_matter: Option<FrontMatter>,
     pub blocks: Vec<Block>,
+    /// What parsing found wrong, in source order.
+    pub diagnostics: Vec<rinc::Diagnostic>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
