@@ -1,6 +1,7 @@
 mod docx;
 mod drop;
 mod files;
+mod fonts;
 #[cfg(test)]
 mod ipc_tests;
 pub mod menu;
