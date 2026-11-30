@@ -6,7 +6,7 @@
 //! glyphs it uses of each font.
 
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
 use read_fonts::TableProvider;
@@ -49,8 +49,8 @@ impl Font {
         matches!(self, Self::Italic | Self::BoldItalic)
     }
 
-    /// The font's PostScript name.
-    fn base_name(self) -> &'static str {
+    /// The bundled font's PostScript name.
+    fn bundled_name(self) -> &'static str {
         match self {
             Self::Regular => "STIXTwoText-Regular",
             Self::Bold => "STIXTwoText-Bold",
@@ -75,8 +75,8 @@ impl Font {
         }
     }
 
-    /// The font file.
-    fn data(self) -> &'static [u8] {
+    /// The bundled font file.
+    fn bundled(self) -> &'static [u8] {
         match self {
             Self::Regular => include_bytes!("../fonts/STIXTwoText-Regular.ttf"),
             Self::Bold => include_bytes!("../fonts/STIXTwoText-Bold.ttf"),
@@ -96,20 +96,56 @@ impl Font {
             Self::CjkRegular | Self::CjkBold => None,
         }
     }
+}
 
+/// A face of a font file, read: the file, which of its faces (a collection
+/// has several), and its PostScript name.
+#[derive(Clone)]
+struct Loaded {
+    bytes: &'static [u8],
+    index: u32,
+    face: Face,
+    name: String,
+}
+
+/// The faces a document is set in, one for each [`Font`]: the bundled
+/// ones unless the document brings its own. Cloning it is cheap.
+#[derive(Clone)]
+pub struct Fonts {
+    faces: Arc<[Loaded; 7]>,
+}
+
+impl Default for Fonts {
+    /// The bundled fonts.
+    fn default() -> Self {
+        static BUNDLED: OnceLock<Fonts> = OnceLock::new();
+        BUNDLED
+            .get_or_init(|| Fonts {
+                faces: Arc::new(Font::ALL.map(|f| Loaded {
+                    bytes: f.bundled(),
+                    index: 0,
+                    face: Face::new(f.bundled(), 0).expect("a bundled font"),
+                    name: f.bundled_name().to_owned(),
+                })),
+            })
+            .clone()
+    }
+}
+
+impl Fonts {
     /// `text` in pieces, each with the font that sets it: this one, or its
     /// fallback for the characters this one lacks and the fallback has. A
     /// combining mark or a space goes with what comes before it.
-    pub fn segments(self, text: &str) -> Vec<(&str, Font)> {
-        let own = self.face().charmap();
-        let fallback = self.fallback().map(|f| (f, f.face().charmap()));
+    pub fn segments<'t>(&self, font: Font, text: &'t str) -> Vec<(&'t str, Font)> {
+        let own = self.face(font).charmap();
+        let fallback = font.fallback().map(|f| (f, self.face(f).charmap()));
         let mut out = Vec::new();
         let (mut start, mut current) = (0, None);
         for (i, c) in text.char_indices() {
             let font = match &fallback {
-                _ if is_mark(c) || c.is_whitespace() => current.unwrap_or(self),
+                _ if is_mark(c) || c.is_whitespace() => current.unwrap_or(font),
                 Some((f, map)) if own.map_unicode(c).is_none() && map.map_unicode(c).is_some() => *f,
-                _ => self,
+                _ => font,
             };
             if current != Some(font) {
                 if let Some(cur) = current {
@@ -124,20 +160,18 @@ impl Font {
         out
     }
 
-    fn face(self) -> &'static Face {
-        static FACES: OnceLock<[Face; 7]> = OnceLock::new();
-        let faces = FACES.get_or_init(|| Font::ALL.map(|f| Face::new(f.data(), 0).expect("a bundled font")));
-        &faces[self as usize]
+    fn face(&self, font: Font) -> &Face {
+        &self.faces[font as usize].face
     }
 
     /// Thousandths of the font size in each of the font's units.
-    fn scale(self) -> f32 {
-        1000.0 / f32::from(self.face().units_per_em())
+    fn scale(&self, font: Font) -> f32 {
+        1000.0 / f32::from(self.face(font).units_per_em())
     }
 
     /// The glyphs that set `text`, left to right.
-    pub fn shape(self, text: &str) -> Shaped {
-        let face = self.face();
+    pub fn shape(&self, font: Font, text: &str) -> Shaped {
+        let face = self.face(font);
         let mut buffer = Buffer::new();
         buffer.push_str(text);
         buffer.guess_segment_properties();
@@ -146,7 +180,7 @@ impl Font {
         buffer.set_direction(Direction::LeftToRight);
         // It fails only on a buffer that is already shaped.
         let _ = harfrust::shape(&ShaperFont::new(face), &mut buffer, ShapeOptions::new());
-        let scale = self.scale();
+        let scale = self.scale(font);
         let infos = buffer.glyph_infos();
         let mut glyphs = Vec::with_capacity(infos.len());
         for (i, (info, pos)) in infos.iter().zip(buffer.glyph_positions()).enumerate() {
@@ -169,25 +203,25 @@ impl Font {
     }
 
     /// How wide `text` is, set at `size` points.
-    pub fn width(self, text: &str, size: f32) -> f32 {
-        self.shape(text).width(size)
+    pub fn width(&self, font: Font, text: &str, size: f32) -> f32 {
+        self.shape(font, text).width(size)
     }
 
     /// The width the font gives `glyph`, in thousandths of the font size.
-    pub fn advance(self, glyph: u16) -> f32 {
-        self.face().glyph_metrics().h_advance(glyph.into()) * self.scale()
+    pub fn advance(&self, font: Font, glyph: u16) -> f32 {
+        self.face(font).glyph_metrics().h_advance(glyph.into()) * self.scale(font)
     }
 
     /// The font's space, which shows nothing but copies as a space.
-    pub fn space(self) -> Glyph {
-        let id = self.face().charmap().map_unicode(' ').map_or(0, |g| g.to_u32() as u16);
-        Glyph { id, advance: self.advance(id), offset: (0.0, 0.0), text: " ".into() }
+    pub fn space(&self, font: Font) -> Glyph {
+        let id = self.face(font).charmap().map_unicode(' ').map_or(0, |g| g.to_u32() as u16);
+        Glyph { id, advance: self.advance(font, id), offset: (0.0, 0.0), text: " ".into() }
     }
 
     /// What the PDF says of the font, in thousandths of the font size.
-    fn descriptor(self) -> Descriptor {
-        let tables = self.face().tables();
-        let scale = self.scale();
+    fn descriptor(&self, font: Font) -> Descriptor {
+        let tables = self.face(font).tables();
+        let scale = self.scale(font);
         let units = |v: i16| f32::from(v) * scale;
         let (head, hhea) = (tables.head().ok(), tables.hhea().ok());
         let bbox = head.map_or([0.0; 4], |h| [h.x_min(), h.y_min(), h.x_max(), h.y_max()].map(units));
@@ -195,12 +229,12 @@ impl Font {
         let italic_angle = tables.post().map_or(0.0, |p| p.italic_angle().to_f32());
         // Fixed-pitch or serif; symbolic (beyond Adobe's Latin set) or
         // not; italic.
-        let mut flags = match self {
-            Self::Mono => 32 | 1,
-            Self::CjkRegular | Self::CjkBold => 4 | 2,
+        let mut flags = match font {
+            Font::Mono => 32 | 1,
+            Font::CjkRegular | Font::CjkBold => 4 | 2,
             _ => 32 | 2,
         };
-        if self.is_italic() {
+        if font.is_italic() {
             flags |= 64;
         }
         Descriptor {
@@ -277,17 +311,18 @@ impl Used {
     }
 
     /// The fonts to embed: each one's glyphs that the document uses.
-    pub fn files(&self) -> Vec<FontFile> {
+    pub fn files(&self, fonts: &Fonts) -> Vec<FontFile> {
         self.fonts
             .iter()
             .map(|(&font, used)| {
-                let data = subsetter::subset(font.data(), 0, &used.glyphs).expect("a bundled font subsets");
+                let loaded = &fonts.faces[font as usize];
+                let data = subsetter::subset(loaded.bytes, loaded.index, &used.glyphs).expect("a font subsets");
                 let originals: Vec<u16> = used.glyphs.remapped_gids().collect();
                 FontFile {
                     resource: font.resource(),
-                    name: format!("{}+{}", tag(&originals), font.base_name()),
-                    descriptor: font.descriptor(),
-                    widths: originals.iter().map(|&g| font.advance(g)).collect(),
+                    name: format!("{}+{}", tag(&originals), loaded.name),
+                    descriptor: fonts.descriptor(font),
+                    widths: originals.iter().map(|&g| fonts.advance(font, g)).collect(),
                     text: used.text.iter().map(|(&code, text)| (code, text.clone())).collect(),
                     cff: data.starts_with(b"OTTO"),
                     data,
@@ -323,13 +358,13 @@ mod tests {
     fn every_font_loads_and_subsets() {
         let mut used = Used::default();
         for f in Font::ALL {
-            let shaped = f.shape("Aa");
+            let shaped = Fonts::default().shape(f, "Aa");
             assert!(shaped.glyphs.iter().all(|g| g.id != 0), "{f:?}");
             for g in &shaped.glyphs {
                 used.code(f, g);
             }
         }
-        let files = used.files();
+        let files = used.files(&Fonts::default());
         assert_eq!(files.len(), Font::ALL.len());
         for file in &files {
             let cjk = file.name.contains("CJK");
@@ -341,18 +376,18 @@ mod tests {
     #[test]
     fn measures_shaped_text() {
         // Noto Sans Mono is 600 thousandths throughout.
-        assert_eq!(Font::Mono.width("Hi", 10.0), 12.0);
-        assert!(Font::Bold.width("Hi", 10.0) > Font::Regular.width("Hi", 10.0));
+        assert_eq!(Fonts::default().width(Font::Mono, "Hi", 10.0), 12.0);
+        assert!(Fonts::default().width(Font::Bold, "Hi", 10.0) > Fonts::default().width(Font::Regular, "Hi", 10.0));
         // Kerning brings A and V closer than their own widths.
-        let av = Font::Regular.shape("AV");
-        assert!(av.glyphs[0].advance < Font::Regular.advance(av.glyphs[0].id));
+        let av = Fonts::default().shape(Font::Regular, "AV");
+        assert!(av.glyphs[0].advance < Fonts::default().advance(Font::Regular, av.glyphs[0].id));
     }
 
     #[test]
     fn sets_vietnamese_greek_and_cyrillic() {
         for text in ["Tiếng Việt: ơ ư ă đ", "Ελληνικά", "Кириллица"] {
             for f in Font::ALL {
-                assert!(f.shape(text).glyphs.iter().all(|g| g.id != 0), "{f:?} {text}");
+                assert!(Fonts::default().shape(f, text).glyphs.iter().all(|g| g.id != 0), "{f:?} {text}");
             }
         }
     }
@@ -360,25 +395,32 @@ mod tests {
     #[test]
     fn cjk_comes_from_the_fallback() {
         assert_eq!(
-            Font::Regular.segments("日本語 and 中文、한국어"),
+            Fonts::default().segments(Font::Regular, "日本語 and 中文、한국어"),
             [("日本語 ", Font::CjkRegular), ("and ", Font::Regular), ("中文、한국어", Font::CjkRegular)]
         );
-        assert_eq!(Font::BoldItalic.segments("x漢"), [("x", Font::BoldItalic), ("漢", Font::CjkBold)]);
         assert_eq!(
-            Font::Mono.segments("a = \"字\""),
+            Fonts::default().segments(Font::BoldItalic, "x漢"),
+            [("x", Font::BoldItalic), ("漢", Font::CjkBold)]
+        );
+        assert_eq!(
+            Fonts::default().segments(Font::Mono, "a = \"字\""),
             [("a = \"", Font::Mono), ("字", Font::CjkRegular), ("\"", Font::Mono)]
         );
-        assert_eq!(Font::Regular.segments("e\u{301}"), [("e\u{301}", Font::Regular)], "a mark stays with its letter");
+        assert_eq!(
+            Fonts::default().segments(Font::Regular, "e\u{301}"),
+            [("e\u{301}", Font::Regular)],
+            "a mark stays with its letter"
+        );
         for text in ["日本語のかなカナ", "中文简体字", "한국어"] {
-            assert!(Font::CjkRegular.shape(text).glyphs.iter().all(|g| g.id != 0), "{text}");
+            assert!(Fonts::default().shape(Font::CjkRegular, text).glyphs.iter().all(|g| g.id != 0), "{text}");
         }
     }
 
     #[test]
     fn a_missing_character_is_the_box_and_keeps_its_text() {
         // Neither font has a private-use character.
-        assert_eq!(Font::Regular.segments("a\u{f8ff}b"), [("a\u{f8ff}b", Font::Regular)]);
-        let glyphs = Font::Regular.shape("a漢b").glyphs;
+        assert_eq!(Fonts::default().segments(Font::Regular, "a\u{f8ff}b"), [("a\u{f8ff}b", Font::Regular)]);
+        let glyphs = Fonts::default().shape(Font::Regular, "a漢b").glyphs;
         assert_eq!(glyphs[1].id, 0);
         let texts: Vec<&str> = glyphs.iter().map(|g| g.text.as_str()).collect();
         assert_eq!(texts, ["a", "漢", "b"]);
@@ -388,7 +430,7 @@ mod tests {
     fn a_cluster_of_glyphs_shows_its_text_once() {
         // e and a combining circumflex and acute: one character's worth of
         // text, however many glyphs set it.
-        let glyphs = Font::Regular.shape("e\u{302}\u{301}x").glyphs;
+        let glyphs = Fonts::default().shape(Font::Regular, "e\u{302}\u{301}x").glyphs;
         let texts: String = glyphs.iter().map(|g| g.text.as_str()).collect();
         assert_eq!(texts, "e\u{302}\u{301}x");
         assert!(glyphs.iter().all(|g| g.id != 0));
@@ -397,25 +439,25 @@ mod tests {
     #[test]
     fn the_box_shows_the_replacement_character() {
         let mut used = Used::default();
-        for g in &Font::Regular.shape("漢字").glyphs {
+        for g in &Fonts::default().shape(Font::Regular, "漢字").glyphs {
             assert_eq!(used.code(Font::Regular, g), 0);
         }
-        assert_eq!(used.files()[0].text, [(0, "\u{fffd}".to_owned())]);
+        assert_eq!(used.files(&Fonts::default())[0].text, [(0, "\u{fffd}".to_owned())]);
     }
 
     #[test]
     fn numbers_glyphs_for_the_subset_from_zero() {
         let mut used = Used::default();
-        let shaped = Font::Regular.shape("abba");
+        let shaped = Fonts::default().shape(Font::Regular, "abba");
         let codes: Vec<u16> = shaped.glyphs.iter().map(|g| used.code(Font::Regular, g)).collect();
         assert_eq!(codes, [1, 2, 2, 1], "0 is the missing-glyph box");
-        let files = used.files();
+        let files = used.files(&Fonts::default());
         assert_eq!(files.len(), 1);
         let file = &files[0];
         assert!(file.name.ends_with("+STIXTwoText-Regular"));
         assert_eq!(file.name.find('+'), Some(6));
         assert_eq!(file.widths.len(), 3);
         assert_eq!(file.text, [(1, "a".to_owned()), (2, "b".to_owned())]);
-        assert!(file.data.len() < Font::Regular.data().len() / 10, "{} bytes", file.data.len());
+        assert!(file.data.len() < Font::Regular.bundled().len() / 10, "{} bytes", file.data.len());
     }
 }
