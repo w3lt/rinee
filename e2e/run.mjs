@@ -1058,18 +1058,6 @@ try {
     results.push(ok);
     console.log(ok ? `  ok  Revert to Saved, answered ${answer}` : `FAIL  Revert to Saved, answered ${answer} (${JSON.stringify(text)}, edited=${edited})`);
   }
-  for (const [savePath, note] of [["/docs/f.typ", ""], ["/elsewhere/f.typ", ": keep it beside the document to find its images"]]) {
-    // Export Typst writes the source, noting when it lands away from the images.
-    await reloadApp({ disk: "# Plan", savePath });
-    await openFile("/docs/f.md");
-    await evaluate(`__listeners["menu"][0]({ payload: "export_typst" })`);
-    await sleep(100);
-    const args = await evaluate("JSON.stringify(__args.export_typst)");
-    const msg = await evaluate("document.querySelector('.status-msg').textContent");
-    const ok = args === JSON.stringify({ markdown: "# Plan", outPath: savePath }) && msg === `Exported f.typ${note}`;
-    results.push(ok);
-    console.log(ok ? `  ok  Export Typst to ${savePath}` : `FAIL  Export Typst to ${savePath} (${args}, ${msg})`);
-  }
   {
     // Save As keeps an open file's name and extension: a .md stays .md.
     await reloadApp({ disk: "# Plan", savePath: null });

@@ -1642,7 +1642,7 @@ impl Resources for Lookup<'_> {
 
     /// Formulas show as their source; one that doesn't parse says why.
     fn math_error(&self, math: &str, display: bool) -> Option<String> {
-        rinee_core::math::to_typst(math, display).err().map(|e| rinee_core::math::first_error(&e))
+        rinee_core::math::error(math, display)
     }
 
     fn image_error(&self, url: &str) -> Option<String> {

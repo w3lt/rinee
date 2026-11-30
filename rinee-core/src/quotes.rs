@@ -1,6 +1,5 @@
-//! Curly quotes for straight ones, as Typst sets them in the PDF, so the
-//! other exports read the same. Ported from Typst's `smartquote` (MIT or
-//! Apache-2.0, as rinee).
+//! Curly quotes for straight ones, as the PDF sets them. Ported from
+//! Typst's `smartquote` (MIT or Apache-2.0, as rinee).
 
 /// A language's opening and closing quotes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

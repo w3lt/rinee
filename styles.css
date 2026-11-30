@@ -122,7 +122,7 @@ body {
   max-width: calc(50vw - 140px);
 }
 
-/* A formula Typst could not render, or an image that could not be loaded;
+/* A formula that does not parse, or an image that could not be loaded;
    the reason is its tooltip. */
 .math-error,
 .image-error {

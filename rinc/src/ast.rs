@@ -225,7 +225,7 @@ pub enum InlineKind {
         code: String,
         content: Span,
     },
-    /// `$math$`, in Typst's math syntax.
+    /// `$math$`, in Rin's math syntax.
     Math {
         math: String,
         content: Span,

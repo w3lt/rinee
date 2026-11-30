@@ -89,8 +89,8 @@ Footnotes go anywhere[^where].
 
 Front matter between `---` lines sets `title`, `subtitle`, `author`,
 `date`, `toc`, `numbering`, `paper`, `lang`, `font` and `fontsize`. With
-`bibliography: refs.bib`, `@key` cites an entry of that file in the PDF; `citation-style: apa` changes
-how.
+`bibliography: refs.bib`, an `@key` matching no label names an entry of
+that file; the PDF writes it as `@key` for now.
 
 `\newpage` on a line of its own starts a new page in the PDF and Word
 file, as here:

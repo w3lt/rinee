@@ -16,8 +16,8 @@ use std::ops::Range;
 
 use crate::ast::*;
 
-/// Renderings the view gets from outside the core (the host renders math
-/// with Typst and loads images from disk).
+/// Renderings the view gets from outside the core (the host loads images
+/// from disk).
 pub trait Resources {
     /// SVG markup for a formula, if already available.
     fn math_svg(&self, _math: &str, _display: bool) -> Option<String> {

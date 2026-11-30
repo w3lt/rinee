@@ -1,6 +1,5 @@
 //! Light syntax highlighting for code blocks in the editor: keywords,
-//! strings, comments and numbers for common languages. (The PDF uses
-//! Typst's own highlighting.)
+//! strings, comments and numbers for common languages.
 
 use std::ops::Range;
 

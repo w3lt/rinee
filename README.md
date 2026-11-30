@@ -59,9 +59,8 @@ biggest heading used, so a document of `##` headings starts at 1),
 "Tabelle 1" in the editor, the PDF and HTML alike), `font` (a font family's name: for the PDF, from a
 `fonts` folder beside the document or the fonts installed; the export fails, saying why, if it isn't found,
 its license forbids embedding, or it lacks a face the document uses, such as bold for headings), `fontsize` (e.g. `11pt`), `bibliography` (a BibTeX `.bib` or
-Hayagriva `.yml` file beside the document: `@key` then cites its entry in the
-Typst export, and reads `@key` elsewhere), `citation-style` (`apa`,
-`chicago-author-date`, `mla`, … or a `.csl` file, for the Typst export).
+Hayagriva `.yml` file beside the document: an `@key` matching no label then names
+one of its entries, and reads `@key` in the PDF for now).
 
 ```rin
 ---
@@ -127,7 +126,6 @@ By @thm-conv and @eq-geom, the series converges.
 - Paste a screenshot, drop image files or use **Insert › Image…** (⇧⌘I) to add figures. They are stored in an `assets` folder next to the document (files already beside it are linked in place). Dropping a Rin or Markdown file opens it.
 - **⌘P** prints the document as its PDF, so the pages match the export.
 - **File › Export Markdown…** saves the document as Markdown other tools read, such as GitHub: highlights, colors, sub- and superscripts become HTML tags, callouts GitHub alerts, theorems numbered quotes, references their text ("Figure 1"), and captions numbered lines; `toc: true` writes a linked contents list after the front matter. Formulas become LaTeX as GitHub reads it (inline as ``$`…`$``, displayed as `math` code blocks, numbered with `\tag`); one with an error stays as written.
-- **File › Export Typst…** saves the document as Typst source, to carry on in Typst; save it beside the document so its images and bibliography are found.
 - **⌘⇧E** exports to PDF; **⌘⌥E** exports again to the same file without asking. The PDF is set in STIX Two Text and Noto Sans Mono, its formulas in STIX Two Math, with Noto Serif CJK (Japanese forms) for Chinese, Japanese and Korean; rinee embeds them. They cover Latin (Vietnamese included), Greek, Cyrillic and CJK; a character none has shows as a box. Figures show their PNG or JPEG image, found beside the document, at their set `width` or `height` (other images show their path). The front matter's `font` sets the text instead of STIX Two Text (see above), and `fontsize`, `lang`, `abstract` and `toc` are followed as in Word. Formulas are typeset, in STIX Two Math whatever `font` says; one with an error is set as written. The bibliography isn't yet: citations read `@key`.
 - **File › Export Word…** saves a `.docx` with Word's own heading, list, quote, caption and footnote styles, so its navigation pane and table of contents work (`toc: true` puts one after the title, its entries linked; Word adds the page numbers when you update it; pages are numbered at the foot, as in the PDF): numbering, references, theorems and callouts, tables (merged and shaded cells included), links to pages and to headings, and footnotes come through. Formulas are written as their source; PNG, JPEG and GIF images from the document's folder are embedded at their set width (SVG, WebP and web images are written as their alt text).
 - Saving or exporting a document that has no file yet offers its `title`, or else its first heading, as the file name.
@@ -167,7 +165,7 @@ cargo run --release -p rinee-core --example pdf -- report.md report.pdf
 | Crate | Role |
 |---|---|
 | `rinc` | The Rin compiler: reads Rin into a syntax tree that keeps where each part came from. No dependencies. |
-| `rinee-core` | Editing operations, live-view renderer, Typst and PDF export, on rinc's tree. Pure Rust, no I/O. |
+| `rinee-core` | Editing operations, live-view renderer and PDF export, on rinc's tree. Pure Rust, no I/O. |
 | `rinpdf` | Writes PDFs in the standard PDF fonts from a document model of its own, which rinee-core lowers Rin to. No dependencies. |
 | `rinee-ui` (root) | The editing surface: a Leptos app compiled to WebAssembly. |
 | `src-tauri` | The desktop app: files, menus, dialogs, export. |
