@@ -95,9 +95,9 @@ pub enum Block {
         caption: Vec<Inline>,
     },
     Code(String),
-    /// A displayed formula, set as written, and its number ("(1)").
+    /// A displayed formula and its number ("(1)").
     Math {
-        source: String,
+        formula: Formula,
         number: Option<String>,
     },
     Quote(Vec<Block>),
@@ -119,6 +119,69 @@ pub enum Block {
     PageBreak,
     /// A place `Inline::Ref` links go to, named: where the next block starts.
     Anchor(String),
+}
+
+/// A formula: typeset, or set as written when it can't be.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Formula {
+    Set(Math),
+    Written(String),
+}
+
+/// A formula's structure, which rinpdf typesets in STIX Two Math.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Math {
+    /// Characters drawn as one: a letter, a number, an operator, a
+    /// function's name.
+    Atom { text: String, class: Class, variant: Variant },
+    /// Side by side, spaced as their classes say.
+    Row(Vec<Math>),
+}
+
+impl Math {
+    /// `text` of `class`, upright.
+    pub fn atom(text: &str, class: Class) -> Self {
+        Self::Atom { text: text.to_owned(), class, variant: Variant::Upright }
+    }
+
+    /// The characters it shows, in order.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Atom { text, .. } => text.clone(),
+            Self::Row(items) => items.iter().map(Self::text).collect(),
+        }
+    }
+}
+
+/// How an atom is spaced from its neighbors, as in TeX: a binary
+/// operator with no operand on one side is spaced as an ordinary atom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    /// A letter, a number, a symbol.
+    Ordinary,
+    /// A function's name or a large operator: sin, ∑.
+    Operator,
+    /// Joins two operands: +, ×.
+    Binary,
+    /// =, <, →.
+    Relation,
+    Opening,
+    Closing,
+    /// A comma.
+    Punctuation,
+}
+
+/// The alphabet an atom's letters (and, but for italic, digits) are drawn
+/// in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Variant {
+    Upright,
+    /// Latin and lower-case Greek letters slanted, as variables are.
+    Italic,
+    Bold,
+    DoubleStruck,
+    Calligraphic,
+    Fraktur,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -145,8 +208,8 @@ pub enum Inline {
     /// A line break.
     Break,
     Code(String),
-    /// A formula in the text, set as written.
-    Math(String),
+    /// A formula in the text.
+    Math(Formula),
     Emph(Vec<Inline>),
     Strong(Vec<Inline>),
     Strike(Vec<Inline>),

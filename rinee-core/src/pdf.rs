@@ -209,7 +209,7 @@ impl Lower<'_> {
             }
             BlockKind::CodeBlock { code, .. } => pdf::Block::Code(code.clone()),
             BlockKind::MathBlock { math, .. } => {
-                pdf::Block::Math { source: math.clone(), number: self.mark(b).map(str::to_owned) }
+                pdf::Block::Math { formula: crate::math::to_pdf(math, true), number: self.mark(b).map(str::to_owned) }
             }
             BlockKind::Quote(inner) => pdf::Block::Quote(self.blocks(inner)),
             BlockKind::List(list) => {
@@ -317,7 +317,7 @@ impl Lower<'_> {
                 self.skip(code.chars().last());
                 pdf::Inline::Code(code.clone())
             }
-            InlineKind::Math { math, .. } => pdf::Inline::Math(math.clone()),
+            InlineKind::Math { math, .. } => pdf::Inline::Math(crate::math::to_pdf(math, false)),
             InlineKind::Emph(c) => pdf::Inline::Emph(self.inlines(c)),
             InlineKind::Strong(c) => pdf::Inline::Strong(self.inlines(c)),
             InlineKind::Strike(c) => pdf::Inline::Strike(self.inlines(c)),
@@ -464,7 +464,8 @@ mod tests {
             caption: vec![t("Figure 1: Cat")],
         };
         assert_eq!(blocks[3], &figure);
-        assert_eq!(blocks[4], &B::Math { source: "x".into(), number: Some("(1)".into()) });
+        let x = pdf::Math::Atom { text: "x".into(), class: pdf::Class::Ordinary, variant: pdf::Variant::Italic };
+        assert_eq!(blocks[4], &B::Math { formula: pdf::Formula::Set(x), number: Some("(1)".into()) });
         let B::Callout { heading, .. } = blocks[5] else { panic!("{:?}", blocks[5]) };
         assert_eq!(heading, &[t("Theorem 1"), t(" — "), t("Big")]);
     }
