@@ -26,9 +26,9 @@ pub struct Laid {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
-    /// A glyph of STIX Two Math at `size` points, its baseline's left end
-    /// at `x`, `y`.
-    Glyph { x: f32, y: f32, size: f32, glyph: Glyph },
+    /// A glyph of `font` (STIX Two Math, but for text) at `size` points,
+    /// its baseline's left end at `x`, `y`.
+    Glyph { x: f32, y: f32, size: f32, font: Font, glyph: Glyph },
     /// A filled rectangle, from its lower left corner: a fraction's bar.
     Rule { x: f32, y: f32, width: f32, height: f32 },
 }
@@ -40,7 +40,7 @@ impl Laid {
         self.descent = self.descent.max(other.descent - y);
         self.width = self.width.max(x + other.width);
         self.items.extend(other.items.into_iter().map(|item| match item {
-            Item::Glyph { x: gx, y: gy, size, glyph } => Item::Glyph { x: gx + x, y: gy + y, size, glyph },
+            Item::Glyph { x: gx, y: gy, size, font, glyph } => Item::Glyph { x: gx + x, y: gy + y, size, font, glyph },
             Item::Rule { x: rx, y: ry, width, height } => Item::Rule { x: rx + x, y: ry + y, width, height },
         }));
     }
@@ -177,6 +177,7 @@ impl<'a> Setter<'a> {
             Math::Fenced { open, close, body } => self.fenced(*open, *close, body, style),
             Math::Radical { index, body } => self.radical(index.as_deref(), body, style),
             Math::Large { text, sub, sup, beside } => self.large(text, sub.as_deref(), sup.as_deref(), *beside, style),
+            Math::Text(text) => self.text(text, style),
             Math::Space(mu) => Laid { width: mu * self.size_of(style) / 18.0, ..Laid::default() },
         }
     }
@@ -280,7 +281,8 @@ impl<'a> Setter<'a> {
                 for (i, (id, advance, _, _)) in pieces.into_iter().enumerate() {
                     let (_, below) = self.extent(id);
                     let text = if i == 0 { text.clone() } else { String::new() };
-                    laid.items.push(Item::Glyph { x: 0.0, y: y + below * size, size, glyph: glyph_of(id, text) });
+                    let glyph = glyph_of(id, text);
+                    laid.items.push(Item::Glyph { x: 0.0, y: y + below * size, size, font: Font::Math, glyph });
                     laid.width = laid.width.max(self.fonts.advance(Font::Math, id) * size / 1000.0);
                     y += advance - overlap;
                 }
@@ -290,7 +292,7 @@ impl<'a> Setter<'a> {
                 let variant = tall.or(variants.last());
                 let id = variant.map_or(glyph.id, |v| v.variant_glyph().to_u16());
                 let (up, down) = self.extent(id);
-                laid.items.push(Item::Glyph { x: 0.0, y: 0.0, size, glyph: glyph_of(id, text) });
+                laid.items.push(Item::Glyph { x: 0.0, y: 0.0, size, font: Font::Math, glyph: glyph_of(id, text) });
                 laid.width = self.fonts.advance(Font::Math, id) * size / 1000.0;
                 (laid.ascent, laid.descent) = (up * size, down * size);
             }
@@ -507,7 +509,23 @@ impl<'a> Setter<'a> {
             laid.descent = laid.descent.max(down * size);
             let (gx, gy) = (x + g.offset.0 * size / 1000.0, g.offset.1 * size / 1000.0);
             x += g.advance * size / 1000.0;
-            laid.items.push(Item::Glyph { x: gx, y: gy, size, glyph: g });
+            laid.items.push(Item::Glyph { x: gx, y: gy, size, font: Font::Math, glyph: g });
+        }
+        laid.width = x;
+        laid
+    }
+
+    /// `text` upright in the text's own font, as it reads in a line.
+    fn text(&self, text: &str, style: Style) -> Laid {
+        let size = self.size_of(style);
+        let mut laid = Laid { ascent: size * 0.75, descent: size * 0.25, ..Laid::default() };
+        let mut x = 0.0;
+        for (part, font) in self.fonts.segments(Font::Regular, text) {
+            for g in self.fonts.shape(font, part).glyphs {
+                let (gx, gy) = (x + g.offset.0 * size / 1000.0, g.offset.1 * size / 1000.0);
+                x += g.advance * size / 1000.0;
+                laid.items.push(Item::Glyph { x: gx, y: gy, size, font, glyph: g });
+            }
         }
         laid.width = x;
         laid

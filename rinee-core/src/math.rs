@@ -663,6 +663,7 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
         ExprKind::Number(n) => atom(n, C::Ordinary, Variant::Upright),
         ExprKind::Letter(c) => atom(&c.to_string(), C::Ordinary, Variant::Italic),
         ExprKind::Escape(c) => atom(&c.to_string(), C::Ordinary, Variant::Upright),
+        ExprKind::Text(t) => Math::Text(t.clone()),
         // An operator alone, as a sign is: `*` is then the asterisk.
         ExprKind::Lone(entry) if entry.name == "*" => atom("∗", C::Ordinary, Variant::Upright),
         ExprKind::Lone(entry) => atom(entry.text, C::Ordinary, Variant::Upright),
@@ -751,6 +752,15 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
                 Structure::Norm => fence('‖', '‖')?,
                 Structure::Floor => fence('⌊', '⌋')?,
                 Structure::Ceil => fence('⌈', '⌉')?,
+                Structure::Style(s) => {
+                    let variant = match s {
+                        Style::Bold => Variant::Bold,
+                        Style::DoubleStruck => Variant::DoubleStruck,
+                        Style::Calligraphic => Variant::Calligraphic,
+                        Style::Fraktur => Variant::Fraktur,
+                    };
+                    restyle(only()?, variant)
+                }
                 Structure::Sqrt => Math::Radical { index: None, body: Box::new(only()?) },
                 Structure::Root => match rows.as_slice() {
                     [row] => match row.as_slice() {
@@ -781,6 +791,29 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
         }
         _ => return None,
     })
+}
+
+/// `m` with its letters and digits in `variant`'s alphabet.
+fn restyle(m: rinpdf::doc::Math, variant: rinpdf::doc::Variant) -> rinpdf::doc::Math {
+    use rinpdf::doc::{Class as C, Math};
+    let all = |items: Vec<Math>| items.into_iter().map(|m| restyle(m, variant)).collect();
+    let boxed = |m: Box<Math>| Box::new(restyle(*m, variant));
+    match m {
+        Math::Atom { text, class: C::Ordinary, .. } => Math::Atom { text, class: C::Ordinary, variant },
+        Math::Row(items) => Math::Row(all(items)),
+        Math::Fraction { numerator, denominator } => {
+            Math::Fraction { numerator: boxed(numerator), denominator: boxed(denominator) }
+        }
+        Math::Scripts { base, sub, sup } => {
+            Math::Scripts { base: boxed(base), sub: sub.map(boxed), sup: sup.map(boxed) }
+        }
+        Math::Fenced { open, close, body } => Math::Fenced { open, close, body: boxed(body) },
+        Math::Radical { index, body } => Math::Radical { index: index.map(boxed), body: boxed(body) },
+        Math::Large { text, sub, sup, beside } => {
+            Math::Large { text, sub: sub.map(boxed), sup: sup.map(boxed), beside }
+        }
+        other => other,
+    }
 }
 
 /// How an operator of `class` is spaced.
@@ -919,6 +952,18 @@ mod tests {
         assert_eq!(text("x_i^2 + f'' + n!"), "x_i^2+f^″+n!");
         assert_eq!(text("f(x) = [0, 1) + @abs(@floor(y))"), "f(x)=[0,1)+|⌊y⌋|");
         assert_eq!(text("@sqrt(2) + @root(3, x+1)"), "√2+3√(x+1)");
+        let Formula::Set(Math::Row(row)) = to_pdf("@bb(R)^n + @bold(v_1) + \"if x\"", false) else { panic!() };
+        let scripts = |base, sub: Option<Math>, sup: Option<Math>| Math::Scripts {
+            base: Box::new(base),
+            sub: sub.map(Box::new),
+            sup: sup.map(Box::new),
+        };
+        assert_eq!(
+            row[0],
+            scripts(atom("R", C::Ordinary, V::DoubleStruck), None, Some(atom("n", C::Ordinary, V::Italic)))
+        );
+        assert_eq!(row[2], scripts(atom("v", C::Ordinary, V::Bold), Some(atom("1", C::Ordinary, V::Bold)), None));
+        assert_eq!(row[4], Math::Text("if x".into()));
         assert_eq!(text("@sum_(i=1)^n i + @int_0^1 x @dx"), "∑_(i=1)^ni+∫_0^1x dx");
     }
 }
