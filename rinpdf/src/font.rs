@@ -1,20 +1,8 @@
-//! The fonts rinpdf sets text in, bundled with it: STIX Two Text and Noto
-//! Sans Mono, which cover Latin (Vietnamese included), Greek and Cyrillic.
-//! Text is shaped by HarfBuzz's rules (harfrust), so it is kerned; a
-//! character a font lacks shows as its missing-glyph box. A PDF embeds the
-//! glyphs it uses of each font.
+//! The fonts rinpdf sets text in: PDF's standard Times and Courier. Every
+//! PDF reader has them, so nothing is embedded; they cover what
+//! WinAnsiEncoding (Windows-1252) holds.
 
-use std::collections::BTreeMap;
-use std::sync::OnceLock;
-
-use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
-use read_fonts::TableProvider;
-use read_fonts::model::Font as Face;
-use subsetter::GlyphRemapper;
-
-use crate::pdf::{Descriptor, FontFile};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Font {
     Regular,
     Bold,
@@ -26,7 +14,7 @@ pub enum Font {
 impl Font {
     pub const ALL: [Font; 5] = [Self::Regular, Self::Bold, Self::Italic, Self::BoldItalic, Self::Mono];
 
-    /// The text face for text that is `bold`, `italic`, both or neither.
+    /// The Times face for text that is `bold`, `italic`, both or neither.
     pub fn styled(bold: bool, italic: bool) -> Self {
         match (bold, italic) {
             (false, false) => Self::Regular,
@@ -44,14 +32,14 @@ impl Font {
         matches!(self, Self::Italic | Self::BoldItalic)
     }
 
-    /// The font's PostScript name.
-    fn base_name(self) -> &'static str {
+    /// The standard font's PostScript name.
+    pub fn base_name(self) -> &'static str {
         match self {
-            Self::Regular => "STIXTwoText-Regular",
-            Self::Bold => "STIXTwoText-Bold",
-            Self::Italic => "STIXTwoText-Italic",
-            Self::BoldItalic => "STIXTwoText-BoldItalic",
-            Self::Mono => "NotoSansMono-Regular",
+            Self::Regular => "Times-Roman",
+            Self::Bold => "Times-Bold",
+            Self::Italic => "Times-Italic",
+            Self::BoldItalic => "Times-BoldItalic",
+            Self::Mono => "Courier",
         }
     }
 
@@ -66,268 +54,132 @@ impl Font {
         }
     }
 
-    /// The font file.
-    fn data(self) -> &'static [u8] {
-        match self {
-            Self::Regular => include_bytes!("../fonts/STIXTwoText-Regular.ttf"),
-            Self::Bold => include_bytes!("../fonts/STIXTwoText-Bold.ttf"),
-            Self::Italic => include_bytes!("../fonts/STIXTwoText-Italic.ttf"),
-            Self::BoldItalic => include_bytes!("../fonts/STIXTwoText-BoldItalic.ttf"),
-            Self::Mono => include_bytes!("../fonts/NotoSansMono-Regular.ttf"),
-        }
-    }
-
-    fn face(self) -> &'static Face {
-        static FACES: OnceLock<[Face; 5]> = OnceLock::new();
-        let faces = FACES.get_or_init(|| Font::ALL.map(|f| Face::new(f.data(), 0).expect("a bundled font")));
-        &faces[self as usize]
-    }
-
-    /// Thousandths of the font size in each of the font's units.
-    fn scale(self) -> f32 {
-        1000.0 / f32::from(self.face().units_per_em())
-    }
-
-    /// The glyphs that set `text`, left to right.
-    pub fn shape(self, text: &str) -> Shaped {
-        let face = self.face();
-        let mut buffer = Buffer::new();
-        buffer.push_str(text);
-        buffer.guess_segment_properties();
-        // Right-to-left scripts are not supported: text is set in the order
-        // it is written.
-        buffer.set_direction(Direction::LeftToRight);
-        // It fails only on a buffer that is already shaped.
-        let _ = harfrust::shape(&ShaperFont::new(face), &mut buffer, ShapeOptions::new());
-        let scale = self.scale();
-        let infos = buffer.glyph_infos();
-        let mut glyphs = Vec::with_capacity(infos.len());
-        for (i, (info, pos)) in infos.iter().zip(buffer.glyph_positions()).enumerate() {
-            let start = info.cluster as usize;
-            let first = i == 0 || infos[i - 1].cluster != info.cluster;
-            let text = if first {
-                let end = infos[i..].iter().map(|g| g.cluster as usize).find(|&c| c != start).unwrap_or(text.len());
-                text.get(start..end).unwrap_or_default()
-            } else {
-                ""
-            };
-            glyphs.push(Glyph {
-                id: info.glyph_id as u16,
-                advance: pos.x_advance as f32 * scale,
-                offset: (pos.x_offset as f32 * scale, pos.y_offset as f32 * scale),
-                text: text.to_owned(),
-            });
-        }
-        Shaped { glyphs }
-    }
-
     /// How wide `text` is, set at `size` points.
     pub fn width(self, text: &str, size: f32) -> f32 {
-        self.shape(text).width(size)
+        let units: u32 = text.chars().map(|c| self.advance(encode(c))).sum();
+        units as f32 * size / 1000.0
     }
 
-    /// The width the font gives `glyph`, in thousandths of the font size.
-    pub fn advance(self, glyph: u16) -> f32 {
-        self.face().glyph_metrics().h_advance(glyph.into()) * self.scale()
-    }
-
-    /// What the PDF says of the font, in thousandths of the font size.
-    fn descriptor(self) -> Descriptor {
-        let tables = self.face().tables();
-        let scale = self.scale();
-        let units = |v: i16| f32::from(v) * scale;
-        let (head, hhea) = (tables.head().ok(), tables.hhea().ok());
-        let bbox = head.map_or([0.0; 4], |h| [h.x_min(), h.y_min(), h.x_max(), h.y_max()].map(units));
-        let cap_height = tables.os2().ok().and_then(|o| o.s_cap_height()).map_or(700.0, units);
-        let italic_angle = tables.post().map_or(0.0, |p| p.italic_angle().to_f32());
-        // Nonsymbolic, and fixed-pitch or serif; italic.
-        let mut flags = 32 | if self == Self::Mono { 1 } else { 2 };
-        if self.is_italic() {
-            flags |= 64;
-        }
-        Descriptor {
-            flags,
-            bbox,
-            italic_angle,
-            ascent: hhea.as_ref().map_or(800.0, |h| units(h.ascender().to_i16())),
-            descent: hhea.as_ref().map_or(-200.0, |h| units(h.descender().to_i16())),
-            cap_height,
-        }
+    /// The width of the glyph for `code`, in thousandths of the font size.
+    fn advance(self, code: u8) -> u32 {
+        let table = match self {
+            Self::Regular => &TIMES_ROMAN,
+            Self::Bold => &TIMES_BOLD,
+            Self::Italic => &TIMES_ITALIC,
+            Self::BoldItalic => &TIMES_BOLD_ITALIC,
+            Self::Mono => return 600,
+        };
+        u32::from(table[usize::from(code.max(32)) - 32])
     }
 }
 
-/// Glyphs that set a run of text.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Shaped {
-    pub glyphs: Vec<Glyph>,
-}
-
-impl Shaped {
-    /// How wide the glyphs are, set at `size` points.
-    pub fn width(&self, size: f32) -> f32 {
-        self.glyphs.iter().map(|g| g.advance).sum::<f32>() * size / 1000.0
+/// `c` in WinAnsiEncoding; `?` for a character it doesn't have.
+pub fn encode(c: char) -> u8 {
+    match c {
+        '\u{a0}' => b' ',
+        ' '..='~' | '\u{a1}'..='\u{ff}' => c as u8,
+        '€' => 0x80,
+        '‚' => 0x82,
+        'ƒ' => 0x83,
+        '„' => 0x84,
+        '…' => 0x85,
+        '†' => 0x86,
+        '‡' => 0x87,
+        'ˆ' => 0x88,
+        '‰' => 0x89,
+        'Š' => 0x8a,
+        '‹' => 0x8b,
+        'Œ' => 0x8c,
+        'Ž' => 0x8e,
+        '‘' => 0x91,
+        '’' => 0x92,
+        '“' => 0x93,
+        '”' => 0x94,
+        '•' => 0x95,
+        '–' => 0x96,
+        '—' => 0x97,
+        '˜' => 0x98,
+        '™' => 0x99,
+        'š' => 0x9a,
+        '›' => 0x9b,
+        'œ' => 0x9c,
+        'ž' => 0x9e,
+        'Ÿ' => 0x9f,
+        _ => b'?',
     }
 }
 
-/// A glyph placed by shaping. Lengths are in thousandths of the font size.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Glyph {
-    /// The glyph's number in its font; 0 is the missing-glyph box.
-    pub id: u16,
-    /// How far the next glyph starts after it.
-    pub advance: f32,
-    /// Where it is drawn, right and up from where it starts.
-    pub offset: (f32, f32),
-    /// The text it shows: its cluster's, on the cluster's first glyph, and
-    /// nothing on the others.
-    pub text: String,
-}
-
-/// The glyphs a document uses of each font, numbered for its PDF: a font's
-/// glyphs are renumbered from 0 in its subset.
-#[derive(Debug, Default)]
-pub struct Used {
-    fonts: BTreeMap<Font, UsedFont>,
-}
-
-#[derive(Debug, Default)]
-struct UsedFont {
-    glyphs: GlyphRemapper,
-    /// The text each glyph shows, by its number in the subset.
-    text: BTreeMap<u16, String>,
-}
-
-impl Used {
-    /// The number `glyph` of `font` has in the PDF, remembering it and the
-    /// text it shows. The missing-glyph box stands for any character, so it
-    /// shows U+FFFD, the replacement character.
-    pub fn code(&mut self, font: Font, glyph: &Glyph) -> u16 {
-        let used = self.fonts.entry(font).or_default();
-        let code = used.glyphs.remap(glyph.id);
-        if code == 0 {
-            used.text.insert(0, "\u{fffd}".into());
-        } else if !glyph.text.is_empty() {
-            used.text.entry(code).or_insert_with(|| glyph.text.clone());
-        }
-        code
-    }
-
-    /// The fonts to embed: each one's glyphs that the document uses.
-    pub fn files(&self) -> Vec<FontFile> {
-        self.fonts
-            .iter()
-            .map(|(&font, used)| {
-                let data = subsetter::subset(font.data(), 0, &used.glyphs).expect("a bundled font subsets");
-                let originals: Vec<u16> = used.glyphs.remapped_gids().collect();
-                FontFile {
-                    resource: font.resource(),
-                    name: format!("{}+{}", tag(&originals), font.base_name()),
-                    descriptor: font.descriptor(),
-                    widths: originals.iter().map(|&g| font.advance(g)).collect(),
-                    text: used.text.iter().map(|(&code, text)| (code, text.clone())).collect(),
-                    data,
-                }
-            })
-            .collect()
-    }
-}
-
-/// The six capital letters a subset's name starts with, telling subsets of
-/// the same font apart: they follow from its glyphs.
-fn tag(glyphs: &[u16]) -> String {
-    let mut hash: u32 = 0x811c_9dc5;
-    for g in glyphs {
-        for b in g.to_be_bytes() {
-            hash = (hash ^ u32::from(b)).wrapping_mul(0x0100_0193);
-        }
-    }
-    (0..6)
-        .map(|_| {
-            let c = char::from(b'A' + (hash % 26) as u8);
-            hash /= 26;
-            c
-        })
-        .collect()
-}
+// Glyph widths from Adobe's metrics (AFM) for the standard fonts, for the
+// codes 32 to 255 of WinAnsiEncoding; 0 where the encoding has no glyph.
+const TIMES_ROMAN: [u16; 224] = [
+    250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500,
+    500, 500, 500, 278, 278, 564, 564, 564, 444, 921, 722, 667, 667, 722, 611, 556, 722, 722, 333, 389, 722, 611, 889,
+    722, 722, 556, 722, 667, 556, 611, 722, 722, 944, 722, 722, 611, 333, 278, 333, 469, 500, 333, 444, 500, 444, 500,
+    444, 333, 500, 500, 278, 278, 500, 278, 778, 500, 500, 500, 500, 333, 389, 278, 500, 500, 722, 500, 500, 444, 480,
+    200, 480, 541, 0, 500, 0, 333, 500, 444, 1000, 500, 500, 333, 1000, 556, 333, 889, 0, 611, 0, 0, 333, 333, 444,
+    444, 350, 500, 1000, 333, 980, 389, 333, 722, 0, 444, 722, 0, 333, 500, 500, 500, 500, 200, 500, 333, 760, 276,
+    500, 564, 0, 760, 333, 400, 564, 300, 300, 333, 500, 453, 250, 333, 300, 310, 500, 750, 750, 750, 444, 722, 722,
+    722, 722, 722, 722, 889, 667, 611, 611, 611, 611, 333, 333, 333, 333, 722, 722, 722, 722, 722, 722, 722, 564, 722,
+    722, 722, 722, 722, 722, 556, 500, 444, 444, 444, 444, 444, 444, 667, 444, 444, 444, 444, 444, 278, 278, 278, 278,
+    500, 500, 500, 500, 500, 500, 500, 564, 500, 500, 500, 500, 500, 500, 500, 500,
+];
+const TIMES_BOLD: [u16; 224] = [
+    250, 333, 555, 500, 500, 1000, 833, 278, 333, 333, 500, 570, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500,
+    500, 500, 500, 333, 333, 570, 570, 570, 500, 930, 722, 667, 722, 722, 667, 611, 778, 778, 389, 500, 778, 667, 944,
+    722, 778, 611, 778, 722, 556, 667, 722, 722, 1000, 722, 722, 667, 333, 278, 333, 581, 500, 333, 500, 556, 444, 556,
+    444, 333, 500, 556, 278, 333, 556, 278, 833, 556, 500, 556, 556, 444, 389, 333, 556, 500, 722, 500, 500, 444, 394,
+    220, 394, 520, 0, 500, 0, 333, 500, 500, 1000, 500, 500, 333, 1000, 556, 333, 1000, 0, 667, 0, 0, 333, 333, 500,
+    500, 350, 500, 1000, 333, 1000, 389, 333, 722, 0, 444, 722, 0, 333, 500, 500, 500, 500, 220, 500, 333, 747, 300,
+    500, 570, 0, 747, 333, 400, 570, 300, 300, 333, 556, 540, 250, 333, 300, 330, 500, 750, 750, 750, 500, 722, 722,
+    722, 722, 722, 722, 1000, 722, 667, 667, 667, 667, 389, 389, 389, 389, 722, 722, 778, 778, 778, 778, 778, 570, 778,
+    722, 722, 722, 722, 722, 611, 556, 500, 500, 500, 500, 500, 500, 722, 444, 444, 444, 444, 444, 278, 278, 278, 278,
+    500, 556, 500, 500, 500, 500, 500, 570, 500, 556, 556, 556, 556, 500, 556, 500,
+];
+const TIMES_ITALIC: [u16; 224] = [
+    250, 333, 420, 500, 500, 833, 778, 214, 333, 333, 500, 675, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500,
+    500, 500, 500, 333, 333, 675, 675, 675, 500, 920, 611, 611, 667, 722, 611, 611, 722, 722, 333, 444, 667, 556, 833,
+    667, 722, 611, 722, 611, 500, 556, 722, 611, 833, 611, 556, 556, 389, 278, 389, 422, 500, 333, 500, 500, 444, 500,
+    444, 278, 500, 500, 278, 278, 444, 278, 722, 500, 500, 500, 500, 389, 389, 278, 500, 444, 667, 444, 444, 389, 400,
+    275, 400, 541, 0, 500, 0, 333, 500, 556, 889, 500, 500, 333, 1000, 500, 333, 944, 0, 556, 0, 0, 333, 333, 556, 556,
+    350, 500, 889, 333, 980, 389, 333, 667, 0, 389, 556, 0, 389, 500, 500, 500, 500, 275, 500, 333, 760, 276, 500, 675,
+    0, 760, 333, 400, 675, 300, 300, 333, 500, 523, 250, 333, 300, 310, 500, 750, 750, 750, 500, 611, 611, 611, 611,
+    611, 611, 889, 667, 611, 611, 611, 611, 333, 333, 333, 333, 722, 667, 722, 722, 722, 722, 722, 675, 722, 722, 722,
+    722, 722, 556, 611, 500, 500, 500, 500, 500, 500, 500, 667, 444, 444, 444, 444, 444, 278, 278, 278, 278, 500, 500,
+    500, 500, 500, 500, 500, 675, 500, 500, 500, 500, 500, 444, 500, 444,
+];
+const TIMES_BOLD_ITALIC: [u16; 224] = [
+    250, 389, 555, 500, 500, 833, 778, 278, 333, 333, 500, 570, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500,
+    500, 500, 500, 333, 333, 570, 570, 570, 500, 832, 667, 667, 667, 722, 667, 667, 722, 778, 389, 500, 667, 611, 889,
+    722, 722, 611, 722, 667, 556, 611, 722, 667, 889, 667, 611, 611, 333, 278, 333, 570, 500, 333, 500, 500, 444, 500,
+    444, 333, 500, 556, 278, 278, 500, 278, 778, 556, 500, 500, 500, 389, 389, 278, 556, 444, 667, 500, 444, 389, 348,
+    220, 348, 570, 0, 500, 0, 333, 500, 500, 1000, 500, 500, 333, 1000, 556, 333, 944, 0, 611, 0, 0, 333, 333, 500,
+    500, 350, 500, 1000, 333, 1000, 389, 333, 722, 0, 389, 611, 0, 389, 500, 500, 500, 500, 220, 500, 333, 747, 266,
+    500, 606, 0, 747, 333, 400, 570, 300, 300, 333, 576, 500, 250, 333, 300, 300, 500, 750, 750, 750, 500, 667, 667,
+    667, 667, 667, 667, 944, 667, 667, 667, 667, 667, 389, 389, 389, 389, 722, 722, 722, 722, 722, 722, 722, 570, 722,
+    722, 722, 722, 722, 611, 611, 500, 500, 500, 500, 500, 500, 500, 722, 444, 444, 444, 444, 444, 278, 278, 278, 278,
+    500, 556, 500, 500, 500, 500, 500, 570, 500, 556, 556, 556, 556, 444, 500, 444,
+];
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn every_font_loads_and_subsets() {
-        let mut used = Used::default();
-        for f in Font::ALL {
-            let shaped = f.shape("Aa");
-            assert!(shaped.glyphs.iter().all(|g| g.id != 0), "{f:?}");
-            for g in &shaped.glyphs {
-                used.code(f, g);
-            }
-        }
-        let files = used.files();
-        assert_eq!(files.len(), Font::ALL.len());
-        assert!(files.iter().all(|f| f.data.starts_with(&[0, 1, 0, 0])), "TrueType files");
-    }
-
-    #[test]
-    fn measures_shaped_text() {
-        // Noto Sans Mono is 600 thousandths throughout.
+    fn measures_with_the_standard_metrics() {
+        // Times-Roman: H 722, i 278; Courier is 600 throughout.
+        assert_eq!(Font::Regular.width("Hi", 10.0), 10.0);
         assert_eq!(Font::Mono.width("Hi", 10.0), 12.0);
         assert!(Font::Bold.width("Hi", 10.0) > Font::Regular.width("Hi", 10.0));
-        // Kerning brings A and V closer than their own widths.
-        let av = Font::Regular.shape("AV");
-        assert!(av.glyphs[0].advance < Font::Regular.advance(av.glyphs[0].id));
     }
 
     #[test]
-    fn sets_vietnamese_greek_and_cyrillic() {
-        for text in ["Tiếng Việt: ơ ư ă đ", "Ελληνικά", "Кириллица"] {
-            for f in Font::ALL {
-                assert!(f.shape(text).glyphs.iter().all(|g| g.id != 0), "{f:?} {text}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_missing_character_is_the_box_and_keeps_its_text() {
-        let glyphs = Font::Regular.shape("a漢b").glyphs;
-        assert_eq!(glyphs[1].id, 0);
-        let texts: Vec<&str> = glyphs.iter().map(|g| g.text.as_str()).collect();
-        assert_eq!(texts, ["a", "漢", "b"]);
-    }
-
-    #[test]
-    fn a_cluster_of_glyphs_shows_its_text_once() {
-        // e and a combining circumflex and acute: one character's worth of
-        // text, however many glyphs set it.
-        let glyphs = Font::Regular.shape("e\u{302}\u{301}x").glyphs;
-        let texts: String = glyphs.iter().map(|g| g.text.as_str()).collect();
-        assert_eq!(texts, "e\u{302}\u{301}x");
-        assert!(glyphs.iter().all(|g| g.id != 0));
-    }
-
-    #[test]
-    fn the_box_shows_the_replacement_character() {
-        let mut used = Used::default();
-        for g in &Font::Regular.shape("漢字").glyphs {
-            assert_eq!(used.code(Font::Regular, g), 0);
-        }
-        assert_eq!(used.files()[0].text, [(0, "\u{fffd}".to_owned())]);
-    }
-
-    #[test]
-    fn numbers_glyphs_for_the_subset_from_zero() {
-        let mut used = Used::default();
-        let shaped = Font::Regular.shape("abba");
-        let codes: Vec<u16> = shaped.glyphs.iter().map(|g| used.code(Font::Regular, g)).collect();
-        assert_eq!(codes, [1, 2, 2, 1], "0 is the missing-glyph box");
-        let files = used.files();
-        assert_eq!(files.len(), 1);
-        let file = &files[0];
-        assert!(file.name.ends_with("+STIXTwoText-Regular"));
-        assert_eq!(file.name.find('+'), Some(6));
-        assert_eq!(file.widths.len(), 3);
-        assert_eq!(file.text, [(1, "a".to_owned()), (2, "b".to_owned())]);
-        assert!(file.data.len() < Font::Regular.data().len() / 10, "{} bytes", file.data.len());
+    fn encodes_windows_1252() {
+        assert_eq!(encode('A'), b'A');
+        assert_eq!(encode('é'), 0xe9);
+        assert_eq!(encode('“'), 0x93);
+        assert_eq!(encode('—'), 0x97);
+        assert_eq!(encode('\u{a0}'), b' ');
+        assert_eq!(encode('ư'), b'?');
+        assert_eq!(encode('\t'), b'?');
     }
 }

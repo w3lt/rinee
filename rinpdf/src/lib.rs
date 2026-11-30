@@ -2,11 +2,10 @@
 //!
 //! It sets a [`doc::Document`]: blocks of styled text, numbered and
 //! resolved by whatever read the source (rinee-core, for Rin). Text is set
-//! in STIX Two Text and Noto Sans Mono, bundled with rinpdf, shaped and
-//! kerned; a PDF embeds the glyphs it uses. They cover Latin (Vietnamese
-//! included), Greek and Cyrillic; a character they lack shows as a box.
-//! Images and formulas are not drawn yet: a figure shows its path and
-//! caption, and a formula is set as written.
+//! in PDF's standard Times and Courier, so no font is embedded; they hold
+//! the characters of Windows-1252, and others show as `?`. Images and
+//! formulas are not drawn yet: a figure shows its path and caption, and a
+//! formula is set as written.
 
 pub mod doc;
 mod font;
@@ -73,15 +72,6 @@ mod tests {
         assert!(text.contains("/MediaBox [0 0 612 792]"));
         assert!(text.contains("/Count 2"), "the page break starts a second page");
         assert!(text.contains("/URI <68747470"), "the link is clickable");
-    }
-
-    #[test]
-    fn embeds_the_glyphs_it_uses_and_their_text() {
-        let doc = Document { blocks: vec![Block::Paragraph(text("Tiếng Việt"))], ..Document::default() };
-        let pdf = String::from_utf8_lossy(&pdf(&doc)).into_owned();
-        assert_eq!(pdf.matches("/FontFile2").count(), 1, "the text and page number are in one face");
-        assert!(pdf.contains("+STIXTwoText-Regular /Encoding /Identity-H"));
-        assert!(pdf.contains("<1EBF>"), "ế copies as itself");
     }
 
     #[test]

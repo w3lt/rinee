@@ -3,8 +3,8 @@
 use std::fmt::Write as _;
 
 use crate::doc::{Align, Block, Document, Inline, Paper, Table};
-use crate::font::{Font, Shaped, Used};
-use crate::pdf::{self, FontFile, Info, Link, Page, hex, num};
+use crate::font::Font;
+use crate::pdf::{self, Info, Link, Page, num, shown};
 
 /// A4 and US Letter, in points.
 const A4: (f32, f32) = (595.28, 841.89);
@@ -44,8 +44,7 @@ pub fn document(doc: &Document) -> Vec<u8> {
     l.blocks(&doc.blocks);
     l.notes(&doc.notes);
     let info = Info { title: doc.title.clone(), author: doc.author.clone() };
-    let (pages, fonts) = l.finish();
-    pdf::write(&pages, &fonts, size, &info)
+    pdf::write(&l.finish(), size, &info)
 }
 
 /// How a run of text is set.
@@ -73,28 +72,10 @@ impl Style {
     }
 }
 
-/// Text in one style, and the glyphs that set it.
-#[derive(Clone, Debug, PartialEq)]
-struct Run {
-    text: String,
-    glyphs: Shaped,
-    style: Style,
-}
-
-impl Run {
-    fn new(text: &str, style: &Style) -> Self {
-        Self { text: text.to_owned(), glyphs: style.font.shape(text), style: style.clone() }
-    }
-
-    fn width(&self) -> f32 {
-        self.glyphs.width(self.style.size)
-    }
-}
-
-/// Text that stays on one line: runs in their styles with no space between.
+/// Text that stays on one line: parts in their styles with no space between.
 #[derive(Clone, Debug, PartialEq)]
 struct Word {
-    parts: Vec<Run>,
+    parts: Vec<(String, Style)>,
     width: f32,
     /// The width of the space before it; it goes away at a line's start.
     space: f32,
@@ -132,16 +113,18 @@ impl Words {
     }
 
     fn push(&mut self, text: &str, style: &Style) {
-        let run = Run::new(text, style);
-        let width = run.width();
+        let width = style.font.width(text, style.size);
         match self.out.last_mut() {
             Some(last) if self.space.is_none() && !self.newline => {
-                last.parts.push(run);
+                last.parts.push((text.to_owned(), style.clone()));
                 last.width += width;
             }
-            _ => {
-                self.out.push(Word { parts: vec![run], width, space: self.space.unwrap_or(0.0), newline: self.newline })
-            }
+            _ => self.out.push(Word {
+                parts: vec![(text.to_owned(), style.clone())],
+                width,
+                space: self.space.unwrap_or(0.0),
+                newline: self.newline,
+            }),
         }
         self.space = None;
         self.newline = false;
@@ -194,8 +177,6 @@ struct Layout {
     marker: Option<(Vec<Word>, f32)>,
     /// Whether paragraphs are in a tight list's item: no space after them.
     tight: bool,
-    /// The glyphs drawn so far, for the fonts to embed.
-    used: Used,
 }
 
 impl Layout {
@@ -210,7 +191,6 @@ impl Layout {
             decos: Vec::new(),
             marker: None,
             tight: false,
-            used: Used::default(),
         }
     }
 
@@ -227,10 +207,9 @@ impl Layout {
         self.y = self.top();
     }
 
-    /// The pages, and the fonts they show.
-    fn finish(mut self) -> (Vec<Page>, Vec<FontFile>) {
+    fn finish(mut self) -> Vec<Page> {
         self.new_page();
-        (self.pages, self.used.files())
+        self.pages
     }
 
     /// Takes `h` points of the page for a line or a box, starting a page
@@ -485,7 +464,7 @@ impl Layout {
         let empty: &[Word] = &[];
         let mut baseline = self.y;
         for line in if lines.is_empty() { vec![empty] } else { lines } {
-            let biggest = line.iter().flat_map(|w| &w.parts).map(|r| r.style.size).fold(size, f32::max);
+            let biggest = line.iter().flat_map(|w| &w.parts).map(|(_, s)| s.size).fold(size, f32::max);
             let h = biggest * LEADING;
             let top = self.advance(h);
             baseline = top - h + biggest * 0.3;
@@ -512,59 +491,30 @@ impl Layout {
             if i > 0 {
                 x += w.space;
             }
-            for run in &w.parts {
-                x += self.draw_run(run, x, baseline);
+            for (text, style) in &w.parts {
+                x += self.draw_text(text, style, x, baseline);
             }
         }
     }
 
-    /// Draws `run` with its baseline at `y`; returns its width.
-    fn draw_run(&mut self, run: &Run, x: f32, y: f32) -> f32 {
-        let style = &run.style;
+    /// Draws `text` with its baseline at `y`; returns its width.
+    fn draw_text(&mut self, text: &str, style: &Style, x: f32, y: f32) -> f32 {
         let size = style.size;
-        let width = run.width();
+        let width = style.font.width(text, size);
         let y = y + style.rise;
         if let Some(bg) = style.background {
             self.rect(x, y - size * 0.25, width, size * 1.15, bg);
         }
-        let font = style.font;
-        let content = &mut self.page.content;
-        let _ = write!(content, "{} rg BT /{} {} Tf", rgb(style.color.unwrap_or_default()), font.resource(), num(size));
-        // Glyphs are shown in runs, each from where shaping puts it: the
-        // font's own widths, adjusted by kerning. One drawn off its place,
-        // like a combining mark, is shown on its own.
-        let mut shown = Vec::new();
-        let mut pen = x;
-        let mut open = false;
-        for g in &run.glyphs.glyphs {
-            let code = self.used.code(font, g).to_be_bytes();
-            if g.offset == (0.0, 0.0) {
-                if !open {
-                    let _ = write!(content, " 1 0 0 1 {} {} Tm [", num(pen), num(y));
-                    open = true;
-                }
-                shown.extend(code);
-                let kern = font.advance(g.id) - g.advance;
-                if kern.abs() >= 0.005 {
-                    flush(content, &mut shown);
-                    content.push_str(&num(kern));
-                }
-            } else {
-                if open {
-                    flush(content, &mut shown);
-                    content.push_str("] TJ");
-                    open = false;
-                }
-                let (dx, dy) = (g.offset.0 * size / 1000.0, g.offset.1 * size / 1000.0);
-                let _ = write!(content, " 1 0 0 1 {} {} Tm {} Tj", num(pen + dx), num(y + dy), hex(&code));
-            }
-            pen += g.advance * size / 1000.0;
-        }
-        if open {
-            flush(content, &mut shown);
-            content.push_str("] TJ");
-        }
-        content.push_str(" ET\n");
+        let _ = writeln!(
+            self.page.content,
+            "{} rg BT /{} {} Tf 1 0 0 1 {} {} Tm {} Tj ET",
+            rgb(style.color.unwrap_or_default()),
+            style.font.resource(),
+            num(size),
+            num(x),
+            num(y),
+            shown(text)
+        );
         if style.strike {
             let color = rgb(style.color.unwrap_or_default());
             let y = num(y + size * 0.3);
@@ -617,18 +567,14 @@ fn inlines(inlines: &[Inline], style: &Style, out: &mut Words) {
     }
 }
 
-/// Writes the glyph numbers in `shown`, if any, as a string to show.
-fn flush(content: &mut String, shown: &mut Vec<u8>) {
-    if !shown.is_empty() {
-        content.push_str(&hex(shown));
-        shown.clear();
-    }
-}
-
 /// `text` in `style` as one word.
 fn word(text: &str, style: Style) -> Word {
-    let run = Run::new(text, &style);
-    Word { width: run.width(), parts: vec![run], space: 0.0, newline: false }
+    Word {
+        width: style.font.width(text, style.size),
+        parts: vec![(text.to_owned(), style)],
+        space: 0.0,
+        newline: false,
+    }
 }
 
 /// A color as PDF color components.
@@ -647,13 +593,13 @@ mod tests {
     }
 
     fn texts(lines: &[&[Word]]) -> Vec<String> {
-        let line = |l: &[Word]| l.iter().map(|w| w.parts[0].text.clone()).collect::<Vec<_>>().join(" ");
+        let line = |l: &[Word]| l.iter().map(|w| w.parts[0].0.clone()).collect::<Vec<_>>().join(" ");
         lines.iter().map(|l| line(l)).collect()
     }
 
     #[test]
     fn wraps_words_to_the_width() {
-        // Noto Sans Mono at 10 points: 6 points a character.
+        // Courier at 10 points: 6 points a character.
         let w = words("aaa bbb ccc dddddddddd");
         assert_eq!(texts(&wrap(&w, 45.0)), ["aaa bbb", "ccc", "dddddddddd"]);
         assert_eq!(texts(&wrap(&w, 1000.0)), ["aaa bbb ccc dddddddddd"]);
