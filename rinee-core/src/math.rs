@@ -253,6 +253,14 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
                 },
                 Structure::Accent(accent) => Math::Accent { accent, base: Box::new(only()?) },
                 Structure::Sqrt => Math::Radical { index: None, body: Box::new(only()?) },
+                // rinpdf's spaces are in eighteenths of an em.
+                Structure::Gap => match rows.as_slice() {
+                    [row] => match row.as_slice() {
+                        [Expr { kind: ExprKind::Number(n), .. }] => Math::Space(n.parse::<f32>().ok()? * 18.0),
+                        _ => return None,
+                    },
+                    _ => return None,
+                },
                 Structure::Root => match rows.as_slice() {
                     [row] => match row.as_slice() {
                         [n, x] => Math::Radical { index: Some(Box::new(pdf(n)?)), body: Box::new(pdf(x)?) },
@@ -434,5 +442,8 @@ mod tests {
             "(n¦k)+(1; 2)+(a, b; c, d)+{1, x>0; 0"
         );
         assert_eq!(text("@sum_(i=1)^n i + @int_0^1 x @dx"), "∑_(i=1)^ni+∫_0^1x dx");
+        // A gap is as wide as it says, in em; text keeps its spaces.
+        let Formula::Set(Math::Row(row)) = to_pdf("@gap(1.5) \" if \"", false) else { panic!() };
+        assert_eq!(row, [Math::Space(27.0), Math::Text(" if ".into())]);
     }
 }

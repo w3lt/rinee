@@ -18,7 +18,8 @@ between them.
 - **Parentheses always show.** `(…)` is drawn; `@(…)` groups without being
   drawn.
 - **Whitespace is not syntax.** It separates tokens (`@pi r`) and nothing
-  more; adding or removing it never changes the structure.
+  more; adding or removing it never changes the structure or the spacing.
+  A space to draw is written: `@gap(1)`, or inside text.
 
 ## Tokens
 
@@ -31,7 +32,7 @@ Tokens are read left to right, longest first.
 | Name | `@alpha`, `@sqrt`, `@dx` | `@` and ASCII letters; case matters |
 | Group | `@(` … `)` | an invisible group |
 | Brackets | `(` `[` `{` … `)` `]` `}` | drawn; any opening closes with any closing, so `[0, 1)` works |
-| Text | `"if"` | upright text, as written; `\"` and `\\` inside |
+| Text | `"if"` | upright text, as written, its spaces kept, at its ends too; `\"` and `\\` inside |
 | Escape | `\` and an ASCII punctuation character | that character, with no meaning: `\\`, `\^`, `\_`, `\@`, `\"`, `\$`, `\/`, `\{` … |
 | Operators | `+ - * = < > <= >= != \| : -> <- <-> => <=>` | see below |
 | Marks | `/ ^ _ ' ! , ;` | fraction, scripts, prime, factorial, separators |
@@ -173,6 +174,7 @@ drawn. Arguments may span lines in display math.
 | `@hat(x)` `@bar(x)` `@tilde(x)` `@dot(x)` `@ddot(x)` `@arrow(x)` | 1 | accents |
 | `@bold(x)` `@bb(x)` `@cal(x)` `@frak(x)` | 1 | bold, double-struck (ℝ), calligraphic, fraktur |
 | `@d(x)` | 1 | differential |
+| `@gap(n)` | a number | a space n em wide: `"if" @gap(1) x` |
 
 A structure name without `(…)` is an error that shows how to write it.
 
@@ -245,6 +247,7 @@ source it concerns, and many say what to write instead.
 | an empty group `@()` | error |
 | an unknown name | error |
 | a structure without `(…)`, or with the wrong number of arguments | error |
+| `@gap` with anything but one number | error |
 | rows of `@mat` of unequal length; a `@cases` row of more than 2 | error |
 | `;` outside `@mat` and `@cases` | error |
 | a missing operand (`a +`, `x^`, `/2`) | error |
@@ -358,6 +361,13 @@ f() ⟶ (juxt f (fence "(" ")"))
 a+b) ⟶ error: unmatched `)`
 x "if" x >= 0 ⟶ ((juxt x "if" x) >= 0)
 v_"max" ⟶ (sub v "max")
+"if " x ⟶ (juxt "if " x)
+1, @gap(1) "if" x > 0 ⟶ (1 , ((juxt (call @gap 1) "if" x) > 0))
+@gap(0.5) ⟶ (call @gap 0.5)
+@gap(-1) ⟶ error: `@gap` takes a width in em: one number, such as `1` or `0.5`; help: write `@gap(1)`
+@gap(x) ⟶ error: `@gap` takes a width in em: one number, such as `1` or `0.5`; help: write `@gap(1)`
+@gap(1, 2) ⟶ error: `@gap` takes a width in em: one number, such as `1` or `0.5`; help: write `@gap(1)`
+@gap ⟶ error: `@gap` takes arguments; help: write `@gap(1)`
 "say \"hi\"" ⟶ "say \"hi\""
 "a ⟶ error: unclosed text
 @foo ⟶ error: unknown name `@foo`

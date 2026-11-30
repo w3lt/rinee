@@ -539,6 +539,13 @@ fn check_args(s: Structure, name: &str, rows: &[Vec<Expr>], span: &Span) -> Opti
         Structure::Cases => (rows.is_empty() || rows.iter().any(|r| r.is_empty() || r.len() > 2))
             .then(|| Diagnostic::error(span.clone(), "a row of `@cases` holds a value and a condition")),
         _ if rows.len() > 1 => Some(semi()),
+        Structure::Gap => match rows.first().map(Vec::as_slice) {
+            Some([Expr { kind: ExprKind::Number(_), .. }]) => None,
+            _ => Some(
+                Diagnostic::error(span.clone(), "`@gap` takes a width in em: one number, such as `1` or `0.5`")
+                    .help(usage()),
+            ),
+        },
         Structure::Vec => rows
             .first()
             .is_none_or(Vec::is_empty)

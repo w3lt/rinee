@@ -50,6 +50,8 @@ pub enum Structure {
     Accent(char),
     Style(Style),
     Differential,
+    /// A horizontal space, its width in em the argument: a number.
+    Gap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +71,7 @@ impl Structure {
             Self::Vec => "a, b, c",
             Self::Mat => "a, b; c, d",
             Self::Cases => "value, condition; value, condition",
+            Self::Gap => "1",
             _ => "x",
         };
         format!("@{name}({args})")
@@ -325,6 +328,7 @@ pub const NAMED: &[Entry] = entries![
     "cal" "" Structure(Structure::Style(Style::Calligraphic)),
     "frak" "" Structure(Structure::Style(Style::Fraktur)),
     "d" "" Structure(Structure::Differential),
+    "gap" "" Structure(Structure::Gap),
 ];
 
 /// The entry `@name` names. `@dx`-style shorthands are not entries.
