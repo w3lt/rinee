@@ -8,7 +8,12 @@ use crate::color::Color;
 /// Parses a Rin document. Line endings must be `\n`.
 pub fn parse(src: &str) -> Document {
     let doc = rinc::parse(src);
-    Document { front_matter: doc.front_matter, blocks: blocks(doc.blocks), diagnostics: doc.diagnostics }
+    Document {
+        front_matter: doc.front_matter,
+        blocks: blocks(doc.blocks),
+        labels: doc.labels,
+        diagnostics: doc.diagnostics,
+    }
 }
 
 /// `path`, a file's path, as an address Rin reads: `%`, whitespace,

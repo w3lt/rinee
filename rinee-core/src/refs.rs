@@ -24,9 +24,6 @@ pub struct Numbering {
     /// span starts at: "1.2" for a heading, "Table 1", "Figure 3", "(2)" for
     /// an equation, "Theorem 1".
     pub blocks: BTreeMap<usize, String>,
-    /// Whether the front matter names a bibliography, so that an `@key`
-    /// matching no label cites one of its entries.
-    pub cites: bool,
     /// Each footnote's number, counted in reading order as the PDF counts
     /// them (0 for one nothing the PDF shows refers to), and its text.
     pub footnotes: HashMap<String, (usize, String)>,
@@ -48,13 +45,12 @@ pub fn numbering(doc: &Document) -> Numbering {
     let top = usize::from(top_heading_level(doc));
     let mut c = Counters { numbered, top, words: crate::locale::of(doc), ..Counters::default() };
     c.walk(&doc.blocks);
-    c.out.cites = doc.front_matter.as_ref().and_then(|f| f.get("bibliography")).is_some_and(|v| !v.trim().is_empty());
-    // The walk that finds citations meets the footnotes as the PDF does.
-    let mut cited = Cited::new(&c.out);
-    cited.collect(&doc.blocks);
-    cited.blocks(&doc.blocks);
-    let number = |id: &str| cited.visited.iter().position(|&v| v == id).map_or(0, |i| i + 1);
-    let written = (cited.notes.iter()).map(|(&id, &blocks)| (id, crate::ast::readable_blocks(blocks)));
+    // Footnotes are numbered as the PDF meets them.
+    let mut notes = Notes::default();
+    notes.collect(&doc.blocks);
+    notes.blocks(&doc.blocks);
+    let number = |id: &str| notes.visited.iter().position(|&v| v == id).map_or(0, |i| i + 1);
+    let written = (notes.notes.iter()).map(|(&id, &blocks)| (id, crate::ast::readable_blocks(blocks)));
     let footnotes = written.map(|(id, text)| (id.to_owned(), (number(id), text))).collect();
     c.out.footnotes = footnotes;
     c.out
@@ -70,34 +66,15 @@ fn top_heading_level(doc: &Document) -> u8 {
     levels.min().unwrap_or(1).max(1)
 }
 
-/// The keys the document cites from its bibliography, each time it cites
-/// them, in the order they stand: `@key`s that are no label. Empty without
-/// a bibliography.
-pub fn citation_keys(doc: &Document) -> Vec<String> {
-    let numbering = numbering(doc);
-    if !numbering.cites {
-        return Vec::new();
-    }
-    let mut c = Cited::new(&numbering);
-    c.collect(&doc.blocks);
-    c.blocks(&doc.blocks);
-    c.out
-}
-
 /// Walks the text as the PDF reads it: a footnote where it is referenced
 /// (the first time), not where it is defined.
-struct Cited<'a> {
-    numbering: &'a Numbering,
+#[derive(Default)]
+struct Notes<'a> {
     notes: HashMap<&'a str, &'a [Block]>,
     visited: Vec<&'a str>,
-    out: Vec<String>,
 }
 
-impl<'a> Cited<'a> {
-    fn new(numbering: &'a Numbering) -> Self {
-        Self { numbering, notes: HashMap::new(), visited: Vec::new(), out: Vec::new() }
-    }
-
+impl<'a> Notes<'a> {
     fn collect(&mut self, blocks: &'a [Block]) {
         for b in blocks {
             match &b.kind {
@@ -146,7 +123,6 @@ impl<'a> Cited<'a> {
     fn inlines(&mut self, inlines: &'a [Inline]) {
         for i in inlines {
             match &i.kind {
-                InlineKind::Ref(label) if !self.numbering.targets.contains_key(label) => self.out.push(label.clone()),
                 InlineKind::FootnoteRef(id) => {
                     if let Some(&note) = self.notes.get(id.as_str())
                         && !self.visited.contains(&id.as_str())
@@ -163,18 +139,11 @@ impl<'a> Cited<'a> {
 
 /// Labels to complete `prefix` with, and how each reads: those starting
 /// with it first, then those containing it, ignoring case.
-/// Bibliography keys in `cites` (key, how the entry reads) are offered too,
-/// unless a label has the same name.
-pub fn suggestions(
-    targets: &HashMap<String, Target>,
-    cites: &[(String, String)],
-    prefix: &str,
-) -> Vec<(String, String)> {
+pub fn suggestions(targets: &HashMap<String, Target>, prefix: &str) -> Vec<(String, String)> {
     let prefix = prefix.to_ascii_lowercase();
-    let labels = targets.iter().map(|(l, t)| (l, &t.text));
-    let keys = cites.iter().filter(|(k, _)| !targets.contains_key(k)).map(|(k, d)| (k, d));
-    let mut found: Vec<(bool, &String, &String)> = labels
-        .chain(keys)
+    let mut found: Vec<(bool, &String, &String)> = targets
+        .iter()
+        .map(|(l, t)| (l, &t.text))
         .filter_map(|(label, reads)| {
             let l = label.to_ascii_lowercase();
             if l.starts_with(&prefix) {
@@ -303,25 +272,6 @@ mod tests {
         - ![In a list](y.png){#fig-b}\n";
 
     #[test]
-    fn citations_are_listed_in_order() {
-        let doc = crate::parse(
-            "---\nbibliography: r.bib\n---\n# A {#sec-a}\n\n**See @b** and @sec-a.\n\n\
-             - @a[^n]\n\n| x |\n|---|\n| @b |\n\n[^n]: Also @c.\n\n[^u]: Unused @d.\n",
-        );
-        // A footnote's citations count where it is referenced, as in the PDF;
-        // an unreferenced footnote cites nothing.
-        assert_eq!(citation_keys(&doc), ["b", "a", "c", "b"]);
-        assert!(citation_keys(&crate::parse("See @b.")).is_empty());
-    }
-
-    #[test]
-    fn a_bibliography_turns_on_citations() {
-        assert!(numbering(&crate::parse("---\nbibliography: refs.bib\n---\nx")).cites);
-        assert!(!numbering(&crate::parse("---\nbibliography:\n---\nx")).cites);
-        assert!(!numbering(&crate::parse(DOC)).cites);
-    }
-
-    #[test]
     fn numbers_like_the_pdf() {
         assert_eq!(text(DOC, "sec-intro").as_deref(), Some("Section 1"));
         assert_eq!(text(DOC, "sec-sub").as_deref(), Some("Section 1.1"));
@@ -379,17 +329,11 @@ mod tests {
     #[test]
     fn suggests_labels_starting_with_then_containing() {
         let t = targets(&parse(DOC));
-        let s = suggestions(&t, &[], "THM");
+        let s = suggestions(&t, "THM");
         assert_eq!(s, [("thm-a".into(), "Theorem 1".into()), ("thm-b".into(), "Theorem 2".into())]);
-        let a: Vec<String> = suggestions(&t, &[], "-a").into_iter().map(|(l, _)| l).collect();
+        let a: Vec<String> = suggestions(&t, "-a").into_iter().map(|(l, _)| l).collect();
         assert_eq!(a, ["eq-a", "fig-a", "lem-a", "tbl-a", "thm-a"]);
-        assert_eq!(suggestions(&t, &[], "").len(), t.len());
-        // Bibliography keys come too, but a label wins over a key of its name.
-        let cites =
-            [("thm-a", "Not this"), ("thmison:99", "Thmison 1999 · T")].map(|(k, d)| (k.to_owned(), d.to_owned()));
-        let s = suggestions(&t, &cites, "thm");
-        assert!(s.contains(&("thmison:99".to_owned(), "Thmison 1999 · T".to_owned())), "{s:?}");
-        assert!(!s.iter().any(|(_, r)| r == "Not this"), "{s:?}");
+        assert_eq!(suggestions(&t, "").len(), t.len());
     }
 
     #[test]

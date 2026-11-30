@@ -14,9 +14,10 @@ pub fn parse(src: &str) -> Document {
     let lines = split_lines(src);
     let (front_matter, first) = front_matter(&lines);
     let blocks = Parser { src }.blocks(&lines[first..]);
+    let labels = crate::labels::labels(src, &blocks);
     let mut diagnostics = crate::formulas::diagnostics(&blocks);
     diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
-    Document { front_matter, blocks, diagnostics }
+    Document { front_matter, blocks, labels, diagnostics }
 }
 
 #[derive(Clone, Copy, Debug)]

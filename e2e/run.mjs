@@ -468,13 +468,6 @@ try {
     await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 0);
     await expectEq("document.querySelector('.ref.missing').textContent", "@nope");
   }, "---\nnumbering: true\n---\n# A {#sec-a}\n\nSee @sec-a and @nope.|");
-  {
-    const doc = "---\nbibliography: refs.bib\n---\nAs @knuth:84 shows.|";
-    await test("with a bibliography an unknown key is a citation", doc, async () => {
-      await expectEq("document.querySelectorAll('.ref.missing').length", 0);
-      await expectEq("document.querySelector('.ref').textContent", "@knuth:84");
-    }, doc);
-  }
   await test("a reference shows its label at the caret", "# A {#sec-a}\n\nSee @sec-a|.", async () => {
     await expectEq("getComputedStyle(document.querySelector('.ref[data-ref]'), '::before').content", "none");
     await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 1);

@@ -59,8 +59,7 @@ use Insert › Image:
 # Structure {#sec-structure}
 
 Label a heading, table, figure or equation with `{#label}`, then refer to it
-with `@label`: @sec-math, @tbl-speed. Typing `@` suggests labels
-and bibliography keys.
+with `@label`: @sec-math, @tbl-speed. Typing `@` suggests labels.
 
 ::: tip Callouts
 `::: note`, `tip`, `warning`, `important` and `caution` boxes take an optional title.
@@ -87,9 +86,7 @@ Footnotes go anywhere[^where].
 # The document {#sec-document}
 
 Front matter between `---` lines sets `title`, `subtitle`, `author`,
-`date`, `toc`, `numbering`, `paper`, `lang`, `font` and `fontsize`. With
-`bibliography: refs.bib`, an `@key` matching no label names an entry of
-that file; the PDF writes it as `@key` for now.
+`date`, `toc`, `numbering`, `paper`, `lang`, `font` and `fontsize`.
 
 `\newpage` on a line of its own starts a new page in the PDF, as here:
 

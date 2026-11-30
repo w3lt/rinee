@@ -59,9 +59,7 @@ biggest heading used, so a document of `##` headings starts at 1),
 "Tabelle 1" in the editor and the PDF alike), `font` (a font family's name: for the PDF, from a
 `fonts` folder beside the document or the fonts installed; the export fails, saying why, if it isn't found,
 its license forbids embedding, or it lacks a face the document uses, such as bold for headings; the editor sets
-formulas' text in it too, or in STIX Two Text if it can't be used), `fontsize` (e.g. `11pt`), `bibliography` (a BibTeX `.bib` or
-Hayagriva `.yml` file beside the document: an `@key` matching no label then names
-one of its entries, and reads `@key` in the PDF for now).
+formulas' text in it too, or in STIX Two Text if it can't be used), `fontsize` (e.g. `11pt`).
 
 ```rin
 ---
@@ -124,7 +122,7 @@ By @thm-conv and @eq-geom, the series converges.
 - Code blocks are highlighted for Rust, Python, JavaScript/TypeScript, C-family languages, Go, Java, shell, SQL, R, MATLAB/Octave, Julia, JSON, Mermaid, YAML and TOML, in the editor.
 - Paste a screenshot, drop image files or use **Insert › Image…** (⇧⌘I) to add figures. They are stored in an `assets` folder next to the document (files already beside it are linked in place). Dropping a `.rin` document opens it.
 - **⌘P** prints the document as its PDF, so the pages match the export.
-- **⌘⇧E** exports to PDF; **⌘⌥E** exports again to the same file without asking. The PDF is set in STIX Two Text and Noto Sans Mono, its formulas in STIX Two Math, with Noto Serif CJK (Japanese forms) for Chinese, Japanese and Korean; rinee embeds them. They cover Latin (Vietnamese included), Greek, Cyrillic and CJK; a character none has shows as a box. Figures show their PNG or JPEG image, found beside the document, at their set `width` or `height` (other images show their path). The front matter's `font` sets the text instead of STIX Two Text (see above), and `fontsize`, `lang`, `abstract` and `toc` are followed. Formulas are typeset in STIX Two Math, their quoted text in the text's font. The bibliography isn't yet: citations read `@key`.
+- **⌘⇧E** exports to PDF; **⌘⌥E** exports again to the same file without asking. The PDF is set in STIX Two Text and Noto Sans Mono, its formulas in STIX Two Math, with Noto Serif CJK (Japanese forms) for Chinese, Japanese and Korean; rinee embeds them. They cover Latin (Vietnamese included), Greek, Cyrillic and CJK; a character none has shows as a box. Figures show their PNG or JPEG image, found beside the document, at their set `width` or `height` (other images show their path). The front matter's `font` sets the text instead of STIX Two Text (see above), and `fontsize`, `lang`, `abstract` and `toc` are followed. Formulas are typeset in STIX Two Math, their quoted text in the text's font.
 - A document with errors isn't exported or printed: rinee lists each error with its line instead. Warnings are listed too, but the PDF is made. While you write, the status bar counts the errors and warnings; click the count to select the next one and see what is wrong.
 - Saving or exporting a document that has no file yet offers its `title`, or else its first heading, as the file name.
 - rinee opens and saves Rin documents, `.rin` files, and no other kind.

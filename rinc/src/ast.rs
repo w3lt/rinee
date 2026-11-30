@@ -16,9 +16,19 @@ pub type Span = Range<usize>;
 pub struct Document {
     pub front_matter: Option<FrontMatter>,
     pub blocks: Vec<Block>,
+    /// Every label the document gives, in source order.
+    pub labels: Vec<Label>,
     /// What parsing found wrong, in source order. The tree is still the
     /// best reading of the source.
     pub diagnostics: Vec<Diagnostic>,
+}
+
+/// A label as written: `{#name}`, or `#name` in an image's braces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Label {
+    pub name: String,
+    /// Source range of the `{#name}` or `#name`.
+    pub span: Span,
 }
 
 /// `---`, `key: value` lines, then `---` (or `...`), opening the document.
@@ -283,7 +293,7 @@ pub enum InlineKind {
         attrs: Vec<(String, String)>,
         id: Option<String>,
     },
-    /// `@label`: a cross-reference or a citation.
+    /// `@label`: a cross-reference.
     Ref(String),
     /// `[^id]`
     FootnoteRef(String),

@@ -755,7 +755,7 @@ impl Editor {
             // numbers are part of each piece's cache key.)
             let (new, old) = (&numbering.footnotes, &self.numbering.footnotes);
             let renumbered = new.len() != old.len() || new.iter().any(|(k, v)| old.get(k).map(|o| o.0) != Some(v.0));
-            if numbering.targets != self.numbering.targets || numbering.cites != self.numbering.cites || renumbered {
+            if numbering.targets != self.numbering.targets || renumbered {
                 self.piece_cache.clear();
             } else if numbering.footnotes != self.numbering.footnotes {
                 // Only a note's text changed: redraw what refers to notes.
@@ -1071,7 +1071,7 @@ impl Editor {
         let text = self.buf.text();
         let found = sel.is_empty().then(|| {
             let reference = edit::reference_prefix(text, &self.doc, sel.head).map(|r| {
-                let items = refs::suggestions(&self.numbering.targets, &[], &text[r.clone()]);
+                let items = refs::suggestions(&self.numbering.targets, &text[r.clone()]);
                 (r, items)
             });
             // After `](#`, the headings a link can go to.
@@ -1585,8 +1585,6 @@ impl Resources for Lookup<'_> {
     fn reference(&self, label: &str) -> RefTarget {
         match self.numbering.targets.get(label) {
             Some(t) => RefTarget::Text(t.text.clone()),
-            // A citation.
-            None if self.numbering.cites => RefTarget::Unknown,
             None => RefTarget::Missing,
         }
     }

@@ -42,7 +42,7 @@
 //! | Color | `{red}text{/}` (a CSS color name) or `{#e03e3e}…{/}` (`#rrggbb`, or `#rrggbbaa`); `{bg:yellow}…{/}` for a background |
 //! | Links | `[text](url)` or `[text](url "title")`; `<https://…>` or `<name@domain>` for an address as its own text |
 //! | Images | `![alt](url "title"){width=60% #fig-label}`, the title and braces optional |
-//! | References | `@label` to a label, or to a bibliography key |
+//! | References | `@label` to a label |
 //! | Footnote references | `[^id]` |
 //! | Line breaks | `\` ending a line |
 //! | Escapes | `\` before any ASCII punctuation |
@@ -58,6 +58,7 @@ pub mod color;
 mod diagnostic;
 mod formulas;
 pub mod inline;
+mod labels;
 pub mod math;
 
 pub use block::parse;
