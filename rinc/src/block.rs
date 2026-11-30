@@ -230,7 +230,7 @@ impl<'a> Parser<'a> {
         let segments: Vec<Span> = lines[i..last].iter().map(|l| l.start..l.end()).collect();
         let text = segments.iter().map(|s| &self.src[s.clone()]).collect::<Vec<_>>().join("\n");
         let map = inline::Mapper::new(&segments);
-        let parsed = crate::args::parse(&text, "@source".len());
+        let parsed = crate::args::parse(&text, "@source".len(), false);
         let mut report = |d: Diagnostic| self.report(Diagnostic { span: map.span(&d.span), ..d });
         parsed.diagnostics.into_iter().for_each(&mut report);
         let opening = 0.."@source(".len();
@@ -250,7 +250,7 @@ impl<'a> Parser<'a> {
                 (last, lines[last - 1].end())
             }
         };
-        let mut args = parsed.args.into_iter();
+        let mut args = parsed.groups.into_iter().flatten();
         let (id, id_span) = match args.next() {
             Some(Arg { key: None, value: Value { kind: ValueKind::Name(id), span }, .. }) => (id, span),
             first => {

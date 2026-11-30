@@ -1,5 +1,6 @@
 //! Inline parsing: emphasis, code, math, color, links, images, commands
-//! (`@ref(label)`), footnote references, escapes and line breaks.
+//! (`@ref(label)`, `@cite(source)`), footnote references, escapes and line
+//! breaks.
 //!
 //! Every inline has exactly one way to be written, and nothing becomes markup
 //! by guesswork: what isn't written as markup is text.
@@ -10,11 +11,11 @@
 //! mapped back onto the source at the end.
 
 use crate::Diagnostic;
-use crate::ast::{Arg, Inline, InlineKind, Span, Value, ValueKind, plain_text};
+use crate::ast::{Arg, Cited, Inline, InlineKind, Span, Value, ValueKind, plain_text};
 use crate::color::Color;
 
 /// The commands text may hold, as they are written.
-const COMMANDS: &str = "`@ref(label)`";
+const COMMANDS: &str = "`@ref(label)` and `@cite(source)`";
 
 /// The inlines made of `segments` of `src`, and what is wrong in them.
 pub fn parse(src: &str, segments: &[Span]) -> (Vec<Inline>, Vec<Diagnostic>) {
@@ -144,6 +145,12 @@ impl Mapper {
         i.span = self.span(&i.span);
         match &mut i.kind {
             InlineKind::Code { content, .. } | InlineKind::Math { content, .. } => *content = self.span(content),
+            InlineKind::Cite(cited) => {
+                for c in cited {
+                    (c.span, c.source_span) = (self.span(&c.span), self.span(&c.source_span));
+                    c.args.iter_mut().for_each(|a| self.arg(a));
+                }
+            }
             _ => i.children_mut().iter_mut().for_each(|c| self.inline(c)),
         }
     }
@@ -412,6 +419,8 @@ impl Parser<'_> {
         let name = &self.v[i + 1..open];
         let error = match (name, b.get(open)) {
             ("ref", Some(b'(')) => return self.reference(i, open),
+            ("cite", Some(b'(')) => return self.citation(i, open),
+            ("cite", _) => Diagnostic::error(i..open, "`@cite` is written `@cite(source)`"),
             ("ref", _) => Diagnostic::error(i..open, "`@ref` is written `@ref(label)`"),
             ("source", _) => Diagnostic::error(i..open, "`@source(…)` is a block of its own")
                 .help("start a line with it, at the document's start"),
@@ -435,6 +444,52 @@ impl Parser<'_> {
         self.diagnostics.push(error);
         self.text(i..open);
         open
+    }
+
+    /// `@cite(…)`, from `i`, its `(` at `open`: sources separated by `;`,
+    /// each with its `key=value`s after a `,`.
+    fn citation(&mut self, i: usize, open: usize) -> usize {
+        let parsed = crate::args::parse(self.v, open, true);
+        self.diagnostics.extend(parsed.diagnostics);
+        let Some(end) = parsed.end else {
+            self.diagnostics.push(Diagnostic::error(i..open + 1, "`@cite(` isn't closed").help("end it with `)`"));
+            self.text(i..open + 1);
+            return open + 1;
+        };
+        let mut cited = Vec::new();
+        for group in parsed.groups {
+            let span = group.first().map_or(open, |a| a.span.start)..group.last().map_or(open, |a| a.span.end);
+            let mut args = group.into_iter();
+            let (source, source_span) = match args.next() {
+                Some(Arg { key: None, value: Value { kind: ValueKind::Name(id), span }, .. }) => (id, span),
+                first => {
+                    let at = first.map_or(i..end, |a| a.span);
+                    let d = Diagnostic::error(at, "a citation names a source first: `@cite(source, …)`");
+                    self.diagnostics.push(d);
+                    continue;
+                }
+            };
+            let mut keyed: Vec<Arg> = Vec::new();
+            for arg in args {
+                match &arg.key {
+                    None => self.diagnostics.push(Diagnostic::error(arg.span.clone(), "write `key=value`")),
+                    Some(k) if keyed.iter().any(|a| a.key.as_ref() == Some(k)) => {
+                        self.diagnostics.push(Diagnostic::error(arg.span.clone(), format!("`{k}` is set twice")));
+                    }
+                    Some(_) => keyed.push(arg),
+                }
+            }
+            cited.push(Cited { source, source_span, args: keyed, span });
+        }
+        if cited.is_empty() {
+            if !self.diagnostics.iter().any(|d| d.span.start >= i && d.span.end <= end) {
+                self.diagnostics.push(Diagnostic::error(i..end, "a citation names a source: `@cite(source)`"));
+            }
+            self.text(i..end);
+        } else {
+            self.node(InlineKind::Cite(cited), i..end);
+        }
+        end
     }
 
     /// `@ref(label)`, from `i`, its `(` at `open`: a cross-reference.
@@ -664,6 +719,13 @@ mod tests {
                     }
                     Image { url, alt, attrs, id, .. } => format!("<img {url} {alt} {attrs:?} {id:?}>"),
                     Ref(l) => format!("<ref {l}>"),
+                    Cite(cited) => {
+                        let one = |c: &Cited| {
+                            let args = c.args.iter().map(|a| format!(" {}", a.key.as_deref().unwrap_or_default()));
+                            format!("{}{}", c.source, args.collect::<String>())
+                        };
+                        format!("<cite {}>", cited.iter().map(one).collect::<Vec<_>>().join("; "))
+                    }
                     FootnoteRef(id) => format!("<fn {id}>"),
                 }
             })
@@ -752,6 +814,38 @@ mod tests {
     }
 
     #[test]
+    fn citations_name_sources_and_what_they_add() {
+        assert_eq!(
+            p("As @cite(knuth84) and @cite(a, page=\"12\"; b;\nc, chapter=\"3\") show."),
+            "As <cite knuth84> and <cite a page; b; c chapter> show."
+        );
+        let s = "See @cite(a, page=\"2\"; b).";
+        let inlines = parse_one(s);
+        let Inline { kind: InlineKind::Cite(cited), span } = &inlines[1] else { panic!("{inlines:?}") };
+        let span = span.clone();
+        assert_eq!(&s[span], "@cite(a, page=\"2\"; b)");
+        let spans: Vec<(&str, &str)> = cited.iter().map(|c| (&s[c.span.clone()], &s[c.source_span.clone()])).collect();
+        assert_eq!(spans, [("a, page=\"2\"", "a"), ("b", "b")]);
+        assert!(errors(s).is_empty());
+    }
+
+    #[test]
+    fn a_citation_is_well_formed() {
+        assert_eq!(
+            errors("@cite @cite() @cite(page=\"1\"; b, \"x\", page=\"1\", page=\"2\") @cite(a"),
+            [
+                ("@cite", "`@cite` is written `@cite(source)`".into()),
+                ("@cite()", "a citation names a source: `@cite(source)`".into()),
+                ("page=\"1\"", "a citation names a source first: `@cite(source, …)`".into()),
+                ("\"x\"", "write `key=value`".into()),
+                ("page=\"2\"", "`page` is set twice".into()),
+                ("@cite(", "`@cite(` isn't closed; end it with `)`".into()),
+            ]
+        );
+        assert_eq!(p("@cite() and @cite(a"), "@cite() and @cite(a", "left as written");
+    }
+
+    #[test]
     fn a_command_is_called_and_known() {
         assert_eq!(p("@fig-1 and @ref(a b)"), "@fig-1 and @ref(a b)", "left as written");
         assert_eq!(
@@ -763,7 +857,11 @@ mod tests {
                 ),
                 ("@ref", "`@ref` is written `@ref(label)`".into()),
                 ("@ref(a b)", "`a b` isn't a label; a label is letters, digits, `-`, `_`, `:` and `.`".into()),
-                ("@nope", "there is no command `@nope`; text holds `@ref(label)`; write `\\@` for an at sign".into()),
+                (
+                    "@nope",
+                    "there is no command `@nope`; text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign"
+                        .into(),
+                ),
                 ("@ref(", "`@ref(` isn't closed; write `@ref(label)`".into()),
             ]
         );

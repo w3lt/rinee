@@ -194,6 +194,17 @@ fn inline(i: rin::Inline) -> Inline {
         R::Link { url, title, children } => InlineKind::Link { url, title, children: inlines(children) },
         R::Image { url, alt, title, attrs, id } => InlineKind::Image { url, alt, title, attrs, id },
         R::Ref(l) => InlineKind::Ref(l),
+        R::Cite(cited) => InlineKind::Cite(
+            cited
+                .into_iter()
+                .map(|c| Cited {
+                    source: c.source,
+                    source_span: c.source_span,
+                    args: c.args.into_iter().map(arg).collect(),
+                    span: c.span,
+                })
+                .collect(),
+        ),
         R::FootnoteRef(id) => InlineKind::FootnoteRef(id),
     };
     Inline { kind, span: i.span }

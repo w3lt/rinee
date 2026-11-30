@@ -119,6 +119,17 @@ pub enum BlockKind {
     Source(Source),
 }
 
+/// A source a citation names, and what it adds (`page="12"`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cited {
+    pub source: String,
+    pub source_span: Span,
+    /// Every `key=value` after the source.
+    pub args: Vec<Arg>,
+    /// Source range of the source and its arguments.
+    pub span: Span,
+}
+
 /// A declared source: its id, and its fields as written.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Source {
@@ -338,6 +349,9 @@ pub enum InlineKind {
     },
     /// `@ref(label)`: a cross-reference.
     Ref(String),
+    /// `@cite(a)`, `@cite(a; b)`, `@cite(a, page="12"; b)`: the sources
+    /// cited, in the order written.
+    Cite(Vec<Cited>),
     /// `[^id]`
     FootnoteRef(String),
 }
@@ -432,7 +446,7 @@ pub fn plain_text(inlines: &[Inline]) -> String {
                 out.push('@');
                 out.push_str(l);
             }
-            InlineKind::FootnoteRef(_) => {}
+            InlineKind::FootnoteRef(_) | InlineKind::Cite(_) => {}
             _ => out.push_str(&plain_text(i.children())),
         }
     }

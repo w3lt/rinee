@@ -480,6 +480,13 @@ impl Lower<'_> {
                     text(read)
                 }
             }
+            InlineKind::Cite(cited) => {
+                let d = Diagnostic::error(i.span.clone(), "the PDF can't set citations yet")
+                    .help("remove it to export the document");
+                self.diagnostics.borrow_mut().push(d);
+                let ids: Vec<&str> = cited.iter().map(|c| c.source.as_str()).collect();
+                text(format!("@cite({})", ids.join("; ")))
+            }
             InlineKind::FootnoteRef(id) => match self.numbering.footnotes.get(id) {
                 Some((n, _)) if *n > 0 => pdf::Inline::Note(*n),
                 _ => text(format!("[^{id}]")),
@@ -682,6 +689,13 @@ mod tests {
         assert!(ok.pdf.starts_with(b"%PDF"));
         assert_eq!(ok.warnings.len(), 1, "{:?}", ok.warnings);
         assert!(!ok.warnings[0].is_error());
+    }
+
+    #[test]
+    fn citations_are_not_set_yet() {
+        let src = "@source(a, type=book, title=\"A\")\n\nAs @cite(a) shows.";
+        let errors: Vec<String> = to_pdf(&crate::parse(src)).unwrap_err().iter().map(|d| d.message.clone()).collect();
+        assert_eq!(errors, ["the PDF can't set citations yet"]);
     }
 
     #[test]

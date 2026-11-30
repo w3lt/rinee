@@ -1,6 +1,8 @@
-//! Command arguments: what `@source(…)` and the calls in it hold.
+//! Command arguments: what `@source(…)`, `@cite(…)` and the calls in them
+//! hold.
 //!
-//! Arguments are `value` or `key=value`, separated by `,`, and spaces or
+//! Arguments are `value` or `key=value`, separated by `,` (and groups of
+//! them by `;`, where a command takes several), and spaces or
 //! line breaks may come between them (not around `=`). A value is
 //! - a name, written as a label is: `book`, a source's id;
 //! - a string, `"…"`, taken as written on one line: `\"` and `\\` write a
@@ -18,19 +20,29 @@ use crate::inline::is_label_byte;
 
 /// The arguments of a command, from the `(` at `open` of `text`.
 pub(crate) struct Parsed {
-    pub args: Vec<Arg>,
+    /// The arguments, in groups that `;` separates where the command takes
+    /// several (`@cite(a, page="2"; b)`); one group otherwise, none for `()`.
+    pub groups: Vec<Vec<Arg>>,
     /// Just past the `)` that closes them; `None` if nothing does.
     pub end: Option<usize>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
-pub(crate) fn parse(text: &str, open: usize) -> Parsed {
+/// The arguments from the `(` at `open`: groups separated by `;` if
+/// `grouped`, else one.
+pub(crate) fn parse(text: &str, open: usize, grouped: bool) -> Parsed {
     let mut p = P { t: text, pos: open + 1, diagnostics: Vec::new() };
-    let mut args = Vec::new();
+    let mut groups: Vec<Vec<Arg>> = Vec::new();
     p.space();
     if p.peek() == Some(b')') {
-        return Parsed { args, end: Some(p.pos + 1), diagnostics: p.diagnostics };
+        return Parsed { groups, end: Some(p.pos + 1), diagnostics: p.diagnostics };
     }
+    let mut args = Vec::new();
+    let expected = if grouped {
+        "`,` between arguments, `;` between sources, or `)` after them"
+    } else {
+        "`,` between arguments, or `)` after them"
+    };
     loop {
         match p.arg() {
             Ok(arg) => args.push(arg),
@@ -48,10 +60,23 @@ pub(crate) fn parse(text: &str, open: usize) -> Parsed {
                     p.space();
                     break;
                 }
-                Some(b')') => return Parsed { args, end: Some(p.pos + 1), diagnostics: p.diagnostics },
-                None => return Parsed { args, end: None, diagnostics: p.diagnostics },
+                Some(b';') if grouped => {
+                    groups.push(std::mem::take(&mut args));
+                    p.pos += 1;
+                    p.space();
+                    break;
+                }
+                Some(b')') => {
+                    groups.push(args);
+                    return Parsed { groups, end: Some(p.pos + 1), diagnostics: p.diagnostics };
+                }
+                None => {
+                    groups.push(args);
+                    return Parsed { groups, end: None, diagnostics: p.diagnostics };
+                }
                 Some(_) => {
-                    let d = p.unexpected("`,` between arguments, or `)` after them");
+                    let d = p.unexpected(expected);
+                    p.pos = d.span.end.max(p.pos + 1);
                     p.diagnostics.push(d);
                     p.skip_arg();
                 }
@@ -101,7 +126,7 @@ impl P<'_> {
                 }
                 b'(' | b'[' => depth += 1,
                 b')' | b']' if depth > 0 => depth -= 1,
-                b')' | b',' if depth == 0 => return,
+                b')' | b',' | b';' if depth == 0 => return,
                 _ => {}
             }
             self.pos = (self.pos + 1).min(b.len());
@@ -226,13 +251,13 @@ impl P<'_> {
             self.pos = close + 1;
             return Ok(ValueKind::Format(inlines));
         }
-        let inner = parse(self.t, open);
+        let inner = parse(self.t, open, false);
         self.diagnostics.extend(inner.diagnostics);
         let Some(end) = inner.end else {
             return Err(Diagnostic::error(start..open + 1, format!("`@{name}(` isn't closed")));
         };
         self.pos = end;
-        Ok(ValueKind::Call { name: name.to_owned(), args: inner.args })
+        Ok(ValueKind::Call { name: name.to_owned(), args: inner.groups.into_iter().flatten().collect() })
     }
 }
 
@@ -270,8 +295,8 @@ mod tests {
     /// The arguments of `@x(…)` written as `src`, compactly, and the errors.
     fn args(src: &str) -> (String, Vec<String>) {
         let text = format!("@x({src}");
-        let parsed = parse(&text, 2);
-        let shown: Vec<String> = parsed.args.iter().map(show_arg).collect();
+        let parsed = parse(&text, 2, false);
+        let shown: Vec<String> = parsed.groups.iter().flatten().map(show_arg).collect();
         let errors = parsed.diagnostics.iter().map(|d| format!("{}: {d}", &text[d.span.clone()])).collect();
         let end = if parsed.end.is_some() { "" } else { " …" };
         (format!("{}{end}", shown.join(" | ")), errors)
@@ -319,7 +344,7 @@ mod tests {
         assert_eq!(shown, "title=@format(A study of (E. ) coli) and f(x))");
         assert!(errors.is_empty(), "{errors:?}");
         let text = "@x(t=@format(See *it*))";
-        let Some(arg) = parse(text, 2).args.pop() else { panic!() };
+        let Some(arg) = parse(text, 2, false).groups.concat().pop() else { panic!() };
         let ValueKind::Format(inlines) = arg.value.kind else { panic!() };
         assert_eq!(&text[inlines[1].span.clone()], "*it*", "spans in the text");
     }
@@ -347,5 +372,16 @@ mod tests {
         );
         assert_eq!(args("a, b").0, "a | b …", "not closed");
         assert_eq!(args("a b)").1, ["b: expected `,` between arguments, or `)` after them, not `b`"]);
+        assert_eq!(args("a; b)").1, [";: expected `,` between arguments, or `)` after them, not `;`"]);
+    }
+
+    #[test]
+    fn groups_are_separated_by_semicolons() {
+        let text = "@cite(a, page=\"12\"; b;c, chapter=\"3\")";
+        let parsed = parse(text, 5, true);
+        let groups: Vec<Vec<String>> =
+            parsed.groups.iter().map(|g| g.iter().map(|a| text[a.span.clone()].to_owned()).collect()).collect();
+        assert_eq!(groups, [vec!["a", "page=\"12\""], vec!["b"], vec!["c", "chapter=\"3\""]]);
+        assert_eq!((parsed.end, parsed.diagnostics.len()), (Some(text.len()), 0));
     }
 }

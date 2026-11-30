@@ -57,14 +57,15 @@
 //! | Links | `[text](url)` or `[text](url "title")`; `<https://…>` or `<name@domain>` for an address as its own text |
 //! | Images | `![alt](url "title"){width=60% #fig-label}`, the title and braces optional |
 //! | References | `@ref(label)` to a label |
+//! | Citations | `@cite(source)`; several separated by `;`, each with what it adds after a `,`: `@cite(a, page="12"; b)` |
 //! | Footnote references | `[^id]` |
 //! | Line breaks | `\` ending a line |
 //! | Escapes | `\` before any ASCII punctuation |
 //!
-//! `@name(…)` calls a command where a word starts; `@ref` is the one text
-//! holds. Any other `@name` is an error (`\@` writes an at sign), while an
-//! `@` inside a word (`me@example.org`) or before anything but a letter is
-//! text.
+//! `@name(…)` calls a command where a word starts; text holds `@ref` and
+//! `@cite`. Any other `@name` is an error (`\@` writes an at sign), while
+//! an `@` inside a word (`me@example.org`) or before anything but a letter
+//! is text.
 //!
 //! Style markers open before text and close after it: `2 * 3` is text. Code
 //! and math end on the line they start, and what they hold is taken as

@@ -676,6 +676,21 @@ impl Renderer<'_> {
                     self.out.push_str("</span>");
                 }
             }
+            // As written until the sources are set in a style; one with an
+            // error is marked.
+            InlineKind::Cite(_) => match self.res.error_at(&span) {
+                Some(_) => {
+                    let _ = write!(
+                        self.out,
+                        "<span class=\"i cite missing{}\"{}>",
+                        self.on(&span),
+                        self.error_title(&span)
+                    );
+                    self.run(span, "");
+                    self.out.push_str("</span>");
+                }
+                None => self.run(span, "cite"),
+            },
             InlineKind::Ref(label) => match self.res.reference(label) {
                 RefTarget::Unknown => self.run(span, "ref"),
                 RefTarget::Missing => {

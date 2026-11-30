@@ -403,7 +403,8 @@ code.i {
 .i.color {
   border-radius: 2px;
 }
-.ref {
+.ref,
+.cite {
   color: var(--accent);
 }
 /* Away from the caret a reference reads as what it points to. */
@@ -413,6 +414,7 @@ code.i {
   content: attr(data-ref);
 }
 .i.ref.missing,
+.i.cite.missing,
 .i.fnref.missing,
 .i.link.missing {
   color: #d1242f;

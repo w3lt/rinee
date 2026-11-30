@@ -135,9 +135,9 @@ fn name(v: &Value, out: &mut Vec<Diagnostic>) {
 fn formatted(inlines: &[Inline], out: &mut Vec<Diagnostic>) {
     for i in inlines {
         match &i.kind {
-            InlineKind::Ref(_) | InlineKind::FootnoteRef(_) => {
+            InlineKind::Ref(_) | InlineKind::Cite(_) | InlineKind::FootnoteRef(_) => {
                 let d = Diagnostic::error(i.span.clone(), "a source's text refers to nothing");
-                out.push(d.help("remove the reference or footnote"));
+                out.push(d.help("remove the reference, citation or footnote"));
             }
             _ => formatted(i.children(), out),
         }
@@ -146,9 +146,11 @@ fn formatted(inlines: &[Inline], out: &mut Vec<Diagnostic>) {
 
 #[cfg(test)]
 mod tests {
+    /// The errors in `src` (nothing cites these sources: a warning each).
     fn found(src: &str) -> Vec<(String, String)> {
         let doc = crate::parse(src);
-        super::super::check(&doc).into_iter().map(|d| (src[d.span.clone()].to_owned(), d.message)).collect()
+        let errors = super::super::check(&doc).into_iter().filter(rinc::Diagnostic::is_error);
+        errors.map(|d| (src[d.span.clone()].to_owned(), d.message)).collect()
     }
 
     #[test]
