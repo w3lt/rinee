@@ -1,10 +1,11 @@
 //! Lays a document out on pages.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use crate::doc::{Align, Block, Document, Inline, Paper, Table};
 use crate::font::{Font, Shaped, Used};
-use crate::pdf::{self, FontFile, ImageFile, Info, Link, Mark, Page, hex, num};
+use crate::pdf::{self, FontFile, ImageFile, Info, Link, Mark, Page, Target, hex, num};
 
 /// A4 and US Letter, in points.
 const A4: (f32, f32) = (595.28, 841.89);
@@ -60,7 +61,16 @@ struct Style {
     strike: bool,
     /// How far above the baseline it sits (below, if negative).
     rise: f32,
-    link: Option<String>,
+    /// Where clicking it goes.
+    link: Option<Dest>,
+}
+
+/// Where a link goes: a web address, an anchor, or a footnote.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Dest {
+    Url(String),
+    Anchor(String),
+    Note(usize),
 }
 
 impl Style {
@@ -244,6 +254,14 @@ struct Layout {
     marks: Vec<Mark>,
     /// The images drawn so far.
     images: Vec<ImageFile>,
+    /// Where each anchor and footnote is: a page, counting from 0, and how
+    /// high on it.
+    places: HashMap<Dest, (usize, f32)>,
+    /// Anchors that the next line or box will place.
+    pending: Vec<Dest>,
+    /// Links within the document, placed once everything is: the page they
+    /// are on, their rectangle, where they go.
+    internal: Vec<(usize, [f32; 4], Dest)>,
 }
 
 impl Layout {
@@ -261,6 +279,9 @@ impl Layout {
             used: Used::default(),
             marks: Vec::new(),
             images: Vec::new(),
+            places: HashMap::new(),
+            pending: Vec::new(),
+            internal: Vec::new(),
         }
     }
 
@@ -277,9 +298,15 @@ impl Layout {
         self.y = self.top();
     }
 
-    /// The pages, and the fonts they show.
+    /// The pages, and the fonts they show. A link to a place that isn't
+    /// there is left out.
     fn finish(mut self) -> (Vec<Page>, Vec<FontFile>) {
         self.new_page();
+        for (page, rect, dest) in std::mem::take(&mut self.internal) {
+            if let (Some(&(to, y)), Some(p)) = (self.places.get(&dest), self.pages.get_mut(page)) {
+                p.links.push(Link { rect, target: Target::Place { page: to, y } });
+            }
+        }
         (self.pages, self.used.files())
     }
 
@@ -290,6 +317,9 @@ impl Layout {
             self.new_page();
         }
         let top = self.y;
+        for dest in std::mem::take(&mut self.pending) {
+            self.places.entry(dest).or_insert((self.pages.len(), top));
+        }
         self.y -= h;
         for d in self.decos.clone() {
             self.rect(d.x, self.y, d.width, h, [d.gray; 3].map(|g| (g * 255.0) as u8));
@@ -408,6 +438,7 @@ impl Layout {
                     self.new_page();
                 }
             }
+            Block::Anchor(name) => self.pending.push(Dest::Anchor(name.clone())),
         }
     }
 
@@ -445,6 +476,7 @@ impl Layout {
         let top = self.advance(GAP);
         self.rule(self.left, self.left + 120.0, top - GAP / 2.0, 0.5);
         for (i, blocks) in notes.iter().enumerate() {
+            self.pending.push(Dest::Note(i + 1));
             self.item(&format!("{}.", i + 1), blocks, false);
         }
     }
@@ -663,9 +695,11 @@ impl Layout {
             let y = num(y + size * 0.3);
             let _ = writeln!(self.page.content, "{} RG 0.6 w {} {y} m {} {y} l S", color, num(x), num(x + width));
         }
-        if let Some(url) = &style.link {
-            let rect = [x, y - size * 0.25, x + width, y + size * 0.9];
-            self.page.links.push(Link { rect, url: url.clone() });
+        let rect = [x, y - size * 0.25, x + width, y + size * 0.9];
+        match &style.link {
+            Some(Dest::Url(url)) => self.page.links.push(Link { rect, target: Target::Url(url.clone()) }),
+            Some(dest) => self.internal.push((self.pages.len(), rect, dest.clone())),
+            None => {}
         }
         width
     }
@@ -702,10 +736,15 @@ fn inlines(inlines: &[Inline], style: &Style, out: &mut Words) {
                 self::inlines(children, &style, out);
             }
             Inline::Link { url, children } => {
-                let style = Style { color: Some(LINK), link: Some(url.clone()), ..style.clone() };
+                let style = Style { color: Some(LINK), link: Some(Dest::Url(url.clone())), ..style.clone() };
                 self::inlines(children, &style, out);
             }
-            Inline::Note(n) => out.push(&n.to_string(), &style.shifted(true)),
+            // A reference reads as text, but goes where it refers.
+            Inline::Ref { target, children } => {
+                let style = Style { link: Some(Dest::Anchor(target.clone())), ..style.clone() };
+                self::inlines(children, &style, out);
+            }
+            Inline::Note(n) => out.push(&n.to_string(), &Style { link: Some(Dest::Note(*n)), ..style.shifted(true) }),
         }
     }
 }
@@ -732,7 +771,9 @@ fn plain(inlines: &[Inline]) -> String {
             | Inline::Highlight(c)
             | Inline::Sub(c)
             | Inline::Sup(c) => out.push_str(&plain(c)),
-            Inline::Color { children, .. } | Inline::Link { children, .. } => out.push_str(&plain(children)),
+            Inline::Color { children, .. } | Inline::Link { children, .. } | Inline::Ref { children, .. } => {
+                out.push_str(&plain(children))
+            }
             Inline::Note(_) => {}
         }
     }

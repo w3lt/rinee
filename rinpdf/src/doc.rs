@@ -60,6 +60,8 @@ pub enum Block {
     },
     Rule,
     PageBreak,
+    /// A place `Inline::Ref` links go to, named: where the next block starts.
+    Anchor(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -104,6 +106,11 @@ pub enum Inline {
         url: String,
         children: Vec<Inline>,
     },
-    /// The number of a footnote, raised.
+    /// A link to the `Block::Anchor` named `target`.
+    Ref {
+        target: String,
+        children: Vec<Inline>,
+    },
+    /// The number of a footnote, raised; it links to the footnote.
     Note(usize),
 }
