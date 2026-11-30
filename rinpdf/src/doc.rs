@@ -151,6 +151,8 @@ pub enum Math {
     Large { text: String, sub: Option<Box<Math>>, sup: Option<Box<Math>>, beside: bool },
     /// Space, in eighteenths of an em.
     Space(f32),
+    /// Words, upright in the text's font.
+    Text(String),
 }
 
 impl Math {
@@ -174,6 +176,7 @@ impl Math {
                 format!("{}√{}", index.as_ref().map(|i| i.operand()).unwrap_or_default(), body.operand())
             }
             Self::Space(_) => " ".into(),
+            Self::Text(text) => text.clone(),
             Self::Large { text, sub, sup, .. } => {
                 let mut out = text.clone();
                 for (mark, script) in [("_", sub), ("^", sup)] {
@@ -198,9 +201,12 @@ impl Math {
     /// Its text as an operand: bracketed if it has parts.
     fn operand(&self) -> String {
         match self {
-            Self::Atom { .. } | Self::Scripts { .. } | Self::Fenced { .. } | Self::Large { .. } | Self::Space(_) => {
-                self.text()
-            }
+            Self::Atom { .. }
+            | Self::Scripts { .. }
+            | Self::Fenced { .. }
+            | Self::Large { .. }
+            | Self::Space(_)
+            | Self::Text(_) => self.text(),
             _ => format!("({})", self.text()),
         }
     }

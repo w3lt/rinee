@@ -916,16 +916,15 @@ impl Layout {
 
     /// Draws `laid` with its baseline's left end at `x`, `y`.
     fn draw_formula(&mut self, laid: &Laid, x: f32, y: f32, color: Option<[u8; 3]>) {
-        let font = Font::Math;
         let _ = write!(self.page.content, "{} rg BT", rgb(color.unwrap_or_default()));
         let mut current = None;
         for item in &laid.items {
-            let Item::Glyph { x: gx, y: gy, size, glyph } = item else { continue };
-            if current != Some(*size) {
+            let Item::Glyph { x: gx, y: gy, size, font, glyph } = item else { continue };
+            if current != Some((*font, *size)) {
                 let _ = write!(self.page.content, " /{} {} Tf", font.resource(), num(*size));
-                current = Some(*size);
+                current = Some((*font, *size));
             }
-            let code = self.used.code(&self.fonts, font, glyph).to_be_bytes();
+            let code = self.used.code(&self.fonts, *font, glyph).to_be_bytes();
             let _ = write!(self.page.content, " 1 0 0 1 {} {} Tm {} Tj", num(x + gx), num(y + gy), hex(&code));
         }
         self.page.content.push_str(" ET\n");
