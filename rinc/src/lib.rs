@@ -30,6 +30,12 @@
 //! indented under. Indentation is spaces. Every line of a block carries its
 //! marker; nothing continues a block without it.
 //!
+//! A block that is opened must be closed, and a line that starts like one
+//! must be one: an unclosed code block, `:::` or `$$`, a `:::` of no known
+//! kind, a table row of another width and a malformed `{#label}` are
+//! errors. The parser still reads such a block as best it can, and reports
+//! what is wrong in [`ast::Document::diagnostics`].
+//!
 //! # Inlines
 //!
 //! | Feature | Syntax |

@@ -14,8 +14,11 @@ use crate::inline;
 pub fn parse(src: &str) -> Document {
     let lines = split_lines(src);
     let (front_matter, first, mut diagnostics) = front_matter(&lines);
-    let blocks = Parser { src }.blocks(&lines[first..]);
+    let parser = Parser { src, diagnostics: Default::default() };
+    let blocks = parser.blocks(&lines[first..]);
+    diagnostics.extend(parser.diagnostics.into_inner());
     let labels = crate::labels::labels(src, &blocks);
+    diagnostics.extend(crate::labels::malformed(src, &blocks));
     diagnostics.extend(crate::formulas::diagnostics(&blocks));
     diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
     Document { front_matter, blocks, labels, diagnostics }
@@ -126,9 +129,17 @@ fn front_matter(lines: &[Line]) -> (Option<FrontMatter>, usize, Vec<Diagnostic>)
 
 struct Parser<'a> {
     src: &'a str,
+    /// What is wrong with the blocks parsed. Only a parse that is kept
+    /// reports, so nothing tried and dropped (as `interrupts` tries)
+    /// adds any.
+    diagnostics: std::cell::RefCell<Vec<Diagnostic>>,
 }
 
 impl<'a> Parser<'a> {
+    fn report(&self, d: Diagnostic) {
+        self.diagnostics.borrow_mut().push(d);
+    }
+
     fn blocks(&self, lines: &[Line<'a>]) -> Vec<Block> {
         let mut out = Vec::new();
         let mut i = 0;
@@ -160,7 +171,12 @@ impl<'a> Parser<'a> {
                 .or_else(|| self.table(lines, i))
                 .or_else(|| self.def_list(lines, i))
         };
-        lines[i].at_margin().then(started).flatten().unwrap_or_else(|| self.paragraph(lines, i))
+        lines[i].at_margin().then(started).flatten().unwrap_or_else(|| {
+            if lines[i].at_margin() && lines[i].marker().starts_with(":::") {
+                self.report(stray_container(lines[i]));
+            }
+            self.paragraph(lines, i)
+        })
     }
 
     fn inlines(&self, segments: &[Span]) -> Vec<Inline> {
@@ -189,6 +205,13 @@ impl<'a> Parser<'a> {
             _ => open.end()..open.end(),
         };
         let last = close.unwrap_or(lines.len() - 1);
+        if close.is_none() {
+            let fence = "`".repeat(n);
+            self.report(
+                Diagnostic::error(open.start..open.start + open.marker().len(), "this code block isn't closed")
+                    .help(format!("end it with `{fence}` on a line of its own")),
+            );
+        }
         let kind = BlockKind::CodeBlock { lang: lang.to_owned(), code, code_span };
         Some((Block { kind, span: open.start..lines[last].end() }, last + 1))
     }
@@ -198,10 +221,24 @@ impl<'a> Parser<'a> {
         if lines[i].marker() != "$$" {
             return None;
         }
-        let (j, label) = (i + 1..lines.len()).find_map(|j| {
+        let close = (i + 1..lines.len()).find_map(|j| {
             let label = lone_label(lines[j].marker().strip_prefix("$$")?)?;
             Some((j, label))
-        })?;
+        });
+        let Some((j, label)) = close else {
+            // A `$$` line with more after it, or none at all.
+            let d = match (i + 1..lines.len()).find(|&j| lines[j].text.starts_with("$$")) {
+                Some(j) => Diagnostic::error(
+                    lines[j].start..lines[j].start + lines[j].marker().len(),
+                    "after the closing `$$`, only a label may follow",
+                )
+                .help("write `$$`, or `$$ {#label}`"),
+                None => Diagnostic::error(lines[i].start..lines[i].start + 2, "this formula isn't closed")
+                    .help("end it with `$$` on a line of its own"),
+            };
+            self.report(d);
+            return None;
+        };
         let body = &lines[i + 1..j];
         let math = body.iter().map(|l| l.text).collect::<Vec<_>>().join("\n");
         let kind = BlockKind::MathBlock { math, lines: body.iter().map(|l| l.start..l.end()).collect(), label };
@@ -225,6 +262,13 @@ impl<'a> Parser<'a> {
             false
         });
         let (inner_end, next) = close.map_or((lines.len(), lines.len()), |j| (j, j + 1));
+        if close.is_none() {
+            let head = lines[i].start..lines[i].start + lines[i].marker().len();
+            self.report(
+                Diagnostic::error(head, format!("this `::: {}` isn't closed", kind.name()))
+                    .help("end it with `:::` on a line of its own"),
+            );
+        }
         let blocks = self.blocks(&lines[i + 1..inner_end]);
         let kind = BlockKind::Container { kind, title: self.inlines_of(title_span), label, blocks };
         Some((Block { kind, span: lines[i].start..lines[next - 1].end() }, next))
@@ -287,7 +331,7 @@ impl<'a> Parser<'a> {
         line.at_margin()
             && (fence(line.text).is_some()
                 || line.marker() == "$$"
-                || self.container_head(line).is_some()
+                || line.marker().starts_with(":::")
                 || self.heading(line).is_some()
                 || thematic_break(line).is_some()
                 || page_break(line).is_some()
@@ -312,6 +356,11 @@ impl<'a> Parser<'a> {
         let aligns: Vec<Align> =
             row_cells(*lines.get(i + 1)?)?.iter().map(|c| column_align(&self.src[c.clone()])).collect::<Option<_>>()?;
         if header_cells.len() != aligns.len() {
+            let row = lines[i + 1];
+            self.report(Diagnostic::error(
+                row.start..row.start + row.marker().len(),
+                format!("this row has {} cells; the header has {}", aligns.len(), header_cells.len()),
+            ));
             return None;
         }
         let header = self.cells(&header_cells);
@@ -320,6 +369,14 @@ impl<'a> Parser<'a> {
         while let Some(cells) = lines.get(j).and_then(|&l| row_cells(l)).filter(|c| c.len() == aligns.len()) {
             rows.push(self.cells(&cells));
             j += 1;
+        }
+        // A row that isn't one of the table's ends it, but meant to be one.
+        if let Some(&l) = lines.get(j).filter(|l| l.text.starts_with('|')) {
+            let what = match row_cells(l) {
+                Some(cells) => format!("this row has {} cells; the table has {}", cells.len(), aligns.len()),
+                None => "a table row starts and ends with `|`".to_owned(),
+            };
+            self.report(Diagnostic::error(l.start..l.start + l.marker().len(), what));
         }
         let mut end = lines[j - 1].end();
         let (mut caption, mut label) = (None, None);
@@ -578,6 +635,23 @@ fn list_marker(line: Line) -> Option<Marker> {
     };
     let after = &line.text[len..];
     (after.starts_with(' ') || after.trim_end().is_empty()).then_some(Marker { ordered, number, width: len + 1 })
+}
+
+/// What is wrong with a `:::` line that opens no block and closes none.
+fn stray_container(line: Line) -> Diagnostic {
+    let span = line.start..line.start + line.marker().len();
+    let rest = line.marker()[3..].trim_start();
+    if rest.is_empty() {
+        return Diagnostic::error(span, "this `:::` closes nothing")
+            .help("remove it, or open a block above with `::: kind`");
+    }
+    let name: String = rest.chars().take_while(|c| !c.is_whitespace()).collect();
+    let kinds: Vec<&str> = ContainerKind::ALL.iter().map(|k| k.name()).collect();
+    let help = match ContainerKind::from_name(&name) {
+        Some(kind) => format!("write `::: {}`", kind.name()),
+        None => format!("the blocks are {}", kinds.join(", ")),
+    };
+    Diagnostic::error(span, format!("there is no `::: {name}` block")).help(help)
 }
 
 /// `---` on a line of its own.
@@ -900,10 +974,51 @@ mod tests {
             matches!(&b[1].kind, BlockKind::Container { kind: ContainerKind::Tip, blocks, .. } if blocks.len() == 1)
         );
         assert_eq!(b[1].span.end, 17);
-        assert_eq!(kinds("::: nope\nx\n:::"), ["p"]);
+        // What isn't a container stays text, and says why.
+        assert_eq!(kinds("::: nope\nx\n:::"), ["p", "p"]);
         assert_eq!(kinds("::: Note\nx"), ["p"]);
         assert_eq!(kinds(":::note\nx"), ["p"]);
         assert_eq!(kinds("::: notes\nx"), ["p"]);
+        let errors = |src: &str| -> Vec<String> {
+            parse(src).diagnostics.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d)).collect()
+        };
+        assert_eq!(
+            errors("::: nope\nx\n:::"),
+            [
+                format!(
+                    "::: nope: there is no `::: nope` block; the blocks are {}",
+                    ContainerKind::ALL.map(|k| k.name()).join(", ")
+                ),
+                ":::: this `:::` closes nothing; remove it, or open a block above with `::: kind`".to_owned(),
+            ]
+        );
+        assert_eq!(errors("::: Note\nx"), ["::: Note: there is no `::: Note` block; write `::: note`"]);
+        assert_eq!(
+            errors("::: tip\nopen"),
+            ["::: tip: this `::: tip` isn't closed; end it with `:::` on a line of its own"]
+        );
+    }
+
+    #[test]
+    fn unclosed_code_and_math_are_errors() {
+        let errors = |src: &str| -> Vec<String> {
+            parse(src).diagnostics.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d.message)).collect()
+        };
+        assert_eq!(errors("````rust\nfn x\n```"), ["````rust: this code block isn't closed"]);
+        assert_eq!(errors("```\nx\n```"), Vec::<String>::new());
+        assert_eq!(errors("$$\nx^2\n\ntext"), ["$$: this formula isn't closed"]);
+        assert_eq!(errors("$$\nx\n$$ junk"), ["$$ junk: after the closing `$$`, only a label may follow"]);
+    }
+
+    #[test]
+    fn rows_must_fit_their_table() {
+        let errors = |src: &str| -> Vec<String> {
+            parse(src).diagnostics.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d.message)).collect()
+        };
+        assert_eq!(errors("| a | b |\n|---|---|\n| 1 |"), ["| 1 |: this row has 1 cells; the table has 2"]);
+        assert_eq!(errors("| a | b |\n|---|---|\n| 1 | 2"), ["| 1 | 2: a table row starts and ends with `|`"]);
+        assert_eq!(errors("| a | b |\n|---|\n| 1 | 2 |"), ["|---|: this row has 1 cells; the header has 2"]);
+        assert_eq!(errors("| a | b |\n|---|---|\n| 1 | 2 |\n\n| x |"), Vec::<String>::new());
     }
 
     #[test]

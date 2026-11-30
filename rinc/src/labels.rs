@@ -2,6 +2,7 @@
 //! name on what it labels; this finds the `{#name}` (or an image's `#name`)
 //! in that node's source.
 
+use crate::Diagnostic;
 use crate::ast::{Block, BlockKind, Inline, InlineKind, Label, Span, each_block, each_inline};
 
 pub(crate) fn labels(src: &str, blocks: &[Block]) -> Vec<Label> {
@@ -35,6 +36,30 @@ pub(crate) fn labels(src: &str, blocks: &[Block]) -> Vec<Label> {
     out
 }
 
+/// Labels written where one goes (ending a heading, a container's line or
+/// a caption) that aren't labels, such as `{#a b}`: they would be text.
+pub(crate) fn malformed(src: &str, blocks: &[Block]) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let mut line = |span: Span| {
+        let text = src[span.clone()].trim_end();
+        let Some(open) = text.rfind("{#").filter(|_| text.ends_with('}')) else { return };
+        let at = span.start + open..span.start + text.len();
+        out.push(
+            Diagnostic::error(at, format!("`{}` isn't a label", &text[open..]))
+                .help("a label is `{#name}`, the name letters, digits, `-`, `_`, `:` and `.`"),
+        );
+    };
+    let first_line = |b: &Block| b.span.start..src[b.span.clone()].find('\n').map_or(b.span.end, |e| b.span.start + e);
+    let last_line =
+        |b: &Block| src[b.span.clone()].rfind('\n').map_or(b.span.start, |e| b.span.start + e + 1)..b.span.end;
+    each_block(blocks, &mut |b| match &b.kind {
+        BlockKind::Heading { label: None, .. } | BlockKind::Container { label: None, .. } => line(first_line(b)),
+        BlockKind::Table(t) if t.caption.is_some() && t.label.is_none() => line(last_line(b)),
+        _ => {}
+    });
+    out
+}
+
 #[cfg(test)]
 mod tests {
     fn labels(src: &str) -> Vec<(String, &str)> {
@@ -50,6 +75,13 @@ mod tests {
         assert_eq!(names, ["sec-a", "thm", "eq", "tbl", "fig", "inline"]);
         assert_eq!(found[0].1, "{#sec-a}");
         assert_eq!(found[4].1, "#fig");
+    }
+
+    #[test]
+    fn a_malformed_label_is_an_error() {
+        let src = "# Title {#a b}\n\n::: note N {#}\nx\n:::\n\n| h |\n|---|\n| 1 |\n: Cap {#c!}\n\n# Fine {#ok}";
+        let found: Vec<&str> = crate::parse(src).diagnostics.iter().map(|d| &src[d.span.clone()]).collect();
+        assert_eq!(found, ["{#a b}", "{#}", "{#c!}"]);
     }
 
     #[test]
