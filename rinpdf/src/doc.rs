@@ -58,6 +58,14 @@ impl std::fmt::Debug for FaceFile {
     }
 }
 
+/// A length on the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Length {
+    Points(f32),
+    /// A percentage of the column's width.
+    Percent(f32),
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Paper {
     #[default]
@@ -76,9 +84,14 @@ pub enum Block {
     },
     /// An image and its caption. `image` is the file `path` names, a JPEG
     /// or PNG; a figure whose image is missing or unreadable shows its path.
+    /// Its size is its pixels' at 96 an inch, unless `width` or `height`
+    /// says otherwise (one alone keeps its proportions); it is made smaller
+    /// to fit the column and a page.
     Figure {
         path: String,
         image: Option<Vec<u8>>,
+        width: Option<Length>,
+        height: Option<Length>,
         caption: Vec<Inline>,
     },
     Code(String),
