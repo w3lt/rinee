@@ -452,7 +452,8 @@ impl<'a> Setter<'a> {
 
     /// `base_laid` with its scripts, laid out, at its right. A `glyph`'s
     /// scripts sit by where the font puts them; a bigger base's by its top
-    /// and bottom. A large operator's subscript tucks in under its lean.
+    /// and bottom. A large operator's advance already takes in its lean, so
+    /// its superscript starts there and its subscript tucks in under it.
     fn attach(
         &self,
         base_laid: Laid,
@@ -495,8 +496,9 @@ impl<'a> Setter<'a> {
         laid.put(base_laid, 0.0, 0.0);
         let mut end = width;
         if let Some(s) = sup {
-            end = end.max(width + italic + s.width);
-            laid.put(s, width + italic, up);
+            let x = if large { width } else { width + italic };
+            end = end.max(x + s.width);
+            laid.put(s, x, up);
         }
         if let Some(s) = sub {
             let x = if large { width - italic } else { width };
@@ -1094,6 +1096,19 @@ mod tests {
         );
         let [(ox, _, _), (zx, zy, _)] = glyphs(&integral)[..] else { panic!("{integral:?}") };
         assert!(zx > ox && zy < 0.0, "an integral's limits are beside it");
+        // Its advance already takes in its lean: its upper limit starts
+        // there, and its lower one tucks in under the lean.
+        let integral = |sub: Option<&str>, sup: Option<&str>| {
+            let script = |s: &str| Box::new(atom(s, Class::Ordinary));
+            let large = Math::Large { text: "∫".into(), sub: sub.map(script), sup: sup.map(script), beside: true };
+            lay_out(&fonts, &large, 10.0, true)
+        };
+        let after = Setter::new(&fonts, 10.0).constant(C::SpaceAfterScript, Style::DISPLAY);
+        let advance = integral(None, None).width - after;
+        let [_, (sup_x, _, _)] = glyphs(&integral(None, Some("1")))[..] else { panic!() };
+        let [_, (sub_x, _, _)] = glyphs(&integral(Some("0"), None))[..] else { panic!() };
+        assert!((sup_x - advance).abs() < 0.01, "upper limit at its advance: {sup_x} {advance}");
+        assert!(sub_x < advance - 1.0, "lower limit tucked in: {sub_x} {advance}");
         let big = |text: &str| {
             let l =
                 lay_out(&fonts, &Math::Large { text: text.into(), sub: None, sup: None, beside: false }, 10.0, true);
