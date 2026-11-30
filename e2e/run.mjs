@@ -382,30 +382,12 @@ try {
       dt.setData("text/plain", ${JSON.stringify(plain)});
       document.querySelector(".editor").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
     })()`);
-  // Marks what rinee puts on the clipboard, so pasting it back keeps the Markdown.
-  const RINEE = '<meta name="generator" content="rinee">';
-  await test("pasted formatting becomes Markdown", "Notes\n\n‸", async () => {
-    await pasteHtml(
-      '<meta charset="utf-8"><h2>Plan</h2><p>Ship <b>today</b>, see <a href="https://x.org/p">the plan</a>.</p><ul><li>one</li><li>two</li></ul>',
-      "Plan\nShip today, see the plan.\none\ntwo");
-  }, "Notes\n\n## Plan\n\nShip **today**, see [the plan](https://x.org/p).\n\n- one\n- two‸");
-  await test("pasted Wikipedia math becomes a Rin formula", "‸", async () => {
-    await pasteHtml(
-      '<p>Energy <span class="mwe-math-element"><span style="display: none;"><math alttext="{\\displaystyle E=mc^{2}}"><semantics><mrow><mi>E</mi></mrow><annotation encoding="application/x-tex">{\\displaystyle E=mc^{2}}</annotation></semantics></math></span><img class="mwe-math-fallback-image-inline" src="https://wikimedia.org/x.svg" alt="{\\displaystyle E=mc^{2}}"></span> holds.</p>',
-      "Energy E = m c 2 {\\displaystyle E=mc^{2}} holds.");
-  }, "Energy $E=mc^2$ holds.‸");
+  await test("pasted formatting pastes as its text", "Notes\n\n‸", async () => {
+    await pasteHtml("<h2>Plan</h2><p>Ship <b>today</b>.</p>", "Plan\nShip today.");
+  }, "Notes\n\nPlan\nShip today.‸");
   await test("an AI chat's LaTeX pastes as Rin math", "‸", async () => {
     await pasteHtml("", "Area \\(\\pi r^2\\), and\n\n\\[\n\\frac{a}{b}\n\\]");
   }, "Area $@pi r^2$, and\n\n$$\na/b\n$$‸");
-  await test("rinee's own copies paste their Markdown", "‸", async () => {
-    await pasteHtml(RINEE + "<p><strong>x</strong> $y$</p>", "**x** $y$");
-  }, "**x** $y$‸");
-  await test("formatting pastes as text in a code block", "```\n‸\n```", async () => {
-    await pasteHtml("<p><b>a</b> *b*</p>", "a *b*");
-  }, "```\na *b*‸\n```");
-  await test("a code editor's colours paste as plain text", "‸", async () => {
-    await pasteHtml('<div style="white-space: pre;"><span style="color: #569cd6;">let</span> x = *p;</div>', "let x = *p;");
-  }, "let x = *p;‸");
   const cmdClick = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent("click", { metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }))`);
   await test("cmd-clicking a #link goes to its heading", "See [the plan](#next-steps).\n\n# Intro\n\n## Next steps\n\nDo it.‸", async () => {
     await cmdClick('[data-href="#next-steps"]');
@@ -1218,7 +1200,7 @@ try {
     // Copying needs a user gesture, as a menu click is.
     await send("Runtime.evaluate", { expression: `__listeners["menu"][0]({ payload: "copy_rich" })`, userGesture: true });
     const c = await evaluate("window.__copied");
-    const ok = c?.text === src && c.html === RINEE + "<h1 id=\"plan\">Plan</h1>\n<p>Ship <strong>today</strong>.</p>\n";
+    const ok = c?.text === src && c.html === "<h1 id=\"plan\">Plan</h1>\n<p>Ship <strong>today</strong>.</p>\n";
     results.push(ok);
     console.log(ok ? "  ok  copy as rich text puts formatted HTML on the clipboard" : `FAIL  rich copy (${JSON.stringify(c)})`);
   }
@@ -1265,7 +1247,7 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "copy_rich" })`);
     await sleep(50);
     const a = await evaluate("__args.write_clipboard_html");
-    const ok = a?.text === src && a.html === RINEE + "<h1 id=\"plan\">Plan</h1>\n<p>Ship <strong>today</strong>.</p>\n";
+    const ok = a?.text === src && a.html === "<h1 id=\"plan\">Plan</h1>\n<p>Ship <strong>today</strong>.</p>\n";
     results.push(ok);
     console.log(ok ? "  ok  rich copy without a user gesture goes through the backend" : `FAIL  rich copy fallback (${JSON.stringify(a)})`);
   }
@@ -1277,7 +1259,7 @@ try {
     }, { once: true })`);
     await send("Runtime.evaluate", { expression: `__listeners["menu"][0]({ payload: "copy_rich" })`, userGesture: true });
     const c = await evaluate("window.__copied");
-    const ok = c?.text === "# Two\n\nBody." && c.html.startsWith(RINEE + "<h1 id=\"two\">2 Two</h1>");
+    const ok = c?.text === "# Two\n\nBody." && c.html.startsWith("<h1 id=\"two\">2 Two</h1>");
     results.push(ok);
     console.log(ok ? "  ok  a copied section keeps its number" : `FAIL  rich copy of a part (${JSON.stringify(c)})`);
   }

@@ -1459,7 +1459,7 @@ impl Editor {
                     text,
                 )
             };
-            ed.rich_copy = Some(if as_code { (String::new(), html) } else { (format!("{RINEE_HTML}{html}"), text) });
+            ed.rich_copy = Some(if as_code { (String::new(), html) } else { (html, text) });
             ed.root.clone()
         };
         // Copying fires the copy event, which needs the editor unborrowed.
@@ -1552,58 +1552,15 @@ impl Editor {
         }
         self.sync_selection();
         self.parse();
-        let html = data.get_data("text/html").unwrap_or_default();
         let text = if edit::takes_formatting(&self.doc, self.buf.selection().range().start) {
-            let markdown = (!html.is_empty()).then(|| pasted_markdown(&html)).flatten();
             // Plain text's LaTeX math, from an AI chat, say, in rinee's form.
-            markdown.or_else(|| rinee_core::paste::latex_text(&text)).unwrap_or(text)
+            rinee_core::paste::latex_text(&text).unwrap_or(text)
         } else {
             text
         };
         edit::paste(&mut self.buf, &text);
         self.after_edit();
     }
-}
-
-/// Marks HTML rinee put on the clipboard, whose plain text is the Markdown.
-const RINEE_HTML: &str = "<meta name=\"generator\" content=\"rinee\">";
-
-/// Markdown for pasted HTML that carries formatting; None when its plain
-/// text is the better paste.
-fn pasted_markdown(html: &str) -> Option<String> {
-    use rinee_core::paste;
-    // A template parses without running scripts or loading images.
-    let template: web_sys::HtmlTemplateElement =
-        web_sys::window()?.document()?.create_element("template").ok()?.dyn_into().ok()?;
-    template.set_inner_html(html);
-    let nodes = paste_nodes(&template.content());
-    let ours = nodes.iter().any(|n| {
-        matches!(n, paste::Node::Element { tag, attrs, .. }
-            if tag == "meta" && attrs.iter().any(|(k, v)| k == "content" && v == "rinee"))
-    });
-    if ours || !paste::has_formatting(&nodes) {
-        return None;
-    }
-    Some(paste::to_markdown(&nodes)).filter(|m| !m.trim().is_empty())
-}
-
-fn paste_nodes(parent: &web_sys::Node) -> Vec<rinee_core::paste::Node> {
-    use rinee_core::paste::Node;
-    const ATTRS: [&str; 11] =
-        ["href", "src", "alt", "start", "class", "style", "name", "content", "alttext", "encoding", "display"];
-    let list = parent.child_nodes();
-    (0..list.length())
-        .filter_map(|i| list.get(i))
-        .filter_map(|n| match n.node_type() {
-            web_sys::Node::TEXT_NODE => Some(Node::Text(n.text_content().unwrap_or_default())),
-            web_sys::Node::ELEMENT_NODE => {
-                let el: &web_sys::Element = n.unchecked_ref();
-                let attrs = ATTRS.iter().filter_map(|a| el.get_attribute(a).map(|v| ((*a).to_owned(), v))).collect();
-                Some(Node::Element { tag: el.local_name().to_lowercase(), attrs, children: paste_nodes(&n) })
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 /// Looks up rendered resources, noting which are missing.
