@@ -44,7 +44,7 @@ jobs:
           node-version: 22
       - name: Install trunk
         run: |
-          curl -sSL https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C /usr/local/bin
+          curl -fsSL --retry 5 --retry-all-errors https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C /usr/local/bin
       # The tests serve dist/ themselves; a failed build fails here.
       - name: Build the frontend
         run: trunk build
