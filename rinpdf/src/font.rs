@@ -122,6 +122,11 @@ pub enum FontError {
     Unreadable { family: String, style: &'static str },
     /// The document uses a face the family lacks.
     Missing { family: String, style: &'static str },
+    /// The font's license doesn't allow embedding it, or only its bitmaps.
+    NotEmbeddable { family: String },
+    /// The font may only be embedded whole, which a face of a collection
+    /// can't be.
+    WholeCollection { family: String },
 }
 
 impl std::fmt::Display for FontError {
@@ -130,6 +135,10 @@ impl std::fmt::Display for FontError {
             Self::Unreadable { family, style } => write!(f, "The {style} face of the font “{family}” can't be read."),
             Self::Missing { family, style } => {
                 write!(f, "The font “{family}” has no {style} face, which the document uses.")
+            }
+            Self::NotEmbeddable { family } => write!(f, "The font “{family}” doesn't allow embedding in a PDF."),
+            Self::WholeCollection { family } => {
+                write!(f, "The font “{family}” may only be embedded whole, which can't be done from a font collection.")
             }
         }
     }
@@ -145,6 +154,9 @@ struct Loaded {
     index: u32,
     face: Face,
     name: String,
+    /// Whether its license forbids subsetting it: then it is embedded
+    /// whole, its glyphs numbered as in the font.
+    whole: bool,
 }
 
 /// The faces a document is set in, one for each [`Font`]: the bundled
@@ -169,6 +181,7 @@ impl Default for Fonts {
                     index: 0,
                     face: Face::new(f.bundled(), 0).expect("a bundled font"),
                     name: f.bundled_name().to_owned(),
+                    whole: false,
                 })),
             })
             .clone()
@@ -189,8 +202,19 @@ impl Fonts {
             let unreadable = || FontError::Unreadable { family: family.name.clone(), style: STYLES[i] };
             let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = file.data.clone();
             let face = Face::new(Blob::from(shared), file.index).ok_or_else(unreadable)?;
+            // The license's embedding rights (OS/2 fsType): restricted, unless
+            // print-and-preview or editable embedding is allowed too; or bitmaps
+            // only, while rinpdf embeds outlines.
+            let rights = face.tables().os2().map_or(0, |o| o.fs_type());
+            if (rights & 0x2 != 0 && rights & 0xc == 0) || rights & 0x200 != 0 {
+                return Err(FontError::NotEmbeddable { family: family.name.clone() });
+            }
+            let whole = rights & 0x100 != 0;
+            if whole && file.data.starts_with(b"ttcf") {
+                return Err(FontError::WholeCollection { family: family.name.clone() });
+            }
             let name = postscript_name(&face).unwrap_or_else(|| format!("{}-{}", ascii(&family.name), STYLES[i]));
-            faces[i] = Loaded { bytes: Bytes::Own(file.data.clone()), index: file.index, face, name };
+            faces[i] = Loaded { bytes: Bytes::Own(file.data.clone()), index: file.index, face, name, whole };
         }
         Ok(Self { faces: Arc::new(faces), family: Some((family.name.clone(), missing)) })
     }
@@ -384,11 +408,13 @@ struct UsedFont {
 
 impl Used {
     /// The number `glyph` of `font` has in the PDF, remembering it and the
-    /// text it shows. The missing-glyph box stands for any character, so it
-    /// shows U+FFFD, the replacement character.
-    pub fn code(&mut self, font: Font, glyph: &Glyph) -> u16 {
+    /// text it shows: its number in the subset, or in the font if `fonts`
+    /// embeds it whole. The missing-glyph box stands for any character, so
+    /// it shows U+FFFD, the replacement character.
+    pub fn code(&mut self, fonts: &Fonts, font: Font, glyph: &Glyph) -> u16 {
         let used = self.fonts.entry(font).or_default();
-        let code = used.glyphs.remap(glyph.id);
+        let subset = used.glyphs.remap(glyph.id);
+        let code = if fonts.faces[font as usize].whole { glyph.id } else { subset };
         if code == 0 {
             used.text.insert(0, "\u{fffd}".into());
         } else if !glyph.text.is_empty() {
@@ -403,13 +429,23 @@ impl Used {
             .iter()
             .map(|(&font, used)| {
                 let loaded = &fonts.faces[font as usize];
-                let data = subsetter::subset(loaded.bytes.get(), loaded.index, &used.glyphs).expect("a font subsets");
                 let originals: Vec<u16> = used.glyphs.remapped_gids().collect();
+                let (data, name, widths) = if loaded.whole {
+                    let mut glyphs = originals;
+                    glyphs.sort_unstable();
+                    let widths = glyphs.iter().map(|&g| (g, fonts.advance(font, g))).collect();
+                    (loaded.bytes.get().to_vec(), loaded.name.clone(), widths)
+                } else {
+                    let data =
+                        subsetter::subset(loaded.bytes.get(), loaded.index, &used.glyphs).expect("a font subsets");
+                    let widths = (0..).zip(&originals).map(|(code, &g)| (code, fonts.advance(font, g))).collect();
+                    (data, format!("{}+{}", tag(&originals), loaded.name), widths)
+                };
                 FontFile {
                     resource: font.resource(),
-                    name: format!("{}+{}", tag(&originals), loaded.name),
+                    name,
                     descriptor: fonts.descriptor(font),
-                    widths: originals.iter().map(|&g| fonts.advance(font, g)).collect(),
+                    widths,
                     text: used.text.iter().map(|(&code, text)| (code, text.clone())).collect(),
                     cff: data.starts_with(b"OTTO"),
                     data,
@@ -448,7 +484,7 @@ mod tests {
             let shaped = Fonts::default().shape(f, "Aa");
             assert!(shaped.glyphs.iter().all(|g| g.id != 0), "{f:?}");
             for g in &shaped.glyphs {
-                used.code(f, g);
+                used.code(&Fonts::default(), f, g);
             }
         }
         let files = used.files(&Fonts::default());
@@ -527,7 +563,7 @@ mod tests {
     fn the_box_shows_the_replacement_character() {
         let mut used = Used::default();
         for g in &Fonts::default().shape(Font::Regular, "漢字").glyphs {
-            assert_eq!(used.code(Font::Regular, g), 0);
+            assert_eq!(used.code(&Fonts::default(), Font::Regular, g), 0);
         }
         assert_eq!(used.files(&Fonts::default())[0].text, [(0, "\u{fffd}".to_owned())]);
     }
@@ -536,7 +572,7 @@ mod tests {
     fn numbers_glyphs_for_the_subset_from_zero() {
         let mut used = Used::default();
         let shaped = Fonts::default().shape(Font::Regular, "abba");
-        let codes: Vec<u16> = shaped.glyphs.iter().map(|g| used.code(Font::Regular, g)).collect();
+        let codes: Vec<u16> = shaped.glyphs.iter().map(|g| used.code(&Fonts::default(), Font::Regular, g)).collect();
         assert_eq!(codes, [1, 2, 2, 1], "0 is the missing-glyph box");
         let files = used.files(&Fonts::default());
         assert_eq!(files.len(), 1);
@@ -546,5 +582,43 @@ mod tests {
         assert_eq!(file.widths.len(), 3);
         assert_eq!(file.text, [(1, "a".to_owned()), (2, "b".to_owned())]);
         assert!(file.data.len() < Font::Regular.bundled().len() / 10, "{} bytes", file.data.len());
+    }
+
+    /// Noto Sans Mono with embedding rights `rights`, as a family.
+    fn with_rights(rights: u16) -> Family {
+        let mut data = Font::Mono.bundled().to_vec();
+        let tables = usize::from(u16::from_be_bytes([data[4], data[5]]));
+        let record = (0..tables).map(|i| 12 + 16 * i).find(|&r| &data[r..r + 4] == b"OS/2").unwrap();
+        let os2 = u32::from_be_bytes(data[record + 8..record + 12].try_into().unwrap()) as usize;
+        data[os2 + 8..os2 + 10].copy_from_slice(&rights.to_be_bytes());
+        let regular = Some(crate::doc::FaceFile { data: Arc::new(data), index: 0 });
+        Family { name: "Mono".into(), regular, ..Family::default() }
+    }
+
+    #[test]
+    fn follows_the_licenses_embedding_rights() {
+        let refused = |rights| matches!(Fonts::with_text(&with_rights(rights)), Err(FontError::NotEmbeddable { .. }));
+        assert!(refused(0x2), "restricted");
+        assert!(refused(0x200), "bitmaps only");
+        assert!(!refused(0x2 | 0x4), "restricted, but print and preview");
+        assert!(!refused(0x8), "editable");
+        assert!(!refused(0));
+    }
+
+    #[test]
+    fn a_font_that_may_not_be_subset_is_embedded_whole() {
+        let family = with_rights(0x100);
+        let fonts = Fonts::with_text(&family).unwrap();
+        let mut used = Used::default();
+        let glyphs = fonts.shape(Font::Regular, "ba").glyphs;
+        let codes: Vec<u16> = glyphs.iter().map(|g| used.code(&fonts, Font::Regular, g)).collect();
+        assert_eq!(codes, glyphs.iter().map(|g| g.id).collect::<Vec<_>>(), "numbered as in the font");
+        let file = &used.files(&fonts)[0];
+        assert_eq!(file.data, **family.regular.as_ref().unwrap().data);
+        assert_eq!(file.name, "NotoSansMono-Regular", "no subset tag");
+        // With .notdef, which every font has.
+        let mut sorted = [vec![0], codes].concat();
+        sorted.sort();
+        assert_eq!(file.widths.iter().map(|w| w.0).collect::<Vec<_>>(), sorted);
     }
 }
