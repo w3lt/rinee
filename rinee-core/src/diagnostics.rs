@@ -51,6 +51,19 @@ mod tests {
         assert!(has_errors(&d));
     }
 
+    /// The documents rinee writes for people to start from must be right.
+    #[test]
+    fn the_guide_starters_and_templates_are_clean() {
+        let mut docs = vec![("guide".to_owned(), crate::GUIDE.to_owned())];
+        docs.extend(crate::starters::names().map(|n| (n.to_owned(), crate::starters::starter(n).unwrap().to_owned())));
+        docs.extend(crate::templates::names().map(|n| (n.to_owned(), crate::templates::template(n).unwrap().0)));
+        for (name, src) in docs {
+            let d = check(&crate::parse(&src));
+            let described: Vec<String> = d.iter().map(|d| describe(&src, d)).collect();
+            assert!(d.is_empty(), "{name}: {described:?}");
+        }
+    }
+
     #[test]
     fn described_with_their_line() {
         let src = "# T\n\nSee $(x$.";

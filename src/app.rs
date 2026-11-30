@@ -1199,6 +1199,15 @@ async fn export_pdf(ui: Ui, again: bool) {
     }
 }
 
+/// Selects the next error or warning and says what it is.
+fn next_diagnostic(ui: Ui) {
+    let Some(ed) = editor() else { return };
+    let message = ed.borrow_mut().next_diagnostic();
+    if let Some(message) = message {
+        flash(ui, message);
+    }
+}
+
 /// Prints the document as its PDF export.
 async fn print(ui: Ui) {
     let Some(ed) = editor() else { return };
@@ -2293,6 +2302,24 @@ pub fn App() -> impl IntoView {
                 <span class="status-msg">
                     {move || ui.busy.get().map(str::to_owned).or_else(|| ui.message.get())}
                 </span>
+                {move || {
+                    let s = ui.status.get();
+                    let count = |n: usize, one: &str| match n {
+                        0 => None,
+                        1 => Some(format!("1 {one}")),
+                        n => Some(format!("{n} {one}s")),
+                    };
+                    let parts: Vec<String> = [count(s.errors, "error"), count(s.warnings, "warning")].into_iter().flatten().collect();
+                    let errors = s.errors > 0;
+                    (!parts.is_empty()).then(|| view! {
+                        <button class="status-problems" class:errors=errors
+                            title="Show the next error or warning"
+                            on:mousedown=|ev| ev.prevent_default()
+                            on:click=move |_| next_diagnostic(ui)>
+                            {parts.join(" · ")}
+                        </button>
+                    })
+                }}
                 <span class="status-count">
                     {move || {
                         let s = ui.status.get();

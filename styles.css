@@ -733,6 +733,23 @@ code.i {
 .status-sidebar:not(.on) .status-sidebar-fill {
   opacity: 0;
 }
+/* The document's errors and warnings; a click shows the next one. */
+.status-problems {
+  margin: -2px 0;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--warning);
+  font: inherit;
+  cursor: pointer;
+}
+.status-problems.errors {
+  color: #d1242f;
+}
+.status-problems:hover {
+  background: var(--code-bg);
+}
 .status-msg {
   flex: 1;
   text-align: center;

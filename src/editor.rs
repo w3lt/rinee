@@ -36,6 +36,9 @@ pub struct Status {
     pub section: Option<usize>,
     /// Labels offered for the reference being typed.
     pub completion: Option<CompletionStatus>,
+    /// How many errors and warnings the document has.
+    pub errors: usize,
+    pub warnings: usize,
 }
 
 /// Labels offered while typing a reference, and where to show them.
@@ -133,6 +136,8 @@ pub struct Editor {
     piece_cache: HashMap<PieceKey, String>,
     /// Block numbers and what references point to, for showing them.
     numbering: refs::Numbering,
+    /// What is wrong with the document, in source order.
+    diagnostics: Vec<rinee_core::Diagnostic>,
     /// The names `#anchor` links can use.
     anchors: std::collections::HashSet<String>,
     /// The section last reported to the status listener.
@@ -203,6 +208,7 @@ impl Editor {
                 images: HashMap::new(),
                 piece_cache: HashMap::new(),
                 numbering: refs::Numbering::default(),
+                diagnostics: Vec::new(),
                 anchors: Default::default(),
                 section: Default::default(),
                 selected_words: Default::default(),
@@ -260,6 +266,19 @@ impl Editor {
             scroller.set_scroll_top(scroller.scroll_top() + top as i32 - 24);
         }
         self.notify();
+    }
+
+    /// Selects the first error or warning after the caret (the first of
+    /// all after the last) and shows it; returns what is wrong there, with
+    /// its line.
+    pub fn next_diagnostic(&mut self) -> Option<String> {
+        self.parse();
+        let caret = self.buf.selection().range().start;
+        let d = self.diagnostics.iter().find(|d| d.span.start > caret).or(self.diagnostics.first())?.clone();
+        self.go_to(d.span.start);
+        self.select(d.span.start, d.span.end);
+        self.notify();
+        Some(rinee_core::diagnostics::describe(self.buf.text(), &d))
     }
 
     /// Puts the caret at a viewport point (where something was dropped).
@@ -704,7 +723,10 @@ impl Editor {
             self.selected_words.set(selected_words);
             let completion =
                 self.completion.as_ref().map(|c| CompletionStatus { items: c.items.clone(), selected: c.selected });
+            let errors = self.diagnostics.iter().filter(|d| d.is_error()).count();
             f(Status {
+                errors,
+                warnings: self.diagnostics.len() - errors,
                 completion,
                 selected_words,
                 outline,
@@ -727,6 +749,7 @@ impl Editor {
         if self.parsed_rev != Some(self.buf.revision()) {
             self.doc = rinee_core::parse(self.buf.text());
             self.parsed_rev = Some(self.buf.revision());
+            self.diagnostics = rinee_core::diagnostics::check(&self.doc);
             let numbering = refs::numbering(&self.doc);
             // What references read as may have changed anywhere. (Block
             // numbers are part of each piece's cache key.)

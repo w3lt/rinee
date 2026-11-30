@@ -656,6 +656,25 @@ try {
     await expectEq(title, "Here.");
   }, "See[^n].\n\n[^n]: Here.|");
 
+  await test("counts errors and warnings, and steps through them", "See $(x$ and $@(y)$.|", async () => {
+    await sleep(30);
+    const problems = "document.querySelector('.status-problems')?.textContent ?? 'none'";
+    await expectEq(problems, "1 error · 1 warning");
+    await evaluate("document.querySelector('.status-problems').click()");
+    await sleep(30);
+    await expectEq("document.querySelector('.status-msg').textContent", "Line 1: unclosed `(`");
+    await evaluate("document.querySelector('.status-problems').click()");
+    await sleep(30);
+    await expectEq("document.querySelector('.status-msg').textContent", "Line 1: `@(…)` changes nothing here; write `y`");
+    await load("Fine $x$.");
+    await sleep(30);
+    await expectEq(problems, "none");
+    await load("See $(x$ and $@(y)$.");
+    await sleep(30);
+    await evaluate("document.querySelector('.status-problems').click()");
+    await sleep(30);
+  }, "See $|(|x$ and $@(y)$.");
+
   await test("counts one word as one", "|a", async () => {
     await sleep(30);
     await expectEq("document.querySelector('.status-count').textContent", "1 word · 1 character");
