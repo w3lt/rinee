@@ -2,9 +2,11 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
-use crate::doc::{Align, Block, Document, Inline, Paper, Table};
-use crate::font::{Font, Shaped, Used};
+use crate::doc::{Align, Block, Document, Formula, Inline, Length, Math, Paper, Table};
+use crate::font::{Font, FontError, Fonts, Shaped, Used};
+use crate::math::{self, Item, Laid};
 use crate::pdf::{self, FontFile, ImageFile, Info, Link, Mark, Page, Target, hex, num};
 
 /// A4 and US Letter, in points.
@@ -25,31 +27,76 @@ const LINK: [u8; 3] = [26, 86, 168];
 const HIGHLIGHT: [u8; 3] = [255, 236, 128];
 
 /// The PDF of `doc`.
-pub fn document(doc: &Document) -> Vec<u8> {
+pub fn document(doc: &Document) -> Result<Vec<u8>, FontError> {
     let size = match doc.paper {
         Paper::A4 => A4,
         Paper::Letter => US_LETTER,
     };
     let mut l = Layout::new(size);
-    if let Some(title) = &doc.title {
-        l.text_line(title, &Style::new(Font::Bold, 20.0), Align::Center);
+    if let Some(family) = &doc.font {
+        l.fonts = Fonts::with_text(family)?;
     }
-    for (line, size) in [(&doc.subtitle, 13.0), (&doc.author, BODY), (&doc.date, BODY)] {
+    let body = doc.font_size.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(BODY);
+    (l.body, l.mono) = (body, body * CODE / BODY);
+    let scale = body / BODY;
+    if let Some(title) = &doc.title {
+        l.text_line(title, &Style::new(Font::Bold, 20.0 * scale), Align::Center);
+    }
+    for (line, size) in [(&doc.subtitle, 13.0 * scale), (&doc.author, body), (&doc.date, body)] {
         if let Some(v) = line {
             l.text_line(v, &Style::new(Font::Regular, size), Align::Center);
         }
     }
-    if doc.title.is_some() {
+    if let Some((heading, text)) = &doc.abstract_ {
+        l.gap(1.2 * body);
+        l.text_line(heading, &Style::new(Font::Bold, body), Align::Center);
+        // Justified, smaller, in a narrower column.
+        let inset = (l.right - l.left) * 0.075;
+        (l.left, l.right) = (l.left + inset, l.right - inset);
+        let mut words = Words::new(&l.fonts);
+        inlines(text, &Style::new(Font::Regular, body * 0.92), &mut words);
+        l.set(&words.out, body * 0.92, Align::Left, true);
+        (l.left, l.right) = (l.left - inset, l.right + inset);
+    }
+    if doc.title.is_some() || doc.abstract_.is_some() {
         l.gap(3.0 * GAP);
+    }
+    if let Some(heading) = &doc.toc {
+        let mut entries = Vec::new();
+        headings(&doc.blocks, &mut entries);
+        l.contents(heading, &entries);
     }
     l.notes = doc.notes.clone();
     l.blocks(&doc.blocks);
     l.leftover_notes();
-    let info = Info { title: doc.title.clone(), author: doc.author.clone() };
+    l.number_contents();
+    let info = Info { title: doc.title.clone(), author: doc.author.clone(), lang: doc.lang.clone() };
     let marks = std::mem::take(&mut l.marks);
     let images = std::mem::take(&mut l.images);
-    let (pages, fonts) = l.finish();
-    pdf::write(&pages, &fonts, &images, &marks, size, &info)
+    let (pages, fonts) = l.finish()?;
+    Ok(pdf::write(&pages, &fonts, &images, &marks, size, &info))
+}
+
+/// The headings in `blocks`, wherever they are, in order: as many as
+/// the layout makes outline marks of.
+fn headings<'a>(blocks: &'a [Block], out: &mut Vec<(u8, &'a [Inline])>) {
+    for b in blocks {
+        match b {
+            Block::Heading { level, content } => out.push((*level, content)),
+            Block::Quote(inner) | Block::Callout { blocks: inner, .. } => headings(inner, out),
+            Block::List { items, .. } => items.iter().for_each(|(_, inner)| headings(inner, out)),
+            Block::Definitions(items) => items.iter().flat_map(|(_, defs)| defs).for_each(|d| headings(d, out)),
+            _ => {}
+        }
+    }
+}
+
+/// An entry of the table of contents, its page number to come: where its
+/// last line is and where its text ends.
+struct Entry {
+    page: usize,
+    baseline: f32,
+    end: f32,
 }
 
 /// How a run of text is set.
@@ -86,32 +133,40 @@ impl Style {
     }
 }
 
-/// Text in one style, and the glyphs that set it.
+/// Text in one style, and the glyphs that set it: shaped, or a formula's.
 #[derive(Clone, Debug, PartialEq)]
 struct Run {
     text: String,
-    glyphs: Shaped,
+    shown: Shown,
     style: Style,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Shown {
+    Glyphs(Shaped),
+    Formula(Arc<Laid>),
 }
 
 impl Run {
     /// `text` in `style`, in a run for each font that sets it: the style's,
     /// and its fallback for what it lacks.
-    fn split(text: &str, style: &Style) -> Vec<Self> {
-        style
-            .font
-            .segments(text)
+    fn split(fonts: &Fonts, text: &str, style: &Style) -> Vec<Self> {
+        fonts
+            .segments(style.font, text)
             .into_iter()
             .map(|(text, font)| Self {
                 text: text.to_owned(),
-                glyphs: font.shape(text),
+                shown: Shown::Glyphs(fonts.shape(font, text)),
                 style: Style { font, ..style.clone() },
             })
             .collect()
     }
 
     fn width(&self) -> f32 {
-        self.glyphs.width(self.style.size)
+        match &self.shown {
+            Shown::Glyphs(glyphs) => glyphs.width(self.style.size),
+            Shown::Formula(laid) => laid.width,
+        }
     }
 }
 
@@ -128,8 +183,9 @@ struct Word {
 
 /// Collects inline text into words: what lies between the places a line
 /// may break, by Unicode's rules (UAX #14).
-#[derive(Default)]
 struct Words {
+    /// The faces text is set in.
+    fonts: Fonts,
     out: Vec<Word>,
     /// The space before the next word, if a line may break before it: none
     /// wide between ideographs or after a hyphen.
@@ -138,6 +194,10 @@ struct Words {
 }
 
 impl Words {
+    fn new(fonts: &Fonts) -> Self {
+        Self { fonts: fonts.clone(), out: Vec::new(), space: None, newline: false }
+    }
+
     fn text(&mut self, text: &str, style: &Style) {
         let mut start = 0;
         for (end, chance) in unicode_linebreak::linebreaks(text) {
@@ -159,7 +219,7 @@ impl Words {
     }
 
     fn space(&mut self, style: &Style) {
-        self.space = Some(style.font.width(" ", style.size));
+        self.space = Some(self.fonts.width(style.font, " ", style.size));
     }
 
     fn newline(&mut self) {
@@ -168,7 +228,19 @@ impl Words {
     }
 
     fn push(&mut self, text: &str, style: &Style) {
-        let runs = Run::split(text, style);
+        let runs = Run::split(&self.fonts, text, style);
+        self.push_runs(runs);
+    }
+
+    /// `math` typeset in a line of text.
+    fn formula(&mut self, math: &Math, style: &Style) {
+        let laid = math::lay_out(&self.fonts, math, style.size, false);
+        self.push_runs(vec![Run { text: math.text(), shown: Shown::Formula(Arc::new(laid)), style: style.clone() }]);
+    }
+
+    /// `runs` after what comes before, or as a word of their own after a
+    /// space or a line break.
+    fn push_runs(&mut self, runs: Vec<Run>) {
         let width = runs.iter().map(Run::width).sum();
         match self.out.last_mut() {
             Some(last) if self.space.is_none() && !self.newline => {
@@ -269,6 +341,8 @@ struct Layout {
     marker: Option<(Vec<Word>, f32)>,
     /// Whether paragraphs are in a tight list's item: no space after them.
     tight: bool,
+    /// The faces text is set in.
+    fonts: Fonts,
     /// The glyphs drawn so far, for the fonts to embed.
     used: Used,
     /// The headings so far, for the outline.
@@ -291,6 +365,8 @@ struct Layout {
     foot: Vec<Fragment>,
     /// While a footnote is set apart, the places in it.
     apart: Option<Vec<(Dest, f32)>>,
+    /// The table of contents' entries, one for each mark.
+    contents: Vec<Entry>,
 }
 
 impl Layout {
@@ -308,6 +384,7 @@ impl Layout {
             decos: Vec::new(),
             marker: None,
             tight: false,
+            fonts: Fonts::default(),
             used: Used::default(),
             marks: Vec::new(),
             images: Vec::new(),
@@ -318,6 +395,7 @@ impl Layout {
             placed: Default::default(),
             foot: Vec::new(),
             apart: None,
+            contents: Vec::new(),
         }
     }
 
@@ -327,7 +405,7 @@ impl Layout {
 
     fn new_page(&mut self) {
         let n = self.pages.len() + 1;
-        let number = word(&n.to_string(), Style::new(Font::Regular, 9.0));
+        let number = word(&self.fonts, &n.to_string(), Style::new(Font::Regular, 9.0));
         let width = number.width;
         self.draw_words(&[number], (self.size.0 - width) / 2.0, MARGIN_Y / 2.0);
         self.draw_foot();
@@ -362,17 +440,21 @@ impl Layout {
         let blocks = self.notes.get(n - 1).cloned().unwrap_or_default();
         let page = std::mem::take(&mut self.page);
         let saved = (self.y, self.bottom, self.left, self.right, self.tight, self.body, self.mono);
+        let note = self.body * NOTE / BODY;
         let decos = std::mem::take(&mut self.decos);
         let marker = self.marker.take();
         let pending = std::mem::take(&mut self.pending);
         let internal = self.internal.len();
+        // A heading in a note is no mark of the outline.
+        let marks = self.marks.len();
         (self.y, self.bottom, self.left, self.right, self.tight, self.body, self.mono) =
-            (0.0, f32::NEG_INFINITY, MARGIN_X, self.size.0 - MARGIN_X, true, NOTE, NOTE * CODE / BODY);
+            (0.0, f32::NEG_INFINITY, MARGIN_X, self.size.0 - MARGIN_X, true, note, note * CODE / BODY);
         self.apart = Some(Vec::new());
         self.pending.push(Dest::Note(n));
         self.item(&format!("{n}."), &blocks, true);
         let height = -self.y;
         let places = self.apart.take().unwrap_or_default();
+        self.marks.truncate(marks);
         let internal = self.internal.split_off(internal).into_iter().map(|(_, rect, dest)| (rect, dest)).collect();
         let set = std::mem::replace(&mut self.page, page);
         (self.y, self.bottom, self.left, self.right, self.tight, self.body, self.mono) = saved;
@@ -399,14 +481,16 @@ impl Layout {
 
     /// The pages, and the fonts they show. A link to a place that isn't
     /// there is left out.
-    fn finish(mut self) -> (Vec<Page>, Vec<FontFile>) {
+    fn finish(mut self) -> Result<(Vec<Page>, Vec<FontFile>), FontError> {
         self.new_page();
         for (page, rect, dest) in std::mem::take(&mut self.internal) {
             if let (Some(&(to, y)), Some(p)) = (self.places.get(&dest), self.pages.get_mut(page)) {
                 p.links.push(Link { rect, target: Target::Place { page: to, y } });
             }
         }
-        (self.pages, self.used.files())
+        self.fonts.check(&self.used)?;
+        let files = self.used.files(&self.fonts);
+        Ok((self.pages, files))
     }
 
     /// Takes `h` points of the page for a line or a box, starting a page
@@ -460,13 +544,14 @@ impl Layout {
     fn block(&mut self, b: &Block) {
         match b {
             Block::Paragraph(content) => {
-                let mut words = Words::default();
+                let mut words = Words::new(&self.fonts);
                 inlines(content, &Style::new(Font::Regular, self.body), &mut words);
                 self.set(&words.out, self.body, Align::Left, true);
                 self.gap(if self.tight { 0.0 } else { GAP });
             }
             Block::Heading { level, content } => {
-                let size = [18.0, 15.0, 13.0, 12.0, self.body, self.body][usize::from((*level).clamp(1, 6) - 1)];
+                let size =
+                    [18.0, 15.0, 13.0, 12.0, BODY, BODY][usize::from((*level).clamp(1, 6) - 1)] * self.body / BODY;
                 self.gap(size * 0.8);
                 // A heading stays with the lines after it.
                 if self.y - size * LEADING - 3.0 * self.body * LEADING < self.bottom {
@@ -477,9 +562,9 @@ impl Layout {
                 self.paragraph(content, &Style::new(Font::Bold, size), Align::Left);
                 self.gap(size * 0.4);
             }
-            Block::Figure { path, image, caption } => {
+            Block::Figure { path, image, width, height, caption } => {
                 match image.as_deref().and_then(crate::image::read) {
-                    Some(file) => self.picture(file),
+                    Some(file) => self.picture(file, *width, *height),
                     // A figure without its image shows where it is.
                     None => {
                         self.text_line(&format!("[{path}]"), &Style::new(Font::Mono, self.mono), Align::Center);
@@ -489,14 +574,14 @@ impl Layout {
                 self.gap(GAP);
             }
             Block::Code(code) => self.code(code),
-            Block::Math { source, number } => {
-                // Formulas are set as written until rinpdf typesets math.
-                let mut words = Words::default();
+            Block::Math { formula: Formula::Set(math), number } => self.display(math, number.as_deref()),
+            Block::Math { formula: Formula::Written(source), number } => {
+                let mut words = Words::new(&self.fonts);
                 words
                     .text(&source.split_whitespace().collect::<Vec<_>>().join(" "), &Style::new(Font::Mono, self.body));
                 let baseline = self.lines(&words.out, self.body, Align::Center);
                 if let Some(n) = number {
-                    let number = word(n, Style::new(Font::Regular, self.body));
+                    let number = word(&self.fonts, n, Style::new(Font::Regular, self.body));
                     let x = self.right - number.width;
                     self.draw_words(&[number], x, baseline);
                 }
@@ -560,7 +645,7 @@ impl Layout {
     }
 
     fn item(&mut self, marker: &str, blocks: &[Block], tight: bool) {
-        let mut words = Words::default();
+        let mut words = Words::new(&self.fonts);
         words.text(marker, &Style::new(Font::Regular, self.body));
         self.marker = Some((words.out, self.left + INDENT - 5.0));
         let outer = std::mem::replace(&mut self.tight, tight);
@@ -569,6 +654,60 @@ impl Layout {
         if self.marker.is_some() {
             // An empty item.
             self.lines(&[], self.body, Align::Left);
+        }
+    }
+
+    /// The table of contents: `heading`, then an entry for each of
+    /// `headings`, indented by level, and a new page. Their page numbers
+    /// come once the text is set.
+    fn contents(&mut self, heading: &str, headings: &[(u8, &[Inline])]) {
+        if headings.is_empty() {
+            return;
+        }
+        let size = 18.0 * self.body / BODY;
+        self.text_line(heading, &Style::new(Font::Bold, size), Align::Left);
+        self.gap(size * 0.4);
+        let (left, right) = (self.left, self.right);
+        for (level, content) in headings {
+            // Room on the right for the page number.
+            self.left = left + f32::from(level.clamp(&1, &6) - 1) * INDENT;
+            self.right = right - 3.0 * self.body;
+            // A note's number is for the heading itself.
+            let content: Vec<Inline> = content.iter().filter(|i| !matches!(i, Inline::Note(_))).cloned().collect();
+            let mut words = Words::new(&self.fonts);
+            inlines(&content, &Style::new(Font::Regular, self.body), &mut words);
+            let end = self.left + wrap(&words.out, self.right - self.left).last().map_or(0.0, |l| line_width(l));
+            let baseline = self.set(&words.out, self.body, Align::Left, false);
+            self.contents.push(Entry { page: self.pages.len(), baseline, end });
+        }
+        (self.left, self.right) = (left, right);
+        if self.y < self.top() {
+            self.new_page();
+        }
+    }
+
+    /// Gives the table of contents' entries their page numbers, after a
+    /// line of dots, and links them to their headings.
+    fn number_contents(&mut self) {
+        let size = self.body;
+        let style = Style::new(Font::Regular, size);
+        let dots = self.fonts.width(Font::Regular, ". ", size);
+        for (entry, mark) in std::mem::take(&mut self.contents).into_iter().zip(self.marks.clone()) {
+            let Some(page) = self.pages.get_mut(entry.page) else { continue };
+            std::mem::swap(&mut self.page, page);
+            let number = word(&self.fonts, &(mark.page + 1).to_string(), style.clone());
+            let x = MARGIN_X + (self.size.0 - 2.0 * MARGIN_X) - number.width;
+            let room = x - entry.end - size;
+            if room > dots {
+                let n = (room / dots) as usize;
+                let mut leader = Words::new(&self.fonts);
+                leader.text(&vec!["."; n].join(" "), &style);
+                self.draw_words(&leader.out, x - size * 0.5 - line_width(&leader.out), entry.baseline);
+            }
+            self.draw_words(&[number], x, entry.baseline);
+            let rect = [MARGIN_X, entry.baseline - size * 0.25, x + size * 2.0, entry.baseline + size * 0.9];
+            self.page.links.push(Link { rect, target: Target::Place { page: mark.page, y: mark.y } });
+            std::mem::swap(&mut self.page, &mut self.pages[entry.page]);
         }
     }
 
@@ -591,10 +730,21 @@ impl Layout {
 
     /// Draws an image, centered: its pixels at 96 an inch, made smaller to
     /// fit the column, and a page with a caption under it.
-    fn picture(&mut self, file: ImageFile) {
+    fn picture(&mut self, file: ImageFile, width: Option<Length>, height: Option<Length>) {
         let (w, h) = (file.width as f32 * 0.75, file.height as f32 * 0.75);
+        let column = self.right - self.left;
+        let length = |l: Length| match l {
+            Length::Points(p) => p,
+            Length::Percent(p) => p / 100.0 * column,
+        };
+        let (w, h) = match (width.map(length), height.map(length)) {
+            (Some(sw), Some(sh)) => (sw, sh),
+            (Some(sw), None) => (sw, h * sw / w),
+            (None, Some(sh)) => (w * sh / h, sh),
+            (None, None) => (w, h),
+        };
         let room = self.top() - MARGIN_Y - 2.0 * self.body * LEADING;
-        let scale = ((self.right - self.left) / w).min(room / h).min(1.0);
+        let scale = (column / w).min(room / h).min(1.0);
         let (w, h) = (w * scale, h * scale);
         let top = self.advance(h);
         let x = (self.left + self.right - w) / 2.0;
@@ -607,7 +757,8 @@ impl Layout {
     fn code(&mut self, code: &str) {
         let style = Style::new(Font::Mono, self.mono);
         let pad = 6.0;
-        let columns = (((self.right - self.left - 2.0 * pad) / Font::Mono.width(" ", self.mono)) as usize).max(1);
+        let columns =
+            (((self.right - self.left - 2.0 * pad) / self.fonts.width(Font::Mono, " ", self.mono)) as usize).max(1);
         self.gap(GAP / 2.0);
         // The padding stays with the lines it pads, on their page.
         if self.y - pad / 2.0 - self.mono * LEADING < self.bottom {
@@ -619,7 +770,7 @@ impl Layout {
             let chars: Vec<char> = line.replace('\t', "    ").chars().collect();
             for chunk in chars.chunks(columns).chain(chars.is_empty().then_some(&[][..])) {
                 let text: String = chunk.iter().collect();
-                let w = word(&text, style.clone());
+                let w = word(&self.fonts, &text, style.clone());
                 let top = self.advance(self.mono * LEADING);
                 self.draw_marker(top - self.mono * LEADING + self.mono * 0.3);
                 self.draw_words(&[w], self.left + pad, top - self.mono * LEADING + self.mono * 0.3);
@@ -644,7 +795,7 @@ impl Layout {
             let cells: Vec<Vec<Word>> = row
                 .iter()
                 .map(|cell| {
-                    let mut words = Words::default();
+                    let mut words = Words::new(&self.fonts);
                     inlines(cell, &style, &mut words);
                     words.out
                 })
@@ -680,14 +831,14 @@ impl Layout {
     }
 
     fn paragraph(&mut self, content: &[Inline], style: &Style, align: Align) {
-        let mut words = Words::default();
+        let mut words = Words::new(&self.fonts);
         inlines(content, style, &mut words);
         self.lines(&words.out, style.size, align);
     }
 
     /// Plain `text`, not Rin, on lines of its own.
     fn text_line(&mut self, text: &str, style: &Style, align: Align) {
-        let mut words = Words::default();
+        let mut words = Words::new(&self.fonts);
         words.text(text, style);
         self.lines(&words.out, style.size, align);
     }
@@ -708,16 +859,15 @@ impl Layout {
         let empty: &[Word] = &[];
         let mut baseline = self.y;
         let lines = if lines.is_empty() { vec![empty] } else { lines };
-        let sizes: Vec<f32> =
-            lines.iter().map(|l| l.iter().flat_map(|w| &w.parts).map(|r| r.style.size).fold(size, f32::max)).collect();
+        // Each line's height, and how far its baseline is above its foot.
+        let heights: Vec<(f32, f32)> = lines.iter().map(|l| line_height(l, size)).collect();
         let n = lines.len();
         for (i, &line) in lines.iter().enumerate() {
             let ends_paragraph = lines.get(i + 1).is_none_or(|next| next.first().is_none_or(|w| w.newline));
             let stretch = if justify && !ends_paragraph { spread(line, width) } else { (0.0, false) };
-            let biggest = sizes[i];
-            let h = biggest * LEADING;
+            let (h, below) = heights[i];
             let together = (i == 0 && n >= 2) || (i == n.saturating_sub(2) && n >= 4);
-            if together && self.y < self.top() && self.y - h - sizes[i + 1] * LEADING < self.bottom {
+            if together && self.y < self.top() && self.y - h - heights[i + 1].0 < self.bottom {
                 self.new_page();
             }
             // The line's footnotes go at the foot of its page.
@@ -732,7 +882,7 @@ impl Layout {
             self.bottom += foot(self);
             self.foot.extend(notes);
             let top = self.advance(h);
-            baseline = top - h + biggest * 0.3;
+            baseline = top - h + below;
             self.draw_marker(baseline);
             let w = line_width(line);
             let x = match align {
@@ -743,6 +893,52 @@ impl Layout {
             self.draw_stretched(line, x, baseline, stretch);
         }
         baseline
+    }
+
+    /// `math` displayed: centered on lines of its own, its number at the
+    /// right.
+    fn display(&mut self, math: &Math, number: Option<&str>) {
+        let laid = math::lay_out(&self.fonts, math, self.body, true);
+        let pad = self.body * 0.3;
+        let (above, below) = (laid.ascent.max(self.body * 1.1), laid.descent.max(self.body * 0.3));
+        let top = self.advance(pad + above + below + pad);
+        let baseline = top - pad - above;
+        self.draw_marker(baseline);
+        let x = (self.left + self.right - laid.width) / 2.0;
+        self.draw_formula(&laid, x, baseline, None);
+        if let Some(n) = number {
+            let number = word(&self.fonts, n, Style::new(Font::Regular, self.body));
+            let x = self.right - number.width;
+            // By the middle of a formula of lines.
+            let middle = match math {
+                Math::Lines(_) | Math::Aligned(_) => (laid.ascent - laid.descent) / 2.0 - self.body * 0.25,
+                _ => 0.0,
+            };
+            self.draw_words(&[number], x, baseline + middle);
+        }
+        self.gap(GAP);
+    }
+
+    /// Draws `laid` with its baseline's left end at `x`, `y`.
+    fn draw_formula(&mut self, laid: &Laid, x: f32, y: f32, color: Option<[u8; 3]>) {
+        let _ = write!(self.page.content, "{} rg BT", rgb(color.unwrap_or_default()));
+        let mut current = None;
+        for item in &laid.items {
+            let Item::Glyph { x: gx, y: gy, size, font, glyph } = item else { continue };
+            if current != Some((*font, *size)) {
+                let _ = write!(self.page.content, " /{} {} Tf", font.resource(), num(*size));
+                current = Some((*font, *size));
+            }
+            let code = self.used.code(&self.fonts, *font, glyph).to_be_bytes();
+            let _ = write!(self.page.content, " 1 0 0 1 {} {} Tm {} Tj", num(x + gx), num(y + gy), hex(&code));
+        }
+        self.page.content.push_str(" ET\n");
+        for item in &laid.items {
+            if let Item::Rule { x: rx, y: ry, width, height } = item {
+                let rect = [x + rx, y + ry, *width, *height].map(num).join(" ");
+                let _ = writeln!(self.page.content, "{rect} re f");
+            }
+        }
     }
 
     fn draw_marker(&mut self, baseline: f32) {
@@ -778,6 +974,34 @@ impl Layout {
     /// Draws `run` with its baseline at `y`, and then a space if `space`;
     /// returns the run's width.
     fn draw_run(&mut self, run: &Run, x: f32, y: f32, space: bool) -> f32 {
+        let glyphs = match &run.shown {
+            Shown::Glyphs(glyphs) => glyphs,
+            Shown::Formula(laid) => {
+                let y = y + run.style.rise;
+                self.draw_formula(laid, x, y, run.style.color);
+                if space {
+                    // Copied, it is followed by a space too.
+                    let font = Font::Regular;
+                    let code = self.used.code(&self.fonts, font, &self.fonts.space(font)).to_be_bytes();
+                    let at = format!("{} {}", num(x + laid.width), num(y));
+                    let size = num(run.style.size);
+                    let _ = writeln!(
+                        self.page.content,
+                        "BT /{} {size} Tf 1 0 0 1 {at} Tm {} Tj ET",
+                        font.resource(),
+                        hex(&code)
+                    );
+                }
+                if let Some(dest) = &run.style.link {
+                    let rect = [x, y - laid.descent, x + laid.width, y + laid.ascent];
+                    match dest {
+                        Dest::Url(url) => self.page.links.push(Link { rect, target: Target::Url(url.clone()) }),
+                        dest => self.internal.push((self.pages.len(), rect, dest.clone())),
+                    }
+                }
+                return laid.width;
+            }
+        };
         let style = &run.style;
         let size = style.size;
         let width = run.width();
@@ -794,15 +1018,15 @@ impl Layout {
         let mut shown = Vec::new();
         let mut pen = x;
         let mut open = false;
-        for g in &run.glyphs.glyphs {
-            let code = self.used.code(font, g).to_be_bytes();
+        for g in &glyphs.glyphs {
+            let code = self.used.code(&self.fonts, font, g).to_be_bytes();
             if g.offset == (0.0, 0.0) {
                 if !open {
                     let _ = write!(content, " 1 0 0 1 {} {} Tm [", num(pen), num(y));
                     open = true;
                 }
                 shown.extend(code);
-                let kern = font.advance(g.id) - g.advance;
+                let kern = self.fonts.advance(font, g.id) - g.advance;
                 if kern.abs() >= 0.005 {
                     flush(content, &mut shown);
                     content.push_str(&num(kern));
@@ -823,7 +1047,7 @@ impl Layout {
                 let _ = write!(content, " 1 0 0 1 {} {} Tm [", num(pen), num(y));
                 open = true;
             }
-            shown.extend(self.used.code(font, &font.space()).to_be_bytes());
+            shown.extend(self.used.code(&self.fonts, font, &self.fonts.space(font)).to_be_bytes());
         }
         if open {
             flush(content, &mut shown);
@@ -851,8 +1075,8 @@ fn inlines(inlines: &[Inline], style: &Style, out: &mut Words) {
         match i {
             Inline::Text(t) => out.text(t, style),
             Inline::Break => out.newline(),
-            // Formulas are set as written until rinpdf typesets math.
-            Inline::Code(text) | Inline::Math(text) => {
+            Inline::Math(Formula::Set(math)) => out.formula(math, style),
+            Inline::Code(text) | Inline::Math(Formula::Written(text)) => {
                 out.text(text, &Style { font: Font::Mono, size: style.size * 0.92, ..style.clone() })
             }
             Inline::Emph(c) => {
@@ -903,7 +1127,8 @@ fn plain(inlines: &[Inline]) -> String {
     let mut out = String::new();
     for i in inlines {
         match i {
-            Inline::Text(t) | Inline::Code(t) | Inline::Math(t) => out.push_str(t),
+            Inline::Text(t) | Inline::Code(t) | Inline::Math(Formula::Written(t)) => out.push_str(t),
+            Inline::Math(Formula::Set(math)) => out.push_str(&math.text()),
             Inline::Break => out.push(' '),
             Inline::Emph(c)
             | Inline::Strong(c)
@@ -920,9 +1145,28 @@ fn plain(inlines: &[Inline]) -> String {
     out
 }
 
+/// How tall a line of `words` is, its text `size` or bigger, and how far
+/// its baseline is above its foot: room for its formulas, which may reach
+/// higher or lower than text.
+fn line_height(words: &[Word], size: f32) -> (f32, f32) {
+    let runs = || words.iter().flat_map(|w| &w.parts);
+    let biggest = runs().map(|r| r.style.size).fold(size, f32::max);
+    let (mut above, mut below) = (biggest * LEADING - biggest * 0.3, biggest * 0.3);
+    let mut taller = false;
+    for run in runs() {
+        if let Shown::Formula(laid) = &run.shown {
+            let clear = run.style.size * 0.1;
+            let (up, down) = (laid.ascent + run.style.rise + clear, laid.descent - run.style.rise + clear);
+            taller |= up > above || down > below;
+            (above, below) = (above.max(up), below.max(down));
+        }
+    }
+    if taller { (above + below, below) } else { (biggest * LEADING, biggest * 0.3) }
+}
+
 /// `text` in `style` as one word.
-fn word(text: &str, style: Style) -> Word {
-    let parts = Run::split(text, &style);
+fn word(fonts: &Fonts, text: &str, style: Style) -> Word {
+    let parts = Run::split(fonts, text, &style);
     Word { width: parts.iter().map(Run::width).sum(), parts, space: 0.0, newline: false }
 }
 
@@ -936,7 +1180,7 @@ mod tests {
     use super::*;
 
     fn words(text: &str) -> Vec<Word> {
-        let mut w = Words::default();
+        let mut w = Words::new(&Fonts::default());
         w.text(text, &Style::new(Font::Mono, 10.0));
         w.out
     }
@@ -982,7 +1226,7 @@ mod tests {
         l.y = MARGIN_Y + room * 10.0 * LEADING + 0.1;
         // Noto Sans Mono at 10 points: a word as wide as the column, nearly.
         let columns = ((l.right - l.left) / 6.0) as usize;
-        let mut words = Words::default();
+        let mut words = Words::new(&Fonts::default());
         words.text(&vec!["x".repeat(columns - 1); lines].join(" "), &Style::new(Font::Mono, 10.0));
         l.pending.push(Dest::Note(0));
         l.set(&words.out, 10.0, Align::Left, false);
@@ -1050,15 +1294,44 @@ mod tests {
     fn spaces_between_words_copy_as_spaces() {
         let mut l = Layout::new(A4);
         l.block(&Block::Paragraph(vec![Inline::Text("one two".into())]));
-        let files = l.used.files();
+        let files = l.used.files(&Fonts::default());
         let spaces = files[0].text.iter().filter(|(_, t)| t == " ").count();
         assert_eq!(spaces, 1);
         assert_eq!(l.page.content.matches("] TJ").count(), 2, "the space ends the first word's glyphs");
     }
 
     #[test]
+    fn a_picture_takes_the_size_it_is_given_within_the_column() {
+        let drawn = |width, height| {
+            let mut l = Layout::new(A4);
+            let file = ImageFile {
+                width: 200,
+                height: 100,
+                color: "/DeviceGray",
+                decode: None,
+                jpeg: false,
+                data: vec![0; 200 * 100],
+                alpha: None,
+            };
+            l.picture(file, width, height);
+            let at = l.page.content.find(" cm /Im1").unwrap();
+            let size: Vec<f32> = l.page.content[2..at].split(' ').map(|n| n.parse().unwrap()).collect();
+            (size[0], size[3])
+        };
+        let column = A4.0 - 2.0 * MARGIN_X;
+        assert_eq!(drawn(None, None), (150.0, 75.0), "its pixels at 96 an inch");
+        assert_eq!(drawn(Some(Length::Points(60.0)), None), (60.0, 30.0));
+        assert_eq!(drawn(None, Some(Length::Points(60.0))), (120.0, 60.0));
+        assert_eq!(drawn(Some(Length::Points(10.0)), Some(Length::Points(20.0))), (10.0, 20.0));
+        let half = drawn(Some(Length::Percent(50.0)), None).0;
+        assert!((half - column / 2.0).abs() < 0.01, "{half}");
+        let all = drawn(Some(Length::Percent(200.0)), None).0;
+        assert!((all - column).abs() < 0.01, "no wider than the column: {all}");
+    }
+
+    #[test]
     fn a_word_is_its_parts_without_spaces() {
-        let mut w = Words::default();
+        let mut w = Words::new(&Fonts::default());
         w.text("plain", &Style::new(Font::Regular, 10.0));
         w.text("bold and", &Style::new(Font::Bold, 10.0));
         w.newline();

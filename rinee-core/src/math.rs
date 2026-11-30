@@ -643,6 +643,264 @@ fn latex_symbol(e: &Entry) -> String {
     format!("\\{cmd}")
 }
 
+/// The formula `src` for rinpdf to typeset; set as written if it has
+/// errors, or holds what rinpdf doesn't typeset yet.
+pub(crate) fn to_pdf(src: &str, display: bool) -> rinpdf::doc::Formula {
+    use rinpdf::doc::Formula;
+    let parsed = rinc::math::parse(src, mode(display));
+    let lines = &parsed.formula.lines;
+    let set = match lines.as_slice() {
+        _ if !parsed.is_ok() => None,
+        [line] => pdf(&line.expr),
+        // Lined up at their first relations if one continues another, as
+        // the Typst export has them.
+        _ if lines.iter().any(|l| l.continues) => {
+            let parts = |l: &rinc::math::ast::Line| {
+                let (mut left, mut right) = (Vec::new(), Vec::new());
+                pdf_aligned(&l.expr, &mut left, &mut right)?;
+                Some((rinpdf::doc::Math::Row(left), rinpdf::doc::Math::Row(right)))
+            };
+            lines.iter().map(parts).collect::<Option<_>>().map(rinpdf::doc::Math::Aligned)
+        }
+        _ => lines.iter().map(|l| pdf(&l.expr)).collect::<Option<_>>().map(rinpdf::doc::Math::Lines),
+    };
+    set.map_or_else(|| Formula::Written(src.split_whitespace().collect::<Vec<_>>().join(" ")), Formula::Set)
+}
+
+/// `e` as rinpdf's formula, if rinpdf typesets all of it.
+fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
+    use rinpdf::doc::{Class as C, Math, Variant};
+    let atom = |text: &str, class, variant| Math::Atom { text: text.to_owned(), class, variant };
+    Some(match &e.kind {
+        ExprKind::Number(n) => atom(n, C::Ordinary, Variant::Upright),
+        ExprKind::Letter(c) => atom(&c.to_string(), C::Ordinary, Variant::Italic),
+        ExprKind::Escape(c) => atom(&c.to_string(), C::Ordinary, Variant::Upright),
+        ExprKind::Text(t) => Math::Text(t.clone()),
+        // An operator alone, as a sign is: `*` is then the asterisk.
+        ExprKind::Lone(entry) if entry.name == "*" => atom("∗", C::Ordinary, Variant::Upright),
+        ExprKind::Lone(entry) => atom(entry.text, C::Ordinary, Variant::Upright),
+        ExprKind::Symbol(entry) => {
+            let (class, variant) = match entry.class {
+                // Letters slant, as variables do; symbols have no slant.
+                Class::Ordinary => (C::Ordinary, Variant::Italic),
+                Class::Function | Class::Limit => (C::Operator, Variant::Upright),
+                _ => (pdf_class(entry.class)?, Variant::Upright),
+            };
+            atom(entry.text, class, variant)
+        }
+        // A differential after something has a thin space before it.
+        ExprKind::Juxt(items) => {
+            let mut row = Vec::new();
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 && matches!(item.kind, ExprKind::Differential(_)) {
+                    row.push(Math::Space(3.0));
+                }
+                row.push(pdf(item)?);
+            }
+            Math::Row(row)
+        }
+        ExprKind::Differential(arg) => {
+            let d = atom("d", C::Ordinary, Variant::Upright);
+            match arg {
+                Some(a) => Math::Row(vec![d, pdf(a)?]),
+                None => d,
+            }
+        }
+        ExprKind::Large { op, sub, sup, body } => {
+            let script = |s: &Option<Box<Expr>>| match s {
+                None => Some(None),
+                Some(e) => pdf(e).map(|m| Some(Box::new(m))),
+            };
+            // Integrals' limits are beside them, as in the Typst and LaTeX
+            // exports.
+            let beside = matches!(op.name, "int" | "iint" | "iiint" | "oint");
+            let large = Math::Large { text: op.text.to_owned(), sub: script(sub)?, sup: script(sup)?, beside };
+            Math::Row(vec![large, pdf(body)?])
+        }
+        ExprKind::Group(inner) => pdf(inner)?,
+        ExprKind::Scripts { base, sub, sup } => {
+            // No script, or one rinpdf typesets.
+            let script = |s: &Option<Box<Expr>>| match s {
+                None => Some(None),
+                Some(e) => pdf(e).map(|m| Some(Box::new(m))),
+            };
+            Math::Scripts { base: Box::new(pdf(base)?), sub: script(sub)?, sup: script(sup)? }
+        }
+        // Primes are a superscript, as they are written by hand.
+        ExprKind::Postfix { base, op: Postfix::Primes(n) } => {
+            let primes = match n {
+                1 => "′".to_owned(),
+                2 => "″".to_owned(),
+                3 => "‴".to_owned(),
+                n => "′".repeat(usize::from(*n)),
+            };
+            let sup = Some(Box::new(atom(&primes, C::Ordinary, Variant::Upright)));
+            Math::Scripts { base: Box::new(pdf(base)?), sub: None, sup }
+        }
+        ExprKind::Postfix { base, op: Postfix::Factorial } => {
+            Math::Row(vec![pdf(base)?, atom("!", C::Closing, Variant::Upright)])
+        }
+
+        ExprKind::Fenced { open, close, body } => {
+            let body = match body {
+                Some(b) => pdf(b)?,
+                None => Math::Row(Vec::new()),
+            };
+            Math::Fenced { open: Some(*open), close: Some(*close), body: Box::new(body) }
+        }
+        ExprKind::Call { entry, rows } => {
+            let Class::Structure(structure) = entry.class else { return None };
+            let only = || match rows.as_slice() {
+                [row] => match row.as_slice() {
+                    [e] => pdf(e),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let fence =
+                |open, close| Some(Math::Fenced { open: Some(open), close: Some(close), body: Box::new(only()?) });
+            match structure {
+                Structure::Abs => fence('|', '|')?,
+                Structure::Norm => fence('‖', '‖')?,
+                Structure::Floor => fence('⌊', '⌋')?,
+                Structure::Ceil => fence('⌈', '⌉')?,
+                Structure::Style(s) => {
+                    let variant = match s {
+                        Style::Bold => Variant::Bold,
+                        Style::DoubleStruck => Variant::DoubleStruck,
+                        Style::Calligraphic => Variant::Calligraphic,
+                        Style::Fraktur => Variant::Fraktur,
+                    };
+                    restyle(only()?, variant)
+                }
+                Structure::Vec | Structure::Mat | Structure::Cases => {
+                    let cells = |r: &Vec<Expr>| r.iter().map(pdf).collect::<Option<Vec<_>>>();
+                    let mut table: Vec<Vec<Math>> = rows.iter().map(cells).collect::<Option<_>>()?;
+                    if structure == Structure::Vec {
+                        // A vector's entries are one row, set as a column.
+                        table = table.into_iter().flatten().map(|c| vec![c]).collect();
+                    }
+                    let cases = structure == Structure::Cases;
+                    let align = if cases { rinpdf::doc::Align::Left } else { rinpdf::doc::Align::Center };
+                    let body = Box::new(Math::Table { rows: table, align });
+                    let (open, close) = if cases { ('{', None) } else { ('(', Some(')')) };
+                    Math::Fenced { open: Some(open), close, body }
+                }
+                Structure::Binom => match rows.as_slice() {
+                    [row] => match row.as_slice() {
+                        [n, k] => {
+                            let body = Box::new(Math::Stack { top: Box::new(pdf(n)?), bottom: Box::new(pdf(k)?) });
+                            Math::Fenced { open: Some('('), close: Some(')'), body }
+                        }
+                        _ => return None,
+                    },
+                    _ => return None,
+                },
+                Structure::Accent(accent) => Math::Accent { accent, base: Box::new(only()?) },
+                Structure::Sqrt => Math::Radical { index: None, body: Box::new(only()?) },
+                Structure::Root => match rows.as_slice() {
+                    [row] => match row.as_slice() {
+                        [n, x] => Math::Radical { index: Some(Box::new(pdf(n)?)), body: Box::new(pdf(x)?) },
+                        _ => return None,
+                    },
+                    _ => return None,
+                },
+                _ => return None,
+            }
+        }
+        ExprKind::Frac { num, den } => {
+            Math::Fraction { numerator: Box::new(pdf(num)?), denominator: Box::new(pdf(den)?) }
+        }
+        ExprKind::Signed { sign, operand } => {
+            Math::Row(vec![atom(sign.entry.text, C::Binary, Variant::Upright), pdf(operand)?])
+        }
+        ExprKind::Infix { first, rest } => {
+            let mut row = Vec::new();
+            if let Some(first) = first {
+                row.push(pdf(first)?);
+            }
+            for (op, operand) in rest {
+                row.push(atom(op.entry.text, pdf_class(op.entry.class)?, Variant::Upright));
+                row.push(pdf(operand)?);
+            }
+            Math::Row(row)
+        }
+        _ => return None,
+    })
+}
+
+/// `e` in two parts, `left` of its first relation and `right` from it on:
+/// the relation of its outermost chain of relations, or of its first item
+/// if that is a list. Whether it has one.
+fn pdf_aligned(e: &Expr, left: &mut Vec<rinpdf::doc::Math>, right: &mut Vec<rinpdf::doc::Math>) -> Option<bool> {
+    use rinpdf::doc::{Math, Variant};
+    let ExprKind::Infix { first, rest } = &e.kind else {
+        left.push(pdf(e)?);
+        return Some(false);
+    };
+    let class = rest.first().map(|(op, _)| op.entry.class);
+    let aligns = matches!(class, Some(Class::Relation | Class::Arrow));
+    let mut placed = match first {
+        None => false,
+        Some(f) if aligns || class == Some(Class::Separator) => pdf_aligned(f, left, right)?,
+        Some(f) => {
+            left.push(pdf(f)?);
+            false
+        }
+    };
+    for (op, x) in rest {
+        placed |= aligns;
+        let side = if placed { &mut *right } else { &mut *left };
+        let text = op.entry.text.to_owned();
+        side.push(Math::Atom { text, class: pdf_class(op.entry.class)?, variant: Variant::Upright });
+        side.push(pdf(x)?);
+    }
+    Some(placed)
+}
+
+/// `m` with its letters and digits in `variant`'s alphabet.
+fn restyle(m: rinpdf::doc::Math, variant: rinpdf::doc::Variant) -> rinpdf::doc::Math {
+    use rinpdf::doc::{Class as C, Math};
+    let all = |items: Vec<Math>| items.into_iter().map(|m| restyle(m, variant)).collect();
+    let boxed = |m: Box<Math>| Box::new(restyle(*m, variant));
+    match m {
+        Math::Atom { text, class: C::Ordinary, .. } => Math::Atom { text, class: C::Ordinary, variant },
+        Math::Row(items) => Math::Row(all(items)),
+        Math::Fraction { numerator, denominator } => {
+            Math::Fraction { numerator: boxed(numerator), denominator: boxed(denominator) }
+        }
+        Math::Scripts { base, sub, sup } => {
+            Math::Scripts { base: boxed(base), sub: sub.map(boxed), sup: sup.map(boxed) }
+        }
+        Math::Fenced { open, close, body } => Math::Fenced { open, close, body: boxed(body) },
+        Math::Radical { index, body } => Math::Radical { index: index.map(boxed), body: boxed(body) },
+        Math::Large { text, sub, sup, beside } => {
+            Math::Large { text, sub: sub.map(boxed), sup: sup.map(boxed), beside }
+        }
+        Math::Accent { accent, base } => Math::Accent { accent, base: boxed(base) },
+        Math::Stack { top, bottom } => Math::Stack { top: boxed(top), bottom: boxed(bottom) },
+        Math::Table { rows, align } => Math::Table { rows: rows.into_iter().map(all).collect(), align },
+        Math::Lines(lines) => Math::Lines(all(lines)),
+        Math::Aligned(lines) => {
+            Math::Aligned(lines.into_iter().map(|(a, b)| (restyle(a, variant), restyle(b, variant))).collect())
+        }
+        other => other,
+    }
+}
+
+/// How an operator of `class` is spaced.
+fn pdf_class(class: Class) -> Option<rinpdf::doc::Class> {
+    use rinpdf::doc::Class as C;
+    Some(match class {
+        Class::Sum | Class::Product => C::Binary,
+        Class::Relation | Class::Arrow => C::Relation,
+        Class::Separator => C::Punctuation,
+        Class::Ordinary => C::Ordinary,
+        Class::Function | Class::Limit => C::Operator,
+        Class::Large | Class::Structure(_) => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -735,5 +993,58 @@ mod tests {
         assert_eq!(tex("{1, 2}"), "\\left\\{ 1, 2 \\right\\}");
         assert_eq!(tex("@argmax_x f"), "\\operatorname*{arg\\,max}_{x} f");
         assert_eq!(to_latex("@foo", false), None);
+    }
+
+    #[test]
+    fn formulas_lower_to_rinpdfs_structure_or_stay_as_written() {
+        use rinpdf::doc::{Class as C, Formula, Math, Variant as V};
+        let atom = |t: &str, c, v| Math::Atom { text: t.into(), class: c, variant: v };
+        let Formula::Set(Math::Row(row)) = to_pdf("2x + @alpha = -@sin y", false) else { panic!() };
+        assert_eq!(
+            row,
+            [
+                Math::Row(vec![
+                    Math::Row(vec![atom("2", C::Ordinary, V::Upright), atom("x", C::Ordinary, V::Italic)]),
+                    atom("+", C::Binary, V::Upright),
+                    atom("α", C::Ordinary, V::Italic),
+                ]),
+                atom("=", C::Relation, V::Upright),
+                Math::Row(vec![
+                    atom("−", C::Binary, V::Upright),
+                    Math::Row(vec![atom("sin", C::Operator, V::Upright), atom("y", C::Ordinary, V::Italic)]),
+                ]),
+            ]
+        );
+        assert_eq!(to_pdf("a  +\n b ^", true), Formula::Written("a + b ^".into()), "an error");
+        let Formula::Set(Math::Aligned(lines)) = to_pdf("a = b\n  = c\nd -> e", true) else { panic!() };
+        let texts: Vec<(String, String)> = lines.iter().map(|(l, r)| (l.text(), r.text())).collect();
+        assert_eq!(texts, [("a".into(), "=b".into()), ("".into(), "=c".into()), ("d".into(), "→e".into())]);
+        let Formula::Set(Math::Lines(lines)) = to_pdf("a = b\nc = d", true) else { panic!() };
+        assert_eq!(lines.len(), 2);
+        let text = |src| match to_pdf(src, false) {
+            Formula::Set(f) => f.text(),
+            Formula::Written(w) => panic!("{w}"),
+        };
+        assert_eq!(text("@(a+b)/c"), "(a+b)/c");
+        assert_eq!(text("x_i^2 + f'' + n!"), "x_i^2+f^″+n!");
+        assert_eq!(text("f(x) = [0, 1) + @abs(@floor(y))"), "f(x)=[0,1)+|⌊y⌋|");
+        assert_eq!(text("@sqrt(2) + @root(3, x+1)"), "√2+3√(x+1)");
+        let Formula::Set(Math::Row(row)) = to_pdf("@bb(R)^n + @bold(v_1) + \"if x\"", false) else { panic!() };
+        let scripts = |base, sub: Option<Math>, sup: Option<Math>| Math::Scripts {
+            base: Box::new(base),
+            sub: sub.map(Box::new),
+            sup: sup.map(Box::new),
+        };
+        assert_eq!(
+            row[0],
+            scripts(atom("R", C::Ordinary, V::DoubleStruck), None, Some(atom("n", C::Ordinary, V::Italic)))
+        );
+        assert_eq!(row[2], scripts(atom("v", C::Ordinary, V::Bold), Some(atom("1", C::Ordinary, V::Bold)), None));
+        assert_eq!(row[4], Math::Text("if x".into()));
+        assert_eq!(
+            text("@binom(n, k) + @vec(1, 2) + @mat(a, b; c, d) + @cases(1, x > 0; 0)"),
+            "(n¦k)+(1; 2)+(a, b; c, d)+{1, x>0; 0"
+        );
+        assert_eq!(text("@sum_(i=1)^n i + @int_0^1 x @dx"), "∑_(i=1)^ni+∫_0^1x dx");
     }
 }
