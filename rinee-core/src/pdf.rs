@@ -173,8 +173,9 @@ fn lower_checked(doc: &Document, res: &dyn PdfResources) -> (pdf::Document, Vec<
     let quoter = RefCell::new(Quoter::new(quotes));
     let em = font_size.unwrap_or(11.0);
     let diagnostics = RefCell::default();
-    let l =
-        Lower { doc, numbering: &numbering, slugs, res, quotes, quoter, depth: cell::Cell::new(0), em, diagnostics };
+    let bibliography = crate::cite::bibliography(doc);
+    let depth = cell::Cell::new(0);
+    let l = Lower { doc, numbering: &numbering, bibliography, slugs, res, quotes, quoter, depth, em, diagnostics };
     // The footnotes in the order the text refers to them.
     let count = numbering.footnotes.values().map(|(n, _)| *n).max().unwrap_or(0);
     let mut notes = vec![Vec::new(); count];
@@ -203,6 +204,11 @@ fn lower_checked(doc: &Document, res: &dyn PdfResources) -> (pdf::Document, Vec<
         notes,
     };
     (lowered, l.diagnostics.into_inner())
+}
+
+/// The anchor of a source's entry in the list: a name no label can have.
+fn source_anchor(id: &str) -> String {
+    format!("@{id}")
 }
 
 /// An image's `width` or `height`: a number and its unit, `%` of the
@@ -247,6 +253,8 @@ struct Lower<'a> {
     depth: cell::Cell<usize>,
     doc: &'a Document,
     numbering: &'a Numbering,
+    /// The citations and the list of sources, in the citation style.
+    bibliography: crate::cite::Bibliography,
     /// Each heading's slug, a name `#` links use, by where it starts.
     slugs: HashMap<usize, String>,
     /// The text's size, in points: an `em` of an image's size.
@@ -404,8 +412,19 @@ impl Lower<'_> {
             BlockKind::PageBreak => pdf::Block::PageBreak,
             // A declaration: what cites it shows it.
             BlockKind::Source(_) => return None,
-            // Nothing cited, as a document with citations isn't exported yet.
-            BlockKind::References => return None,
+            // Each entry after an anchor its citations link to.
+            BlockKind::References => pdf::Block::List {
+                tight: true,
+                items: self
+                    .bibliography
+                    .entries
+                    .iter()
+                    .map(|e| {
+                        let text = pdf::Block::Paragraph(self.inlines(&e.text));
+                        (e.label.clone(), vec![pdf::Block::Anchor(source_anchor(&e.id)), text])
+                    })
+                    .collect(),
+            },
         })
     }
 
@@ -482,12 +501,12 @@ impl Lower<'_> {
                     text(read)
                 }
             }
+            // As the style reads it, linked to the first source's entry.
             InlineKind::Cite(cited) => {
-                let d = Diagnostic::error(i.span.clone(), "the PDF can't set citations yet")
-                    .help("remove it to export the document");
-                self.diagnostics.borrow_mut().push(d);
-                let ids: Vec<&str> = cited.iter().map(|c| c.source.as_str()).collect();
-                text(format!("@cite({})", ids.join("; ")))
+                let read = self.bibliography.citations.get(&i.span.start).cloned().unwrap_or_default();
+                self.skip(read.chars().last());
+                let target = source_anchor(&cited[0].source);
+                pdf::Inline::Ref { target, children: vec![text(read)] }
             }
             InlineKind::FootnoteRef(id) => match self.numbering.footnotes.get(id) {
                 Some((n, _)) if *n > 0 => pdf::Inline::Note(*n),
@@ -694,10 +713,18 @@ mod tests {
     }
 
     #[test]
-    fn citations_are_not_set_yet() {
-        let src = "@source(a, type=book, title=\"A\")\n\nAs @cite(a) shows.\n\n@references()";
-        let errors: Vec<String> = to_pdf(&crate::parse(src)).unwrap_err().iter().map(|d| d.message.clone()).collect();
-        assert_eq!(errors, ["the PDF can't set citations yet"]);
+    fn citations_link_to_their_entry_in_the_list() {
+        let src = "@source(a, type=book, title=\"A\")\n@source(b, type=book, title=\"B\")\n\n\
+                   As @cite(b; a) shows.\n\n@references()";
+        let doc = lowered(src);
+        let B::Paragraph(p) = &doc.blocks[0] else { panic!("{:?}", doc.blocks) };
+        assert_eq!(p[1], I::Ref { target: "@b".into(), children: vec![t("[1], [2]")] });
+        let B::List { items, .. } = &doc.blocks[1] else { panic!("{:?}", doc.blocks) };
+        let labels: Vec<&str> = items.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(labels, ["[1]", "[2]"]);
+        assert_eq!(items[0].1[0], B::Anchor("@b".into()));
+        assert_eq!(items[0].1[1], B::Paragraph(vec![I::Emph(vec![t("B")]), t(".")]));
+        assert!(to_pdf(&crate::parse(src)).is_ok());
     }
 
     #[test]
