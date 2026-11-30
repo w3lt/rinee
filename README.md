@@ -42,12 +42,12 @@ the compiler that reads it.
 | Definition lists | A term on its own line, then `: ` and its definition right under it (several may follow); further lines indented 4 spaces |
 | Footnotes | `[^id]` in text, `[^id]: …` anywhere, further lines indented 4 spaces; away from the caret the reference reads as its number, as in the PDF, and shows the note on hover; one with no note is underlined in red (the PDF would drop it) |
 | Line breaks | `\` at a line's end |
-| Rules, page breaks | `---`; `\newpage` on a line of its own starts a new page in the PDF and Word file (the editor shows a dashed line) |
+| Rules, page breaks | `---`; `\newpage` on a line of its own starts a new page in the PDF (the editor shows a dashed line) |
 
 Blocks start at the start of a line: an indented line belongs to the list
 item, definition or footnote above it, or continues the paragraph. Text that
 isn't a color (`{hello}`) stays literal, and `\` before any punctuation writes
-it as itself. Straight quotes become curly in the PDF, Word and HTML exports
+it as itself. Straight quotes become curly in the PDF, the HTML export
 and rich copies, as the document's language writes them; `\"` keeps one
 straight. Nothing inside code or math is interpreted.
 
@@ -126,8 +126,7 @@ By @thm-conv and @eq-geom, the series converges.
 - Paste a screenshot, drop image files or use **Insert › Image…** (⇧⌘I) to add figures. They are stored in an `assets` folder next to the document (files already beside it are linked in place). Dropping a Rin or Markdown file opens it.
 - **⌘P** prints the document as its PDF, so the pages match the export.
 - **File › Export Markdown…** saves the document as Markdown other tools read, such as GitHub: highlights, colors, sub- and superscripts become HTML tags, callouts GitHub alerts, theorems numbered quotes, references their text ("Figure 1"), and captions numbered lines; `toc: true` writes a linked contents list after the front matter. Formulas become LaTeX as GitHub reads it (inline as ``$`…`$``, displayed as `math` code blocks, numbered with `\tag`); one with an error stays as written.
-- **⌘⇧E** exports to PDF; **⌘⌥E** exports again to the same file without asking. The PDF is set in STIX Two Text and Noto Sans Mono, its formulas in STIX Two Math, with Noto Serif CJK (Japanese forms) for Chinese, Japanese and Korean; rinee embeds them. They cover Latin (Vietnamese included), Greek, Cyrillic and CJK; a character none has shows as a box. Figures show their PNG or JPEG image, found beside the document, at their set `width` or `height` (other images show their path). The front matter's `font` sets the text instead of STIX Two Text (see above), and `fontsize`, `lang`, `abstract` and `toc` are followed as in Word. Formulas are typeset, in STIX Two Math whatever `font` says; one with an error is set as written. The bibliography isn't yet: citations read `@key`.
-- **File › Export Word…** saves a `.docx` with Word's own heading, list, quote, caption and footnote styles, so its navigation pane and table of contents work (`toc: true` puts one after the title, its entries linked; Word adds the page numbers when you update it; pages are numbered at the foot, as in the PDF): numbering, references, theorems and callouts, tables (merged and shaded cells included), links to pages and to headings, and footnotes come through. Formulas are written as their source; PNG, JPEG and GIF images from the document's folder are embedded at their set width (SVG, WebP and web images are written as their alt text).
+- **⌘⇧E** exports to PDF; **⌘⌥E** exports again to the same file without asking. The PDF is set in STIX Two Text and Noto Sans Mono, its formulas in STIX Two Math, with Noto Serif CJK (Japanese forms) for Chinese, Japanese and Korean; rinee embeds them. They cover Latin (Vietnamese included), Greek, Cyrillic and CJK; a character none has shows as a box. Figures show their PNG or JPEG image, found beside the document, at their set `width` or `height` (other images show their path). The front matter's `font` sets the text instead of STIX Two Text (see above), and `fontsize`, `lang`, `abstract` and `toc` are followed. Formulas are typeset, in STIX Two Math whatever `font` says; one with an error is set as written. The bibliography isn't yet: citations read `@key`.
 - Saving or exporting a document that has no file yet offers its `title`, or else its first heading, as the file name.
 - New documents are saved as `.rin` files. `.md`, `.markdown` and `.txt` files open as Rin and keep their extension when saved: Markdown written the way Rin writes it reads the same, and what Rin doesn't read (HTML, `_emphasis_`, `*` bullets, setext headings, …) shows as text.
 - **File › Auto Save** saves a document that already has a file after each pause in typing. It is off until you turn it on.

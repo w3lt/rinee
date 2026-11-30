@@ -122,7 +122,6 @@ pub const PDF: (&str, &[&str]) = ("PDF", &["pdf"]);
 pub const HTML: (&str, &[&str]) = ("Web Page", &["html", "htm"]);
 
 pub const STANDARD_MARKDOWN: (&str, &[&str]) = ("Markdown", &["md", "markdown"]);
-pub const DOCX: (&str, &[&str]) = ("Word Document", &["docx"]);
 pub const IMAGES: (&str, &[&str]) = ("Images", &["png", "jpg", "jpeg", "gif", "svg", "webp"]);
 
 fn options(

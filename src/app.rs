@@ -1292,33 +1292,6 @@ async fn export_markdown(ui: Ui) {
     }
 }
 
-/// Saves the document as a Word file.
-async fn export_docx(ui: Ui) {
-    let Some(ed) = editor() else { return };
-    let Some(out) = tauri::pick_save(tauri::DOCX, Some(current_default_name(".docx")), "Export Word").await else {
-        return;
-    };
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Args<'a> {
-        markdown: &'a str,
-        doc_path: Option<&'a str>,
-        out_path: &'a str,
-    }
-    let (markdown, doc_path) = {
-        let ed = ed.borrow();
-        (ed.text().to_owned(), ed.path().map(str::to_owned))
-    };
-    let args = Args { markdown: &markdown, doc_path: doc_path.as_deref(), out_path: &out };
-    ui.busy.set(Some("Exporting Word…"));
-    let result = tauri::invoke::<_, ()>("export_docx", &args).await;
-    ui.busy.set(None);
-    match result {
-        Ok(()) => flash(ui, format!("Exported {}", file_name(Some(&out)))),
-        Err(e) => tauri::show_error("Word export failed", &e).await,
-    }
-}
-
 /// An image to add to the document.
 enum ImageSource {
     /// Pasted bytes.
@@ -1509,7 +1482,6 @@ fn on_menu(ui: Ui, id: &str) {
         "export_markdown" => spawn_local(export_markdown(ui)),
         "show_in_folder" => spawn_local(show_in_folder(ui)),
         "revert" => spawn_local(revert(ui)),
-        "export_docx" => spawn_local(export_docx(ui)),
         "open_custom_css" => spawn_local(async {
             if let Err(e) = tauri::invoke::<_, ()>("open_custom_css", &()).await {
                 tauri::show_error("Cannot open custom.css", &e).await;

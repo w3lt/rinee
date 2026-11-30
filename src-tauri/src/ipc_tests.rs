@@ -171,18 +171,6 @@ fn export_pdf_sets_the_font_beside_the_document_or_fails() {
 }
 
 #[test]
-fn export_docx_writes_a_file() {
-    let (_app, w) = app();
-    let dir = temp_dir("docx");
-    let out = dir.join("out.docx").to_string_lossy().into_owned();
-    call(&w, "export_docx", json!({ "markdown": "# Title\n\nHello.", "docPath": null, "outPath": out })).unwrap();
-    assert!(std::fs::read(&out).unwrap().starts_with(b"PK\x03\x04"));
-    let missing = dir.join("no/such/dir/out.docx").to_string_lossy().into_owned();
-    assert!(call(&w, "export_docx", json!({ "markdown": "x", "docPath": null, "outPath": missing })).is_err());
-    std::fs::remove_dir_all(dir).ok();
-}
-
-#[test]
 fn dirty_flag_and_pending_open() {
     let (app, w) = app();
     call(&w, "set_document", json!({ "dirty": true })).unwrap();

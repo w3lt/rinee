@@ -1,4 +1,3 @@
-mod docx;
 mod drop;
 mod files;
 mod fonts;
@@ -8,6 +7,7 @@ pub mod menu;
 mod print;
 mod recent;
 mod recovery;
+mod resources;
 mod search;
 mod theme;
 
@@ -156,7 +156,7 @@ fn show_in_folder(path: String) -> Result<(), String> {
 fn pdf_of(markdown: &str, doc_path: Option<&str>) -> Result<Vec<u8>, String> {
     let root = files::document_root(doc_path);
     let doc = rinee_core::parse(&markdown.replace("\r\n", "\n").replace('\r', "\n"));
-    rinee_core::pdf::to_pdf_with(&doc, &docx::Images { root: &root })
+    rinee_core::pdf::to_pdf_with(&doc, &resources::Beside { root: &root })
 }
 
 /// Exports to PDF; returns the warnings, or the errors on failure (no PDF
@@ -187,20 +187,6 @@ async fn print_pdf<R: Runtime>(
         .map_err(|e| vec![e])?;
     print::print(&window, pdf, title).map_err(|e| vec![e])?;
     Ok(Vec::new())
-}
-
-/// Writes the document as a Word file, its images, found beside it,
-/// embedded; formulas stay as their source.
-#[tauri::command]
-async fn export_docx(markdown: String, doc_path: Option<String>, out_path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = files::document_root(doc_path.as_deref());
-        let markdown = markdown.replace("\r\n", "\n").replace('\r', "\n");
-        let docx = rinee_core::docx::to_docx_with(&rinee_core::parse(&markdown), &docx::Images { root: &root });
-        files::write_atomic(Path::new(&out_path), &docx)
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -616,7 +602,6 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         write_clipboard_html,
         write_clipboard_text,
         export_pdf,
-        export_docx,
         images_under,
         image_src,
         save_image,

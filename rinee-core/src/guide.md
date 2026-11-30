@@ -91,8 +91,7 @@ Front matter between `---` lines sets `title`, `subtitle`, `author`,
 `bibliography: refs.bib`, an `@key` matching no label names an entry of
 that file; the PDF writes it as `@key` for now.
 
-`\newpage` on a line of its own starts a new page in the PDF and Word
-file, as here:
+`\newpage` on a line of its own starts a new page in the PDF, as here:
 
 \newpage
 

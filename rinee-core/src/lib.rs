@@ -4,7 +4,6 @@
 pub mod ast;
 pub mod buffer;
 pub mod color;
-pub mod docx;
 pub mod edit;
 pub mod emoji;
 pub mod export;
@@ -14,7 +13,6 @@ pub mod html;
 pub mod locale;
 pub mod markdown;
 pub mod math;
-pub mod omml;
 pub mod outline;
 pub mod pdf;
 pub mod quick_open;
