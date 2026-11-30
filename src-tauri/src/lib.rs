@@ -72,24 +72,6 @@ fn write_file(path: String, text: String, expected_modified: Option<u64>) -> Res
     Ok(files::modified_ms(path))
 }
 
-/// When a file was last modified, if it exists.
-/// Puts formatted text on the clipboard, with plain text for apps that
-/// take only that: Copy as Rich Text, which the webview can only do in a
-/// user gesture.
-#[tauri::command]
-fn write_clipboard_html<R: Runtime>(app: tauri::AppHandle<R>, html: String, text: String) -> Result<(), String> {
-    use tauri_plugin_clipboard_manager::ClipboardExt;
-    app.clipboard().write_html(html, Some(text)).map_err(|e| e.to_string())
-}
-
-/// Puts plain text on the clipboard: Copy as HTML Code, outside a user
-/// gesture.
-#[tauri::command]
-fn write_clipboard_text<R: Runtime>(app: tauri::AppHandle<R>, text: String) -> Result<(), String> {
-    use tauri_plugin_clipboard_manager::ClipboardExt;
-    app.clipboard().write_text(text).map_err(|e| e.to_string())
-}
-
 #[derive(Serialize, Default)]
 struct Folder {
     folders: Vec<String>,
@@ -599,8 +581,6 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         create_document,
         show_in_folder,
         print_pdf,
-        write_clipboard_html,
-        write_clipboard_text,
         export_pdf,
         images_under,
         image_src,
@@ -638,7 +618,6 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_clipboard_manager::init())
         // Reopen the window where and as large as it was.
         // Only the first window comes back where it was; the others cascade
         // from whichever window opened them.

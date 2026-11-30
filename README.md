@@ -32,7 +32,7 @@ the compiler that reads it.
 | Math | `$x^2$` inline (`\$` writes a dollar sign); a block is `$$` on a line, the formula on one line or several, then `$$`, numbered with `$$ {#eq-label}`. Formulas are written in Rin math, which reads the way it looks (`x^2`, `a/b`, `@alpha`, `@sqrt(x)`; the full syntax is in [`rinc/spec/math.md`](rinc/spec/math.md)). The editor shows a formula as its source; one that doesn't parse is underlined in red and its tooltip says why. |
 | Labels and references | `{#label}` after a heading, caption or closing `$$`; `@label` to refer to it |
 | Links | `[text](url)` or `[text](url "title")`; `<https://…>` or `<name@example.com>` for an address shown as itself. A bare address is text |
-| Links to headings | `[see the plan](#next-steps)` goes to `## Next steps` (its words, lower case, hyphens for spaces, `-1` for a repeat) or to the heading labelled `{#next-steps}`; ⌘-click follows it, and HTML and PDF exports link to it. Typing `](#` suggests the headings. A link to no heading is underlined in red, so renaming a heading shows the links it breaks |
+| Links to headings | `[see the plan](#next-steps)` goes to `## Next steps` (its words, lower case, hyphens for spaces, `-1` for a repeat) or to the heading labelled `{#next-steps}`; ⌘-click follows it, and the PDF links to it. Typing `](#` suggests the headings. A link to no heading is underlined in red, so renaming a heading shows the links it breaks |
 | Lists | `- item` or `1. item`; `- [ ] todo`, `- [x] done`; an item's further lines indented to its text |
 | Quotes | `> ` before every line |
 | Tables | rows between `\|`s, a `---`, `:-:` or `--:` row under the header (left, center, right); every row as wide; `<` merges a cell into its left neighbor, `^` into the one above; `: Caption {#tbl-x}` on the line after |
@@ -47,16 +47,16 @@ the compiler that reads it.
 Blocks start at the start of a line: an indented line belongs to the list
 item, definition or footnote above it, or continues the paragraph. Text that
 isn't a color (`{hello}`) stays literal, and `\` before any punctuation writes
-it as itself. Straight quotes become curly in the PDF, the HTML export
-and rich copies, as the document's language writes them; `\"` keeps one
-straight. Nothing inside code or math is interpreted.
+it as itself. Straight quotes become curly in the PDF, as the document's
+language writes them; `\"` keeps one straight. Nothing inside code or math
+is interpreted.
 
 Front matter values are taken as written. Keys: `title`, `subtitle`, `author`, `date`, `abstract` (a
 summary set under the title, headed "Abstract" in the document's language), `toc` (`true` for a
 table of contents), `numbering` (`true` to number headings, which are unnumbered otherwise; numbers count from the
 biggest heading used, so a document of `##` headings starts at 1),
 `paper` (`a4`, `letter`, …), `lang` (e.g. `de`: references then read
-"Tabelle 1" in the editor, the PDF and HTML alike), `font` (a font family's name: for the PDF, from a
+"Tabelle 1" in the editor and the PDF alike), `font` (a font family's name: for the PDF, from a
 `fonts` folder beside the document or the fonts installed; the export fails, saying why, if it isn't found,
 its license forbids embedding, or it lacks a face the document uses, such as bold for headings), `fontsize` (e.g. `11pt`), `bibliography` (a BibTeX `.bib` or
 Hayagriva `.yml` file beside the document: an `@key` matching no label then names
@@ -110,9 +110,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **F8** (View › Focus Mode) fades everything but the paragraph you are writing; **F9** (Typewriter Mode) keeps the line you type at the middle of the window.
 - rinee follows the system's accessibility settings: with **Increase Contrast** on, faint text and lines are drawn stronger, and with **Reduce Motion** on, Focus Mode dims without fading, and in Windows' **High Contrast** themes the picked item, toggles that are on and highlighted text keep showing.  Its own controls are labeled for screen readers, and an image's alt text (`![this text](…)`) is what a screen reader says for it in exported PDF, Word and HTML.
 - Spelling is checked as you type (not in code, math or front matter); **View › Check Spelling** turns it off.
-- **⌥⌘C** (Edit › Copy as Rich Text) copies the selection, or the whole document, as formatted text to paste into an email or a word processor, with the same numbers and code colors as the PDF. Images come along; math is pasted as its source. **Edit › Copy as HTML Code** copies the same as HTML source, for a website or blog, with images at their own paths.
 - Pasting inserts the clipboard's text as it is, without its formatting.
-- **File › Export HTML…** saves the document as a single web page, formulas as their source. Image paths are rewritten to point from wherever you save it, and `toc: true` adds a linked table of contents as in the PDF.
 - The **Insert** menu adds tables, math and code blocks, footnotes, callouts and theorem-like environments, with the caret placed inside. **Insert › Document Info** starts the file with a title, author and today's date.
 - Typing a link's address (`[text](`) suggests the documents in this one's folder and below, and an image's (`![alt](`) the pictures there, written as the link needs them.
 - **⌘⇧P** (File › Quick Open…) finds a document under the Files panel's folder, or this one's, by a few letters of its name or path: **↑/↓** pick, **Enter** opens it.
@@ -122,7 +120,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **⌘⇧F**, or the sidebar button at the left of the status bar, shows the Files panel: the folders and documents in this one's folder (click a folder to open it), to switch between documents; right-click one to open it in a new window, rename it or show it in Finder, or a folder to make a new document in it; **+ New Document** at its foot makes an untitled one there and opens it to be named (unsaved changes are asked about first; a document open in another window comes forward). From the keyboard (**⌥⇧Tab** from the document reaches it), **↑/↓**, **Home** and **End** move through it, **→/←** open and close a folder, and **Enter** opens a document.
 - **⌘⇧O** shows the outline; drag an entry to move its section, or move through it with **↑/↓** and **Enter**. Drag a sidebar's edge to widen or narrow it (double-click the edge for the usual width), or all the way left to hide it; the width is kept for next time. Sections, figures, tables and equations are numbered as in the PDF, and references read as what they point to ("Table 2"). A reference to a missing label is underlined in red. Typing **@** suggests the document's labels: **↑/↓** pick, **Enter** or **Tab** takes one.
 - Typing a language after a code fence (```` ```ru ````) suggests the ones rinee highlights.
-- Code blocks are highlighted for Rust, Python, JavaScript/TypeScript, C-family languages, Go, Java, shell, SQL, R, MATLAB/Octave, Julia, JSON, Mermaid, YAML and TOML, in the editor and in HTML and rich copies.
+- Code blocks are highlighted for Rust, Python, JavaScript/TypeScript, C-family languages, Go, Java, shell, SQL, R, MATLAB/Octave, Julia, JSON, Mermaid, YAML and TOML, in the editor.
 - Paste a screenshot, drop image files or use **Insert › Image…** (⇧⌘I) to add figures. They are stored in an `assets` folder next to the document (files already beside it are linked in place). Dropping a Rin or Markdown file opens it.
 - **⌘P** prints the document as its PDF, so the pages match the export.
 - **⌘⇧E** exports to PDF; **⌘⌥E** exports again to the same file without asking. The PDF is set in STIX Two Text and Noto Sans Mono, its formulas in STIX Two Math, with Noto Serif CJK (Japanese forms) for Chinese, Japanese and Korean; rinee embeds them. They cover Latin (Vietnamese included), Greek, Cyrillic and CJK; a character none has shows as a box. Figures show their PNG or JPEG image, found beside the document, at their set `width` or `height` (other images show their path). The front matter's `font` sets the text instead of STIX Two Text (see above), and `fontsize`, `lang`, `abstract` and `toc` are followed. Formulas are typeset, in STIX Two Math whatever `font` says; one with an error is set as written. The bibliography isn't yet: citations read `@key`.

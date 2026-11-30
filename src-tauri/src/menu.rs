@@ -126,7 +126,6 @@ pub fn build<R: Runtime>(
         .separator()
         .item(&item("export_pdf", "Export PDF…", Some("CmdOrCtrl+Shift+E"))?)
         .item(&item("export_pdf_again", "Export PDF Again", Some("CmdOrCtrl+Alt+E"))?)
-        .item(&item("export_html", "Export HTML…", None)?)
         .separator()
         .item(&item("print", "Print…", Some("CmdOrCtrl+P"))?)
         .separator()
@@ -139,8 +138,6 @@ pub fn build<R: Runtime>(
         .separator()
         .cut()
         .copy()
-        .item(&item("copy_rich", "Copy as Rich Text", Some("CmdOrCtrl+Alt+C"))?)
-        .item(&item("copy_html", "Copy as HTML Code", None)?)
         .paste()
         // The native item, so ⌘A also works in dialogs and panels; the
         // editor widens it over syntax hidden at the ends.

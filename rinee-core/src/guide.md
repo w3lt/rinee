@@ -101,5 +101,5 @@ fn main() {
 }
 ```
 
-⇧⌘E exports to PDF, ⌥⌘C copies as rich text for mail, ⌘/ shows all the
-Rin source at once, and the Insert menu adds tables, math, callouts and more.
+⇧⌘E exports to PDF, ⌘/ shows all the Rin source at once, and the Insert
+menu adds tables, math, callouts and more.

@@ -1224,44 +1224,6 @@ async fn print(ui: Ui) {
     }
 }
 
-/// Saves the document as a standalone web page, its formulas drawn and its
-/// images found from wherever the page is saved.
-async fn export_html(ui: Ui) {
-    struct Page<'a> {
-        ed: &'a crate::editor::Editor,
-        out: &'a str,
-    }
-    impl rinee_core::export::PageResources for Page<'_> {
-        // Images are found from wherever the page is saved.
-        fn image_url(&self, url: &str) -> String {
-            match self.ed.path() {
-                Some(doc) => rinee_core::export::rebase_image(url, doc, self.out),
-                None => url.to_owned(),
-            }
-        }
-    }
-    let Some(ed) = editor() else { return };
-    let Some(out) = tauri::pick_save(tauri::HTML, Some(current_default_name(".html")), "Export HTML").await else {
-        return;
-    };
-    let html = {
-        let ed = ed.borrow();
-        rinee_core::export::to_html_page(&rinee_core::parse(ed.text()), &Page { ed: &ed, out: &out })
-    };
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Args<'a> {
-        path: &'a str,
-        text: &'a str,
-        expected_modified: Option<u64>,
-    }
-    let args = Args { path: &out, text: &html, expected_modified: None };
-    match tauri::invoke::<_, Option<u64>>("write_file", &args).await {
-        Ok(_) => flash(ui, format!("Exported {}", file_name(Some(&out)))),
-        Err(e) => tauri::show_error("HTML export failed", &e).await,
-    }
-}
-
 /// An image to add to the document.
 enum ImageSource {
     /// Pasted bytes.
@@ -1448,7 +1410,6 @@ fn on_menu(ui: Ui, id: &str) {
         }
         "export_pdf" => spawn_local(export_pdf(ui, false)),
         "export_pdf_again" => spawn_local(export_pdf(ui, true)),
-        "export_html" => spawn_local(export_html(ui)),
         "show_in_folder" => spawn_local(show_in_folder(ui)),
         "revert" => spawn_local(revert(ui)),
         "open_custom_css" => spawn_local(async {
@@ -1537,26 +1498,6 @@ fn on_menu(ui: Ui, id: &str) {
         "replace" => ui.find.show(true),
         "find_next" => ui.find.step(false),
         "find_previous" => ui.find.step(true),
-        "copy_rich" | "copy_html" => {
-            if let Err((html, text)) = Editor::copy_rich(&ed, id == "copy_html") {
-                spawn_local(async move {
-                    #[derive(Serialize)]
-                    struct Args {
-                        html: String,
-                        text: String,
-                    }
-                    let written = if !html.is_empty() {
-                        tauri::invoke::<_, ()>("write_clipboard_html", &Args { html, text }).await.is_ok()
-                    } else {
-                        !text.is_empty()
-                            && tauri::invoke::<_, ()>("write_clipboard_text", &Args { html, text }).await.is_ok()
-                    };
-                    if !written {
-                        flash(ui, "Couldn't copy.".to_owned());
-                    }
-                });
-            }
-        }
         "move_line_up" => ed.borrow_mut().move_lines(true),
         "move_line_down" => ed.borrow_mut().move_lines(false),
         "move_section_up" | "move_section_down" => {

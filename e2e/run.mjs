@@ -1188,37 +1188,6 @@ try {
   }
 
   {
-    const src = "# Plan\n\nShip **today**.";
-    await load(src, src.length);
-    await evaluate(`document.addEventListener("copy", e => {
-      window.__copied = { html: e.clipboardData.getData("text/html"), text: e.clipboardData.getData("text/plain") };
-    }, { once: true })`);
-    // Copying needs a user gesture, as a menu click is.
-    await send("Runtime.evaluate", { expression: `__listeners["menu"][0]({ payload: "copy_rich" })`, userGesture: true });
-    const c = await evaluate("window.__copied");
-    const ok = c?.text === src && c.html === "<h1 id=\"plan\">Plan</h1>\n<p>Ship <strong>today</strong>.</p>\n";
-    results.push(ok);
-    console.log(ok ? "  ok  copy as rich text puts formatted HTML on the clipboard" : `FAIL  rich copy (${JSON.stringify(c)})`);
-  }
-  {
-    const src = "# Plan\n\nShip **today**. ![logo](img/logo.png)";
-    await load(src, src.length);
-    await evaluate(`document.addEventListener("copy", e => {
-      window.__copied = { html: e.clipboardData.getData("text/html"), text: e.clipboardData.getData("text/plain") };
-    }, { once: true })`);
-    await send("Runtime.evaluate", { expression: `__listeners["menu"][0]({ payload: "copy_html" })`, userGesture: true });
-    const c = await evaluate("window.__copied");
-    // Without a gesture (as in the app) the backend writes it as text.
-    await evaluate(`document.addEventListener("copy", e => e.stopImmediatePropagation(), { capture: true, once: true })`);
-    await evaluate(`__listeners["menu"][0]({ payload: "copy_html" })`);
-    await sleep(50);
-    const a = await evaluate("__args.write_clipboard_text");
-    const ok = c?.html === "" && c.text.startsWith('<h1 id="plan">Plan</h1>') && c.text.includes('src="img/logo.png"')
-      && !c.text.includes("rinee") && a?.text === c.text;
-    results.push(ok);
-    console.log(ok ? "  ok  copy as HTML code puts the HTML source on the clipboard as text" : `FAIL  html copy (${JSON.stringify(c)}, ${JSON.stringify(a)})`);
-  }
-  {
     // Select All (the native one, as in the app) takes the syntax hidden
     // at either end of the document.
     const src = "## Results\n\nWe were **faster**\n";
@@ -1232,32 +1201,6 @@ try {
     const ok = sel.join() === `0,${src.length}` && word.join() === `${src.indexOf("faster")},${src.indexOf("faster") + 6}`;
     results.push(ok);
     console.log(ok ? "  ok  Select All takes the hidden syntax at the ends" : `FAIL  select all (${sel} / ${word})`);
-  }
-  {
-    // In the app the menu command reaches the page without a user gesture,
-    // so WebKit fires no copy event; the backend writes the clipboard
-    // instead. (Chrome copies anyway: the event is stopped here.)
-    const src = "# Plan\n\nShip **today**.";
-    await load(src, src.length);
-    await evaluate(`document.addEventListener("copy", e => e.stopImmediatePropagation(), { capture: true, once: true })`);
-    await evaluate(`__listeners["menu"][0]({ payload: "copy_rich" })`);
-    await sleep(50);
-    const a = await evaluate("__args.write_clipboard_html");
-    const ok = a?.text === src && a.html === "<h1 id=\"plan\">Plan</h1>\n<p>Ship <strong>today</strong>.</p>\n";
-    results.push(ok);
-    console.log(ok ? "  ok  rich copy without a user gesture goes through the backend" : `FAIL  rich copy fallback (${JSON.stringify(a)})`);
-  }
-  {
-    const src = "---\nnumbering: true\n---\n# One\n\n# Two\n\nBody.";
-    await load(src, src.indexOf("# Two"), src.length);
-    await evaluate(`document.addEventListener("copy", e => {
-      window.__copied = { html: e.clipboardData.getData("text/html"), text: e.clipboardData.getData("text/plain") };
-    }, { once: true })`);
-    await send("Runtime.evaluate", { expression: `__listeners["menu"][0]({ payload: "copy_rich" })`, userGesture: true });
-    const c = await evaluate("window.__copied");
-    const ok = c?.text === "# Two\n\nBody." && c.html.startsWith("<h1 id=\"two\">2 Two</h1>");
-    results.push(ok);
-    console.log(ok ? "  ok  a copied section keeps its number" : `FAIL  rich copy of a part (${JSON.stringify(c)})`);
   }
 
   {
@@ -1424,26 +1367,10 @@ try {
   }
   {
     await reloadApp();
-    await load("---\ntitle: Q4 plan\n---\nShip **today** and $raw$.\n\nEnd", 0);
-    await sleep(150);
-    await evaluate(`__listeners["menu"][0]({ payload: "export_html" })`);
-    await sleep(100);
-    const a = await evaluate("__args.write_file");
-    const ok = !!a && a.path === "/docs/report.md" && a.text.startsWith("<!doctype html>")
-      && a.text.includes("<title>Q4 plan</title>")
-      && a.text.includes('<p>Ship <strong>today</strong> and <code class="math">raw</code>.</p>');
-    results.push(ok);
-    console.log(ok ? "  ok  export HTML saves a web page" : `FAIL  export HTML (${JSON.stringify(a)?.slice(0, 200)})`);
-  }
-  {
-    await reloadApp();
     await load("```mermaid\nflowchart LR\n  A --> B\n```\n\nnext");
     await sleep(150);
     const shown = await evaluate("document.querySelector('.editor .src.lang-mermaid')?.textContent");
-    await evaluate(`__listeners["menu"][0]({ payload: "export_html" })`);
-    await sleep(100);
-    const page = await evaluate("__args.write_file?.text ?? ''");
-    const ok = shown === "flowchart LR\n  A --> B" && page.includes('<code class="language-mermaid">');
+    const ok = shown === "flowchart LR\n  A --> B";
     results.push(ok);
     console.log(ok ? "  ok  a mermaid block stays code" : `FAIL  mermaid code (${JSON.stringify(shown)})`);
   }
@@ -1766,16 +1693,6 @@ try {
       && announced === "combobox,old/reports.rin,true,option";
     results.push(ok);
     console.log(ok ? "  ok  Quick Open finds a document by name and opens it" : `FAIL  Quick Open (${focused} | ${shown} | ${read} | ${closed} | ${announced})`);
-  }
-  {
-    await reloadApp({ disk: "Chart: ![](img/a.png)", savePath: "/docs/site/page.html" });
-    await openFile("/docs/notes/plan.md");
-    await evaluate(`__listeners["menu"][0]({ payload: "export_html" })`);
-    await sleep(100);
-    const a = await evaluate("__args.write_file");
-    const ok = a?.path === "/docs/site/page.html" && a.text.includes('<img src="../notes/img/a.png" alt="">');
-    results.push(ok);
-    console.log(ok ? "  ok  an exported page finds the document's images" : `FAIL  export HTML images (${a?.text?.match(/<img[^>]*>/)})`);
   }
   {
     await reloadApp();

@@ -150,9 +150,6 @@ pub struct Editor {
     /// The DOM selection as last read or set; a different one means a
     /// `selectionchange` is still on its way.
     dom_selection: std::cell::RefCell<Option<DomSelection>>,
-    /// HTML (empty for none) and plain text for the copy that `copy_rich`
-    /// triggers.
-    rich_copy: Option<(String, String)>,
     /// Whether typed brackets get their closer.
     pair_brackets: bool,
     /// What Ctrl+K last deleted, for Ctrl+Y.
@@ -207,7 +204,6 @@ impl Editor {
                 selection_resolved: false,
                 key_moved: false,
                 dom_selection: Default::default(),
-                rich_copy: None,
                 pair_brackets: true,
                 killed: String::new(),
                 dragging: None,
@@ -1407,66 +1403,7 @@ impl Editor {
         self.buf.text()[self.buf.selection().range()].to_owned()
     }
 
-    /// Copies the selection, or the whole document, as formatted text.
-    /// When the webview won't copy (WebKit only copies in a user gesture,
-    /// which a menu command sent to the page isn't), gives back the HTML
-    /// and text to put on the clipboard another way. With `as_code`, the
-    /// HTML goes as plain text, its source (Copy as HTML Code), with
-    /// images at their own paths.
-    pub fn copy_rich(ed: &Handle, as_code: bool) -> Result<(), (String, String)> {
-        let root = {
-            let mut ed = ed.borrow_mut();
-            let range = {
-                ed.sync_selection();
-                ed.buf.selection().range()
-            };
-            ed.parse();
-            // Pasted elsewhere, a path from the document finds nothing:
-            // images go as the data the editor shows.
-            let images = |url: &str| match ed.images.get(url) {
-                Some(Res::Ready(src)) if !as_code => Some(src.clone()),
-                _ => None,
-            };
-            let (html, text) = if range.is_empty() {
-                (rinee_core::export::to_html_cited(&ed.doc, &Default::default(), &images), ed.buf.text().to_owned())
-            } else {
-                let text = ed.buf.text()[range.clone()].to_owned();
-                let part = rinee_core::parse(&text);
-                (
-                    rinee_core::export::to_html_part_cited(&ed.doc, range.start, &part, &Default::default(), &images),
-                    text,
-                )
-            };
-            ed.rich_copy = Some(if as_code { (String::new(), html) } else { (html, text) });
-            ed.root.clone()
-        };
-        // Copying fires the copy event, which needs the editor unborrowed.
-        let _ = root.focus();
-        let document: JsValue = web_sys::window().unwrap().document().unwrap().into();
-        let copied = js_sys::Reflect::get(&document, &"execCommand".into())
-            .ok()
-            .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
-            .and_then(|f| f.call1(&document, &"copy".into()).ok())
-            .is_some_and(|r| r.is_truthy());
-        // Left over when the event never came.
-        match ed.borrow_mut().rich_copy.take() {
-            None if copied => Ok(()),
-            None => Err((String::new(), String::new())),
-            Some(left) => Err(left),
-        }
-    }
-
     fn on_copy(&mut self, e: &ClipboardEvent, cut: bool) {
-        if let Some((html, text)) = self.rich_copy.take() {
-            e.prevent_default();
-            if let Some(dt) = e.clipboard_data() {
-                if !html.is_empty() {
-                    let _ = dt.set_data("text/html", &html);
-                }
-                let _ = dt.set_data("text/plain", &text);
-            }
-            return;
-        }
         self.sync_selection();
         if self.buf.selection().is_empty() {
             return;
