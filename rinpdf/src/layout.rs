@@ -912,7 +912,7 @@ impl Layout {
         let mut pen = x;
         let mut open = false;
         for g in &run.glyphs.glyphs {
-            let code = self.used.code(font, g).to_be_bytes();
+            let code = self.used.code(&self.fonts, font, g).to_be_bytes();
             if g.offset == (0.0, 0.0) {
                 if !open {
                     let _ = write!(content, " 1 0 0 1 {} {} Tm [", num(pen), num(y));
@@ -940,7 +940,7 @@ impl Layout {
                 let _ = write!(content, " 1 0 0 1 {} {} Tm [", num(pen), num(y));
                 open = true;
             }
-            shown.extend(self.used.code(font, &self.fonts.space(font)).to_be_bytes());
+            shown.extend(self.used.code(&self.fonts, font, &self.fonts.space(font)).to_be_bytes());
         }
         if open {
             flush(content, &mut shown);
