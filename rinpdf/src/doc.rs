@@ -1,6 +1,8 @@
 //! The document rinpdf sets: blocks of styled text, numbered and resolved
 //! by whatever read the source (rinee-core, for Rin).
 
+use std::sync::Arc;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Document {
     pub title: Option<String>,
@@ -19,10 +21,41 @@ pub struct Document {
     /// The size of the text, in points (11 if none); headings, code and
     /// notes are set in proportion.
     pub font_size: Option<f32>,
+    /// The text's own font, instead of STIX Two Text. Code stays in Noto
+    /// Sans Mono, and Noto Serif CJK sets the Chinese, Japanese and Korean
+    /// it lacks.
+    pub font: Option<Family>,
     pub blocks: Vec<Block>,
     /// The footnotes, set after the text: `Inline::Note(n)` is the n-th,
     /// counting from 1.
     pub notes: Vec<Vec<Block>>,
+}
+
+/// A font family's faces, as files the caller found. A face the document
+/// needs but the family lacks makes the PDF fail: none is made up from
+/// another.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Family {
+    /// The family's name, for messages.
+    pub name: String,
+    pub regular: Option<FaceFile>,
+    pub bold: Option<FaceFile>,
+    pub italic: Option<FaceFile>,
+    pub bold_italic: Option<FaceFile>,
+}
+
+/// A TrueType or OpenType file, or collection, and which of its faces.
+#[derive(Clone, PartialEq)]
+pub struct FaceFile {
+    pub data: Arc<Vec<u8>>,
+    /// 0 but in a collection (.ttc, .otc).
+    pub index: u32,
+}
+
+impl std::fmt::Debug for FaceFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "FaceFile({} bytes, face {})", self.data.len(), self.index)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

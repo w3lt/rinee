@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use crate::doc::{Align, Block, Document, Inline, Paper, Table};
-use crate::font::{Font, Fonts, Shaped, Used};
+use crate::font::{Font, FontError, Fonts, Shaped, Used};
 use crate::pdf::{self, FontFile, ImageFile, Info, Link, Mark, Page, Target, hex, num};
 
 /// A4 and US Letter, in points.
@@ -25,12 +25,15 @@ const LINK: [u8; 3] = [26, 86, 168];
 const HIGHLIGHT: [u8; 3] = [255, 236, 128];
 
 /// The PDF of `doc`.
-pub fn document(doc: &Document) -> Vec<u8> {
+pub fn document(doc: &Document) -> Result<Vec<u8>, FontError> {
     let size = match doc.paper {
         Paper::A4 => A4,
         Paper::Letter => US_LETTER,
     };
     let mut l = Layout::new(size);
+    if let Some(family) = &doc.font {
+        l.fonts = Fonts::with_text(family)?;
+    }
     let body = doc.font_size.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(BODY);
     (l.body, l.mono) = (body, body * CODE / BODY);
     let scale = body / BODY;
@@ -68,8 +71,8 @@ pub fn document(doc: &Document) -> Vec<u8> {
     let info = Info { title: doc.title.clone(), author: doc.author.clone(), lang: doc.lang.clone() };
     let marks = std::mem::take(&mut l.marks);
     let images = std::mem::take(&mut l.images);
-    let (pages, fonts) = l.finish();
-    pdf::write(&pages, &fonts, &images, &marks, size, &info)
+    let (pages, fonts) = l.finish()?;
+    Ok(pdf::write(&pages, &fonts, &images, &marks, size, &info))
 }
 
 /// The headings in `blocks`, wherever they are, in order: as many as
@@ -455,15 +458,16 @@ impl Layout {
 
     /// The pages, and the fonts they show. A link to a place that isn't
     /// there is left out.
-    fn finish(mut self) -> (Vec<Page>, Vec<FontFile>) {
+    fn finish(mut self) -> Result<(Vec<Page>, Vec<FontFile>), FontError> {
         self.new_page();
         for (page, rect, dest) in std::mem::take(&mut self.internal) {
             if let (Some(&(to, y)), Some(p)) = (self.places.get(&dest), self.pages.get_mut(page)) {
                 p.links.push(Link { rect, target: Target::Place { page: to, y } });
             }
         }
+        self.fonts.check(&self.used)?;
         let files = self.used.files(&self.fonts);
-        (self.pages, files)
+        Ok((self.pages, files))
     }
 
     /// Takes `h` points of the page for a line or a box, starting a page

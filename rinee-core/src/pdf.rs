@@ -29,7 +29,8 @@ pub fn to_pdf(doc: &Document) -> Vec<u8> {
 
 /// The PDF of `doc`, with what `res` provides.
 pub fn to_pdf_with(doc: &Document, res: &dyn PdfResources) -> Vec<u8> {
-    rinpdf::pdf(&lower_with(doc, res))
+    // The bundled fonts, which are all it uses yet, always embed.
+    rinpdf::pdf(&lower_with(doc, res)).expect("the bundled fonts")
 }
 
 /// `doc` as rinpdf's document.
@@ -80,6 +81,7 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
             .then(|| crate::locale::of(doc).outline.to_owned()),
         paper,
         font_size,
+        font: None,
         blocks: l.blocks(&doc.blocks),
         notes,
     }
