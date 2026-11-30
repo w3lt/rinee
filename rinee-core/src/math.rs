@@ -675,7 +675,35 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
             };
             atom(entry.text, class, variant)
         }
-        ExprKind::Juxt(items) => Math::Row(items.iter().map(pdf).collect::<Option<_>>()?),
+        // A differential after something has a thin space before it.
+        ExprKind::Juxt(items) => {
+            let mut row = Vec::new();
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 && matches!(item.kind, ExprKind::Differential(_)) {
+                    row.push(Math::Space(3.0));
+                }
+                row.push(pdf(item)?);
+            }
+            Math::Row(row)
+        }
+        ExprKind::Differential(arg) => {
+            let d = atom("d", C::Ordinary, Variant::Upright);
+            match arg {
+                Some(a) => Math::Row(vec![d, pdf(a)?]),
+                None => d,
+            }
+        }
+        ExprKind::Large { op, sub, sup, body } => {
+            let script = |s: &Option<Box<Expr>>| match s {
+                None => Some(None),
+                Some(e) => pdf(e).map(|m| Some(Box::new(m))),
+            };
+            // Integrals' limits are beside them, as in the Typst and LaTeX
+            // exports.
+            let beside = matches!(op.name, "int" | "iint" | "iiint" | "oint");
+            let large = Math::Large { text: op.text.to_owned(), sub: script(sub)?, sup: script(sup)?, beside };
+            Math::Row(vec![large, pdf(body)?])
+        }
         ExprKind::Group(inner) => pdf(inner)?,
         ExprKind::Scripts { base, sub, sup } => {
             // No script, or one rinpdf typesets.
@@ -891,5 +919,6 @@ mod tests {
         assert_eq!(text("x_i^2 + f'' + n!"), "x_i^2+f^″+n!");
         assert_eq!(text("f(x) = [0, 1) + @abs(@floor(y))"), "f(x)=[0,1)+|⌊y⌋|");
         assert_eq!(text("@sqrt(2) + @root(3, x+1)"), "√2+3√(x+1)");
+        assert_eq!(text("@sum_(i=1)^n i + @int_0^1 x @dx"), "∑_(i=1)^ni+∫_0^1x dx");
     }
 }

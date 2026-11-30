@@ -145,6 +145,12 @@ pub enum Math {
     Fenced { open: Option<char>, close: Option<char>, body: Box<Math> },
     /// A root: square, or of `index`.
     Radical { index: Option<Box<Math>>, body: Box<Math> },
+    /// A large operator, a symbol such as ∑ (bigger in display style) or a
+    /// name such as lim, and its limits: below and above it in display
+    /// style, beside it otherwise, and always `beside` it if so (∫).
+    Large { text: String, sub: Option<Box<Math>>, sup: Option<Box<Math>>, beside: bool },
+    /// Space, in eighteenths of an em.
+    Space(f32),
 }
 
 impl Math {
@@ -167,6 +173,16 @@ impl Math {
             Self::Radical { index, body } => {
                 format!("{}√{}", index.as_ref().map(|i| i.operand()).unwrap_or_default(), body.operand())
             }
+            Self::Space(_) => " ".into(),
+            Self::Large { text, sub, sup, .. } => {
+                let mut out = text.clone();
+                for (mark, script) in [("_", sub), ("^", sup)] {
+                    if let Some(s) = script {
+                        out = format!("{out}{mark}{}", s.operand());
+                    }
+                }
+                out
+            }
             Self::Scripts { base, sub, sup } => {
                 let mut out = base.operand();
                 for (mark, script) in [("_", sub), ("^", sup)] {
@@ -182,7 +198,9 @@ impl Math {
     /// Its text as an operand: bracketed if it has parts.
     fn operand(&self) -> String {
         match self {
-            Self::Atom { .. } | Self::Scripts { .. } | Self::Fenced { .. } => self.text(),
+            Self::Atom { .. } | Self::Scripts { .. } | Self::Fenced { .. } | Self::Large { .. } | Self::Space(_) => {
+                self.text()
+            }
             _ => format!("({})", self.text()),
         }
     }
