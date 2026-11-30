@@ -1,4 +1,4 @@
-//! References and what they name: `@label`s, labels, footnotes and
+//! References and what they name: `@ref(label)`s, labels, footnotes and
 //! `#anchor` links.
 
 use std::collections::{HashMap, HashSet};
@@ -121,21 +121,22 @@ mod tests {
     #[test]
     fn a_reference_needs_a_label() {
         assert_eq!(
-            found("# A {#sec-a}\n\nSee @sec-a and @sec-b."),
-            [(true, "@sec-b".into(), "nothing is labeled `sec-b`".into())]
+            found("# A {#sec-a}\n\nSee @ref(sec-a) and @ref(sec-b)."),
+            [(true, "@ref(sec-b)".into(), "nothing is labeled `sec-b`".into())]
         );
     }
 
     #[test]
     fn a_label_is_given_once() {
-        let d = found("# A {#x}\n\n# B {#x}\n\nSee @x.");
+        let d = found("# A {#x}\n\n# B {#x}\n\nSee @ref(x).");
         assert_eq!(d, [(true, "{#x}".into(), "`x` labels something else already".into())]);
     }
 
     #[test]
     fn a_label_must_be_reachable() {
-        let d =
-            found("::: note N {#n}\nx\n:::\n\nText ![a](a.png){#img} here.\n\n::: theorem T {#t}\ny\n:::\n\nSee @t.");
+        let d = found(
+            "::: note N {#n}\nx\n:::\n\nText ![a](a.png){#img} here.\n\n::: theorem T {#t}\ny\n:::\n\nSee @ref(t).",
+        );
         // (The image in text is also one the PDF doesn't draw.)
         let spans: Vec<&str> =
             d.iter().filter(|(_, _, m)| !m.starts_with("the PDF")).map(|(_, s, _)| s.as_str()).collect();

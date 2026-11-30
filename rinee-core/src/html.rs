@@ -36,7 +36,7 @@ pub trait Resources {
         None
     }
 
-    /// What `@label` refers to.
+    /// What `@ref(label)` refers to.
     fn reference(&self, _label: &str) -> RefTarget {
         RefTarget::Unknown
     }
@@ -1023,20 +1023,18 @@ mod tests {
 
     #[test]
     fn references_show_what_they_point_to() {
-        let src = "see @tbl-a and @nope.";
+        let src = "see @ref(tbl-a) and @ref(nope).";
         let away = render(src, &parse(src), src.len()..src.len(), &All);
         assert!(away[0].html.contains(
-            "<span class=\"i ref\" data-ref=\"Table &lt;tbl-a&gt;\"><span class=\"mk\" data-o=\"4\">@tbl-a</span></span>"
+            "<span class=\"i ref\" data-ref=\"Table &lt;tbl-a&gt;\"><span class=\"mk\" data-o=\"4\">@ref(tbl-a)</span></span>"
         ));
-        assert!(
-            away[0].html.contains(
-                "<span class=\"i ref missing\" title=\"wrong at 15\"><span data-o=\"15\">@nope</span></span>"
-            )
-        );
+        assert!(away[0].html.contains(
+            "<span class=\"i ref missing\" title=\"wrong at 20\"><span data-o=\"20\">@ref(nope)</span></span>"
+        ));
         let near = render(src, &parse(src), 5..5, &All);
         assert!(near[0].html.contains("<span class=\"i ref on\" data-ref="));
         let unresolved = render(src, &parse(src), 0..0, &NoResources);
-        assert!(unresolved[0].html.contains("<span class=\"ref\" data-o=\"4\">@tbl-a</span>"));
+        assert!(unresolved[0].html.contains("<span class=\"ref\" data-o=\"4\">@ref(tbl-a)</span>"));
     }
 
     #[test]
@@ -1080,7 +1078,7 @@ mod tests {
             "# T {#sec}\n\n- a\n  b\n- [x] c\n\n3. n",
             "| a | b |\n|---|:-:|\n| `x \\| y \\|` | < |\n: Cap {#tbl-a}",
             "```rust\nfn a() {\n\n  b\n}\n```\n\n- i\n\n  ```\n  code\n  ```",
-            "$$\nx^2\n$$ {#eq-a}\n\nSee @eq-a and $y$.",
+            "$$\nx^2\n$$ {#eq-a}\n\nSee @ref(eq-a), @nope and $y$.",
             "Term\n: Def *one*\n: Two\n  more",
             "[^n]: A note.\n  More.\n\nText[^n] and [^gone].",
             "<https://x.y> and <a@b.co>, {red}c{/} ==m== ~~s~~ H~2~O \\*",

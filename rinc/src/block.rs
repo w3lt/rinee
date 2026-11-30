@@ -183,7 +183,9 @@ impl<'a> Parser<'a> {
     }
 
     fn inlines(&self, segments: &[Span]) -> Vec<Inline> {
-        inline::parse(self.src, segments)
+        let (inlines, diagnostics) = inline::parse(self.src, segments);
+        diagnostics.into_iter().for_each(|d| self.report(d));
+        inlines
     }
 
     /// The inlines of a span that may be empty.

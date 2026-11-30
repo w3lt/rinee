@@ -26,7 +26,7 @@ How the work was done, in enough detail to repeat it.
 | Latency    |  40 ms | 25 ms |
 : Main results {#tbl-results}
 
-@tbl-results compares the measures before and after the change.
+@ref(tbl-results) compares the measures before and after the change.
 
 # Discussion {#sec-discussion}
 

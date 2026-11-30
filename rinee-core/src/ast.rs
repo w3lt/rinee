@@ -291,7 +291,7 @@ pub enum InlineKind {
         attrs: Vec<(String, String)>,
         id: Option<String>,
     },
-    /// `@label`: a cross-reference.
+    /// `@ref(label)`: a cross-reference.
     Ref(String),
     /// `[^id]`
     FootnoteRef(String),

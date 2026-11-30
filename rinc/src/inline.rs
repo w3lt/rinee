@@ -1,5 +1,5 @@
-//! Inline parsing: emphasis, code, math, color, links, images, references,
-//! footnote references, escapes and line breaks.
+//! Inline parsing: emphasis, code, math, color, links, images, commands
+//! (`@ref(label)`), footnote references, escapes and line breaks.
 //!
 //! Every inline has exactly one way to be written, and nothing becomes markup
 //! by guesswork: what isn't written as markup is text.
@@ -9,16 +9,21 @@
 //! are joined with `\n` into one string to parse, and the spans found are
 //! mapped back onto the source at the end.
 
+use crate::Diagnostic;
 use crate::ast::{Inline, InlineKind, Span, plain_text};
 use crate::color::Color;
 
-/// The inlines made of `segments` of `src`.
-pub fn parse(src: &str, segments: &[Span]) -> Vec<Inline> {
+/// The commands text may hold, as they are written.
+const COMMANDS: &str = "`@ref(label)`";
+
+/// The inlines made of `segments` of `src`, and what is wrong in them.
+pub fn parse(src: &str, segments: &[Span]) -> (Vec<Inline>, Vec<Diagnostic>) {
     let text = segments.iter().map(|s| &src[s.clone()]).collect::<Vec<_>>().join("\n");
-    let mut inlines = Parser { v: &text, toks: Vec::new() }.run();
+    let (mut inlines, mut diagnostics) = Parser { v: &text, toks: Vec::new(), diagnostics: Vec::new() }.run();
     let map = Mapper::new(segments);
     inlines.iter_mut().for_each(|i| map.inline(i));
-    inlines
+    diagnostics.iter_mut().for_each(|d| d.span = map.span(&d.span));
+    (inlines, diagnostics)
 }
 
 /// Whether `c` may be part of a label, after `{#`, `@` or `[^`.
@@ -154,13 +159,15 @@ enum Tok {
 struct Parser<'a> {
     v: &'a str,
     toks: Vec<Tok>,
+    /// What is wrong, at places in `v`.
+    diagnostics: Vec<Diagnostic>,
 }
 
 /// Bytes that may start something other than text.
 const SPECIAL: &[u8] = b"\\\n`$*~=^{![]@<";
 
 impl Parser<'_> {
-    fn run(mut self) -> Vec<Inline> {
+    fn run(mut self) -> (Vec<Inline>, Vec<Diagnostic>) {
         let b = self.v.as_bytes();
         let mut i = 0;
         while i < b.len() {
@@ -180,7 +187,7 @@ impl Parser<'_> {
                 }
                 b'[' => self.open_bracket(i),
                 b']' => self.close_bracket(i),
-                b'@' => self.reference(i),
+                b'@' => self.command(i),
                 b'<' => self.autolink(i),
                 _ => {
                     let end = b[i + 1..].iter().position(|c| SPECIAL.contains(c)).map_or(b.len(), |p| i + 1 + p);
@@ -191,7 +198,7 @@ impl Parser<'_> {
         }
         let mut toks = self.toks;
         emphasis(&mut toks, 0, self.v);
-        to_inlines(toks, self.v)
+        (to_inlines(toks, self.v), self.diagnostics)
     }
 
     /// Whether a link's text is open here: links hold no links.
@@ -377,20 +384,60 @@ impl Parser<'_> {
         end
     }
 
-    /// `@label`, not inside a word; a label ends with a letter or digit.
-    fn reference(&mut self, i: usize) -> usize {
+    /// `@name(…)`, a command, where a word starts: `me@example.org` is
+    /// text, and so is an `@` before anything but a letter.
+    fn command(&mut self, i: usize) -> usize {
         let b = self.v.as_bytes();
         let starts_word = self.v[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
-        if starts_word && b.get(i + 1).is_some_and(u8::is_ascii_alphanumeric) {
-            let mut len = b[i + 1..].iter().take_while(|&&c| is_label_byte(c)).count();
-            while !b[i + len].is_ascii_alphanumeric() {
-                len -= 1;
-            }
-            self.node(InlineKind::Ref(self.v[i + 1..i + 1 + len].to_owned()), i..i + 1 + len);
-            return i + 1 + len;
+        if !starts_word || !b.get(i + 1).is_some_and(u8::is_ascii_alphabetic) {
+            self.text(i..i + 1);
+            return i + 1;
         }
-        self.text(i..i + 1);
-        i + 1
+        let open = i + 1 + b[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric()).count();
+        let name = &self.v[i + 1..open];
+        let error = match (name, b.get(open)) {
+            ("ref", Some(b'(')) => return self.reference(i, open),
+            ("ref", _) => Diagnostic::error(i..open, "`@ref` is written `@ref(label)`"),
+            (_, Some(b'(')) => Diagnostic::error(i..open, format!("there is no command `@{name}`"))
+                .help(format!("text holds {COMMANDS}; write `\\@` for an at sign")),
+            _ => {
+                // All of what reads as a label, for the help.
+                let mut len = b[i + 1..].iter().take_while(|&&c| is_label_byte(c)).count();
+                while !b[i + len].is_ascii_alphanumeric() {
+                    len -= 1;
+                }
+                let label = &self.v[i + 1..i + 1 + len];
+                self.diagnostics.push(
+                    Diagnostic::error(i..i + 1 + len, format!("`@{label}` isn't a command"))
+                        .help(format!("refer to a label with `@ref({label})`; write `\\@` for an at sign")),
+                );
+                self.text(i..i + 1 + len);
+                return i + 1 + len;
+            }
+        };
+        self.diagnostics.push(error);
+        self.text(i..open);
+        open
+    }
+
+    /// `@ref(label)`, from `i`, its `(` at `open`: a cross-reference.
+    fn reference(&mut self, i: usize, open: usize) -> usize {
+        let rest = &self.v[open + 1..];
+        let Some(close) = rest.find([')', '\n']).filter(|&c| rest.as_bytes()[c] == b')') else {
+            self.diagnostics.push(Diagnostic::error(i..open + 1, "`@ref(` isn't closed").help("write `@ref(label)`"));
+            self.text(i..open + 1);
+            return open + 1;
+        };
+        let (label, end) = (&rest[..close], open + close + 2);
+        if label.is_empty() || !label.bytes().all(is_label_byte) {
+            let d = Diagnostic::error(i..end, format!("`{label}` isn't a label"))
+                .help("a label is letters, digits, `-`, `_`, `:` and `.`");
+            self.diagnostics.push(d);
+            self.text(i..end);
+        } else {
+            self.node(InlineKind::Ref(label.to_owned()), i..end);
+        }
+        end
     }
 
     /// `<https://…>` (any scheme) or `<name@domain>`: a link to what it
@@ -561,7 +608,13 @@ mod tests {
     use InlineKind::*;
 
     fn parse_one(s: &str) -> Vec<Inline> {
-        parse(s, std::slice::from_ref(&(0..s.len())))
+        parse(s, std::slice::from_ref(&(0..s.len()))).0
+    }
+
+    /// What is wrong in `s`: the source of each error, and its message.
+    fn errors(s: &str) -> Vec<(&str, String)> {
+        let (_, d) = parse(s, std::slice::from_ref(&(0..s.len())));
+        d.into_iter().map(|d| (&s[d.span.clone()], d.to_string())).collect()
     }
 
     /// A compact rendering: styles as their markers' names around their
@@ -673,8 +726,30 @@ mod tests {
 
     #[test]
     fn references_and_footnotes() {
-        assert_eq!(p("See @fig-1. And @eq:a, a@b.c [^n1]"), "See <ref fig-1>. And <ref eq:a>, a@b.c <fn n1>");
+        assert_eq!(
+            p("See @ref(fig-1). And @ref(eq:a), a@b.c @ 5 \\@x [^n1]"),
+            "See <ref fig-1>. And <ref eq:a>, a@b.c @ 5 \\@x <fn n1>"
+        );
         assert_eq!(p("^[note] [^]"), "^[note] [^]");
+        assert!(errors("See @ref(fig-1), a@b.c, @ 5 and \\@x.").is_empty());
+    }
+
+    #[test]
+    fn a_command_is_called_and_known() {
+        assert_eq!(p("@fig-1 and @ref(a b)"), "@fig-1 and @ref(a b)", "left as written");
+        assert_eq!(
+            errors("@fig-1. @ref @ref(a b) @nope(x) @ref(open"),
+            [
+                (
+                    "@fig-1",
+                    "`@fig-1` isn't a command; refer to a label with `@ref(fig-1)`; write `\\@` for an at sign".into()
+                ),
+                ("@ref", "`@ref` is written `@ref(label)`".into()),
+                ("@ref(a b)", "`a b` isn't a label; a label is letters, digits, `-`, `_`, `:` and `.`".into()),
+                ("@nope", "there is no command `@nope`; text holds `@ref(label)`; write `\\@` for an at sign".into()),
+                ("@ref(", "`@ref(` isn't closed; write `@ref(label)`".into()),
+            ]
+        );
     }
 
     #[test]
@@ -697,7 +772,7 @@ mod tests {
     fn spans_map_across_segments() {
         // Two lines of a quote, `> ` left out of each.
         let src = "> one *two\n> three* four";
-        let inl = parse(src, &[2..10, 13..src.len()]);
+        let (inl, _) = parse(src, &[2..10, 13..src.len()]);
         let em = inl.iter().find(|i| matches!(i.kind, Emph(_))).unwrap();
         assert_eq!(&src[em.span.clone()], "*two\n> three*");
         assert_eq!(&src[em.children()[1].span.clone()], "\n");

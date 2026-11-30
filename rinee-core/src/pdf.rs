@@ -527,7 +527,8 @@ mod tests {
 
     #[test]
     fn labels_and_slugs_are_anchors_links_go_to() {
-        let doc = lowered("# Intro {#intro}\n\n## Next Part\n\nSee @intro, [next](#next-part) and [web](#nowhere).\n");
+        let doc =
+            lowered("# Intro {#intro}\n\n## Next Part\n\nSee @ref(intro), [next](#next-part) and [web](#nowhere).\n");
         assert_eq!(doc.blocks[0], B::Anchor("intro".into()), "the label; the slug is the same");
         assert_eq!(doc.blocks[2], B::Anchor("next-part".into()));
         let B::Paragraph(p) = &doc.blocks[4] else { panic!("{:?}", doc.blocks[4]) };
@@ -592,7 +593,7 @@ mod tests {
 
     #[test]
     fn numbers_as_the_editor_does() {
-        let src = "---\nnumbering: true\npaper: letter\n---\n# A\n\n## B {#b}\n\nSee @b and @fig-cat.\n\n\
+        let src = "---\nnumbering: true\npaper: letter\n---\n# A\n\n## B {#b}\n\nSee @ref(b) and @ref(fig-cat).\n\n\
                    ![Cat](cat.png){#fig-cat}\n\n$$\nx\n$$ {#eq}\n\n::: theorem Big\nIt holds.\n:::\n";
         let doc = lowered(src);
         assert_eq!(doc.paper, pdf::Paper::Letter);

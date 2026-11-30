@@ -14,11 +14,11 @@ an $N$ with $@abs(a_n - L) < @epsilon$ for all $n > N$.
 # Results {#sec-results}
 
 ::: theorem {#thm-main}
-State the result here, as in @def-conv.
+State the result here, as in @ref(def-conv).
 :::
 
 ::: proof
-Prove it, referring to equations such as @eq-key.
+Prove it, referring to equations such as @ref(eq-key).
 :::
 
 $$
@@ -28,5 +28,5 @@ $$ {#eq-key}
 # Examples {#sec-examples}
 
 ::: example
-Work through a case of @thm-main.
+Work through a case of @ref(thm-main).
 :::

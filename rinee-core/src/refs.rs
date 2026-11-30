@@ -1,11 +1,11 @@
-//! Reference targets: what `@label` points to and how it reads, numbered
+//! Reference targets: what `@ref(label)` points to and how it reads, numbered
 //! the way the PDF numbers it.
 
 use std::collections::{BTreeMap, HashMap};
 
 use crate::ast::{Block, BlockKind, ContainerKind, Document, Inline, InlineKind, plain_text};
 
-/// Something `@label` can refer to.
+/// Something `@ref(label)` can refer to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     /// How a reference to it reads, e.g. "Table 2" or "Section 1.3".

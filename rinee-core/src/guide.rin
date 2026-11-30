@@ -35,7 +35,7 @@ $$
 @sum_@(n=0)^@infinity r^n = 1/@(1 - r)
 $$ {#eq-geom}
 
-@eq-geom holds when $@abs(r) < 1$.
+@ref(eq-geom) holds when $@abs(r) < 1$.
 
 # Tables and figures {#sec-tables}
 
@@ -59,21 +59,21 @@ use Insert › Image:
 # Structure {#sec-structure}
 
 Label a heading, table, figure or equation with `{#label}`, then refer to it
-with `@label`: @sec-math, @tbl-speed. Typing `@` suggests labels.
+with `@ref(label)`: @ref(sec-math), @ref(tbl-speed). Typing `@ref(` suggests labels.
 
 ::: tip Callouts
 `::: note`, `tip`, `warning`, `important` and `caution` boxes take an optional title.
 :::
 
 ::: theorem Geometric series {#thm-geom}
-For $@abs(r) < 1$, the series in @eq-geom converges.
+For $@abs(r) < 1$, the series in @ref(eq-geom) converges.
 :::
 
 ::: proof
 Its partial sums are $@(1 - r^@(n+1))/@(1 - r)$.
 :::
 
-@thm-geom is numbered; so are lemmas, definitions and examples.
+@ref(thm-geom) is numbered; so are lemmas, definitions and examples.
 
 Glossary
 : A definition list: a term on its own line, then `: ` and what it means.

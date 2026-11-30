@@ -464,15 +464,15 @@ try {
     await key("Backspace");
     await expectEq("document.querySelectorAll('.link.missing').length", 0);
   }, "See [the plan](#plan).\n\n# Plan‸");
-  await test("a reference reads as its target away from the caret", "---\nnumbering: true\n---\n# A {#sec-a}\n\nSee @sec-a and @nope.|", async () => {
+  await test("a reference reads as its target away from the caret", "---\nnumbering: true\n---\n# A {#sec-a}\n\nSee @ref(sec-a) and @ref(nope).|", async () => {
     await expectEq("getComputedStyle(document.querySelector('.ref[data-ref]'), '::before').content", '"Section 1"');
     await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 0);
-    await expectEq("document.querySelector('.ref.missing').textContent", "@nope");
-  }, "---\nnumbering: true\n---\n# A {#sec-a}\n\nSee @sec-a and @nope.|");
-  await test("a reference shows its label at the caret", "# A {#sec-a}\n\nSee @sec-a|.", async () => {
+    await expectEq("document.querySelector('.ref.missing').textContent", "@ref(nope)");
+  }, "---\nnumbering: true\n---\n# A {#sec-a}\n\nSee @ref(sec-a) and @ref(nope).|");
+  await test("a reference shows its label at the caret", "# A {#sec-a}\n\nSee @ref(sec-a|).", async () => {
     await expectEq("getComputedStyle(document.querySelector('.ref[data-ref]'), '::before').content", "none");
     await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 1);
-  }, "# A {#sec-a}\n\nSee @sec-a|.");
+  }, "# A {#sec-a}\n\nSee @ref(sec-a|).");
 
   await test("blocks are numbered like the PDF", "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$\nx\n$$ {#e}\n\nend‸", async () => {
     const before = (sel) => `getComputedStyle(document.querySelector(${JSON.stringify(sel)}), '::before').content`;
@@ -482,8 +482,8 @@ try {
   }, "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$\nx\n$$ {#e}\n\nend‸");
 
   const refDoc = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n$$\nx\n$$ {#eq-t}\n\nSee ";
-  await test("typing @ suggests labels, Enter takes one", refDoc + "‸", async () => {
-    await type("@t");
+  await test("typing @ref( suggests labels, Enter takes one", refDoc + "‸", async () => {
+    await type("@ref(t");
     await sleep(80);
     // Just below the caret, even though the table above was re-laid out.
     const gap = await evaluate("document.querySelector('.completion').getBoundingClientRect().top - getSelection().getRangeAt(0).getBoundingClientRect().bottom");
@@ -495,9 +495,9 @@ try {
     await key("Enter");
     await sleep(30);
     await expectEq("document.querySelectorAll('.completion').length", 0);
-  }, refDoc + "@tbl-speed‸");
+  }, refDoc + "@ref(tbl-speed‸)");
   await test("arrows pick a suggestion, Escape closes", refDoc + "‸", async () => {
-    await type("@");
+    await type("@ref(");
     await key("ArrowDown");
     await sleep(50);
     // The editor points a screen reader at the picked suggestion, and stops
@@ -509,7 +509,7 @@ try {
     await expectEq(pointed, ",");
     await type("e");
     await key("Tab");
-  }, refDoc + "@eq-t‸");
+  }, refDoc + "@ref(eq-t‸)");
 
   const linkDoc = "# Intro {#sec-intro}\n\n## Next steps\n\n## Costs\n\nSee ";
   await test("typing a #link suggests headings, Enter takes one", linkDoc + "‸", async () => {
@@ -740,13 +740,13 @@ try {
     await expectEq("document.querySelector('.find-count').textContent", "1 of 2");
     await key("f", { cmd: true, alt: true });
     await waitFor("document.activeElement?.placeholder === 'Replace'");
-    await type("@fig-$1");
+    await type("@ref(fig-$1)");
     await key("Enter");
     await key("Enter", { cmd: true });
-    await expectEq("wasmBindings.rinee_text()", "See @fig-3 and @fig-12.");
+    await expectEq("wasmBindings.rinee_text()", "See @ref(fig-3) and @ref(fig-12).");
     await evaluate(regex);
     await key("Escape");
-  }, "See @fig-3 and @fig-12|.");
+  }, "See @ref(fig-3) and @ref(fig-12)|.");
   await test("a bad pattern says why", "a(b|", async () => {
     await find("(");
     await evaluate(regex);
@@ -2039,7 +2039,7 @@ try {
   }
 
   if (process.env.SCREENSHOT) {
-    const sample = `---\ntitle: Benchmark\n---\n# Summary\n\nOur add-in was {green}**fastest**{/} on 4 of 5 tasks (see @tbl-speed), with ==no corruption==.\n\n::: tip Recommendation\nShip it to the pilot group.\n:::\n\n| Tool | Word | Excel |\n|---|--:|--:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | 1.4s |\n: Task time {#tbl-speed}\n\nInline $x^2$ and code \`fn()\`, a [link](https://x.y).\n\n- [x] Word\n- [ ] Excel\n\n1. one\n2. two\n\n> A quote.\n\n\`\`\`rust\nfn main() {}\n\`\`\`\n\n---\n\nEnd.`;
+    const sample = `---\ntitle: Benchmark\n---\n# Summary\n\nOur add-in was {green}**fastest**{/} on 4 of 5 tasks (see @ref(tbl-speed)), with ==no corruption==.\n\n::: tip Recommendation\nShip it to the pilot group.\n:::\n\n| Tool | Word | Excel |\n|---|--:|--:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | 1.4s |\n: Task time {#tbl-speed}\n\nInline $x^2$ and code \`fn()\`, a [link](https://x.y).\n\n- [x] Word\n- [ ] Excel\n\n1. one\n2. two\n\n> A quote.\n\n\`\`\`rust\nfn main() {}\n\`\`\`\n\n---\n\nEnd.`;
     await load(sample, sample.indexOf("fastest") + 2);
     await sleep(200);
     const shot = await send("Page.captureScreenshot", { format: "png" });

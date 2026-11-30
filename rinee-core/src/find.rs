@@ -158,8 +158,8 @@ mod tests {
     #[test]
     fn replacements_fill_in_groups() {
         let mut buf = Buffer::new("See Fig. 3 and Fig. 12.".to_owned());
-        assert_eq!(replace_all(&mut buf, r"Fig\. (\d+)", "@fig-$1", RE), 2);
-        assert_eq!(buf.text(), "See @fig-3 and @fig-12.");
+        assert_eq!(replace_all(&mut buf, r"Fig\. (\d+)", "@ref(fig-$1)", RE), 2);
+        assert_eq!(buf.text(), "See @ref(fig-3) and @ref(fig-12).");
         let text = "Ada Lovelace";
         let q = r"(?<first>\w+) (?<last>\w+)";
         assert_eq!(expand(text, 0..12, q, "${last}, ${first}", RE), "Lovelace, Ada");

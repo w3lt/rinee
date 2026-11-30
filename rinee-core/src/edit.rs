@@ -924,24 +924,19 @@ pub fn document_info(buf: &mut Buffer, doc: &Document, date: &str) {
     buf.replace_with_selection(0..0, &format!("{head}{gap}"), Selection::caret(caret), EditKind::Other);
 }
 
-/// The label being typed after an `@` that ends at `caret` (empty right
-/// after the `@`), outside code and math: where completing a reference
-/// would put the label.
+/// The label being typed after an `@ref(` that ends at `caret` (empty
+/// right after the parenthesis), outside code and math: where completing a
+/// reference would put the label.
 pub fn reference_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usize>> {
     if matches!(context(&doc.blocks, caret), Some(Ctx::Code | Ctx::Math)) {
         return None;
     }
     let b = src.as_bytes();
     let start = caret - b[..caret].iter().rev().take_while(|&&c| rinc::inline::is_label_byte(c)).count();
-    let at = start.checked_sub(1)?;
-    if b[at] != b'@' {
-        return None;
-    }
-    // Like the parser: not after a word (mail addresses), and a label
-    // starts with a letter or digit.
+    let at = src[..start].strip_suffix("@ref(")?.len();
+    // Like the parser: a command starts a word (not a mail address).
     let before = src[..at].chars().next_back();
-    let first_ok = b.get(start).is_none_or(|c| c.is_ascii_alphanumeric()) || start == caret;
-    (before.is_none_or(|c| !c.is_alphanumeric() && c != '_') && first_ok).then_some(start..caret)
+    before.is_none_or(|c| !c.is_alphanumeric() && c != '_').then_some(start..caret)
 }
 
 /// The `:shortcode` being typed that ends at `caret`, colon included, at
@@ -2140,13 +2135,14 @@ mod tests {
             let src = t.replacen('|', "", 1);
             reference_prefix(&src, &crate::parse(&src), c).map(|r| src[r].to_owned())
         };
-        assert_eq!(at("See @|").as_deref(), Some(""));
-        assert_eq!(at("See @tbl-sp|").as_deref(), Some("tbl-sp"));
-        assert_eq!(at("(@fig|)").as_deref(), Some("fig"));
-        assert_eq!(at("mail a@b|"), None);
-        assert_eq!(at("See tbl|"), None);
-        assert_eq!(at("```\n@x|\n```"), None);
-        assert_eq!(at("$$\n@x|\n$$"), None);
+        assert_eq!(at("See @ref(|)").as_deref(), Some(""));
+        assert_eq!(at("See @ref(tbl-sp|").as_deref(), Some("tbl-sp"));
+        assert_eq!(at("(@ref(fig|))").as_deref(), Some("fig"));
+        assert_eq!(at("See @tbl|"), None, "a reference is `@ref(label)`");
+        assert_eq!(at("mail a@ref(b|"), None);
+        assert_eq!(at("See (tbl|"), None);
+        assert_eq!(at("```\n@ref(x|\n```"), None);
+        assert_eq!(at("$$\n@ref(x|\n$$"), None);
     }
 
     #[test]

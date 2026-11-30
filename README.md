@@ -30,7 +30,7 @@ the compiler that reads it.
 | Background | `{bg:yellow}text{/}` (same color forms) |
 | Code | `` `code` ``; blocks between lines of three or more backticks, the language after the opening ones |
 | Math | `$x^2$` inline (`\$` writes a dollar sign); a block is `$$` on a line, the formula on one line or several, then `$$`, numbered with `$$ {#eq-label}`. Formulas are written in Rin math, which reads the way it looks (`x^2`, `a/b`, `@alpha`, `@sqrt(x)`; the full syntax is in [`rinc/spec/math.md`](rinc/spec/math.md)). The editor shows a formula typeset as the PDF sets it, and its source while the caret is in it; one that doesn't parse stays as its source, underlined in red, and its tooltip says why. |
-| Labels and references | `{#label}` after a heading, caption or closing `$$`; `@label` to refer to it |
+| Labels and references | `{#label}` after a heading, caption or closing `$$`; `@ref(label)` to refer to it. Any other `@name` in text is an error; `\@` writes an at sign |
 | Links | `[text](url)` or `[text](url "title")`; `<https://…>` or `<name@example.com>` for an address shown as itself. A bare address is text |
 | Links to headings | `[see the plan](#next-steps)` goes to `## Next steps` (its words, lower case, hyphens for spaces, `-1` for a repeat) or to the heading labelled `{#next-steps}`; ⌘-click follows it, and the PDF links to it. Typing `](#` suggests the headings. A link to no heading is underlined in red, so renaming a heading shows the links it breaks |
 | Lists | `- item` or `1. item`; `- [ ] todo`, `- [x] done`; an item's further lines indented to its text |
@@ -86,7 +86,7 @@ $$
 $$ {#eq-geom}
 :::
 
-By @thm-conv and @eq-geom, the series converges.
+By @ref(thm-conv) and @ref(eq-geom), the series converges.
 ```
 
 ## Using the editor
@@ -100,7 +100,7 @@ By @thm-conv and @eq-geom, the series converges.
 - Typing `(`, `[` or `{` adds its closer, which you can type over; with text selected it wraps the selection, and so do `*`, `` ` ``, `~`, `=` and `$` (twice for bold, strike or highlight). Backspace in an empty pair removes both. **Edit › Pair Brackets** turns this off.
 - **⌘B / ⌘I / ⌘E / ⌘M / ⌘K** toggle bold, italic, code, math and links; **⌘⇧X** and **⌘⇧H** strike through and highlight; **Format › Subscript** and **Superscript** wrap the selection. **⌘⇧C** colors the selection, and **⌘\\** clears the styling it touches (or the caret is in), keeping links and formulas. **⌘1–6** set a heading level and **⌘0** clears it; **⌥⌘=** and **⌥⌘-** raise and lower it a step (a paragraph becomes Heading 6). **⌘⇧Q** quotes the selected lines, **⌘⇧]**, **⌘⇧[** and **⌘⌥X** make them a bulleted, numbered or task list (replacing another list's markers); pressed again, each takes its marker off.
 - **⌘-click** opens a link, or goes to the heading a `#` link names; clicking a checkbox toggles the task. Pasting a URL over selected text links it.
-- **⌘F** finds, **⌘⌥F** replaces, **⌘G** / **⌘⇧G** step through matches. **Aa** matches case, **W** whole words, and **.\*** takes a regular expression, with `$1` or `${name}` in the replacement for what a group matched (`Fig\. (\d+)` → `@fig-$1`).
+- **⌘F** finds, **⌘⌥F** replaces, **⌘G** / **⌘⇧G** step through matches. **Aa** matches case, **W** whole words, and **.\*** takes a regular expression, with `$1` or `${name}` in the replacement for what a group matched (`Fig\. (\d+)` → `@ref(fig-$1)`).
 - In a table, **Tab** / **⇧Tab** move between cells, Tab in the last cell or **Enter** in any row adds a row, and **⌘⌥T** lines up the columns. **Format › Table** also inserts and deletes rows and columns, keeping merged cells spanning, and aligns the caret's column left, center or right (choosing its alignment again takes it off).
 - **⌘=** / **⌘-** zoom the text in and out; **⌘⇧0** returns to actual size.
 - **Your own look:** a `custom.css` in rinee's data folder (`~/Library/Application Support/com.w3lt.rinee` on macOS, `%APPDATA%\com.w3lt.rinee` on Windows, `~/.local/share/com.w3lt.rinee` on Linux) is laid over rinee's styles, and read again whenever you come back to a window, as Typora's themes are (**View › Appearance › Custom CSS…** opens it, starting one if needed); the variables at the top of `styles.css` (`--fg`, `--bg`, `--accent`, `--font-text`, …) are the easiest to change.
@@ -117,7 +117,7 @@ By @thm-conv and @eq-geom, the series converges.
 - **File › Rename…** renames the document in its folder (it stays a `.rin` file); unsaved changes stay unsaved, and Open Recent follows it.
 - **⌘⌥⇧F** (Edit › Find in Folder…) finds text in every document under the Files panel's folder, or this one's: each line found is listed with its document and line number, and **Enter** opens it with the text selected. With nothing selected it shows the last search again.
 - **⌘⇧F**, or the sidebar button at the left of the status bar, shows the Files panel: the folders and documents in this one's folder (click a folder to open it), to switch between documents; right-click one to open it in a new window, rename it or show it in Finder, or a folder to make a new document in it; **+ New Document** at its foot makes an untitled one there and opens it to be named (unsaved changes are asked about first; a document open in another window comes forward). From the keyboard (**⌥⇧Tab** from the document reaches it), **↑/↓**, **Home** and **End** move through it, **→/←** open and close a folder, and **Enter** opens a document.
-- **⌘⇧O** shows the outline; drag an entry to move its section, or move through it with **↑/↓** and **Enter**. Drag a sidebar's edge to widen or narrow it (double-click the edge for the usual width), or all the way left to hide it; the width is kept for next time. Sections, figures, tables and equations are numbered as in the PDF, and references read as what they point to ("Table 2"). A reference to a missing label is underlined in red. Typing **@** suggests the document's labels: **↑/↓** pick, **Enter** or **Tab** takes one.
+- **⌘⇧O** shows the outline; drag an entry to move its section, or move through it with **↑/↓** and **Enter**. Drag a sidebar's edge to widen or narrow it (double-click the edge for the usual width), or all the way left to hide it; the width is kept for next time. Sections, figures, tables and equations are numbered as in the PDF, and references read as what they point to ("Table 2"). A reference to a missing label is underlined in red. Typing **@ref(** suggests the document's labels: **↑/↓** pick, **Enter** or **Tab** takes one.
 - Typing a language after a code fence (```` ```ru ````) suggests the ones rinee highlights.
 - Code blocks are highlighted for Rust, Python, JavaScript/TypeScript, C-family languages, Go, Java, shell, SQL, R, MATLAB/Octave, Julia, JSON, Mermaid, YAML and TOML, in the editor.
 - Paste a screenshot, drop image files or use **Insert › Image…** (⇧⌘I) to add figures. They are stored in an `assets` folder next to the document (files already beside it are linked in place). Dropping a `.rin` document opens it.
