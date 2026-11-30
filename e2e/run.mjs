@@ -790,6 +790,7 @@ try {
           return 2;
         }
         if (cmd === "export_pdf") return [];
+        if (cmd === "render_math") return args.math.trim() === "drawn" ? '<svg class="drawn"></svg>' : null;
         if (cmd === "print_pdf") return preset("printWarnings", []);
         if (cmd === "documents_under") return window.__under ?? [];
         if (cmd === "images_under") return window.__images ?? [];
@@ -1138,6 +1139,20 @@ try {
     const ok = title === "`\\` escapes ASCII punctuation only; write `@alpha`";
     results.push(ok);
     console.log(ok ? "  ok  a formula that doesn't parse says why" : `FAIL  math error (${title})`);
+  }
+  {
+    // A formula is typeset once the caret is elsewhere; one the PDF sets
+    // as written stays as its source.
+    await load("Ship $drawn$ and $raw$.\n\nEnd", 28);
+    await sleep(150);
+    const drawn = await evaluate("document.querySelectorAll('.w.math > svg.drawn').length");
+    const raw = await evaluate("[...document.querySelectorAll('.mathsrc')].map(e => e.textContent).join('|')");
+    await evaluate("wasmBindings.rinee_select(7, 7)");
+    await sleep(150);
+    const editing = await evaluate("document.querySelectorAll('.w.math > svg.drawn').length");
+    const ok = drawn === 1 && raw === "$raw$" && editing === 0;
+    results.push(ok);
+    console.log(ok ? "  ok  formulas are typeset away from the caret" : `FAIL  typeset math (${drawn}, ${JSON.stringify(raw)}, ${editing})`);
   }
 
   {

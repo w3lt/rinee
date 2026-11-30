@@ -136,6 +136,15 @@ fn show_in_folder(path: String) -> Result<(), String> {
     tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| format!("Cannot show {path}: {e}"))
 }
 
+/// A formula typeset as SVG for the editor, as the PDF sets it; `None`
+/// when the PDF sets it as written, as one with errors.
+#[tauri::command]
+async fn render_math(math: String, display: bool) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || rinee_core::math::to_svg(&math, display))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// The PDF of a Rin document, its images found beside `doc_path`; or why
 /// it can't be made, such as a font it names that isn't found.
 fn pdf_of(source: &str, doc_path: Option<&str>) -> Result<Vec<u8>, String> {
@@ -585,6 +594,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         show_in_folder,
         print_pdf,
         export_pdf,
+        render_math,
         images_under,
         image_src,
         save_image,
