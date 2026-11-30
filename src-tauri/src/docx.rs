@@ -1,11 +1,11 @@
 //! What Word and PDF files take from beside the document: its images (PNG,
-//! JPEG and GIF for Word; PNG and JPEG for PDF). Formulas stay as their
-//! source.
+//! JPEG and GIF for Word; PNG and JPEG for PDF), and for PDF the font its
+//! front matter names. Formulas stay as their source.
 
 use std::path::Path;
 
 use rinee_core::docx::{DocxImage, DocxResources};
-use rinee_core::pdf::PdfResources;
+use rinee_core::pdf::{Family, PdfResources};
 
 /// The images of a document in `root`.
 pub struct Images<'a> {
@@ -33,6 +33,10 @@ impl DocxResources for Images<'_> {
 impl PdfResources for Images<'_> {
     fn image(&self, url: &str) -> Option<Vec<u8>> {
         self.read(url)
+    }
+
+    fn font(&self, family: &str) -> Option<Family> {
+        crate::fonts::find(self.root, family)
     }
 }
 
