@@ -17,12 +17,20 @@ mod image;
 mod layout;
 mod math;
 mod pdf;
+mod svg;
 
 pub use font::FontError;
 
 /// The PDF of `doc`; it fails only on the document's own font.
 pub fn pdf(doc: &doc::Document) -> Result<Vec<u8>, FontError> {
     layout::document(doc)
+}
+
+/// `math` as SVG, set and drawn as in a PDF: in display style, or in a
+/// line of text. It is sized in `em`s of the text around it, sits on its
+/// baseline and takes its color.
+pub fn formula_svg(math: &doc::Math, display: bool) -> String {
+    svg::formula(math, display)
 }
 
 #[cfg(test)]
