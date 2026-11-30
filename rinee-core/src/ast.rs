@@ -73,6 +73,49 @@ pub enum BlockKind {
     ThematicBreak,
     /// `\newpage` on a line of its own.
     PageBreak,
+    /// `@source(id, key=value, …)`: a work the document cites, declared at
+    /// its start. It shows nothing where it stands.
+    Source(Source),
+}
+
+/// A declared source: its id, and its fields as written.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Source {
+    pub id: String,
+    pub id_span: Span,
+    /// Every `key=value` after the id.
+    pub fields: Vec<Arg>,
+}
+
+/// An argument of a command: `value`, or `key=value`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arg {
+    pub key: Option<String>,
+    pub value: Value,
+    /// Source range of the whole argument, key included.
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Value {
+    pub kind: ValueKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ValueKind {
+    /// A name, written as a label is: a source's id, `book`.
+    Name(String),
+    /// `"…"`, taken as written.
+    Str(String),
+    /// Digits: `1984`.
+    Number(u32),
+    /// `[a, b]`
+    List(Vec<Value>),
+    /// `@name(args)`: `@person(given="Ada", family="Lovelace")`.
+    Call { name: String, args: Vec<Arg> },
+    /// `@format(Rin text)`: text with its markup.
+    Format(Vec<Inline>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -416,7 +459,10 @@ pub fn readable_blocks(bs: &[Block]) -> String {
                     out.push(plain_text(title));
                     blocks(inner, out);
                 }
-                BlockKind::MathBlock { .. } | BlockKind::ThematicBreak | BlockKind::PageBreak => {}
+                BlockKind::MathBlock { .. }
+                | BlockKind::ThematicBreak
+                | BlockKind::PageBreak
+                | BlockKind::Source(_) => {}
             }
         }
     }

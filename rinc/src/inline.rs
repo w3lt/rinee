@@ -10,7 +10,7 @@
 //! mapped back onto the source at the end.
 
 use crate::Diagnostic;
-use crate::ast::{Inline, InlineKind, Span, plain_text};
+use crate::ast::{Arg, Inline, InlineKind, Span, Value, ValueKind, plain_text};
 use crate::color::Color;
 
 /// The commands text may hold, as they are written.
@@ -86,14 +86,14 @@ pub fn attrs(v: &str, i: usize) -> Option<Attrs> {
 }
 
 /// Maps offsets in the joined string back to source offsets.
-struct Mapper {
+pub(crate) struct Mapper {
     /// Per segment: where it starts in the joined string, where in the
     /// source, and its length.
     segs: Vec<(usize, usize, usize)>,
 }
 
 impl Mapper {
-    fn new(segments: &[Span]) -> Self {
+    pub(crate) fn new(segments: &[Span]) -> Self {
         let mut at = 0;
         let segs = segments
             .iter()
@@ -113,7 +113,7 @@ impl Mapper {
 
     /// An end falling on a joining newline maps to the end of the line before
     /// it, and one just past it to just past the line's newline.
-    fn end(&self, v: usize) -> usize {
+    pub(crate) fn end(&self, v: usize) -> usize {
         let i = self.segs.partition_point(|&(vs, _, _)| vs < v).saturating_sub(1);
         match self.segs.get(i) {
             Some(&(vs, ss, len)) if v > vs => ss + (v - vs).min(len + 1),
@@ -121,8 +121,23 @@ impl Mapper {
         }
     }
 
-    fn span(&self, s: &Span) -> Span {
+    pub(crate) fn span(&self, s: &Span) -> Span {
         self.start(s.start)..self.end(s.end)
+    }
+
+    pub(crate) fn arg(&self, a: &mut Arg) {
+        a.span = self.span(&a.span);
+        self.value(&mut a.value);
+    }
+
+    fn value(&self, v: &mut Value) {
+        v.span = self.span(&v.span);
+        match &mut v.kind {
+            ValueKind::List(items) => items.iter_mut().for_each(|v| self.value(v)),
+            ValueKind::Call { args, .. } => args.iter_mut().for_each(|a| self.arg(a)),
+            ValueKind::Format(inlines) => inlines.iter_mut().for_each(|i| self.inline(i)),
+            ValueKind::Name(_) | ValueKind::Str(_) | ValueKind::Number(_) => {}
+        }
     }
 
     fn inline(&self, i: &mut Inline) {
@@ -398,6 +413,8 @@ impl Parser<'_> {
         let error = match (name, b.get(open)) {
             ("ref", Some(b'(')) => return self.reference(i, open),
             ("ref", _) => Diagnostic::error(i..open, "`@ref` is written `@ref(label)`"),
+            ("source", _) => Diagnostic::error(i..open, "`@source(…)` is a block of its own")
+                .help("start a line with it, at the document's start"),
             (_, Some(b'(')) => Diagnostic::error(i..open, format!("there is no command `@{name}`"))
                 .help(format!("text holds {COMMANDS}; write `\\@` for an at sign")),
             _ => {

@@ -111,7 +111,8 @@ impl<'a> Notes<'a> {
                 | BlockKind::CodeBlock { .. }
                 | BlockKind::MathBlock { .. }
                 | BlockKind::ThematicBreak
-                | BlockKind::PageBreak => {}
+                | BlockKind::PageBreak
+                | BlockKind::Source(_) => {}
             }
         }
     }

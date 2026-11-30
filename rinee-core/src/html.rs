@@ -341,6 +341,7 @@ impl Renderer<'_> {
             BlockKind::FootnoteDef { .. } => "fndef".to_owned(),
             BlockKind::ThematicBreak => "hr".to_owned(),
             BlockKind::PageBreak => "pagebreak".to_owned(),
+            BlockKind::Source(_) => "source".to_owned(),
         };
         let num = self.res.number(b.span.start);
         let extra = match (&b.kind, &num) {
@@ -357,7 +358,7 @@ impl Renderer<'_> {
         };
         // Code and math are not prose to spell-check.
         let spell = match b.kind {
-            BlockKind::CodeBlock { .. } | BlockKind::MathBlock { .. } => " spellcheck=\"false\"",
+            BlockKind::CodeBlock { .. } | BlockKind::MathBlock { .. } | BlockKind::Source(_) => " spellcheck=\"false\"",
             _ => "",
         };
         let _ = write!(self.out, "<{tag} class=\"{base} {class}{}\"{extra}{spell}>", self.on(&b.span));
@@ -442,6 +443,8 @@ impl Renderer<'_> {
                 self.blocks(blocks, body_start..b.span.end, Gap::Plain);
             }
             BlockKind::ThematicBreak | BlockKind::PageBreak => self.run(b.span.clone(), "rule"),
+            // As written.
+            BlockKind::Source(_) => self.run(b.span.clone(), "src"),
         }
         let _ = write!(self.out, "</{tag}>");
     }
@@ -1079,6 +1082,7 @@ mod tests {
             "| a | b |\n|---|:-:|\n| `x \\| y \\|` | < |\n: Cap {#tbl-a}",
             "```rust\nfn a() {\n\n  b\n}\n```\n\n- i\n\n  ```\n  code\n  ```",
             "$$\nx^2\n$$ {#eq-a}\n\nSee @ref(eq-a), @nope and $y$.",
+            "@source(a, type=book,\n  title=@format(*T*), year=1)\n@source(b\n\nText.",
             "Term\n: Def *one*\n: Two\n  more",
             "[^n]: A note.\n  More.\n\nText[^n] and [^gone].",
             "<https://x.y> and <a@b.co>, {red}c{/} ==m== ~~s~~ H~2~O \\*",

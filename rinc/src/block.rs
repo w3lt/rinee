@@ -17,6 +17,7 @@ pub fn parse(src: &str) -> Document {
     let parser = Parser { src, diagnostics: Default::default() };
     let blocks = parser.blocks(&lines[first..]);
     diagnostics.extend(parser.diagnostics.into_inner());
+    diagnostics.extend(misplaced_sources(&blocks));
     let labels = crate::labels::labels(src, &blocks);
     diagnostics.extend(crate::labels::malformed(src, &blocks));
     diagnostics.extend(crate::formulas::diagnostics(src, &blocks));
@@ -25,6 +26,31 @@ pub fn parse(src: &str) -> Document {
     diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
     diagnostics.dedup_by(|later, first| later.span == first.span);
     Document { front_matter, blocks, labels, diagnostics }
+}
+
+/// An error for each source not declared at the document's start: before
+/// any other block, after the front matter.
+fn misplaced_sources(blocks: &[Block]) -> Vec<Diagnostic> {
+    let first = blocks.iter().take_while(|b| matches!(b.kind, BlockKind::Source(_))).count();
+    let mut out = Vec::new();
+    let mut placed = |b: &Block, at_start: bool| {
+        if matches!(b.kind, BlockKind::Source(_)) && !at_start {
+            let d = Diagnostic::error(
+                b.span.start..b.span.start + "@source".len(),
+                "a source is declared at the document's start",
+            );
+            out.push(d.help("move it before every other block, after the front matter"));
+        }
+    };
+    for (n, b) in blocks.iter().enumerate() {
+        placed(b, n < first);
+        each_block(std::slice::from_ref(b), &mut |inner| {
+            if !std::ptr::eq(inner, b) {
+                placed(inner, false);
+            }
+        });
+    }
+    out
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -163,6 +189,7 @@ impl<'a> Parser<'a> {
         let one_line = |b: Option<Block>| b.map(|b| (b, i + 1));
         let started = || {
             self.code_block(lines, i)
+                .or_else(|| self.source(lines, i))
                 .or_else(|| self.math_block(lines, i))
                 .or_else(|| self.container(lines, i))
                 .or_else(|| one_line(self.heading(lines[i])))
@@ -191,6 +218,60 @@ impl<'a> Parser<'a> {
     /// The inlines of a span that may be empty.
     fn inlines_of(&self, span: Span) -> Vec<Inline> {
         if span.is_empty() { Vec::new() } else { self.inlines(&[span]) }
+    }
+
+    /// `@source(id, key=value, …)` from line `i` to the line its `)` ends,
+    /// holding no blank line.
+    fn source(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        if !lines[i].text.starts_with("@source(") {
+            return None;
+        }
+        let last = (i..lines.len()).find(|&j| lines[j].is_blank()).unwrap_or(lines.len());
+        let segments: Vec<Span> = lines[i..last].iter().map(|l| l.start..l.end()).collect();
+        let text = segments.iter().map(|s| &self.src[s.clone()]).collect::<Vec<_>>().join("\n");
+        let map = inline::Mapper::new(&segments);
+        let parsed = crate::args::parse(&text, "@source".len());
+        let mut report = |d: Diagnostic| self.report(Diagnostic { span: map.span(&d.span), ..d });
+        parsed.diagnostics.into_iter().for_each(&mut report);
+        let opening = 0.."@source(".len();
+        let (next, end) = match parsed.end {
+            Some(end) => {
+                let line_end = text[end..].find('\n').map_or(text.len(), |e| end + e);
+                let rest = text[end..line_end].trim();
+                if !rest.is_empty() {
+                    let at = end + text[end..line_end].find(rest).unwrap_or(0);
+                    report(Diagnostic::error(at..at + rest.len(), "nothing may follow a `@source(…)` on its line"));
+                }
+                (i + text[..end].matches('\n').count() + 1, map.end(end))
+            }
+            None => {
+                let d = Diagnostic::error(opening.clone(), "`@source(` isn't closed");
+                report(d.help("end it with `)`; a source holds no blank line"));
+                (last, lines[last - 1].end())
+            }
+        };
+        let mut args = parsed.args.into_iter();
+        let (id, id_span) = match args.next() {
+            Some(Arg { key: None, value: Value { kind: ValueKind::Name(id), span }, .. }) => (id, span),
+            first => {
+                let at = first.map_or(opening, |a| a.span);
+                report(Diagnostic::error(at.clone(), "a source starts with its id: `@source(id, …)`"));
+                (String::new(), at.start..at.start)
+            }
+        };
+        let mut fields: Vec<Arg> = Vec::new();
+        for arg in args {
+            match &arg.key {
+                None => report(Diagnostic::error(arg.span.clone(), "a source's field is `key=value`")),
+                Some(k) if fields.iter().any(|f| f.key.as_ref() == Some(k)) => report(
+                    Diagnostic::error(arg.span.clone(), format!("`{k}` is set twice")).help("set each field once"),
+                ),
+                Some(_) => fields.push(arg),
+            }
+        }
+        fields.iter_mut().for_each(|f| map.arg(f));
+        let source = Source { id, id_span: map.span(&id_span), fields };
+        Some((Block { kind: BlockKind::Source(source), span: lines[i].start..end }, next))
     }
 
     /// Three or more backticks and the language, one word, to a line of as
@@ -343,6 +424,7 @@ impl<'a> Parser<'a> {
             && (fence(line.text).is_some()
                 || line.marker() == "$$"
                 || line.marker().starts_with(":::")
+                || line.text.starts_with("@source(")
                 || self.heading(line).is_some()
                 || thematic_break(line).is_some()
                 || page_break(line).is_some()
@@ -736,8 +818,59 @@ mod tests {
                 BlockKind::FootnoteDef { .. } => "note",
                 BlockKind::ThematicBreak => "rule",
                 BlockKind::PageBreak => "page",
+                BlockKind::Source(_) => "source",
             })
             .collect()
+    }
+
+    /// Each error in `src`: the source it is at, and what it says.
+    fn errors(src: &str) -> Vec<(&str, String)> {
+        parse(src).diagnostics.into_iter().map(|d| (&src[d.span.clone()], d.message)).collect()
+    }
+
+    #[test]
+    fn sources_are_declared_at_the_start() {
+        let src = "---\ntitle: T\n---\n@source(knuth84, type=book,\n  title=\"The TeXbook\", year=1984)\n\
+                   @source(ams, type=report, title=@format(A *study*))\n\n# Intro\n\nText.";
+        assert_eq!(kinds(src), ["source", "source", "h", "p"]);
+        let doc = parse(src);
+        assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+        let BlockKind::Source(s) = &doc.blocks[0].kind else { panic!() };
+        assert_eq!((s.id.as_str(), &src[s.id_span.clone()]), ("knuth84", "knuth84"));
+        let fields: Vec<&str> = s.fields.iter().map(|f| &src[f.span.clone()]).collect();
+        assert_eq!(fields, ["type=book", "title=\"The TeXbook\"", "year=1984"]);
+        assert_eq!(
+            &src[doc.blocks[0].span.clone()],
+            "@source(knuth84, type=book,\n  title=\"The TeXbook\", year=1984)"
+        );
+        let BlockKind::Source(s) = &doc.blocks[1].kind else { panic!() };
+        let ValueKind::Format(title) = &s.fields[1].value.kind else { panic!() };
+        assert_eq!(&src[title[1].span.clone()], "*study*");
+    }
+
+    #[test]
+    fn sources_elsewhere_or_malformed_are_errors() {
+        let src = "Text.\n@source(a, type=book)\n\n> @source(b, type=book)\n\nSee @source(c).";
+        assert_eq!(kinds(src), ["p", "source", "quote", "p"], "a source line ends a paragraph");
+        assert_eq!(
+            errors(src),
+            [
+                ("@source", "a source is declared at the document's start".into()),
+                ("@source", "a source is declared at the document's start".into()),
+                ("@source", "`@source(…)` is a block of its own".into()),
+            ]
+        );
+        assert_eq!(
+            errors("@source(type=book, \"x\", year=1, year=2) and\n@source(b, title=\"open\n\n# H"),
+            [
+                ("type=book", "a source starts with its id: `@source(id, …)`".into()),
+                ("\"x\"", "a source's field is `key=value`".into()),
+                ("year=2", "`year` is set twice".into()),
+                ("and", "nothing may follow a `@source(…)` on its line".into()),
+                ("@source(", "`@source(` isn't closed".into()),
+                ("\"", "this string isn't closed on its line".into()),
+            ]
+        );
     }
 
     #[test]

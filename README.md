@@ -42,6 +42,7 @@ the compiler that reads it.
 | Definition lists | A term on its own line, then `: ` and its definition right under it (several may follow); further lines indented 4 spaces |
 | Footnotes | `[^id]` in text, `[^id]: …` anywhere, further lines indented 4 spaces; away from the caret the reference reads as its number, as in the PDF, and shows the note on hover; one with no note is underlined in red (the PDF would drop it) |
 | Line breaks | `\` at a line's end |
+| Sources | `@source(knuth84, type=book, title="The TeXbook", authors=[@person(given="Donald", family="Knuth")], year=1984)` declares a work to cite, at the document's start after the front matter (anywhere else is an error); it may run over several lines, none blank. A value is a name, a string taken as written, a number, a list `[…]`, `@person(given=…, middle=…, family=…)`, `@org("…")`, or `@format(…)` for text with markup: `title=@format(On *E. coli*)` |
 | Rules, page breaks | `---`; `\newpage` on a line of its own starts a new page in the PDF (the editor shows a dashed line) |
 
 Blocks start at the start of a line: an indented line belongs to the list

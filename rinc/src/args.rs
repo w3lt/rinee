@@ -1,0 +1,351 @@
+//! Command arguments: what `@source(…)` and the calls in it hold.
+//!
+//! Arguments are `value` or `key=value`, separated by `,`, and spaces or
+//! line breaks may come between them (not around `=`). A value is
+//! - a name, written as a label is: `book`, a source's id;
+//! - a string, `"…"`, taken as written on one line: `\"` and `\\` write a
+//!   quote and a backslash;
+//! - a number, digits: `1984`;
+//! - a list, `[a, b]`;
+//! - a call, `@person(given="Ada", family="Lovelace")`; `@format(…)` holds
+//!   Rin text, its markup kept, to the `)` that closes it.
+//!
+//! What a command makes of its arguments is up to it.
+
+use crate::Diagnostic;
+use crate::ast::{Arg, Value, ValueKind};
+use crate::inline::is_label_byte;
+
+/// The arguments of a command, from the `(` at `open` of `text`.
+pub(crate) struct Parsed {
+    pub args: Vec<Arg>,
+    /// Just past the `)` that closes them; `None` if nothing does.
+    pub end: Option<usize>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+pub(crate) fn parse(text: &str, open: usize) -> Parsed {
+    let mut p = P { t: text, pos: open + 1, diagnostics: Vec::new() };
+    let mut args = Vec::new();
+    p.space();
+    if p.peek() == Some(b')') {
+        return Parsed { args, end: Some(p.pos + 1), diagnostics: p.diagnostics };
+    }
+    loop {
+        match p.arg() {
+            Ok(arg) => args.push(arg),
+            Err(d) => {
+                p.diagnostics.push(d);
+                p.skip_arg();
+            }
+        }
+        // What separates it from the next, or closes them.
+        loop {
+            p.space();
+            match p.peek() {
+                Some(b',') => {
+                    p.pos += 1;
+                    p.space();
+                    break;
+                }
+                Some(b')') => return Parsed { args, end: Some(p.pos + 1), diagnostics: p.diagnostics },
+                None => return Parsed { args, end: None, diagnostics: p.diagnostics },
+                Some(_) => {
+                    let d = p.unexpected("`,` between arguments, or `)` after them");
+                    p.diagnostics.push(d);
+                    p.skip_arg();
+                }
+            }
+        }
+    }
+}
+
+struct P<'a> {
+    t: &'a str,
+    pos: usize,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl P<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.t.as_bytes().get(self.pos).copied()
+    }
+
+    fn space(&mut self) {
+        while self.peek().is_some_and(|c| matches!(c, b' ' | b'\t' | b'\n')) {
+            self.pos += 1;
+        }
+    }
+
+    /// An error at what is here, saying what was `expected`.
+    fn unexpected(&self, expected: &str) -> Diagnostic {
+        match self.t[self.pos..].chars().next() {
+            Some(c) if c != '\n' => {
+                Diagnostic::error(self.pos..self.pos + c.len_utf8(), format!("expected {expected}, not `{c}`"))
+            }
+            _ => Diagnostic::error(self.pos..self.pos, format!("expected {expected}")),
+        }
+    }
+
+    /// Moves to the `,` or `)` ending the argument here, past what it holds.
+    fn skip_arg(&mut self) {
+        let b = self.t.as_bytes();
+        let mut depth = 0usize;
+        while let Some(c) = self.peek() {
+            match c {
+                b'"' => {
+                    self.pos += 1;
+                    while self.peek().is_some_and(|c| c != b'"' && c != b'\n') {
+                        self.pos += if self.peek() == Some(b'\\') { 2 } else { 1 };
+                    }
+                }
+                b'(' | b'[' => depth += 1,
+                b')' | b']' if depth > 0 => depth -= 1,
+                b')' | b',' if depth == 0 => return,
+                _ => {}
+            }
+            self.pos = (self.pos + 1).min(b.len());
+        }
+    }
+
+    /// The run of name bytes here.
+    fn word(&self) -> &str {
+        let len = self.t.as_bytes()[self.pos..].iter().take_while(|&&c| is_label_byte(c)).count();
+        &self.t[self.pos..self.pos + len]
+    }
+
+    fn arg(&mut self) -> Result<Arg, Diagnostic> {
+        let start = self.pos;
+        let key = self.word();
+        let keyed = !key.is_empty()
+            && key.as_bytes()[0].is_ascii_lowercase()
+            && key.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+            && self.t.as_bytes().get(start + key.len()) == Some(&b'=');
+        let key = keyed.then(|| key.to_owned());
+        if let Some(k) = &key {
+            self.pos += k.len() + 1;
+        }
+        let value = self.value()?;
+        if key.is_none() && matches!(value.kind, ValueKind::Name(_)) {
+            let mut look = P { t: self.t, pos: self.pos, diagnostics: Vec::new() };
+            look.space();
+            if look.peek() == Some(b'=') {
+                return Err(Diagnostic::error(
+                    start..look.pos + 1,
+                    "write `key=value`: a lowercase key, then `=`, with no spaces around it",
+                ));
+            }
+        }
+        Ok(Arg { key, value, span: start..self.pos })
+    }
+
+    fn value(&mut self) -> Result<Value, Diagnostic> {
+        let start = self.pos;
+        let kind = match self.peek() {
+            Some(b'"') => ValueKind::Str(self.string()?),
+            Some(b'[') => ValueKind::List(self.list()?),
+            Some(b'@') => self.call()?,
+            Some(c) if c.is_ascii_alphanumeric() => {
+                let word = self.word().to_owned();
+                self.pos += word.len();
+                if word.bytes().all(|c| c.is_ascii_digit()) {
+                    let n = word.parse().map_err(|_| Diagnostic::error(start..self.pos, "this number is too large"))?;
+                    ValueKind::Number(n)
+                } else {
+                    ValueKind::Name(word)
+                }
+            }
+            _ => return Err(self.unexpected("a value")),
+        };
+        Ok(Value { kind, span: start..self.pos })
+    }
+
+    /// `"…"` here, on one line.
+    fn string(&mut self) -> Result<String, Diagnostic> {
+        let start = self.pos;
+        self.pos += 1;
+        let mut out = String::new();
+        let mut chars = self.t[self.pos..].char_indices();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '"' => {
+                    self.pos += i + 1;
+                    return Ok(out);
+                }
+                '\n' => break,
+                '\\' if self.t[self.pos + i + 1..].starts_with(['"', '\\']) => {
+                    out.push(chars.next().map_or('\\', |(_, c)| c));
+                }
+                _ => out.push(c),
+            }
+        }
+        Err(Diagnostic::error(start..start + 1, "this string isn't closed on its line").help("end it with `\"`"))
+    }
+
+    fn list(&mut self) -> Result<Vec<Value>, Diagnostic> {
+        self.pos += 1;
+        let mut items = Vec::new();
+        self.space();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return Ok(items);
+        }
+        loop {
+            items.push(self.value()?);
+            self.space();
+            match self.peek() {
+                Some(b',') => {
+                    self.pos += 1;
+                    self.space();
+                }
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(items);
+                }
+                _ => return Err(self.unexpected("`,` between items, or `]` after them")),
+            }
+        }
+    }
+
+    /// `@name(args)` here, or `@format(Rin text)`.
+    fn call(&mut self) -> Result<ValueKind, Diagnostic> {
+        let start = self.pos;
+        let b = self.t.as_bytes();
+        let len = b[start + 1..].iter().take_while(|c| c.is_ascii_alphanumeric()).count();
+        let name = &self.t[start + 1..start + 1 + len];
+        let open = start + 1 + len;
+        if name.is_empty() || b.get(open) != Some(&b'(') {
+            return Err(Diagnostic::error(start..open, "a call is written `@name(…)`"));
+        }
+        if name == "format" {
+            let Some(close) = format_close(self.t, open) else {
+                return Err(Diagnostic::error(start..open + 1, "`@format(` isn't closed"));
+            };
+            let (inlines, diagnostics) = crate::inline::parse(self.t, std::slice::from_ref(&(open + 1..close)));
+            self.diagnostics.extend(diagnostics);
+            self.pos = close + 1;
+            return Ok(ValueKind::Format(inlines));
+        }
+        let inner = parse(self.t, open);
+        self.diagnostics.extend(inner.diagnostics);
+        let Some(end) = inner.end else {
+            return Err(Diagnostic::error(start..open + 1, format!("`@{name}(` isn't closed")));
+        };
+        self.pos = end;
+        Ok(ValueKind::Call { name: name.to_owned(), args: inner.args })
+    }
+}
+
+/// The `)` closing the Rin text after the `(` at `open`: parentheses in it
+/// pair up, and those in code, math or after `\` don't count.
+fn format_close(t: &str, open: usize) -> Option<usize> {
+    let b = t.as_bytes();
+    let (mut i, mut depth) = (open + 1, 0usize);
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'`' | b'$' => {
+                let run = b[i..].iter().take_while(|&&c| c == b[i]).count();
+                let marker = &t[i..i + run];
+                if let Some(end) = t[i + run..].find(marker).filter(|&e| !t[i + run..i + run + e].contains('\n')) {
+                    i += run + end + run - 1;
+                } else {
+                    i += run - 1;
+                }
+            }
+            b'(' => depth += 1,
+            b')' if depth == 0 => return Some(i),
+            b')' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The arguments of `@x(…)` written as `src`, compactly, and the errors.
+    fn args(src: &str) -> (String, Vec<String>) {
+        let text = format!("@x({src}");
+        let parsed = parse(&text, 2);
+        let shown: Vec<String> = parsed.args.iter().map(show_arg).collect();
+        let errors = parsed.diagnostics.iter().map(|d| format!("{}: {d}", &text[d.span.clone()])).collect();
+        let end = if parsed.end.is_some() { "" } else { " …" };
+        (format!("{}{end}", shown.join(" | ")), errors)
+    }
+
+    fn show_arg(a: &Arg) -> String {
+        match &a.key {
+            Some(k) => format!("{k}={}", show(&a.value)),
+            None => show(&a.value),
+        }
+    }
+
+    fn show(v: &Value) -> String {
+        match &v.kind {
+            ValueKind::Name(n) => n.clone(),
+            ValueKind::Str(s) => format!("{s:?}"),
+            ValueKind::Number(n) => format!("#{n}"),
+            ValueKind::List(items) => format!("[{}]", items.iter().map(show).collect::<Vec<_>>().join(", ")),
+            ValueKind::Call { name, args } => {
+                format!("@{name}({})", args.iter().map(show_arg).collect::<Vec<_>>().join(", "))
+            }
+            ValueKind::Format(inlines) => format!("@format({})", crate::ast::plain_text(inlines)),
+        }
+    }
+
+    #[test]
+    fn values_of_each_kind() {
+        let (shown, errors) = args(
+            "knuth84, type=book, year=1984, title=\"The \\\"TeX\\\" book\",\n  \
+             authors=[@person(given=\"Donald\", family=\"Knuth\"), @org(\"AMS\")], tags=[])",
+        );
+        assert_eq!(
+            shown,
+            "knuth84 | type=book | year=#1984 | title=\"The \\\"TeX\\\" book\" | \
+             authors=[@person(given=\"Donald\", family=\"Knuth\"), @org(\"AMS\")] | tags=[]"
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(args(")"), (String::new(), vec![]));
+        assert_eq!(args("a, b=\"x\\y\")").0, "a | b=\"x\\\\y\"", "a backslash is kept");
+    }
+
+    #[test]
+    fn format_holds_rin_text() {
+        let (shown, errors) = args("title=@format(A *study* of (E. `)` coli) and $f(x)$))");
+        assert_eq!(shown, "title=@format(A study of (E. ) coli) and f(x))");
+        assert!(errors.is_empty(), "{errors:?}");
+        let text = "@x(t=@format(See *it*))";
+        let Some(arg) = parse(text, 2).args.pop() else { panic!() };
+        let ValueKind::Format(inlines) = arg.value.kind else { panic!() };
+        assert_eq!(&text[inlines[1].span.clone()], "*it*", "spans in the text");
+    }
+
+    #[test]
+    fn mistakes_are_errors_and_the_rest_is_read() {
+        let (shown, errors) = args("a, year = 1984, title=\"open\n, e=ok)");
+        assert_eq!(shown, "a | e=ok");
+        assert_eq!(
+            errors,
+            [
+                "year =: write `key=value`: a lowercase key, then `=`, with no spaces around it",
+                "\": this string isn't closed on its line; end it with `\"`",
+            ]
+        );
+        let (_, errors) = args("b=[1 2], c=@person, d=4294967296, e=)");
+        assert_eq!(
+            errors,
+            [
+                "2: expected `,` between items, or `]` after them, not `2`",
+                "@person: a call is written `@name(…)`",
+                "4294967296: this number is too large",
+                "): expected a value, not `)`",
+            ]
+        );
+        assert_eq!(args("a, b").0, "a | b …", "not closed");
+        assert_eq!(args("a b)").1, ["b: expected `,` between arguments, or `)` after them, not `b`"]);
+    }
+}

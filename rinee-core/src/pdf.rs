@@ -402,6 +402,8 @@ impl Lower<'_> {
             BlockKind::FootnoteDef { .. } => return None,
             BlockKind::ThematicBreak => pdf::Block::Rule,
             BlockKind::PageBreak => pdf::Block::PageBreak,
+            // A declaration: what cites it shows it.
+            BlockKind::Source(_) => return None,
         })
     }
 

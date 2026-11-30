@@ -689,7 +689,8 @@ code.i {
   font: 0.72em var(--font-ui);
   pointer-events: none;
 }
-.b.frontmatter {
+.b.frontmatter,
+.b.source {
   font-family: var(--font-mono);
   font-size: 0.78em;
   line-height: 1.5;

@@ -24,6 +24,7 @@
 //! | Footnotes | `[^id]: text`, further lines indented 4 spaces |
 //! | Rules | `---` |
 //! | Page breaks | `\newpage` on a line of its own |
+//! | Sources | `@source(id, key=value, …)` at the document's start, after the front matter: a work to cite; it may run over several lines, none blank |
 //!
 //! A block starts at the margin: a line starting with a space continues a
 //! paragraph, or belongs to the list item, definition or footnote it is
@@ -35,6 +36,13 @@
 //! kind, a table row of another width and a malformed `{#label}` are
 //! errors. The parser still reads such a block as best it can, and reports
 //! what is wrong in [`ast::Document::diagnostics`].
+//!
+//! A source's fields are `key=value`, separated by `,`. A value is a name
+//! (`type=book`), a string taken as written (`publisher="AMS"`; `\"` and
+//! `\\` write a quote and a backslash), a number (`year=1984`), a list
+//! (`authors=[…]`), a call (`@person(given="Ada", family="Lovelace")`,
+//! `@org("AMS")`), or `@format(…)`, Rin text with its markup:
+//! `title=@format(On *E. coli*)`.
 //!
 //! # Inlines
 //!
@@ -63,6 +71,7 @@
 //! written. Nothing becomes markup unless written as markup: `_`, bare URLs
 //! and braces that hold no color (`{hello}`) are text.
 
+mod args;
 pub mod ast;
 mod block;
 pub mod color;
