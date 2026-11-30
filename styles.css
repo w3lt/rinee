@@ -409,6 +409,7 @@ code.i {
 }
 /* Away from the caret a reference reads as what it points to. */
 .i.ref[data-ref]:not(.on)::before,
+.i.cite[data-ref]:not(.on)::before,
 .i.fnref[data-ref]:not(.on)::before,
 .i.fnlabel[data-ref]:not(.on)::before {
   content: attr(data-ref);
@@ -691,9 +692,22 @@ code.i {
   font: 0.72em var(--font-ui);
   pointer-events: none;
 }
+/* The list of cited sources, each entry under its label. */
+.w.biblio {
+  display: block;
+}
+.w.biblio .entry {
+  display: block;
+  padding-left: 2.6em;
+  text-indent: -2.6em;
+}
+.w.biblio .label {
+  display: inline-block;
+  min-width: 2.2em;
+  text-indent: 0;
+}
 .b.frontmatter,
-.b.source,
-.b.references {
+.b.source {
   font-family: var(--font-mono);
   font-size: 0.78em;
   line-height: 1.5;

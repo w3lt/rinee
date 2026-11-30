@@ -469,6 +469,10 @@ try {
     await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 0);
     await expectEq("document.querySelector('.ref.missing').textContent", "@ref(nope)");
   }, "---\nnumbering: true\n---\n# A {#sec-a}\n\nSee @ref(sec-a) and @ref(nope).|");
+  await test("a citation reads as its number, and @references() lists what is cited", "@source(k, type=book, title=\"T\")\n\nSee @cite(k).\n\n@references()\n\nend|", async () => {
+    await expectEq("getComputedStyle(document.querySelector('.cite[data-ref]'), '::before').content", '"[1]"');
+    await expectEq("document.querySelector('.biblio .entry')?.textContent", "[1] T.");
+  }, "@source(k, type=book, title=\"T\")\n\nSee @cite(k).\n\n@references()\n\nend|");
   await test("a reference shows its label at the caret", "# A {#sec-a}\n\nSee @ref(sec-a|).", async () => {
     await expectEq("getComputedStyle(document.querySelector('.ref[data-ref]'), '::before').content", "none");
     await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 1);

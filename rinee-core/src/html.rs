@@ -36,6 +36,17 @@ pub trait Resources {
         None
     }
 
+    /// How the citation starting at `start` reads in the citation style
+    /// (`[1]`), if citations are set.
+    fn citation(&self, _start: usize) -> Option<String> {
+        None
+    }
+
+    /// The entries `@references()` lists, if citations are set.
+    fn entries(&self) -> &[crate::cite::Entry] {
+        &[]
+    }
+
     /// What `@ref(label)` refers to.
     fn reference(&self, _label: &str) -> RefTarget {
         RefTarget::Unknown
@@ -317,6 +328,35 @@ impl Renderer<'_> {
         );
     }
 
+    /// `inlines`, not from the source, as HTML: an entry of the list.
+    fn text_html(&self, inlines: &[Inline]) -> String {
+        let mut out = String::new();
+        for i in inlines {
+            let wrap = |tag: &str, out: &mut String| {
+                let _ = write!(out, "<{tag}>{}</{tag}>", self.text_html(i.children()));
+            };
+            match &i.kind {
+                InlineKind::Text(t) => out.push_str(&escape(t)),
+                InlineKind::Escape(c) => out.push_str(&escape(&c.to_string())),
+                InlineKind::Emph(_) => wrap("em", &mut out),
+                InlineKind::Strong(_) => wrap("strong", &mut out),
+                InlineKind::Strike(_) => wrap("s", &mut out),
+                InlineKind::Highlight(_) => wrap("mark", &mut out),
+                InlineKind::Sub(_) => wrap("sub", &mut out),
+                InlineKind::Sup(_) => wrap("sup", &mut out),
+                InlineKind::Code { code, .. } => {
+                    let _ = write!(out, "<code class=\"i\">{}</code>", escape(code));
+                }
+                InlineKind::Math { math, .. } => match self.res.math_svg(math, false) {
+                    Some(svg) => out.push_str(&svg),
+                    None => out.push_str(&escape(math)),
+                },
+                _ => out.push_str(&self.text_html(i.children())),
+            }
+        }
+        out
+    }
+
     fn front_matter(&mut self, span: &Span) {
         let _ = write!(self.out, "<div class=\"b frontmatter{}\" spellcheck=\"false\">", self.on(span));
         self.run(span.clone(), "");
@@ -448,7 +488,26 @@ impl Renderer<'_> {
             }
             BlockKind::ThematicBreak | BlockKind::PageBreak => self.run(b.span.clone(), "rule"),
             // As written.
-            BlockKind::Source(_) | BlockKind::References => self.run(b.span.clone(), "src"),
+            BlockKind::Source(_) => self.run(b.span.clone(), "src"),
+            // Away from the caret, the list; at it, the source.
+            BlockKind::References => {
+                let res = self.res;
+                let entries = res.entries();
+                if self.active(&b.span) || entries.is_empty() {
+                    self.run(b.span.clone(), "src");
+                } else {
+                    self.widget_open("span", "biblio", &b.span);
+                    for e in entries {
+                        let text = self.text_html(&e.text);
+                        let _ = write!(
+                            self.out,
+                            "<span class=\"entry\"><span class=\"label\">{}</span> {text}</span>",
+                            escape(&e.label)
+                        );
+                    }
+                    self.out.push_str("</span>");
+                }
+            }
         }
         let _ = write!(self.out, "</{tag}>");
     }
@@ -693,7 +752,20 @@ impl Renderer<'_> {
                     self.run(span, "");
                     self.out.push_str("</span>");
                 }
-                None => self.run(span, "cite"),
+                // Away from the caret the source hides and the reading shows.
+                None => match self.res.citation(span.start) {
+                    Some(read) => {
+                        let _ = write!(
+                            self.out,
+                            "<span class=\"i cite{}\" data-ref=\"{}\">",
+                            self.on(&span),
+                            escape(&read)
+                        );
+                        self.run(span, "mk");
+                        self.out.push_str("</span>");
+                    }
+                    None => self.run(span, "cite"),
+                },
             },
             InlineKind::Ref(label) => match self.res.reference(label) {
                 RefTarget::Unknown => self.run(span, "ref"),
@@ -1041,6 +1113,34 @@ mod tests {
         );
         let near = render(src, &parse(src), 2..2, &All);
         assert!(near[0].html.contains("<span class=\"i fnref on\" data-ref=\"1\""), "{}", near[0].html);
+    }
+
+    #[test]
+    fn citations_read_as_the_style_writes_them() {
+        struct Cited(crate::cite::Bibliography);
+        impl Resources for Cited {
+            fn citation(&self, start: usize) -> Option<String> {
+                self.0.citations.get(&start).cloned()
+            }
+            fn entries(&self) -> &[crate::cite::Entry] {
+                &self.0.entries
+            }
+        }
+        let src = "@source(a, type=book, title=@format(*A* & B))\n\nSee @cite(a).\n\n@references()";
+        let doc = parse(src);
+        let res = Cited(crate::cite::bibliography(&doc));
+        let html = |sel: Range<usize>| render(src, &doc, sel, &res).into_iter().map(|v| v.html).collect::<String>();
+        let away = html(0..0);
+        assert!(
+            away.contains("<span class=\"i cite\" data-ref=\"[1]\"><span class=\"mk\" data-o=\"4\">@cite(a)</span>"),
+            "{away}"
+        );
+        assert!(
+            away.contains("<span class=\"entry\"><span class=\"label\">[1]</span> <em><em>A</em> &amp; B</em>.</span>"),
+            "{away}"
+        );
+        assert!(!html(src.len()..src.len()).contains("biblio"), "at the caret, the source");
+        assert_tiles(src, 0..0, &res);
     }
 
     #[test]

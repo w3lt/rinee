@@ -33,6 +33,29 @@ pub struct Entry {
     pub text: Vec<Inline>,
 }
 
+impl Bibliography {
+    /// What it reads as, wherever its citations stand: each citation in
+    /// order, and the entries without their source places. Equal when an
+    /// edit changed nothing a reader sees of it.
+    pub fn reading(&self) -> String {
+        fn unplaced(inlines: &mut [Inline]) {
+            for i in inlines {
+                i.span = 0..0;
+                if let InlineKind::Code { content, .. } | InlineKind::Math { content, .. } = &mut i.kind {
+                    *content = 0..0;
+                }
+                unplaced(i.children_mut());
+            }
+        }
+        let mut cites: Vec<(&usize, &String)> = self.citations.iter().collect();
+        cites.sort();
+        let mut entries = self.entries.clone();
+        entries.iter_mut().for_each(|e| unplaced(&mut e.text));
+        let cites: Vec<&String> = cites.into_iter().map(|(_, c)| c).collect();
+        format!("{cites:?} {entries:?}")
+    }
+}
+
 /// The document's citations and list, set in its citation style.
 pub fn bibliography(doc: &Document) -> Bibliography {
     let CitationStyle::Ieee = crate::front_matter::citation_style_of(doc);

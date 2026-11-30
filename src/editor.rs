@@ -138,6 +138,8 @@ pub struct Editor {
     piece_cache: HashMap<PieceKey, String>,
     /// Block numbers and what references point to, for showing them.
     numbering: refs::Numbering,
+    /// The citations and the list, in the citation style.
+    bibliography: rinee_core::cite::Bibliography,
     /// What is wrong with the document, in source order.
     diagnostics: Vec<rinee_core::Diagnostic>,
     /// The names `#anchor` links can use.
@@ -210,6 +212,7 @@ impl Editor {
                 images: HashMap::new(),
                 piece_cache: HashMap::new(),
                 numbering: refs::Numbering::default(),
+                bibliography: Default::default(),
                 diagnostics: Vec::new(),
                 anchors: Default::default(),
                 section: Default::default(),
@@ -781,6 +784,12 @@ impl Editor {
                 self.piece_cache.retain(|k, _| !k.1.contains("[^"));
             }
             self.numbering = numbering;
+            // A citation added or removed renumbers others anywhere.
+            let bibliography = rinee_core::cite::bibliography(&self.doc);
+            if bibliography.reading() != self.bibliography.reading() {
+                self.piece_cache.retain(|k, _| !k.1.contains("@cite(") && !k.1.contains("@references("));
+            }
+            self.bibliography = bibliography;
             let anchors = outline::anchors(&self.doc);
             // A heading renamed anywhere changes which links reach one.
             if anchors != self.anchors {
@@ -815,6 +824,7 @@ impl Editor {
             math: &self.math,
             images: &self.images,
             numbering: &self.numbering,
+            bibliography: &self.bibliography,
             missing_math: Default::default(),
             missing_images: Default::default(),
             anchors: &self.anchors,
@@ -1605,12 +1615,21 @@ struct Lookup<'a> {
     math: &'a HashMap<(String, bool), Res>,
     images: &'a HashMap<String, Res>,
     numbering: &'a refs::Numbering,
+    bibliography: &'a rinee_core::cite::Bibliography,
     missing_math: RefCell<Vec<(String, bool)>>,
     missing_images: RefCell<Vec<String>>,
     anchors: &'a std::collections::HashSet<String>,
 }
 
 impl Resources for Lookup<'_> {
+    fn citation(&self, start: usize) -> Option<String> {
+        self.bibliography.citations.get(&start).cloned()
+    }
+
+    fn entries(&self) -> &[rinee_core::cite::Entry] {
+        &self.bibliography.entries
+    }
+
     fn number(&self, start: usize) -> Option<String> {
         self.numbering.blocks.get(&start).cloned()
     }
