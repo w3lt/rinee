@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-use rinee_core::ast::Document;
+use rinee_core::ast::{Document, InlineKind};
 use rinee_core::find::{self, FindOptions};
 use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
 use rinee_core::{Buffer, Color, EditKind, Selection, edit};
@@ -268,13 +268,29 @@ impl Editor {
         self.notify();
     }
 
+    /// The document's diagnostics, and an error for each image that
+    /// couldn't be loaded, in source order.
+    fn all_diagnostics(&self) -> Vec<rinee_core::Diagnostic> {
+        let mut out = self.diagnostics.clone();
+        rinee_core::ast::each_inline(&self.doc.blocks, &mut |i| {
+            if let InlineKind::Image { url, .. } = &i.kind
+                && let Some(Res::Failed(why)) = self.images.get(url)
+            {
+                out.push(rinee_core::Diagnostic::error(i.span.clone(), why.clone()));
+            }
+        });
+        rinee_core::diagnostics::sort(&mut out);
+        out
+    }
+
     /// Selects the first error or warning after the caret (the first of
     /// all after the last) and shows it; returns what is wrong there, with
     /// its line.
     pub fn next_diagnostic(&mut self) -> Option<String> {
         self.parse();
         let caret = self.buf.selection().range().start;
-        let d = self.diagnostics.iter().find(|d| d.span.start > caret).or(self.diagnostics.first())?.clone();
+        let all = self.all_diagnostics();
+        let d = all.iter().find(|d| d.span.start > caret).or(all.first())?.clone();
         self.go_to(d.span.start);
         self.select(d.span.start, d.span.end);
         self.notify();
@@ -723,10 +739,11 @@ impl Editor {
             self.selected_words.set(selected_words);
             let completion =
                 self.completion.as_ref().map(|c| CompletionStatus { items: c.items.clone(), selected: c.selected });
-            let errors = self.diagnostics.iter().filter(|d| d.is_error()).count();
+            let diagnostics = self.all_diagnostics();
+            let errors = diagnostics.iter().filter(|d| d.is_error()).count();
             f(Status {
                 errors,
-                warnings: self.diagnostics.len() - errors,
+                warnings: diagnostics.len() - errors,
                 completion,
                 selected_words,
                 outline,
@@ -942,8 +959,13 @@ impl Editor {
                     tauri::invoke("image_src", &Args { doc_path: doc_path.as_deref(), url: &url }).await;
                 if let Some(ed) = me.upgrade() {
                     let mut ed = ed.borrow_mut();
+                    let failed = r.is_err();
                     ed.images.insert(url, r.map_or_else(Res::Failed, Res::Ready));
                     ed.refresh();
+                    if failed {
+                        // One more error to count.
+                        ed.notify();
+                    }
                 }
             });
         }

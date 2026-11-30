@@ -26,6 +26,11 @@ pub fn pdf(doc: &doc::Document) -> Result<Vec<u8>, FontError> {
     layout::document(doc)
 }
 
+/// Whether rinpdf can draw the image in `data`: a JPEG or PNG it reads.
+pub fn can_draw(data: &[u8]) -> bool {
+    image::read(data).is_some()
+}
+
 /// `math` as SVG, set and drawn as in a PDF: in display style, or in a
 /// line of text. It is sized in `em`s of the text around it, sits on its
 /// baseline and takes its color. Its text is set in `font`, the document's

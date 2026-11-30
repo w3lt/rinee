@@ -7,6 +7,7 @@
 //! export both start from `check`, so they agree on what is wrong.
 
 mod front_matter;
+mod images;
 mod references;
 
 pub use rinc::{Diagnostic, Severity};
@@ -18,11 +19,14 @@ use crate::ast::Document;
 pub fn check(doc: &Document) -> Vec<Diagnostic> {
     let mut out = doc.diagnostics.clone();
     front_matter::check(doc, &mut out);
+    images::check(doc, &mut out);
     let numbering = crate::refs::numbering(doc);
     references::check(doc, &numbering, &mut out);
     sort(&mut out);
     out
 }
+
+pub use images::drawable as figure_is_drawable;
 
 /// Puts diagnostics in source order.
 pub fn sort(diagnostics: &mut [Diagnostic]) {

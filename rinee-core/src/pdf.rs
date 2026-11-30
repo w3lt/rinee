@@ -12,8 +12,8 @@ use crate::diagnostics::{self, Diagnostic};
 use crate::quotes::{Quoter, Quotes};
 use crate::refs::{self, Numbering};
 
-/// What the PDF takes from outside the document. Without it, figures show
-/// their image's path and only the bundled fonts are found.
+/// What the PDF takes from outside the document. Without it, figures
+/// can't be drawn and only the bundled fonts are found.
 pub trait PdfResources {
     /// The file an image's URL names: a JPEG or PNG to draw.
     fn image(&self, _url: &str) -> Option<Vec<u8>> {
@@ -37,7 +37,7 @@ pub struct Exported {
     pub warnings: Vec<Diagnostic>,
 }
 
-/// The PDF of `doc`, its figures showing their image's path; or, when it
+/// The PDF of `doc` without outside resources, so no figures; or, when it
 /// has errors, every diagnostic found (errors and warnings).
 pub fn to_pdf(doc: &Document) -> Result<Exported, Vec<Diagnostic>> {
     to_pdf_with(doc, &NoResources)
@@ -48,7 +48,8 @@ pub fn to_pdf(doc: &Document) -> Result<Exported, Vec<Diagnostic>> {
 /// document with errors.
 pub fn to_pdf_with(doc: &Document, res: &dyn PdfResources) -> Result<Exported, Vec<Diagnostic>> {
     let mut diagnostics = diagnostics::check(doc);
-    let mut lowered = lower_with(doc, res);
+    let (mut lowered, missing) = lower_checked(doc, res);
+    diagnostics.extend(missing);
     match font(doc, res) {
         Ok(font) => lowered.font = font,
         Err(d) => diagnostics.push(d),
@@ -104,6 +105,12 @@ pub fn lower(doc: &Document) -> pdf::Document {
 
 /// `doc` as rinpdf's document, with what `res` provides.
 pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
+    lower_checked(doc, res).0
+}
+
+/// `doc` as rinpdf's document, with what `res` provides, and what it
+/// couldn't provide: images that can't be read or drawn.
+fn lower_checked(doc: &Document, res: &dyn PdfResources) -> (pdf::Document, Vec<Diagnostic>) {
     let fm = doc.front_matter.as_ref();
     let get = |key| fm.and_then(|f| f.get(key)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
     let paper = crate::front_matter::paper_of(doc);
@@ -115,7 +122,9 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
     let quotes = Quotes::for_lang(fm.and_then(|f| f.get("lang")).unwrap_or(""));
     let quoter = RefCell::new(Quoter::new(quotes));
     let em = font_size.unwrap_or(11.0);
-    let l = Lower { doc, numbering: &numbering, slugs, res, quotes, quoter, depth: cell::Cell::new(0), em };
+    let diagnostics = RefCell::default();
+    let l =
+        Lower { doc, numbering: &numbering, slugs, res, quotes, quoter, depth: cell::Cell::new(0), em, diagnostics };
     // The footnotes in the order the text refers to them.
     let count = numbering.footnotes.values().map(|(n, _)| *n).max().unwrap_or(0);
     let mut notes = vec![Vec::new(); count];
@@ -124,7 +133,8 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
             *slot = l.blocks(blocks);
         }
     }
-    pdf::Document {
+    let blocks = l.blocks(&doc.blocks);
+    let lowered = pdf::Document {
         title: get("title"),
         subtitle: get("subtitle"),
         author: get("author"),
@@ -139,23 +149,29 @@ pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
         paper,
         font_size,
         font: None,
-        blocks: l.blocks(&doc.blocks),
+        blocks,
         notes,
-    }
+    };
+    (lowered, l.diagnostics.into_inner())
 }
 
-/// An image's `width` or `height`: a percentage of
-/// the column, or a length in `cm`, `mm`, `in`, `pt`, `em` (of `em` points)
-/// or pixels (`px`, or no unit), 96 to an inch.
-fn length(v: &str, em: f32) -> Option<pdf::Length> {
-    let v = v.trim();
-    let units = [("%", 0.0), ("cm", 72.0 / 2.54), ("mm", 72.0 / 25.4), ("in", 72.0), ("pt", 1.0), ("em", em)];
-    let (n, per) = units
-        .iter()
-        .find_map(|(u, per)| v.strip_suffix(u).map(|n| (n, *per)))
-        .unwrap_or((v.strip_suffix("px").unwrap_or(v), 0.75));
-    let n: f32 = n.trim().parse().ok().filter(|n: &f32| n.is_finite() && *n > 0.0)?;
-    Some(if per == 0.0 { pdf::Length::Percent(n) } else { pdf::Length::Points(n * per) })
+/// An image's `width` or `height`: a number and its unit, `%` of the
+/// column (up to 100), `cm`, `mm`, `in`, `pt`, `em` (of `em` points) or
+/// `px` (96 to an inch).
+pub(crate) fn length(v: &str, em: f32) -> Option<pdf::Length> {
+    let units =
+        [("%", 0.0), ("cm", 72.0 / 2.54), ("mm", 72.0 / 25.4), ("in", 72.0), ("pt", 1.0), ("em", em), ("px", 0.75)];
+    let (n, per) = units.iter().find_map(|(u, per)| v.strip_suffix(u).map(|n| (n, *per)))?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let written = match n.split_once('.') {
+        Some((whole, frac)) => digits(whole) && digits(frac),
+        None => digits(n),
+    };
+    let n: f32 = n.parse().ok().filter(|n: &f32| written && *n > 0.0)?;
+    match per {
+        0.0 => (n <= 100.0).then_some(pdf::Length::Percent(n)),
+        _ => Some(pdf::Length::Points(n * per)),
+    }
 }
 
 /// Each footnote's text, by id, wherever it is defined.
@@ -186,6 +202,8 @@ struct Lower<'a> {
     /// The text's size, in points: an `em` of an image's size.
     em: f32,
     res: &'a dyn PdfResources,
+    /// What the resources couldn't provide.
+    diagnostics: RefCell<Vec<Diagnostic>>,
 }
 
 impl Lower<'_> {
@@ -225,6 +243,7 @@ impl Lower<'_> {
                 pdf::Block::Heading { level: *level, content: text }
             }
             BlockKind::Figure { image, .. } => {
+                let image_span = image.span.clone();
                 let (path, alt, attrs) = match &image.kind {
                     InlineKind::Image { url, alt, attrs, .. } => (url.clone(), alt.as_str(), attrs.as_slice()),
                     _ => (String::new(), "", &[][..]),
@@ -236,6 +255,19 @@ impl Lower<'_> {
                     (None, _) => alt.to_owned(),
                 };
                 let image = self.res.image(&path);
+                // A figure the document check passed: a local PNG or JPEG.
+                let problem = match &image {
+                    None => Some(format!("can't read the image `{path}`")),
+                    Some(data) if !rinpdf::can_draw(data) => {
+                        Some(format!("`{path}` isn't a PNG or JPEG rinee can read"))
+                    }
+                    Some(_) => None,
+                };
+                if let Some(problem) = problem.filter(|_| diagnostics::figure_is_drawable(&path)) {
+                    let d = Diagnostic::error(image_span.clone(), problem)
+                        .help("put the file at that path, relative to the document");
+                    self.diagnostics.borrow_mut().push(d);
+                }
                 let (width, height) = (size("width"), size("height"));
                 pdf::Block::Figure { path, image, width, height, caption: vec![pdf::Inline::Text(caption)] }
             }
@@ -445,9 +477,10 @@ mod tests {
         };
         use pdf::Length::{Percent, Points};
         assert_eq!(size("width=60%"), (Some(Percent(60.0)), None));
-        assert_eq!(size("width=1in height=96"), (Some(Points(72.0)), Some(Points(72.0))));
+        assert_eq!(size("width=1in height=96px"), (Some(Points(72.0)), Some(Points(72.0))));
         assert_eq!(size("width=2em"), (Some(Points(22.0)), None));
         assert_eq!(size("width=-3cm height=x"), (None, None), "not a size");
+        assert_eq!(size("width=96 height=150%"), (None, None), "no unit; over the column");
     }
 
     #[test]
@@ -468,6 +501,26 @@ mod tests {
             })
             .collect();
         assert_eq!(images, [Some(b"bytes".to_vec()), None]);
+    }
+
+    #[test]
+    fn figures_that_cant_be_read_or_drawn_stop_the_export() {
+        struct Cat;
+        impl PdfResources for Cat {
+            fn image(&self, url: &str) -> Option<Vec<u8>> {
+                (url == "cat.png").then(|| b"not an image".to_vec())
+            }
+        }
+        let src = "![A](cat.png)\n\n![B](dog.png)\n";
+        let d = to_pdf_with(&crate::parse(src), &Cat).unwrap_err();
+        let found: Vec<(&str, &str)> = d.iter().map(|d| (&src[d.span.clone()], d.message.as_str())).collect();
+        assert_eq!(
+            found,
+            [
+                ("![A](cat.png)", "`cat.png` isn't a PNG or JPEG rinee can read"),
+                ("![B](dog.png)", "can't read the image `dog.png`"),
+            ]
+        );
     }
 
     #[test]

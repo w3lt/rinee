@@ -136,7 +136,9 @@ mod tests {
     fn a_label_must_be_reachable() {
         let d =
             found("::: note N {#n}\nx\n:::\n\nText ![a](a.png){#img} here.\n\n::: theorem T {#t}\ny\n:::\n\nSee @t.");
-        let spans: Vec<&str> = d.iter().map(|(_, s, _)| s.as_str()).collect();
+        // (The image in text is also one the PDF doesn't draw.)
+        let spans: Vec<&str> =
+            d.iter().filter(|(_, _, m)| !m.starts_with("the PDF")).map(|(_, s, _)| s.as_str()).collect();
         assert_eq!(spans, ["{#n}", "#img"], "{d:?}");
     }
 
