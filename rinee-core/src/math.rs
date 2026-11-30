@@ -90,6 +90,16 @@ fn walk_inlines(bs: &[Block], f: &mut impl FnMut(&Inline)) {
     });
 }
 
+/// The Rin formula `src` typeset as SVG, as the PDF sets it (see
+/// `rinpdf::formula_svg`); `None` when the PDF sets it as written, because
+/// it has errors or holds what rinpdf doesn't typeset yet.
+pub fn to_svg(src: &str, display: bool) -> Option<String> {
+    match to_pdf(src, display) {
+        rinpdf::doc::Formula::Set(math) => Some(rinpdf::formula_svg(&math, display)),
+        rinpdf::doc::Formula::Written(_) => None,
+    }
+}
+
 /// The formula `src` for rinpdf to typeset; set as written if it has
 /// errors, or holds what rinpdf doesn't typeset yet.
 pub(crate) fn to_pdf(src: &str, display: bool) -> rinpdf::doc::Formula {
@@ -354,6 +364,14 @@ mod tests {
     fn errors_are_returned() {
         assert_eq!(error("e^-x^2", false).as_deref(), Some("two superscripts on one base; write `e^@(-x^2)`"));
         assert_eq!(error("e^-x", false), None);
+    }
+
+    #[test]
+    fn formulas_become_svg_unless_written_out() {
+        let svg = to_svg("@(a+b)/2", true).unwrap();
+        assert!(svg.starts_with("<svg") && svg.contains("<path ") && svg.contains("<rect "), "{svg}");
+        assert_ne!(to_svg("@sum_i x_i", false), to_svg("@sum_i x_i", true));
+        assert_eq!(to_svg("e^-x^2", false), None);
     }
 
     #[test]
