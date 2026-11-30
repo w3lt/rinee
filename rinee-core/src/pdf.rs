@@ -43,14 +43,18 @@ pub fn to_pdf_with(doc: &Document, res: &dyn PdfResources) -> Result<Vec<u8>, St
     rinpdf::pdf(&lowered).map_err(|e| e.to_string())
 }
 
-/// The text's font family, as the front matter's `font` names it: none for
-/// STIX Two Text, which is bundled and set by default.
-fn font(doc: &Document, res: &dyn PdfResources) -> Result<Option<pdf::Family>, String> {
+/// The name of the text's font family, as the front matter's `font` gives
+/// it: none for STIX Two Text, which is bundled and set by default.
+pub fn text_font(doc: &Document) -> Option<&str> {
     let name = doc.front_matter.as_ref().and_then(|f| f.get("font")).map(str::trim).unwrap_or_default();
     let words: Vec<String> = name.split_whitespace().map(str::to_lowercase).collect();
-    if name.is_empty() || words == ["stix", "two", "text"] {
-        return Ok(None);
-    }
+    (!name.is_empty() && words != ["stix", "two", "text"]).then_some(name)
+}
+
+/// The text's font family, as the front matter's `font` names it: none for
+/// STIX Two Text.
+fn font(doc: &Document, res: &dyn PdfResources) -> Result<Option<pdf::Family>, String> {
+    let Some(name) = text_font(doc) else { return Ok(None) };
     match res.font(name) {
         Some(family) => Ok(Some(family)),
         None => Err(format!("The font “{name}” is neither in the document's fonts folder nor installed.")),

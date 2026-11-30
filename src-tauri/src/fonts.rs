@@ -2,8 +2,9 @@
 //! finds no fonts itself): in the `fonts` folder beside the document, then
 //! among the fonts installed on this computer.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use rinee_core::pdf::Family;
 
@@ -23,6 +24,18 @@ pub fn find(root: &Path, family: &str) -> Option<Family> {
     let found = Family::find(family, read(named.clone()));
     let complete = found.as_ref().is_some_and(|f| f.bold.is_some() && f.italic.is_some() && f.bold_italic.is_some());
     if complete { found } else { Family::find(family, read(named.into_iter().chain(rest))).or(found) }
+}
+
+/// As [`find`], remembered for the editor, which asks for each formula it
+/// shows: a family that isn't found costs a read of every installed font.
+/// One added later is found once rinee starts again.
+pub fn remembered(root: &Path, family: &str) -> Option<Family> {
+    type Found = HashMap<(PathBuf, String), Option<Family>>;
+    static FOUND: LazyLock<Mutex<Found>> = LazyLock::new(Mutex::default);
+    // Held while looking, so the formulas waiting for a family wait for one
+    // look.
+    let mut found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
+    found.entry((root.to_path_buf(), family.to_owned())).or_insert_with(|| find(root, family)).clone()
 }
 
 /// A name's letters and digits, lowercase, for comparing it with a file's.

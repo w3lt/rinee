@@ -132,6 +132,25 @@ fn formulas_are_typeset_as_svg() {
 }
 
 #[test]
+fn a_formulas_text_is_set_in_the_font_beside_the_document() {
+    let (_app, w) = app();
+    let dir = temp_dir("math-font");
+    std::fs::create_dir_all(dir.join("fonts")).unwrap();
+    std::fs::write(dir.join("fonts/mono.ttf"), include_bytes!("../../rinpdf/fonts/NotoSansMono-Regular.ttf")).unwrap();
+    let doc = dir.join("doc.rin").to_string_lossy().into_owned();
+    let svg = |font: Option<&str>| {
+        let args = json!({ "math": "\"if\" x", "display": false, "font": font, "docPath": doc });
+        call(&w, "render_math", args).unwrap().as_str().unwrap().to_owned()
+    };
+    let width = |svg: &str| svg.split("width=\"").nth(1).unwrap().split("em").next().unwrap().parse::<f32>().unwrap();
+    // Two monospaced letters and an x, wider than in STIX Two Text.
+    assert!(width(&svg(Some("Noto Sans Mono"))) > width(&svg(None)) + 0.4);
+    // A font that isn't found leaves it in STIX Two Text; the export says why.
+    assert_eq!(svg(Some("No Such Family")), svg(None));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn export_pdf_writes_a_file() {
     let (_app, w) = app();
     let dir = temp_dir("pdf");

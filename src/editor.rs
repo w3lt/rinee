@@ -125,6 +125,9 @@ pub struct Editor {
     elems: Vec<Element>,
     /// Formulas typeset, by their source and whether they are displayed.
     math: HashMap<(String, bool), Res>,
+    /// The font family the front matter names, which formulas set their
+    /// text in; `None` for the bundled STIX Two Text.
+    math_font: Option<String>,
     images: HashMap<String, Res>,
     /// Rendered pieces by (kind, source text, selection key).
     piece_cache: HashMap<PieceKey, String>,
@@ -196,6 +199,7 @@ impl Editor {
                 view: Vec::new(),
                 elems: Vec::new(),
                 math: HashMap::new(),
+                math_font: None,
                 images: HashMap::new(),
                 piece_cache: HashMap::new(),
                 numbering: refs::Numbering::default(),
@@ -279,6 +283,7 @@ impl Editor {
         if self.doc_path != path {
             self.images.clear();
             self.piece_cache.clear();
+            self.forget_math_in_font();
         }
         self.doc_path = path;
         self.render();
@@ -315,6 +320,7 @@ impl Editor {
         if self.doc_path.as_deref() != Some(&path) {
             self.images.clear();
             self.piece_cache.clear();
+            self.forget_math_in_font();
         }
         self.saved_text = text;
         self.doc_path = Some(path);
@@ -739,6 +745,20 @@ impl Editor {
                 self.piece_cache.clear();
                 self.anchors = anchors;
             }
+            let font = rinee_core::pdf::text_font(&self.doc).map(str::to_owned);
+            if font != self.math_font {
+                self.math_font = font;
+                self.math.clear();
+                self.piece_cache.clear();
+            }
+        }
+    }
+
+    /// Drops the formulas set in a font of the document's own, which is
+    /// found beside it, when it moves.
+    fn forget_math_in_font(&mut self) {
+        if self.math_font.is_some() {
+            self.math.clear();
         }
     }
 
@@ -852,16 +872,25 @@ impl Editor {
             }
             self.math.insert(key.clone(), Res::Pending);
             let me = self.me.clone();
+            let (font, doc_path) = (self.math_font.clone(), self.doc_path.clone());
             wasm_bindgen_futures::spawn_local(async move {
                 #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
                 struct Args<'a> {
                     math: &'a str,
                     display: bool,
+                    font: Option<&'a str>,
+                    doc_path: Option<&'a str>,
                 }
-                let r: Result<Option<String>, String> =
-                    tauri::invoke("render_math", &Args { math: &key.0, display: key.1 }).await;
+                let args = Args { math: &key.0, display: key.1, font: font.as_deref(), doc_path: doc_path.as_deref() };
+                let r: Result<Option<String>, String> = tauri::invoke("render_math", &args).await;
                 if let Some(ed) = me.upgrade() {
                     let mut ed = ed.borrow_mut();
+                    // Set in a font the document no longer names, or found
+                    // beside where it no longer is.
+                    if ed.math_font != font || (font.is_some() && ed.doc_path != doc_path) {
+                        return;
+                    }
                     // One the PDF sets as written shows as its source.
                     let typeset = r.ok().flatten();
                     let shown = typeset.is_some();
