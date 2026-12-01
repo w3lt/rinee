@@ -882,6 +882,33 @@ impl<'a, 'd> Parser<'a, 'd> {
         Region::Line
     }
 
+    /// The level that parsed `path[i]` in its slot, in a parent of `kind`.
+    fn slot_level(&self, path: &Path, i: usize, kind: &ExprKind) -> Level<'a, 'd> {
+        match (path[i].1, kind) {
+            (Slot::Operand(_), ExprKind::Infix { first, rest }) => Self::operands(row(first.is_none(), rest)[0]),
+            (Slot::Item(_), ExprKind::Juxt(items)) => {
+                let second = self.index(items[1].span.start);
+                if self.large_at(second) || self.differential_at(second) { Self::factor } else { Self::scripted }
+            }
+            (Slot::Num, _) => Self::chain,
+            (Slot::Den, _) => |p| p.denominator(&(0..0)),
+            (Slot::Large, _) => Self::term,
+            (Slot::Cell, _) => Self::arrow,
+            // A script's sign is before an atom; one after an
+            // explicit product, before factors side by side.
+            (Slot::Signed, _) => match (path[i - 1].1, i.checked_sub(2).map(|k| &path[k].0.kind)) {
+                (Slot::Part, _) => Self::atom,
+                (Slot::Operand(Some(_)), Some(ExprKind::Infix { rest, .. }))
+                    if rest[0].0.entry.class == Class::Product =>
+                {
+                    Self::juxt
+                }
+                _ => Self::product,
+            },
+            _ => Self::body,
+        }
+    }
+
     /// Parses `region` again without the tokens `skip`, and compares it
     /// with what it was.
     fn redo(&mut self, path: &Path, region: Region, skip: (usize, usize), first: bool) -> Redone {
@@ -913,37 +940,7 @@ impl<'a, 'd> Parser<'a, 'd> {
                 old.insert(0, (None, &items[j - 1]));
                 from = self.index(items[j - 1].span.start);
             }
-            (Region::Slot(_), Some(kind)) => {
-                level = match (path[i].1, kind) {
-                    (Slot::Operand(_), ExprKind::Infix { first, rest }) => {
-                        Self::operands(row(first.is_none(), rest)[0])
-                    }
-                    (Slot::Item(_), ExprKind::Juxt(items)) => {
-                        let second = self.index(items[1].span.start);
-                        if self.large_at(second) || self.differential_at(second) {
-                            Self::factor
-                        } else {
-                            Self::scripted
-                        }
-                    }
-                    (Slot::Num, _) => Self::chain,
-                    (Slot::Den, _) => |p| p.denominator(&(0..0)),
-                    (Slot::Large, _) => Self::term,
-                    (Slot::Cell, _) => Self::arrow,
-                    // A script's sign is before an atom; one after an
-                    // explicit product, before factors side by side.
-                    (Slot::Signed, _) => match (path[i - 1].1, i.checked_sub(2).map(|k| &path[k].0.kind)) {
-                        (Slot::Part, _) => Self::atom,
-                        (Slot::Operand(Some(_)), Some(ExprKind::Infix { rest, .. }))
-                            if rest[0].0.entry.class == Class::Product =>
-                        {
-                            Self::juxt
-                        }
-                        _ => Self::product,
-                    },
-                    _ => Self::body,
-                }
-            }
+            (Region::Slot(_), Some(kind)) => level = self.slot_level(path, i, kind),
             _ => return Redone::Diverged,
         }
         let end = if parent.is_none() { self.toks.len() } else { self.index(e.span.end) };
