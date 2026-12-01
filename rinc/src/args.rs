@@ -14,9 +14,9 @@
 //!
 //! What a command makes of its arguments is up to it.
 
-use crate::Diagnostic;
 use crate::ast::{Arg, Value, ValueKind};
 use crate::inline::is_label_byte;
+use crate::{Diagnostic, MAX_NESTING};
 
 /// The arguments of a command, from the `(` at `open` of `text`.
 pub(crate) struct Parsed {
@@ -31,7 +31,12 @@ pub(crate) struct Parsed {
 /// The arguments from the `(` at `open`: groups separated by `;` if
 /// `grouped`, else one.
 pub(crate) fn parse(text: &str, open: usize, grouped: bool) -> Parsed {
-    let mut p = P { t: text, pos: open + 1, diagnostics: Vec::new() };
+    parse_in(text, open, grouped, 0)
+}
+
+/// `parse`, for arguments `depth` lists and calls deep.
+fn parse_in(text: &str, open: usize, grouped: bool, depth: usize) -> Parsed {
+    let mut p = P { t: text, pos: open + 1, diagnostics: Vec::new(), depth };
     let mut groups: Vec<Vec<Arg>> = Vec::new();
     p.space();
     if p.peek() == Some(b')') {
@@ -89,6 +94,8 @@ struct P<'a> {
     t: &'a str,
     pos: usize,
     diagnostics: Vec<Diagnostic>,
+    /// How many lists and calls hold the value here.
+    depth: usize,
 }
 
 impl P<'_> {
@@ -152,7 +159,7 @@ impl P<'_> {
         }
         let value = self.value()?;
         if key.is_none() && matches!(value.kind, ValueKind::Name(_)) {
-            let mut look = P { t: self.t, pos: self.pos, diagnostics: Vec::new() };
+            let mut look = P { t: self.t, pos: self.pos, diagnostics: Vec::new(), depth: self.depth };
             look.space();
             if look.peek() == Some(b'=') {
                 return Err(Diagnostic::error(
@@ -166,6 +173,11 @@ impl P<'_> {
 
     fn value(&mut self) -> Result<Value, Diagnostic> {
         let start = self.pos;
+        if matches!(self.peek(), Some(b'[' | b'@')) && self.depth == MAX_NESTING {
+            // Left for the caller to skip, a byte at a time.
+            let message = format!("lists and calls nest at most {MAX_NESTING} deep");
+            return Err(Diagnostic::error(start..start + 1, message));
+        }
         let kind = match self.peek() {
             Some(b'"') => ValueKind::Str(self.string()?),
             Some(b'[') => ValueKind::List(self.list()?),
@@ -208,6 +220,14 @@ impl P<'_> {
     }
 
     fn list(&mut self) -> Result<Vec<Value>, Diagnostic> {
+        self.depth += 1;
+        let items = self.items();
+        self.depth -= 1;
+        items
+    }
+
+    /// The items of the list whose `[` is here.
+    fn items(&mut self) -> Result<Vec<Value>, Diagnostic> {
         self.pos += 1;
         let mut items = Vec::new();
         self.space();
@@ -251,7 +271,7 @@ impl P<'_> {
             self.pos = close + 1;
             return Ok(ValueKind::Format(inlines));
         }
-        let inner = parse(self.t, open, false);
+        let inner = parse_in(self.t, open, false, self.depth + 1);
         self.diagnostics.extend(inner.diagnostics);
         let Some(end) = inner.end else {
             return Err(Diagnostic::error(start..open + 1, format!("`@{name}(` isn't closed")));
@@ -383,5 +403,54 @@ mod tests {
             parsed.groups.iter().map(|g| g.iter().map(|a| text[a.span.clone()].to_owned()).collect()).collect();
         assert_eq!(groups, [vec!["a", "page=\"12\""], vec!["b"], vec!["c", "chapter=\"3\""]]);
         assert_eq!((parsed.end, parsed.diagnostics.len()), (Some(text.len()), 0));
+    }
+
+    /// How many lists and calls deep `v` nests.
+    fn depth(v: &Value) -> usize {
+        match &v.kind {
+            ValueKind::List(items) => 1 + items.iter().map(depth).max().unwrap_or(0),
+            ValueKind::Call { args, .. } => 1 + args.iter().map(|a| depth(&a.value)).max().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    /// `x` in `n` lists, or lists and calls in turn when `mixed`.
+    fn nested(n: usize, mixed: bool) -> String {
+        let open = |k: usize| if mixed && k % 2 == 1 { "@org(" } else { "[" };
+        let close = |k: usize| if mixed && k % 2 == 1 { ")" } else { "]" };
+        let opens: String = (0..n).map(open).collect();
+        let closes: String = (0..n).rev().map(close).collect();
+        format!("{opens}x{closes}")
+    }
+
+    #[test]
+    fn lists_and_calls_nest_at_most_max_nesting_deep() {
+        let too_deep = format!("lists and calls nest at most {MAX_NESTING} deep");
+        for mixed in [false, true] {
+            for n in [MAX_NESTING - 1, MAX_NESTING] {
+                let text = format!("@x(k={}, y)", nested(n, mixed));
+                let parsed = parse(&text, 2, false);
+                assert_eq!(parsed.diagnostics, [], "{text}");
+                assert_eq!(depth(&parsed.groups[0][0].value), n, "{text}");
+                assert_eq!(parsed.groups[0].len(), 2);
+            }
+            // The value too deep is skipped; what follows it is read.
+            let text = format!("@x(k={}, y)", nested(MAX_NESTING + 1, mixed));
+            let parsed = parse(&text, 2, false);
+            assert_eq!(parsed.diagnostics.len(), 1, "{text}");
+            assert_eq!(parsed.diagnostics[0].message, too_deep);
+            assert_eq!(parsed.end, Some(text.len()));
+            assert!(parsed.groups[0].iter().any(|a| show_arg(a) == "y"));
+        }
+    }
+
+    #[test]
+    fn lists_and_calls_nested_thousands_deep_are_an_error_not_a_crash() {
+        for mixed in [false, true] {
+            let text = format!("@x(k={}, y)", nested(10_000, mixed));
+            let parsed = parse(&text, 2, false);
+            assert_eq!(parsed.diagnostics.len(), 1);
+            assert_eq!(parsed.end, Some(text.len()));
+        }
     }
 }

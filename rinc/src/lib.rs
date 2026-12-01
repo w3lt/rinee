@@ -44,7 +44,8 @@
 //! `\\` write a quote and a backslash), a number (`year=1984`), a list
 //! (`authors=[…]`), a call (`@person(given="Ada", family="Lovelace")`,
 //! `@org("AMS")`), or `@format(…)`, Rin text with its markup:
-//! `title=@format(On *E. coli*)`.
+//! `title=@format(On *E. coli*)`. Lists and calls nest at most
+//! [`MAX_NESTING`] deep.
 //!
 //! # Inlines
 //!
