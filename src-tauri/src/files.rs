@@ -209,7 +209,6 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if old.as_ref().is_some_and(|m| m.permissions().readonly()) {
         return Err(format!("Cannot save {}: the file is read-only. Save As saves a copy.", path.display()));
     }
-    let tmp = path.with_file_name(format!(".{name}.rinee-tmp"));
     // A writable file in a folder that isn't (no room for the temporary
     // copy) is written in place, as other editors do.
     let in_place = || -> std::io::Result<()> {
@@ -217,22 +216,47 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         f.write_all(bytes)?;
         f.sync_all()
     };
+    let mut tmp = None;
     let result = (|| {
-        let mut f = match fs::File::create(&tmp) {
+        let (made, mut f) = match new_beside(path, &name) {
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && old.is_some() => return in_place(),
-            f => f?,
+            made => made?,
         };
+        let made = tmp.insert(made);
         f.write_all(bytes)?;
         f.sync_all()?;
         if let Some(old) = &old {
-            fs::set_permissions(&tmp, old.permissions())?;
+            fs::set_permissions(&*made, old.permissions())?;
         }
-        fs::rename(&tmp, path)
+        fs::rename(&*made, path)
     })();
     result.map_err(|e| {
-        let _ = fs::remove_file(&tmp);
+        if let Some(tmp) = &tmp {
+            let _ = fs::remove_file(tmp);
+        }
         format!("Cannot save {}: {e}", path.display())
     })
+}
+
+/// A new, hidden file beside `path`, whose name is `name`, for its next
+/// contents. Its name can't be foreseen, and it must not exist yet, so
+/// nothing put there before, such as a link to another file, is written
+/// through.
+fn new_beside(path: &Path, name: &str) -> std::io::Result<(PathBuf, fs::File)> {
+    use std::hash::{BuildHasher, Hasher};
+    let mut taken = None;
+    for attempt in 0..16u32 {
+        // Seeded at random for each process, and differently each time.
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u32(attempt);
+        let tmp = path.with_file_name(format!(".{name}.{:016x}.rinee-tmp", h.finish()));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(f) => return Ok((tmp, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => taken = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(taken.unwrap_or_else(|| std::io::ErrorKind::AlreadyExists.into()))
 }
 
 /// The folder relative paths in a document resolve against.
@@ -648,6 +672,27 @@ mod tests {
         assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link was replaced");
         assert_eq!(fs::read_to_string(&real).unwrap(), "new");
         assert_eq!(fs::read_dir(d.join("real")).unwrap().count(), 1, "temp file left behind");
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_does_not_write_through_what_is_in_its_way() {
+        let d = temp_dir("planted");
+        let p = d.join("a.rin");
+        fs::write(&p, "old").unwrap();
+        let other = d.join("other.txt");
+        fs::write(&other, "keep").unwrap();
+        // Where the temporary copy once was, a link to another file.
+        let planted = d.join(".a.rin.rinee-tmp");
+        std::os::unix::fs::symlink(&other, &planted).unwrap();
+        for _ in 0..3 {
+            write_atomic(&p, b"new").unwrap();
+        }
+        assert_eq!(fs::read_to_string(&p).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&other).unwrap(), "keep");
+        assert!(fs::symlink_metadata(&planted).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 3, "temp file left behind");
         fs::remove_dir_all(d).ok();
     }
 
