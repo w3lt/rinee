@@ -73,6 +73,8 @@
 //! and math end on the line they start, and what they hold is taken as
 //! written. Nothing becomes markup unless written as markup: `_`, bare URLs
 //! and braces that hold no color (`{hello}`) are text.
+//! Styles, colors and links nest at most [`MAX_NESTING`] deep; one nested
+//! deeper is an error, read as text.
 
 mod args;
 pub mod ast;

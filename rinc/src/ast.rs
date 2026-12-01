@@ -437,7 +437,14 @@ pub fn each_inline<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Inline)) {
 /// The plain text of some inlines, without any markup.
 pub fn plain_text(inlines: &[Inline]) -> String {
     let mut out = String::new();
-    for i in inlines {
+    // A level at a time, without recursion: images' text is taken before
+    // styles nested too deep are cut.
+    let mut levels = vec![inlines.iter()];
+    while let Some(level) = levels.last_mut() {
+        let Some(i) = level.next() else {
+            levels.pop();
+            continue;
+        };
         match &i.kind {
             InlineKind::Text(t) => out.push_str(t),
             InlineKind::Escape(c) => out.push(*c),
@@ -450,7 +457,7 @@ pub fn plain_text(inlines: &[Inline]) -> String {
                 out.push_str(l);
             }
             InlineKind::FootnoteRef(_) | InlineKind::Cite(_) => {}
-            _ => out.push_str(&plain_text(i.children())),
+            _ => levels.push(i.children().iter()),
         }
     }
     out
