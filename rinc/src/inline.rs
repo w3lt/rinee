@@ -714,14 +714,7 @@ fn emphasis(toks: &mut Vec<Tok>, bottom: usize, v: &str) {
         let kind = (ch, if exact { closer.len } else { 0 });
         loop {
             let floor = floors.iter().find(|f| f.0 == kind).map_or(bottom, |f| f.1);
-            let opener = (floor..toks.len()).rev().find(|&o| match &toks[o] {
-                Tok::Delim(d) if d.ch == ch && d.can_open && d.len > 0 => {
-                    !exact
-                        || (d.len == closer.len
-                            && (d.len == 2 || !v[d.start + d.len..closer.start].contains(char::is_whitespace)))
-                }
-                _ => false,
-            });
+            let opener = (floor..toks.len()).rev().find(|&o| matches!(&toks[o], Tok::Delim(d) if opens(d, &closer, v)));
             let Some(o) = opener else {
                 // It may still open for a later closer.
                 let floor = toks.len() + usize::from(!closer.can_open);
@@ -749,15 +742,7 @@ fn emphasis(toks: &mut Vec<Tok>, bottom: usize, v: &str) {
             let end = closer.start + k;
             closer.start += k;
             closer.len -= k;
-            let kind = match (ch, k) {
-                (b'~', 1) => InlineKind::Sub(children),
-                (b'~', _) => InlineKind::Strike(children),
-                (b'=', _) => InlineKind::Highlight(children),
-                (b'^', _) => InlineKind::Sup(children),
-                (_, 1) => InlineKind::Emph(children),
-                _ => InlineKind::Strong(children),
-            };
-            toks.push(Tok::Node(Inline { kind, span: start..end }));
+            toks.push(Tok::Node(Inline { kind: style(ch, k, children), span: start..end }));
             // What comes next goes where what the style took was.
             for f in &mut floors {
                 f.1 = f.1.min(toks.len());
@@ -766,6 +751,28 @@ fn emphasis(toks: &mut Vec<Tok>, bottom: usize, v: &str) {
                 break;
             }
         }
+    }
+}
+
+/// Whether `d` opens a style that `closer` closes: of its character, and,
+/// but for `*`, of its length; `~` and `^` hold no spaces.
+fn opens(d: &Delim, closer: &Delim, v: &str) -> bool {
+    d.ch == closer.ch
+        && d.can_open
+        && d.len > 0
+        && (d.ch == b'*'
+            || (d.len == closer.len && (d.len == 2 || !v[d.start + d.len..closer.start].contains(char::is_whitespace))))
+}
+
+/// The style a pair of `ch` markers `k` long makes.
+fn style(ch: u8, k: usize, children: Vec<Inline>) -> InlineKind {
+    match (ch, k) {
+        (b'~', 1) => InlineKind::Sub(children),
+        (b'~', _) => InlineKind::Strike(children),
+        (b'=', _) => InlineKind::Highlight(children),
+        (b'^', _) => InlineKind::Sup(children),
+        (_, 1) => InlineKind::Emph(children),
+        _ => InlineKind::Strong(children),
     }
 }
 
