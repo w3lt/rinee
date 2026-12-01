@@ -220,11 +220,17 @@ pub async fn show_error(title: &'static str, message: &str) {
     let _ = dialog_message_raw(message, serde_wasm_bindgen::to_value(&Opts { title, kind: "error" }).unwrap()).await;
 }
 
-/// Opens a link in the default browser.
+/// Opens a link in the default browser. In the app, the opener's scope
+/// decides which links open, and a link it refuses is not opened another
+/// way; outside the app, the browser opens it in a tab.
 pub async fn open_url(url: &str) {
-    if open_url_raw(url).await.is_err()
-        && let Some(w) = web_sys::window()
-    {
-        let _ = w.open_with_url_and_target(url, "_blank");
+    if !available() {
+        if let Some(w) = web_sys::window() {
+            let _ = w.open_with_url_and_target(url, "_blank");
+        }
+        return;
+    }
+    if let Err(e) = open_url_raw(url).await {
+        show_error("Cannot open the link", &format!("{url}: {}", error_text(e))).await;
     }
 }

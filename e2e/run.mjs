@@ -397,6 +397,13 @@ try {
   await test("a #link to no heading goes nowhere", "See [x](#nowhere).\n\nEnd‸", async () => {
     await cmdClick('[data-href="#nowhere"]');
   }, "See [x](#nowhere).\n\nEnd‸");
+  await test("cmd-clicking a web link outside the app opens it in a tab", "See [x](https://x.org/a).‸", async () => {
+    await evaluate("window.open = (url, target) => { window.__tab = [url, target]; }");
+    await cmdClick('[data-href="https://x.org/a"]');
+    await sleep(50);
+    const tab = await evaluate("JSON.stringify(window.__tab)");
+    if (tab !== JSON.stringify(["https://x.org/a", "_blank"])) throw new Error(`opened ${tab}`);
+  }, "See [x](https://x.org/a).‸");
   await test("a spelling correction replaces its word", "The reprot is ready.|", async () => {
     await evaluate(`(() => {
       const ed = document.querySelector(".editor");
@@ -839,8 +846,12 @@ try {
         return null;
       } },
       webviewWindow: { getCurrentWebviewWindow: () => ({ listen: async (name, cb) => { (__listeners[name] ??= []).push(cb); return () => {}; } }) },
-      dialog: { save: async (options) => { __calls.push("dialog_save"); __args.dialog_save = options; return preset("savePath", "/docs/report.rin"); }, open: async () => { __calls.push("dialog_open"); return window.__openPath ?? null; }, message: async () => { document.activeElement?.blur(); return preset("answer", "Ok"); } },
-      opener: { openUrl: async () => {} },
+      dialog: { save: async (options) => { __calls.push("dialog_save"); __args.dialog_save = options; return preset("savePath", "/docs/report.rin"); }, open: async () => { __calls.push("dialog_open"); return window.__openPath ?? null; }, message: async (message) => { __args.dialog_message = message; document.activeElement?.blur(); return preset("answer", "Ok"); } },
+      // As the opener's default scope: web, mail and phone links.
+      opener: { openUrl: async (url) => {
+        __calls.push("open_url");
+        if (!/^(https?|mailto|tel):/.test(url)) throw "Not allowed to open url " + url;
+      } },
     };` });
   async function reloadApp(presets = {}) {
     await evaluate(`sessionStorage.clear(); Object.entries(${JSON.stringify(presets)}).forEach(([k, v]) => sessionStorage.setItem(k, JSON.stringify(v)))`);
@@ -855,6 +866,22 @@ try {
   }
   const calls = (...names) => `__calls.filter(c => ${JSON.stringify(names)}.includes(c)).join()`;
   await reloadApp();
+
+  console.log("links (in the app)");
+  await test("cmd-clicking a web link opens it with the opener", "See [x](https://x.org/a).‸", async () => {
+    await evaluate("window.open = () => { window.__tab = true; }; __calls.length = 0");
+    await cmdClick('[data-href="https://x.org/a"]');
+    await sleep(50);
+    await expectEq(`${calls("open_url")} + (window.__tab ? ",tab" : "")`, "open_url");
+  }, "See [x](https://x.org/a).‸");
+  await test("a link the opener refuses is not opened another way", "See [x](file:///etc/hosts).‸", async () => {
+    await evaluate("window.open = () => { window.__tab = true; }; __calls.length = 0");
+    await cmdClick('[data-href="file:///etc/hosts"]');
+    await sleep(50);
+    await expectEq(`${calls("open_url")} + (window.__tab ? ",tab" : "")`, "open_url");
+    await expectEq("__args.dialog_message", "file:///etc/hosts: Not allowed to open url file:///etc/hosts");
+    await evaluate("document.querySelector('.editor').focus()");
+  }, "See [x](file:///etc/hosts).‸");
 
   console.log("images (in the app)");
   await test("a pasted image is saved, then linked after the paragraph", "one tw|o\n\nthree", async () => {
