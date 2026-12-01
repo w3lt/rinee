@@ -689,63 +689,82 @@ fn destination(v: &str, i: usize) -> Option<(String, Option<String>, usize)> {
 
 /// Pairs the delimiters after `bottom` into styles: each closer with the
 /// nearest opener of its kind before it. `~` and `^` hold no spaces.
+///
+/// The tokens are taken in order onto `toks`, so that a style is made at
+/// its end. A closer that finds no opener leaves a floor for its kind: no
+/// later closer of the kind can pair with anything below it, as openers
+/// only shrink and what lies between only grows. So each token is passed
+/// over a bounded number of times, however many markers go unmatched.
 fn emphasis(toks: &mut Vec<Tok>, bottom: usize, v: &str) {
-    let mut c = bottom;
-    while c < toks.len() {
-        let Tok::Delim(closer) = &toks[c] else {
-            c += 1;
+    let rest = toks.split_off(bottom);
+    // Per kind (the character, and the length when it must match exactly):
+    // the index of `toks` below which no opener pairs with it.
+    let mut floors: Vec<((u8, usize), usize)> = Vec::new();
+    for t in rest {
+        let Tok::Delim(mut closer) = t else {
+            toks.push(t);
             continue;
         };
         if !closer.can_close || closer.len == 0 {
-            c += 1;
+            toks.push(Tok::Delim(closer));
             continue;
         }
-        let (ch, c_len, c_start) = (closer.ch, closer.len, closer.start);
+        let ch = closer.ch;
         let exact = ch != b'*';
-        let opener = (bottom..c).rev().find(|&o| match &toks[o] {
-            Tok::Delim(d) if d.ch == ch && d.can_open && d.len > 0 => {
-                !exact || (d.len == c_len && (d.len == 2 || !v[d.start + d.len..c_start].contains(char::is_whitespace)))
+        let kind = (ch, if exact { closer.len } else { 0 });
+        loop {
+            let floor = floors.iter().find(|f| f.0 == kind).map_or(bottom, |f| f.1);
+            let opener = (floor..toks.len()).rev().find(|&o| match &toks[o] {
+                Tok::Delim(d) if d.ch == ch && d.can_open && d.len > 0 => {
+                    !exact
+                        || (d.len == closer.len
+                            && (d.len == 2 || !v[d.start + d.len..closer.start].contains(char::is_whitespace)))
+                }
+                _ => false,
+            });
+            let Some(o) = opener else {
+                // It may still open for a later closer.
+                let floor = toks.len() + usize::from(!closer.can_open);
+                match floors.iter_mut().find(|f| f.0 == kind) {
+                    Some(f) => f.1 = floor,
+                    None => floors.push((kind, floor)),
+                }
+                toks.push(Tok::Delim(closer));
+                break;
+            };
+            let children = to_inlines(toks.drain(o + 1..).collect(), v);
+            let Tok::Delim(od) = &mut toks[o] else { unreachable!() };
+            let k = if exact {
+                closer.len
+            } else if od.len >= 2 && closer.len >= 2 {
+                2
+            } else {
+                1
+            };
+            od.len -= k;
+            let start = od.start + od.len;
+            if od.len == 0 {
+                toks.pop();
             }
-            _ => false,
-        });
-        let Some(o) = opener else {
-            c += 1;
-            continue;
-        };
-        let Tok::Delim(od) = &toks[o] else { unreachable!() };
-        let k = if exact {
-            c_len
-        } else if od.len >= 2 && c_len >= 2 {
-            2
-        } else {
-            1
-        };
-        let children = to_inlines(toks.drain(o + 1..c).collect(), v);
-        let Tok::Delim(od) = &mut toks[o] else { unreachable!() };
-        od.len -= k;
-        let start = od.start + od.len;
-        let opener_used = od.len == 0;
-        let Tok::Delim(cd) = &mut toks[o + 1] else { unreachable!() };
-        let end = cd.start + k;
-        cd.start += k;
-        cd.len -= k;
-        let closer_used = cd.len == 0;
-        let kind = match (ch, k) {
-            (b'~', 1) => InlineKind::Sub(children),
-            (b'~', _) => InlineKind::Strike(children),
-            (b'=', _) => InlineKind::Highlight(children),
-            (b'^', _) => InlineKind::Sup(children),
-            (_, 1) => InlineKind::Emph(children),
-            _ => InlineKind::Strong(children),
-        };
-        toks.insert(o + 1, Tok::Node(Inline { kind, span: start..end }));
-        c = o + 2;
-        if opener_used {
-            toks.remove(o);
-            c -= 1;
-        }
-        if closer_used {
-            toks.remove(c);
+            let end = closer.start + k;
+            closer.start += k;
+            closer.len -= k;
+            let kind = match (ch, k) {
+                (b'~', 1) => InlineKind::Sub(children),
+                (b'~', _) => InlineKind::Strike(children),
+                (b'=', _) => InlineKind::Highlight(children),
+                (b'^', _) => InlineKind::Sup(children),
+                (_, 1) => InlineKind::Emph(children),
+                _ => InlineKind::Strong(children),
+            };
+            toks.push(Tok::Node(Inline { kind, span: start..end }));
+            // What comes next goes where what the style took was.
+            for f in &mut floors {
+                f.1 = f.1.min(toks.len());
+            }
+            if closer.len == 0 {
+                break;
+            }
         }
     }
 }
@@ -1092,5 +1111,19 @@ mod tests {
         let (inlines, d) = parse(&src, std::slice::from_ref(&(0..src.len())));
         assert!(matches!(&inlines[..], [Inline { kind: Image { alt, .. }, .. }] if alt == "x"));
         assert_eq!(d, []);
+    }
+
+    #[test]
+    fn markers_left_unmatched_are_passed_over_once() {
+        // Each took time growing with the square of their number.
+        for unit in ["a* ", "a*", "a ~", "*a ~", "a~ ", "==a ", "^a ", "a^ "] {
+            let src = unit.repeat(100_000);
+            let t = std::time::Instant::now();
+            parse_one(&src);
+            assert!(t.elapsed() < std::time::Duration::from_secs(5), "{unit:?}: {:?}", t.elapsed());
+        }
+        // An opener after a style ends is still found.
+        let i = parse_one("*~~[~*\n~\\*~");
+        assert!(matches!(i.last().map(|i| &i.kind), Some(Sub(_))), "{i:?}");
     }
 }
