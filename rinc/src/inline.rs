@@ -28,24 +28,76 @@ pub fn parse(src: &str, segments: &[Span]) -> (Vec<Inline>, Vec<Diagnostic>) {
     (inlines, diagnostics)
 }
 
-/// Reads each style nested more than [`MAX_NESTING`] deep as its source
-/// text, markers and all, and reports it. The styles are built from the
-/// inside out, so how deep each sits is only known once all are built.
-fn too_deep_as_text(inlines: &mut [Inline], v: &str, diagnostics: &mut Vec<Diagnostic>) {
+/// Reads each style nested more than [`MAX_NESTING`] deep as text: its
+/// markers become text, and what it holds is kept, a level up. The styles
+/// are built from the inside out, so how deep each sits is only known once
+/// all are built.
+fn too_deep_as_text(inlines: &mut Vec<Inline>, v: &str, diagnostics: &mut Vec<Diagnostic>) {
     let mut levels = vec![(inlines, 1)];
     while let Some((level, depth)) = levels.pop() {
-        for i in level {
-            if depth > MAX_NESTING && children(i).is_some() {
-                let span = i.span.clone();
-                let message = format!("styles, colors and links nest at most {MAX_NESTING} deep");
-                diagnostics.push(Diagnostic::error(span.clone(), message).help("what nests deeper is read as text"));
-                let text = Inline { kind: InlineKind::Text(v[span.clone()].to_owned()), span };
-                dismantle(std::mem::replace(i, text));
-            } else {
-                levels.push((i.children_mut(), depth + 1));
+        if depth > MAX_NESTING && level.iter_mut().any(|i| children(i).is_some()) {
+            let flat = std::mem::take(level).into_iter().flat_map(|i| unstyled(i, v, diagnostics)).collect();
+            *level = joined(flat);
+            continue;
+        }
+        levels.extend(level.iter_mut().filter_map(children).map(|c| (c, depth + 1)));
+    }
+}
+
+/// `i` without the styles it is and holds, their markers as text; an
+/// error if it is a style. A level at a time, as they may nest thousands
+/// deep.
+fn unstyled(i: Inline, v: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<Inline> {
+    enum Left {
+        Inline(Inline),
+        Marker(Span),
+    }
+    let mut out = Vec::new();
+    let mut left = vec![Left::Inline(i)];
+    let mut first = true;
+    while let Some(next) = left.pop() {
+        let mut i = match next {
+            Left::Inline(i) => i,
+            Left::Marker(span) => {
+                if !span.is_empty() {
+                    out.push(Inline { kind: InlineKind::Text(v[span.clone()].to_owned()), span });
+                }
+                continue;
             }
+        };
+        let span = i.span.clone();
+        let Some(c) = children(&mut i) else {
+            out.push(i);
+            continue;
+        };
+        let held = std::mem::take(c);
+        if std::mem::take(&mut first) {
+            let message = format!("styles, colors and links nest at most {MAX_NESTING} deep");
+            let d = Diagnostic::error(span.clone(), message).help("what nests deeper is read as text");
+            diagnostics.push(d);
+        }
+        let open = held.first().map_or(span.end, |h| h.span.start);
+        let close = held.last().map_or(span.end, |h| h.span.end);
+        left.push(Left::Marker(close..span.end));
+        left.extend(held.into_iter().rev().map(Left::Inline));
+        left.push(Left::Marker(span.start..open));
+    }
+    out
+}
+
+/// `inlines` with text next to text made one.
+fn joined(inlines: Vec<Inline>) -> Vec<Inline> {
+    let mut out: Vec<Inline> = Vec::with_capacity(inlines.len());
+    for i in inlines {
+        match (out.last_mut(), &i.kind) {
+            (Some(Inline { kind: InlineKind::Text(t), span }), InlineKind::Text(more)) if span.end == i.span.start => {
+                t.push_str(more);
+                span.end = i.span.end;
+            }
+            _ => out.push(i),
         }
     }
+    out
 }
 
 /// What a style holds, if `i` is one.
@@ -1008,6 +1060,19 @@ mod tests {
             assert!(matches!(&innermost[..], [Inline { kind: Text(t), .. }] if t == deepest), "{innermost:?}");
             assert_eq!(&src[d[0].span.clone()], deepest);
         }
+        // What a style too deep holds is kept, a level up: a formula stays
+        // one. Only the style's markers are text.
+        let n = MAX_NESTING + 1;
+        let src = format!("{}$x$ y{}", "{red}".repeat(n), "{/}".repeat(n));
+        let (inlines, d) = parse(&src, std::slice::from_ref(&(0..src.len())));
+        assert_eq!(d.len(), 1);
+        let mut innermost = &inlines;
+        for _ in 0..MAX_NESTING {
+            let [Inline { kind: InlineKind::Color { children, .. }, .. }] = &innermost[..] else { panic!() };
+            innermost = children;
+        }
+        let kinds: Vec<_> = innermost.iter().map(|i| &i.kind).collect();
+        assert!(matches!(kinds[..], [Text(a), Math { .. }, Text(b)] if a == "{red}" && b == " y{/}"), "{kinds:?}");
         // A link is a level too.
         let src = format!("[{}](u)", nested(MAX_NESTING, false));
         assert_eq!(depth(&parse_one(&src)), MAX_NESTING);
