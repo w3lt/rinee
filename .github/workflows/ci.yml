@@ -18,13 +18,21 @@ defaults:
 
 jobs:
   check:
-    name: Lint and test
-    # The app ships for macOS only, and its macOS code is behind cfg(target_os).
-    runs-on: macos-latest
+    name: Lint and test (${{ matrix.os }})
+    # The app ships for macOS and Windows; each has code behind cfg(target_os).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     permissions:
       contents: read
 
     steps:
+      # Windows runners check out with CRLF, which the tests' fixtures don't expect.
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust stable
@@ -36,9 +44,12 @@ jobs:
 
       # The app embeds the built frontend; an empty one is enough to compile.
       - run: mkdir -p dist
-      - run: cargo fmt --all --check
+      # Formatting and the wasm frontend are the same on every system.
+      - if: runner.os == 'macOS'
+        run: cargo fmt --all --check
       - run: cargo clippy --workspace --exclude rinee-ui --all-targets -- -D warnings
-      - run: cargo clippy -p rinee-ui --target wasm32-unknown-unknown -- -D warnings
+      - if: runner.os == 'macOS'
+        run: cargo clippy -p rinee-ui --target wasm32-unknown-unknown -- -D warnings
       - run: cargo test --workspace --exclude rinee-ui
 
   e2e:
