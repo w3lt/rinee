@@ -2,7 +2,7 @@
 //! first: separators, arrows, relations, sums, large operators and explicit
 //! products, fractions, chains, scripts, postfix, atoms.
 
-use super::ast::{Expr, ExprKind, Formula, Line, Op, Postfix};
+use super::ast::{Expr, ExprKind, Formula, Line, Op, Postfix, Shows, shown};
 use super::lexer::{Tok, lex};
 use super::library::{self, Class, Entry, Structure};
 use super::{Mode, Parsed, Span};
@@ -16,7 +16,7 @@ pub(crate) fn parse(src: &str, mode: Mode) -> Parsed {
         if seg.is_empty() {
             continue;
         }
-        let mut p = Parser { src, toks: seg, pos: 0, diags: &mut diags, depth: 0, deepest: 0 };
+        let mut p = Parser::new(src, seg, &mut diags);
         let first = lines.is_empty() || mode == Mode::Inline;
         lines.push(p.line(first));
     }
@@ -34,26 +34,65 @@ struct Parser<'a, 'd> {
     /// The most that held any token parsed yet, of the base before
     /// postfix operators: each nests it one deeper.
     deepest: usize,
+    /// When checking whether a group is needless: its `@(` and `)`, left
+    /// out; else `usize::MAX`.
+    skip: (usize, usize),
+    /// When checking a group: the token after the region parsed again. It
+    /// may be looked at; once taken (`over`), the region parsed another way
+    /// and nothing after matters, so the tokens end there.
+    stop: usize,
+    over: bool,
 }
 
 /// Parses an operand at one precedence level.
 type Level<'a, 'd> = fn(&mut Parser<'a, 'd>) -> Expr;
 
 impl<'a, 'd> Parser<'a, 'd> {
+    fn new(src: &'a str, toks: &'a [(Tok, Span)], diags: &'d mut Vec<Diagnostic>) -> Self {
+        Parser {
+            src,
+            toks,
+            pos: 0,
+            diags,
+            depth: 0,
+            deepest: 0,
+            skip: (usize::MAX, usize::MAX),
+            stop: usize::MAX,
+            over: false,
+        }
+    }
+
+    /// Token `i`, past the tokens skipped.
+    fn tok(&self, i: usize) -> Option<&'a (Tok, Span)> {
+        let (open, close) = self.skip;
+        let i = if i < open {
+            i
+        } else if i + 1 < close {
+            i + 1
+        } else {
+            i + 2
+        };
+        if self.over { None } else { self.toks.get(i) }
+    }
+
+    fn len(&self) -> usize {
+        if self.skip.0 == usize::MAX { self.toks.len() } else { self.toks.len() - 2 }
+    }
+
     fn peek(&self) -> Option<&Tok> {
-        self.toks.get(self.pos).map(|t| &t.0)
+        self.tok(self.pos).map(|t| &t.0)
     }
 
     fn peek_at(&self, i: usize) -> Option<&Tok> {
-        self.toks.get(i).map(|t| &t.0)
+        self.tok(i).map(|t| &t.0)
     }
 
     /// The current token's span, or an empty one where the line ends.
     fn here(&self) -> Span {
-        match self.toks.get(self.pos) {
+        match self.tok(self.pos) {
             Some((_, s)) => s.clone(),
             None => {
-                let end = self.toks.last().map_or(0, |t| t.1.end);
+                let end = self.len().checked_sub(1).and_then(|i| self.tok(i)).map_or(0, |t| t.1.end);
                 end..end
             }
         }
@@ -61,6 +100,7 @@ impl<'a, 'd> Parser<'a, 'd> {
 
     fn bump(&mut self) -> Span {
         let s = self.here();
+        self.over |= self.pos >= self.stop;
         self.pos += 1;
         s
     }
@@ -179,12 +219,12 @@ impl<'a, 'd> Parser<'a, 'd> {
                 );
                 self.diags.push(d);
             }
-            let cont = self.infix_rest(None, &[Class::Relation, Class::Arrow], Self::sum);
-            (self.infix_rest(Some(cont), &[Class::Separator], Self::arrow), true)
+            let cont = self.infix_rest(None, &[Class::Relation, Class::Arrow]);
+            (self.infix_rest(Some(cont), &[Class::Separator]), true)
         } else {
             (self.seq(), false)
         };
-        if self.pos < self.toks.len() {
+        if self.pos < self.len() {
             self.unexpected();
         }
         Line { expr, continues }
@@ -203,21 +243,29 @@ impl<'a, 'd> Parser<'a, 'd> {
         self.fail(d)
     }
 
-    fn infix(&mut self, classes: &[Class], operand: Level<'a, 'd>) -> Expr {
-        let first = operand(self);
-        self.infix_rest(Some(first), classes, operand)
+    /// The level of the operands that operators of `class` join, the
+    /// precedence table's row below theirs.
+    fn operands(class: Class) -> Level<'a, 'd> {
+        match class {
+            Class::Separator => Self::arrow,
+            Class::Arrow => Self::rel,
+            Class::Relation => Self::sum,
+            Class::Sum => Self::term,
+            _ => |p| p.signed(Self::juxt),
+        }
     }
 
-    fn infix_rest(&mut self, first: Option<Expr>, classes: &[Class], operand: Level<'a, 'd>) -> Expr {
+    /// Operands joined by operators of `classes`, the first of which
+    /// gives the operands' level.
+    fn infix(&mut self, classes: &[Class]) -> Expr {
+        let first = Self::operands(classes[0])(self);
+        self.infix_rest(Some(first), classes)
+    }
+
+    fn infix_rest(&mut self, first: Option<Expr>, classes: &[Class]) -> Expr {
         let mut rest = Vec::new();
-        while let Some(entry) = self.op_at(self.pos, classes) {
-            let span = self.bump();
-            let rhs = if self.operand_starts() {
-                operand(self)
-            } else {
-                self.fail(Diagnostic::error(span.clone(), format!("`{}` needs an operand after it", entry.name)))
-            };
-            rest.push((Op { entry, span }, rhs));
+        while let Some(part) = self.infix_op(classes) {
+            rest.push(part);
         }
         match (first, rest.is_empty()) {
             (Some(f), true) => f,
@@ -229,20 +277,32 @@ impl<'a, 'd> Parser<'a, 'd> {
         }
     }
 
+    /// An operator of `classes` here and the operand after it.
+    fn infix_op(&mut self, classes: &[Class]) -> Option<(Op, Expr)> {
+        let entry = self.op_at(self.pos, classes)?;
+        let span = self.bump();
+        let rhs = if self.operand_starts() {
+            Self::operands(classes[0])(self)
+        } else {
+            self.fail(Diagnostic::error(span.clone(), format!("`{}` needs an operand after it", entry.name)))
+        };
+        Some((Op { entry, span }, rhs))
+    }
+
     fn seq(&mut self) -> Expr {
-        self.infix(&[Class::Separator], Self::arrow)
+        self.infix(&[Class::Separator])
     }
 
     fn arrow(&mut self) -> Expr {
-        self.infix(&[Class::Arrow], Self::rel)
+        self.infix(&[Class::Arrow])
     }
 
     fn rel(&mut self) -> Expr {
-        self.infix(&[Class::Relation], Self::sum)
+        self.infix(&[Class::Relation])
     }
 
     fn sum(&mut self) -> Expr {
-        self.infix(&[Class::Sum], Self::term)
+        self.infix(&[Class::Sum])
     }
 
     /// An operand that may start with a sign, over `operand`.
@@ -263,7 +323,7 @@ impl<'a, 'd> Parser<'a, 'd> {
     }
 
     fn product(&mut self) -> Expr {
-        self.infix(&[Class::Product], |p| p.signed(Self::juxt))
+        self.infix(&[Class::Product])
     }
 
     /// Factors side by side: a chain or fraction, then any large operators
@@ -325,7 +385,7 @@ impl<'a, 'd> Parser<'a, 'd> {
     /// Atoms side by side; a differential ends the chain before it.
     fn chain(&mut self) -> Expr {
         let mut items = Vec::new();
-        while self.starts_atom(self.pos) && (items.is_empty() || !self.differential_at(self.pos)) {
+        while self.chain_goes_on(items.is_empty()) {
             items.push(self.scripted());
         }
         if items.is_empty() {
@@ -335,6 +395,12 @@ impl<'a, 'd> Parser<'a, 'd> {
             };
         }
         juxt(items)
+    }
+
+    /// Whether a chain goes on with the atom here: a differential only
+    /// starts one.
+    fn chain_goes_on(&self, first: bool) -> bool {
+        self.starts_atom(self.pos) && (first || !self.differential_at(self.pos))
     }
 
     fn scripted(&mut self) -> Expr {
@@ -372,7 +438,7 @@ impl<'a, 'd> Parser<'a, 'd> {
                 }
                 _ => break,
             };
-            let span = base.span.start..self.toks[self.pos - 1].1.end;
+            let span = base.span.start..self.tok(self.pos - 1).map_or(base.span.end, |t| t.1.end);
             base = Expr { kind: ExprKind::Postfix { base: Box::new(base), op }, span };
             levels += 1;
         }
@@ -452,7 +518,7 @@ impl<'a, 'd> Parser<'a, 'd> {
     }
 
     fn atom(&mut self) -> Expr {
-        let Some((tok, span)) = self.toks.get(self.pos).cloned() else { return self.unexpected() };
+        let Some((tok, span)) = self.tok(self.pos).cloned() else { return self.unexpected() };
         let kind = match tok {
             Tok::Number(n) => ExprKind::Number(n),
             Tok::Letter(c) => ExprKind::Letter(c),
@@ -593,6 +659,343 @@ impl<'a, 'd> Parser<'a, 'd> {
             }
         }
     }
+}
+
+/// Where an expression sits in its parent: which level parsed it there.
+#[derive(Clone, Copy, PartialEq)]
+enum Slot {
+    Line,
+    /// An operand of a row of operators: `Some(k)` after the `k`th.
+    Operand(Option<usize>),
+    /// The `j`th factor side by side.
+    Item(usize),
+    Num,
+    Den,
+    /// What a group or bracket holds.
+    Body,
+    /// A large operator's body.
+    Large,
+    Cell,
+    /// What a sign is before.
+    Signed,
+    /// A base or a script: parsed with its parent.
+    Part,
+}
+
+/// What the check parses again, for the expression `path[i]`.
+#[derive(Clone, Copy)]
+enum Region {
+    Line,
+    /// The expression in its slot.
+    Slot(usize),
+    /// Its row of operators, from the `k`th operator, the one before it.
+    Row(usize, usize),
+    /// Its chain of atoms, from the item before it, its `j`th.
+    Chain(usize, usize),
+}
+
+enum Redone {
+    Same,
+    Differs,
+    /// The region parsed another way, and ended elsewhere.
+    Diverged,
+}
+
+/// Expressions from a line's down to one inside it, and their slots.
+type Path<'e> = [(&'e Expr, Slot)];
+
+/// The groups of `formula`, parsed from `src`, that change nothing: without
+/// a group's brackets, the formula parses the same, but for groups.
+///
+/// The parser runs again only over a region around each group: from a
+/// token before the group, which may look ahead at it, to where its level
+/// parsed the same tokens as before. Leaving out a group changes nothing
+/// before it; after the region, each level goes on as it did.
+pub(crate) fn needless_groups(src: &str, mode: Mode, formula: &Formula) -> Vec<Span> {
+    let toks = lex(src, &mut Vec::new());
+    let segs = toks.split(|(t, _)| *t == Tok::Newline).filter(|s| !s.is_empty());
+    let mut diags = Vec::new();
+    let mut out = Vec::new();
+    for (n, (seg, line)) in segs.zip(&formula.lines).enumerate() {
+        let mut p = Parser::new(src, seg, &mut diags);
+        let first = n == 0 || mode == Mode::Inline;
+        // How many brackets hold each token, and the end.
+        let mut depths = Vec::with_capacity(seg.len() + 1);
+        let mut depth = 0usize;
+        for (t, _) in seg {
+            depths.push(depth);
+            match t {
+                Tok::GroupOpen | Tok::Open(_) => depth += 1,
+                Tok::Close(_) => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        depths.push(depth);
+        // In the order of `Expr::walk`, keeping the path to each.
+        let mut path: Vec<(&Expr, Slot)> = Vec::new();
+        let mut todo = vec![(&line.expr, Slot::Line, 0)];
+        while let Some((e, slot, at)) = todo.pop() {
+            path.truncate(at);
+            path.push((e, slot));
+            if matches!(e.kind, ExprKind::Group(_)) && p.needless(&path, &depths, first) {
+                out.push(e.span.clone());
+            }
+            let mut inside: Vec<(&Expr, Slot)> = Vec::new();
+            match &e.kind {
+                ExprKind::Juxt(items) => inside.extend(items.iter().enumerate().map(|(j, e)| (e, Slot::Item(j)))),
+                ExprKind::Frac { num, den } => inside.extend([(&**num, Slot::Num), (&**den, Slot::Den)]),
+                ExprKind::Scripts { base, sub, sup } => {
+                    inside.push((base, Slot::Part));
+                    inside.extend(sub.iter().chain(sup).map(|e| (&**e, Slot::Part)));
+                }
+                ExprKind::Postfix { base, .. } => inside.push((base, Slot::Part)),
+                ExprKind::Signed { operand, .. } => inside.push((operand, Slot::Signed)),
+                ExprKind::Group(e) => inside.push((e, Slot::Body)),
+                ExprKind::Fenced { body, .. } => inside.extend(body.iter().map(|e| (&**e, Slot::Body))),
+                ExprKind::Call { rows, .. } => inside.extend(rows.iter().flatten().map(|e| (e, Slot::Cell))),
+                ExprKind::Differential(e) => inside.extend(e.iter().map(|e| (&**e, Slot::Cell))),
+                ExprKind::Large { sub, sup, body, .. } => {
+                    inside.extend(sub.iter().chain(sup).map(|e| (&**e, Slot::Part)));
+                    inside.push((body, Slot::Large));
+                }
+                ExprKind::Infix { first, rest } => {
+                    inside.extend(first.iter().map(|e| (&**e, Slot::Operand(None))));
+                    inside.extend(rest.iter().enumerate().map(|(k, (_, e))| (e, Slot::Operand(Some(k)))));
+                }
+                _ => {}
+            }
+            todo.extend(inside.into_iter().rev().map(|(e, s)| (e, s, at + 1)));
+        }
+    }
+    out
+}
+
+/// Where the check goes on when `region` parsed another way: the
+/// expression around it, when the levels parsing that began where the
+/// region does. Otherwise they went on from inside what they parsed before,
+/// to parse it another way, and the formula is different.
+fn up(path: &Path, region: Region) -> Option<Region> {
+    let (i, start) = match region {
+        Region::Line => return None,
+        Region::Slot(i) => (i, path[i].0.span.start),
+        Region::Row(i, k) => match &path[i - 1].0.kind {
+            ExprKind::Infix { rest, .. } => (i, rest[k].0.span.start),
+            _ => return None,
+        },
+        Region::Chain(i, j) => match &path[i - 1].0.kind {
+            ExprKind::Juxt(items) => (i, items[j - 1].span.start),
+            _ => return None,
+        },
+    };
+    if start != path[i - 1].0.span.start {
+        return None;
+    }
+    match i - 1 {
+        0 => Some(Region::Line),
+        i if path[i].1 != Slot::Part => Some(Region::Slot(i)),
+        _ => None,
+    }
+}
+
+/// How `path[k]` shows its children in the formula's shape. A row side by
+/// side shows its items as they are when it is a group's spliced into a
+/// row, unless that row is itself spliced into another.
+fn shows(path: &Path, k: usize) -> Shows {
+    match &path[k].0.kind {
+        ExprKind::Juxt(_) => {
+            let spliced = |k: usize| {
+                k >= 2
+                    && path[k].1 == Slot::Body
+                    && matches!(path[k - 1].0.kind, ExprKind::Group(_))
+                    && matches!(path[k - 1].1, Slot::Item(_))
+                    && matches!(path[k - 2].0.kind, ExprKind::Juxt(_))
+            };
+            let mut n = 0;
+            while spliced(k - 2 * n) {
+                n += 1;
+            }
+            if n % 2 == 1 { Shows::Plain } else { Shows::Juxt }
+        }
+        ExprKind::Infix { rest, .. } => Shows::Infix(rest.first().map(|(o, _)| o.entry.class)),
+        _ => Shows::Plain,
+    }
+}
+
+impl<'a, 'd> Parser<'a, 'd> {
+    /// The token at byte `at`, or the first after it.
+    fn index(&self, at: usize) -> usize {
+        self.toks.partition_point(|t| t.1.start < at)
+    }
+
+    /// Whether the line parses the same without the brackets of the group
+    /// `path` ends at.
+    fn needless(&mut self, path: &Path, depths: &[usize], first: bool) -> bool {
+        let g = &path[path.len() - 1].0.span;
+        let (open, close) = (self.index(g.start), self.index(g.end - 1));
+        if self.splits(open, close, depths) {
+            return false;
+        }
+        let mut region = self.region(path, g.start);
+        loop {
+            match self.redo(path, region, (open, close), first) {
+                Redone::Same => return true,
+                Redone::Differs => return false,
+                Redone::Diverged => match up(path, region) {
+                    Some(r) => region = r,
+                    None => return false,
+                },
+            }
+        }
+    }
+
+    /// Whether leaving out the brackets of the group from token `open` to
+    /// `close` splits its line: it holds a line break outside brackets,
+    /// with tokens on both sides.
+    fn splits(&self, open: usize, close: usize, depths: &[usize]) -> bool {
+        depths[open] == 0
+            && (open..close).any(|i| {
+                depths[i + 1] == 1
+                    && self.src[self.toks[i].1.end..self.toks[i + 1].1.start].contains('\n')
+                    && (open > 0 || i > open)
+                    && (i + 1 < close || close + 1 < self.toks.len())
+            })
+    }
+
+    /// The least to parse again for the group starting at byte `g`, `path`'s
+    /// last: the expression holding it and a token before it, or, when the
+    /// group begins it, its row or chain from the part before.
+    fn region(&self, path: &Path, g: usize) -> Region {
+        for i in (1..path.len()).rev() {
+            let (e, slot) = path[i];
+            if e.span.start < g {
+                if slot != Slot::Part {
+                    return Region::Slot(i);
+                }
+                continue;
+            }
+            match (slot, &path[i - 1].0.kind) {
+                (Slot::Operand(Some(k)), ExprKind::Infix { .. }) => return Region::Row(i, k),
+                (Slot::Item(j), ExprKind::Juxt(_)) if j > 0 => return Region::Chain(i, j),
+                _ => {}
+            }
+        }
+        Region::Line
+    }
+
+    /// Parses `region` again without the tokens `skip`, and compares it
+    /// with what it was.
+    fn redo(&mut self, path: &Path, region: Region, skip: (usize, usize), first: bool) -> Redone {
+        let (i, parent) = match region {
+            Region::Line => (0, None),
+            Region::Slot(i) | Region::Row(i, _) | Region::Chain(i, _) => (i, Some(path[i - 1].0)),
+        };
+        // What a group holds shows as the group does in its parent.
+        let grouped = matches!(region, Region::Slot(_)) && matches!(parent.map(|p| &p.kind), Some(ExprKind::Group(_)));
+        let how = match (region, grouped) {
+            (Region::Line, _) => Shows::Plain,
+            (_, true) if i >= 2 => shows(path, i - 2),
+            (_, true) => Shows::Plain,
+            _ => shows(path, i - 1),
+        };
+        let e = path[i].0;
+        let mut old = vec![(None, e)];
+        let mut from = self.index(e.span.start);
+        let mut level: Level<'a, 'd> = Self::body;
+        let mut classes: &[Class] = &[];
+        match (region, parent.map(|p| &p.kind)) {
+            (Region::Line, _) => from = 0,
+            (Region::Row(_, k), Some(ExprKind::Infix { first, rest })) => {
+                old[0].0 = Some(rest[k].0.entry);
+                from = self.index(rest[k].0.span.start);
+                classes = row(first.is_none(), rest);
+            }
+            (Region::Chain(_, j), Some(ExprKind::Juxt(items))) => {
+                old.insert(0, (None, &items[j - 1]));
+                from = self.index(items[j - 1].span.start);
+            }
+            (Region::Slot(_), Some(kind)) => {
+                level = match (path[i].1, kind) {
+                    (Slot::Operand(_), ExprKind::Infix { first, rest }) => {
+                        Self::operands(row(first.is_none(), rest)[0])
+                    }
+                    (Slot::Item(_), ExprKind::Juxt(items)) => {
+                        let second = self.index(items[1].span.start);
+                        if self.large_at(second) || self.differential_at(second) {
+                            Self::factor
+                        } else {
+                            Self::scripted
+                        }
+                    }
+                    (Slot::Num, _) => Self::chain,
+                    (Slot::Den, _) => |p| p.denominator(&(0..0)),
+                    (Slot::Large, _) => Self::term,
+                    (Slot::Cell, _) => Self::arrow,
+                    // A script's sign is before an atom; one after an
+                    // explicit product, before factors side by side.
+                    (Slot::Signed, _) => match (path[i - 1].1, i.checked_sub(2).map(|k| &path[k].0.kind)) {
+                        (Slot::Part, _) => Self::atom,
+                        (Slot::Operand(Some(_)), Some(ExprKind::Infix { rest, .. }))
+                            if rest[0].0.entry.class == Class::Product =>
+                        {
+                            Self::juxt
+                        }
+                        _ => Self::product,
+                    },
+                    _ => Self::body,
+                }
+            }
+            _ => return Redone::Diverged,
+        }
+        let end = if parent.is_none() { self.toks.len() } else { self.index(e.span.end) };
+
+        self.skip = skip;
+        self.pos = from;
+        self.stop = end - 2;
+        self.over = false;
+        let errors = self.diags.len();
+        let mut new = Vec::new();
+        match region {
+            Region::Line => new.push((None, self.line(first).expr)),
+            Region::Slot(_) => new.push((None, level(self))),
+            Region::Row(..) => {
+                while self.pos < self.stop
+                    && let Some((op, e)) = self.infix_op(classes)
+                {
+                    new.push((Some(op.entry), e));
+                }
+            }
+            Region::Chain(_, j) => {
+                while self.pos < self.stop && self.chain_goes_on(new.is_empty() && j == 1) {
+                    new.push((None, self.scripted()));
+                }
+            }
+        }
+        let redone = if self.over {
+            Redone::Diverged
+        } else if self.diags.len() > errors {
+            Redone::Differs
+        } else if self.pos != self.stop {
+            Redone::Diverged
+        } else {
+            if grouped && let (Some(g), Some((_, e))) = (parent, new.pop()) {
+                old = vec![(None, g)];
+                new = vec![(None, Expr { kind: ExprKind::Group(Box::new(e)), span: g.span.clone() })];
+            }
+            let new: Vec<_> = new.iter().map(|(op, e)| (*op, e)).collect();
+            if shown(how, &old) == shown(how, &new) { Redone::Same } else { Redone::Differs }
+        };
+        self.diags.truncate(errors);
+        self.skip = (usize::MAX, usize::MAX);
+        self.stop = usize::MAX;
+        self.over = false;
+        redone
+    }
+}
+
+/// The classes of operators joining a row: those of its first, or, on a
+/// line continuing another, relations and arrows.
+fn row(continued: bool, rest: &[(Op, Expr)]) -> &'static [Class] {
+    if continued { &[Class::Relation, Class::Arrow] } else { std::slice::from_ref(&rest[0].0.entry.class) }
 }
 
 /// Whether a structure's rows of arguments fit it.

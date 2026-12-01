@@ -83,26 +83,131 @@ pub fn without_needless_groups(src: &str, mode: Mode) -> String {
     }
 }
 
-/// Warnings for the groups that change nothing: parsing the formula with a
-/// group's brackets blanked out gives the same structure.
+/// Warnings for the groups that change nothing: the formula parses the
+/// same without a group's brackets.
 fn needless_groups(src: &str, mode: Mode, formula: &Formula) -> Vec<Diagnostic> {
-    let mut groups = Vec::new();
-    for line in &formula.lines {
-        line.expr.walk(&mut |e| {
-            if matches!(e.kind, ast::ExprKind::Group(_)) {
-                groups.push(e.span.clone());
-            }
-        });
-    }
-    let shape = formula.shape_with(false);
-    let mut out = Vec::new();
-    for g in groups {
-        let blanked = format!("{}  {} {}", &src[..g.start], &src[g.start + 2..g.end - 1], &src[g.end..]);
-        let other = parser::parse(&blanked, mode);
-        if other.is_ok() && other.formula.shape_with(false) == shape {
+    let groups = parser::needless_groups(src, mode, formula);
+    groups
+        .into_iter()
+        .map(|g| {
             let inner = src[g.start + 2..g.end - 1].trim();
-            out.push(Diagnostic::warning(g, "`@(…)` changes nothing here").help(format!("write `{inner}`")));
+            Diagnostic::warning(g, "`@(…)` changes nothing here").help(format!("write `{inner}`"))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The check as it was: each group's brackets blanked out, the formula
+    /// parsed again.
+    fn reparsed(src: &str, mode: Mode, formula: &Formula) -> Vec<Span> {
+        let mut groups = Vec::new();
+        for line in &formula.lines {
+            line.expr.walk(&mut |e| {
+                if matches!(e.kind, ast::ExprKind::Group(_)) {
+                    groups.push(e.span.clone());
+                }
+            });
         }
+        let shape = formula.shape_with(false);
+        groups.retain(|g| {
+            let blanked = format!("{}  {} {}", &src[..g.start], &src[g.start + 2..g.end - 1], &src[g.end..]);
+            let other = parser::parse(&blanked, mode);
+            other.is_ok() && other.formula.shape_with(false) == shape
+        });
+        groups
     }
-    out
+
+    /// Whether the check finds what parsing again finds, in `src` and with
+    /// any run of its tokens grouped. Returns how many formulas parsed.
+    fn agrees(src: &str, mode: Mode, regroup: bool) -> usize {
+        let parsed = parser::parse(src, mode);
+        if !parsed.is_ok() {
+            return 0;
+        }
+        let found = parser::needless_groups(src, mode, &parsed.formula);
+        assert_eq!(found, reparsed(src, mode, &parsed.formula), "{src:?} {mode:?}");
+        if !regroup {
+            return 1;
+        }
+        let toks = lexer::lex(src, &mut Vec::new());
+        let mut n = 1;
+        for (i, a) in toks.iter().enumerate() {
+            for b in &toks[i..] {
+                let (start, end) = (a.1.start, b.1.end);
+                n += agrees(&format!("{}@({}){}", &src[..start], &src[start..end], &src[end..]), mode, false);
+            }
+        }
+        n
+    }
+
+    /// A formula of random pieces, some in brackets of each kind.
+    fn random(seed: &mut u64, depth: usize) -> String {
+        const PIECES: &[&str] = &[
+            "a", "x", "y", "2", "1.5", "@pi", "@infty", "\"t\"", "\\#", "...", "@dx", "@dy", "@d", "@sin", "@lim",
+            "@sum", "@int", "+", "-", "*", "/", "=", "<=", "->", ",", ";", "@pm", "@cdot", "@in", "^", "_", "'", "!",
+            "f", "@sum_i^n", "@lim_x", "\n= ", "\n-> ", "@max",
+        ];
+        const BRACKETS: &[(&str, &str)] = &[
+            ("@(", ")"),
+            ("@(", ")"),
+            ("@(", ")"),
+            ("(", ")"),
+            ("[", "]"),
+            ("@sqrt(", ")"),
+            ("@d(", ")"),
+            ("@root(2, ", ")"),
+            ("@mat(a, ", "; b, c)"),
+            ("x^@(", ")"),
+            ("@(", ")_2"),
+            ("@(", ")'"),
+            ("@sum_@(", ")"),
+            ("@lim(", ")"),
+            ("@cases(", ", a)"),
+            ("@vec(", ")"),
+        ];
+        let mut out = String::new();
+        for _ in 0..1 + below(seed, 5) {
+            out.push_str(["", "", " ", " ", "\n"][below(seed, 5)]);
+            if depth > 0 && below(seed, 3) == 0 {
+                let (open, close) = BRACKETS[below(seed, BRACKETS.len())];
+                let inner = random(seed, depth - 1);
+                out.push_str(&format!("{open}{inner}{close}"));
+            } else {
+                out.push_str(PIECES[below(seed, PIECES.len())]);
+            }
+        }
+        out
+    }
+
+    /// A number below `n`, from a xorshift generator.
+    fn below(seed: &mut u64, n: usize) -> usize {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        (*seed % n as u64) as usize
+    }
+
+    #[test]
+    fn needless_groups_are_those_parsing_again_finds() {
+        let spec = include_str!("../../spec/math.md");
+        let (_, cases) = spec.split_once("## Test cases").unwrap();
+        let mut parsed = 0;
+        for case in cases.lines().filter_map(|l| l.split_once(" ⟶ ")).map(|(src, _)| src.replace('⏎', "\n")) {
+            for mode in [Mode::Inline, Mode::Display] {
+                parsed += agrees(&case, mode, true);
+            }
+        }
+        assert!(parsed > 2_000, "only {parsed} formulas parsed");
+        let (mut seed, mut parsed) = (0x9e37_79b9_7f4a_7c15u64, 0);
+        for _ in 0..20_000 {
+            let src = random(&mut seed, 3);
+            for mode in [Mode::Inline, Mode::Display] {
+                parsed += agrees(&src, mode, src.len() < 24);
+            }
+        }
+        assert!(parsed > 10_000, "only {parsed} random formulas parsed");
+    }
 }

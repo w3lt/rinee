@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use super::Span;
-use super::library::Entry;
+use super::library::{Class, Entry};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Formula {
@@ -170,15 +170,7 @@ impl Expr {
             ExprKind::Lone(e) => out.push_str(&spelled(e)),
             ExprKind::Juxt(items) => {
                 let mut flat = Vec::new();
-                for e in items {
-                    match (&e.kind, groups) {
-                        (ExprKind::Group(inner), false) if matches!(inner.kind, ExprKind::Juxt(_)) => {
-                            let ExprKind::Juxt(more) = &inner.kind else { unreachable!() };
-                            flat.extend(more);
-                        }
-                        _ => flat.push(e),
-                    }
-                }
+                items.iter().for_each(|e| juxt_item(e, groups, &mut flat));
                 list(out, "juxt", &flat);
             }
             ExprKind::Frac { num, den } => list(out, "frac", &[num, den]),
@@ -282,12 +274,24 @@ impl Expr {
     }
 }
 
+/// Adds an item of a row side by side; without groups, a grouped row is
+/// spliced in.
+fn juxt_item<'e>(e: &'e Expr, groups: bool, flat: &mut Vec<&'e Expr>) {
+    match (&e.kind, groups) {
+        (ExprKind::Group(inner), false) if matches!(inner.kind, ExprKind::Juxt(_)) => {
+            let ExprKind::Juxt(more) = &inner.kind else { unreachable!() };
+            flat.extend(more);
+        }
+        _ => flat.push(e),
+    }
+}
+
 /// Adds an operand of an infix line, and the operator before it; without
 /// groups, a grouped line of the same row's operators is spliced in.
 fn infix_part<'e>(
     op: Option<&'static Entry>,
     e: &'e Expr,
-    class: Option<super::library::Class>,
+    class: Option<Class>,
     groups: bool,
     parts: &mut Vec<(Option<&'static Entry>, &'e Expr)>,
 ) {
@@ -303,6 +307,44 @@ fn infix_part<'e>(
     } else {
         parts.push((op, e));
     }
+}
+
+/// How a parent shows its children in the shape without groups.
+#[derive(Clone, Copy)]
+pub(crate) enum Shows {
+    /// Each as it is.
+    Plain,
+    /// Side by side, with grouped rows side by side spliced in.
+    Juxt,
+    /// Joined by operators of a class, with grouped lines of them spliced in.
+    Infix(Option<Class>),
+}
+
+/// The shape of `parts`, children with the operators before them, shown
+/// as their parent shows them.
+pub(crate) fn shown(how: Shows, parts: &[(Option<&'static Entry>, &Expr)]) -> String {
+    let mut flat = Vec::new();
+    for &(op, e) in parts {
+        match how {
+            Shows::Plain => flat.push((op, e)),
+            Shows::Juxt => {
+                let mut items = Vec::new();
+                juxt_item(e, false, &mut items);
+                flat.extend(items.into_iter().map(|e| (op, e)));
+            }
+            Shows::Infix(class) => infix_part(op, e, class, false, &mut flat),
+        }
+    }
+    let mut out = String::new();
+    for (op, e) in flat {
+        if let Some(op) = op {
+            out.push_str(&spelled(op));
+            out.push(' ');
+        }
+        e.shape(false, &mut out);
+        out.push(' ');
+    }
+    out
 }
 
 /// An entry as written: `@alpha`, `<=`.

@@ -139,3 +139,39 @@ fn formulas_nested_thousands_deep_are_an_error_not_a_crash() {
         assert_eq!(parse(&src, Mode::Display).errors().count(), 1, "{}", &src[..40]);
     }
 }
+
+/// Formulas with many groups, as converters write them, side by side, in
+/// lines of operators, nested as deep as allowed, and where the check must
+/// look past a group's level. The check for needless groups parses again
+/// only a region around each group, so takes time in proportion to the
+/// formula: parsing all of it again for each group took 1.8 s for 4,000
+/// groups side by side, and four times as long for twice as many.
+#[test]
+fn needless_groups_are_found_in_time_in_proportion_to_the_formula() {
+    use std::time::{Duration, Instant};
+    let n = 20_000;
+    let deep = format!("{}x{}", "@(".repeat(MAX_NESTING), ")".repeat(MAX_NESTING));
+    let mixed = "@(a+b)/@(c) + x^@(-1) @sum_@(i) @(@(x y) z) * @sqrt(@(a)) - @(@(b)) = @(p, q)";
+    let cases = [
+        ("side by side", "@(a)".repeat(n), Mode::Inline, n),
+        ("a sum", vec!["@(a)"; n].join(" + "), Mode::Inline, n),
+        ("a sum of products", vec!["@(a b)"; n].join(" + "), Mode::Inline, n),
+        ("differentials", format!("x{}", " @(@dy) x".repeat(n)), Mode::Inline, 0),
+        ("differentials ending products", vec!["x @(@dy)"; n].join(" + "), Mode::Inline, n),
+        ("signed products", vec!["-@pi@(@d)"; n].join(" + "), Mode::Inline, n),
+        ("continued lines", format!("x\n{}", vec!["= @(a)"; n].join("\n")), Mode::Display, n),
+        ("one long line", vec!["@(a)"; n].join(" = "), Mode::Display, n),
+        ("nested", vec![deep.as_str(); n / MAX_NESTING].join(" + "), Mode::Inline, n),
+        ("nested side by side", deep.repeat(n / MAX_NESTING), Mode::Inline, n),
+        ("mixed", vec![mixed; n / 10].join(" + "), Mode::Inline, n / 10 * 8),
+    ];
+    for (name, src, mode, needless) in cases {
+        let start = Instant::now();
+        let parsed = parse(&src, mode);
+        let took = start.elapsed();
+        assert!(parsed.is_ok(), "{name}");
+        let warnings = parsed.diagnostics.iter().filter(|d| d.severity == Severity::Warning).count();
+        assert_eq!(warnings, needless, "{name}");
+        assert!(took < Duration::from_secs(5), "{name}: {} bytes took {took:?}", src.len());
+    }
+}
