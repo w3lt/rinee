@@ -233,6 +233,17 @@ impl Fonts {
         Ok(Self { faces: Arc::new(faces), family: Some((family.name.clone(), missing)) })
     }
 
+    /// That `font`'s file can't be read: a face of the document's own
+    /// family, or else the bundled font.
+    fn unreadable(&self, font: Font) -> FontError {
+        match (&self.family, &self.faces[font as usize].bytes) {
+            (Some((family, _)), Bytes::Own(_)) => {
+                FontError::Unreadable { family: family.clone(), style: STYLES[font as usize] }
+            }
+            _ => FontError::Unreadable { family: font.bundled_name().to_owned(), style: "regular" },
+        }
+    }
+
     /// Fails if the document uses a face of its own family that the family
     /// lacks.
     pub fn check(&self, used: &Used) -> Result<(), FontError> {
@@ -517,8 +528,10 @@ impl Used {
         &self.missing
     }
 
-    /// The fonts to embed: each one's glyphs that the document uses.
-    pub fn files(&self, fonts: &Fonts) -> Vec<FontFile> {
+    /// The fonts to embed: each one's glyphs that the document uses. Fails
+    /// if a face of the document's own family doesn't subset: its file is
+    /// malformed past what reading it checked.
+    pub fn files(&self, fonts: &Fonts) -> Result<Vec<FontFile>, FontError> {
         self.fonts
             .iter()
             .map(|(&font, used)| {
@@ -530,12 +543,12 @@ impl Used {
                     let widths = glyphs.iter().map(|&g| (g, fonts.advance(font, g))).collect();
                     (loaded.bytes.get().to_vec(), loaded.name.clone(), widths)
                 } else {
-                    let data =
-                        subsetter::subset(loaded.bytes.get(), loaded.index, &used.glyphs).expect("a font subsets");
+                    let data = subsetter::subset(loaded.bytes.get(), loaded.index, &used.glyphs)
+                        .map_err(|_| fonts.unreadable(font))?;
                     let widths = (0..).zip(&originals).map(|(code, &g)| (code, fonts.advance(font, g))).collect();
                     (data, format!("{}+{}", tag(&originals), loaded.name), widths)
                 };
-                FontFile {
+                Ok(FontFile {
                     resource: font.resource(),
                     name,
                     descriptor: fonts.descriptor(font),
@@ -543,7 +556,7 @@ impl Used {
                     text: used.text.iter().map(|(&code, text)| (code, text.clone())).collect(),
                     cff: data.starts_with(b"OTTO"),
                     data,
-                }
+                })
             })
             .collect()
     }
@@ -581,7 +594,7 @@ mod tests {
                 used.code(&Fonts::default(), f, g);
             }
         }
-        let files = used.files(&Fonts::default());
+        let files = used.files(&Fonts::default()).unwrap();
         assert_eq!(files.len(), Font::ALL.len());
         for file in &files {
             let cjk = file.name.contains("CJK");
@@ -659,7 +672,7 @@ mod tests {
         for g in &Fonts::default().shape(Font::Regular, "漢字").glyphs {
             assert_eq!(used.code(&Fonts::default(), Font::Regular, g), 0);
         }
-        assert_eq!(used.files(&Fonts::default())[0].text, [(0, "\u{fffd}".to_owned())]);
+        assert_eq!(used.files(&Fonts::default()).unwrap()[0].text, [(0, "\u{fffd}".to_owned())]);
         assert_eq!(used.missing(), ['漢', '字']);
     }
 
@@ -669,7 +682,7 @@ mod tests {
         let shaped = Fonts::default().shape(Font::Regular, "abba");
         let codes: Vec<u16> = shaped.glyphs.iter().map(|g| used.code(&Fonts::default(), Font::Regular, g)).collect();
         assert_eq!(codes, [1, 2, 2, 1], "0 is the missing-glyph box");
-        let files = used.files(&Fonts::default());
+        let files = used.files(&Fonts::default()).unwrap();
         assert_eq!(files.len(), 1);
         let file = &files[0];
         assert!(file.name.ends_with("+STIXTwoText-Regular"));
@@ -708,7 +721,7 @@ mod tests {
         let glyphs = fonts.shape(Font::Regular, "ba").glyphs;
         let codes: Vec<u16> = glyphs.iter().map(|g| used.code(&fonts, Font::Regular, g)).collect();
         assert_eq!(codes, glyphs.iter().map(|g| g.id).collect::<Vec<_>>(), "numbered as in the font");
-        let file = &used.files(&fonts)[0];
+        let file = &used.files(&fonts).unwrap()[0];
         assert_eq!(file.data, **family.regular.as_ref().unwrap().data);
         assert_eq!(file.name, "NotoSansMono-Regular", "no subset tag");
         // With .notdef, which every font has.

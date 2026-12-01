@@ -492,7 +492,7 @@ impl Layout {
             }
         }
         self.fonts.check(&self.used)?;
-        let files = self.used.files(&self.fonts);
+        let files = self.used.files(&self.fonts)?;
         Ok((self.pages, files, self.used.missing().to_vec()))
     }
 
@@ -1297,7 +1297,7 @@ mod tests {
     fn spaces_between_words_copy_as_spaces() {
         let mut l = Layout::new(A4);
         l.block(&Block::Paragraph(vec![Inline::Text("one two".into())]));
-        let files = l.used.files(&Fonts::default());
+        let files = l.used.files(&Fonts::default()).unwrap();
         let spaces = files[0].text.iter().filter(|(_, t)| t == " ").count();
         assert_eq!(spaces, 1);
         assert_eq!(l.page.content.matches("] TJ").count(), 2, "the space ends the first word's glyphs");

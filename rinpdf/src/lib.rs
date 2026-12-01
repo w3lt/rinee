@@ -282,6 +282,20 @@ mod tests {
     }
 
     #[test]
+    fn a_font_that_reads_but_does_not_subset_fails() {
+        // Noto Sans Mono with where its glyphs are past their table's end.
+        let mut data = include_bytes!("../fonts/NotoSansMono-Regular.ttf").to_vec();
+        let tables = usize::from(u16::from_be_bytes([data[4], data[5]]));
+        let record = (0..tables).map(|i| 12 + 16 * i).find(|&r| &data[r..r + 4] == b"loca").unwrap();
+        let at = |i: usize| u32::from_be_bytes(data[record + i..record + i + 4].try_into().unwrap()) as usize;
+        let (offset, len) = (at(8), at(12));
+        data[offset..offset + len].fill(0xff);
+        let font = Some(family(Some(Box::leak(data.into_boxed_slice()))));
+        let doc = Document { font, blocks: vec![Block::Paragraph(text("ab"))], ..Document::default() };
+        assert_eq!(pdf(&doc).unwrap_err().to_string(), "The regular face of the font “Mono” can't be read.");
+    }
+
+    #[test]
     fn long_text_flows_onto_more_pages() {
         let doc = Document { blocks: vec![Block::Paragraph(text(&"word ".repeat(20_000)))], ..Document::default() };
         let text = String::from_utf8_lossy(&pdf(&doc).unwrap().bytes).into_owned();
