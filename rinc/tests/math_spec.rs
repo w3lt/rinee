@@ -1,7 +1,7 @@
 //! Runs every test case listed in `spec/math.md`.
 
-use rinc::Severity;
 use rinc::math::{Mode, parse};
+use rinc::{MAX_NESTING, Severity};
 
 const SPEC: &str = include_str!("../spec/math.md");
 
@@ -94,5 +94,46 @@ fn any_cut_of_a_case_parses_without_panicking() {
                 let _ = parse(&src[i..], mode);
             }
         }
+    }
+}
+
+/// `x` in `n` levels of `kinds`, in turn: each an opening and what closes
+/// it.
+fn nested(n: usize, kinds: &[(&str, &str)]) -> String {
+    let open: String = (0..n).map(|k| kinds[k % kinds.len()].0).collect();
+    let close: String = (0..n).rev().map(|k| kinds[k % kinds.len()].1).collect();
+    format!("{open}x{close}")
+}
+
+const LEVELS: [&[(&str, &str)]; 6] = [
+    &[("@(", ")")],
+    &[("(", ")")],
+    &[("@sqrt(", ")")],
+    &[("@sum ", "")],
+    &[("@root(2, ", ")")],
+    &[("@(", ")"), ("(", ")"), ("[", "]"), ("@sqrt(", ")"), ("@sum ", ""), ("@root(2, ", ")"), ("{", "}")],
+];
+
+#[test]
+fn formulas_nest_at_most_max_nesting_deep() {
+    let too_deep = format!("a formula nests at most {MAX_NESTING} deep");
+    for kinds in LEVELS {
+        for n in [MAX_NESTING - 1, MAX_NESTING] {
+            let src = nested(n, kinds);
+            let p = parse(&src, Mode::Display);
+            assert_eq!(p.errors().count(), 0, "{src}: {:?}", p.diagnostics);
+        }
+        let src = nested(MAX_NESTING + 1, kinds);
+        let p = parse(&src, Mode::Display);
+        let errors: Vec<_> = p.errors().map(|d| d.message.as_str()).collect();
+        assert_eq!(errors, [too_deep.as_str()], "{src}");
+    }
+}
+
+#[test]
+fn formulas_nested_thousands_deep_are_an_error_not_a_crash() {
+    for kinds in LEVELS {
+        let src = nested(10_000, kinds);
+        assert_eq!(parse(&src, Mode::Display).errors().count(), 1, "{}", &src[..40]);
     }
 }

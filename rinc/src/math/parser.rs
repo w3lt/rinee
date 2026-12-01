@@ -6,7 +6,7 @@ use super::ast::{Expr, ExprKind, Formula, Line, Op, Postfix};
 use super::lexer::{Tok, lex};
 use super::library::{self, Class, Entry, Structure};
 use super::{Mode, Parsed, Span};
-use crate::Diagnostic;
+use crate::{Diagnostic, MAX_NESTING};
 
 pub(crate) fn parse(src: &str, mode: Mode) -> Parsed {
     let mut diags = Vec::new();
@@ -16,7 +16,7 @@ pub(crate) fn parse(src: &str, mode: Mode) -> Parsed {
         if seg.is_empty() {
             continue;
         }
-        let mut p = Parser { src, toks: seg, pos: 0, diags: &mut diags };
+        let mut p = Parser { src, toks: seg, pos: 0, diags: &mut diags, depth: 0 };
         let first = lines.is_empty() || mode == Mode::Inline;
         lines.push(p.line(first));
     }
@@ -28,6 +28,9 @@ struct Parser<'a, 'd> {
     toks: &'a [(Tok, Span)],
     pos: usize,
     diags: &'d mut Vec<Diagnostic>,
+    /// How many groups, brackets, arguments and large operators' bodies
+    /// hold the token here.
+    depth: usize,
 }
 
 /// Parses an operand at one precedence level.
@@ -118,6 +121,34 @@ impl<'a, 'd> Parser<'a, 'd> {
 
     fn operand_starts(&self) -> bool {
         self.starts_atom(self.pos) || self.large_at(self.pos) || self.sign_here().is_some()
+    }
+
+    /// `operand` one level deeper, opened at `open`: when that is deeper
+    /// than [`MAX_NESTING`], an error, its tokens skipped.
+    fn nested(&mut self, open: &Span, operand: Level<'a, 'd>) -> Expr {
+        if self.depth == MAX_NESTING {
+            return self.too_deep(open);
+        }
+        self.depth += 1;
+        let e = operand(self);
+        self.depth -= 1;
+        e
+    }
+
+    /// An error at `open`, which nests too deep, and its tokens skipped to
+    /// the bracket closing the level, past the levels it holds.
+    fn too_deep(&mut self, open: &Span) -> Expr {
+        let mut depth = 0usize;
+        while let Some(t) = self.peek() {
+            match t {
+                Tok::GroupOpen | Tok::Open(_) => depth += 1,
+                Tok::Close(_) if depth == 0 => break,
+                Tok::Close(_) => depth -= 1,
+                _ => {}
+            }
+            self.pos += 1;
+        }
+        self.fail(Diagnostic::error(open.clone(), format!("a formula nests at most {MAX_NESTING} deep")))
     }
 
     /// An operator alone before a closing bracket or the end: `@(+)`, `$=$`.
@@ -251,7 +282,7 @@ impl<'a, 'd> Parser<'a, 'd> {
         let span = self.bump();
         let (sub, sup) = self.scripts(&span);
         let body = if self.operand_starts() {
-            self.term()
+            self.nested(&span, Self::term)
         } else {
             self.fail(Diagnostic::error(span.clone(), format!("`@{name}` needs a body")))
         };
@@ -425,7 +456,7 @@ impl<'a, 'd> Parser<'a, 'd> {
             let close = self.bump();
             return self.fail(Diagnostic::error(open.start..close.end, "empty group"));
         }
-        let inner = self.body();
+        let inner = self.nested(&open, Self::body);
         match self.peek() {
             Some(Tok::Close(')')) => {
                 let close = self.bump();
@@ -442,7 +473,7 @@ impl<'a, 'd> Parser<'a, 'd> {
 
     fn fenced(&mut self, open: char, span: Span) -> Expr {
         self.bump();
-        let body = (!matches!(self.peek(), Some(Tok::Close(_)))).then(|| Box::new(self.body()));
+        let body = (!matches!(self.peek(), Some(Tok::Close(_)))).then(|| Box::new(self.nested(&span, Self::body)));
         match self.peek() {
             Some(&Tok::Close(close)) => {
                 let end = self.bump().end;
@@ -498,6 +529,22 @@ impl<'a, 'd> Parser<'a, 'd> {
         if self.peek() == Some(&Tok::Close(')')) {
             return Ok((Vec::new(), self.bump().end));
         }
+        if self.depth == MAX_NESTING {
+            // Past the `)` too, so that nothing more is reported.
+            let e = self.too_deep(&open);
+            if self.peek().is_some() {
+                self.bump();
+            }
+            return Err(e);
+        }
+        self.depth += 1;
+        let rows = self.cells(open);
+        self.depth -= 1;
+        rows
+    }
+
+    /// The cells after the `(` at `open`, and where they end.
+    fn cells(&mut self, open: Span) -> Result<(Vec<Vec<Expr>>, usize), Expr> {
         let mut rows = vec![Vec::new()];
         loop {
             let cell = if self.operand_starts() { self.arrow() } else { self.unexpected() };
