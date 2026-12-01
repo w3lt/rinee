@@ -63,14 +63,14 @@ jobs:
 
       - name: Install trunk
         run: |
-          curl -fsSL --retry 5 --retry-all-errors https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-aarch64-apple-darwin.tar.gz | tar -xz -C "$RUNNER_TEMP"
+          curl --proto "=https" -fsSL --retry 5 --retry-all-errors https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-aarch64-apple-darwin.tar.gz | tar -xz -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
       # There is no Developer ID to sign with, so the bundle is signed ad hoc.
       - name: Build
         env:
           APPLE_SIGNING_IDENTITY: "-"
-        run: npx --yes @tauri-apps/cli@2.12.6 build --target "$TARGET" --bundles app -- --locked
+        run: npx --yes --ignore-scripts @tauri-apps/cli@2.12.6 build --target "$TARGET" --bundles app -- --locked
 
       - name: Package
         id: package

@@ -56,7 +56,7 @@ jobs:
 
       - name: Install trunk
         run: |
-          curl -fsSL --retry 5 --retry-all-errors https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C "$RUNNER_TEMP"
+          curl --proto "=https" -fsSL --retry 5 --retry-all-errors https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
       # The tests serve dist/ themselves; a failed build fails here.
