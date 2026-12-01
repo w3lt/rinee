@@ -693,6 +693,76 @@ try {
     await expectEq("document.querySelector('.status-count').textContent", "1 word · 1 character");
   }, "|a");
 
+  console.log("nesting");
+  {
+    // As deep as Rin allows (rinc::MAX_NESTING), and deeper: the editor,
+    // in WebAssembly's 1 MiB stack, keeps working and reports the errors.
+    const MAX = 32;
+    const turn = (n, kinds) => [
+      Array.from({ length: n }, (_, k) => kinds[k % kinds.length][0]).join(""),
+      Array.from({ length: n }, (_, k) => kinds[(n - 1 - k) % kinds.length][1]).join(""),
+    ];
+    const blocks = (n, c) => Array.from({ length: n }, (_, k) => ["> ", "- ", "1. "][k % 3]).join("") + c;
+    const styles = (n, c) => {
+      const [open, close] = turn(n, [["{red}", "{/}"], ["*", "*"], ["~~", "~~"], ["==", "=="]]);
+      return open + c + close;
+    };
+    const formula = (n) => {
+      const [open, close] = turn(n, [["@(", ")"], ["(", ")"], ["@sqrt(", ")"]]);
+      return open + "x" + close;
+    };
+    const values = (n) => "[".repeat(n) + "x" + "]".repeat(n);
+    const problems = "document.querySelector('.status-problems')?.textContent ?? 'none'";
+    // Types, then checks that one problem is that the document nests too
+    // deep, or that there is no error. A debug build takes a while over
+    // such documents, so the count is waited for. Stepping through the
+    // problems moves the caret, so it is put back after.
+    const typed = async (tooDeep) => {
+      await type("y");
+      await sleep(500);
+      let shown = await evaluate(problems);
+      for (let i = 0; i < 30 && shown.includes("error") !== tooDeep; i++) {
+        await sleep(100);
+        shown = await evaluate(problems);
+      }
+      if (shown.includes("error") !== tooDeep) throw new Error(`problems: ${shown}`);
+      if (!tooDeep) return;
+      const count = shown.match(/\d+/g).reduce((a, b) => a + Number(b), 0);
+      const messages = [];
+      for (let i = 0; i < count; i++) {
+        await evaluate("document.querySelector('.status-problems').click()");
+        await sleep(30);
+        messages.push(await evaluate("document.querySelector('.status-msg').textContent"));
+      }
+      const end = await evaluate("new TextEncoder().encode(wasmBindings.rinee_text()).length");
+      await evaluate(`wasmBindings.rinee_select(${end}, ${end})`);
+      if (!messages.some((m) => m.includes(`at most ${MAX} deep`))) throw new Error(`problems: ${messages}`);
+    };
+
+    const chain = Array.from({ length: 1000 }, (_, k) => `[^n${k}]: Note ${k}[^n${k + 1}].\n`).join("") + "[^n1000]: The last.\n";
+    const deepest =
+      `@source(deep, type=book, title=@format(${styles(MAX, "Title")}), year=2020)\n\n` +
+      blocks(MAX, styles(MAX, `$${formula(MAX)}$ @cite(deep)[^n0]`)) +
+      `\n\n$$\n${formula(MAX)}\n$$\n\n@references()\n\n${chain}`;
+    await test("a document nested as deep as Rin allows has no errors", deepest + "‸", () => typed(false), deepest + "y‸");
+
+    for (const n of [MAX + 1, 10000]) {
+      const docs = {
+        blocks: blocks(n, "x"),
+        containers: "::: note\n".repeat(n) + "x\n" + ":::\n".repeat(n),
+        styles: styles(n, "x"),
+        "inline formulas": `$${formula(n)}$`,
+        "display formulas": `$$\n${formula(n)}\n$$`,
+        "source fields": `@source(a, type=book, title="A", note=${values(n)})\n\n@references()\n\nx @cite(a)`,
+        citations: `@source(a, type=book, title="A")\n\n@references()\n\nx @cite(a, page=${values(n)})`,
+        "every kind at once": blocks(n, styles(n, `$${formula(n)}$`)),
+      };
+      for (const [what, doc] of Object.entries(docs)) {
+        await test(`${what} nested ${n} deep are an error`, doc + "‸", () => typed(true), doc + "y‸");
+      }
+    }
+  }
+
   console.log("zoom");
   await test("zooms the text in and back", "Text|", async () => {
     const size = "getComputedStyle(document.querySelector('.editor')).fontSize";
