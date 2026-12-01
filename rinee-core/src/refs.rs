@@ -44,8 +44,8 @@ pub fn numbering(doc: &Document) -> Numbering {
     // Footnotes are numbered as the PDF meets them.
     let mut notes = Notes::default();
     notes.collect(&doc.blocks);
-    notes.blocks(&doc.blocks);
-    let number = |id: &str| notes.visited.iter().position(|&v| v == id).map_or(0, |i| i + 1);
+    notes.read(&doc.blocks);
+    let number = |id: &str| notes.numbers.get(id).copied().unwrap_or(0);
     let written = (notes.notes.iter()).map(|(&id, &blocks)| (id, crate::ast::readable_blocks(blocks)));
     let footnotes = written.map(|(id, text)| (id.to_owned(), (number(id), text))).collect();
     c.out.footnotes = footnotes;
@@ -67,7 +67,14 @@ fn top_heading_level(doc: &Document) -> u8 {
 #[derive(Default)]
 struct Notes<'a> {
     notes: HashMap<&'a str, &'a [Block]>,
-    visited: Vec<&'a str>,
+    /// The footnotes met so far, numbered in the order met.
+    numbers: HashMap<&'a str, usize>,
+}
+
+/// What is left to read of some blocks or inlines.
+enum Part<'a> {
+    Blocks(std::slice::Iter<'a, Block>),
+    Inlines(std::slice::Iter<'a, Inline>),
 }
 
 impl<'a> Notes<'a> {
@@ -87,50 +94,66 @@ impl<'a> Notes<'a> {
         }
     }
 
-    fn blocks(&mut self, blocks: &'a [Block]) {
-        for b in blocks {
-            match &b.kind {
-                BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => self.inlines(i),
-                BlockKind::Figure { image, .. } => self.inlines(std::slice::from_ref(image)),
-                BlockKind::Quote(inner) => self.blocks(inner),
-                BlockKind::Container { title, blocks, .. } => {
-                    self.inlines(title);
-                    self.blocks(blocks);
+    /// Reads `blocks`, numbering the footnotes met. A footnote is read
+    /// where it is first referenced, and may reference another: it is read
+    /// a part at a time, without recursion, as footnotes may chain on and
+    /// on.
+    fn read(&mut self, blocks: &'a [Block]) {
+        let mut parts = vec![Part::Blocks(blocks.iter())];
+        while let Some(part) = parts.last_mut() {
+            let inside = match part {
+                Part::Blocks(blocks) => blocks.next().map(|b| self.inside_block(b)),
+                Part::Inlines(inlines) => inlines.next().map(|i| self.inside_inline(i)),
+            };
+            match inside {
+                // Read next, in order.
+                Some(inside) => parts.extend(inside.into_iter().rev()),
+                None => {
+                    parts.pop();
                 }
-                BlockKind::List(l) => l.items.iter().for_each(|it| self.blocks(&it.blocks)),
-                BlockKind::DefList(items) => {
-                    items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| self.blocks(bs))
-                }
-                BlockKind::Table(t) => {
-                    for cell in t.header.iter().chain(t.rows.iter().flatten()) {
-                        self.inlines(&cell.content);
-                    }
-                    self.inlines(t.caption.as_deref().unwrap_or_default());
-                }
-                BlockKind::FootnoteDef { .. }
-                | BlockKind::CodeBlock { .. }
-                | BlockKind::MathBlock { .. }
-                | BlockKind::ThematicBreak
-                | BlockKind::PageBreak
-                | BlockKind::Source(_)
-                | BlockKind::References => {}
             }
         }
     }
 
-    fn inlines(&mut self, inlines: &'a [Inline]) {
-        for i in inlines {
-            match &i.kind {
-                InlineKind::FootnoteRef(id) => {
-                    if let Some(&note) = self.notes.get(id.as_str())
-                        && !self.visited.contains(&id.as_str())
-                    {
-                        self.visited.push(id);
-                        self.blocks(note);
-                    }
-                }
-                _ => self.inlines(i.children()),
+    /// What `b` holds that the PDF reads, in order.
+    fn inside_block(&self, b: &'a Block) -> Vec<Part<'a>> {
+        match &b.kind {
+            BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => vec![Part::Inlines(i.iter())],
+            BlockKind::Figure { image, .. } => vec![Part::Inlines(std::slice::from_ref(image).iter())],
+            BlockKind::Quote(inner) => vec![Part::Blocks(inner.iter())],
+            BlockKind::Container { title, blocks, .. } => {
+                vec![Part::Inlines(title.iter()), Part::Blocks(blocks.iter())]
             }
+            BlockKind::List(l) => l.items.iter().map(|it| Part::Blocks(it.blocks.iter())).collect(),
+            BlockKind::DefList(items) => {
+                items.iter().flat_map(crate::ast::DefItem::parts).map(|bs| Part::Blocks(bs.iter())).collect()
+            }
+            BlockKind::Table(t) => {
+                let cells = t.header.iter().chain(t.rows.iter().flatten()).map(|c| Part::Inlines(c.content.iter()));
+                cells.chain([Part::Inlines(t.caption.as_deref().unwrap_or_default().iter())]).collect()
+            }
+            BlockKind::FootnoteDef { .. }
+            | BlockKind::CodeBlock { .. }
+            | BlockKind::MathBlock { .. }
+            | BlockKind::ThematicBreak
+            | BlockKind::PageBreak
+            | BlockKind::Source(_)
+            | BlockKind::References => Vec::new(),
+        }
+    }
+
+    /// What `i` holds that the PDF reads: a footnote referenced the first
+    /// time, numbered here.
+    fn inside_inline(&mut self, i: &'a Inline) -> Vec<Part<'a>> {
+        match &i.kind {
+            InlineKind::FootnoteRef(id) => match self.notes.get(id.as_str()) {
+                Some(&note) if !self.numbers.contains_key(id.as_str()) => {
+                    self.numbers.insert(id, self.numbers.len() + 1);
+                    vec![Part::Blocks(note.iter())]
+                }
+                _ => Vec::new(),
+            },
+            _ => vec![Part::Inlines(i.children().iter())],
         }
     }
 }
@@ -245,6 +268,14 @@ impl Counters {
 mod tests {
     use super::*;
     use crate::parse;
+
+    #[test]
+    fn footnotes_chained_thousands_long_are_numbered_in_order() {
+        let notes: String = (0..10_000).map(|k| format!("[^n{k}]: Note {k}[^n{}].\n", k + 1)).collect();
+        let n = numbering(&crate::parse(&format!("Start[^n0].\n\n{notes}")));
+        assert_eq!(n.footnotes.get("n0").map(|f| f.0), Some(1));
+        assert_eq!(n.footnotes.get("n9999").map(|f| f.0), Some(10_000));
+    }
 
     #[test]
     fn footnotes_are_numbered_as_read() {
