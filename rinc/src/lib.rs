@@ -34,9 +34,10 @@
 //!
 //! A block that is opened must be closed, and a line that starts like one
 //! must be one: an unclosed code block, `:::` or `$$`, a `:::` of no known
-//! kind, a table row of another width and a malformed `{#label}` are
-//! errors. The parser still reads such a block as best it can, and reports
-//! what is wrong in [`ast::Document::diagnostics`].
+//! kind, a table row of another width, a malformed `{#label}` and blocks
+//! nested more than [`MAX_NESTING`] deep are errors. The parser still
+//! reads such a block as best it can, and reports what is wrong in
+//! [`ast::Document::diagnostics`].
 //!
 //! A source's fields are `key=value`, separated by `,`. A value is a name
 //! (`type=book`), a string taken as written (`publisher="AMS"`; `\"` and
@@ -84,5 +85,11 @@ mod labels;
 pub mod math;
 
 pub use block::parse;
+
+/// How deep Rin nests: blocks in blocks, styles in styles, a source's
+/// lists and calls in each other, and a formula's groups, brackets and
+/// arguments. Each nests at most this deep; deeper is an error, and what
+/// is too deep is read as text.
+pub const MAX_NESTING: usize = 32;
 pub use color::Color;
 pub use diagnostic::{Diagnostic, Severity};

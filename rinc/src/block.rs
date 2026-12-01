@@ -6,15 +6,15 @@
 //! spaces ending a line don't count. Every line keeps the source offset of
 //! its first byte, so spans always point into the original text.
 
-use crate::Diagnostic;
 use crate::ast::*;
 use crate::inline;
+use crate::{Diagnostic, MAX_NESTING};
 
 /// Parses a whole document. Line endings must be `\n`.
 pub fn parse(src: &str) -> Document {
     let lines = split_lines(src);
     let (front_matter, first, mut diagnostics) = front_matter(&lines);
-    let parser = Parser { src, diagnostics: Default::default() };
+    let parser = Parser { src, diagnostics: Default::default(), depth: Default::default() };
     let blocks = parser.blocks(&lines[first..]);
     diagnostics.extend(parser.diagnostics.into_inner());
     diagnostics.extend(misplaced_sources(&blocks));
@@ -162,6 +162,8 @@ struct Parser<'a> {
     /// reports, so nothing tried and dropped (as `interrupts` tries)
     /// adds any.
     diagnostics: std::cell::RefCell<Vec<Diagnostic>>,
+    /// How many blocks hold the lines being parsed.
+    depth: std::cell::Cell<usize>,
 }
 
 impl<'a> Parser<'a> {
@@ -184,23 +186,34 @@ impl<'a> Parser<'a> {
         out
     }
 
+    /// The blocks of `lines`, which a block holds.
+    fn nested(&self, lines: &[Line<'a>]) -> Vec<Block> {
+        self.depth.set(self.depth.get() + 1);
+        let blocks = self.blocks(lines);
+        self.depth.set(self.depth.get() - 1);
+        blocks
+    }
+
     /// The block starting at line `i`, and the line after it.
     fn block(&self, lines: &[Line<'a>], i: usize) -> (Block, usize) {
         let one_line = |b: Option<Block>| b.map(|b| (b, i + 1));
+        // Blocks that hold blocks, which may not nest deeper.
+        let nests = self.depth.get() < MAX_NESTING;
         let started = || {
             self.code_block(lines, i)
                 .or_else(|| self.source(lines, i))
                 .or_else(|| self.math_block(lines, i))
-                .or_else(|| self.container(lines, i))
+                .or_else(|| nests.then(|| self.container(lines, i)).flatten())
                 .or_else(|| one_line(self.heading(lines[i])))
                 .or_else(|| one_line(thematic_break(lines[i])))
                 .or_else(|| one_line(page_break(lines[i])))
                 .or_else(|| one_line(self.references(lines[i])))
-                .or_else(|| self.quote(lines, i))
-                .or_else(|| self.list(lines, i))
-                .or_else(|| self.footnote_def(lines, i))
+                .or_else(|| nests.then(|| self.quote(lines, i)).flatten())
+                .or_else(|| nests.then(|| self.list(lines, i)).flatten())
+                .or_else(|| nests.then(|| self.footnote_def(lines, i)).flatten())
                 .or_else(|| self.table(lines, i))
-                .or_else(|| self.def_list(lines, i))
+                .or_else(|| nests.then(|| self.def_list(lines, i)).flatten())
+                .or_else(|| (!nests && self.would_hold(lines, i)).then(|| self.too_deep(lines, i)))
         };
         lines[i].at_margin().then(started).flatten().unwrap_or_else(|| {
             if lines[i].at_margin() && lines[i].marker().starts_with(":::") {
@@ -208,6 +221,28 @@ impl<'a> Parser<'a> {
             }
             self.paragraph(lines, i)
         })
+    }
+
+    /// Whether a block that holds blocks starts at line `i`.
+    fn would_hold(&self, lines: &[Line<'a>], i: usize) -> bool {
+        let line = lines[i];
+        self.container_head(line).is_some()
+            || quote_line(line).is_some()
+            || list_marker(line).is_some()
+            || footnote_head(line).is_some()
+            || self.is_term(lines, i)
+    }
+
+    /// A block nested too deep, from line `i` to a blank line: an error,
+    /// and its lines read as a paragraph of text, markers and all.
+    fn too_deep(&self, lines: &[Line<'a>], i: usize) -> (Block, usize) {
+        let j = (i + 1..lines.len()).find(|&j| lines[j].is_blank()).unwrap_or(lines.len());
+        let d = Diagnostic::error(lines[i].trimmed_span(), format!("blocks nest at most {MAX_NESTING} deep"))
+            .help("what nests deeper is read as text");
+        self.report(d);
+        let segments: Vec<Span> = lines[i..j].iter().map(Line::trimmed_span).collect();
+        let kind = BlockKind::Paragraph(self.inlines(&segments));
+        (Block { kind, span: lines[i].start..lines[j - 1].end() }, j)
     }
 
     fn inlines(&self, segments: &[Span]) -> Vec<Inline> {
@@ -374,7 +409,7 @@ impl<'a> Parser<'a> {
                     .help("end it with `:::` on a line of its own"),
             );
         }
-        let blocks = self.blocks(&lines[i + 1..inner_end]);
+        let blocks = self.nested(&lines[i + 1..inner_end]);
         let kind = BlockKind::Container { kind, title: self.inlines_of(title_span), label, blocks };
         Some((Block { kind, span: lines[i].start..lines[next - 1].end() }, next))
     }
@@ -398,7 +433,7 @@ impl<'a> Parser<'a> {
         let (id, first) = footnote_head(lines[i])?;
         let (inner, j) = indented_body(lines, i, first, 4);
         let span = lines[i].start..inner.last().map_or(lines[i].end(), Line::end);
-        let kind = BlockKind::FootnoteDef { id: id.to_owned(), blocks: self.blocks(&inner) };
+        let kind = BlockKind::FootnoteDef { id: id.to_owned(), blocks: self.nested(&inner) };
         Some((Block { kind, span }, j))
     }
 
@@ -452,7 +487,7 @@ impl<'a> Parser<'a> {
         quote_line(lines[i])?;
         let inner: Vec<Line> = lines[i..].iter().map_while(|&l| quote_line(l)).collect();
         let j = i + inner.len();
-        let kind = BlockKind::Quote(self.blocks(&inner));
+        let kind = BlockKind::Quote(self.nested(&inner));
         Some((Block { kind, span: lines[i].start..lines[j - 1].end() }, j))
     }
 
@@ -558,7 +593,7 @@ impl<'a> Parser<'a> {
         let first = line.skip(2);
         let (inner, j) = indented_body(lines, i, first, 4);
         let span = line.start..inner.last().map_or(line.end(), Line::end);
-        (Definition { span, marker: line.start..first.start, blocks: self.blocks(&inner) }, j)
+        (Definition { span, marker: line.start..first.start, blocks: self.nested(&inner) }, j)
     }
 
     /// Items of one kind, bullets or numbers, blank lines between them
@@ -603,7 +638,7 @@ impl<'a> Parser<'a> {
         }
         let (inner, j) = indented_body(lines, i, first, m.width);
         let end = inner.last().map_or(line.end(), Line::end).max(marker.end);
-        let blocks = self.blocks(&inner);
+        let blocks = self.nested(&inner);
         let blank_inside =
             blocks.windows(2).any(|w| self.src[w[0].span.end..w[1].span.start].matches('\n').count() >= 2);
         (ListItem { span: line.start..end, marker, task, blocks }, j, blank_inside)
@@ -1209,5 +1244,84 @@ mod tests {
     fn blocks_start_at_the_margin() {
         assert_eq!(kinds(" - a\n\n > q\n\n ---\n\n ::: note\n x"), ["p", "p", "p", "p"]);
         assert_eq!(kinds("\t# tab"), ["p"]);
+    }
+
+    /// How many blocks deep `blocks` nest, and the text of the innermost
+    /// paragraph.
+    fn depth(blocks: &[Block]) -> (usize, String) {
+        let inner = |bs: &[Block]| {
+            let (d, t) = depth(bs);
+            (d + 1, t)
+        };
+        let mut deepest = (0, String::new());
+        for b in blocks {
+            let here = match &b.kind {
+                BlockKind::Quote(bs)
+                | BlockKind::Container { blocks: bs, .. }
+                | BlockKind::FootnoteDef { blocks: bs, .. } => inner(bs),
+                BlockKind::List(l) => inner(&l.items[0].blocks),
+                BlockKind::Paragraph(i) => (0, text(i)),
+                _ => (0, String::new()),
+            };
+            if here.0 >= deepest.0 {
+                deepest = here;
+            }
+        }
+        deepest
+    }
+
+    #[test]
+    fn blocks_nest_at_most_max_nesting_deep() {
+        let too_deep = format!("blocks nest at most {MAX_NESTING} deep");
+        type Nested = fn(usize) -> String;
+        let nested: [(&str, Nested); 3] = [
+            ("quotes", |n| format!("{}x", "> ".repeat(n))),
+            ("containers", |n| format!("{}x\n{}", "::: note\n".repeat(n), ":::\n".repeat(n))),
+            ("lists", |n| (0..n).map(|k| format!("{}- x\n", "  ".repeat(k))).collect()),
+        ];
+        for (what, src) in nested {
+            for n in [MAX_NESTING - 1, MAX_NESTING] {
+                let src = src(n);
+                assert_eq!(depth(&blocks(&src)).0, n, "{what} {n}");
+                assert_eq!(errors(&src), [], "{what} {n}");
+            }
+            let src = src(MAX_NESTING + 1);
+            let doc = parse(&src);
+            assert_eq!(depth(&doc.blocks).0, MAX_NESTING, "{what}");
+            assert_eq!(doc.diagnostics.len(), 1, "{what}: {:?}", doc.diagnostics);
+            assert_eq!(doc.diagnostics[0].message, too_deep, "{what}");
+        }
+        // What is too deep is read as text, markers and all.
+        let src = format!("{}x", "> ".repeat(MAX_NESTING + 1));
+        assert_eq!(depth(&blocks(&src)), (MAX_NESTING, "> x".to_owned()));
+        assert_eq!(errors(&src), [("> x", too_deep.clone())]);
+        let src = format!("{}x\n{}", "::: note\n".repeat(MAX_NESTING + 1), ":::\n".repeat(MAX_NESTING + 1));
+        assert_eq!(depth(&blocks(&src)), (MAX_NESTING, "::: note x :::".to_owned()));
+    }
+
+    #[test]
+    fn kinds_of_blocks_nest_in_each_other_as_deep_as_one_kind() {
+        let markers = ["> ", "- ", "1. ", "[^n]: "];
+        let mixed = |n: usize| (0..n).map(|k| markers[k % markers.len()]).collect::<String>() + "x";
+        for n in [MAX_NESTING - 1, MAX_NESTING] {
+            assert_eq!(depth(&blocks(&mixed(n))).0, n);
+            assert_eq!(errors(&mixed(n)), []);
+        }
+        let doc = parse(&mixed(MAX_NESTING + 1));
+        assert_eq!(depth(&doc.blocks).0, MAX_NESTING);
+        assert_eq!(doc.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn blocks_nested_thousands_deep_are_an_error_not_a_crash() {
+        for src in [
+            format!("{}x", "> ".repeat(10_000)),
+            format!("{}x", ["> ", "- ", "1. ", "[^n]: "].repeat(2_500).concat()),
+            format!("{}x\n{}", "::: note\n".repeat(10_000), ":::\n".repeat(10_000)),
+        ] {
+            let doc = parse(&src);
+            assert_eq!(depth(&doc.blocks).0, MAX_NESTING);
+            assert_eq!(doc.diagnostics.len(), 1, "{:?}", &doc.diagnostics[..1]);
+        }
     }
 }
