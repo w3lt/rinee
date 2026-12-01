@@ -21,6 +21,8 @@ jobs:
     name: Lint and test
     # The app ships for macOS only, and its macOS code is behind cfg(target_os).
     runs-on: macos-latest
+    permissions:
+      contents: read
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,6 +45,8 @@ jobs:
     name: Editor end to end
     # Only the frontend in headless Chrome, which the image provides with Node.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
