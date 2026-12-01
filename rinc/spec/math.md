@@ -256,7 +256,7 @@ source it concerns, and many say what to write instead.
 | chained fractions | error, with the grouping to write |
 | a large operator with no body | error |
 | a first line starting with a relation | error |
-| groups, brackets, a structure's arguments and large operators' bodies nested more than 32 deep (`rinc::MAX_NESTING`) | error |
+| groups, brackets, a structure's arguments, large operators' bodies and postfix operators nested more than 32 deep (`rinc::MAX_NESTING`) | error |
 | a group that changes nothing | warning, with the simpler spelling |
 
 ## Test cases

@@ -16,7 +16,7 @@ pub(crate) fn parse(src: &str, mode: Mode) -> Parsed {
         if seg.is_empty() {
             continue;
         }
-        let mut p = Parser { src, toks: seg, pos: 0, diags: &mut diags, depth: 0 };
+        let mut p = Parser { src, toks: seg, pos: 0, diags: &mut diags, depth: 0, deepest: 0 };
         let first = lines.is_empty() || mode == Mode::Inline;
         lines.push(p.line(first));
     }
@@ -31,6 +31,9 @@ struct Parser<'a, 'd> {
     /// How many groups, brackets, arguments and large operators' bodies
     /// hold the token here.
     depth: usize,
+    /// The most that held any token parsed yet, of the base before
+    /// postfix operators: each nests it one deeper.
+    deepest: usize,
 }
 
 /// Parses an operand at one precedence level.
@@ -130,6 +133,7 @@ impl<'a, 'd> Parser<'a, 'd> {
             return self.too_deep(open);
         }
         self.depth += 1;
+        self.deepest = self.deepest.max(self.depth);
         let e = operand(self);
         self.depth -= 1;
         e
@@ -334,8 +338,25 @@ impl<'a, 'd> Parser<'a, 'd> {
     }
 
     fn scripted(&mut self) -> Expr {
+        let outer = std::mem::replace(&mut self.deepest, self.depth);
+        let errors = self.diags.len();
         let mut base = self.atom();
+        // How deep the base nests, and each postfix operator one deeper.
+        let mut levels = self.deepest;
         loop {
+            let at = self.here();
+            if levels == MAX_NESTING && matches!(self.peek(), Some(Tok::Prime | Tok::Bang)) {
+                // Past the rest too, so that nothing more is reported; nor
+                // this, when the base already has an error, such as that.
+                while matches!(self.peek(), Some(Tok::Prime | Tok::Bang)) {
+                    self.bump();
+                }
+                if self.diags.len() == errors {
+                    let d = Diagnostic::error(at, format!("a formula nests at most {MAX_NESTING} deep"));
+                    base = self.fail(d);
+                }
+                break;
+            }
             let op = match self.peek() {
                 Some(Tok::Prime) => {
                     let mut n = 0u8;
@@ -353,7 +374,9 @@ impl<'a, 'd> Parser<'a, 'd> {
             };
             let span = base.span.start..self.toks[self.pos - 1].1.end;
             base = Expr { kind: ExprKind::Postfix { base: Box::new(base), op }, span };
+            levels += 1;
         }
+        self.deepest = outer.max(levels);
         let (sub, sup) = self.scripts(&base.span);
         if sub.is_none() && sup.is_none() {
             return base;
@@ -538,6 +561,7 @@ impl<'a, 'd> Parser<'a, 'd> {
             return Err(e);
         }
         self.depth += 1;
+        self.deepest = self.deepest.max(self.depth);
         let rows = self.cells(open);
         self.depth -= 1;
         rows

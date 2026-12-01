@@ -90,9 +90,9 @@ pub mod math;
 pub use block::parse;
 
 /// How deep Rin nests: blocks in blocks, styles in styles, a source's
-/// lists and calls in each other, and a formula's groups, brackets and
-/// arguments. Each nests at most this deep; deeper is an error, and what
-/// is too deep is read as text.
+/// lists and calls in each other, and a formula's groups, brackets,
+/// arguments and postfix operators. Each nests at most this deep; deeper
+/// is an error, and what is too deep is read as text.
 pub const MAX_NESTING: usize = 32;
 pub use color::Color;
 pub use diagnostic::{Diagnostic, Severity};

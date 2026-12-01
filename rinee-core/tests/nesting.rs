@@ -42,9 +42,9 @@ fn styles(n: usize, content: &str) -> String {
     format!("{open}{content}{close}")
 }
 
-/// A formula `n` deep: groups, brackets and roots in turn.
+/// A formula `n` deep: groups, brackets, factorials and roots in turn.
 fn formula(n: usize) -> String {
-    let kinds = [("@(", ")"), ("(", ")"), ("@sqrt(", ")")];
+    let kinds = [("@(", ")"), ("(", ")"), ("", "!"), ("@sqrt(", ")")];
     let open: String = (0..n).map(|k| kinds[k % 3].0).collect();
     let close: String = (0..n).rev().map(|k| kinds[k % 3].1).collect();
     format!("{open}x{close}")

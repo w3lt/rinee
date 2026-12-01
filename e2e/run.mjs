@@ -708,7 +708,7 @@ try {
       return open + c + close;
     };
     const formula = (n) => {
-      const [open, close] = turn(n, [["@(", ")"], ["(", ")"], ["@sqrt(", ")"]]);
+      const [open, close] = turn(n, [["@(", ")"], ["(", ")"], ["", "!"], ["@sqrt(", ")"]]);
       return open + "x" + close;
     };
     const values = (n) => "[".repeat(n) + "x" + "]".repeat(n);
