@@ -1532,12 +1532,16 @@ impl Editor {
         if std::mem::take(&mut self.key_moved) {
             self.scroll_to_caret();
         }
-        // Moving away from the reference being typed closes its completion.
-        let head = self.buf.selection();
-        if self.completion.as_ref().is_some_and(|c| !head.is_empty() || head.head != c.range.end) {
+        self.close_stale_completion();
+        self.notify_selection();
+    }
+
+    /// Moving away from the reference being typed closes its completion.
+    fn close_stale_completion(&mut self) {
+        let sel = self.buf.selection();
+        if self.completion.as_ref().is_some_and(|c| !sel.is_empty() || sel.head != c.range.end) {
             self.close_completion();
         }
-        self.notify_selection();
     }
 
     fn on_pointer_down(&mut self, e: &MouseEvent) {
@@ -1569,6 +1573,8 @@ impl Editor {
         if self.sync_selection() && (self.render() || self.selection_resolved) {
             self.apply_selection();
         }
+        // Selection changes while pressed left it open.
+        self.close_stale_completion();
         self.notify_selection();
     }
 

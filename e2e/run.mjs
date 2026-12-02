@@ -1087,9 +1087,11 @@ try {
     const find = await shown(sel, i);
     const r = await evaluate(`(() => { const r = ${find}.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; })()`);
     const [x, y] = at(r);
-    for (const type of ["mousePressed", "mouseReleased"]) {
-      await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1, modifiers });
-    }
+    const mouse = (type, buttons) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1, modifiers });
+    // Held a moment, as a hand does: what the press did is seen before the release.
+    await mouse("mousePressed", 1);
+    await sleep(30);
+    await mouse("mouseReleased", 0);
     await sleep(50);
   };
   const selection = "Array.from(wasmBindings.rinee_selection()).join()";
@@ -1145,6 +1147,12 @@ try {
     await clickIn(".w.math.display");
     await inView("getSelection().getRangeAt(0)");
   }, tall.replace("drawn39", "drawn39‸"));
+  await test("clicking a formula closes the completion being typed elsewhere", "# Intro {#sec-intro}\n\n$drawn$\n\nSee ‸", async () => {
+    await type("@ref(s");
+    await shown(".completion");
+    await clickIn(".w.math");
+    await expectEq("document.querySelectorAll('.completion').length", 0);
+  }, "# Intro {#sec-intro}\n\n$drawn‸$\n\nSee @ref(s)");
   await test("clicking a table edits its source, at its end", "| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd‸", () => clickIn(".w.table td"), "| a | b |\n|---|---|\n| 1 | 2 |‸\n\nEnd");
   await test("⌘-clicking a link in a table still opens it", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", async () => {
     await evaluate("__calls.length = 0");
