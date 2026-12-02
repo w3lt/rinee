@@ -1066,8 +1066,20 @@ try {
   // drawn once typeset); returns an expression for it.
   const shown = async (sel, i = 0) => {
     const find = `document.querySelectorAll(${JSON.stringify(sel)})[${i}]`;
-    for (let n = 0; n < 50 && !(await evaluate(`!!${find}`)); n++) await sleep(20);
+    for (let n = 0; !(await evaluate(`!!${find}`)); n++) {
+      if (n === 50) throw new Error(`never shown: ${sel}`);
+      await sleep(20);
+    }
     return find;
+  };
+  // Throws unless the element `find` is within the editor's view.
+  const inView = async (find) => {
+    const ok = await evaluate(`(() => {
+      const r = ${find}.getBoundingClientRect();
+      const v = document.querySelector('.editor').parentElement.getBoundingClientRect();
+      return r.top >= v.top && r.bottom <= v.bottom;
+    })()`);
+    if (!ok) throw new Error(`out of view: ${find}`);
   };
   // A real press and release at the viewport point `at(r)` gives for the
   // rect `r` of the `i`th element matching `sel`, once it is shown.
@@ -1113,28 +1125,18 @@ try {
     await evaluate("document.activeElement.blur()");
     await clickIn(".w.math", { modifiers: 8 });
   }, "abc $drawn‸$ def");
-  {
-    // Drawn at the bottom of the view, a formula whose source is much
-    // taller: the caret at its end is scrolled to.
-    const lines = Array.from({ length: 40 }, (_, i) => `drawn${i}`).join("\n");
-    const text = "p\n\n".repeat(30) + `$$\n${lines}\n$$\n\nEnd`;
-    await load(text, text.length);
+  // Drawn at the bottom of the view, a formula whose source is much
+  // taller: the caret at its end is scrolled to.
+  const tall = "p\n\n".repeat(30) + `$$\n${Array.from({ length: 40 }, (_, i) => `drawn${i}`).join("\n")}\n$$\n\nEnd`;
+  await test("a formula clicked shows its source with the caret in view", tall + "‸", async () => {
     const find = await shown(".w.math.display");
     await evaluate(`(() => {
       const s = document.querySelector('.editor').parentElement;
       s.scrollTop += ${find}.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom + 10;
     })()`);
     await clickIn(".w.math.display");
-    const inView = await evaluate(`(() => {
-      const r = getSelection().getRangeAt(0).getBoundingClientRect();
-      const v = document.querySelector('.editor').parentElement.getBoundingClientRect();
-      return r.top >= v.top && r.bottom <= v.bottom;
-    })()`);
-    const sel = await evaluate(selection);
-    const ok = inView && sel === `${text.indexOf("drawn39") + 7},${text.indexOf("drawn39") + 7}`;
-    results.push(ok);
-    console.log(ok ? "  ok  a formula clicked shows its source with the caret in view" : `FAIL  caret in view after a click (${inView}, ${sel})`);
-  }
+    await inView("getSelection().getRangeAt(0)");
+  }, tall.replace("drawn39", "drawn39‸"));
   await test("clicking a table edits its source, at its end", "| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd‸", () => clickIn(".w.table td"), "| a | b |\n|---|---|\n| 1 | 2 |‸\n\nEnd");
   await test("⌘-clicking a link in a table still opens it", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", async () => {
     await evaluate("__calls.length = 0");
