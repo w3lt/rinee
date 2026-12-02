@@ -9,7 +9,8 @@
 //!
 //! A few constructs are replaced by *widgets* while the caret is outside them
 //! (rendered math, images, tables). Widgets are `contenteditable=false` and
-//! carry `data-ws`/`data-we`: the source range they stand for.
+//! carry `data-ws`/`data-we`: the source range they stand for, and `data-wc`:
+//! where in it the caret goes to edit it (just inside a closing delimiter).
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -319,12 +320,14 @@ impl Renderer<'_> {
         }
     }
 
-    fn widget_open(&mut self, tag: &str, class: &str, span: &Span) {
+    /// Opens a widget standing for `span`, edited with the caret at `caret`.
+    fn widget_open(&mut self, tag: &str, class: &str, span: &Span, caret: usize) {
         let _ = write!(
             self.out,
-            "<{tag} class=\"w {class}\" contenteditable=\"false\" data-ws=\"{}\" data-we=\"{}\">",
+            "<{tag} class=\"w {class}\" contenteditable=\"false\" data-ws=\"{}\" data-we=\"{}\" data-wc=\"{}\">",
             self.rel(span.start),
-            self.rel(span.end)
+            self.rel(span.end),
+            self.rel(caret)
         );
     }
 
@@ -422,7 +425,9 @@ impl Renderer<'_> {
                 let formula = lines.first().zip(lines.last()).map_or(b.span.clone(), |(f, l)| f.start..l.end);
                 match svg {
                     Some(svg) => {
-                        self.widget_open("span", "math display", &b.span);
+                        // At the end of the formula's last line, before the closing `$$`.
+                        let caret = lines.last().map_or(b.span.end, |l| l.end);
+                        self.widget_open("span", "math display", &b.span, caret);
                         self.out.push_str(&svg);
                         self.out.push_str("</span>");
                     }
@@ -496,7 +501,7 @@ impl Renderer<'_> {
                 if self.active(&b.span) || entries.is_empty() {
                     self.run(b.span.clone(), "src");
                 } else {
-                    self.widget_open("span", "biblio", &b.span);
+                    self.widget_open("span", "biblio", &b.span, b.span.end);
                     for e in entries {
                         let text = self.text_html(&e.text);
                         let _ = write!(
@@ -560,7 +565,7 @@ impl Renderer<'_> {
     }
 
     fn table(&mut self, t: &Table, span: &Span, num: Option<&str>) {
-        self.widget_open("span", "table", span);
+        self.widget_open("span", "table", span, span.end);
         self.out.push_str("<table>");
         let mut rows: Vec<&[Cell]> = vec![&t.header];
         rows.extend(t.rows.iter().map(Vec::as_slice));
@@ -662,7 +667,7 @@ impl Renderer<'_> {
             InlineKind::Math { math, content } => {
                 let svg = (!self.active(&span)).then(|| self.res.math_svg(math, false)).flatten();
                 if let Some(svg) = svg {
-                    self.widget_open("span", "math", &span);
+                    self.widget_open("span", "math", &span, content.end);
                     self.out.push_str(&svg);
                     self.out.push_str("</span>");
                 } else if let Some(error) = (!self.active(&span)).then(|| self.res.error_at(&span)).flatten() {
@@ -714,7 +719,8 @@ impl Renderer<'_> {
             InlineKind::Image { url, alt, title, attrs, .. } => {
                 let src = (!self.active(&span)).then(|| self.res.image_src(url)).flatten();
                 if let Some(src) = src {
-                    self.widget_open("span", "img", &span);
+                    // Before the closing `)`, or the `}` of its attributes.
+                    self.widget_open("span", "img", &span, span.end - 1);
                     let style = attrs
                         .iter()
                         .find(|(k, _)| k == "width")
@@ -1273,6 +1279,40 @@ mod tests {
         assert!(away[0].html.contains("<img src=\"asset://p.png\""));
         let near = render(src, &parse(src), 3..3, &All);
         assert!(near[0].html.contains("mathsrc on"));
+    }
+
+    #[test]
+    fn widgets_are_edited_inside_their_closing_delimiter() {
+        let src = "Inline $α + β$ and ![a](p.png){width=50%}.\n\n$$\nx =\n  ∑ y\n$$ {#eq}\n\n\
+                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$![d](q.png)\n\nEnd";
+        // (start, caret) of each widget, nested ones too.
+        let widgets = |sel: Range<usize>| {
+            let mut out = Vec::new();
+            for vb in render(src, &parse(src), sel, &All) {
+                for (i, _) in vb.html.match_indices("data-ws=\"") {
+                    let tag = &vb.html[vb.html[..i].rfind('<').unwrap()..];
+                    let tag = &tag[..=tag.find('>').unwrap()];
+                    out.push((vb.span.start + num_attr(tag, "data-ws"), vb.span.start + num_attr(tag, "data-wc")));
+                }
+            }
+            out
+        };
+        let away = widgets(src.len()..src.len());
+        let mut carets: Vec<usize> = away.iter().map(|&(_, c)| c).collect();
+        carets.sort();
+        let mut marked = src.to_owned();
+        for &caret in carets.iter().rev() {
+            marked.insert(caret, '‸');
+        }
+        assert_eq!(
+            marked,
+            "Inline $α + β‸$ and ![a](p.png){width=50%‸}.\n\n$$\nx =\n  ∑ y‸\n$$ {#eq}\n\n\
+             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$![d](q.png‸)\n\nEnd"
+        );
+        // The caret there shows the source in place of the widget.
+        for &(start, caret) in &away {
+            assert!(widgets(caret..caret).iter().all(|&(s, _)| s != start), "widget at {start} still shown");
+        }
     }
 
     #[test]
