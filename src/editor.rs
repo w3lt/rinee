@@ -1552,17 +1552,26 @@ impl Editor {
         // table). A plain press on one puts the caret where its source is
         // edited, which shows that source, and scrolls to it (the source can
         // be taller); with shift, the editor's selection, if it has the
-        // focus, extends there. ⌘-click keeps its meaning (it follows a link
-        // in a table), and text being composed stays where it is.
+        // focus, extends over all of the widget's source, so as not to split
+        // its delimiters. ⌘-click keeps its meaning (it follows a link in a
+        // table), and text being composed stays where it is.
         if e.button() != 0 || e.meta_key() || e.ctrl_key() || self.composing.is_some() {
             return;
         }
         let Some(target) = e.target().and_then(|t| t.dyn_into::<Node>().ok()) else { return };
         let (starts, root) = self.map();
-        let Some(pos) = (dom::Map { root, blocks: &self.elems, starts: &starts }).widget_caret(&target) else { return };
+        let Some(((start, end), caret)) = (dom::Map { root, blocks: &self.elems, starts: &starts }).widget(&target)
+        else {
+            return;
+        };
         e.prevent_default();
-        let anchor = if e.shift_key() && self.has_focus() { self.buf.selection().anchor } else { pos };
-        self.buf.set_selection(Selection::new(anchor, pos));
+        let sel = if e.shift_key() && self.has_focus() {
+            let anchor = self.buf.selection().anchor;
+            Selection::new(anchor, if anchor <= start { end } else { start })
+        } else {
+            Selection::caret(caret)
+        };
+        self.buf.set_selection(sel);
         self.render();
         self.focus();
         self.scroll_to_caret();

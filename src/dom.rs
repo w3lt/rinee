@@ -123,10 +123,11 @@ impl Map<'_> {
         self.root.contains(Some(&w)).then_some(w)
     }
 
-    /// Where the caret goes to edit the widget `node` is in, if any.
-    pub fn widget_caret(&self, node: &Node) -> Option<usize> {
+    /// The widget `node` is in, if any: the source range it stands for, and
+    /// where in it the caret goes to edit it.
+    pub fn widget(&self, node: &Node) -> Option<((usize, usize), usize)> {
         let w = self.widget_of(node)?;
-        Some(self.block_base(&w)? + attr_usize(&w, "data-wc")?)
+        Some((self.element_range(&w)?, self.block_base(&w)? + attr_usize(&w, "data-wc")?))
     }
 
     /// Maps a DOM position inside the editor to a source offset.
