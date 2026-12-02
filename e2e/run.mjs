@@ -1121,6 +1121,14 @@ try {
     await clickIn(".w.math");
   }, "$drawn‸$![a](shown.png){width=50%} $drawn$");
   await test("shift-clicking a formula selects up to where it is edited", "a‸bc $drawn$ def", () => clickIn(".w.math", { modifiers: 8 }), "a|bc $drawn|$ def");
+  // The view follows the selection's moving end, not its other end below.
+  const below = "$drawn$ top\n\n" + "p\n\n".repeat(60) + "End";
+  await test("a formula shift-clicked far above the caret stays in view", below + "‸", async () => {
+    await shown(".w.math");
+    await evaluate("document.querySelector('.editor').parentElement.scrollTop = 0");
+    await clickIn(".w.math", { modifiers: 8 });
+    await inView("document.querySelector('.mathsrc')");
+  }, below.replace("$ top", "‸$ top") + "‸");
   await test("shift-clicking a formula from outside the editor only edits it", "a‸bc $drawn$ def", async () => {
     await evaluate("document.activeElement.blur()");
     await clickIn(".w.math", { modifiers: 8 });

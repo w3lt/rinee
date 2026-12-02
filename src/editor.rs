@@ -1894,14 +1894,18 @@ fn dom_selection() -> Option<DomSelection> {
     Some((s.anchor_node()?, s.anchor_offset(), s.focus_node()?, s.focus_offset()))
 }
 
-/// Where the caret is on screen. Blocks the editor just created measure
-/// at their placeholder height until the next frame, so read this then.
+/// Where the caret is on screen: the selection's moving end, not all of
+/// it. Blocks the editor just created measure at their placeholder height
+/// until the next frame, so read this then.
 pub fn caret_rect() -> Option<web_sys::DomRect> {
-    let s = web_sys::window()?.get_selection().ok()??;
-    let range = s.get_range_at(0).ok()?;
+    let window = web_sys::window()?;
+    let s = window.get_selection().ok()??;
+    let node = s.focus_node()?;
+    let range = window.document()?.create_range().ok()?;
+    range.set_start(&node, s.focus_offset()).ok()?;
+    range.collapse_with_to_start(true);
     let mut rect = range.get_bounding_client_rect();
     if rect.height() == 0.0
-        && let Some(node) = s.focus_node()
         && let Some(el) = node.dyn_ref::<Element>().cloned().or_else(|| node.parent_element())
     {
         rect = el.get_bounding_client_rect();
