@@ -899,7 +899,7 @@ try {
           return 2;
         }
         if (cmd === "export_pdf") return [];
-        if (cmd === "render_math") return args.math.trim() === "drawn" ? '<svg class="drawn"></svg>' : null;
+        if (cmd === "render_math") return args.math.includes("drawn") ? '<svg class="drawn"></svg>' : null;
         if (cmd === "print_pdf") return preset("printWarnings", []);
         if (cmd === "documents_under") return window.__under ?? [];
         if (cmd === "images_under") return window.__images ?? [];
@@ -1060,6 +1060,58 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "quote" })`);
     await sleep(30);
   }, "quo|ted");
+
+  console.log("clicking rendered elements");
+  // A real press and release at the viewport point `at(r)` gives for the
+  // rect `r` of the `i`th element matching `sel`, once it is shown.
+  const clickIn = async (sel, { i = 0, at = (r) => [r.left + r.width / 2, r.top + r.height / 2], modifiers = 0 } = {}) => {
+    const find = `document.querySelectorAll(${JSON.stringify(sel)})[${i}]`;
+    for (let n = 0; n < 50 && !(await evaluate(`!!${find}`)); n++) await sleep(20);
+    const r = await evaluate(`(() => { const r = ${find}.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; })()`);
+    const [x, y] = at(r);
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1, modifiers });
+    }
+    await sleep(50);
+  };
+  const selection = "Array.from(wasmBindings.rinee_selection()).join()";
+  await test("clicking a formula edits it, before its closing $", "Ở đây $drawn$ và 😀.‸", async () => {
+    await clickIn(".w.math");
+    await expectEq("document.querySelectorAll('.w.math').length", 0);
+    await type("x");
+  }, "Ở đây $drawnx‸$ và 😀.");
+  await test("a formula is edited the same wherever it is clicked", "$drawn$ end‸", async () => {
+    await clickIn(".w.math", { at: (r) => [r.left + 1, r.top + 1] });
+    await expectEq(selection, "6,6");
+    await evaluate("wasmBindings.rinee_select(11, 11)");
+    await clickIn(".w.math", { at: (r) => [r.right - 1, r.bottom - 1] });
+  }, "$drawn‸$ end");
+  await test("clicking a displayed formula edits the end of its last line", "Intro\n\n$$\ndrawn +\n  ∑ α\n$$\n\nEnd‸", async () => {
+    await clickIn(".w.math.display");
+    await type("!");
+  }, "Intro\n\n$$\ndrawn +\n  ∑ α!‸\n$$\n\nEnd");
+  await test("clicking an image edits its source, before its closing delimiter", "See ![a](shown.png){width=50%} ✓.‸", async () => {
+    await clickIn(".w.img img");
+    await expectEq("document.querySelectorAll('.w.img').length", 0);
+  }, "See ![a](shown.png){width=50%‸} ✓.");
+  await test("clicking a figure edits its source", "![Ảnh](shown.png)\n\nEnd‸", () => clickIn(".w.img img"), "![Ảnh](shown.png‸)\n\nEnd");
+  await test("of adjacent rendered elements, the one clicked is edited", "$drawn$![a](shown.png){width=50%} $drawn$‸", async () => {
+    await clickIn(".w.img img");
+    await expectEq(selection, "32,32");
+    await clickIn(".w.math", { i: 1 });
+    await expectEq(selection, "40,40");
+    await clickIn(".w.math");
+  }, "$drawn‸$![a](shown.png){width=50%} $drawn$");
+  await test("shift-clicking a formula selects up to where it is edited", "a‸bc $drawn$ def", () => clickIn(".w.math", { modifiers: 8 }), "a|bc $drawn|$ def");
+  await test("clicking a table edits its source, at its end", "| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd‸", () => clickIn(".w.table td"), "| a | b |\n|---|---|\n| 1 | 2 |‸\n\nEnd");
+  await test("⌘-clicking a link in a table still opens it", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", async () => {
+    await evaluate("__calls.length = 0");
+    await clickIn(".w.table [data-href]", { modifiers: process.platform === "darwin" ? 4 : 2 });
+    await expectEq(calls("open_url"), "open_url");
+  }, "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸");
+  await test("clicking text beside a formula still goes where it is clicked", "‸$drawn$ tail\n\nEnd", async () => {
+    await clickIn(".editor .b", { at: (r) => [r.right - 2, r.top + r.height / 2] });
+  }, "$drawn$ tail‸\n\nEnd");
 
   console.log("recovery");
   await test("unsaved work is copied for recovery after a pause", "draft|", async () => {

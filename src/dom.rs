@@ -3,8 +3,9 @@
 //! The view (see `rinee_core::html`) puts every source byte in a leaf run
 //! `<span data-o>` (offset relative to its block) inside a top-level block
 //! `<div class="b">`, and
-//! replaces some ranges with widgets carrying `data-ws`/`data-we`. DOM
-//! offsets count UTF-16 code units; source offsets count UTF-8 bytes.
+//! replaces some ranges with widgets carrying `data-ws`/`data-we`, and
+//! `data-wc` where the caret goes to edit one. DOM offsets count UTF-16
+//! code units; source offsets count UTF-8 bytes.
 
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
@@ -120,6 +121,12 @@ impl Map<'_> {
         let el = if let Some(e) = node.dyn_ref::<Element>() { e.clone() } else { node.parent_element()? };
         let w = el.closest("[data-ws]").ok()??;
         self.root.contains(Some(&w)).then_some(w)
+    }
+
+    /// Where the caret goes to edit the widget `node` is in, if any.
+    pub fn widget_caret(&self, node: &Node) -> Option<usize> {
+        let w = self.widget_of(node)?;
+        Some(self.block_base(&w)? + attr_usize(&w, "data-wc")?)
     }
 
     /// Maps a DOM position inside the editor to a source offset.

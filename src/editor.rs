@@ -1540,6 +1540,28 @@ impl Editor {
         self.notify_selection();
     }
 
+    fn on_pointer_down(&mut self, e: &MouseEvent) {
+        self.pointer_down = true;
+        self.key_moved = false;
+        self.dragging = None;
+        // The browser puts no caret in a widget (a formula, an image, a
+        // table): a plain press on one puts it where its source is edited,
+        // which shows that source; with shift, the selection extends there.
+        // ⌘-click keeps its meaning (it follows a link in a table), and
+        // text being composed stays where it is.
+        if e.button() != 0 || e.meta_key() || e.ctrl_key() || self.composing.is_some() {
+            return;
+        }
+        let Some(target) = e.target().and_then(|t| t.dyn_into::<Node>().ok()) else { return };
+        let (starts, root) = self.map();
+        let Some(pos) = (dom::Map { root, blocks: &self.elems, starts: &starts }).widget_caret(&target) else { return };
+        e.prevent_default();
+        let anchor = if e.shift_key() { self.buf.selection().anchor } else { pos };
+        self.buf.set_selection(Selection::new(anchor, pos));
+        self.render();
+        self.focus();
+    }
+
     fn on_pointer_up(&mut self) {
         self.pointer_down = false;
         if self.sync_selection() && (self.render() || self.selection_resolved) {
@@ -1832,13 +1854,7 @@ fn install_listeners(ed: &Handle) {
     let me = w.clone();
     listen(&root, "keydown", move |e: KeyboardEvent| with(&me, |ed| ed.on_keydown(&e)));
     let me = w.clone();
-    listen(&root, "mousedown", move |_: MouseEvent| {
-        with(&me, |ed| {
-            ed.pointer_down = true;
-            ed.key_moved = false;
-            ed.dragging = None;
-        })
-    });
+    listen(&root, "mousedown", move |e: MouseEvent| with(&me, |ed| ed.on_pointer_down(&e)));
     let me = w.clone();
     listen(&doc, "mouseup", move |_: MouseEvent| with(&me, |ed| ed.on_pointer_up()));
     let me = w.clone();
