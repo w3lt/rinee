@@ -1573,7 +1573,10 @@ impl Editor {
         };
         self.buf.set_selection(sel);
         self.render();
-        self.focus();
+        // The press's own focusing was prevented. Placed first, the
+        // selection is what focusing keeps, with no old caret to scroll to.
+        self.apply_selection();
+        let _ = self.root.focus();
         // Only if out of view: a click doesn't centre in typewriter mode.
         if let Some(rect) = caret_rect() {
             self.scroll_into_view(rect, false);
