@@ -1153,6 +1153,16 @@ try {
     await clickIn(".w.math");
     await expectEq("document.querySelectorAll('.completion').length", 0);
   }, "# Intro {#sec-intro}\n\n$drawn‸$\n\nSee @ref(s)");
+  // A selection's moving end on a blank line measures nothing: the view
+  // follows that end's line, not the selection's other end below.
+  const blanks = "top\n\n\n\n" + "p\n\n".repeat(60) + "End";
+  await test("extending a selection up to a blank line keeps that line in view", blanks + "‸", async () => {
+    await evaluate(`wasmBindings.rinee_select(${Buffer.byteLength(blanks)}, 6)`);
+    await evaluate("document.querySelector('.editor').parentElement.scrollTop = 0");
+    await key("ArrowUp", { shift: true });
+    await sleep(50);
+    await inView("document.querySelectorAll('.editor .b.blank')[1]");
+  }, blanks.replace("\n\n\n\np", "\n\n‸\n\np") + "‸");
   await test("clicking a table edits its source, at its end", "| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd‸", () => clickIn(".w.table td"), "| a | b |\n|---|---|\n| 1 | 2 |‸\n\nEnd");
   await test("⌘-clicking a link in a table still opens it", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", async () => {
     await evaluate("__calls.length = 0");

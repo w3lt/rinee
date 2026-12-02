@@ -1910,9 +1910,10 @@ fn dom_selection() -> Option<DomSelection> {
 }
 
 /// Where the caret is on screen: the selection's moving end, not all of
-/// it, unless that end has no size (between elements); then the selection,
-/// or what holds it. Blocks the editor just created measure at their
-/// placeholder height until the next frame, so read this then.
+/// it. Where that end measures nothing (on a blank line, between
+/// elements), the selection's line at that end; failing that, what holds
+/// it. Blocks the editor just created measure at their placeholder height
+/// until the next frame, so read this then.
 pub fn caret_rect() -> Option<web_sys::DomRect> {
     let window = web_sys::window()?;
     let s = window.get_selection().ok()??;
@@ -1921,8 +1922,15 @@ pub fn caret_rect() -> Option<web_sys::DomRect> {
     caret.set_start(&node, s.focus_offset()).ok()?;
     caret.collapse_with_to_start(true);
     let mut rect = caret.get_bounding_client_rect();
-    if rect.height() == 0.0 {
-        rect = s.get_range_at(0).ok()?.get_bounding_client_rect();
+    let range = s.get_range_at(0).ok()?;
+    if rect.height() == 0.0
+        && let Some(lines) = range.get_client_rects()
+        && lines.length() > 0
+    {
+        let at_start =
+            range.start_container().ok().as_ref() == Some(&node) && range.start_offset().ok() == Some(s.focus_offset());
+        let line = if at_start { lines.get(0) } else { lines.get(lines.length() - 1) };
+        rect = line.unwrap_or(rect);
     }
     if rect.height() == 0.0
         && let Some(el) = node.dyn_ref::<Element>().cloned().or_else(|| node.parent_element())
