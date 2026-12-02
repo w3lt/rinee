@@ -1570,13 +1570,13 @@ impl Editor {
         }
         let Some(target) = e.target().and_then(|t| t.dyn_into::<Node>().ok()) else { return };
         let (starts, root) = self.map();
-        let Some(((start, end), caret)) = (dom::Map { root, blocks: &self.elems, starts: &starts }).widget(&target)
-        else {
-            return;
-        };
+        let extend = e.shift_key() && self.has_focus();
+        // Extending takes all of what shows, a table with the formula in it.
+        let map = dom::Map { root, blocks: &self.elems, starts: &starts };
+        let Some(((start, end), caret)) = map.widget(&target, extend) else { return };
         e.prevent_default();
         self.widget_pressed = true;
-        let sel = if e.shift_key() && self.has_focus() {
+        let sel = if extend {
             let anchor = self.buf.selection().anchor;
             Selection::new(anchor, if anchor <= start { end } else { start })
         } else {

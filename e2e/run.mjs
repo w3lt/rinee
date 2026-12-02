@@ -1133,6 +1133,7 @@ try {
     await clickIn(".w.math", { modifiers: 8 });
     await inView("document.querySelector('.mathsrc')");
   }, "‸" + below + "‸");
+  await test("shift-clicking a formula in a table selects all of the table", "a‸bc\n\n| a | $drawn$ |\n|---|---|\n| 1 | 2 |\n\nEnd", () => clickIn(".w.table .w.math", { modifiers: 8 }), "a‸bc\n\n| a | $drawn$ |\n|---|---|\n| 1 | 2 |‸\n\nEnd");
   await test("shift-clicking a formula from outside the editor only edits it", "a‸bc $drawn$ def", async () => {
     await evaluate("document.activeElement.blur()");
     await clickIn(".w.math", { modifiers: 8 });

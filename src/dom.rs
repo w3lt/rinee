@@ -123,10 +123,14 @@ impl Map<'_> {
         self.root.contains(Some(&w)).then_some(w)
     }
 
-    /// The widget `node` is in, if any: the source range it stands for, and
-    /// where in it the caret goes to edit it.
-    pub fn widget(&self, node: &Node) -> Option<((usize, usize), usize)> {
-        let w = self.widget_of(node)?;
+    /// The widget `node` is in, if any (with `outer`, the outermost, as a
+    /// table holding a formula): the source range it stands for, and where
+    /// in it the caret goes to edit it.
+    pub fn widget(&self, node: &Node, outer: bool) -> Option<((usize, usize), usize)> {
+        let mut w = self.widget_of(node)?;
+        while outer && let Some(o) = w.parent_node().and_then(|p| self.widget_of(&p)) {
+            w = o;
+        }
         Some((self.element_range(&w)?, self.block_base(&w)? + attr_usize(&w, "data-wc")?))
     }
 
