@@ -1928,13 +1928,14 @@ pub fn caret_rect() -> Option<web_sys::DomRect> {
     caret.set_start(&node, s.focus_offset()).ok()?;
     caret.collapse_with_to_start(true);
     let mut rect = caret.get_bounding_client_rect();
-    let range = s.get_range_at(0).ok()?;
     if rect.height() == 0.0
-        && let Some(lines) = range.get_client_rects()
+        && let Some(lines) = s.get_range_at(0).ok()?.get_client_rects()
         && lines.length() > 0
     {
-        let at_start =
-            range.start_container().ok().as_ref() == Some(&node) && range.start_offset().ok() == Some(s.focus_offset());
+        // The moving end is the selection's start if the anchor is after it.
+        let anchor = window.document()?.create_range().ok()?;
+        anchor.set_start(&s.anchor_node()?, s.anchor_offset()).ok()?;
+        let at_start = anchor.compare_boundary_points(web_sys::Range::START_TO_START, &caret).ok() == Some(1);
         let line = if at_start { lines.get(0) } else { lines.get(lines.length() - 1) };
         rect = line.unwrap_or(rect);
     }
