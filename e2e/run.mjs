@@ -1062,11 +1062,17 @@ try {
   }, "quo|ted");
 
   console.log("clicking rendered elements");
+  // Waits up to a second for the `i`th element matching `sel` (a formula is
+  // drawn once typeset); returns an expression for it.
+  const shown = async (sel, i = 0) => {
+    const find = `document.querySelectorAll(${JSON.stringify(sel)})[${i}]`;
+    for (let n = 0; n < 50 && !(await evaluate(`!!${find}`)); n++) await sleep(20);
+    return find;
+  };
   // A real press and release at the viewport point `at(r)` gives for the
   // rect `r` of the `i`th element matching `sel`, once it is shown.
   const clickIn = async (sel, { i = 0, at = (r) => [r.left + r.width / 2, r.top + r.height / 2], modifiers = 0 } = {}) => {
-    const find = `document.querySelectorAll(${JSON.stringify(sel)})[${i}]`;
-    for (let n = 0; n < 50 && !(await evaluate(`!!${find}`)); n++) await sleep(20);
+    const find = await shown(sel, i);
     const r = await evaluate(`(() => { const r = ${find}.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; })()`);
     const [x, y] = at(r);
     for (const type of ["mousePressed", "mouseReleased"]) {
@@ -1109,8 +1115,10 @@ try {
     await clickIn(".w.table [data-href]", { modifiers: process.platform === "darwin" ? 4 : 2 });
     await expectEq(calls("open_url"), "open_url");
   }, "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸");
-  await test("clicking text beside a formula still goes where it is clicked", "‸$drawn$ tail\n\nEnd", async () => {
+  await test("clicking text beside a formula still goes where it is clicked", "$drawn$ tail\n\nEnd‸", async () => {
+    await shown(".w.math");
     await clickIn(".editor .b", { at: (r) => [r.right - 2, r.top + r.height / 2] });
+    await expectEq("document.querySelectorAll('.w.math').length", 1);
   }, "$drawn$ tail‸\n\nEnd");
 
   console.log("recovery");
