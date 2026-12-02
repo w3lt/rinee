@@ -427,9 +427,9 @@ impl Renderer<'_> {
                 match svg {
                     Some(svg) => {
                         // Before the closing `$$`: at the end of the formula's last
-                        // line, or, with none, at the start of the closing line.
-                        let closing = self.src[b.span.clone()].rfind('\n').map_or(b.span.end, |n| b.span.start + n + 1);
-                        let caret = lines.last().map_or(closing, |l| l.end);
+                        // line, or, with none, at that `$$` (past a quote's `> `).
+                        let closing = self.src[b.span.clone()].rfind("$$").filter(|&n| n > 0).map(|n| b.span.start + n);
+                        let caret = lines.last().map(|l| l.end).or(closing).unwrap_or(b.span.end);
                         self.widget_open("span", "math display", &b.span, caret);
                         self.out.push_str(&svg);
                         self.out.push_str("</span>");
@@ -1287,7 +1287,7 @@ mod tests {
     #[test]
     fn widgets_are_edited_inside_their_closing_delimiter() {
         let src = "Inline $α + β$ and ![a](p.png){width=50%}.\n\n$$\nx =\n  ∑ y\n$$ {#eq}\n\n\
-                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$![d](q.png)\n\n$$\n$$ {#e}\n\nEnd";
+                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$![d](q.png)\n\n$$\n$$ {#e}\n\n> $$\n> $$\n\nEnd";
         // (start, caret) of each widget, nested ones too.
         let widgets = |sel: Range<usize>| {
             let mut out = Vec::new();
@@ -1310,7 +1310,7 @@ mod tests {
         assert_eq!(
             marked,
             "Inline $α + β‸$ and ![a](p.png){width=50%‸}.\n\n$$\nx =\n  ∑ y‸\n$$ {#eq}\n\n\
-             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$![d](q.png‸)\n\n$$\n‸$$ {#e}\n\nEnd"
+             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$![d](q.png‸)\n\n$$\n‸$$ {#e}\n\n> $$\n> ‸$$\n\nEnd"
         );
         // The caret there shows the source in place of the widget.
         for &(start, caret) in &away {
