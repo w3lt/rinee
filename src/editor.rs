@@ -1562,11 +1562,10 @@ impl Editor {
         if e.button() != 0 || e.meta_key() || e.ctrl_key() || self.composing.is_some() {
             return;
         }
-        // A double-click's next press lands on the source the first showed,
-        // maybe on a word moved under it: the caret stays where it was put.
-        if after_widget && e.detail() > 1 {
+        // A double-click's second press lands on the source the first
+        // showed, maybe on a word moved under it: the caret stays put.
+        if after_widget && e.detail() == 2 {
             e.prevent_default();
-            self.widget_pressed = true;
             return;
         }
         let Some(target) = e.target().and_then(|t| t.dyn_into::<Node>().ok()) else { return };

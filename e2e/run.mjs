@@ -1189,6 +1189,18 @@ try {
     await mouse("mouseReleased", 0);
     await sleep(50);
   }, "Intro\n\n$$\ndrawn +\n  ∑ α‸\n$$\n\nEnd");
+  // Only the press completing a double-click keeps the caret: a third
+  // selects the source's line, as on any text.
+  await test("a triple-click on a formula is a triple-click on its source", "Intro\n\n$$\ndrawn\n$$\n\nEnd‸", async () => {
+    const [x] = await clickIn(".w.math.display");
+    const at = await evaluate(`(() => { const r = document.querySelector('.b.mathblock').getBoundingClientRect(); return r.top + r.height / 2; })()`);
+    for (const clickCount of [2, 3]) {
+      for (const [type, buttons] of [["mousePressed", 1], ["mouseReleased", 0]]) {
+        await send("Input.dispatchMouseEvent", { type, x, y: at, button: "left", buttons, clickCount });
+      }
+    }
+    await sleep(50);
+  }, "Intro\n\n$$\n‸drawn\n‸$$\n\nEnd");
   await test("clicking a table edits its source, at its end", "| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd‸", () => clickIn(".w.table td"), "| a | b |\n|---|---|\n| 1 | 2 |‸\n\nEnd");
   await test("⌘-clicking a link in a table still opens it", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", async () => {
     await evaluate("__calls.length = 0");
