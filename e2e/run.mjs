@@ -1163,6 +1163,22 @@ try {
     await sleep(50);
     await inView("document.querySelectorAll('.editor .b.blank')[1]");
   }, blanks.replace("\n\n\n\np", "\n\n‸\n\np") + "‸");
+  // As a click on text, a click on a formula in view leaves it where it is.
+  const amid = "p\n\n".repeat(40) + "$drawn$ here\n\n" + "p\n\n".repeat(100) + "End";
+  await test("in typewriter mode a formula clicked in view stays where it is", amid + "‸", async () => {
+    const typewriter = () => evaluate(`__listeners["menu"][0]({ payload: "toggle_typewriter_mode" })`);
+    const fromTop = (find) => `${find}.getBoundingClientRect().top - document.querySelector('.editor').parentElement.getBoundingClientRect().top`;
+    await typewriter();
+    try {
+      const find = await shown(".w.math");
+      await evaluate(`document.querySelector('.editor').parentElement.scrollTop += ${fromTop(find)} - 100`);
+      await clickIn(".w.math");
+      const at = await evaluate(fromTop("document.querySelector('.mathsrc')"));
+      if (Math.abs(at - 100) > 10) throw new Error(`the formula moved to ${at}px from the top`);
+    } finally {
+      await typewriter();
+    }
+  }, amid.replace("$ here", "‸$ here"));
   await test("clicking a table edits its source, at its end", "| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd‸", () => clickIn(".w.table td"), "| a | b |\n|---|---|\n| 1 | 2 |‸\n\nEnd");
   await test("⌘-clicking a link in a table still opens it", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", async () => {
     await evaluate("__calls.length = 0");

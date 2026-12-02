@@ -720,7 +720,7 @@ impl Editor {
         }
         self.render();
         if let Some(range) = self.search.as_ref().and_then(|s| self.dom_range(s.matches[s.current?].clone())) {
-            self.scroll_into_view(range.get_bounding_client_rect());
+            self.scroll_into_view(range.get_bounding_client_rect(), self.typewriter);
         }
         self.notify();
     }
@@ -1144,7 +1144,7 @@ impl Editor {
 
     fn scroll_to_caret(&self) {
         if let Some(rect) = caret_rect() {
-            self.scroll_into_view(rect);
+            self.scroll_into_view(rect, self.typewriter);
         }
     }
 
@@ -1281,11 +1281,11 @@ impl Editor {
     }
 
     /// Scrolls the editor so `rect` is visible with some margin, or to the
-    /// middle in typewriter mode.
-    fn scroll_into_view(&self, rect: web_sys::DomRect) {
+    /// middle with `centre` (typewriter mode).
+    fn scroll_into_view(&self, rect: web_sys::DomRect, centre: bool) {
         let Some(scroller) = self.root.parent_element() else { return };
         let view = scroller.get_bounding_client_rect();
-        if self.typewriter {
+        if centre {
             let off = (rect.top() + rect.bottom()) / 2.0 - (view.top() + view.bottom()) / 2.0;
             scroller.set_scroll_top(scroller.scroll_top() + off as i32);
             return;
@@ -1550,8 +1550,8 @@ impl Editor {
         self.dragging = None;
         // The browser puts no caret in a widget (a formula, an image, a
         // table). A plain press on one puts the caret where its source is
-        // edited, which shows that source, and scrolls to it (the source can
-        // be taller); with shift, the editor's selection, if it has the
+        // edited, which shows that source, and keeps it in view (the source
+        // can be taller); with shift, the editor's selection, if it has the
         // focus, extends over all of the widget's source, so as not to split
         // its delimiters. ⌘-click keeps its meaning (it follows a link in a
         // table), and text being composed stays where it is.
@@ -1574,7 +1574,10 @@ impl Editor {
         self.buf.set_selection(sel);
         self.render();
         self.focus();
-        self.scroll_to_caret();
+        // Only if out of view: a click doesn't centre in typewriter mode.
+        if let Some(rect) = caret_rect() {
+            self.scroll_into_view(rect, false);
+        }
     }
 
     fn on_pointer_up(&mut self) {
