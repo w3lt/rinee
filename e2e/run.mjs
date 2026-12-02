@@ -1082,7 +1082,8 @@ try {
     if (!ok) throw new Error(`out of view: ${find}`);
   };
   // A real press and release at the viewport point `at(r)` gives for the
-  // rect `r` of the `i`th element matching `sel`, once it is shown.
+  // rect `r` of the `i`th element matching `sel`, once it is shown;
+  // returns the point.
   const clickIn = async (sel, { i = 0, at = (r) => [r.left + r.width / 2, r.top + r.height / 2], modifiers = 0 } = {}) => {
     const find = await shown(sel, i);
     const r = await evaluate(`(() => { const r = ${find}.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; })()`);
@@ -1093,6 +1094,7 @@ try {
     await sleep(30);
     await mouse("mouseReleased", 0);
     await sleep(50);
+    return [x, y];
   };
   const selection = "Array.from(wasmBindings.rinee_selection()).join()";
   await test("clicking a formula edits it, before its closing $", "Ở đây $drawn$ và 😀.‸", async () => {
@@ -1179,6 +1181,14 @@ try {
       await typewriter();
     }
   }, amid.replace("$ here", "‸$ here"));
+  await test("double-clicking a formula edits it, selecting nothing", "Intro\n\n$$\ndrawn +\n  ∑ α\n$$\n\nEnd‸", async () => {
+    const [x, y] = await clickIn(".w.math.display");
+    const mouse = (type, buttons) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 2 });
+    await mouse("mousePressed", 1);
+    await sleep(30);
+    await mouse("mouseReleased", 0);
+    await sleep(50);
+  }, "Intro\n\n$$\ndrawn +\n  ∑ α‸\n$$\n\nEnd");
   await test("clicking a table edits its source, at its end", "| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd‸", () => clickIn(".w.table td"), "| a | b |\n|---|---|\n| 1 | 2 |‸\n\nEnd");
   await test("⌘-clicking a link in a table still opens it", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", async () => {
     await evaluate("__calls.length = 0");

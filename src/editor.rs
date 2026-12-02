@@ -160,6 +160,8 @@ pub struct Editor {
     /// The selection when an IME composition started.
     composing: Option<Selection>,
     pointer_down: bool,
+    /// The last press was on a widget, and put the caret in its source.
+    widget_pressed: bool,
     /// The last selection sync moved a position across hidden syntax, so
     /// the DOM caret must be put back where the buffer says.
     selection_resolved: bool,
@@ -225,6 +227,7 @@ impl Editor {
                 saved_text: String::new(),
                 composing: None,
                 pointer_down: false,
+                widget_pressed: false,
                 selection_resolved: false,
                 key_moved: false,
                 dom_selection: Default::default(),
@@ -1555,7 +1558,15 @@ impl Editor {
         // focus, extends over all of the widget's source, so as not to split
         // its delimiters. ⌘-click keeps its meaning (it follows a link in a
         // table), and text being composed stays where it is.
+        let after_widget = std::mem::take(&mut self.widget_pressed);
         if e.button() != 0 || e.meta_key() || e.ctrl_key() || self.composing.is_some() {
+            return;
+        }
+        // A double-click's next press lands on the source the first showed,
+        // maybe on a word moved under it: the caret stays where it was put.
+        if after_widget && e.detail() > 1 {
+            e.prevent_default();
+            self.widget_pressed = true;
             return;
         }
         let Some(target) = e.target().and_then(|t| t.dyn_into::<Node>().ok()) else { return };
@@ -1565,6 +1576,7 @@ impl Editor {
             return;
         };
         e.prevent_default();
+        self.widget_pressed = true;
         let sel = if e.shift_key() && self.has_focus() {
             let anchor = self.buf.selection().anchor;
             Selection::new(anchor, if anchor <= start { end } else { start })
