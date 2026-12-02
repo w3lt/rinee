@@ -1583,6 +1583,7 @@ impl Editor {
             Selection::caret(caret)
         };
         self.buf.set_selection(sel);
+        self.close_stale_completion();
         self.render();
         // The press's own focusing was prevented. Placed first, the
         // selection is what focusing keeps, with no old caret to scroll to.
