@@ -10,7 +10,8 @@
 //! A few constructs are replaced by *widgets* while the caret is outside them
 //! (rendered math, images, tables). Widgets are `contenteditable=false` and
 //! carry `data-ws`/`data-we`: the source range they stand for, and `data-wc`:
-//! where in it the caret goes to edit it (just inside a closing delimiter).
+//! where in it the caret goes to edit it (just inside its closing delimiter,
+//! if it has one; else at its end).
 
 use std::fmt::Write as _;
 use std::ops::Range;
