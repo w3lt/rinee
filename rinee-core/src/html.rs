@@ -11,7 +11,8 @@
 //! (rendered math, images, tables). Widgets are `contenteditable=false` and
 //! carry `data-ws`/`data-we`: the source range they stand for, and `data-wc`:
 //! where in it the caret goes to edit it: just inside a formula's or an
-//! image's closing delimiter, at the end of a table or the reference list.
+//! image's closing delimiter, at the end of a table's last row or of the
+//! reference list.
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -570,7 +571,10 @@ impl Renderer<'_> {
     }
 
     fn table(&mut self, t: &Table, span: &Span, num: Option<&str>) {
-        self.widget_open("span", "table", span, span.end);
+        // At the end of its last row, before any caption.
+        let last = t.rows.last().unwrap_or(&t.header).last().map_or(span.end, |c| c.span.end);
+        let caret = self.src[last..span.end].find('\n').map_or(span.end, |n| last + n);
+        self.widget_open("span", "table", span, caret);
         self.out.push_str("<table>");
         let mut rows: Vec<&[Cell]> = vec![&t.header];
         rows.extend(t.rows.iter().map(Vec::as_slice));
@@ -1289,7 +1293,7 @@ mod tests {
     #[test]
     fn widgets_are_edited_inside_their_closing_delimiter() {
         let src = "Inline $α + β$ and ![a](p.png){width=50%}.\n\n$$\nx =\n  ∑ y\n$$ {#eq}\n\n\
-                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$![d](q.png)\n\n$$\n$$ {#e}\n\n> $$\n> $$\n\n$$\n$$ x $$\n\nEnd";
+                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$![d](q.png)\n\n$$\n$$ {#e}\n\n> $$\n> $$\n\n$$\n$$ x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
         // (start, caret) of each widget, nested ones too.
         let widgets = |sel: Range<usize>| {
             let mut out = Vec::new();
@@ -1312,7 +1316,7 @@ mod tests {
         assert_eq!(
             marked,
             "Inline $α + β‸$ and ![a](p.png){width=50%‸}.\n\n$$\nx =\n  ∑ y‸\n$$ {#eq}\n\n\
-             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$![d](q.png‸)\n\n$$\n‸$$ {#e}\n\n> $$\n> ‸$$\n\n$$\n‸$$ x $$\n\nEnd"
+             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$![d](q.png‸)\n\n$$\n‸$$ {#e}\n\n> $$\n> ‸$$\n\n$$\n‸$$ x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
         );
         // The caret there shows the source in place of the widget.
         for &(start, caret) in &away {
