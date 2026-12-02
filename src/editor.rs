@@ -1545,12 +1545,11 @@ impl Editor {
         self.key_moved = false;
         self.dragging = None;
         // The browser puts no caret in a widget (a formula, an image, a
-        // table): a plain press on one puts it where its source is edited,
-        // which shows that source; with shift, the selection extends there.
-        // The source can be taller than the widget, so the caret is scrolled
-        // to.
-        // ⌘-click keeps its meaning (it follows a link in a table), and
-        // text being composed stays where it is.
+        // table). A plain press on one puts the caret where its source is
+        // edited, which shows that source, and scrolls to it (the source can
+        // be taller); with shift, the editor's selection, if it has the
+        // focus, extends there. ⌘-click keeps its meaning (it follows a link
+        // in a table), and text being composed stays where it is.
         if e.button() != 0 || e.meta_key() || e.ctrl_key() || self.composing.is_some() {
             return;
         }
@@ -1558,7 +1557,7 @@ impl Editor {
         let (starts, root) = self.map();
         let Some(pos) = (dom::Map { root, blocks: &self.elems, starts: &starts }).widget_caret(&target) else { return };
         e.prevent_default();
-        let anchor = if e.shift_key() { self.buf.selection().anchor } else { pos };
+        let anchor = if e.shift_key() && self.has_focus() { self.buf.selection().anchor } else { pos };
         self.buf.set_selection(Selection::new(anchor, pos));
         self.render();
         self.focus();

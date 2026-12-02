@@ -1109,6 +1109,10 @@ try {
     await clickIn(".w.math");
   }, "$drawn‸$![a](shown.png){width=50%} $drawn$");
   await test("shift-clicking a formula selects up to where it is edited", "a‸bc $drawn$ def", () => clickIn(".w.math", { modifiers: 8 }), "a|bc $drawn|$ def");
+  await test("shift-clicking a formula from outside the editor only edits it", "a‸bc $drawn$ def", async () => {
+    await evaluate("document.activeElement.blur()");
+    await clickIn(".w.math", { modifiers: 8 });
+  }, "abc $drawn‸$ def");
   {
     // Drawn at the bottom of the view, a formula whose source is much
     // taller: the caret at its end is scrolled to.
