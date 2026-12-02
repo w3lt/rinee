@@ -1547,6 +1547,8 @@ impl Editor {
         // The browser puts no caret in a widget (a formula, an image, a
         // table): a plain press on one puts it where its source is edited,
         // which shows that source; with shift, the selection extends there.
+        // The source can be taller than the widget, so the caret is scrolled
+        // to.
         // ⌘-click keeps its meaning (it follows a link in a table), and
         // text being composed stays where it is.
         if e.button() != 0 || e.meta_key() || e.ctrl_key() || self.composing.is_some() {
@@ -1560,6 +1562,7 @@ impl Editor {
         self.buf.set_selection(Selection::new(anchor, pos));
         self.render();
         self.focus();
+        self.scroll_to_caret();
     }
 
     fn on_pointer_up(&mut self) {

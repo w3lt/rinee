@@ -1109,6 +1109,28 @@ try {
     await clickIn(".w.math");
   }, "$drawn‸$![a](shown.png){width=50%} $drawn$");
   await test("shift-clicking a formula selects up to where it is edited", "a‸bc $drawn$ def", () => clickIn(".w.math", { modifiers: 8 }), "a|bc $drawn|$ def");
+  {
+    // Drawn at the bottom of the view, a formula whose source is much
+    // taller: the caret at its end is scrolled to.
+    const lines = Array.from({ length: 40 }, (_, i) => `drawn${i}`).join("\n");
+    const text = "p\n\n".repeat(30) + `$$\n${lines}\n$$\n\nEnd`;
+    await load(text, text.length);
+    const find = await shown(".w.math.display");
+    await evaluate(`(() => {
+      const s = document.querySelector('.editor').parentElement;
+      s.scrollTop += ${find}.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom + 10;
+    })()`);
+    await clickIn(".w.math.display");
+    const inView = await evaluate(`(() => {
+      const r = getSelection().getRangeAt(0).getBoundingClientRect();
+      const v = document.querySelector('.editor').parentElement.getBoundingClientRect();
+      return r.top >= v.top && r.bottom <= v.bottom;
+    })()`);
+    const sel = await evaluate(selection);
+    const ok = inView && sel === `${text.indexOf("drawn39") + 7},${text.indexOf("drawn39") + 7}`;
+    results.push(ok);
+    console.log(ok ? "  ok  a formula clicked shows its source with the caret in view" : `FAIL  caret in view after a click (${inView}, ${sel})`);
+  }
   await test("clicking a table edits its source, at its end", "| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd‸", () => clickIn(".w.table td"), "| a | b |\n|---|---|\n| 1 | 2 |‸\n\nEnd");
   await test("⌘-clicking a link in a table still opens it", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", async () => {
     await evaluate("__calls.length = 0");
