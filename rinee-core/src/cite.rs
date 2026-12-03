@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use rinc::Analysis;
-use rinc::ast::{BlockKind, Document, Inline, InlineKind, Source, Value, ValueKind, each_block};
+use rinc::ast::{BlockKind, Inline, InlineKind, Source, Value, ValueKind, each_block};
 use rinc::sources::{CitationStyle, Locator, LocatorKind};
 
 /// What the style makes of a document's citations.
@@ -86,24 +86,6 @@ pub fn bibliography(analysis: &Analysis) -> Bibliography {
         })
         .collect();
     Bibliography { citations, entries }
-}
-
-/// The declared sources whose ids hold `prefix` (those starting with it
-/// first), each with its title: what typing a citation may complete.
-pub fn suggestions(doc: &Document, prefix: &str) -> Vec<(String, String)> {
-    let prefix = prefix.to_ascii_lowercase();
-    let mut found: Vec<(bool, String, String)> = Vec::new();
-    each_block(&doc.blocks, &mut |b| {
-        let BlockKind::Source(s) = &b.kind else { return };
-        let id = s.id.to_ascii_lowercase();
-        if s.id.is_empty() || !id.contains(&prefix) || found.iter().any(|f| f.1 == s.id) {
-            return;
-        }
-        let title = text_of(s, "title").map(|t| rinc::ast::plain_text(&t)).unwrap_or_default();
-        found.push((!id.starts_with(&prefix), s.id.clone(), title));
-    });
-    found.sort();
-    found.into_iter().map(|(_, id, title)| (id, title)).collect()
 }
 
 /// Where in a source a citation points, as IEEE writes it: `p. 12`,
@@ -419,15 +401,6 @@ mod tests {
         let analysis = rinc::analyze(src.as_str());
         let b = bibliography(&analysis);
         assert_eq!(b.citations[&src.find("@cite(knuth;").unwrap()], "[1, ch. 2], [3], [?]");
-    }
-
-    #[test]
-    fn sources_are_suggested_by_id() {
-        let analysis = rinc::analyze(SOURCES);
-        let doc = analysis.document();
-        let ids: Vec<String> = suggestions(doc, "a").into_iter().map(|(id, _)| id).collect();
-        assert_eq!(ids, ["a", "lamport"], "starting with it first");
-        assert_eq!(suggestions(doc, "knu"), [("knuth".to_owned(), "The TeXbook".to_owned())]);
     }
 
     #[test]

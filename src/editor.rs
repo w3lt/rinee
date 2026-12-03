@@ -71,14 +71,33 @@ pub struct CompletionStatus {
     pub selected: usize,
 }
 
-/// An open reference completion.
+/// An open completion.
 struct Completion {
     /// What it was offered for: accepting edits this state, or nothing.
     state: State,
-    /// The typed label, which accepting replaces.
+    /// The token around the caret, which accepting replaces.
     range: std::ops::Range<usize>,
-    items: Vec<(String, String)>,
+    /// The caret it was offered at.
+    caret: usize,
+    items: Vec<Offer>,
     selected: usize,
+}
+
+/// Something completion may write: as shown, and what accepting writes in
+/// place of the token, the caret `caret` bytes from its start after.
+#[derive(Clone, Debug)]
+struct Offer {
+    label: String,
+    detail: String,
+    insert: String,
+    caret: usize,
+}
+
+impl Offer {
+    /// One of Rinee's own: its label is what it writes.
+    fn plain((label, detail): (String, String)) -> Offer {
+        Offer { caret: label.len(), insert: label.clone(), label, detail }
+    }
 }
 
 /// Where the open search stands: the current match (0-based) of how many.
@@ -818,8 +837,10 @@ impl Editor {
             self.section.set(section);
             let selected_words = self.selected_word_count();
             self.selected_words.set(selected_words);
-            let completion =
-                self.completion.as_ref().map(|c| CompletionStatus { items: c.items.clone(), selected: c.selected });
+            let completion = self.completion.as_ref().map(|c| CompletionStatus {
+                items: c.items.iter().map(|o| (o.label.clone(), o.detail.clone())).collect(),
+                selected: c.selected,
+            });
             let diagnostics = self.all_diagnostics();
             let errors = diagnostics.iter().filter(|d| d.is_error()).count();
             f(Status {
@@ -1224,52 +1245,69 @@ impl Editor {
             (Some(dir), Some((_, images))) => self.fetch_nearby(dir, images),
             _ => self.nearby = None,
         }
-        let text = st.text();
-        let found = sel.is_empty().then(|| {
-            let reference = edit::reference_prefix(text, st.analysis().document(), sel.head).map(|r| {
-                let items = refs::suggestions(&st.snapshot().presentation().numbering.targets, &text[r.clone()]);
-                (r, items)
-            });
-            // After `](#`, the headings a link can go to.
-            reference
-                .or_else(|| {
-                    let r = edit::citation_prefix(text, st.analysis().document(), sel.head)?;
-                    Some((r.clone(), rinee_core::cite::suggestions(st.analysis().document(), &text[r])))
-                })
-                .or_else(|| {
-                    let r = edit::anchor_prefix(text, st.analysis().document(), sel.head)?;
-                    let items = outline::anchor_suggestions(st.analysis(), &text[r.clone()]);
-                    Some((r, items))
-                })
-                .or_else(|| {
-                    let (r, images) = edit::path_prefix(text, st.analysis().document(), sel.head)?;
-                    let (dir, listed, Some(paths)) = self.nearby.as_ref()? else { return None };
-                    if *listed != images {
-                        return None;
-                    }
-                    let others: Vec<String> =
-                        paths.iter().filter(|p| Some(p.as_str()) != self.path()).cloned().collect();
-                    Some((r.clone(), rinee_core::quick_open::link_suggestions(&text[r], &others, dir)))
-                })
-                .or_else(|| {
-                    let r = edit::fence_language_prefix(text, sel.head)?;
-                    Some((r.clone(), rinee_core::highlight::language_suggestions(&text[r])))
-                })
-                .or_else(|| {
-                    // Replaced, colon and all, by the emoji itself.
-                    let r = edit::emoji_prefix(text, st.analysis().document(), sel.head)?;
-                    Some((r.clone(), rinee_core::emoji::suggestions(&text[r.start + 1..r.end])))
-                })
-        });
-        self.completion = found.flatten().and_then(|(range, items)| {
-            let prefix = &st.text()[range.clone()];
-            // Nothing to offer, or the label is complete.
-            if items.is_empty() || items.iter().any(|(l, _)| l == prefix) {
-                return None;
+        if !sel.is_empty() {
+            self.completion = None;
+            return;
+        }
+        let found = match rinla::complete(st.analysis(), sel.head) {
+            // A place in Rin: what Rin accepts there, or nothing.
+            Ok(Some(c)) => {
+                let targets = &st.snapshot().presentation().numbering.targets;
+                let items = (c.items.into_iter())
+                    .map(|i| Offer {
+                        // A label reads as references to it do: "Table 2".
+                        detail: match i.kind {
+                            rinla::Kind::Label => targets.get(&i.label).map_or(i.detail, |t| t.text.clone()),
+                            _ => i.detail,
+                        },
+                        label: i.label,
+                        insert: i.insert,
+                        caret: i.caret,
+                    })
+                    .collect();
+                Some((c.range, items))
             }
-            let selected = self.completion.as_ref().filter(|c| c.range.start == range.start).map_or(0, |c| c.selected);
-            Some(Completion { state: st.clone(), selected: selected.min(items.len() - 1), range, items })
+            Ok(None) => self.own_completion(&st),
+            Err(e) => {
+                web_sys::console::error_1(&format!("completion at a caret outside the text: {e:?}").into());
+                None
+            }
+        };
+        self.completion = found.filter(|(_, items): &(_, Vec<Offer>)| !items.is_empty()).map(|(range, items)| {
+            let kept = self.completion.as_ref().filter(|c| c.range.start == range.start).map_or(0, |c| c.selected);
+            let selected = kept.min(items.len() - 1);
+            Completion { state: st.clone(), range, caret: sel.head, items, selected }
         });
+    }
+
+    /// Rinee's own completion, where Rin has none: an address's path, a
+    /// code fence's language, an emoji's shortcode. Nothing once what is
+    /// typed is complete.
+    fn own_completion(&self, st: &State) -> Option<(std::ops::Range<usize>, Vec<Offer>)> {
+        let (text, doc, caret) = (st.text(), st.analysis().document(), st.selection().head);
+        let found = edit::path_prefix(text, doc, caret)
+            .and_then(|(r, images)| {
+                let (dir, listed, Some(paths)) = self.nearby.as_ref()? else { return None };
+                if *listed != images {
+                    return None;
+                }
+                let others: Vec<String> = paths.iter().filter(|p| Some(p.as_str()) != self.path()).cloned().collect();
+                Some((r.clone(), rinee_core::quick_open::link_suggestions(&text[r], &others, dir)))
+            })
+            .or_else(|| {
+                let r = edit::fence_language_prefix(text, caret)?;
+                Some((r.clone(), rinee_core::highlight::language_suggestions(&text[r])))
+            })
+            .or_else(|| {
+                // Replaced, colon and all, by the emoji itself.
+                let r = edit::emoji_prefix(text, doc, caret)?;
+                Some((r.clone(), rinee_core::emoji::suggestions(&text[r.start + 1..r.end])))
+            })?;
+        let (range, items) = found;
+        if items.iter().any(|(l, _)| *l == text[range.clone()]) {
+            return None;
+        }
+        Some((range, items.into_iter().map(Offer::plain).collect()))
     }
 
     /// Lists the documents (or pictures) under `dir` for address
@@ -1299,12 +1337,19 @@ impl Editor {
         });
     }
 
-    /// Completes the reference being typed with suggestion `i`.
+    /// Writes suggestion `i` of the open completion, as a change of the
+    /// state it was offered for; then offers what may follow (the sources,
+    /// after `@cite(`).
     pub fn accept_completion(&mut self, i: usize) {
         let Some(c) = self.completion.take() else { return };
-        let Some((label, _)) = c.items.get(i) else { return };
-        let e = edit::replace(&c.state, c.range, label);
-        match self.session.commit(e.change, e.kind) {
+        let Some(offer) = c.items.get(i) else { return };
+        let edit = Replace { range: c.range.clone(), text: offer.insert.clone() };
+        let after = Selection::caret(c.range.start + offer.caret);
+        let Ok(change) = Change::at(&c.state, vec![edit], after) else {
+            web_sys::console::error_1(&"completion out of its text".into());
+            return;
+        };
+        match self.session.commit(change, EditKind::Other) {
             Ok(done) => {
                 self.published(&done.old, &done.new);
             }
@@ -1321,6 +1366,7 @@ impl Editor {
         }
         self.render();
         self.apply_selection();
+        self.update_completion();
         self.notify();
         self.focus();
     }
@@ -1633,7 +1679,7 @@ impl Editor {
     /// Moving away from the reference being typed closes its completion.
     fn close_stale_completion(&mut self) {
         let sel = self.state().selection();
-        if self.completion.as_ref().is_some_and(|c| !sel.is_empty() || sel.head != c.range.end) {
+        if self.completion.as_ref().is_some_and(|c| !sel.is_empty() || sel.head != c.caret) {
             self.close_completion();
         }
     }

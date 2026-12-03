@@ -157,6 +157,20 @@ fn links_offer_headings() {
 }
 
 #[test]
+fn only_where_rin_reads_the_command() {
+    assert_eq!(offered("(@ref(fig‸))"), Some(Vec::new()), "a reference, with no labels to offer");
+    assert_eq!(offered("mail a@ref(b‸"), None);
+    assert_eq!(offered("a@cite(b‸"), None);
+    assert_eq!(offered("See (tbl‸"), None);
+    assert_eq!(offered("See @cite(a) and b‸"), None);
+    assert_eq!(offered("$$\n@ref(x‸\n$$"), None);
+    assert_eq!(offered("```\n@cite(x‸\n```"), None);
+    assert_eq!(offered("See [it](https://x.org/#a‸"), None);
+    assert_eq!(offered("See [it](#a b‸"), None);
+    assert_eq!(offered("```\n[a](#x‸\n```"), None);
+}
+
+#[test]
 fn a_caret_outside_the_text_is_an_error() {
     let a = rinc::analyze("é");
     assert_eq!(complete(&a, 3), Err(CaretError::PastEnd));

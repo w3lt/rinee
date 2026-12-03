@@ -1117,38 +1117,6 @@ pub fn document_info(st: &State, date: &str) -> Edit {
     buf.edit(st)
 }
 
-/// The label being typed after an `@ref(` that ends at `caret` (empty
-/// right after the parenthesis), outside code and math: where completing a
-/// reference would put the label.
-pub fn reference_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usize>> {
-    if matches!(context(&doc.blocks, caret), Some(Ctx::Code | Ctx::Math)) {
-        return None;
-    }
-    let b = src.as_bytes();
-    let start = caret - b[..caret].iter().rev().take_while(|&&c| rinc::inline::is_label_byte(c)).count();
-    let at = src[..start].strip_suffix("@ref(")?.len();
-    // Like the parser: a command starts a word (not a mail address).
-    let before = src[..at].chars().next_back();
-    before.is_none_or(|c| !c.is_alphanumeric() && c != '_').then_some(start..caret)
-}
-
-/// The source id being typed that ends at `caret`, right after `@cite(` or
-/// a `;` in one (empty right after them), outside code and math: where
-/// completing a citation would put the id.
-pub fn citation_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usize>> {
-    if matches!(context(&doc.blocks, caret), Some(Ctx::Code | Ctx::Math)) {
-        return None;
-    }
-    let b = src.as_bytes();
-    let start = caret - b[..caret].iter().rev().take_while(|&&c| rinc::inline::is_label_byte(c)).count();
-    let line = &src[src[..start].rfind('\n').map_or(0, |i| i + 1)..start];
-    let open = line.rfind("@cite(")?;
-    let inside = line[open + "@cite(".len()..].trim_end_matches(' ');
-    let before = line[..open].chars().next_back();
-    let after_word = before.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    (!after_word && !inside.contains(')') && (inside.is_empty() || inside.ends_with(';'))).then_some(start..caret)
-}
-
 /// The `:shortcode` being typed that ends at `caret`, colon included, at
 /// least two characters after the colon: where completing an emoji would
 /// go. Not in code, math or the front matter, nor after a letter or digit
@@ -1337,17 +1305,6 @@ pub fn kill_line(st: &State) -> (Edit, String) {
         buf.replace_with_selection(range, "", Selection::caret(start), EditKind::Other);
     }
     (buf.edit(st), killed)
-}
-
-/// The heading name being typed after `](#` that ends at `caret` (empty
-/// right after the `#`), outside code and math.
-pub fn anchor_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usize>> {
-    if matches!(context(&doc.blocks, caret), Some(Ctx::Code | Ctx::Math)) {
-        return None;
-    }
-    let typed = src[..caret].bytes().rev().take_while(|c| !b" \t\n()[]#".contains(c)).count();
-    let start = caret - typed;
-    src[..start].ends_with("](#").then_some(start..caret)
 }
 
 /// The language being named after a code fence (```` ``` ```` or `~~~`)
@@ -2405,55 +2362,6 @@ mod tests {
         let analysis = rinc::analyze(buf.text());
         let doc = analysis.document();
         assert_eq!(doc.front_matter.as_ref().unwrap().get("date"), Some("2026-11-27"));
-    }
-
-    #[test]
-    fn finds_the_heading_name_being_typed() {
-        let at = |t: &str| {
-            let c = t.find('|').unwrap();
-            let src = t.replacen('|', "", 1);
-            anchor_prefix(&src, rinc::analyze(src.as_str()).document(), c).map(|r| src[r].to_owned())
-        };
-        assert_eq!(at("See [it](#|").as_deref(), Some(""));
-        assert_eq!(at("See [it](#next-st|)").as_deref(), Some("next-st"));
-        assert_eq!(at("See [it](https://x.org/#a|"), None);
-        assert_eq!(at("See (#a|"), None);
-        assert_eq!(at("See [it](#a b|"), None);
-        assert_eq!(at("```\n[a](#x|\n```"), None);
-    }
-
-    #[test]
-    fn finds_the_reference_being_typed() {
-        let at = |t: &str| {
-            let c = t.find('|').unwrap();
-            let src = t.replacen('|', "", 1);
-            reference_prefix(&src, rinc::analyze(src.as_str()).document(), c).map(|r| src[r].to_owned())
-        };
-        assert_eq!(at("See @ref(|)").as_deref(), Some(""));
-        assert_eq!(at("See @ref(tbl-sp|").as_deref(), Some("tbl-sp"));
-        assert_eq!(at("(@ref(fig|))").as_deref(), Some("fig"));
-        assert_eq!(at("See @tbl|"), None, "a reference is `@ref(label)`");
-        assert_eq!(at("mail a@ref(b|"), None);
-        assert_eq!(at("See (tbl|"), None);
-        assert_eq!(at("```\n@ref(x|\n```"), None);
-        assert_eq!(at("$$\n@ref(x|\n$$"), None);
-    }
-
-    #[test]
-    fn finds_the_source_being_cited() {
-        let at = |t: &str| {
-            let c = t.find('|').unwrap();
-            let src = t.replacen('|', "", 1);
-            citation_prefix(&src, rinc::analyze(src.as_str()).document(), c).map(|r| src[r].to_owned())
-        };
-        assert_eq!(at("See @cite(|)").as_deref(), Some(""));
-        assert_eq!(at("See @cite(knu|)").as_deref(), Some("knu"));
-        assert_eq!(at("See @cite(a; b|)").as_deref(), Some("b"));
-        assert_eq!(at("See @cite(a, page=\"1\"; |)").as_deref(), Some(""));
-        assert_eq!(at("See @cite(a, pa|)"), None, "an argument, not a source");
-        assert_eq!(at("See @cite(a) and b|"), None);
-        assert_eq!(at("a@cite(b|"), None);
-        assert_eq!(at("```\n@cite(x|\n```"), None);
     }
 
     #[test]

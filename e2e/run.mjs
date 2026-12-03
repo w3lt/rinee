@@ -506,7 +506,7 @@ try {
     if (Math.abs(gap - 4) > 1) throw new Error(`popup is ${gap}px below the caret`);
     await expectEq(
       "[...document.querySelectorAll('.completion li')].map(li => [...li.children].map(c => c.textContent).join(' ')).join(' / ')",
-      "tbl-speed Table 1 / eq-t Equation 1 / sec-intro Section 1",
+      "tbl-speed Table 1 / sec-intro Section 1 / eq-t Equation 1",
     );
     await key("Enter");
     await sleep(30);
@@ -522,6 +522,18 @@ try {
     );
     await key("Enter");
   }, citeDoc + "@cite(knuth‸)");
+  await test("typing @ci offers @cite; taking it opens the sources", citeDoc + "‸", async () => {
+    await type("@ci");
+    await sleep(80);
+    await expectEq("document.querySelector('.completion li .completion-label')?.textContent", "@cite");
+    await key("Enter");
+    await sleep(80);
+    await expectEq(
+      "[...document.querySelectorAll('.completion li')].map(li => [...li.children].map(c => c.textContent).join(' ')).join(' / ')",
+      "knuth The TeXbook / lamport LaTeX",
+    );
+    await key("Enter");
+  }, citeDoc + "@cite(knuth‸)");
   await test("arrows pick a suggestion, Escape closes", refDoc + "‸", async () => {
     await type("@ref(");
     await key("ArrowDown");
@@ -529,7 +541,7 @@ try {
     // The editor points a screen reader at the picked suggestion, and stops
     // once the list closes.
     const pointed = "(e => [e.getAttribute('aria-controls'), document.getElementById(e.getAttribute('aria-activedescendant'))?.firstElementChild?.textContent].join(','))(document.querySelector('.editor'))";
-    await expectEq(pointed, "completion-list,sec-intro");
+    await expectEq(pointed, "completion-list,tbl-speed");
     await key("Escape");
     await expectEq("document.querySelectorAll('.completion').length", 0);
     await expectEq(pointed, ",");
