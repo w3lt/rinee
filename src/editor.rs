@@ -11,7 +11,9 @@ use rinee_core::find::{self, FindOptions};
 use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
 use rinee_core::rinc::Color;
 use rinee_core::rinc::ast::InlineKind;
-use rinee_core::session::{Change, Edit, EditKind, Replace, Selection, Session, SessionId, Snapshot, State, Version};
+use rinee_core::session::{
+    Anchor, Change, Edit, EditKind, Rejected, Replace, Selection, Session, SessionId, Snapshot, State, Version,
+};
 use rinee_core::{outline, refs};
 use serde::Serialize;
 use std::sync::Arc;
@@ -34,7 +36,7 @@ pub struct Status {
     pub dirty: bool,
     pub path: Option<String>,
     pub find: FindStatus,
-    pub outline: Vec<outline::Entry>,
+    pub outline: Vec<Heading>,
     /// The outline entry of the section the caret is in.
     pub section: Option<usize>,
     /// Labels offered for the reference being typed.
@@ -44,6 +46,20 @@ pub struct Status {
     pub warnings: usize,
     /// The declared sources, for the Sources pane.
     pub sources: Vec<rinee_core::sources::Listed>,
+}
+
+/// An outline entry. Its places are anchors: they find the heading only in
+/// the text they were taken from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heading {
+    pub level: u8,
+    pub title: String,
+    /// The section number, when headings are numbered.
+    pub number: Option<String>,
+    /// Where the heading's line starts.
+    pub start: Anchor,
+    /// Where its text starts (after the `#` marks).
+    pub text_start: Anchor,
 }
 
 /// Labels offered while typing a reference, and where to show them.
@@ -56,6 +72,8 @@ pub struct CompletionStatus {
 
 /// An open reference completion.
 struct Completion {
+    /// What it was offered for: accepting edits this state, or nothing.
+    state: State,
     /// The typed label, which accepting replaces.
     range: std::ops::Range<usize>,
     items: Vec<(String, String)>,
@@ -151,8 +169,9 @@ pub struct Editor {
     nearby: Option<(String, bool, Option<Vec<String>>)>,
     doc_path: Option<String>,
     saved_text: String,
-    /// The selection when an IME composition started.
-    composing: Option<Selection>,
+    /// The state when an IME composition started: its text is committed,
+    /// once, as a change of that state.
+    composing: Option<State>,
     pointer_down: bool,
     /// The last press was on a widget, and put the caret in its source.
     widget_pressed: bool,
@@ -172,7 +191,8 @@ pub struct Editor {
     killed: String,
     /// The text last dragged from this editor, until the next press: in the
     /// app the window takes the drop, and reports it after the drag ends.
-    dragging: Option<std::ops::Range<usize>>,
+    /// The text being dragged out of this editor: where it starts and ends.
+    dragging: Option<(Anchor, Anchor)>,
     on_status: Option<Rc<dyn Fn(Status)>>,
     search: Option<Search>,
     /// Receives image files pasted into the document.
@@ -247,6 +267,13 @@ impl Editor {
     }
 
     /// Moves the caret to `pos` and scrolls its block to the top.
+    /// [`go_to`](Self::go_to) `at`, if it is of the current text.
+    pub fn go_to_anchor(&mut self, at: Anchor) {
+        if let Some(pos) = self.state().resolve(at) {
+            self.go_to(pos);
+        }
+    }
+
     pub fn go_to(&mut self, pos: usize) {
         self.session.set_selection(Selection::caret(pos));
         self.render();
@@ -552,9 +579,16 @@ impl Editor {
 
     /// Moves the section headed at `from` to before the heading at `to`, or
     /// to the end (`None`).
-    pub fn move_section_to(&mut self, from: usize, to: Option<usize>) {
-        let to = to.unwrap_or(self.state().text().len());
-        if self.apply_some(edit::move_section_to(&self.state(), from, to)) {
+    /// Moves the section whose heading starts at `from` to before the
+    /// heading at `to`, or to the end; nothing if either is of an older text.
+    pub fn move_section_to(&mut self, from: Anchor, to: Option<Anchor>) {
+        let st = self.state();
+        let to = match to {
+            Some(to) => st.resolve(to),
+            None => Some(st.text().len()),
+        };
+        let (Some(from), Some(to)) = (st.resolve(from), to) else { return };
+        if self.apply_some(edit::move_section_to(&st, from, to)) {
             self.after_edit();
             self.focus();
         }
@@ -759,7 +793,16 @@ impl Editor {
                 warnings: diagnostics.len() - errors,
                 completion,
                 selected_words,
-                outline,
+                outline: outline
+                    .iter()
+                    .map(|e| Heading {
+                        level: e.level,
+                        title: e.title.clone(),
+                        number: e.number.clone(),
+                        start: st.anchor(e.start),
+                        text_start: st.anchor(e.text_start),
+                    })
+                    .collect(),
                 section,
                 words: rinee_core::readable::word_count(&text),
                 chars: text.chars().filter(|&c| c != '\n').count(),
@@ -1186,7 +1229,7 @@ impl Editor {
                 return None;
             }
             let selected = self.completion.as_ref().filter(|c| c.range.start == range.start).map_or(0, |c| c.selected);
-            Some(Completion { selected: selected.min(items.len() - 1), range, items })
+            Some(Completion { state: st.clone(), selected: selected.min(items.len() - 1), range, items })
         });
     }
 
@@ -1221,7 +1264,22 @@ impl Editor {
     pub fn accept_completion(&mut self, i: usize) {
         let Some(c) = self.completion.take() else { return };
         let Some((label, _)) = c.items.get(i) else { return };
-        self.apply(edit::replace(&self.state(), c.range, label));
+        let e = edit::replace(&c.state, c.range, label);
+        match self.session.commit(e.change, e.kind) {
+            Ok(done) => {
+                self.published(&done.old, &done.new);
+            }
+            // The text changed since these were offered: offer again.
+            Err(Rejected::Stale) => {
+                self.update_completion();
+                self.notify();
+                return;
+            }
+            Err(why) => {
+                web_sys::console::error_1(&format!("completion not applied: {why:?}").into());
+                return;
+            }
+        }
         self.render();
         self.apply_selection();
         self.notify();
@@ -1382,16 +1440,22 @@ impl Editor {
 
     fn on_composition_start(&mut self) {
         self.sync_selection();
-        self.composing = Some(self.state().selection());
+        self.composing = Some(self.state());
     }
 
     fn commit_composition(&mut self, data: &str) {
-        let Some(sel) = self.composing.take() else { return };
+        let Some(st) = self.composing.take() else { return };
+        let sel = st.selection();
         // The browser edited the DOM during composition: rebuild what it touched.
         self.invalidate(sel.range().start, sel.range().end);
-        self.session.set_selection(sel);
         if !data.is_empty() || !sel.is_empty() {
-            self.apply(edit::replace(&self.state(), sel.range(), data));
+            let e = edit::replace(&st, sel.range(), data);
+            if let Err(why) = self.session.commit(e.change, e.kind).map(|c| self.published(&c.old, &c.new)) {
+                // The text changed while composing: what was composed was
+                // typed over another text, and is dropped.
+                web_sys::console::warn_1(&format!("composition not applied: {why:?}").into());
+                self.invalidate(0, usize::MAX);
+            }
         }
         self.after_edit();
     }
@@ -1667,8 +1731,13 @@ impl Editor {
     pub fn drop_text_at(&mut self, x: f64, y: f64, text: &str, copy: bool) {
         let dragging = self.dragging.take();
         let Some(to) = self.source_at_point(x, y) else { return };
+        let st = self.state();
         let e = match dragging {
-            Some(from) => edit::move_text(&self.state(), from, to, copy),
+            Some((start, end)) => {
+                // Dragged from an older text: it is not there to move.
+                let (Some(start), Some(end)) = (st.resolve(start), st.resolve(end)) else { return };
+                edit::move_text(&st, start..end, to, copy)
+            }
             None if !text.is_empty() => edit::drop_text(&self.state(), to, text),
             None => return,
         };
@@ -1905,8 +1974,9 @@ fn install_listeners(ed: &Handle) {
     listen(&root, "dragstart", move |_: web_sys::DragEvent| {
         with(&me, |ed| {
             ed.sync_selection();
-            let r = ed.state().selection().range();
-            ed.dragging = (!r.is_empty()).then_some(r);
+            let st = ed.state();
+            let r = st.selection().range();
+            ed.dragging = (!r.is_empty()).then(|| (st.anchor(r.start), st.anchor(r.end)));
         })
     });
     let me = w;

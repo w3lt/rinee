@@ -1692,12 +1692,18 @@ pub fn App() -> impl IntoView {
         });
     });
     apply_zoom(saved_zoom());
-    // Only changes to the headings or the current section redraw the outline.
-    let outline = Memo::new(move |_| ui.status.with(|s| s.outline.clone()));
+    // Only changes to the headings redraw the outline: an entry is drawn
+    // from its level, number and title, and its places are read from the
+    // status when it is clicked or dropped, so they are those of the text
+    // the editor has then.
+    let outline = Memo::new(move |_| {
+        ui.status.with(|s| s.outline.iter().map(|h| (h.level, h.number.clone(), h.title.clone())).collect::<Vec<_>>())
+    });
+    let heading = move |i: usize| ui.status.with_untracked(|s| s.outline.get(i).cloned());
     // Dragging an outline entry, with the mouse rather than HTML drag and
     // drop, which the window's file drop takes over on Windows: the section
-    // dragged and where the press began, and where it would land: before
-    // that heading, or at the end (`Some(None)`).
+    // dragged (its index) and where the press began, and where it would
+    // land: before that entry, or at the end (`Some(None)`).
     let dragging = RwSignal::new(None::<(usize, f64)>);
     let drop_at = RwSignal::new(None::<Option<usize>>);
     let _drag_move = window_event_listener(leptos::ev::mousemove, move |ev| {
@@ -1707,7 +1713,7 @@ pub fn App() -> impl IntoView {
         }
         let under = document().element_from_point(ev.client_x() as f32, ev.client_y() as f32);
         let target = under.and_then(|el| el.closest(".outline-item, .outline-end").ok().flatten());
-        drop_at.set(target.map(|el| el.get_attribute("data-start").and_then(|s| s.parse().ok())));
+        drop_at.set(target.map(|el| el.get_attribute("data-index").and_then(|s| s.parse().ok())));
     });
     let _drag_end = window_event_listener(leptos::ev::mouseup, move |_| {
         let (Some((from, _)), Some(to)) = (dragging.get_untracked(), drop_at.get_untracked()) else {
@@ -1716,8 +1722,16 @@ pub fn App() -> impl IntoView {
         };
         dragging.set(None);
         drop_at.set(None);
+        let Some(from) = heading(from) else { return };
+        let to = match to {
+            Some(i) => match heading(i) {
+                Some(h) => Some(h.start),
+                None => return,
+            },
+            None => None,
+        };
         if let Some(ed) = editor() {
-            ed.borrow_mut().move_section_to(from, to);
+            ed.borrow_mut().move_section_to(from.start, to);
         }
     });
     // The sidebars' widths, and the edge being dragged: that sidebar's
@@ -2065,27 +2079,29 @@ pub fn App() -> impl IntoView {
                             entries
                                 .into_iter()
                                 .enumerate()
-                                .map(|(i, e)| {
-                                    let pos = e.text_start;
-                                    let start = e.start;
-                                    let title = e.title.clone();
-                                    let indent = format!("padding-left:{}px", 10 + 14 * (usize::from(e.level).max(1) - 1));
+                                .map(|(i, (level, number, title))| {
+                                    let indent = format!("padding-left:{}px", 10 + 14 * (usize::from(level).max(1) - 1));
+                                    let tip = title.clone();
                                     view! {
-                                        <button class="outline-item" style=indent title=title data-start=start
+                                        <button class="outline-item" style=indent title=tip data-index=i
                                             class:current=move || section.get() == Some(i)
                                             aria-current=move || (section.get() == Some(i)).then_some("location")
                                             // As in the Files panel: Tab's one stop, the current section
                                             // (or the first, above them all).
                                             tabindex=move || if section.get().unwrap_or(0) == i { "0" } else { "-1" }
-                                            class:drop-before=move || drop_at.get() == Some(Some(start))
+                                            class:drop-before=move || drop_at.get() == Some(Some(i))
                                             on:mousedown=move |ev| {
                                                 ev.prevent_default();
-                                                dragging.set(Some((start, f64::from(ev.client_y()))));
+                                                dragging.set(Some((i, f64::from(ev.client_y()))));
                                             }
                                             // A drag is not a click.
-                                            on:click=move |_| if drop_at.get_untracked().is_none() && let Some(ed) = editor() { ed.borrow_mut().go_to(pos) }>
-                                            {e.number.map(|n| view! { <span class="outline-num">{n}</span> })}
-                                            {e.title}
+                                            on:click=move |_| {
+                                                if drop_at.get_untracked().is_none() && let (Some(ed), Some(h)) = (editor(), heading(i)) {
+                                                    ed.borrow_mut().go_to_anchor(h.text_start);
+                                                }
+                                            }>
+                                            {number.map(|n| view! { <span class="outline-num">{n}</span> })}
+                                            {title}
                                         </button>
                                     }
                                 })
