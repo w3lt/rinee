@@ -1066,10 +1066,8 @@ try {
   // drawn once typeset); returns an expression for it.
   const shown = async (sel, i = 0) => {
     const find = `document.querySelectorAll(${JSON.stringify(sel)})[${i}]`;
-    for (let n = 0; !(await evaluate(`!!${find}`)); n++) {
-      if (n === 50) throw new Error(`never shown: ${sel}`);
-      await sleep(20);
-    }
+    await waitFor(`!!${find}`);
+    if (!(await evaluate(`!!${find}`))) throw new Error(`never shown: ${sel}`);
     return find;
   };
   // Throws unless the element `find` is within the editor's view.
@@ -1140,7 +1138,7 @@ try {
   }, "abc $drawn‸$ def");
   // Drawn at the bottom of the view, a formula whose source is much
   // taller: the caret at its end is scrolled to.
-  const tall = "p\n\n".repeat(30) + `$$\n${Array.from({ length: 40 }, (_, i) => `drawn${i}`).join("\n")}\n$$\n\nEnd`;
+  const tall = "p\n\n".repeat(30) + `$$\n${Array.from({ length: 40 }, (_, i) => "drawn" + i).join("\n")}\n$$\n\nEnd`;
   await test("a formula clicked shows its source with the caret in view", tall + "‸", async () => {
     const find = await shown(".w.math.display");
     await evaluate(`(() => {
@@ -1195,11 +1193,11 @@ try {
   await test("a triple-click on a formula is a triple-click on its source", "Intro\n\n$$\ndrawn\n$$\n\nEnd‸", async () => {
     const [x] = await clickIn(".w.math.display");
     const at = await evaluate(`(() => { const r = document.querySelector('.b.mathblock').getBoundingClientRect(); return r.top + r.height / 2; })()`);
-    for (const clickCount of [2, 3]) {
-      for (const [type, buttons] of [["mousePressed", 1], ["mouseReleased", 0]]) {
-        await send("Input.dispatchMouseEvent", { type, x, y: at, button: "left", buttons, clickCount });
-      }
-    }
+    const mouse = (type, buttons, clickCount) => send("Input.dispatchMouseEvent", { type, x, y: at, button: "left", buttons, clickCount });
+    await mouse("mousePressed", 1, 2);
+    await mouse("mouseReleased", 0, 2);
+    await mouse("mousePressed", 1, 3);
+    await mouse("mouseReleased", 0, 3);
     await sleep(50);
   }, "Intro\n\n$$\n‸drawn\n‸$$\n\nEnd");
   await test("clicking a table edits its source, at its end", "| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd‸", () => clickIn(".w.table td"), "| a | b |\n|---|---|\n| 1 | 2 |‸\n\nEnd");
