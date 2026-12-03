@@ -1,7 +1,7 @@
 # rinla, document sessions, shared analysis and the verified wire format: design
 
-Status: revised for review. Nothing here is implemented yet, including the
-Lean formalization.
+Status: approved. U1–U3 are resolved (§19), with the corrections made at
+approval folded into §8, §10.2, §14.2 and §15.
 
 ## 0. Decisions on record
 
@@ -415,7 +415,8 @@ pub struct Completion {
 pub struct Item {
     pub label: String, pub detail: String, pub kind: Kind,
     pub insert: String,        // replaces `range`
-    pub caret: usize,          // byte offset within `insert`, on a char boundary
+    pub caret: usize,          // where the caret goes after accepting: a byte offset
+                               // from `range.start` into the resulting text
 }
 ```
 
@@ -428,8 +429,14 @@ pub struct Item {
     Rinee doesn't fall through to its other providers, and may say so
     ("no matching sources").
 - **Offsets** are UTF-8 byte offsets into `a.text()`. Every returned range
-  and `Item.caret` falls on a character boundary. Converting to UTF-16 or
-  line/column happens in `rinlsp`.
+  falls on a character boundary. Converting to UTF-16 or line/column
+  happens in `rinlsp`.
+- **`Item.caret`** is measured from `range.start` in the text *after*
+  accepting, not within `insert`. It may therefore exceed `insert.len()`
+  and land past a delimiter that stays in place after `range` (an existing
+  `(`, `=` or closing bracket). It always falls on a character boundary of
+  the resulting text, at most `insert.len()` plus the length of the text
+  after `range` on that line.
 - **A caret in the middle of a token:**
   - matching uses `typed`, and accepting replaces `range`, so `@ci|te`
     never becomes `@citete`;
@@ -524,13 +531,21 @@ A passing CRC grants no trust. Steps 7 and 8 always run in full.
 
 | Kind | What it covers | Detected by | Why a change can't slip through |
 |---|---|---|---|
-| **Codec algorithm** | Primitive encodings, framing, budget rules, CRC | `ALGORITHM` equality | Test vectors live under `vectors/v<ALGORITHM>/`, are generated only from the Lean spec, and CI requires regeneration to reproduce them byte for byte. Changing the algorithm without a new version changes the bytes and fails CI. A Rust-only change fails the vectors. |
+| **Codec algorithm** | Primitive encodings, framing, budget rules, CRC | `ALGORITHM` equality | Test vectors live under `vectors/v<ALGORITHM>/`, are generated only from the Lean spec, and CI requires regeneration to reproduce them byte for byte. A change to the Lean algorithm that alters any vector's bytes or verdict fails CI until `ALGORITHM` is bumped and the vectors regenerated; a Rust-only change that alters any vector's outcome fails the conformance tests. The vectors are evidence, not a guarantee: a change that no vector exercises passes them, so bumping `ALGORITHM` on every algorithm change stays a review obligation of the workflow (§14.3). |
 | **Schema** | The types in the listing, field order, field types, tags, symbol tables, limits that affect acceptance | Byte-for-byte descriptor equality | The descriptor is generated from the same listing that generates the codec. The listing names field types, and the generated code is typed (`put::<T>`), so a listing that disagrees with a Rust definition doesn't compile. Platform-dependent quantities (sizes in memory) are kept out of the descriptor on purpose (§12.2). |
-| **Compiler semantics** | What rinc *means*: how spans, numbering or resolution are computed, under an unchanged schema | `COMPILER_ID` equality | A digest of rinc's source files (path and contents, sorted), computed at build time by a zero-dependency `build.rs`. Any change to rinc changes it. |
+| **Compiler semantics** | What rinc *means*: how spans, numbering or resolution are computed, under an unchanged schema | `COMPILER_ID` equality | A digest of rinc's source files (path and contents, sorted), computed at build time by a zero-dependency `build.rs`. Any change to rinc's sources changes it, except for a digest collision (below). |
 
 - The descriptor and algorithm checks are exact.
 - `COMPILER_ID` is the one place a digest is unavoidable: semantics has no
-  canonical description.
+  canonical description. Its limitations (U1):
+  - It is a 128-bit non-cryptographic digest, written without
+    dependencies. Two different source trees can collide: by accident with
+    negligible probability, or on purpose, since it resists no adversary.
+    It is a guard against mismatched builds, never an authenticator.
+  - It covers rinc's own sources (`build.rs`, `Cargo.toml`, `src/`), not
+    the toolchain, profile or target. Builds of the same sources with a
+    different `rustc` share an identity; Rin's semantics doesn't depend on
+    them (e.g. `f32` parsing is correctly rounded on every target).
   - A collision could only hide a stale build.
   - It can never admit a payload of a different *format*, because the
     schema and algorithm checks still hold.
@@ -772,7 +787,7 @@ the root text.
 | **T6** Termination | none | `decodeValue` and `decodePayload` are total. The measure is remaining nodes, then remaining bytes, and Lean checks it |
 | **T7** Resource bounds | none; **any input, accepted or rejected** | At every point in an execution, charged nodes ≤ the node limit, charged cost ≤ the allocation limit, depth ≤ the depth limit, and bytes read ≤ input length. Every construction is preceded by its charge |
 | **T8** Descriptor | WF meta-schema | `desc S = encodePayload_meta S` is injective (from T5), so equal descriptors mean equal schemas. `wfCheck S = true ⇒ WF S` |
-| **T9** Frame | none | `unframe (frame h body) = ok (h, body)`. `unframe` accepts only frames of exact length with the right magic and a matching CRC. Header comparisons are exact |
+| **T9** Frame | *Frame size:* `minFrame ≤ |frame h body| ≤ MAX_FRAME`, where `minFrame` is the fixed header (magic 4, algorithm 4, compiler 16, a 1-byte descriptor length), an empty body and the CRC (4). *Compatibility:* the receiver's expected header `r` (algorithm, compiler identity, descriptor) equals `h` | `unframe r (frame h body) = ok body`. Conversely, for any input, `unframe r bs = ok body` ⇒ `bs = frame r body` and `minFrame ≤ |bs| ≤ MAX_FRAME`: `unframe` accepts only frames of exact length, the right magic, a matching CRC and a header equal to `r` byte for byte, and each failed check yields its own error, in the order of §10.1 |
 | **C1–C6** | see §13 | |
 
 **Not proved:**
@@ -890,6 +905,20 @@ rinc/examples/wire_probe.rs           std-only CLI for the differential job
    Warnings return tagged with `(Version, context.id)`.
 4. **`render_math`** takes the encoded `math::Parsed` of one formula, in a
    frame whose root is that formula. Its cache key is as in §6.
+   - The frame is an instance of the generic codec like any other: its
+     schema's root is a `prod` whose first component is the root text,
+     here the **formula's source** exactly as rinc parsed it (a display
+     formula's lines joined with `\n`), followed by the mode and the
+     `math::Parsed`.
+   - Formula nodes' spans are offsets into their formula's source, in both
+     frames, because that is what `math::Parsed` holds. In the `Analysis`
+     frame a formula's source isn't the root text, so these spans are not
+     the generic `span` type there: they are `prod [nat, nat]`, and Rin's
+     validation (§12.3) checks them against the formula's source, on
+     character boundaries. The formula frame uses the same listing types
+     and the same validation, against its root text. One listing, one
+     coordinate system per formula, and no span means anything else in
+     either frame.
 5. **Deleted:** `pdf_of`'s parse and line-ending normalization, and
    sending source text.
 
@@ -964,22 +993,28 @@ Cargo manifest and workspace changes are left for a maintainer to commit.
 Existing completion keeps working throughout, on the new APIs, until
 step 9.
 
-## 19. Unresolved decisions
+## 19. Decisions resolved at approval
 
-- **U1. Compiler identity.** As proposed: a digest of rinc's sources,
+- **U1. Compiler identity.** Resolved: the source digest computed by
+  `build.rs`, with its collision limitations documented (§10.2) in the
+  code and in `rinc/spec/wire.md`. As proposed: a digest of rinc's sources,
   computed by a zero-dependency `build.rs` (no manifest change; Cargo
   detects `build.rs`).
   - The alternative is a commit id injected at build time. It doesn't
     cover uncommitted trees, which is exactly the development case this
     guards against.
   - Accepting either means accepting one digest in the design (§10.2).
-- **U2. Is C6 a required theorem or a stretch goal?** It needs a proof
+- **U2. Is C6 a required theorem or a stretch goal?** Resolved: C6 is
+  required for the verified wire codec to be complete, and `MAX_FRAME` is
+  set below 2^31−1−32 bits. It doesn't block steps 1–5. It needs a proof
   that CRC-32C's degree-31 factor is irreducible, which may need
   substantial Mathlib work (for example, a proof of Rabin's test).
   - If required, `MAX_FRAME` is set below 2^31−1−32 bits (about 256 MiB),
     and Hamming distance ≥ 4 becomes a theorem for every accepted frame.
   - If a stretch goal, that property remains a literature citation.
-- **U3. Footnote numbering.** Only if, in step 3(a), "as the PDF counts
+- **U3. Footnote numbering.** Resolved: the existing numbering semantics
+  is preserved when it moves into `rinc`, checked by golden tests. Any
+  semantic change it would need comes back for discussion. Only if, in step 3(a), "as the PDF counts
   them" can't be restated in Rin's terms with identical results. Any
   difference comes back for agreement.
 
