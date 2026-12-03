@@ -19,6 +19,7 @@ pub mod quotes;
 pub mod readable;
 pub mod refs;
 pub mod rin;
+pub mod session;
 pub mod sources;
 pub mod starters;
 pub mod templates;
