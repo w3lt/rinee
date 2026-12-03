@@ -911,6 +911,7 @@ try {
         }
         if (cmd === "list_folder") return window.__folders?.[args.dir] ?? { folders: [], documents: window.__docs ?? [] };
         if (cmd === "drop_info") return window.__dropInfo ?? { text: null, copy: false };
+        if (cmd === "image_src" && window.__imageSrc) return window.__imageSrc(args);
         if (cmd === "image_src" && args.url === "shown.png") return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
         if (cmd === "image_src") throw "unavailable";
         return null;
@@ -1310,6 +1311,27 @@ try {
     const name = await evaluate("__args.dialog_save?.defaultPath");
     results.push(name === "/docs/a.rin");
     console.log(name === "/docs/a.rin" ? "  ok  Save As offers the file's own name" : `FAIL  Save As offers the file's own name (${name})`);
+  }
+  {
+    // An image still being found beside the old file when the document is
+    // saved elsewhere is not shown: it isn't beside the new one.
+    await reloadApp({ disk: "Start\n\n![x](late.png)", savePath: "/new/b.rin" });
+    await evaluate(`window.__asked = []; window.__imageSrc = async (args) => {
+      __asked.push(args.docPath);
+      if (args.docPath !== "/old/a.rin") throw "unavailable";
+      await new Promise(r => setTimeout(r, 400));
+      return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    }`);
+    await evaluate(`__listeners["open-file"][0]({ payload: "/old/a.rin" })`);
+    await sleep(50);
+    await evaluate(`__listeners["menu"][0]({ payload: "save_as" })`);
+    await sleep(700);
+    const shown = await evaluate("!!document.querySelector('.editor img[src^=\"data:\"]')");
+    const asked = await evaluate("__asked.join()");
+    await evaluate("window.__imageSrc = null");
+    const ok = !shown && asked === "/old/a.rin,/new/b.rin";
+    results.push(ok);
+    console.log(ok ? "  ok  an image found beside the old file is not shown after Save As" : `FAIL  an image found beside the old file is not shown after Save As (shown ${shown}, asked ${asked})`);
   }
   for (const [text, expected] of [["Notes\n\n## Q3 *Report*: draft\n", "Q3 Report draft.rin"], ["Just text.", "Untitled.rin"]]) {
     // A document not saved yet is offered a name from its first heading.

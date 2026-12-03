@@ -12,7 +12,8 @@ use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
 use rinee_core::rinc::Color;
 use rinee_core::rinc::ast::InlineKind;
 use rinee_core::session::{
-    Anchor, Change, Edit, EditKind, Rejected, Replace, Selection, Session, SessionId, Snapshot, State, Version,
+    Anchor, Change, Edit, EditKind, Rejected, Replace, ResourceContext, Selection, Session, SessionId, Snapshot, State,
+    Version,
 };
 use rinee_core::{outline, refs};
 use serde::Serialize;
@@ -138,11 +139,33 @@ pub enum Format {
     Link,
 }
 
-/// A rendered piece is reusable while its kind, text, relation to the
-/// selection and block numbers stay the same.
-/// A piece's kind, text, relation to the selection, block numbers, and the
-/// errors in it (where in the piece, and what they say).
-type PieceKey = (u8, String, Option<(usize, usize)>, Vec<String>, Vec<(usize, usize, String)>);
+/// A rendered piece is reusable while everything it is rendered from is
+/// the same: its kind, text, relation to the selection, block numbers, the
+/// errors in it (where in the piece, and what they say), and its inputs.
+type PieceKey = (u8, String, Option<(usize, usize)>, Vec<String>, Vec<(usize, usize, String)>, Inputs);
+
+/// What a piece is rendered from besides its own text: the data derived
+/// from the whole text that it reads, by generation, and the resources.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct Inputs {
+    /// What references, links and formulas anywhere read as.
+    text: u64,
+    /// The footnotes' text, for a piece referring to notes (else 0).
+    notes: u64,
+    /// The citations' reading, for a piece citing or listing (else 0).
+    cites: u64,
+    /// The resource context (its id).
+    context: u64,
+    /// How many resources (formulas, images) have arrived.
+    arrived: u64,
+}
+
+/// A typeset formula: its source, whether displayed, the font the front
+/// matter names, and the resource context that font is found in.
+type MathKey = (String, bool, Option<String>, u64);
+
+/// An image: the resource context, and its address.
+type ImageKey = (u64, String);
 
 pub struct Editor {
     root: HtmlElement,
@@ -150,12 +173,12 @@ pub struct Editor {
     session: Session,
     view: Vec<ViewBlock>,
     elems: Vec<Element>,
-    /// Formulas typeset, by their source and whether they are displayed.
-    math: HashMap<(String, bool), Res>,
-    /// The font family the front matter names, which formulas set their
-    /// text in; `None` for the bundled STIX Two Text.
-    math_font: Option<String>,
-    images: HashMap<String, Res>,
+    /// Formulas typeset.
+    math: HashMap<MathKey, Res>,
+    images: HashMap<ImageKey, Res>,
+    /// The generations of the data rendered pieces read (its `context` is
+    /// set when a piece is keyed).
+    inputs: Inputs,
     /// Rendered pieces by (kind, source text, selection key).
     piece_cache: HashMap<PieceKey, String>,
     /// The section last reported to the status listener.
@@ -167,7 +190,6 @@ pub struct Editor {
     /// folder, for an address being typed: the folder, whether pictures,
     /// and the files once listed. Dropped when no address is.
     nearby: Option<(String, bool, Option<Vec<String>>)>,
-    doc_path: Option<String>,
     saved_text: String,
     /// The state when an IME composition started: its text is committed,
     /// once, as a change of that state.
@@ -220,14 +242,13 @@ impl Editor {
                 view: Vec::new(),
                 elems: Vec::new(),
                 math: HashMap::new(),
-                math_font: None,
+                inputs: Inputs::default(),
                 images: HashMap::new(),
                 piece_cache: HashMap::new(),
                 section: Default::default(),
                 selected_words: Default::default(),
                 completion: None,
                 nearby: None,
-                doc_path: None,
                 saved_text: String::new(),
                 composing: None,
                 pointer_down: false,
@@ -293,7 +314,7 @@ impl Editor {
         let mut out = st.snapshot().diagnostics().to_vec();
         rinee_core::rinc::ast::each_inline(&st.analysis().document().blocks, &mut |i| {
             if let InlineKind::Image { url, .. } = &i.kind
-                && let Some(Res::Failed(why)) = self.images.get(url)
+                && let Some(Res::Failed(why)) = self.images.get(&(self.session.resources().id(), url.clone()))
             {
                 out.push(rinee_core::Diagnostic::error(i.span.clone(), why.clone()));
             }
@@ -329,17 +350,18 @@ impl Editor {
 
     /// Replaces the document (new file or opened file).
     pub fn load(&mut self, text: &str, path: Option<String>) {
-        // A new session: its revisions start again, under a new id.
+        // A new session: its revisions start again, under a new id. The
+        // same file's resources are still found where they were.
         let old = self.state().snapshot().clone();
+        let resources = self.session.resources().clone();
         self.session = Session::new(next_session(), text.to_owned());
         self.published(&old, &self.state().snapshot().clone());
         self.saved_text = text.to_owned();
-        if self.doc_path != path {
-            self.images.clear();
-            self.piece_cache.clear();
-            self.forget_math_in_font();
+        if resources.path() == path.as_deref() {
+            self.session.set_resources(resources);
+        } else {
+            self.moved(path);
         }
-        self.doc_path = path;
         self.render();
         self.root.set_scroll_top(0);
         if let Some(p) = self.root.parent_element() {
@@ -362,7 +384,17 @@ impl Editor {
     }
 
     pub fn path(&self) -> Option<&str> {
-        self.doc_path.as_deref()
+        self.session.resources().path()
+    }
+
+    /// The document is now the file at `path`: its resources are found
+    /// beside it, in a new context, and what was made from the old one is
+    /// let go.
+    fn moved(&mut self, path: Option<String>) {
+        self.session.set_resources(ResourceContext::new(path));
+        let id = self.session.resources().id();
+        self.images.retain(|k, _| k.0 == id);
+        self.math.retain(|k, _| k.3 == id);
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -371,20 +403,18 @@ impl Editor {
 
     /// Records that `text` (a snapshot of the buffer) was saved to `path`.
     pub fn mark_saved(&mut self, text: String, path: String) {
-        if self.doc_path.as_deref() != Some(&path) {
-            self.images.clear();
-            self.piece_cache.clear();
-            self.forget_math_in_font();
+        if self.path() != Some(&path) {
+            self.moved(Some(path));
         }
         self.saved_text = text;
-        self.doc_path = Some(path);
         self.render();
         self.notify();
     }
 
     /// The document's file now has `path`: unsaved changes stay unsaved.
     pub fn renamed(&mut self, path: String) {
-        self.doc_path = Some(path);
+        self.moved(Some(path));
+        self.render();
         self.notify();
     }
 
@@ -807,7 +837,7 @@ impl Editor {
                 words: rinee_core::readable::word_count(&text),
                 chars: text.chars().filter(|&c| c != '\n').count(),
                 dirty: self.is_dirty(),
-                path: self.doc_path.clone(),
+                path: self.path().map(str::to_owned),
                 find: self
                     .search
                     .as_ref()
@@ -852,35 +882,23 @@ impl Editor {
         // numbers are part of each piece's cache key.)
         let (n, o) = (&is.footnotes, &was.footnotes);
         let renumbered = n.len() != o.len() || n.iter().any(|(k, v)| o.get(k).map(|o| o.0) != Some(v.0));
-        if is.targets != was.targets || renumbered {
-            self.piece_cache.clear();
+        // A heading renamed anywhere changes which links reach one, and
+        // formulas are set in the font the front matter names.
+        if is.targets != was.targets
+            || renumbered
+            || outline::anchor_names(new.analysis()) != outline::anchor_names(old.analysis())
+            || math_font(new) != math_font(old)
+        {
+            self.inputs.text += 1;
         } else if is.footnotes != was.footnotes {
-            // Only a note's text changed: redraw what refers to notes.
-            self.piece_cache.retain(|k, _| !k.1.contains("[^"));
+            // Only a note's text changed: what refers to notes.
+            self.inputs.notes += 1;
         }
         // A citation added or removed renumbers others anywhere.
         if new.presentation().bibliography.reading() != old.presentation().bibliography.reading() {
-            self.piece_cache.retain(|k, _| !k.1.contains("@cite(") && !k.1.contains("@references("));
-        }
-        // A heading renamed anywhere changes which links reach one.
-        if outline::anchor_names(new.analysis()) != outline::anchor_names(old.analysis()) {
-            self.piece_cache.clear();
-        }
-        let font = rinee_core::pdf::text_font(new.analysis().document()).map(str::to_owned);
-        if font != self.math_font {
-            self.math_font = font;
-            self.math.clear();
-            self.piece_cache.clear();
+            self.inputs.cites += 1;
         }
         true
-    }
-
-    /// Drops the formulas set in a font of the document's own, which is
-    /// found beside it, when it moves.
-    fn forget_math_in_font(&mut self) {
-        if self.math_font.is_some() {
-            self.math.clear();
-        }
     }
 
     /// Re-renders the view; returns whether DOM nodes were replaced (which
@@ -890,9 +908,12 @@ impl Editor {
         let presentation = st.snapshot().presentation();
         let errors: Vec<rinee_core::Diagnostic> =
             self.all_diagnostics().into_iter().filter(rinee_core::Diagnostic::is_error).collect();
+        let context = self.session.resources().id();
         let lookup = Lookup {
             errors: &errors,
             math: &self.math,
+            math_font: math_font(st.snapshot()),
+            context,
             images: &self.images,
             numbering: &presentation.numbering,
             bibliography: &presentation.bibliography,
@@ -923,7 +944,14 @@ impl Editor {
                 .filter(|d| d.span.end <= piece.span.end)
                 .map(|d| (d.span.start - piece.span.start, d.span.end - piece.span.start, d.to_string()))
                 .collect();
-            let key = (kind, text[piece.span.clone()].to_owned(), html::selection_key(piece, &sel), numbers, errors_in);
+            let source = &text[piece.span.clone()];
+            let inputs = Inputs {
+                notes: if source.contains("[^") { self.inputs.notes } else { 0 },
+                cites: if source.contains("@cite(") || source.contains("@references(") { self.inputs.cites } else { 0 },
+                context,
+                ..self.inputs
+            };
+            let key = (kind, source.to_owned(), html::selection_key(piece, &sel), numbers, errors_in, inputs);
             let html = match self.piece_cache.remove(&key) {
                 Some(h) => h,
                 None => html::render_piece(text, st.analysis().document(), piece, sel.clone(), &lookup),
@@ -991,8 +1019,11 @@ impl Editor {
         changed
     }
 
-    /// Requests the formulas and images the view is waiting for.
-    fn fetch(&mut self, math: Vec<(String, bool)>, images: Vec<String>) {
+    /// Requests the formulas and images the view is waiting for. Each
+    /// result is kept under its own key, and only if its context is still
+    /// the document's: one found beside where the document no longer is
+    /// is let go.
+    fn fetch(&mut self, math: Vec<MathKey>, images: Vec<ImageKey>) {
         if !tauri::available() {
             return;
         }
@@ -1000,13 +1031,14 @@ impl Editor {
             // Mostly formulas typed on the way to the ones shown now.
             self.math.retain(|_, r| matches!(r, Res::Pending));
         }
+        let path = self.path().map(str::to_owned);
         for key in math {
             if self.math.contains_key(&key) {
                 continue;
             }
             self.math.insert(key.clone(), Res::Pending);
             let me = self.me.clone();
-            let (font, doc_path) = (self.math_font.clone(), self.doc_path.clone());
+            let doc_path = path.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 #[derive(Serialize)]
                 #[serde(rename_all = "camelCase")]
@@ -1016,13 +1048,12 @@ impl Editor {
                     font: Option<&'a str>,
                     doc_path: Option<&'a str>,
                 }
-                let args = Args { math: &key.0, display: key.1, font: font.as_deref(), doc_path: doc_path.as_deref() };
+                let (math, display, font, _) = &key;
+                let args = Args { math, display: *display, font: font.as_deref(), doc_path: doc_path.as_deref() };
                 let r: Result<Option<String>, String> = tauri::invoke("render_math", &args).await;
                 if let Some(ed) = me.upgrade() {
                     let mut ed = ed.borrow_mut();
-                    // Set in a font the document no longer names, or found
-                    // beside where it no longer is.
-                    if ed.math_font != font || (font.is_some() && ed.doc_path != doc_path) {
+                    if key.3 != ed.session.resources().id() {
                         return;
                     }
                     // One the PDF sets as written shows as its source.
@@ -1035,13 +1066,13 @@ impl Editor {
                 }
             });
         }
-        for url in images {
-            if self.images.contains_key(&url) {
+        for key in images {
+            if self.images.contains_key(&key) {
                 continue;
             }
-            self.images.insert(url.clone(), Res::Pending);
+            self.images.insert(key.clone(), Res::Pending);
             let me = self.me.clone();
-            let doc_path = self.doc_path.clone();
+            let doc_path = path.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 #[derive(Serialize)]
                 #[serde(rename_all = "camelCase")]
@@ -1050,11 +1081,14 @@ impl Editor {
                     url: &'a str,
                 }
                 let r: Result<String, String> =
-                    tauri::invoke("image_src", &Args { doc_path: doc_path.as_deref(), url: &url }).await;
+                    tauri::invoke("image_src", &Args { doc_path: doc_path.as_deref(), url: &key.1 }).await;
                 if let Some(ed) = me.upgrade() {
                     let mut ed = ed.borrow_mut();
+                    if key.0 != ed.session.resources().id() {
+                        return;
+                    }
                     let failed = r.is_err();
-                    ed.images.insert(url, r.map_or_else(Res::Failed, Res::Ready));
+                    ed.images.insert(key, r.map_or_else(Res::Failed, Res::Ready));
                     ed.refresh();
                     if failed {
                         // One more error to count.
@@ -1067,8 +1101,8 @@ impl Editor {
 
     /// Re-renders after a resource arrived, keeping the caret.
     fn refresh(&mut self) {
-        // Pieces showing the resource were cached without it.
-        self.piece_cache.clear();
+        // Pieces showing the resource were rendered without it.
+        self.inputs.arrived += 1;
         if self.composing.is_some() {
             return;
         }
@@ -1180,7 +1214,7 @@ impl Editor {
         let sel = st.selection();
         // A link's path being typed: list the documents nearby, once.
         let typed = sel.is_empty().then(|| edit::path_prefix(st.text(), st.analysis().document(), sel.head)).flatten();
-        let dir = self.doc_path.as_deref().and_then(|p| p.rsplit_once(['/', '\\'])).map(|(d, _)| d.to_owned());
+        let dir = self.path().and_then(|p| p.rsplit_once(['/', '\\'])).map(|(d, _)| d.to_owned());
         match (dir, typed) {
             (Some(dir), Some((_, images))) => self.fetch_nearby(dir, images),
             _ => self.nearby = None,
@@ -1209,7 +1243,7 @@ impl Editor {
                         return None;
                     }
                     let others: Vec<String> =
-                        paths.iter().filter(|p| Some(p.as_str()) != self.doc_path.as_deref()).cloned().collect();
+                        paths.iter().filter(|p| Some(p.as_str()) != self.path()).cloned().collect();
                     Some((r.clone(), rinee_core::quick_open::link_suggestions(&text[r], &others, dir)))
                 })
                 .or_else(|| {
@@ -1778,6 +1812,12 @@ impl Editor {
 }
 
 /// Looks up rendered resources, noting which are missing.
+/// The font family the front matter names, which formulas set their text
+/// in; `None` for the bundled STIX Two Text.
+fn math_font(snapshot: &Snapshot) -> Option<String> {
+    rinee_core::pdf::text_font(snapshot.analysis().document()).map(str::to_owned)
+}
+
 /// A new session's id: each document opened is a new session, so a
 /// revision counted again from 0 is never taken for an older one.
 fn next_session() -> SessionId {
@@ -1789,13 +1829,17 @@ fn next_session() -> SessionId {
 struct Lookup<'a> {
     /// The document's errors, in source order.
     errors: &'a [rinee_core::Diagnostic],
-    math: &'a HashMap<(String, bool), Res>,
-    images: &'a HashMap<String, Res>,
+    math: &'a HashMap<MathKey, Res>,
+    /// The font the front matter names for formulas' text.
+    math_font: Option<String>,
+    /// The resource context.
+    context: u64,
+    images: &'a HashMap<ImageKey, Res>,
     numbering: &'a refs::Numbering,
     bibliography: &'a rinee_core::cite::Bibliography,
     semantics: &'a rinee_core::rinc::semantics::Semantics,
-    missing_math: RefCell<Vec<(String, bool)>>,
-    missing_images: RefCell<Vec<String>>,
+    missing_math: RefCell<Vec<MathKey>>,
+    missing_images: RefCell<Vec<ImageKey>>,
 }
 
 impl Resources for Lookup<'_> {
@@ -1832,7 +1876,7 @@ impl Resources for Lookup<'_> {
 
     /// A formula typeset as the PDF sets it, once the backend has.
     fn math_svg(&self, math: &str, display: bool) -> Option<String> {
-        let key = (math.to_owned(), display);
+        let key = (math.to_owned(), display, self.math_font.clone(), self.context);
         match self.math.get(&key) {
             Some(Res::Ready(svg)) => Some(svg.clone()),
             Some(_) => None,
@@ -1851,11 +1895,12 @@ impl Resources for Lookup<'_> {
     }
 
     fn image_src(&self, url: &str) -> Option<String> {
-        match self.images.get(url) {
+        let key = (self.context, url.to_owned());
+        match self.images.get(&key) {
             Some(Res::Ready(src)) => Some(src.clone()),
             Some(_) => None,
             None => {
-                self.missing_images.borrow_mut().push(url.to_owned());
+                self.missing_images.borrow_mut().push(key);
                 None
             }
         }
