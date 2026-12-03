@@ -1,0 +1,83 @@
+---
+title: Numbering
+numbering: true
+toc: true
+lang: en
+---
+# Intro {#sec-intro}
+
+See @ref(sec-sub), @ref(tbl-a), @ref(fig-a), @ref(eq-a), @ref(thm-a), @ref(lem-a) and @ref(missing).
+
+## Sub {#sec-sub}
+
+#### Skipped {#sec-skip}
+
+# Next {#sec-next}
+
+| a |
+|---|
+| 1 |
+
+| b |
+|---|
+| 2 |
+: T {#tbl-a}
+
+| c |
+|---|
+| 3 |
+: Uncaptioned label only
+
+![Cap](x.png){#fig-a}
+
+$$
+x
+$$ {#eq-a}
+
+$$
+y
+$$
+
+$$
+z
+$$ {#eq-b}
+
+::: theorem {#thm-a}
+T.
+:::
+
+::: lemma {#lem-a}
+L.
+:::
+
+::: theorem Named {#thm-b}
+$$
+w
+$$ {#eq-c}
+:::
+
+::: definition {#def-a}
+D.
+:::
+
+::: example {#ex-a}
+E.
+:::
+
+::: note {#n}
+x
+:::
+
+::: proof {#p}
+y
+:::
+
+- ![In a list](y.png){#fig-b}
+- > ![Quoted](z.png){#fig-c}
+
+Term
+: ![In a definition](w.png){#fig-d}
+
+# Next {#sec-next}
+
+Duplicate label above; the first wins.

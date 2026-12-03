@@ -1,0 +1,19 @@
+---
+title: "Quoted: title"
+subtitle: Sub
+author: A. Writer
+date: 2026-12-03
+abstract: An "abstract" here.
+toc: yes
+numbering: True
+paper: letter
+lang: pt-BR
+font: STIX Two Text
+fontsize: 10.5pt
+citation-style: apa
+unknown-key: x
+empty:
+---
+# Body
+
+Text.

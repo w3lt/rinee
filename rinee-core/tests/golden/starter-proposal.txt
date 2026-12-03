@@ -1,0 +1,359 @@
+target "sec-alternatives": "Alternatives" heading=true
+target "sec-cost": "Cost and timeline" heading=true
+target "sec-problem": "The problem" heading=true
+target "sec-proposal": "The proposal" heading=true
+target "sec-risks": "Risks" heading=true
+target "sec-summary": "Summary" heading=true
+target "tbl-cost": "Table 1" heading=false
+number @428: "Table 1"
+anchor "alternatives" -> None
+anchor "cost-and-timeline" -> None
+anchor "risks" -> None
+anchor "sec-alternatives" -> None
+anchor "sec-cost" -> None
+anchor "sec-problem" -> None
+anchor "sec-proposal" -> None
+anchor "sec-risks" -> None
+anchor "sec-summary" -> None
+anchor "summary" -> None
+anchor "the-problem" -> None
+anchor "the-proposal" -> None
+heading id @85: "sec-summary"
+heading id @263: "sec-problem"
+heading id @334: "sec-proposal"
+heading id @395: "sec-cost"
+heading id @671: "sec-risks"
+heading id @750: "sec-alternatives"
+outline 1 None "Summary" @85 @87
+outline 1 None "The problem" @263 @265
+outline 1 None "The proposal" @334 @336
+outline 1 None "Cost and timeline" @395 @397
+outline 1 None "Risks" @671 @673
+outline 1 None "Alternatives" @750 @752
+settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
+title Some("Proposal title") file Some("Proposal title")
+view @0..83: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
+title: Proposal title
+subtitle: Proposal
+author: Your name
+date: 2026-01-01
+---</span></div>
+view @84..84: <div class="b blank"><span data-o="0"></span><br></div>
+view @85..109: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Summary</span><span class="mk" data-o="9"> {#sec-summary}</span></div>
+view @110..110: <div class="b blank"><span data-o="0"></span><br></div>
+view @111..188: <div class="b p"><span data-o="0">What you propose, what it costs and what it gains, in two or three</span><span data-o="66">
+</span><span data-o="67">sentences.</span></div>
+view @189..189: <div class="b blank"><span data-o="0"></span><br></div>
+view @190..261: <div class="b callout important"><span class="chead" data-name="Important"><span class="mk" data-o="0">::: important </span><span data-o="14">Decision needed</span></span><span data-o="29">
+</span><span class="nb p"><span data-o="30">What you are asking for, and by when.</span></span><span class="mk" data-o="67">
+:::</span></div>
+view @262..262: <div class="b blank"><span data-o="0"></span><br></div>
+view @263..291: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">The problem</span><span class="mk" data-o="13"> {#sec-problem}</span></div>
+view @292..292: <div class="b blank"><span data-o="0"></span><br></div>
+view @293..332: <div class="b p"><span data-o="0">What is wrong today, and what it costs.</span></div>
+view @333..333: <div class="b blank"><span data-o="0"></span><br></div>
+view @334..364: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">The proposal</span><span class="mk" data-o="14"> {#sec-proposal}</span></div>
+view @365..365: <div class="b blank"><span data-o="0"></span><br></div>
+view @366..393: <div class="b p"><span data-o="0">What would change, and how.</span></div>
+view @394..394: <div class="b blank"><span data-o="0"></span><br></div>
+view @395..426: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Cost and timeline</span><span class="mk" data-o="19"> {#sec-cost}</span></div>
+view @427..427: <div class="b blank"><span data-o="0"></span><br></div>
+view @428..591: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="163" data-wc="131"><table><tr><th style="text-align:left"><span data-o="2">Phase</span></th><th style="text-align:right"><span data-o="12">Time</span></th><th style="text-align:right"><span data-o="22">Cost</span></th></tr><tr><td style="text-align:left"><span data-o="68">Pilot</span></td><td style="text-align:right"><span data-o="78">2 weeks</span></td><td style="text-align:right"><span class="i esc"><span class="mk" data-o="89">\</span><span data-o="90">$</span></span><span data-o="91">5,000</span></td></tr><tr><td style="text-align:left"><span data-o="101">Rollout</span></td><td style="text-align:right"><span data-o="111">6 weeks</span></td><td style="text-align:right"><span class="i esc"><span class="mk" data-o="121">\</span><span data-o="122">$</span></span><span data-o="123">20,000</span></td></tr></table><span class="caption"><span data-o="134">Cost and timeline</span></span></span></div>
+view @592..592: <div class="b blank"><span data-o="0"></span><br></div>
+view @593..669: <div class="b p"><span class="ref" data-o="0">@ref(tbl-cost)</span><span data-o="14"> assumes the pilot succeeds; the rollout waits on its results.</span></div>
+view @670..670: <div class="b blank"><span data-o="0"></span><br></div>
+view @671..691: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Risks</span><span class="mk" data-o="7"> {#sec-risks}</span></div>
+view @692..692: <div class="b blank"><span data-o="0"></span><br></div>
+view @693..748: <div class="b callout warning"><span class="chead untitled" data-name="Warning"><span class="mk" data-o="0">::: warning</span></span><span data-o="11">
+</span><span class="nb p"><span data-o="12">The main risk, and how it is contained.</span></span><span class="mk" data-o="51">
+:::</span></div>
+view @749..749: <div class="b blank"><span data-o="0"></span><br></div>
+view @750..784: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Alternatives</span><span class="mk" data-o="14"> {#sec-alternatives}</span></div>
+view @785..785: <div class="b blank"><span data-o="0"></span><br></div>
+view @786..872: <div class="b p"><span data-o="0">What else was considered, including doing nothing, and why this proposal</span><span data-o="72">
+</span><span data-o="73">is preferred.</span></div>
+view @873..873: <div class="b blank"><span data-o="0"></span><br></div>
+pdf Document {
+    title: Some(
+        "Proposal title",
+    ),
+    subtitle: Some(
+        "Proposal",
+    ),
+    author: Some(
+        "Your name",
+    ),
+    date: Some(
+        "2026-01-01",
+    ),
+    abstract_: None,
+    lang: None,
+    toc: None,
+    paper: A4,
+    font_size: None,
+    font: None,
+    blocks: [
+        Anchor(
+            "sec-summary",
+        ),
+        Anchor(
+            "summary",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Summary",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "What you propose, what it costs and what it gains, in two or three",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "sentences.",
+                ),
+            ],
+        ),
+        Callout {
+            heading: [
+                Text(
+                    "Important",
+                ),
+                Text(
+                    " — ",
+                ),
+                Text(
+                    "Decision needed",
+                ),
+            ],
+            blocks: [
+                Paragraph(
+                    [
+                        Text(
+                            "What you are asking for, and by when.",
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Anchor(
+            "sec-problem",
+        ),
+        Anchor(
+            "the-problem",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "The problem",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "What is wrong today, and what it costs.",
+                ),
+            ],
+        ),
+        Anchor(
+            "sec-proposal",
+        ),
+        Anchor(
+            "the-proposal",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "The proposal",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "What would change, and how.",
+                ),
+            ],
+        ),
+        Anchor(
+            "sec-cost",
+        ),
+        Anchor(
+            "cost-and-timeline",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Cost and timeline",
+                ),
+            ],
+        },
+        Anchor(
+            "tbl-cost",
+        ),
+        Table(
+            Table {
+                aligns: [
+                    Left,
+                    Right,
+                    Right,
+                ],
+                header: [
+                    [
+                        Text(
+                            "Phase",
+                        ),
+                    ],
+                    [
+                        Text(
+                            "Time",
+                        ),
+                    ],
+                    [
+                        Text(
+                            "Cost",
+                        ),
+                    ],
+                ],
+                rows: [
+                    [
+                        [
+                            Text(
+                                "Pilot",
+                            ),
+                        ],
+                        [
+                            Text(
+                                "2 weeks",
+                            ),
+                        ],
+                        [
+                            Text(
+                                "$",
+                            ),
+                            Text(
+                                "5,000",
+                            ),
+                        ],
+                    ],
+                    [
+                        [
+                            Text(
+                                "Rollout",
+                            ),
+                        ],
+                        [
+                            Text(
+                                "6 weeks",
+                            ),
+                        ],
+                        [
+                            Text(
+                                "$",
+                            ),
+                            Text(
+                                "20,000",
+                            ),
+                        ],
+                    ],
+                ],
+                caption: Some(
+                    [
+                        Text(
+                            "Table 1",
+                        ),
+                        Text(
+                            ": ",
+                        ),
+                        Text(
+                            "Cost and timeline",
+                        ),
+                    ],
+                ),
+            },
+        ),
+        Paragraph(
+            [
+                Ref {
+                    target: "tbl-cost",
+                    children: [
+                        Text(
+                            "Table 1",
+                        ),
+                    ],
+                },
+                Text(
+                    " assumes the pilot succeeds; the rollout waits on its results.",
+                ),
+            ],
+        ),
+        Anchor(
+            "sec-risks",
+        ),
+        Anchor(
+            "risks",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Risks",
+                ),
+            ],
+        },
+        Callout {
+            heading: [
+                Text(
+                    "Warning",
+                ),
+            ],
+            blocks: [
+                Paragraph(
+                    [
+                        Text(
+                            "The main risk, and how it is contained.",
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Anchor(
+            "sec-alternatives",
+        ),
+        Anchor(
+            "alternatives",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Alternatives",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "What else was considered, including doing nothing, and why this proposal",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "is preferred.",
+                ),
+            ],
+        ),
+    ],
+    notes: [],
+}

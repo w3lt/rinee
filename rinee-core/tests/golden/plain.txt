@@ -1,0 +1,279 @@
+target "b": "Bigger later" heading=true
+target "d": "Deep first" heading=true
+target "fig": "Abbildung 1" heading=false
+target "i": "The Intro" heading=true
+target "tbl": "Tabelle 1" heading=false
+number @153: "Tabelle 1"
+number @189: "Abbildung 1"
+number @208: "Theorem 1"
+anchor "b" -> None
+anchor "bigger-later" -> None
+anchor "d" -> None
+anchor "deep-first" -> None
+anchor "i" -> None
+anchor "the-intro" -> None
+heading id @34: "d"
+heading id @55: "b"
+heading id @77: "i"
+outline 3 None "Deep first" @34 @38
+outline 2 None "Bigger later" @55 @58
+outline 1 None "The Intro" @77 @79
+settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Abbildung", table: "Tabelle", equation: "Gleichung", heading: "Abschnitt", outline: "Inhaltsverzeichnis", abstract_: "Zusammenfassung" }
+title Some("Deep first") file Some("Deep first")
+Error @267..282: no heading is labeled or titled `#nowhere` | Some("link to a heading's label, or to its title written as the outline shows it")
+view @0..33: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
+numbering: false
+lang: de
+---</span></div>
+view @34..53: <div class="b h h3"><span class="mk" data-o="0">### </span><span data-o="4">Deep first</span><span class="mk" data-o="14"> {#d}</span></div>
+view @54..54: <div class="b blank"><span data-o="0"></span><br></div>
+view @55..75: <div class="b h h2"><span class="mk" data-o="0">## </span><span data-o="3">Bigger later</span><span class="mk" data-o="15"> {#b}</span></div>
+view @76..76: <div class="b blank"><span data-o="0"></span><br></div>
+view @77..95: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">The </span><em class="i"><span class="mk" data-o="6">*</span><span data-o="7">Intro</span><span class="mk" data-o="12">*</span></em><span class="mk" data-o="13"> {#i}</span></div>
+view @96..96: <div class="b blank"><span data-o="0"></span><br></div>
+view @97..151: <div class="b p"><span data-o="0">Refs: </span><span class="ref" data-o="6">@ref(d)</span><span data-o="13">, </span><span class="ref" data-o="15">@ref(b)</span><span data-o="22">, </span><span class="ref" data-o="24">@ref(i)</span><span data-o="31">, </span><span class="ref" data-o="33">@ref(tbl)</span><span data-o="42">, </span><span class="ref" data-o="44">@ref(fig)</span><span data-o="53">.</span></div>
+view @152..152: <div class="b blank"><span data-o="0"></span><br></div>
+view @153..187: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="34" data-wc="17"><table><tr><th style="text-align:left"><span data-o="2">h</span></th></tr><tr><td style="text-align:left"><span data-o="14">1</span></td></tr></table><span class="caption"><span data-o="20">Caption</span></span></span></div>
+view @188..188: <div class="b blank"><span data-o="0"></span><br></div>
+view @189..206: <div class="b figure"><span class="i imgsrc"><span data-o="0">![F](f.png){#fig}</span></span></div>
+view @207..207: <div class="b blank"><span data-o="0"></span><br></div>
+view @208..242: <div class="b env theorem"><span class="chead untitled" data-name="Theorem"><span class="mk" data-o="0">::: theorem</span></span><span data-o="11">
+</span><span class="nb p"><span data-o="12">Unlabeled theorem.</span></span><span class="mk" data-o="30">
+:::</span></div>
+view @243..243: <div class="b blank"><span data-o="0"></span><br></div>
+view @244..299: <div class="b p"><span class="i link" data-href="#the-intro"><span class="mk" data-o="0">[</span><span data-o="1">Jump</span><span class="mk" data-o="5">](#the-intro)</span></span><span data-o="18"> and </span><span class="i link" data-href="#nowhere"><span class="mk" data-o="23">[</span><span data-o="24">bad</span><span class="mk" data-o="27">](#nowhere)</span></span><span data-o="38"> and </span><span class="i link" data-href="#i"><span class="mk" data-o="43">[</span><span data-o="44">label</span><span class="mk" data-o="49">](#i)</span></span><span data-o="54">.</span></div>
+view @300..300: <div class="b blank"><span data-o="0"></span><br></div>
+pdf Document {
+    title: None,
+    subtitle: None,
+    author: None,
+    date: None,
+    abstract_: None,
+    lang: Some(
+        "de",
+    ),
+    toc: None,
+    paper: A4,
+    font_size: None,
+    font: None,
+    blocks: [
+        Anchor(
+            "d",
+        ),
+        Anchor(
+            "deep-first",
+        ),
+        Heading {
+            level: 3,
+            content: [
+                Text(
+                    "Deep first",
+                ),
+            ],
+        },
+        Anchor(
+            "b",
+        ),
+        Anchor(
+            "bigger-later",
+        ),
+        Heading {
+            level: 2,
+            content: [
+                Text(
+                    "Bigger later",
+                ),
+            ],
+        },
+        Anchor(
+            "i",
+        ),
+        Anchor(
+            "the-intro",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "The ",
+                ),
+                Emph(
+                    [
+                        Text(
+                            "Intro",
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "Refs: ",
+                ),
+                Ref {
+                    target: "d",
+                    children: [
+                        Text(
+                            "Deep first",
+                        ),
+                    ],
+                },
+                Text(
+                    ", ",
+                ),
+                Ref {
+                    target: "b",
+                    children: [
+                        Text(
+                            "Bigger later",
+                        ),
+                    ],
+                },
+                Text(
+                    ", ",
+                ),
+                Ref {
+                    target: "i",
+                    children: [
+                        Text(
+                            "The Intro",
+                        ),
+                    ],
+                },
+                Text(
+                    ", ",
+                ),
+                Ref {
+                    target: "tbl",
+                    children: [
+                        Text(
+                            "Tabelle 1",
+                        ),
+                    ],
+                },
+                Text(
+                    ", ",
+                ),
+                Ref {
+                    target: "fig",
+                    children: [
+                        Text(
+                            "Abbildung 1",
+                        ),
+                    ],
+                },
+                Text(
+                    ".",
+                ),
+            ],
+        ),
+        Anchor(
+            "tbl",
+        ),
+        Table(
+            Table {
+                aligns: [
+                    Left,
+                ],
+                header: [
+                    [
+                        Text(
+                            "h",
+                        ),
+                    ],
+                ],
+                rows: [
+                    [
+                        [
+                            Text(
+                                "1",
+                            ),
+                        ],
+                    ],
+                ],
+                caption: Some(
+                    [
+                        Text(
+                            "Tabelle 1",
+                        ),
+                        Text(
+                            ": ",
+                        ),
+                        Text(
+                            "Caption",
+                        ),
+                    ],
+                ),
+            },
+        ),
+        Anchor(
+            "fig",
+        ),
+        Figure {
+            path: "f.png",
+            image: None,
+            width: None,
+            height: None,
+            caption: [
+                Text(
+                    "Abbildung 1: F",
+                ),
+            ],
+        },
+        Callout {
+            heading: [
+                Text(
+                    "Theorem 1",
+                ),
+            ],
+            blocks: [
+                Paragraph(
+                    [
+                        Text(
+                            "Unlabeled theorem.",
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Ref {
+                    target: "the-intro",
+                    children: [
+                        Text(
+                            "Jump",
+                        ),
+                    ],
+                },
+                Text(
+                    " and ",
+                ),
+                Link {
+                    url: "#nowhere",
+                    children: [
+                        Text(
+                            "bad",
+                        ),
+                    ],
+                },
+                Text(
+                    " and ",
+                ),
+                Ref {
+                    target: "i",
+                    children: [
+                        Text(
+                            "label",
+                        ),
+                    ],
+                },
+                Text(
+                    ".",
+                ),
+            ],
+        ),
+    ],
+    notes: [],
+}

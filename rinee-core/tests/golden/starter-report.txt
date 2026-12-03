@@ -1,0 +1,332 @@
+target "sec-background": "Background" heading=true
+target "sec-discussion": "Discussion" heading=true
+target "sec-method": "Method" heading=true
+target "sec-next": "Next steps" heading=true
+target "sec-results": "Results" heading=true
+target "sec-summary": "Summary" heading=true
+target "tbl-results": "Table 1" heading=false
+number @425: "Table 1"
+anchor "background" -> None
+anchor "discussion" -> None
+anchor "method" -> None
+anchor "next-steps" -> None
+anchor "results" -> None
+anchor "sec-background" -> None
+anchor "sec-discussion" -> None
+anchor "sec-method" -> None
+anchor "sec-next" -> None
+anchor "sec-results" -> None
+anchor "sec-summary" -> None
+anchor "summary" -> None
+heading id @74: "sec-summary"
+heading id @234: "sec-background"
+heading id @320: "sec-method"
+heading id @399: "sec-results"
+heading id @654: "sec-discussion"
+heading id @728: "sec-next"
+outline 1 None "Summary" @74 @76
+outline 1 None "Background" @234 @236
+outline 1 None "Method" @320 @322
+outline 1 None "Results" @399 @401
+outline 1 None "Discussion" @654 @656
+outline 1 None "Next steps" @728 @730
+settings toc=true numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
+title Some("Report title") file Some("Report title")
+view @0..72: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
+title: Report title
+author: Your name
+date: 2026-01-01
+toc: true
+---</span></div>
+view @73..73: <div class="b blank"><span data-o="0"></span><br></div>
+view @74..98: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Summary</span><span class="mk" data-o="9"> {#sec-summary}</span></div>
+view @99..99: <div class="b blank"><span data-o="0"></span><br></div>
+view @100..232: <div class="b p"><span data-o="0">State the question, the answer and what should happen next, in a few</span><span data-o="68">
+</span><span data-o="69">sentences. Readers who stop here should still know the outcome.</span></div>
+view @233..233: <div class="b blank"><span data-o="0"></span><br></div>
+view @234..264: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Background</span><span class="mk" data-o="12"> {#sec-background}</span></div>
+view @265..265: <div class="b blank"><span data-o="0"></span><br></div>
+view @266..318: <div class="b p"><span data-o="0">What led to this work, and what was known before it.</span></div>
+view @319..319: <div class="b blank"><span data-o="0"></span><br></div>
+view @320..342: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Method</span><span class="mk" data-o="8"> {#sec-method}</span></div>
+view @343..343: <div class="b blank"><span data-o="0"></span><br></div>
+view @344..397: <div class="b p"><span data-o="0">How the work was done, in enough detail to repeat it.</span></div>
+view @398..398: <div class="b blank"><span data-o="0"></span><br></div>
+view @399..423: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Results</span><span class="mk" data-o="9"> {#sec-results}</span></div>
+view @424..424: <div class="b blank"><span data-o="0"></span><br></div>
+view @425..582: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="157" data-wc="127"><table><tr><th style="text-align:left"><span data-o="2">Measure</span></th><th style="text-align:right"><span data-o="15">Before</span></th><th style="text-align:right"><span data-o="24">After</span></th></tr><tr><td style="text-align:left"><span data-o="66">Throughput</span></td><td style="text-align:right"><span data-o="82">120</span></td><td style="text-align:right"><span data-o="90">180</span></td></tr><tr><td style="text-align:left"><span data-o="98">Latency</span></td><td style="text-align:right"><span data-o="112">40 ms</span></td><td style="text-align:right"><span data-o="120">25 ms</span></td></tr></table><span class="caption"><span data-o="130">Main results</span></span></span></div>
+view @583..583: <div class="b blank"><span data-o="0"></span><br></div>
+view @584..652: <div class="b p"><span class="ref" data-o="0">@ref(tbl-results)</span><span data-o="17"> compares the measures before and after the change.</span></div>
+view @653..653: <div class="b blank"><span data-o="0"></span><br></div>
+view @654..684: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Discussion</span><span class="mk" data-o="12"> {#sec-discussion}</span></div>
+view @685..685: <div class="b blank"><span data-o="0"></span><br></div>
+view @686..726: <div class="b p"><span data-o="0">What the results mean, and their limits.</span></div>
+view @727..727: <div class="b blank"><span data-o="0"></span><br></div>
+view @728..752: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Next steps</span><span class="mk" data-o="12"> {#sec-next}</span></div>
+view @753..753: <div class="b blank"><span data-o="0"></span><br></div>
+view @754..807: <div class="b list ul"><span class="li"><span class="lm task" data-o="0">- [ ]</span><span data-o="5"> </span><span class="nb p"><span data-o="6">First action, with an owner</span></span></span><span data-o="33">
+</span><span class="li"><span class="lm task" data-o="34">- [ ]</span><span data-o="39"> </span><span class="nb p"><span data-o="40">Second action</span></span></span></div>
+view @808..808: <div class="b blank"><span data-o="0"></span><br></div>
+pdf Document {
+    title: Some(
+        "Report title",
+    ),
+    subtitle: None,
+    author: Some(
+        "Your name",
+    ),
+    date: Some(
+        "2026-01-01",
+    ),
+    abstract_: None,
+    lang: None,
+    toc: Some(
+        "Contents",
+    ),
+    paper: A4,
+    font_size: None,
+    font: None,
+    blocks: [
+        Anchor(
+            "sec-summary",
+        ),
+        Anchor(
+            "summary",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Summary",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "State the question, the answer and what should happen next, in a few",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "sentences. Readers who stop here should still know the outcome.",
+                ),
+            ],
+        ),
+        Anchor(
+            "sec-background",
+        ),
+        Anchor(
+            "background",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Background",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "What led to this work, and what was known before it.",
+                ),
+            ],
+        ),
+        Anchor(
+            "sec-method",
+        ),
+        Anchor(
+            "method",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Method",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "How the work was done, in enough detail to repeat it.",
+                ),
+            ],
+        ),
+        Anchor(
+            "sec-results",
+        ),
+        Anchor(
+            "results",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Results",
+                ),
+            ],
+        },
+        Anchor(
+            "tbl-results",
+        ),
+        Table(
+            Table {
+                aligns: [
+                    Left,
+                    Right,
+                    Right,
+                ],
+                header: [
+                    [
+                        Text(
+                            "Measure",
+                        ),
+                    ],
+                    [
+                        Text(
+                            "Before",
+                        ),
+                    ],
+                    [
+                        Text(
+                            "After",
+                        ),
+                    ],
+                ],
+                rows: [
+                    [
+                        [
+                            Text(
+                                "Throughput",
+                            ),
+                        ],
+                        [
+                            Text(
+                                "120",
+                            ),
+                        ],
+                        [
+                            Text(
+                                "180",
+                            ),
+                        ],
+                    ],
+                    [
+                        [
+                            Text(
+                                "Latency",
+                            ),
+                        ],
+                        [
+                            Text(
+                                "40 ms",
+                            ),
+                        ],
+                        [
+                            Text(
+                                "25 ms",
+                            ),
+                        ],
+                    ],
+                ],
+                caption: Some(
+                    [
+                        Text(
+                            "Table 1",
+                        ),
+                        Text(
+                            ": ",
+                        ),
+                        Text(
+                            "Main results",
+                        ),
+                    ],
+                ),
+            },
+        ),
+        Paragraph(
+            [
+                Ref {
+                    target: "tbl-results",
+                    children: [
+                        Text(
+                            "Table 1",
+                        ),
+                    ],
+                },
+                Text(
+                    " compares the measures before and after the change.",
+                ),
+            ],
+        ),
+        Anchor(
+            "sec-discussion",
+        ),
+        Anchor(
+            "discussion",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Discussion",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "What the results mean, and their limits.",
+                ),
+            ],
+        ),
+        Anchor(
+            "sec-next",
+        ),
+        Anchor(
+            "next-steps",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Next steps",
+                ),
+            ],
+        },
+        List {
+            tight: true,
+            items: [
+                (
+                    "[ ]",
+                    [
+                        Paragraph(
+                            [
+                                Text(
+                                    "First action, with an owner",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                (
+                    "[ ]",
+                    [
+                        Paragraph(
+                            [
+                                Text(
+                                    "Second action",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        },
+    ],
+    notes: [],
+}

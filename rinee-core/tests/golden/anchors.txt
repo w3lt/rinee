@@ -1,0 +1,205 @@
+target "custom": "Ünïcödé Title" heading=true
+anchor "" -> None
+anchor "123-numbers-first" -> None
+anchor "code-and-emph" -> None
+anchor "custom" -> None
+anchor "hello-world" -> None
+anchor "hello-world-1" -> None
+anchor "ünïcödé-title" -> None
+heading id @0: "hello-world"
+heading id @17: "hello-world-1"
+heading id @35: "custom"
+heading id @67: "code-and-emph"
+heading id @210: "123-numbers-first"
+outline 1 None "Hello, World!" @0 @2
+outline 2 None "Hello, World!" @17 @20
+outline 2 None "Ünïcödé Title" @35 @38
+outline 3 None "code and emph" @67 @71
+outline 1 None "123 Numbers first" @210 @212
+outline 1 None "" @231 @233
+settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
+title Some("Hello, World!") file Some("Hello, World!")
+Error @141..160: no heading is labeled or titled `#unicode-title` | Some("link to a heading's label, or to its title written as the outline shows it")
+Error @181..191: no heading is labeled or titled `#nope` | Some("link to a heading's label, or to its title written as the outline shows it")
+view @0..15: <div class="b h h1 on"><span class="mk" data-o="0"># </span><span data-o="2">Hello, World!</span></div>
+view @16..16: <div class="b blank"><span data-o="0"></span><br></div>
+view @17..33: <div class="b h h2"><span class="mk" data-o="0">## </span><span data-o="3">Hello, World!</span></div>
+view @34..34: <div class="b blank"><span data-o="0"></span><br></div>
+view @35..65: <div class="b h h2"><span class="mk" data-o="0">## </span><span data-o="3">Ünïcödé Title</span><span class="mk" data-o="20"> {#custom}</span></div>
+view @66..66: <div class="b blank"><span data-o="0"></span><br></div>
+view @67..88: <div class="b h h3"><span class="mk" data-o="0">### </span><code class="i" spellcheck="false"><span class="mk" data-o="4">`</span><span data-o="5">code</span><span class="mk" data-o="9">`</span></code><span data-o="10"> and </span><em class="i"><span class="mk" data-o="15">*</span><span data-o="16">emph</span><span class="mk" data-o="20">*</span></em></div>
+view @89..89: <div class="b blank"><span data-o="0"></span><br></div>
+view @90..208: <div class="b p"><span class="i link" data-href="#hello-world"><span class="mk" data-o="0">[</span><span data-o="1">a</span><span class="mk" data-o="2">](#hello-world)</span></span><span data-o="17"> </span><span class="i link" data-href="#hello-world-1"><span class="mk" data-o="18">[</span><span data-o="19">b</span><span class="mk" data-o="20">](#hello-world-1)</span></span><span data-o="37"> </span><span class="i link" data-href="#custom"><span class="mk" data-o="38">[</span><span data-o="39">c</span><span class="mk" data-o="40">](#custom)</span></span><span data-o="50"> </span><span class="i link" data-href="#unicode-title"><span class="mk" data-o="51">[</span><span data-o="52">d</span><span class="mk" data-o="53">](#unicode-title)</span></span><span data-o="70"> </span><span class="i link" data-href="#code-and-emph"><span class="mk" data-o="71">[</span><span data-o="72">e</span><span class="mk" data-o="73">](#code-and-emph)</span></span><span data-o="90"> </span><span class="i link" data-href="#nope"><span class="mk" data-o="91">[</span><span data-o="92">f</span><span class="mk" data-o="93">](#nope)</span></span><span data-o="101"> </span><span class="i link" data-href="other.rin#x"><span class="mk" data-o="102">[</span><span data-o="103">g</span><span class="mk" data-o="104">](other.rin#x)</span></span></div>
+view @209..209: <div class="b blank"><span data-o="0"></span><br></div>
+view @210..229: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">123 Numbers first</span></div>
+view @230..230: <div class="b blank"><span data-o="0"></span><br></div>
+view @231..233: <div class="b h h1"><span class="mk" data-o="0"># </span></div>
+view @234..234: <div class="b blank"><span data-o="0"></span><br></div>
+pdf Document {
+    title: None,
+    subtitle: None,
+    author: None,
+    date: None,
+    abstract_: None,
+    lang: None,
+    toc: None,
+    paper: A4,
+    font_size: None,
+    font: None,
+    blocks: [
+        Anchor(
+            "hello-world",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Hello, World!",
+                ),
+            ],
+        },
+        Anchor(
+            "hello-world-1",
+        ),
+        Heading {
+            level: 2,
+            content: [
+                Text(
+                    "Hello, World!",
+                ),
+            ],
+        },
+        Anchor(
+            "custom",
+        ),
+        Anchor(
+            "ünïcödé-title",
+        ),
+        Heading {
+            level: 2,
+            content: [
+                Text(
+                    "Ünïcödé Title",
+                ),
+            ],
+        },
+        Anchor(
+            "code-and-emph",
+        ),
+        Heading {
+            level: 3,
+            content: [
+                Code(
+                    "code",
+                ),
+                Text(
+                    " and ",
+                ),
+                Emph(
+                    [
+                        Text(
+                            "emph",
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Ref {
+                    target: "hello-world",
+                    children: [
+                        Text(
+                            "a",
+                        ),
+                    ],
+                },
+                Text(
+                    " ",
+                ),
+                Ref {
+                    target: "hello-world-1",
+                    children: [
+                        Text(
+                            "b",
+                        ),
+                    ],
+                },
+                Text(
+                    " ",
+                ),
+                Ref {
+                    target: "custom",
+                    children: [
+                        Text(
+                            "c",
+                        ),
+                    ],
+                },
+                Text(
+                    " ",
+                ),
+                Link {
+                    url: "#unicode-title",
+                    children: [
+                        Text(
+                            "d",
+                        ),
+                    ],
+                },
+                Text(
+                    " ",
+                ),
+                Ref {
+                    target: "code-and-emph",
+                    children: [
+                        Text(
+                            "e",
+                        ),
+                    ],
+                },
+                Text(
+                    " ",
+                ),
+                Link {
+                    url: "#nope",
+                    children: [
+                        Text(
+                            "f",
+                        ),
+                    ],
+                },
+                Text(
+                    " ",
+                ),
+                Link {
+                    url: "other.rin#x",
+                    children: [
+                        Text(
+                            "g",
+                        ),
+                    ],
+                },
+            ],
+        ),
+        Anchor(
+            "123-numbers-first",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "123 Numbers first",
+                ),
+            ],
+        },
+        Anchor(
+            "",
+        ),
+        Heading {
+            level: 1,
+            content: [],
+        },
+    ],
+    notes: [],
+}

@@ -1,0 +1,55 @@
+settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
+title None file None
+view @0..59: <div class="b table on"><span class="src" data-o="0">| Column | Column |
+| ------ | ------ |
+| Cell   | Cell   |</span></div>
+pdf Document {
+    title: None,
+    subtitle: None,
+    author: None,
+    date: None,
+    abstract_: None,
+    lang: None,
+    toc: None,
+    paper: A4,
+    font_size: None,
+    font: None,
+    blocks: [
+        Table(
+            Table {
+                aligns: [
+                    Left,
+                    Left,
+                ],
+                header: [
+                    [
+                        Text(
+                            "Column",
+                        ),
+                    ],
+                    [
+                        Text(
+                            "Column",
+                        ),
+                    ],
+                ],
+                rows: [
+                    [
+                        [
+                            Text(
+                                "Cell",
+                            ),
+                        ],
+                        [
+                            Text(
+                                "Cell",
+                            ),
+                        ],
+                    ],
+                ],
+                caption: None,
+            },
+        ),
+    ],
+    notes: [],
+}

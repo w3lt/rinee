@@ -1,0 +1,17 @@
+---
+title: Citations
+citation-style: ieee
+---
+@source(knuth, type=book, title="The TeXbook", authors=[@person(given="Donald", middle="E.", family="Knuth")], publisher="Addison-Wesley", year=1984)
+@source(lamport, type=book, title=@format(*LaTeX*: A Document Preparation System), authors=[@person(given="Leslie", family="Lamport")], year=1994, edition=2)
+@source(art, type=article, title="An Article", authors=[@person(given="A", family="B"), @org("Org")], journal="J", volume="3", issue="4", pages="1-10", year=2001)
+@source(unused, type=book, title="Never cited")
+@source(web, type=web, title="Site", url="https://example.org", accessed="2026-01-01")
+
+Cite @cite(lamport) then @cite(knuth; art) and @cite(knuth, page="12"; lamport, chapter="3") and @cite(web, section="2").
+
+Ranges: @cite(lamport; knuth; art). Unknown: @cite(nope).
+
+# References
+
+@references()

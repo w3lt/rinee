@@ -1,0 +1,342 @@
+number @223: "Table 1"
+footnote "a": 2 "The a note."
+footnote "b": 1 "B."
+footnote "body": 10 "Body note."
+footnote "c": 3 "Inside, citing back and on."
+footnote "cap": 8 "Caption note."
+footnote "d": 0 "Unused."
+footnote "e": 4 "Deepest x^2 with code. More of e."
+footnote "q": 5 "In a quote."
+footnote "t": 6 "Header note."
+footnote "t2": 7 "Row note."
+footnote "title": 9 "Title note."
+settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
+title None file None
+Warning @112..117: nothing refers to the footnote `[^d]` | Some("refer to it with `[^d]`, or remove it")
+Error @182..186: there is no footnote `[^x]` | Some("write it on a line of its own: `[^x]: …`")
+Error @413..418: the footnote `[^a]` is written twice | Some("give each footnote an id of its own")
+view @0..35: <div class="b p on"><span data-o="0">Later</span><span class="fnref" data-o="5">[^b]</span><span data-o="9"> and first?</span><span class="fnref" data-o="20">[^a]</span><span data-o="24"> Again</span><span class="fnref" data-o="30">[^b]</span><span data-o="34">.</span></div>
+view @36..36: <div class="b blank"><span data-o="0"></span><br></div>
+view @37..60: <div class="b fndef"><span class="fnlabel" data-o="0">[^a]: </span><span class="nb p"><span data-o="6">The </span><em class="i"><span class="mk" data-o="10">*</span><span data-o="11">a</span><span class="mk" data-o="12">*</span></em><span data-o="13"> note.</span><span class="fnref" data-o="19">[^c]</span></span></div>
+view @61..69: <div class="b fndef"><span class="fnlabel" data-o="0">[^b]: </span><span class="nb p"><span data-o="6">B.</span></span></div>
+view @70..111: <div class="b fndef"><span class="fnlabel" data-o="0">[^c]: </span><span class="nb p"><span data-o="6">Inside, citing back</span><span class="fnref" data-o="25">[^a]</span><span data-o="29"> and on</span><span class="fnref" data-o="36">[^e]</span><span data-o="40">.</span></span></div>
+view @112..125: <div class="b fndef"><span class="fnlabel" data-o="0">[^d]: </span><span class="nb p"><span data-o="6">Unused.</span></span></div>
+view @126..173: <div class="b fndef"><span class="fnlabel" data-o="0">[^e]: </span><span class="nb p"><span data-o="6">Deepest </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="14">$</span><span data-o="15">x^2</span><span class="mk" data-o="18">$</span></span><span data-o="19"> with </span><code class="i" spellcheck="false"><span class="mk" data-o="25">`</span><span data-o="26">code</span><span class="mk" data-o="30">`</span></code><span data-o="31">.</span><span data-o="32">
+</span><span class="mk" data-o="33">    </span><span data-o="37">More of e.</span></span></div>
+view @174..174: <div class="b blank"><span data-o="0"></span><br></div>
+view @175..187: <div class="b p"><span data-o="0">Missing</span><span class="fnref" data-o="7">[^x]</span><span data-o="11">.</span></div>
+view @188..188: <div class="b blank"><span data-o="0"></span><br></div>
+view @189..202: <div class="b quote"><span class="mk" data-o="0">&gt; </span><span class="nb p"><span data-o="2">Quoted</span><span class="fnref" data-o="8">[^q]</span><span data-o="12">.</span></span></div>
+view @203..203: <div class="b blank"><span data-o="0"></span><br></div>
+view @204..221: <div class="b fndef"><span class="fnlabel" data-o="0">[^q]: </span><span class="nb p"><span data-o="6">In a quote.</span></span></div>
+view @222..222: <div class="b blank"><span data-o="0"></span><br></div>
+view @223..270: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="47" data-wc="31"><table><tr><th style="text-align:left"><span data-o="2">Cell</span><span class="fnref" data-o="6">[^t]</span></th></tr><tr><td style="text-align:left"><span data-o="21">row</span><span class="fnref" data-o="24">[^t2]</span></td></tr></table><span class="caption"><span data-o="34">Caption</span><span class="fnref" data-o="41">[^cap]</span></span></span></div>
+view @271..271: <div class="b blank"><span data-o="0"></span><br></div>
+view @272..290: <div class="b fndef"><span class="fnlabel" data-o="0">[^t]: </span><span class="nb p"><span data-o="6">Header note.</span></span></div>
+view @291..307: <div class="b fndef"><span class="fnlabel" data-o="0">[^t2]: </span><span class="nb p"><span data-o="7">Row note.</span></span></div>
+view @308..329: <div class="b fndef"><span class="fnlabel" data-o="0">[^cap]: </span><span class="nb p"><span data-o="8">Caption note.</span></span></div>
+view @330..330: <div class="b blank"><span data-o="0"></span><br></div>
+view @331..369: <div class="b callout tip"><span class="chead" data-name="Tip"><span class="mk" data-o="0">::: tip </span><span data-o="8">Title</span><span class="fnref" data-o="13">[^title]</span></span><span data-o="21">
+</span><span class="nb p"><span data-o="22">Body</span><span class="fnref" data-o="26">[^body]</span><span data-o="33">.</span></span><span class="mk" data-o="34">
+:::</span></div>
+view @370..370: <div class="b blank"><span data-o="0"></span><br></div>
+view @371..392: <div class="b fndef"><span class="fnlabel" data-o="0">[^title]: </span><span class="nb p"><span data-o="10">Title note.</span></span></div>
+view @393..412: <div class="b fndef"><span class="fnlabel" data-o="0">[^body]: </span><span class="nb p"><span data-o="9">Body note.</span></span></div>
+view @413..433: <div class="b fndef"><span class="fnlabel" data-o="0">[^a]: </span><span class="nb p"><span data-o="6">Defined twice.</span></span></div>
+view @434..434: <div class="b blank"><span data-o="0"></span><br></div>
+pdf Document {
+    title: None,
+    subtitle: None,
+    author: None,
+    date: None,
+    abstract_: None,
+    lang: None,
+    toc: None,
+    paper: A4,
+    font_size: None,
+    font: None,
+    blocks: [
+        Paragraph(
+            [
+                Text(
+                    "Later",
+                ),
+                Note(
+                    1,
+                ),
+                Text(
+                    " and first?",
+                ),
+                Note(
+                    2,
+                ),
+                Text(
+                    " Again",
+                ),
+                Note(
+                    1,
+                ),
+                Text(
+                    ".",
+                ),
+            ],
+        ),
+        Paragraph(
+            [
+                Text(
+                    "Missing",
+                ),
+                Text(
+                    "[^x]",
+                ),
+                Text(
+                    ".",
+                ),
+            ],
+        ),
+        Quote(
+            [
+                Paragraph(
+                    [
+                        Text(
+                            "Quoted",
+                        ),
+                        Note(
+                            5,
+                        ),
+                        Text(
+                            ".",
+                        ),
+                    ],
+                ),
+            ],
+        ),
+        Table(
+            Table {
+                aligns: [
+                    Left,
+                ],
+                header: [
+                    [
+                        Text(
+                            "Cell",
+                        ),
+                        Note(
+                            6,
+                        ),
+                    ],
+                ],
+                rows: [
+                    [
+                        [
+                            Text(
+                                "row",
+                            ),
+                            Note(
+                                7,
+                            ),
+                        ],
+                    ],
+                ],
+                caption: Some(
+                    [
+                        Text(
+                            "Table 1",
+                        ),
+                        Text(
+                            ": ",
+                        ),
+                        Text(
+                            "Caption",
+                        ),
+                        Note(
+                            8,
+                        ),
+                    ],
+                ),
+            },
+        ),
+        Callout {
+            heading: [
+                Text(
+                    "Tip",
+                ),
+                Text(
+                    " — ",
+                ),
+                Text(
+                    "Title",
+                ),
+                Note(
+                    9,
+                ),
+            ],
+            blocks: [
+                Paragraph(
+                    [
+                        Text(
+                            "Body",
+                        ),
+                        Note(
+                            10,
+                        ),
+                        Text(
+                            ".",
+                        ),
+                    ],
+                ),
+            ],
+        },
+    ],
+    notes: [
+        [
+            Paragraph(
+                [
+                    Text(
+                        "B.",
+                    ),
+                ],
+            ),
+        ],
+        [
+            Paragraph(
+                [
+                    Text(
+                        "The ",
+                    ),
+                    Emph(
+                        [
+                            Text(
+                                "a",
+                            ),
+                        ],
+                    ),
+                    Text(
+                        " note.",
+                    ),
+                    Note(
+                        3,
+                    ),
+                ],
+            ),
+        ],
+        [
+            Paragraph(
+                [
+                    Text(
+                        "Inside, citing back",
+                    ),
+                    Note(
+                        2,
+                    ),
+                    Text(
+                        " and on",
+                    ),
+                    Note(
+                        4,
+                    ),
+                    Text(
+                        ".",
+                    ),
+                ],
+            ),
+        ],
+        [
+            Paragraph(
+                [
+                    Text(
+                        "Deepest ",
+                    ),
+                    Math(
+                        Set(
+                            Scripts {
+                                base: Atom {
+                                    text: "x",
+                                    class: Ordinary,
+                                    variant: Italic,
+                                },
+                                sub: None,
+                                sup: Some(
+                                    Atom {
+                                        text: "2",
+                                        class: Ordinary,
+                                        variant: Upright,
+                                    },
+                                ),
+                            },
+                        ),
+                    ),
+                    Text(
+                        " with ",
+                    ),
+                    Code(
+                        "code",
+                    ),
+                    Text(
+                        ".",
+                    ),
+                    Text(
+                        " ",
+                    ),
+                    Text(
+                        "More of e.",
+                    ),
+                ],
+            ),
+        ],
+        [
+            Paragraph(
+                [
+                    Text(
+                        "In a quote.",
+                    ),
+                ],
+            ),
+        ],
+        [
+            Paragraph(
+                [
+                    Text(
+                        "Header note.",
+                    ),
+                ],
+            ),
+        ],
+        [
+            Paragraph(
+                [
+                    Text(
+                        "Row note.",
+                    ),
+                ],
+            ),
+        ],
+        [
+            Paragraph(
+                [
+                    Text(
+                        "Caption note.",
+                    ),
+                ],
+            ),
+        ],
+        [
+            Paragraph(
+                [
+                    Text(
+                        "Title note.",
+                    ),
+                ],
+            ),
+        ],
+        [
+            Paragraph(
+                [
+                    Text(
+                        "Body note.",
+                    ),
+                ],
+            ),
+        ],
+    ],
+}

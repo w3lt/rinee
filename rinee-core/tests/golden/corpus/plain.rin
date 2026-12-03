@@ -1,0 +1,24 @@
+---
+numbering: false
+lang: de
+---
+### Deep first {#d}
+
+## Bigger later {#b}
+
+# The *Intro* {#i}
+
+Refs: @ref(d), @ref(b), @ref(i), @ref(tbl), @ref(fig).
+
+| h |
+|---|
+| 1 |
+: Caption {#tbl}
+
+![F](f.png){#fig}
+
+::: theorem
+Unlabeled theorem.
+:::
+
+[Jump](#the-intro) and [bad](#nowhere) and [label](#i).

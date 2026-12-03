@@ -1,0 +1,84 @@
+anchor "body" -> None
+heading id @240: "body"
+outline 1 None "Body" @240 @242
+settings toc=false numbering=false paper=Letter style=Ieee fontsize=Some(1093140480) font=None words=Words { figure: "Figura", table: "Tabela", equation: "Equação", heading: "Seção", outline: "Sumário", abstract_: "Resumo" }
+title Some("\"Quoted: title\"") file Some("Quoted title")
+Error @111..114: `toc` is `true` or `false` | None
+Error @126..130: `numbering` is `true` or `false` | None
+Error @210..213: `citation-style` is a citation style | Some("the styles are `ieee`")
+Error @214..228: there is no front matter key `unknown-key` | Some("the keys are `title`, `subtitle`, `author`, `date`, `abstract`, `toc`, `numbering`, `paper`, `lang`, `font`, `fontsize`, `citation-style`")
+Error @228..235: there is no front matter key `empty` | Some("the keys are `title`, `subtitle`, `author`, `date`, `abstract`, `toc`, `numbering`, `paper`, `lang`, `font`, `fontsize`, `citation-style`")
+view @0..239: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
+title: &quot;Quoted: title&quot;
+subtitle: Sub
+author: A. Writer
+date: 2026-12-03
+abstract: An &quot;abstract&quot; here.
+toc: yes
+numbering: True
+paper: letter
+lang: pt-BR
+font: STIX Two Text
+fontsize: 10.5pt
+citation-style: apa
+unknown-key: x
+empty:
+---</span></div>
+view @240..246: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Body</span></div>
+view @247..247: <div class="b blank"><span data-o="0"></span><br></div>
+view @248..253: <div class="b p"><span data-o="0">Text.</span></div>
+view @254..254: <div class="b blank"><span data-o="0"></span><br></div>
+pdf Document {
+    title: Some(
+        "\"Quoted: title\"",
+    ),
+    subtitle: Some(
+        "Sub",
+    ),
+    author: Some(
+        "A. Writer",
+    ),
+    date: Some(
+        "2026-12-03",
+    ),
+    abstract_: Some(
+        (
+            "Resumo",
+            [
+                Text(
+                    "An “abstract” here.",
+                ),
+            ],
+        ),
+    ),
+    lang: Some(
+        "pt-BR",
+    ),
+    toc: None,
+    paper: Letter,
+    font_size: Some(
+        10.5,
+    ),
+    font: None,
+    blocks: [
+        Anchor(
+            "body",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Body",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "Text.",
+                ),
+            ],
+        ),
+    ],
+    notes: [],
+}

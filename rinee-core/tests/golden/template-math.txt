@@ -1,0 +1,28 @@
+settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
+title None file None
+view @0..6: <div class="b mathblock on" spellcheck="false"><span class="src" data-o="0">$$
+
+$$</span></div>
+pdf Document {
+    title: None,
+    subtitle: None,
+    author: None,
+    date: None,
+    abstract_: None,
+    lang: None,
+    toc: None,
+    paper: A4,
+    font_size: None,
+    font: None,
+    blocks: [
+        Math {
+            formula: Set(
+                Lines(
+                    [],
+                ),
+            ),
+            number: None,
+        },
+    ],
+    notes: [],
+}

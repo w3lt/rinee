@@ -1,0 +1,705 @@
+target "def-a": "Definition 1" heading=false
+target "eq-a": "Equation 1" heading=false
+target "eq-b": "Equation 2" heading=false
+target "eq-c": "Equation 3" heading=false
+target "ex-a": "Example 1" heading=false
+target "fig-a": "Figure 1" heading=false
+target "fig-b": "Figure 2" heading=false
+target "fig-c": "Figure 3" heading=false
+target "fig-d": "Figure 4" heading=false
+target "lem-a": "Lemma 1" heading=false
+target "sec-intro": "Section 1" heading=true
+target "sec-next": "Section 2" heading=true
+target "sec-skip": "Section 1.1.0.1" heading=true
+target "sec-sub": "Section 1.1" heading=true
+target "tbl-a": "Table 1" heading=false
+target "thm-a": "Theorem 1" heading=false
+target "thm-b": "Theorem 2" heading=false
+number @60: "1"
+number @184: "1.1"
+number @203: "1.1.0.1"
+number @229: "2"
+number @268: "Table 1"
+number @300: "Table 2"
+number @344: "Figure 1"
+number @367: "(1)"
+number @393: "(2)"
+number @410: "Theorem 1"
+number @439: "Lemma 1"
+number @466: "Theorem 2"
+number @493: "(3)"
+number @514: "Definition 1"
+number @546: "Example 1"
+number @619: "Figure 2"
+number @651: "Figure 3"
+number @684: "Figure 4"
+number @719: "3"
+anchor "intro" -> None
+anchor "next" -> None
+anchor "next-1" -> None
+anchor "sec-intro" -> None
+anchor "sec-next" -> None
+anchor "sec-skip" -> None
+anchor "sec-sub" -> None
+anchor "skipped" -> None
+anchor "sub" -> None
+heading id @60: "sec-intro"
+heading id @184: "sec-sub"
+heading id @203: "sec-skip"
+heading id @229: "sec-next"
+heading id @719: "sec-next"
+outline 1 Some("1") "Intro" @60 @62
+outline 2 Some("1.1") "Sub" @184 @187
+outline 4 Some("1.1.0.1") "Skipped" @203 @208
+outline 1 Some("2") "Next" @229 @231
+outline 1 Some("3") "Next" @719 @721
+settings toc=true numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
+title Some("Numbering") file Some("Numbering")
+Error @168..181: nothing is labeled `missing` | Some("label what this refers to with `{#missing}`")
+Error @583..587: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
+Error @605..609: a `proof` block isn't numbered, so it can't be referred to | Some("remove the label")
+Error @726..737: `sec-next` labels something else already | Some("give each label a name of its own")
+view @0..59: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
+title: Numbering
+numbering: true
+toc: true
+lang: en
+---</span></div>
+view @60..80: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Intro</span><span class="mk" data-o="7"> {#sec-intro}</span></div>
+view @81..81: <div class="b blank"><span data-o="0"></span><br></div>
+view @82..182: <div class="b p"><span data-o="0">See </span><span class="ref" data-o="4">@ref(sec-sub)</span><span data-o="17">, </span><span class="ref" data-o="19">@ref(tbl-a)</span><span data-o="30">, </span><span class="ref" data-o="32">@ref(fig-a)</span><span data-o="43">, </span><span class="ref" data-o="45">@ref(eq-a)</span><span data-o="55">, </span><span class="ref" data-o="57">@ref(thm-a)</span><span data-o="68">, </span><span class="ref" data-o="70">@ref(lem-a)</span><span data-o="81"> and </span><span class="ref" data-o="86">@ref(missing)</span><span data-o="99">.</span></div>
+view @183..183: <div class="b blank"><span data-o="0"></span><br></div>
+view @184..201: <div class="b h h2"><span class="mk" data-o="0">## </span><span data-o="3">Sub</span><span class="mk" data-o="6"> {#sec-sub}</span></div>
+view @202..202: <div class="b blank"><span data-o="0"></span><br></div>
+view @203..227: <div class="b h h4"><span class="mk" data-o="0">#### </span><span data-o="5">Skipped</span><span class="mk" data-o="12"> {#sec-skip}</span></div>
+view @228..228: <div class="b blank"><span data-o="0"></span><br></div>
+view @229..247: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Next</span><span class="mk" data-o="6"> {#sec-next}</span></div>
+view @248..248: <div class="b blank"><span data-o="0"></span><br></div>
+view @249..266: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="17" data-wc="17"><table><tr><th style="text-align:left"><span data-o="2">a</span></th></tr><tr><td style="text-align:left"><span data-o="14">1</span></td></tr></table></span></div>
+view @267..267: <div class="b blank"><span data-o="0"></span><br></div>
+view @268..298: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="30" data-wc="17"><table><tr><th style="text-align:left"><span data-o="2">b</span></th></tr><tr><td style="text-align:left"><span data-o="14">2</span></td></tr></table><span class="caption"><span data-o="20">T</span></span></span></div>
+view @299..299: <div class="b blank"><span data-o="0"></span><br></div>
+view @300..342: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="42" data-wc="17"><table><tr><th style="text-align:left"><span data-o="2">c</span></th></tr><tr><td style="text-align:left"><span data-o="14">3</span></td></tr></table><span class="caption"><span data-o="20">Uncaptioned label only</span></span></span></div>
+view @343..343: <div class="b blank"><span data-o="0"></span><br></div>
+view @344..365: <div class="b figure"><span class="i imgsrc"><span data-o="0">![Cap](x.png){#fig-a}</span></span></div>
+view @366..366: <div class="b blank"><span data-o="0"></span><br></div>
+view @367..382: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">$$
+x
+$$ {#eq-a}</span></div>
+view @383..383: <div class="b blank"><span data-o="0"></span><br></div>
+view @384..391: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">$$
+y
+$$</span></div>
+view @392..392: <div class="b blank"><span data-o="0"></span><br></div>
+view @393..408: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">$$
+z
+$$ {#eq-b}</span></div>
+view @409..409: <div class="b blank"><span data-o="0"></span><br></div>
+view @410..437: <div class="b env theorem"><span class="chead untitled" data-name="Theorem"><span class="mk" data-o="0">::: theorem {#thm-a}</span></span><span data-o="20">
+</span><span class="nb p"><span data-o="21">T.</span></span><span class="mk" data-o="23">
+:::</span></div>
+view @438..438: <div class="b blank"><span data-o="0"></span><br></div>
+view @439..464: <div class="b env lemma"><span class="chead untitled" data-name="Lemma"><span class="mk" data-o="0">::: lemma {#lem-a}</span></span><span data-o="18">
+</span><span class="nb p"><span data-o="19">L.</span></span><span class="mk" data-o="21">
+:::</span></div>
+view @465..465: <div class="b blank"><span data-o="0"></span><br></div>
+view @466..512: <div class="b env theorem"><span class="chead" data-name="Theorem"><span class="mk" data-o="0">::: theorem </span><span data-o="12">Named</span><span class="mk" data-o="17"> {#thm-b}</span></span><span data-o="26">
+</span><span class="nb mathblock" spellcheck="false"><span class="src" data-o="27">$$
+w
+$$ {#eq-c}</span></span><span class="mk" data-o="42">
+:::</span></div>
+view @513..513: <div class="b blank"><span data-o="0"></span><br></div>
+view @514..544: <div class="b env definition"><span class="chead untitled" data-name="Definition"><span class="mk" data-o="0">::: definition {#def-a}</span></span><span data-o="23">
+</span><span class="nb p"><span data-o="24">D.</span></span><span class="mk" data-o="26">
+:::</span></div>
+view @545..545: <div class="b blank"><span data-o="0"></span><br></div>
+view @546..572: <div class="b env example"><span class="chead untitled" data-name="Example"><span class="mk" data-o="0">::: example {#ex-a}</span></span><span data-o="19">
+</span><span class="nb p"><span data-o="20">E.</span></span><span class="mk" data-o="22">
+:::</span></div>
+view @573..573: <div class="b blank"><span data-o="0"></span><br></div>
+view @574..593: <div class="b callout note"><span class="chead untitled" data-name="Note"><span class="mk" data-o="0">::: note {#n}</span></span><span data-o="13">
+</span><span class="nb p"><span data-o="14">x</span></span><span class="mk" data-o="15">
+:::</span></div>
+view @594..594: <div class="b blank"><span data-o="0"></span><br></div>
+view @595..615: <div class="b env proof"><span class="chead untitled" data-name="Proof"><span class="mk" data-o="0">::: proof {#p}</span></span><span data-o="14">
+</span><span class="nb p"><span data-o="15">y</span></span><span class="mk" data-o="16">
+:::</span></div>
+view @616..616: <div class="b blank"><span data-o="0"></span><br></div>
+view @617..675: <div class="b list ul"><span class="li"><span class="lm bullet" data-o="0">-</span><span data-o="1"> </span><span class="nb figure"><span class="i imgsrc"><span data-o="2">![In a list](y.png){#fig-b}</span></span></span></span><span data-o="29">
+</span><span class="li"><span class="lm bullet" data-o="30">-</span><span data-o="31"> </span><span class="nb quote"><span class="mk" data-o="32">&gt; </span><span class="nb figure"><span class="i imgsrc"><span data-o="34">![Quoted](z.png){#fig-c}</span></span></span></span></span></div>
+view @676..676: <div class="b blank"><span data-o="0"></span><br></div>
+view @677..717: <div class="b dl"><span class="nb p"><span data-o="0">Term</span></span><span data-o="4">
+</span><span class="dd"><span class="dm" data-o="5">: </span><span class="nb figure"><span class="i imgsrc"><span data-o="7">![In a definition](w.png){#fig-d}</span></span></span></span></div>
+view @718..718: <div class="b blank"><span data-o="0"></span><br></div>
+view @719..737: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Next</span><span class="mk" data-o="6"> {#sec-next}</span></div>
+view @738..738: <div class="b blank"><span data-o="0"></span><br></div>
+view @739..777: <div class="b p"><span data-o="0">Duplicate label above; the first wins.</span></div>
+view @778..778: <div class="b blank"><span data-o="0"></span><br></div>
+pdf Document {
+    title: Some(
+        "Numbering",
+    ),
+    subtitle: None,
+    author: None,
+    date: None,
+    abstract_: None,
+    lang: Some(
+        "en",
+    ),
+    toc: Some(
+        "Contents",
+    ),
+    paper: A4,
+    font_size: None,
+    font: None,
+    blocks: [
+        Anchor(
+            "sec-intro",
+        ),
+        Anchor(
+            "intro",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "1 ",
+                ),
+                Text(
+                    "Intro",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "See ",
+                ),
+                Ref {
+                    target: "sec-sub",
+                    children: [
+                        Text(
+                            "Section 1.1",
+                        ),
+                    ],
+                },
+                Text(
+                    ", ",
+                ),
+                Ref {
+                    target: "tbl-a",
+                    children: [
+                        Text(
+                            "Table 1",
+                        ),
+                    ],
+                },
+                Text(
+                    ", ",
+                ),
+                Ref {
+                    target: "fig-a",
+                    children: [
+                        Text(
+                            "Figure 1",
+                        ),
+                    ],
+                },
+                Text(
+                    ", ",
+                ),
+                Ref {
+                    target: "eq-a",
+                    children: [
+                        Text(
+                            "Equation 1",
+                        ),
+                    ],
+                },
+                Text(
+                    ", ",
+                ),
+                Ref {
+                    target: "thm-a",
+                    children: [
+                        Text(
+                            "Theorem 1",
+                        ),
+                    ],
+                },
+                Text(
+                    ", ",
+                ),
+                Ref {
+                    target: "lem-a",
+                    children: [
+                        Text(
+                            "Lemma 1",
+                        ),
+                    ],
+                },
+                Text(
+                    " and ",
+                ),
+                Text(
+                    "@missing",
+                ),
+                Text(
+                    ".",
+                ),
+            ],
+        ),
+        Anchor(
+            "sec-sub",
+        ),
+        Anchor(
+            "sub",
+        ),
+        Heading {
+            level: 2,
+            content: [
+                Text(
+                    "1.1 ",
+                ),
+                Text(
+                    "Sub",
+                ),
+            ],
+        },
+        Anchor(
+            "sec-skip",
+        ),
+        Anchor(
+            "skipped",
+        ),
+        Heading {
+            level: 4,
+            content: [
+                Text(
+                    "1.1.0.1 ",
+                ),
+                Text(
+                    "Skipped",
+                ),
+            ],
+        },
+        Anchor(
+            "sec-next",
+        ),
+        Anchor(
+            "next",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "2 ",
+                ),
+                Text(
+                    "Next",
+                ),
+            ],
+        },
+        Table(
+            Table {
+                aligns: [
+                    Left,
+                ],
+                header: [
+                    [
+                        Text(
+                            "a",
+                        ),
+                    ],
+                ],
+                rows: [
+                    [
+                        [
+                            Text(
+                                "1",
+                            ),
+                        ],
+                    ],
+                ],
+                caption: None,
+            },
+        ),
+        Anchor(
+            "tbl-a",
+        ),
+        Table(
+            Table {
+                aligns: [
+                    Left,
+                ],
+                header: [
+                    [
+                        Text(
+                            "b",
+                        ),
+                    ],
+                ],
+                rows: [
+                    [
+                        [
+                            Text(
+                                "2",
+                            ),
+                        ],
+                    ],
+                ],
+                caption: Some(
+                    [
+                        Text(
+                            "Table 1",
+                        ),
+                        Text(
+                            ": ",
+                        ),
+                        Text(
+                            "T",
+                        ),
+                    ],
+                ),
+            },
+        ),
+        Table(
+            Table {
+                aligns: [
+                    Left,
+                ],
+                header: [
+                    [
+                        Text(
+                            "c",
+                        ),
+                    ],
+                ],
+                rows: [
+                    [
+                        [
+                            Text(
+                                "3",
+                            ),
+                        ],
+                    ],
+                ],
+                caption: Some(
+                    [
+                        Text(
+                            "Table 2",
+                        ),
+                        Text(
+                            ": ",
+                        ),
+                        Text(
+                            "Uncaptioned label only",
+                        ),
+                    ],
+                ),
+            },
+        ),
+        Anchor(
+            "fig-a",
+        ),
+        Figure {
+            path: "x.png",
+            image: None,
+            width: None,
+            height: None,
+            caption: [
+                Text(
+                    "Figure 1: Cap",
+                ),
+            ],
+        },
+        Anchor(
+            "eq-a",
+        ),
+        Math {
+            formula: Set(
+                Atom {
+                    text: "x",
+                    class: Ordinary,
+                    variant: Italic,
+                },
+            ),
+            number: Some(
+                "(1)",
+            ),
+        },
+        Math {
+            formula: Set(
+                Atom {
+                    text: "y",
+                    class: Ordinary,
+                    variant: Italic,
+                },
+            ),
+            number: None,
+        },
+        Anchor(
+            "eq-b",
+        ),
+        Math {
+            formula: Set(
+                Atom {
+                    text: "z",
+                    class: Ordinary,
+                    variant: Italic,
+                },
+            ),
+            number: Some(
+                "(2)",
+            ),
+        },
+        Anchor(
+            "thm-a",
+        ),
+        Callout {
+            heading: [
+                Text(
+                    "Theorem 1",
+                ),
+            ],
+            blocks: [
+                Paragraph(
+                    [
+                        Text(
+                            "T.",
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Anchor(
+            "lem-a",
+        ),
+        Callout {
+            heading: [
+                Text(
+                    "Lemma 1",
+                ),
+            ],
+            blocks: [
+                Paragraph(
+                    [
+                        Text(
+                            "L.",
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Anchor(
+            "thm-b",
+        ),
+        Callout {
+            heading: [
+                Text(
+                    "Theorem 2",
+                ),
+                Text(
+                    " — ",
+                ),
+                Text(
+                    "Named",
+                ),
+            ],
+            blocks: [
+                Anchor(
+                    "eq-c",
+                ),
+                Math {
+                    formula: Set(
+                        Atom {
+                            text: "w",
+                            class: Ordinary,
+                            variant: Italic,
+                        },
+                    ),
+                    number: Some(
+                        "(3)",
+                    ),
+                },
+            ],
+        },
+        Anchor(
+            "def-a",
+        ),
+        Callout {
+            heading: [
+                Text(
+                    "Definition 1",
+                ),
+            ],
+            blocks: [
+                Paragraph(
+                    [
+                        Text(
+                            "D.",
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Anchor(
+            "ex-a",
+        ),
+        Callout {
+            heading: [
+                Text(
+                    "Example 1",
+                ),
+            ],
+            blocks: [
+                Paragraph(
+                    [
+                        Text(
+                            "E.",
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Anchor(
+            "n",
+        ),
+        Callout {
+            heading: [
+                Text(
+                    "Note",
+                ),
+            ],
+            blocks: [
+                Paragraph(
+                    [
+                        Text(
+                            "x",
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Anchor(
+            "p",
+        ),
+        Callout {
+            heading: [
+                Text(
+                    "Proof",
+                ),
+            ],
+            blocks: [
+                Paragraph(
+                    [
+                        Text(
+                            "y",
+                        ),
+                    ],
+                ),
+            ],
+        },
+        List {
+            tight: true,
+            items: [
+                (
+                    "•",
+                    [
+                        Anchor(
+                            "fig-b",
+                        ),
+                        Figure {
+                            path: "y.png",
+                            image: None,
+                            width: None,
+                            height: None,
+                            caption: [
+                                Text(
+                                    "Figure 2: In a list",
+                                ),
+                            ],
+                        },
+                    ],
+                ),
+                (
+                    "•",
+                    [
+                        Quote(
+                            [
+                                Anchor(
+                                    "fig-c",
+                                ),
+                                Figure {
+                                    path: "z.png",
+                                    image: None,
+                                    width: None,
+                                    height: None,
+                                    caption: [
+                                        Text(
+                                            "Figure 3: Quoted",
+                                        ),
+                                    ],
+                                },
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Definitions(
+            [
+                (
+                    [
+                        Text(
+                            "Term",
+                        ),
+                    ],
+                    [
+                        [
+                            Anchor(
+                                "fig-d",
+                            ),
+                            Figure {
+                                path: "w.png",
+                                image: None,
+                                width: None,
+                                height: None,
+                                caption: [
+                                    Text(
+                                        "Figure 4: In a definition",
+                                    ),
+                                ],
+                            },
+                        ],
+                    ],
+                ),
+            ],
+        ),
+        Anchor(
+            "sec-next",
+        ),
+        Anchor(
+            "next-1",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "3 ",
+                ),
+                Text(
+                    "Next",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "Duplicate label above; the first wins.",
+                ),
+            ],
+        ),
+    ],
+    notes: [],
+}

@@ -1,0 +1,29 @@
+number @0: "Lemma 1"
+settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
+title None file None
+view @0..14: <div class="b env lemma on"><span class="chead untitled" data-name="Lemma"><span class="mk" data-o="0">::: lemma</span></span><span data-o="9">
+</span><span class="mk" data-o="10">
+:::</span></div>
+pdf Document {
+    title: None,
+    subtitle: None,
+    author: None,
+    date: None,
+    abstract_: None,
+    lang: None,
+    toc: None,
+    paper: A4,
+    font_size: None,
+    font: None,
+    blocks: [
+        Callout {
+            heading: [
+                Text(
+                    "Lemma 1",
+                ),
+            ],
+            blocks: [],
+        },
+    ],
+    notes: [],
+}

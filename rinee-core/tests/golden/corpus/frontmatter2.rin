@@ -1,0 +1,9 @@
+---
+paper: A4
+fontsize: 50pt
+lang: english
+toc: true
+---
+## Only heading
+
+@cite(x)

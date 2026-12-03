@@ -1,0 +1,31 @@
+Later[^b] and first?[^a] Again[^b].
+
+[^a]: The *a* note.[^c]
+[^b]: B.
+[^c]: Inside, citing back[^a] and on[^e].
+[^d]: Unused.
+[^e]: Deepest $x^2$ with `code`.
+    More of e.
+
+Missing[^x].
+
+> Quoted[^q].
+
+[^q]: In a quote.
+
+| Cell[^t] |
+|---|
+| row[^t2] |
+: Caption[^cap]
+
+[^t]: Header note.
+[^t2]: Row note.
+[^cap]: Caption note.
+
+::: tip Title[^title]
+Body[^body].
+:::
+
+[^title]: Title note.
+[^body]: Body note.
+[^a]: Defined twice.

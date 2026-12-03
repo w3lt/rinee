@@ -1,0 +1,63 @@
+citation @74: "[?]"
+anchor "only-heading" -> None
+heading id @57: "only-heading"
+outline 2 None "Only heading" @57 @60
+settings toc=true numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
+title Some("Only heading") file Some("Only heading")
+Error @11..13: `paper` is `a4` or `letter` | None
+Error @24..28: `fontsize` is a size from 6 to 24 points | Some("write it as `11pt` or `10.5pt`")
+Error @35..42: `lang` is a language tag | Some("write it as `en`, `de` or `pt-BR`")
+Warning @74..82: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
+Error @80..81: no source is declared as `x` | Some("declare it at the document's start: `@source(x, type=book, title=\"…\")`")
+view @0..56: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
+paper: A4
+fontsize: 50pt
+lang: english
+toc: true
+---</span></div>
+view @57..72: <div class="b h h2"><span class="mk" data-o="0">## </span><span data-o="3">Only heading</span></div>
+view @73..73: <div class="b blank"><span data-o="0"></span><br></div>
+view @74..82: <div class="b p"><span class="cite" data-o="0">@cite(x)</span></div>
+view @83..83: <div class="b blank"><span data-o="0"></span><br></div>
+pdf Document {
+    title: None,
+    subtitle: None,
+    author: None,
+    date: None,
+    abstract_: None,
+    lang: Some(
+        "english",
+    ),
+    toc: Some(
+        "Contents",
+    ),
+    paper: A4,
+    font_size: None,
+    font: None,
+    blocks: [
+        Anchor(
+            "only-heading",
+        ),
+        Heading {
+            level: 2,
+            content: [
+                Text(
+                    "Only heading",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Ref {
+                    target: "@x",
+                    children: [
+                        Text(
+                            "[?]",
+                        ),
+                    ],
+                },
+            ],
+        ),
+    ],
+    notes: [],
+}

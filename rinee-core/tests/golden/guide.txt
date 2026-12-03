@@ -1,0 +1,1457 @@
+target "eq-geom": "Equation 1" heading=false
+target "sec-document": "The document" heading=true
+target "sec-math": "Math" heading=true
+target "sec-structure": "Structure" heading=true
+target "sec-tables": "Tables and figures" heading=true
+target "sec-writing": "Writing" heading=true
+target "tbl-speed": "Table 1" heading=false
+target "thm-geom": "Theorem 1" heading=false
+number @1174: "(1)"
+number @1308: "Table 1"
+number @2184: "Theorem 1"
+footnote "where": 1 "Like this one, written as [^where] and [^where]: …."
+anchor "math" -> None
+anchor "sec-document" -> None
+anchor "sec-math" -> None
+anchor "sec-structure" -> None
+anchor "sec-tables" -> None
+anchor "sec-writing" -> None
+anchor "structure" -> None
+anchor "tables-and-figures" -> None
+anchor "the-document" -> None
+anchor "writing" -> None
+heading id @36: "sec-writing"
+heading id @925: "sec-math"
+heading id @1272: "sec-tables"
+heading id @1883: "sec-structure"
+heading id @2640: "sec-document"
+outline 1 None "Writing" @36 @38
+outline 1 None "Math" @925 @927
+outline 1 None "Tables and figures" @1272 @1274
+outline 1 None "Structure" @1883 @1885
+outline 1 None "The document" @2640 @2642
+settings toc=true numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
+title Some("Rin guide") file Some("Rin guide")
+view @0..34: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
+title: Rin guide
+toc: true
+---</span></div>
+view @35..35: <div class="b blank"><span data-o="0"></span><br></div>
+view @36..60: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Writing</span><span class="mk" data-o="9"> {#sec-writing}</span></div>
+view @61..61: <div class="b blank"><span data-o="0"></span><br></div>
+view @62..620: <div class="b p"><span data-o="0">Formatting shows as you type; its marks come back when the caret is near.</span><span data-o="73">
+</span><span data-o="74">Write </span><strong class="i"><span class="mk" data-o="80">**</span><span data-o="82">bold</span><span class="mk" data-o="86">**</span></strong><span data-o="88">, </span><em class="i"><span class="mk" data-o="90">*</span><span data-o="91">italic</span><span class="mk" data-o="97">*</span></em><span data-o="98">, </span><code class="i" spellcheck="false"><span class="mk" data-o="100">`</span><span data-o="101">code</span><span class="mk" data-o="105">`</span></code><span data-o="106">, </span><s class="i"><span class="mk" data-o="108">~~</span><span data-o="110">struck</span><span class="mk" data-o="116">~~</span></s><span data-o="118"> and </span><mark class="i"><span class="mk" data-o="123">==</span><span data-o="125">highlighted</span><span class="mk" data-o="136">==</span></mark><span data-o="138"> text,</span><span data-o="144">
+</span><span data-o="145">subscripts and superscripts such as H</span><sub class="i"><span class="mk" data-o="182">~</span><span data-o="183">2</span><span class="mk" data-o="184">~</span></sub><span data-o="185">O and 12 m</span><sup class="i"><span class="mk" data-o="195">^</span><span data-o="196">2</span><span class="mk" data-o="197">^</span></sup><span data-o="198"> (no spaces inside), or a</span><span data-o="223">
+</span><span class="i link" data-href="https://example.org" title="An example site"><span class="mk" data-o="224">[</span><span data-o="225">link</span><span class="mk" data-o="229">](https://example.org &quot;An example site&quot;)</span></span><span data-o="269"> (⌘-click opens it; its title</span><span data-o="300">
+</span><span data-o="301">shows on hover). An address in angle brackets, like </span><span class="i link" data-href="https://example.org"><span class="mk" data-o="353">&lt;</span><span data-o="354">https://example.org</span><span class="mk" data-o="373">&gt;</span></span><span data-o="374"> or</span><span data-o="377">
+</span><span class="i link" data-href="mailto:you@example.com"><span class="mk" data-o="378">&lt;</span><span data-o="379">you@example.com</span><span class="mk" data-o="394">&gt;</span></span><span data-o="395">, links to itself. A link to </span><code class="i" spellcheck="false"><span class="mk" data-o="424">`</span><span data-o="425">#</span><span class="mk" data-o="426">`</span></code><span data-o="427"> and a heading's</span><span data-o="443">
+</span><span data-o="444">label or words goes to that heading: </span><span class="i link" data-href="#sec-math"><span class="mk" data-o="481">[</span><span data-o="482">math</span><span class="mk" data-o="486">](#sec-math)</span></span><span data-o="498">, </span><span class="i link" data-href="#tables-and-figures"><span class="mk" data-o="500">[</span><span data-o="501">tables</span><span class="mk" data-o="507">](#tables-and-figures)</span></span><span data-o="529">;</span><span data-o="530">
+</span><span data-o="531">typing </span><code class="i" spellcheck="false"><span class="mk" data-o="538">`</span><span data-o="539">](#</span><span class="mk" data-o="542">`</span></code><span data-o="543"> suggests them.</span></div>
+view @621..621: <div class="b blank"><span data-o="0"></span><br></div>
+view @622..716: <div class="b p"><span data-o="0">Color text with </span><span class="i color" style="color:#ff0000"><span class="mk" data-o="16">{red}</span><span data-o="21">a name</span><span class="mk" data-o="27">{/}</span></span><span data-o="30"> or </span><span class="i color" style="color:#2563eb"><span class="mk" data-o="34">{#2563eb}</span><span data-o="43">a hex code</span><span class="mk" data-o="53">{/}</span></span><span data-o="56">, and shade it</span><span data-o="70">
+</span><span data-o="71">with </span><span class="i color" style="background-color:#ffff00;color:#1f2328"><span class="mk" data-o="76">{bg:yellow}</span><span data-o="87">bg:</span><span class="mk" data-o="90">{/}</span></span><span data-o="93">.</span></div>
+view @717..717: <div class="b blank"><span data-o="0"></span><br></div>
+view @718..897: <div class="b list ul"><span class="li"><span class="lm bullet" data-o="0">-</span><span data-o="1"> </span><span class="nb p"><span data-o="2">Lists continue when you press Enter</span></span><span data-o="37">
+  </span><span class="nb list ul"><span class="li"><span class="lm bullet" data-o="40">-</span><span data-o="41"> </span><span class="nb p"><span data-o="42">Tab indents, Shift+Tab outdents</span></span></span></span></span><span data-o="73">
+</span><span class="li"><span class="lm task done" data-o="74">- [x]</span><span data-o="79"> </span><span class="nb p"><span data-o="80">Tasks toggle with a click</span></span></span><span data-o="105">
+</span><span class="li"><span class="lm task" data-o="106">- [ ]</span><span data-o="111"> </span><span class="nb p"><span data-o="112">⌥↑ and ⌥↓ move lines; ⌥⌘↑ and ⌥⌘↓ move sections</span></span></span></div>
+view @898..898: <div class="b blank"><span data-o="0"></span><br></div>
+view @899..923: <div class="b quote"><span class="mk" data-o="0">&gt; </span><span class="nb p"><span data-o="2">Quotes start with </span><code class="i" spellcheck="false"><span class="mk" data-o="20">`</span><span data-o="21">&gt;</span><span class="mk" data-o="22">`</span></code><span data-o="23">.</span></span></div>
+view @924..924: <div class="b blank"><span data-o="0"></span><br></div>
+view @925..943: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Math</span><span class="mk" data-o="6"> {#sec-math}</span></div>
+view @944..944: <div class="b blank"><span data-o="0"></span><br></div>
+view @945..1172: <div class="b p"><span data-o="0">Formulas read the way they look: </span><code class="i" spellcheck="false"><span class="mk" data-o="33">`</span><span data-o="34">x^2</span><span class="mk" data-o="37">`</span></code><span data-o="38"> is </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="42">$</span><span data-o="43">x^2</span><span class="mk" data-o="46">$</span></span><span data-o="47">, </span><code class="i" spellcheck="false"><span class="mk" data-o="49">`</span><span data-o="50">a/b</span><span class="mk" data-o="53">`</span></code><span data-o="54"> is </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="58">$</span><span data-o="59">a/b</span><span class="mk" data-o="62">$</span></span><span data-o="63"> and</span><span data-o="67">
+</span><code class="i" spellcheck="false"><span class="mk" data-o="68">`</span><span data-o="69">@sqrt(x)</span><span class="mk" data-o="77">`</span></code><span data-o="78"> is </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="82">$</span><span data-o="83">@sqrt(x)</span><span class="mk" data-o="91">$</span></span><span data-o="92">. Names start with </span><code class="i" spellcheck="false"><span class="mk" data-o="111">`</span><span data-o="112">@</span><span class="mk" data-o="113">`</span></code><span data-o="114">, as in </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="122">$</span><span data-o="123">@alpha + @beta</span><span class="mk" data-o="137">$</span></span><span data-o="138">, and</span><span data-o="143">
+</span><code class="i" spellcheck="false"><span class="mk" data-o="144">`</span><span data-o="145">@(…)</span><span class="mk" data-o="151">`</span></code><span data-o="152"> groups without being drawn: </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="181">$</span><span data-o="182">e^@(i@pi) = -1</span><span class="mk" data-o="196">$</span></span><span data-o="197">. A labeled block is</span><span data-o="217">
+</span><span data-o="218">numbered:</span></div>
+view @1173..1173: <div class="b blank"><span data-o="0"></span><br></div>
+view @1174..1229: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">$$
+@sum_@(n=0)^@infinity r^n = 1/@(1 - r)
+$$ {#eq-geom}</span></div>
+view @1230..1230: <div class="b blank"><span data-o="0"></span><br></div>
+view @1231..1270: <div class="b p"><span class="ref" data-o="0">@ref(eq-geom)</span><span data-o="13"> holds when </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="25">$</span><span data-o="26">@abs(r) &lt; 1</span><span class="mk" data-o="37">$</span></span><span data-o="38">.</span></div>
+view @1271..1271: <div class="b blank"><span data-o="0"></span><br></div>
+view @1272..1306: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Tables and figures</span><span class="mk" data-o="20"> {#sec-tables}</span></div>
+view @1307..1307: <div class="b blank"><span data-o="0"></span><br></div>
+view @1308..1456: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="148" data-wc="112"><table><tr><th style="text-align:left"><span data-o="2">Tool</span></th><th style="text-align:right"><span data-o="10">Word</span></th><th style="text-align:right"><span data-o="17">Excel</span></th></tr><tr><td style="text-align:left"><span data-o="52">Ours</span></td><td style="text-align:right"><span class="i color" style="background-color:#d4f7d4;color:#1f2328"><span class="mk" data-o="60">{bg:#d4f7d4}</span><span data-o="72">1.2s</span><span class="mk" data-o="76">{/}</span></span></td><td style="text-align:right"><span data-o="82">0.9s</span></td></tr><tr><td style="text-align:left"><span data-o="91">Other</span></td><td style="text-align:right"><span data-o="99">2.8s</span></td><td style="text-align:right"><span data-o="106">1.4s</span></td></tr></table><span class="caption"><span data-o="115">Task time in seconds</span></span></span></div>
+view @1457..1457: <div class="b blank"><span data-o="0"></span><br></div>
+view @1458..1710: <div class="b p"><code class="i" spellcheck="false"><span class="mk" data-o="0">`</span><span data-o="1">--:</span><span class="mk" data-o="4">`</span></code><span data-o="5"> under a header aligns its column right, and </span><code class="i" spellcheck="false"><span class="mk" data-o="50">`</span><span data-o="51">:-:</span><span class="mk" data-o="54">`</span></code><span data-o="55"> centers it. In a table, Tab moves to</span><span data-o="92">
+</span><span data-o="93">the next cell, Enter adds a row and ⌥⌘T lines the columns up. A cell holding</span><span data-o="173">
+</span><span data-o="174">only </span><code class="i" spellcheck="false"><span class="mk" data-o="179">`</span><span data-o="180">&lt;</span><span class="mk" data-o="181">`</span></code><span data-o="182"> joins the cell on its left; one holding only </span><code class="i" spellcheck="false"><span class="mk" data-o="228">`</span><span data-o="229">^</span><span class="mk" data-o="230">`</span></code><span data-o="231"> joins the one above.</span></div>
+view @1711..1711: <div class="b blank"><span data-o="0"></span><br></div>
+view @1712..1807: <div class="b p"><span data-o="0">An image alone in a paragraph is a numbered figure; paste or drop one, or</span><span data-o="73">
+</span><span data-o="74">use Insert › Image:</span></div>
+view @1808..1808: <div class="b blank"><span data-o="0"></span><br></div>
+view @1809..1881: <div class="b code" spellcheck="false"><span class="mk" data-o="0">```rin
+</span><span class="src lang-rin"><span data-o="7">![Throughput by tool](assets/chart.png){width=60% #fig-chart}</span></span><span class="mk" data-o="68">
+```</span></div>
+view @1882..1882: <div class="b blank"><span data-o="0"></span><br></div>
+view @1883..1911: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Structure</span><span class="mk" data-o="11"> {#sec-structure}</span></div>
+view @1912..1912: <div class="b blank"><span data-o="0"></span><br></div>
+view @1913..2074: <div class="b p"><span data-o="0">Label a heading, table, figure or equation with </span><code class="i" spellcheck="false"><span class="mk" data-o="48">`</span><span data-o="49">{#label}</span><span class="mk" data-o="57">`</span></code><span data-o="58">, then refer to it</span><span data-o="76">
+</span><span data-o="77">with </span><code class="i" spellcheck="false"><span class="mk" data-o="82">`</span><span data-o="83">@ref(label)</span><span class="mk" data-o="94">`</span></code><span data-o="95">: </span><span class="ref" data-o="97">@ref(sec-math)</span><span data-o="111">, </span><span class="ref" data-o="113">@ref(tbl-speed)</span><span data-o="128">. Typing </span><code class="i" spellcheck="false"><span class="mk" data-o="137">`</span><span data-o="138">@ref(</span><span class="mk" data-o="143">`</span></code><span data-o="144"> suggests labels.</span></div>
+view @2075..2075: <div class="b blank"><span data-o="0"></span><br></div>
+view @2076..2182: <div class="b callout tip"><span class="chead" data-name="Tip"><span class="mk" data-o="0">::: tip </span><span data-o="8">Callouts</span></span><span data-o="16">
+</span><span class="nb p"><code class="i" spellcheck="false"><span class="mk" data-o="17">`</span><span data-o="18">::: note</span><span class="mk" data-o="26">`</span></code><span data-o="27">, </span><code class="i" spellcheck="false"><span class="mk" data-o="29">`</span><span data-o="30">tip</span><span class="mk" data-o="33">`</span></code><span data-o="34">, </span><code class="i" spellcheck="false"><span class="mk" data-o="36">`</span><span data-o="37">warning</span><span class="mk" data-o="44">`</span></code><span data-o="45">, </span><code class="i" spellcheck="false"><span class="mk" data-o="47">`</span><span data-o="48">important</span><span class="mk" data-o="57">`</span></code><span data-o="58"> and </span><code class="i" spellcheck="false"><span class="mk" data-o="63">`</span><span data-o="64">caution</span><span class="mk" data-o="71">`</span></code><span data-o="72"> boxes take an optional title.</span></span><span class="mk" data-o="102">
+:::</span></div>
+view @2183..2183: <div class="b blank"><span data-o="0"></span><br></div>
+view @2184..2286: <div class="b env theorem"><span class="chead" data-name="Theorem"><span class="mk" data-o="0">::: theorem </span><span data-o="12">Geometric series</span><span class="mk" data-o="28"> {#thm-geom}</span></span><span data-o="40">
+</span><span class="nb p"><span data-o="41">For </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="45">$</span><span data-o="46">@abs(r) &lt; 1</span><span class="mk" data-o="57">$</span></span><span data-o="58">, the series in </span><span class="ref" data-o="74">@ref(eq-geom)</span><span data-o="87"> converges.</span></span><span class="mk" data-o="98">
+:::</span></div>
+view @2287..2287: <div class="b blank"><span data-o="0"></span><br></div>
+view @2288..2350: <div class="b env proof"><span class="chead untitled" data-name="Proof"><span class="mk" data-o="0">::: proof</span></span><span data-o="9">
+</span><span class="nb p"><span data-o="10">Its partial sums are </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="31">$</span><span data-o="32">@(1 - r^@(n+1))/@(1 - r)</span><span class="mk" data-o="56">$</span></span><span data-o="57">.</span></span><span class="mk" data-o="58">
+:::</span></div>
+view @2351..2351: <div class="b blank"><span data-o="0"></span><br></div>
+view @2352..2420: <div class="b p"><span class="ref" data-o="0">@ref(thm-geom)</span><span data-o="14"> is numbered; so are lemmas, definitions and examples.</span></div>
+view @2421..2421: <div class="b blank"><span data-o="0"></span><br></div>
+view @2422..2537: <div class="b dl"><span class="nb p"><span data-o="0">Glossary</span></span><span data-o="8">
+</span><span class="dd"><span class="dm" data-o="9">: </span><span class="nb p"><span data-o="11">A definition list: a term on its own line, then </span><code class="i" spellcheck="false"><span class="mk" data-o="59">`</span><span data-o="60">: </span><span class="mk" data-o="62">`</span></code><span data-o="63"> and what it means.</span></span></span><span data-o="82">
+</span><span class="dd"><span class="dm" data-o="83">: </span><span class="nb p"><span data-o="85">A term can have more than one.</span></span></span></div>
+view @2538..2538: <div class="b blank"><span data-o="0"></span><br></div>
+view @2539..2569: <div class="b p"><span data-o="0">Footnotes go anywhere</span><span class="fnref" data-o="21">[^where]</span><span data-o="29">.</span></div>
+view @2570..2570: <div class="b blank"><span data-o="0"></span><br></div>
+view @2571..2638: <div class="b fndef"><span class="fnlabel" data-o="0">[^where]: </span><span class="nb p"><span data-o="10">Like this one, written as </span><code class="i" spellcheck="false"><span class="mk" data-o="36">`</span><span data-o="37">[^where]</span><span class="mk" data-o="45">`</span></code><span data-o="46"> and </span><code class="i" spellcheck="false"><span class="mk" data-o="51">`</span><span data-o="52">[^where]: …</span><span class="mk" data-o="65">`</span></code><span data-o="66">.</span></span></div>
+view @2639..2639: <div class="b blank"><span data-o="0"></span><br></div>
+view @2640..2670: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">The document</span><span class="mk" data-o="14"> {#sec-document}</span></div>
+view @2671..2671: <div class="b blank"><span data-o="0"></span><br></div>
+view @2672..2808: <div class="b p"><span data-o="0">Front matter between </span><code class="i" spellcheck="false"><span class="mk" data-o="21">`</span><span data-o="22">---</span><span class="mk" data-o="25">`</span></code><span data-o="26"> lines sets </span><code class="i" spellcheck="false"><span class="mk" data-o="38">`</span><span data-o="39">title</span><span class="mk" data-o="44">`</span></code><span data-o="45">, </span><code class="i" spellcheck="false"><span class="mk" data-o="47">`</span><span data-o="48">subtitle</span><span class="mk" data-o="56">`</span></code><span data-o="57">, </span><code class="i" spellcheck="false"><span class="mk" data-o="59">`</span><span data-o="60">author</span><span class="mk" data-o="66">`</span></code><span data-o="67">,</span><span data-o="68">
+</span><code class="i" spellcheck="false"><span class="mk" data-o="69">`</span><span data-o="70">date</span><span class="mk" data-o="74">`</span></code><span data-o="75">, </span><code class="i" spellcheck="false"><span class="mk" data-o="77">`</span><span data-o="78">toc</span><span class="mk" data-o="81">`</span></code><span data-o="82">, </span><code class="i" spellcheck="false"><span class="mk" data-o="84">`</span><span data-o="85">numbering</span><span class="mk" data-o="94">`</span></code><span data-o="95">, </span><code class="i" spellcheck="false"><span class="mk" data-o="97">`</span><span data-o="98">paper</span><span class="mk" data-o="103">`</span></code><span data-o="104">, </span><code class="i" spellcheck="false"><span class="mk" data-o="106">`</span><span data-o="107">lang</span><span class="mk" data-o="111">`</span></code><span data-o="112">, </span><code class="i" spellcheck="false"><span class="mk" data-o="114">`</span><span data-o="115">font</span><span class="mk" data-o="119">`</span></code><span data-o="120"> and </span><code class="i" spellcheck="false"><span class="mk" data-o="125">`</span><span data-o="126">fontsize</span><span class="mk" data-o="134">`</span></code><span data-o="135">.</span></div>
+view @2809..2809: <div class="b blank"><span data-o="0"></span><br></div>
+view @2810..2880: <div class="b p"><code class="i" spellcheck="false"><span class="mk" data-o="0">`</span><span data-o="1">\newpage</span><span class="mk" data-o="9">`</span></code><span data-o="10"> on a line of its own starts a new page in the PDF, as here:</span></div>
+view @2881..2881: <div class="b blank"><span data-o="0"></span><br></div>
+view @2882..2890: <div class="b pagebreak"><span class="rule" data-o="0">\newpage</span></div>
+view @2891..2891: <div class="b blank"><span data-o="0"></span><br></div>
+view @2892..2963: <div class="b code" spellcheck="false"><span class="mk" data-o="0">```rust
+</span><span class="src lang-rust"><span class="tk-kw" data-o="8">fn</span><span data-o="10"> main() {
+    println!(</span><span class="tk-str" data-o="33">&quot;Code blocks are highlighted.&quot;</span><span data-o="63">);
+}</span></span><span class="mk" data-o="67">
+```</span></div>
+view @2964..2964: <div class="b blank"><span data-o="0"></span><br></div>
+view @2965..3085: <div class="b p"><span data-o="0">⇧⌘E exports to PDF, ⌘/ shows all the Rin source at once, and the Insert</span><span data-o="77">
+</span><span data-o="78">menu adds tables, math, callouts and more.</span></div>
+view @3086..3086: <div class="b blank"><span data-o="0"></span><br></div>
+pdf Document {
+    title: Some(
+        "Rin guide",
+    ),
+    subtitle: None,
+    author: None,
+    date: None,
+    abstract_: None,
+    lang: None,
+    toc: Some(
+        "Contents",
+    ),
+    paper: A4,
+    font_size: None,
+    font: None,
+    blocks: [
+        Anchor(
+            "sec-writing",
+        ),
+        Anchor(
+            "writing",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Writing",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "Formatting shows as you type; its marks come back when the caret is near.",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "Write ",
+                ),
+                Strong(
+                    [
+                        Text(
+                            "bold",
+                        ),
+                    ],
+                ),
+                Text(
+                    ", ",
+                ),
+                Emph(
+                    [
+                        Text(
+                            "italic",
+                        ),
+                    ],
+                ),
+                Text(
+                    ", ",
+                ),
+                Code(
+                    "code",
+                ),
+                Text(
+                    ", ",
+                ),
+                Strike(
+                    [
+                        Text(
+                            "struck",
+                        ),
+                    ],
+                ),
+                Text(
+                    " and ",
+                ),
+                Highlight(
+                    [
+                        Text(
+                            "highlighted",
+                        ),
+                    ],
+                ),
+                Text(
+                    " text,",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "subscripts and superscripts such as H",
+                ),
+                Sub(
+                    [
+                        Text(
+                            "2",
+                        ),
+                    ],
+                ),
+                Text(
+                    "O and 12 m",
+                ),
+                Sup(
+                    [
+                        Text(
+                            "2",
+                        ),
+                    ],
+                ),
+                Text(
+                    " (no spaces inside), or a",
+                ),
+                Text(
+                    " ",
+                ),
+                Link {
+                    url: "https://example.org",
+                    children: [
+                        Text(
+                            "link",
+                        ),
+                    ],
+                },
+                Text(
+                    " (⌘-click opens it; its title",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "shows on hover). An address in angle brackets, like ",
+                ),
+                Link {
+                    url: "https://example.org",
+                    children: [
+                        Text(
+                            "https://example.org",
+                        ),
+                    ],
+                },
+                Text(
+                    " or",
+                ),
+                Text(
+                    " ",
+                ),
+                Link {
+                    url: "mailto:you@example.com",
+                    children: [
+                        Text(
+                            "you@example.com",
+                        ),
+                    ],
+                },
+                Text(
+                    ", links to itself. A link to ",
+                ),
+                Code(
+                    "#",
+                ),
+                Text(
+                    " and a heading’s",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "label or words goes to that heading: ",
+                ),
+                Ref {
+                    target: "sec-math",
+                    children: [
+                        Text(
+                            "math",
+                        ),
+                    ],
+                },
+                Text(
+                    ", ",
+                ),
+                Ref {
+                    target: "tables-and-figures",
+                    children: [
+                        Text(
+                            "tables",
+                        ),
+                    ],
+                },
+                Text(
+                    ";",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "typing ",
+                ),
+                Code(
+                    "](#",
+                ),
+                Text(
+                    " suggests them.",
+                ),
+            ],
+        ),
+        Paragraph(
+            [
+                Text(
+                    "Color text with ",
+                ),
+                Color {
+                    rgb: [
+                        255,
+                        0,
+                        0,
+                    ],
+                    background: false,
+                    children: [
+                        Text(
+                            "a name",
+                        ),
+                    ],
+                },
+                Text(
+                    " or ",
+                ),
+                Color {
+                    rgb: [
+                        37,
+                        99,
+                        235,
+                    ],
+                    background: false,
+                    children: [
+                        Text(
+                            "a hex code",
+                        ),
+                    ],
+                },
+                Text(
+                    ", and shade it",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "with ",
+                ),
+                Color {
+                    rgb: [
+                        255,
+                        255,
+                        0,
+                    ],
+                    background: true,
+                    children: [
+                        Text(
+                            "bg:",
+                        ),
+                    ],
+                },
+                Text(
+                    ".",
+                ),
+            ],
+        ),
+        List {
+            tight: true,
+            items: [
+                (
+                    "•",
+                    [
+                        Paragraph(
+                            [
+                                Text(
+                                    "Lists continue when you press Enter",
+                                ),
+                            ],
+                        ),
+                        List {
+                            tight: true,
+                            items: [
+                                (
+                                    "•",
+                                    [
+                                        Paragraph(
+                                            [
+                                                Text(
+                                                    "Tab indents, Shift+Tab outdents",
+                                                ),
+                                            ],
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        },
+                    ],
+                ),
+                (
+                    "[x]",
+                    [
+                        Paragraph(
+                            [
+                                Text(
+                                    "Tasks toggle with a click",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                (
+                    "[ ]",
+                    [
+                        Paragraph(
+                            [
+                                Text(
+                                    "⌥↑ and ⌥↓ move lines; ⌥⌘↑ and ⌥⌘↓ move sections",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Quote(
+            [
+                Paragraph(
+                    [
+                        Text(
+                            "Quotes start with ",
+                        ),
+                        Code(
+                            ">",
+                        ),
+                        Text(
+                            ".",
+                        ),
+                    ],
+                ),
+            ],
+        ),
+        Anchor(
+            "sec-math",
+        ),
+        Anchor(
+            "math",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Math",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "Formulas read the way they look: ",
+                ),
+                Code(
+                    "x^2",
+                ),
+                Text(
+                    " is ",
+                ),
+                Math(
+                    Set(
+                        Scripts {
+                            base: Atom {
+                                text: "x",
+                                class: Ordinary,
+                                variant: Italic,
+                            },
+                            sub: None,
+                            sup: Some(
+                                Atom {
+                                    text: "2",
+                                    class: Ordinary,
+                                    variant: Upright,
+                                },
+                            ),
+                        },
+                    ),
+                ),
+                Text(
+                    ", ",
+                ),
+                Code(
+                    "a/b",
+                ),
+                Text(
+                    " is ",
+                ),
+                Math(
+                    Set(
+                        Fraction {
+                            numerator: Atom {
+                                text: "a",
+                                class: Ordinary,
+                                variant: Italic,
+                            },
+                            denominator: Atom {
+                                text: "b",
+                                class: Ordinary,
+                                variant: Italic,
+                            },
+                        },
+                    ),
+                ),
+                Text(
+                    " and",
+                ),
+                Text(
+                    " ",
+                ),
+                Code(
+                    "@sqrt(x)",
+                ),
+                Text(
+                    " is ",
+                ),
+                Math(
+                    Set(
+                        Radical {
+                            index: None,
+                            body: Atom {
+                                text: "x",
+                                class: Ordinary,
+                                variant: Italic,
+                            },
+                        },
+                    ),
+                ),
+                Text(
+                    ". Names start with ",
+                ),
+                Code(
+                    "@",
+                ),
+                Text(
+                    ", as in ",
+                ),
+                Math(
+                    Set(
+                        Row(
+                            [
+                                Atom {
+                                    text: "α",
+                                    class: Ordinary,
+                                    variant: Italic,
+                                },
+                                Atom {
+                                    text: "+",
+                                    class: Binary,
+                                    variant: Upright,
+                                },
+                                Atom {
+                                    text: "β",
+                                    class: Ordinary,
+                                    variant: Italic,
+                                },
+                            ],
+                        ),
+                    ),
+                ),
+                Text(
+                    ", and",
+                ),
+                Text(
+                    " ",
+                ),
+                Code(
+                    "@(…)",
+                ),
+                Text(
+                    " groups without being drawn: ",
+                ),
+                Math(
+                    Set(
+                        Row(
+                            [
+                                Scripts {
+                                    base: Atom {
+                                        text: "e",
+                                        class: Ordinary,
+                                        variant: Italic,
+                                    },
+                                    sub: None,
+                                    sup: Some(
+                                        Row(
+                                            [
+                                                Atom {
+                                                    text: "i",
+                                                    class: Ordinary,
+                                                    variant: Italic,
+                                                },
+                                                Atom {
+                                                    text: "π",
+                                                    class: Ordinary,
+                                                    variant: Italic,
+                                                },
+                                            ],
+                                        ),
+                                    ),
+                                },
+                                Atom {
+                                    text: "=",
+                                    class: Relation,
+                                    variant: Upright,
+                                },
+                                Row(
+                                    [
+                                        Atom {
+                                            text: "−",
+                                            class: Binary,
+                                            variant: Upright,
+                                        },
+                                        Atom {
+                                            text: "1",
+                                            class: Ordinary,
+                                            variant: Upright,
+                                        },
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ),
+                ),
+                Text(
+                    ". A labeled block is",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "numbered:",
+                ),
+            ],
+        ),
+        Anchor(
+            "eq-geom",
+        ),
+        Math {
+            formula: Set(
+                Row(
+                    [
+                        Row(
+                            [
+                                Large {
+                                    text: "∑",
+                                    sub: Some(
+                                        Row(
+                                            [
+                                                Atom {
+                                                    text: "n",
+                                                    class: Ordinary,
+                                                    variant: Italic,
+                                                },
+                                                Atom {
+                                                    text: "=",
+                                                    class: Relation,
+                                                    variant: Upright,
+                                                },
+                                                Atom {
+                                                    text: "0",
+                                                    class: Ordinary,
+                                                    variant: Upright,
+                                                },
+                                            ],
+                                        ),
+                                    ),
+                                    sup: Some(
+                                        Atom {
+                                            text: "∞",
+                                            class: Ordinary,
+                                            variant: Italic,
+                                        },
+                                    ),
+                                    beside: false,
+                                },
+                                Scripts {
+                                    base: Atom {
+                                        text: "r",
+                                        class: Ordinary,
+                                        variant: Italic,
+                                    },
+                                    sub: None,
+                                    sup: Some(
+                                        Atom {
+                                            text: "n",
+                                            class: Ordinary,
+                                            variant: Italic,
+                                        },
+                                    ),
+                                },
+                            ],
+                        ),
+                        Atom {
+                            text: "=",
+                            class: Relation,
+                            variant: Upright,
+                        },
+                        Fraction {
+                            numerator: Atom {
+                                text: "1",
+                                class: Ordinary,
+                                variant: Upright,
+                            },
+                            denominator: Row(
+                                [
+                                    Atom {
+                                        text: "1",
+                                        class: Ordinary,
+                                        variant: Upright,
+                                    },
+                                    Atom {
+                                        text: "−",
+                                        class: Binary,
+                                        variant: Upright,
+                                    },
+                                    Atom {
+                                        text: "r",
+                                        class: Ordinary,
+                                        variant: Italic,
+                                    },
+                                ],
+                            ),
+                        },
+                    ],
+                ),
+            ),
+            number: Some(
+                "(1)",
+            ),
+        },
+        Paragraph(
+            [
+                Ref {
+                    target: "eq-geom",
+                    children: [
+                        Text(
+                            "Equation 1",
+                        ),
+                    ],
+                },
+                Text(
+                    " holds when ",
+                ),
+                Math(
+                    Set(
+                        Row(
+                            [
+                                Fenced {
+                                    open: Some(
+                                        '|',
+                                    ),
+                                    close: Some(
+                                        '|',
+                                    ),
+                                    body: Atom {
+                                        text: "r",
+                                        class: Ordinary,
+                                        variant: Italic,
+                                    },
+                                },
+                                Atom {
+                                    text: "<",
+                                    class: Relation,
+                                    variant: Upright,
+                                },
+                                Atom {
+                                    text: "1",
+                                    class: Ordinary,
+                                    variant: Upright,
+                                },
+                            ],
+                        ),
+                    ),
+                ),
+                Text(
+                    ".",
+                ),
+            ],
+        ),
+        Anchor(
+            "sec-tables",
+        ),
+        Anchor(
+            "tables-and-figures",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Tables and figures",
+                ),
+            ],
+        },
+        Anchor(
+            "tbl-speed",
+        ),
+        Table(
+            Table {
+                aligns: [
+                    Left,
+                    Right,
+                    Right,
+                ],
+                header: [
+                    [
+                        Text(
+                            "Tool",
+                        ),
+                    ],
+                    [
+                        Text(
+                            "Word",
+                        ),
+                    ],
+                    [
+                        Text(
+                            "Excel",
+                        ),
+                    ],
+                ],
+                rows: [
+                    [
+                        [
+                            Text(
+                                "Ours",
+                            ),
+                        ],
+                        [
+                            Color {
+                                rgb: [
+                                    212,
+                                    247,
+                                    212,
+                                ],
+                                background: true,
+                                children: [
+                                    Text(
+                                        "1.2s",
+                                    ),
+                                ],
+                            },
+                        ],
+                        [
+                            Text(
+                                "0.9s",
+                            ),
+                        ],
+                    ],
+                    [
+                        [
+                            Text(
+                                "Other",
+                            ),
+                        ],
+                        [
+                            Text(
+                                "2.8s",
+                            ),
+                        ],
+                        [
+                            Text(
+                                "1.4s",
+                            ),
+                        ],
+                    ],
+                ],
+                caption: Some(
+                    [
+                        Text(
+                            "Table 1",
+                        ),
+                        Text(
+                            ": ",
+                        ),
+                        Text(
+                            "Task time in seconds",
+                        ),
+                    ],
+                ),
+            },
+        ),
+        Paragraph(
+            [
+                Code(
+                    "--:",
+                ),
+                Text(
+                    " under a header aligns its column right, and ",
+                ),
+                Code(
+                    ":-:",
+                ),
+                Text(
+                    " centers it. In a table, Tab moves to",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "the next cell, Enter adds a row and ⌥⌘T lines the columns up. A cell holding",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "only ",
+                ),
+                Code(
+                    "<",
+                ),
+                Text(
+                    " joins the cell on its left; one holding only ",
+                ),
+                Code(
+                    "^",
+                ),
+                Text(
+                    " joins the one above.",
+                ),
+            ],
+        ),
+        Paragraph(
+            [
+                Text(
+                    "An image alone in a paragraph is a numbered figure; paste or drop one, or",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "use Insert › Image:",
+                ),
+            ],
+        ),
+        Code(
+            "![Throughput by tool](assets/chart.png){width=60% #fig-chart}",
+        ),
+        Anchor(
+            "sec-structure",
+        ),
+        Anchor(
+            "structure",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "Structure",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "Label a heading, table, figure or equation with ",
+                ),
+                Code(
+                    "{#label}",
+                ),
+                Text(
+                    ", then refer to it",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "with ",
+                ),
+                Code(
+                    "@ref(label)",
+                ),
+                Text(
+                    ": ",
+                ),
+                Ref {
+                    target: "sec-math",
+                    children: [
+                        Text(
+                            "Math",
+                        ),
+                    ],
+                },
+                Text(
+                    ", ",
+                ),
+                Ref {
+                    target: "tbl-speed",
+                    children: [
+                        Text(
+                            "Table 1",
+                        ),
+                    ],
+                },
+                Text(
+                    ". Typing ",
+                ),
+                Code(
+                    "@ref(",
+                ),
+                Text(
+                    " suggests labels.",
+                ),
+            ],
+        ),
+        Callout {
+            heading: [
+                Text(
+                    "Tip",
+                ),
+                Text(
+                    " — ",
+                ),
+                Text(
+                    "Callouts",
+                ),
+            ],
+            blocks: [
+                Paragraph(
+                    [
+                        Code(
+                            "::: note",
+                        ),
+                        Text(
+                            ", ",
+                        ),
+                        Code(
+                            "tip",
+                        ),
+                        Text(
+                            ", ",
+                        ),
+                        Code(
+                            "warning",
+                        ),
+                        Text(
+                            ", ",
+                        ),
+                        Code(
+                            "important",
+                        ),
+                        Text(
+                            " and ",
+                        ),
+                        Code(
+                            "caution",
+                        ),
+                        Text(
+                            " boxes take an optional title.",
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Anchor(
+            "thm-geom",
+        ),
+        Callout {
+            heading: [
+                Text(
+                    "Theorem 1",
+                ),
+                Text(
+                    " — ",
+                ),
+                Text(
+                    "Geometric series",
+                ),
+            ],
+            blocks: [
+                Paragraph(
+                    [
+                        Text(
+                            "For ",
+                        ),
+                        Math(
+                            Set(
+                                Row(
+                                    [
+                                        Fenced {
+                                            open: Some(
+                                                '|',
+                                            ),
+                                            close: Some(
+                                                '|',
+                                            ),
+                                            body: Atom {
+                                                text: "r",
+                                                class: Ordinary,
+                                                variant: Italic,
+                                            },
+                                        },
+                                        Atom {
+                                            text: "<",
+                                            class: Relation,
+                                            variant: Upright,
+                                        },
+                                        Atom {
+                                            text: "1",
+                                            class: Ordinary,
+                                            variant: Upright,
+                                        },
+                                    ],
+                                ),
+                            ),
+                        ),
+                        Text(
+                            ", the series in ",
+                        ),
+                        Ref {
+                            target: "eq-geom",
+                            children: [
+                                Text(
+                                    "Equation 1",
+                                ),
+                            ],
+                        },
+                        Text(
+                            " converges.",
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Callout {
+            heading: [
+                Text(
+                    "Proof",
+                ),
+            ],
+            blocks: [
+                Paragraph(
+                    [
+                        Text(
+                            "Its partial sums are ",
+                        ),
+                        Math(
+                            Set(
+                                Fraction {
+                                    numerator: Row(
+                                        [
+                                            Atom {
+                                                text: "1",
+                                                class: Ordinary,
+                                                variant: Upright,
+                                            },
+                                            Atom {
+                                                text: "−",
+                                                class: Binary,
+                                                variant: Upright,
+                                            },
+                                            Scripts {
+                                                base: Atom {
+                                                    text: "r",
+                                                    class: Ordinary,
+                                                    variant: Italic,
+                                                },
+                                                sub: None,
+                                                sup: Some(
+                                                    Row(
+                                                        [
+                                                            Atom {
+                                                                text: "n",
+                                                                class: Ordinary,
+                                                                variant: Italic,
+                                                            },
+                                                            Atom {
+                                                                text: "+",
+                                                                class: Binary,
+                                                                variant: Upright,
+                                                            },
+                                                            Atom {
+                                                                text: "1",
+                                                                class: Ordinary,
+                                                                variant: Upright,
+                                                            },
+                                                        ],
+                                                    ),
+                                                ),
+                                            },
+                                        ],
+                                    ),
+                                    denominator: Row(
+                                        [
+                                            Atom {
+                                                text: "1",
+                                                class: Ordinary,
+                                                variant: Upright,
+                                            },
+                                            Atom {
+                                                text: "−",
+                                                class: Binary,
+                                                variant: Upright,
+                                            },
+                                            Atom {
+                                                text: "r",
+                                                class: Ordinary,
+                                                variant: Italic,
+                                            },
+                                        ],
+                                    ),
+                                },
+                            ),
+                        ),
+                        Text(
+                            ".",
+                        ),
+                    ],
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Ref {
+                    target: "thm-geom",
+                    children: [
+                        Text(
+                            "Theorem 1",
+                        ),
+                    ],
+                },
+                Text(
+                    " is numbered; so are lemmas, definitions and examples.",
+                ),
+            ],
+        ),
+        Definitions(
+            [
+                (
+                    [
+                        Text(
+                            "Glossary",
+                        ),
+                    ],
+                    [
+                        [
+                            Paragraph(
+                                [
+                                    Text(
+                                        "A definition list: a term on its own line, then ",
+                                    ),
+                                    Code(
+                                        ": ",
+                                    ),
+                                    Text(
+                                        " and what it means.",
+                                    ),
+                                ],
+                            ),
+                        ],
+                        [
+                            Paragraph(
+                                [
+                                    Text(
+                                        "A term can have more than one.",
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ],
+                ),
+            ],
+        ),
+        Paragraph(
+            [
+                Text(
+                    "Footnotes go anywhere",
+                ),
+                Note(
+                    1,
+                ),
+                Text(
+                    ".",
+                ),
+            ],
+        ),
+        Anchor(
+            "sec-document",
+        ),
+        Anchor(
+            "the-document",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "The document",
+                ),
+            ],
+        },
+        Paragraph(
+            [
+                Text(
+                    "Front matter between ",
+                ),
+                Code(
+                    "---",
+                ),
+                Text(
+                    " lines sets ",
+                ),
+                Code(
+                    "title",
+                ),
+                Text(
+                    ", ",
+                ),
+                Code(
+                    "subtitle",
+                ),
+                Text(
+                    ", ",
+                ),
+                Code(
+                    "author",
+                ),
+                Text(
+                    ",",
+                ),
+                Text(
+                    " ",
+                ),
+                Code(
+                    "date",
+                ),
+                Text(
+                    ", ",
+                ),
+                Code(
+                    "toc",
+                ),
+                Text(
+                    ", ",
+                ),
+                Code(
+                    "numbering",
+                ),
+                Text(
+                    ", ",
+                ),
+                Code(
+                    "paper",
+                ),
+                Text(
+                    ", ",
+                ),
+                Code(
+                    "lang",
+                ),
+                Text(
+                    ", ",
+                ),
+                Code(
+                    "font",
+                ),
+                Text(
+                    " and ",
+                ),
+                Code(
+                    "fontsize",
+                ),
+                Text(
+                    ".",
+                ),
+            ],
+        ),
+        Paragraph(
+            [
+                Code(
+                    "\\newpage",
+                ),
+                Text(
+                    " on a line of its own starts a new page in the PDF, as here:",
+                ),
+            ],
+        ),
+        PageBreak,
+        Code(
+            "fn main() {\n    println!(\"Code blocks are highlighted.\");\n}",
+        ),
+        Paragraph(
+            [
+                Text(
+                    "⇧⌘E exports to PDF, ⌘/ shows all the Rin source at once, and the Insert",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "menu adds tables, math, callouts and more.",
+                ),
+            ],
+        ),
+    ],
+    notes: [
+        [
+            Paragraph(
+                [
+                    Text(
+                        "Like this one, written as ",
+                    ),
+                    Code(
+                        "[^where]",
+                    ),
+                    Text(
+                        " and ",
+                    ),
+                    Code(
+                        "[^where]: …",
+                    ),
+                    Text(
+                        ".",
+                    ),
+                ],
+            ),
+        ],
+    ],
+}

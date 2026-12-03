@@ -1,0 +1,322 @@
+citation @658: "[1]"
+citation @678: "[2], [3]"
+citation @700: "[1, ch. 3], [2, p. 12]"
+citation @750: "[4, Sec. 2]"
+citation @784: "[1]–[3]"
+citation @821: "[?]"
+entry "lamport" "[1]": [Inline { kind: Text("L. Lamport"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Emph([Inline { kind: Emph([Inline { kind: Text("LaTeX"), span: 239..244 }]), span: 238..245 }, Inline { kind: Text(": A Document Preparation System"), span: 245..276 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2nd ed."), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("1994"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
+entry "knuth" "[2]": [Inline { kind: Text("D. E. Knuth"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Emph([Inline { kind: Text("The TeXbook"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("Addison-Wesley"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("1984"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
+entry "art" "[3]": [Inline { kind: Text("A. B and Org"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("An Article"), span: 0..0 }, Inline { kind: Text(",”"), span: 0..0 }, Inline { kind: Text(" "), span: 0..0 }, Inline { kind: Text("vol. 3"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("no. 4"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("pp. 1-10"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2001"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
+entry "web" "[4]": [Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("Site"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }, Inline { kind: Text(" [Online]. Available: https://example.org"), span: 0..0 }]
+anchor "references" -> None
+heading id @835: "references"
+outline 1 None "References" @835 @837
+settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
+title Some("Citations") file Some("Citations")
+Error @351..352: `edition` is a string | Some("write `edition=\"2\"`")
+Error @456..467: a source has no field `journal` | Some("its fields are `type`, `title`, `authors`, `editors`, `year`, `container`, `publisher`, `place`, `edition`, `volume`, `issue`, `pages`, `doi`, `isbn`, `url`")
+Warning @525..531: nothing cites the source `unused` | Some("cite it with `@cite(unused)`, or remove it")
+Error @583..586: `web` isn't a type of work | Some("the types are `article`, `book`, `chapter`, `paper`, `report`, `thesis`, `webpage`, `misc`")
+Error @629..650: a source has no field `accessed` | Some("its fields are `type`, `title`, `authors`, `editors`, `year`, `container`, `publisher`, `place`, `edition`, `volume`, `issue`, `pages`, `doi`, `isbn`, `url`")
+Error @827..831: no source is declared as `nope` | Some("declare it at the document's start: `@source(nope, type=book, title=\"…\")`")
+listed "knuth" @46..195 cited=true "@source(knuth, type=book, title=\"The TeXbook\", authors=[@person(given=\"Donald\", middle=\"E.\", family=\"Knuth\")], publisher=\"Addison-Wesley\", year=1984)" "D. E. Knuth, The TeXbook, Addison-Wesley, 1984." []
+listed "lamport" @196..353 cited=true "@source(lamport, type=book, title=@format(*LaTeX*: A Document Preparation System), authors=[@person(given=\"Leslie\", family=\"Lamport\")], year=1994, edition=2)" "L. Lamport, LaTeX: A Document Preparation System, 2nd ed., 1994." ["`edition` is a string"]
+listed "art" @354..516 cited=true "@source(art, type=article, title=\"An Article\", authors=[@person(given=\"A\", family=\"B\"), @org(\"Org\")], journal=\"J\", volume=\"3\", issue=\"4\", pages=\"1-10\", year=2001)" "A. B and Org, “An Article,” vol. 3, no. 4, pp. 1-10, 2001." ["a source has no field `journal`"]
+listed "unused" @517..564 cited=false "@source(unused, type=book, title=\"Never cited\")" "Never cited." []
+listed "web" @565..651 cited=true "@source(web, type=web, title=\"Site\", url=\"https://example.org\", accessed=\"2026-01-01\")" "“Site.” [Online]. Available: https://example.org" ["`web` isn't a type of work", "a source has no field `accessed`"]
+view @0..45: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
+title: Citations
+citation-style: ieee
+---</span></div>
+view @46..195: <div class="b source" spellcheck="false"><span class="src" data-o="0">@source(knuth, type=book, title=&quot;The TeXbook&quot;, authors=[@person(given=&quot;Donald&quot;, middle=&quot;E.&quot;, family=&quot;Knuth&quot;)], publisher=&quot;Addison-Wesley&quot;, year=1984)</span></div>
+view @196..353: <div class="b source" spellcheck="false"><span class="src" data-o="0">@source(lamport, type=book, title=@format(*LaTeX*: A Document Preparation System), authors=[@person(given=&quot;Leslie&quot;, family=&quot;Lamport&quot;)], year=1994, edition=2)</span></div>
+view @354..516: <div class="b source" spellcheck="false"><span class="src" data-o="0">@source(art, type=article, title=&quot;An Article&quot;, authors=[@person(given=&quot;A&quot;, family=&quot;B&quot;), @org(&quot;Org&quot;)], journal=&quot;J&quot;, volume=&quot;3&quot;, issue=&quot;4&quot;, pages=&quot;1-10&quot;, year=2001)</span></div>
+view @517..564: <div class="b source" spellcheck="false"><span class="src" data-o="0">@source(unused, type=book, title=&quot;Never cited&quot;)</span></div>
+view @565..651: <div class="b source" spellcheck="false"><span class="src" data-o="0">@source(web, type=web, title=&quot;Site&quot;, url=&quot;https://example.org&quot;, accessed=&quot;2026-01-01&quot;)</span></div>
+view @652..652: <div class="b blank"><span data-o="0"></span><br></div>
+view @653..774: <div class="b p"><span data-o="0">Cite </span><span class="cite" data-o="5">@cite(lamport)</span><span data-o="19"> then </span><span class="cite" data-o="25">@cite(knuth; art)</span><span data-o="42"> and </span><span class="cite" data-o="47">@cite(knuth, page=&quot;12&quot;; lamport, chapter=&quot;3&quot;)</span><span data-o="92"> and </span><span class="cite" data-o="97">@cite(web, section=&quot;2&quot;)</span><span data-o="120">.</span></div>
+view @775..775: <div class="b blank"><span data-o="0"></span><br></div>
+view @776..833: <div class="b p"><span data-o="0">Ranges: </span><span class="cite" data-o="8">@cite(lamport; knuth; art)</span><span data-o="34">. Unknown: </span><span class="cite" data-o="45">@cite(nope)</span><span data-o="56">.</span></div>
+view @834..834: <div class="b blank"><span data-o="0"></span><br></div>
+view @835..847: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">References</span></div>
+view @848..848: <div class="b blank"><span data-o="0"></span><br></div>
+view @849..862: <div class="b references" spellcheck="false"><span class="src" data-o="0">@references()</span></div>
+view @863..863: <div class="b blank"><span data-o="0"></span><br></div>
+pdf Document {
+    title: Some(
+        "Citations",
+    ),
+    subtitle: None,
+    author: None,
+    date: None,
+    abstract_: None,
+    lang: None,
+    toc: None,
+    paper: A4,
+    font_size: None,
+    font: None,
+    blocks: [
+        Paragraph(
+            [
+                Text(
+                    "Cite ",
+                ),
+                Ref {
+                    target: "@lamport",
+                    children: [
+                        Text(
+                            "[1]",
+                        ),
+                    ],
+                },
+                Text(
+                    " then ",
+                ),
+                Ref {
+                    target: "@knuth",
+                    children: [
+                        Text(
+                            "[2], [3]",
+                        ),
+                    ],
+                },
+                Text(
+                    " and ",
+                ),
+                Ref {
+                    target: "@knuth",
+                    children: [
+                        Text(
+                            "[1, ch. 3], [2, p. 12]",
+                        ),
+                    ],
+                },
+                Text(
+                    " and ",
+                ),
+                Ref {
+                    target: "@web",
+                    children: [
+                        Text(
+                            "[4, Sec. 2]",
+                        ),
+                    ],
+                },
+                Text(
+                    ".",
+                ),
+            ],
+        ),
+        Paragraph(
+            [
+                Text(
+                    "Ranges: ",
+                ),
+                Ref {
+                    target: "@lamport",
+                    children: [
+                        Text(
+                            "[1]–[3]",
+                        ),
+                    ],
+                },
+                Text(
+                    ". Unknown: ",
+                ),
+                Ref {
+                    target: "@nope",
+                    children: [
+                        Text(
+                            "[?]",
+                        ),
+                    ],
+                },
+                Text(
+                    ".",
+                ),
+            ],
+        ),
+        Anchor(
+            "references",
+        ),
+        Heading {
+            level: 1,
+            content: [
+                Text(
+                    "References",
+                ),
+            ],
+        },
+        List {
+            tight: true,
+            items: [
+                (
+                    "[1]",
+                    [
+                        Anchor(
+                            "@lamport",
+                        ),
+                        Paragraph(
+                            [
+                                Text(
+                                    "L. Lamport",
+                                ),
+                                Text(
+                                    ", ",
+                                ),
+                                Emph(
+                                    [
+                                        Emph(
+                                            [
+                                                Text(
+                                                    "LaTeX",
+                                                ),
+                                            ],
+                                        ),
+                                        Text(
+                                            ": A Document Preparation System",
+                                        ),
+                                    ],
+                                ),
+                                Text(
+                                    ", ",
+                                ),
+                                Text(
+                                    "2nd ed.",
+                                ),
+                                Text(
+                                    ", ",
+                                ),
+                                Text(
+                                    "1994",
+                                ),
+                                Text(
+                                    ".",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                (
+                    "[2]",
+                    [
+                        Anchor(
+                            "@knuth",
+                        ),
+                        Paragraph(
+                            [
+                                Text(
+                                    "D. E. Knuth",
+                                ),
+                                Text(
+                                    ", ",
+                                ),
+                                Emph(
+                                    [
+                                        Text(
+                                            "The TeXbook",
+                                        ),
+                                    ],
+                                ),
+                                Text(
+                                    ", ",
+                                ),
+                                Text(
+                                    "Addison-Wesley",
+                                ),
+                                Text(
+                                    ", ",
+                                ),
+                                Text(
+                                    "1984",
+                                ),
+                                Text(
+                                    ".",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                (
+                    "[3]",
+                    [
+                        Anchor(
+                            "@art",
+                        ),
+                        Paragraph(
+                            [
+                                Text(
+                                    "A. B and Org",
+                                ),
+                                Text(
+                                    ", ",
+                                ),
+                                Text(
+                                    "“",
+                                ),
+                                Text(
+                                    "An Article",
+                                ),
+                                Text(
+                                    ",”",
+                                ),
+                                Text(
+                                    " ",
+                                ),
+                                Text(
+                                    "vol. 3",
+                                ),
+                                Text(
+                                    ", ",
+                                ),
+                                Text(
+                                    "no. 4",
+                                ),
+                                Text(
+                                    ", ",
+                                ),
+                                Text(
+                                    "pp. 1-10",
+                                ),
+                                Text(
+                                    ", ",
+                                ),
+                                Text(
+                                    "2001",
+                                ),
+                                Text(
+                                    ".",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                (
+                    "[4]",
+                    [
+                        Anchor(
+                            "@web",
+                        ),
+                        Paragraph(
+                            [
+                                Text(
+                                    "“",
+                                ),
+                                Text(
+                                    "Site",
+                                ),
+                                Text(
+                                    ".”",
+                                ),
+                                Text(
+                                    " [Online]. Available: https://example.org",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        },
+    ],
+    notes: [],
+}
