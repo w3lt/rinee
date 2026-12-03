@@ -1066,7 +1066,7 @@ fn current_default_name(ext: &str) -> String {
             _ => format!("{p}{ext}"),
         },
         None => {
-            let name = rinee_core::outline::file_name(&rinee_core::rinc::parse(ed.text()));
+            let name = rinee_core::outline::file_name(rinee_core::rinc::analyze(ed.text()).document());
             format!("{}{ext}", name.as_deref().unwrap_or("Untitled"))
         }
     }

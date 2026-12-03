@@ -52,7 +52,8 @@ mod tests {
         assert_eq!(address("日本 語.png"), "日本%20語.png");
         assert_eq!(local_path("%E4%B8%96 100% %zz"), "世 100% %zz");
         // An address made of a path reads back as an image of that path.
-        let doc = rinc::parse(&format!("![]({})", address("a (b).png")));
+        let analysis = rinc::analyze(format!("![]({})", address("a (b).png")));
+        let doc = analysis.document();
         let BlockKind::Figure { image, .. } = &doc.blocks[0].kind else { panic!("{doc:?}") };
         assert!(matches!(&image.kind, InlineKind::Image { url, .. } if local_path(url) == "a (b).png"));
     }

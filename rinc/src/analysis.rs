@@ -1,0 +1,55 @@
+//! What rinc knows about a text: its syntax tree and what is wrong with
+//! it, made once and never changed.
+
+use std::sync::Arc;
+
+use crate::Diagnostic;
+use crate::ast::Document;
+
+/// A Rin text and everything rinc reads from it. Only [`analyze`] makes
+/// one, so its parts always belong to its text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Analysis {
+    text: Arc<str>,
+    document: Document,
+    diagnostics: Vec<Diagnostic>,
+}
+
+/// Reads `text`, a Rin document whose line endings are `\n`.
+pub fn analyze(text: impl Into<Arc<str>>) -> Analysis {
+    let text = text.into();
+    let (document, diagnostics) = crate::block::parse(&text);
+    Analysis { text, document, diagnostics }
+}
+
+impl Analysis {
+    /// The text analyzed.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Its syntax tree, formulas' trees included.
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+
+    /// What is wrong with it, in source order: its syntax, and Rin's
+    /// meaning.
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_analysis_holds_its_text_tree_and_diagnostics() {
+        let a = analyze("# Title\n\nText $(x$.");
+        assert_eq!(a.text(), "# Title\n\nText $(x$.");
+        assert_eq!(a.document().blocks.len(), 2);
+        let found: Vec<&str> = a.diagnostics().iter().map(|d| &a.text()[d.span.clone()]).collect();
+        assert_eq!(found, ["("]);
+    }
+}

@@ -28,7 +28,7 @@ fn main() -> ExitCode {
     };
     let images = Images(Path::new(input).parent().unwrap_or(Path::new("")).to_path_buf());
     let describe = |d| eprintln!("{input}: {}", rinee_core::diagnostics::describe(&source, d));
-    let pdf = match rinee_core::pdf::to_pdf_with(&rinc::parse(&source), &images) {
+    let pdf = match rinee_core::pdf::to_pdf_with(&rinc::analyze(source.as_str()), &images) {
         Ok(exported) => {
             exported.warnings.iter().for_each(describe);
             exported.pdf

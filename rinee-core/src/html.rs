@@ -862,7 +862,6 @@ pub fn escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rinc::parse;
 
     fn unescape(s: &str) -> String {
         s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
@@ -921,8 +920,9 @@ mod tests {
 
     /// Checks that runs and widgets tile every view block exactly.
     fn assert_tiles(src: &str, sel: Range<usize>, res: &dyn Resources) {
-        let doc = parse(src);
-        let view = render(src, &doc, sel.clone(), res);
+        let analysis = rinc::analyze(src);
+        let doc = analysis.document();
+        let view = render(src, doc, sel.clone(), res);
         let mut covered = vec![0u8; src.len()];
         for vb in &view {
             let (runs, widgets) = runs(&vb.html);
@@ -990,8 +990,12 @@ mod tests {
 
     #[test]
     fn backgrounds_bring_a_readable_text_color() {
-        let html =
-            |src: &str| render(src, &parse(src), 0..0, &NoResources).into_iter().map(|v| v.html).collect::<String>();
+        let html = |src: &str| {
+            render(src, rinc::analyze(src).document(), 0..0, &NoResources)
+                .into_iter()
+                .map(|v| v.html)
+                .collect::<String>()
+        };
         assert!(html("a {bg:#d4f7d4}b{/}").contains("background-color:#d4f7d4;color:#1f2328\""));
         assert!(html("a {bg:navy}b{/}").contains("background-color:#000080;color:#f6f8fa\""));
         assert!(html("a {bg:#ffff0033}b{/}").contains("background-color:#ffff0033\""));
@@ -1000,7 +1004,7 @@ mod tests {
     #[test]
     fn code_and_math_are_not_spell_checked() {
         let src = "Prose `code` and $x$.\n\n```\nfn\n```\n\n$$\ny\n$$\n\nMore prose.";
-        let view = render(src, &parse(src), src.len()..src.len(), &NoResources);
+        let view = render(src, rinc::analyze(src).document(), src.len()..src.len(), &NoResources);
         let off = |text: &str| {
             let b = view.iter().find(|b| b.html.contains(text)).unwrap();
             b.html.matches("spellcheck=\"false\"").count()
@@ -1017,30 +1021,34 @@ mod tests {
             }
         }
         let src = "See $\\alpha$ here.\n\n$$\n\\beta\n$$";
-        let html: String =
-            render(src, &parse(src), src.len()..src.len(), &Broken).into_iter().map(|b| b.html).collect();
+        let html: String = render(src, rinc::analyze(src).document(), src.len()..src.len(), &Broken)
+            .into_iter()
+            .map(|b| b.html)
+            .collect();
         assert!(html.contains("class=\"i mathsrc math-error\" title=\"bad &lt;4..12&gt;\""), "{html}");
         // The block holding the caret is being edited: no complaint yet.
         assert!(!html.contains("23..28"), "{html}");
-        let html: String = render(src, &parse(src), 0..0, &Broken).into_iter().map(|b| b.html).collect();
+        let html: String =
+            render(src, rinc::analyze(src).document(), 0..0, &Broken).into_iter().map(|b| b.html).collect();
         assert!(html.contains("<span class=\"math-error\" title=\"bad &lt;23..28&gt;\">"), "the formula's lines");
         assert_tiles(src, 0..0, &Broken);
         // So does an image that failed to load, away from the caret.
         let src = "A ![x](gone.png) b";
-        let away = render(src, &parse(src), src.len()..src.len(), &Broken);
+        let away = render(src, rinc::analyze(src).document(), src.len()..src.len(), &Broken);
         assert!(
             away[0].html.contains("<span class=\"i imgsrc image-error\" title=\"bad &lt;2..16&gt;\">"),
             "{}",
             away[0].html
         );
-        let near = render(src, &parse(src), 4..4, &Broken);
+        let near = render(src, rinc::analyze(src).document(), 4..4, &Broken);
         assert!(!near[0].html.contains("image-error"), "{}", near[0].html);
     }
 
     #[test]
     fn code_blocks_are_highlighted() {
         let src = "```rust\nlet x = \"é\"; // hi\n```";
-        let html: String = render(src, &parse(src), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
+        let html: String =
+            render(src, rinc::analyze(src).document(), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
         assert!(html.contains("<span class=\"src lang-rust\"><span class=\"tk-kw\" data-o=\"8\">let</span>"), "{html}");
         assert!(html.contains("<span class=\"tk-str\" data-o=\"16\">&quot;é&quot;</span>"), "{html}");
         assert!(html.contains("<span class=\"tk-com\" data-o=\"22\">// hi</span>"), "{html}");
@@ -1052,7 +1060,8 @@ mod tests {
     fn code_in_a_quote_or_list_hides_their_insets() {
         // Each line's `> ` is syntax, as the paragraph's would be.
         let src = "> ```\n> one\n>\n> two\n> ```";
-        let html: String = render(src, &parse(src), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
+        let html: String =
+            render(src, rinc::analyze(src).document(), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
         assert!(
             html.contains(
                 "<span class=\"src\"><span data-o=\"8\">one\n</span><span class=\"mk\" data-o=\"12\">&gt;</span>\
@@ -1062,14 +1071,16 @@ mod tests {
         );
         // A list item's indentation too, highlighted as if spaces.
         let src = "- ```rust\n  let a;\n  let b;\n  ```";
-        let html: String = render(src, &parse(src), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
+        let html: String =
+            render(src, rinc::analyze(src).document(), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
         assert!(
             html.contains("<span class=\"mk\" data-o=\"19\">  </span><span class=\"tk-kw\" data-o=\"21\">let</span>"),
             "{html}"
         );
         // Top-level code keeps its indentation.
         let src = "```\na\n  b\n```";
-        let html: String = render(src, &parse(src), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
+        let html: String =
+            render(src, rinc::analyze(src).document(), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
         assert!(html.contains("<span data-o=\"4\">a\n  b</span>"), "{html}");
         for src in ["> ```\n> one\n>\n> two\n> ```", "- ```rust\n  let a;\n  let b;\n  ```"] {
             for at in [0, 9, 14, src.len()] {
@@ -1081,7 +1092,7 @@ mod tests {
     #[test]
     fn numbered_blocks_carry_their_numbers() {
         let src = "# H\n\n![Cap](f.png)\n\n| a |\n|---|\n| 1 |\n: T\n\n$$\nx\n$$ {#e}\n\n::: lemma\nL.\n:::";
-        let view = render(src, &parse(src), 0..0, &All);
+        let view = render(src, rinc::analyze(src).document(), 0..0, &All);
         let html: String = view.iter().map(|b| b.html.as_str()).collect();
         assert!(html.contains("<div class=\"b h h1 on\" data-num=\"N0\">"), "{html}");
         assert!(html.contains("<div class=\"b figure\" data-cap=\"N5: Cap\">"));
@@ -1093,7 +1104,7 @@ mod tests {
     #[test]
     fn links_to_no_heading_are_marked() {
         let src = "[a](#plan) [b](#gone) [c](https://x.org/#gone)";
-        let html = &render(src, &parse(src), 0..0, &All)[0].html;
+        let html = &render(src, rinc::analyze(src).document(), 0..0, &All)[0].html;
         assert!(html.contains("<span class=\"i link on\" data-href=\"#plan\">"), "{html}");
         assert!(html.contains("<span class=\"i link missing\" data-href=\"#gone\" title=\"wrong at 11\">"), "{html}");
         assert!(html.contains("<span class=\"i link\" data-href=\"https://x.org/#gone\">"), "{html}");
@@ -1102,7 +1113,7 @@ mod tests {
     #[test]
     fn footnote_references_read_as_their_number() {
         let src = "A[^1] b[^none][^gone].\n\n[^1]: Foot\n";
-        let away = render(src, &parse(src), src.len()..src.len(), &All);
+        let away = render(src, rinc::analyze(src).document(), src.len()..src.len(), &All);
         assert!(
             away[0].html.contains(
                 "<span class=\"i fnref\" data-ref=\"1\" title=\"Foot &amp; &quot;more&quot;\"><span class=\"mk\" data-o=\"1\">[^1]</span></span>"
@@ -1126,7 +1137,7 @@ mod tests {
             "{}",
             away[0].html
         );
-        let near = render(src, &parse(src), 2..2, &All);
+        let near = render(src, rinc::analyze(src).document(), 2..2, &All);
         assert!(near[0].html.contains("<span class=\"i fnref on\" data-ref=\"1\""), "{}", near[0].html);
     }
 
@@ -1142,9 +1153,10 @@ mod tests {
             }
         }
         let src = "@source(a, type=book, title=@format(*A* & B))\n\nSee @cite(a).\n\n@references()";
-        let doc = parse(src);
-        let res = Cited(crate::cite::bibliography(&doc));
-        let html = |sel: Range<usize>| render(src, &doc, sel, &res).into_iter().map(|v| v.html).collect::<String>();
+        let analysis = rinc::analyze(src);
+        let doc = analysis.document();
+        let res = Cited(crate::cite::bibliography(doc));
+        let html = |sel: Range<usize>| render(src, doc, sel, &res).into_iter().map(|v| v.html).collect::<String>();
         let away = html(0..0);
         assert!(
             away.contains("<span class=\"i cite\" data-ref=\"[1]\"><span class=\"mk\" data-o=\"4\">@cite(a)</span>"),
@@ -1161,16 +1173,16 @@ mod tests {
     #[test]
     fn references_show_what_they_point_to() {
         let src = "see @ref(tbl-a) and @ref(nope).";
-        let away = render(src, &parse(src), src.len()..src.len(), &All);
+        let away = render(src, rinc::analyze(src).document(), src.len()..src.len(), &All);
         assert!(away[0].html.contains(
             "<span class=\"i ref\" data-ref=\"Table &lt;tbl-a&gt;\"><span class=\"mk\" data-o=\"4\">@ref(tbl-a)</span></span>"
         ));
         assert!(away[0].html.contains(
             "<span class=\"i ref missing\" title=\"wrong at 20\"><span data-o=\"20\">@ref(nope)</span></span>"
         ));
-        let near = render(src, &parse(src), 5..5, &All);
+        let near = render(src, rinc::analyze(src).document(), 5..5, &All);
         assert!(near[0].html.contains("<span class=\"i ref on\" data-ref="));
-        let unresolved = render(src, &parse(src), 0..0, &NoResources);
+        let unresolved = render(src, rinc::analyze(src).document(), 0..0, &NoResources);
         assert!(unresolved[0].html.contains("<span class=\"ref\" data-o=\"4\">@ref(tbl-a)</span>"));
     }
 
@@ -1187,15 +1199,16 @@ mod tests {
 
     #[test]
     fn pieces_depend_on_the_selection_only_through_its_key() {
-        let doc = parse(SAMPLE);
-        let pieces = layout(SAMPLE, &doc);
+        let analysis = rinc::analyze(SAMPLE);
+        let doc = analysis.document();
+        let pieces = layout(SAMPLE, doc);
         let mut positions: Vec<usize> = SAMPLE.char_indices().map(|(i, _)| i).step_by(3).collect();
         positions.push(SAMPLE.len());
         for piece in &pieces {
             let mut seen: std::collections::HashMap<Option<(usize, usize)>, String> = Default::default();
             for &p in &positions {
                 let key = selection_key(piece, &(p..p));
-                let html = render_piece(SAMPLE, &doc, piece, p..p, &All);
+                let html = render_piece(SAMPLE, doc, piece, p..p, &All);
                 if let Some(prev) = seen.get(&key) {
                     assert_eq!(prev, &html, "piece {:?} at {p}", piece.span);
                 } else {
@@ -1230,7 +1243,7 @@ mod tests {
                 assert_tiles(src, p..p, &All);
             }
         }
-        let view = render("::: tip\na\n:::", &parse("::: tip\na\n:::"), 0..0, &NoResources);
+        let view = render("::: tip\na\n:::", rinc::analyze("::: tip\na\n:::").document(), 0..0, &NoResources);
         assert!(view[0].html.contains("callout tip"), "{}", view[0].html);
     }
 
@@ -1259,14 +1272,14 @@ mod tests {
 
     #[test]
     fn blank_lines_get_their_own_blocks() {
-        let view = render("a\n\n\nb\n", &parse("a\n\n\nb\n"), 0..0, &NoResources);
+        let view = render("a\n\n\nb\n", rinc::analyze("a\n\n\nb\n").document(), 0..0, &NoResources);
         let spans: Vec<Span> = view.iter().map(|v| v.span.clone()).collect();
         assert_eq!(spans, vec![0..1, 2..2, 3..3, 4..5, 6..6]);
     }
 
     #[test]
     fn empty_document_has_one_line() {
-        let view = render("", &parse(""), 0..0, &NoResources);
+        let view = render("", rinc::analyze("").document(), 0..0, &NoResources);
         assert_eq!(view.len(), 1);
         assert_eq!(view[0].span, 0..0);
     }
@@ -1274,19 +1287,19 @@ mod tests {
     #[test]
     fn markers_are_on_only_near_the_caret() {
         let src = "a **b** c";
-        let away = render(src, &parse(src), 0..0, &NoResources);
+        let away = render(src, rinc::analyze(src).document(), 0..0, &NoResources);
         assert!(away[0].html.contains("<strong class=\"i\">"));
-        let near = render(src, &parse(src), 3..3, &NoResources);
+        let near = render(src, rinc::analyze(src).document(), 3..3, &NoResources);
         assert!(near[0].html.contains("<strong class=\"i on\">"));
     }
 
     #[test]
     fn widgets_replace_inactive_math_and_images() {
         let src = "x $y$ ![a](p.png)\n\nz";
-        let away = render(src, &parse(src), src.len()..src.len(), &All);
+        let away = render(src, rinc::analyze(src).document(), src.len()..src.len(), &All);
         assert!(away[0].html.contains("class=\"w math\""));
         assert!(away[0].html.contains("<img src=\"asset://p.png\""));
-        let near = render(src, &parse(src), 3..3, &All);
+        let near = render(src, rinc::analyze(src).document(), 3..3, &All);
         assert!(near[0].html.contains("mathsrc on"));
     }
 
@@ -1297,7 +1310,7 @@ mod tests {
         // (start, caret) of each widget, nested ones too.
         let widgets = |sel: Range<usize>| {
             let mut out = Vec::new();
-            for vb in render(src, &parse(src), sel, &All) {
+            for vb in render(src, rinc::analyze(src).document(), sel, &All) {
                 for (i, _) in vb.html.match_indices("data-ws=\"") {
                     let tag = &vb.html[vb.html[..i].rfind('<').unwrap()..];
                     let tag = &tag[..=tag.find('>').unwrap()];
@@ -1326,22 +1339,22 @@ mod tests {
 
     #[test]
     fn offsets_are_relative_to_the_block() {
-        let a = render("x\n\nsame", &parse("x\n\nsame"), 0..0, &NoResources);
-        let b = render("xyz\n\nsame", &parse("xyz\n\nsame"), 0..0, &NoResources);
+        let a = render("x\n\nsame", rinc::analyze("x\n\nsame").document(), 0..0, &NoResources);
+        let b = render("xyz\n\nsame", rinc::analyze("xyz\n\nsame").document(), 0..0, &NoResources);
         assert_eq!(a.last().unwrap().html, b.last().unwrap().html);
     }
 
     #[test]
     fn escapes_html() {
         let src = "<b>&\"";
-        let v = render(src, &parse(src), 0..0, &NoResources);
+        let v = render(src, rinc::analyze(src).document(), 0..0, &NoResources);
         assert!(v[0].html.contains("&lt;b&gt;&amp;&quot;"));
     }
 
     #[test]
     fn page_breaks_show_as_a_line() {
         let src = "a\n\n\\newpage\n";
-        let away = render(src, &parse(src), 0..0, &NoResources);
+        let away = render(src, rinc::analyze(src).document(), 0..0, &NoResources);
         assert!(away[2].html.starts_with("<div class=\"b pagebreak\""), "{}", away[2].html);
         assert!(away[2].html.contains("<span class=\"rule\""), "{}", away[2].html);
     }

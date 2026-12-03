@@ -3,8 +3,9 @@
 //! Rin is Markdown extended for documents meant to be read: color, numbered
 //! math, theorem environments, captioned figures and tables, and
 //! cross-references. Each feature has exactly one way to be written. rinc has
-//! no dependencies; its front end turns Rin source into a syntax tree
-//! ([`ast::Document`]) whose nodes keep the source ranges they came from.
+//! no dependencies; [`analyze`] turns Rin source into an [`Analysis`]: a
+//! syntax tree ([`ast::Document`]) whose nodes keep the source ranges they
+//! came from, and what is wrong with the source.
 //!
 //! # Blocks
 //!
@@ -37,7 +38,7 @@
 //! kind, a table row of another width, a malformed `{#label}` and blocks
 //! nested more than [`MAX_NESTING`] deep are errors. The parser still
 //! reads such a block as best it can, and reports what is wrong in
-//! [`ast::Document::diagnostics`].
+//! [`Analysis::diagnostics`].
 //!
 //! A source's fields are `key=value`, separated by `,`. A value is a name
 //! (`type=book`), a string taken as written (`publisher="AMS"`; `\"` and
@@ -77,6 +78,7 @@
 //! Styles, colors and links nest at most [`MAX_NESTING`] deep; one nested
 //! deeper is an error, read as text.
 
+mod analysis;
 mod args;
 pub mod ast;
 mod block;
@@ -87,7 +89,7 @@ pub mod inline;
 mod labels;
 pub mod math;
 
-pub use block::parse;
+pub use analysis::{Analysis, analyze};
 
 /// How deep Rin nests: blocks in blocks, styles in styles, a source's
 /// lists and calls in each other, and a formula's groups, brackets,

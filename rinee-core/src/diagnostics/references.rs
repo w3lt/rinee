@@ -111,8 +111,8 @@ fn footnotes(doc: &Document, numbering: &Numbering, out: &mut Vec<Diagnostic>) {
 #[cfg(test)]
 mod tests {
     fn found(src: &str) -> Vec<(bool, String, String)> {
-        let doc = rinc::parse(src);
-        super::super::check(&doc)
+        let analysis = rinc::analyze(src);
+        super::super::check(&analysis)
             .into_iter()
             .map(|d| (d.is_error(), src[d.span.clone()].to_owned(), d.message))
             .collect()

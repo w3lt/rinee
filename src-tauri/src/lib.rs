@@ -153,9 +153,9 @@ async fn render_math(
 fn pdf_of(source: &str, doc_path: Option<&str>) -> Result<(Vec<u8>, Vec<String>), Vec<String>> {
     let root = files::document_root(doc_path);
     let source = source.replace("\r\n", "\n").replace('\r', "\n");
-    let doc = rinee_core::rinc::parse(&source);
+    let analysis = rinee_core::rinc::analyze(source.as_str());
     let describe = |d: &rinee_core::Diagnostic| rinee_core::diagnostics::describe(&source, d);
-    match rinee_core::pdf::to_pdf_with(&doc, &resources::Beside { root: &root }) {
+    match rinee_core::pdf::to_pdf_with(&analysis, &resources::Beside { root: &root }) {
         Ok(exported) => Ok((exported.pdf, exported.warnings.iter().map(describe).collect())),
         Err(mut diagnostics) => {
             diagnostics.sort_by_key(|d| !d.is_error());

@@ -10,8 +10,9 @@ use crate::ast::*;
 use crate::inline;
 use crate::{Diagnostic, MAX_NESTING};
 
-/// Parses a whole document. Line endings must be `\n`.
-pub fn parse(src: &str) -> Document {
+/// The tree of `src`, and what parsing it found wrong, in source order.
+/// The tree is still the best reading of the source.
+pub(crate) fn parse(src: &str) -> (Document, Vec<Diagnostic>) {
     let lines = split_lines(src);
     let (front_matter, first, mut diagnostics) = front_matter(&lines);
     let parser = Parser { src, diagnostics: Default::default(), depth: Default::default() };
@@ -25,7 +26,7 @@ pub fn parse(src: &str) -> Document {
     // `$$` left in text.
     diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
     diagnostics.dedup_by(|later, first| later.span == first.span);
-    Document { front_matter, blocks, labels, diagnostics }
+    (Document { front_matter, blocks, labels }, diagnostics)
 }
 
 /// An error for each source not declared at the document's start: before
@@ -845,7 +846,7 @@ mod tests {
     use super::*;
 
     fn blocks(s: &str) -> Vec<Block> {
-        parse(s).blocks
+        parse(s).0.blocks
     }
 
     fn text(inl: &[Inline]) -> String {
@@ -877,7 +878,7 @@ mod tests {
 
     /// Each error in `src`: the source it is at, and what it says.
     fn errors(src: &str) -> Vec<(&str, String)> {
-        parse(src).diagnostics.into_iter().map(|d| (&src[d.span.clone()], d.message)).collect()
+        parse(src).1.into_iter().map(|d| (&src[d.span.clone()], d.message)).collect()
     }
 
     #[test]
@@ -885,8 +886,8 @@ mod tests {
         let src = "---\ntitle: T\n---\n@source(knuth84, type=book,\n  title=\"The TeXbook\", year=1984)\n\
                    @source(ams, type=report, title=@format(A *study*))\n\n# Intro\n\nText.";
         assert_eq!(kinds(src), ["source", "source", "h", "p"]);
-        let doc = parse(src);
-        assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+        let (doc, diagnostics) = parse(src);
+        assert!(diagnostics.is_empty(), "{:?}", diagnostics);
         let BlockKind::Source(s) = &doc.blocks[0].kind else { panic!() };
         assert_eq!((s.id.as_str(), &src[s.id_span.clone()]), ("knuth84", "knuth84"));
         let fields: Vec<&str> = s.fields.iter().map(|f| &src[f.span.clone()]).collect();
@@ -939,7 +940,7 @@ mod tests {
 
     #[test]
     fn front_matter() {
-        let doc = parse("---\ntitle: \"A: B\"\ntoc: true\nempty:\nno-space:x\n# note: a\n---\n# H");
+        let (doc, _) = parse("---\ntitle: \"A: B\"\ntoc: true\nempty:\nno-space:x\n# note: a\n---\n# H");
         let fm = doc.front_matter.unwrap();
         assert_eq!(fm.get("title"), Some("\"A: B\""));
         assert_eq!(fm.get("toc"), Some("true"));
@@ -949,16 +950,15 @@ mod tests {
         assert_eq!(&"---\ntitle: \"A: B\"\ntoc: true"[toc.value_span.clone()], "true");
         assert_eq!(fm.span, 0..59);
         assert_eq!(doc.blocks.len(), 1);
-        assert!(parse("---\nno close").front_matter.is_none());
-        assert!(parse("---\na: b\n...\n").front_matter.is_none());
+        assert!(parse("---\nno close").0.front_matter.is_none());
+        assert!(parse("---\na: b\n...\n").0.front_matter.is_none());
     }
 
     #[test]
     fn front_matter_lines_that_are_not_key_value_are_errors() {
         let src = "---\ntitle: A\n\nno-space:x\n# note: a\nTitle: B\ntitle: C\nwide:  x\njust words\n---\nText";
-        let doc = parse(src);
-        let found: Vec<(&str, &str)> =
-            doc.diagnostics.iter().map(|d| (&src[d.span.clone()], d.message.as_str())).collect();
+        let (doc, diagnostics) = parse(src);
+        let found: Vec<(&str, &str)> = diagnostics.iter().map(|d| (&src[d.span.clone()], d.message.as_str())).collect();
         assert_eq!(
             found,
             [
@@ -1190,7 +1190,7 @@ mod tests {
         assert_eq!(kinds(":::note\nx"), ["p"]);
         assert_eq!(kinds("::: notes\nx"), ["p"]);
         let errors = |src: &str| -> Vec<String> {
-            parse(src).diagnostics.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d)).collect()
+            parse(src).1.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d)).collect()
         };
         assert_eq!(
             errors("::: nope\nx\n:::"),
@@ -1212,7 +1212,7 @@ mod tests {
     #[test]
     fn unclosed_code_and_math_are_errors() {
         let errors = |src: &str| -> Vec<String> {
-            parse(src).diagnostics.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d.message)).collect()
+            parse(src).1.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d.message)).collect()
         };
         assert_eq!(errors("````rust\nfn x\n```"), ["````rust: this code block isn't closed"]);
         assert_eq!(errors("```\nx\n```"), Vec::<String>::new());
@@ -1223,7 +1223,7 @@ mod tests {
     #[test]
     fn rows_must_fit_their_table() {
         let errors = |src: &str| -> Vec<String> {
-            parse(src).diagnostics.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d.message)).collect()
+            parse(src).1.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d.message)).collect()
         };
         assert_eq!(errors("| a | b |\n|---|---|\n| 1 |"), ["| 1 |: this row has 1 cells; the table has 2"]);
         assert_eq!(errors("| a | b |\n|---|---|\n| 1 | 2"), ["| 1 | 2: a table row starts and ends with `|`"]);
@@ -1288,10 +1288,10 @@ mod tests {
                 assert_eq!(errors(&src), [], "{what} {n}");
             }
             let src = src(MAX_NESTING + 1);
-            let doc = parse(&src);
+            let (doc, diagnostics) = parse(&src);
             assert_eq!(depth(&doc.blocks).0, MAX_NESTING, "{what}");
-            assert_eq!(doc.diagnostics.len(), 1, "{what}: {:?}", doc.diagnostics);
-            assert_eq!(doc.diagnostics[0].message, too_deep, "{what}");
+            assert_eq!(diagnostics.len(), 1, "{what}: {:?}", diagnostics);
+            assert_eq!(diagnostics[0].message, too_deep, "{what}");
         }
         // What is too deep is read as text, markers and all.
         let src = format!("{}x", "> ".repeat(MAX_NESTING + 1));
@@ -1309,9 +1309,9 @@ mod tests {
             assert_eq!(depth(&blocks(&mixed(n))).0, n);
             assert_eq!(errors(&mixed(n)), []);
         }
-        let doc = parse(&mixed(MAX_NESTING + 1));
+        let (doc, diagnostics) = parse(&mixed(MAX_NESTING + 1));
         assert_eq!(depth(&doc.blocks).0, MAX_NESTING);
-        assert_eq!(doc.diagnostics.len(), 1);
+        assert_eq!(diagnostics.len(), 1);
     }
 
     #[test]
@@ -1321,9 +1321,9 @@ mod tests {
             format!("{}x", ["> ", "- ", "1. ", "[^n]: "].repeat(2_500).concat()),
             format!("{}x\n{}", "::: note\n".repeat(10_000), ":::\n".repeat(10_000)),
         ] {
-            let doc = parse(&src);
+            let (doc, diagnostics) = parse(&src);
             assert_eq!(depth(&doc.blocks).0, MAX_NESTING);
-            assert_eq!(doc.diagnostics.len(), 1, "{:?}", &doc.diagnostics[..1]);
+            assert_eq!(diagnostics.len(), 1, "{:?}", &diagnostics[..1]);
         }
     }
 }

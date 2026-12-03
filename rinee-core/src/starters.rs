@@ -25,8 +25,9 @@ mod tests {
     fn every_reference_resolves() {
         for name in names() {
             let text = starter(name).unwrap();
-            let doc = rinc::parse(text);
-            let targets = crate::refs::targets(&doc);
+            let analysis = rinc::analyze(text);
+            let doc = analysis.document();
+            let targets = crate::refs::targets(doc);
             let mut refs = Vec::new();
             rinc::ast::each_inline(&doc.blocks, &mut |i| {
                 if let rinc::ast::InlineKind::Ref(label) = &i.kind {

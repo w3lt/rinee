@@ -118,8 +118,9 @@ mod tests {
     #[test]
     fn sources_are_listed_with_their_entry() {
         let src = "@source(b, type=book, title=\"Beta\",\n  year=2001)\n@source(a, type=misc, title=\"Alpha\")\n\nSee @cite(a).";
-        let doc = rinc::parse(src);
-        let listed = listed(src, &doc, &crate::diagnostics::check(&doc));
+        let analysis = rinc::analyze(src);
+        let doc = analysis.document();
+        let listed = listed(src, doc, &crate::diagnostics::check(&analysis));
         let shown: Vec<(&str, &str, bool)> =
             listed.iter().map(|l| (l.id.as_str(), l.entry.as_str(), l.cited)).collect();
         assert_eq!(shown, [("b", "Beta, 2001.", false), ("a", "“Alpha.”", true)]);
@@ -131,8 +132,9 @@ mod tests {
     #[test]
     fn a_source_has_its_errors() {
         let src = "@source(a, type=novel)\n\n@cite(a)";
-        let doc = rinc::parse(src);
-        let listed = listed(src, &doc, &crate::diagnostics::check(&doc));
+        let analysis = rinc::analyze(src);
+        let doc = analysis.document();
+        let listed = listed(src, doc, &crate::diagnostics::check(&analysis));
         assert_eq!(listed[0].errors, ["the source `a` has no `title`", "`novel` isn't a type of work"]);
     }
 
@@ -155,7 +157,7 @@ mod tests {
     #[test]
     fn a_new_source_goes_after_the_others() {
         let new = "@source(c, type=book, title=\"C\")";
-        let after = |src: &str| edited(src, insertion(src, &rinc::parse(src), new));
+        let after = |src: &str| edited(src, insertion(src, rinc::analyze(src).document(), new));
         assert_eq!(
             after("---\ntitle: T\n---\n@source(a, type=book, title=\"A\")\n\nText."),
             format!("---\ntitle: T\n---\n@source(a, type=book, title=\"A\")\n{new}\n\nText.")
@@ -167,16 +169,17 @@ mod tests {
         for src in
             ["---\ntitle: T\n---\n@source(a, type=book, title=\"A\")\n\nText.", "---\ntitle: T\n---\nText.", "# H"]
         {
-            let doc = rinc::parse(&after(src));
-            assert!(doc.diagnostics.is_empty(), "{src}: {:?}", doc.diagnostics);
+            let analysis = rinc::analyze(after(src));
+            assert!(analysis.diagnostics().is_empty(), "{src}: {:?}", analysis.diagnostics());
         }
     }
 
     #[test]
     fn removing_a_source_takes_its_lines() {
         let src = "@source(a, type=book,\n  title=\"A\")\n@source(b, type=book, title=\"B\")\n\nText.";
-        let doc = rinc::parse(src);
-        let listed = listed(src, &doc, &[]);
+        let analysis = rinc::analyze(src);
+        let doc = analysis.document();
+        let listed = listed(src, doc, &[]);
         let gone = removal(src, listed[0].span.clone());
         assert_eq!(edited(src, (gone, String::new())), "@source(b, type=book, title=\"B\")\n\nText.");
     }

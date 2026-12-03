@@ -60,7 +60,7 @@ pub fn drawable(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     fn found(src: &str) -> Vec<String> {
-        super::super::check(&rinc::parse(src)).into_iter().map(|d| d.message).collect()
+        super::super::check(&rinc::analyze(src)).into_iter().map(|d| d.message).collect()
     }
 
     #[test]

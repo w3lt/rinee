@@ -148,8 +148,8 @@ fn formatted(inlines: &[Inline], out: &mut Vec<Diagnostic>) {
 mod tests {
     /// The errors in `src` (nothing cites these sources: a warning each).
     fn found(src: &str) -> Vec<(String, String)> {
-        let doc = rinc::parse(src);
-        let errors = super::super::check(&doc).into_iter().filter(rinc::Diagnostic::is_error);
+        let analysis = rinc::analyze(src);
+        let errors = super::super::check(&analysis).into_iter().filter(rinc::Diagnostic::is_error);
         errors.map(|d| (src[d.span.clone()].to_owned(), d.message)).collect()
     }
 

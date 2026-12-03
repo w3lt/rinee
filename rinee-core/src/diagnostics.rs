@@ -14,12 +14,13 @@ mod sources;
 
 pub use rinc::{Diagnostic, Severity};
 
-use rinc::ast::Document;
+use rinc::Analysis;
 
-/// Everything wrong with `doc` that the document alone shows, in source
-/// order.
-pub fn check(doc: &Document) -> Vec<Diagnostic> {
-    let mut out = doc.diagnostics.clone();
+/// Everything wrong with the analyzed document that it alone shows, in
+/// source order.
+pub fn check(analysis: &Analysis) -> Vec<Diagnostic> {
+    let doc = analysis.document();
+    let mut out = analysis.diagnostics().to_vec();
     front_matter::check(doc, &mut out);
     images::check(doc, &mut out);
     sources::check(doc, &mut out);
@@ -59,7 +60,7 @@ mod tests {
     #[test]
     fn check_gives_parse_diagnostics_in_order() {
         let src = "$$\n(a\n$$\n\nx $@(b)$";
-        let d = check(&rinc::parse(src));
+        let d = check(&rinc::analyze(src));
         assert_eq!(d.len(), 2, "{d:?}");
         assert!(d[0].is_error() && !d[1].is_error());
         assert!(has_errors(&d));
@@ -72,7 +73,7 @@ mod tests {
         docs.extend(crate::starters::names().map(|n| (n.to_owned(), crate::starters::starter(n).unwrap().to_owned())));
         docs.extend(crate::templates::names().map(|n| (n.to_owned(), crate::templates::template(n).unwrap().0)));
         for (name, src) in docs {
-            let d = check(&rinc::parse(&src));
+            let d = check(&rinc::analyze(src.as_str()));
             let described: Vec<String> = d.iter().map(|d| describe(&src, d)).collect();
             assert!(d.is_empty(), "{name}: {described:?}");
         }
@@ -81,7 +82,7 @@ mod tests {
     #[test]
     fn described_with_their_line() {
         let src = "# T\n\nSee $(x$.";
-        let d = check(&rinc::parse(src));
+        let d = check(&rinc::analyze(src));
         assert_eq!(describe(src, &d[0]), format!("Line 3: {}", d[0]));
         assert_eq!(line_of(src, 0), 1);
         assert_eq!(line_of(src, src.len()), 3);

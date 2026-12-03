@@ -405,8 +405,9 @@ mod tests {
         let src = format!(
             "{SOURCES}\nAs @cite(lamport) and @cite(knuth, page=\"12\") show, @cite(b; knuth; lamport; a)\n\n@references()"
         );
-        let doc = rinc::parse(&src);
-        let b = bibliography(&doc);
+        let analysis = rinc::analyze(src.as_str());
+        let doc = analysis.document();
+        let b = bibliography(doc);
         let read = |at: &str| b.citations[&src.find(at).unwrap()].clone();
         assert_eq!(read("@cite(lamport)"), "[1]");
         assert_eq!(read("@cite(knuth,"), "[2, p. 12]");
@@ -425,24 +426,27 @@ mod tests {
     #[test]
     fn citations_read_in_number_order() {
         let src = format!("{SOURCES}\n@cite(a) @cite(b) @cite(knuth) @cite(knuth; a, chapter=\"2\"; nope)");
-        let doc = rinc::parse(&src);
-        let b = bibliography(&doc);
+        let analysis = rinc::analyze(src.as_str());
+        let doc = analysis.document();
+        let b = bibliography(doc);
         assert_eq!(b.citations[&src.find("@cite(knuth;").unwrap()], "[1, ch. 2], [3], [?]");
     }
 
     #[test]
     fn sources_are_suggested_by_id() {
-        let doc = rinc::parse(SOURCES);
-        let ids: Vec<String> = suggestions(&doc, "a").into_iter().map(|(id, _)| id).collect();
+        let analysis = rinc::analyze(SOURCES);
+        let doc = analysis.document();
+        let ids: Vec<String> = suggestions(doc, "a").into_iter().map(|(id, _)| id).collect();
         assert_eq!(ids, ["a", "lamport"], "starting with it first");
-        assert_eq!(suggestions(&doc, "knu"), [("knuth".to_owned(), "The TeXbook".to_owned())]);
+        assert_eq!(suggestions(doc, "knu"), [("knuth".to_owned(), "The TeXbook".to_owned())]);
     }
 
     #[test]
     fn names_and_editions() {
         let v = |src: &str| {
-            let doc = rinc::parse(&format!("@source(x, type=book, title=\"T\", {src})\n\n@cite(x)"));
-            list(&bibliography(&doc)).remove(0)
+            let analysis = rinc::analyze(format!("@source(x, type=book, title=\"T\", {src})\n\n@cite(x)"));
+            let doc = analysis.document();
+            list(&bibliography(doc)).remove(0)
         };
         assert_eq!(
             v("authors=[@person(given=\"Jean-Pierre Marie\", family=\"Serre\")], edition=\"2\""),
@@ -459,8 +463,9 @@ mod tests {
     #[test]
     fn other_types_of_work() {
         let entry = |src: &str| {
-            let doc = rinc::parse(&format!("{src}\n\n@cite(x)"));
-            list(&bibliography(&doc)).remove(0)
+            let analysis = rinc::analyze(format!("{src}\n\n@cite(x)"));
+            let doc = analysis.document();
+            list(&bibliography(doc)).remove(0)
         };
         assert_eq!(
             entry(

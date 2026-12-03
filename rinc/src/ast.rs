@@ -7,7 +7,6 @@
 
 use std::ops::Range;
 
-use crate::Diagnostic;
 use crate::color::Color;
 
 pub type Span = Range<usize>;
@@ -18,9 +17,6 @@ pub struct Document {
     pub blocks: Vec<Block>,
     /// Every label the document gives, in source order.
     pub labels: Vec<Label>,
-    /// What parsing found wrong, in source order. The tree is still the
-    /// best reading of the source.
-    pub diagnostics: Vec<Diagnostic>,
 }
 
 /// A label as written: `{#name}`, or `#name` in an image's braces.

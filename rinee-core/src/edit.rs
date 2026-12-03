@@ -1356,8 +1356,8 @@ fn write_table(buf: &mut Buffer, t: &TableText, row: usize, col: usize) {
     let start = t.span.start;
     let mut tmp = Buffer::new(buf.text().to_owned());
     tmp.replace_with_selection(start..t.end, &out, Selection::caret(start), EditKind::Other);
-    let doc = rinc::parse(tmp.text());
-    format_table(&mut tmp, &doc);
+    let scratch = rinc::analyze(tmp.text());
+    format_table(&mut tmp, scratch.document());
     let src = tmp.text();
     let end = src.len() - (buf.text().len() - t.end);
     // Formatted cells start two characters after their opening `|`.
@@ -1474,7 +1474,6 @@ fn delimiter(align: Align, w: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rinc::parse;
 
     /// Applies `f` to `text` with the caret at `|` (or selection `[..]`).
     fn run(text: &str, f: impl FnOnce(&mut Buffer, &Document)) -> String {
@@ -1490,8 +1489,9 @@ mod tests {
         };
         let mut buf = Buffer::new(src);
         buf.set_selection(sel);
-        let doc = parse(buf.text());
-        f(&mut buf, &doc);
+        let analysis = rinc::analyze(buf.text());
+        let doc = analysis.document();
+        f(&mut buf, doc);
         show(&buf)
     }
 
@@ -1556,7 +1556,7 @@ mod tests {
         // One undo restores the table.
         let mut buf = Buffer::new(at("| Ours").replace('‸', ""));
         buf.set_selection(Selection::caret(t.find("| Ours").unwrap() + 6));
-        assert!(insert_column(&mut buf, &rinc::parse(t), false));
+        assert!(insert_column(&mut buf, rinc::analyze(t).document(), false));
         buf.undo();
         assert_eq!(buf.text(), t);
         assert_eq!(
@@ -1620,7 +1620,7 @@ mod tests {
         let at = |h: &str| src.find(h).unwrap();
         let drop = |from: usize, to: usize| {
             let mut buf = Buffer::new(src.to_owned());
-            let ok = move_section_to(&mut buf, &rinc::parse(src), from, to);
+            let ok = move_section_to(&mut buf, rinc::analyze(src).document(), from, to);
             let mut out = buf.text().to_owned();
             if ok {
                 out.insert(buf.selection().head, '|');
@@ -1635,7 +1635,7 @@ mod tests {
         assert_eq!(drop(at("## A1"), at("# C")), "Intro\n\n# A\n\na\n\n# B\n\nb\n\n|## A1\n\nx\n\n# C\n\nc\n");
         // A document without a final newline keeps it that way.
         let mut buf = Buffer::new("# A\n\na\n\n# B\n\nb".to_owned());
-        assert!(move_section_to(&mut buf, &rinc::parse("# A\n\na\n\n# B\n\nb"), 8, 0));
+        assert!(move_section_to(&mut buf, rinc::analyze("# A\n\na\n\n# B\n\nb").document(), 8, 0));
         assert_eq!(buf.text(), "# B\n\nb\n\n# A\n\na");
         // Into itself, onto itself, or from no heading: nothing.
         for (from, to) in [(at("# A"), at("## A1")), (at("# B"), at("# B")), (at("# B"), at("# C")), (0, at("# C"))] {
@@ -1712,7 +1712,7 @@ mod tests {
         let at = |s: &str| {
             let caret = s.find('‸').unwrap();
             let src = s.replace('‸', "");
-            path_prefix(&src, &rinc::parse(&src), caret)
+            path_prefix(&src, rinc::analyze(src.as_str()).document(), caret)
                 .map(|(r, image)| format!("{}{}", src[r].to_owned(), if image { " (image)" } else { "" }))
         };
         assert_eq!(at("See [a](‸)").as_deref(), Some(""));
@@ -1792,7 +1792,7 @@ mod tests {
     #[test]
     fn deleting_all_of_a_styled_text_takes_its_markers() {
         let w = |src: &str, r: Range<usize>| {
-            let r = widen_deletion(&parse(src), r);
+            let r = widen_deletion(rinc::analyze(src).document(), r);
             format!("{}[{}]{}", &src[..r.start], &src[r.clone()], &src[r.end..])
         };
         // All of `three` (as Option+Backspace deletes it): the `**` go too.
@@ -1810,7 +1810,7 @@ mod tests {
     fn dragging_text_moves_it() {
         let drop = |src: &str, from: Range<usize>, to: usize, copy: bool| {
             let mut b = Buffer::new(src);
-            move_text(&mut b, &parse(src), from, to, copy);
+            move_text(&mut b, rinc::analyze(src).document(), from, to, copy);
             let sel = b.selection().range();
             format!("{}[{}]{}", &b.text()[..sel.start], &b.text()[sel.clone()], &b.text()[sel.end..])
         };
@@ -2129,9 +2129,10 @@ mod tests {
         assert_eq!(run("---\ntoc: true\n---\nText|", info), "---|\ntoc: true\n---\nText");
         // The result is front matter the parser reads.
         let mut buf = Buffer::new("Text");
-        document_info(&mut buf, &rinc::parse("Text"), "2026-11-27");
-        let doc = rinc::parse(buf.text());
-        assert_eq!(doc.front_matter.unwrap().get("date"), Some("2026-11-27"));
+        document_info(&mut buf, rinc::analyze("Text").document(), "2026-11-27");
+        let analysis = rinc::analyze(buf.text());
+        let doc = analysis.document();
+        assert_eq!(doc.front_matter.as_ref().unwrap().get("date"), Some("2026-11-27"));
     }
 
     #[test]
@@ -2139,7 +2140,7 @@ mod tests {
         let at = |t: &str| {
             let c = t.find('|').unwrap();
             let src = t.replacen('|', "", 1);
-            anchor_prefix(&src, &rinc::parse(&src), c).map(|r| src[r].to_owned())
+            anchor_prefix(&src, rinc::analyze(src.as_str()).document(), c).map(|r| src[r].to_owned())
         };
         assert_eq!(at("See [it](#|").as_deref(), Some(""));
         assert_eq!(at("See [it](#next-st|)").as_deref(), Some("next-st"));
@@ -2154,7 +2155,7 @@ mod tests {
         let at = |t: &str| {
             let c = t.find('|').unwrap();
             let src = t.replacen('|', "", 1);
-            reference_prefix(&src, &rinc::parse(&src), c).map(|r| src[r].to_owned())
+            reference_prefix(&src, rinc::analyze(src.as_str()).document(), c).map(|r| src[r].to_owned())
         };
         assert_eq!(at("See @ref(|)").as_deref(), Some(""));
         assert_eq!(at("See @ref(tbl-sp|").as_deref(), Some("tbl-sp"));
@@ -2171,7 +2172,7 @@ mod tests {
         let at = |t: &str| {
             let c = t.find('|').unwrap();
             let src = t.replacen('|', "", 1);
-            citation_prefix(&src, &rinc::parse(&src), c).map(|r| src[r].to_owned())
+            citation_prefix(&src, rinc::analyze(src.as_str()).document(), c).map(|r| src[r].to_owned())
         };
         assert_eq!(at("See @cite(|)").as_deref(), Some(""));
         assert_eq!(at("See @cite(knu|)").as_deref(), Some("knu"));
@@ -2188,7 +2189,7 @@ mod tests {
         let at = |t: &str| {
             let c = t.find('|').unwrap();
             let src = t.replacen('|', "", 1);
-            emoji_prefix(&src, &rinc::parse(&src), c).map(|r| src[r].to_owned())
+            emoji_prefix(&src, rinc::analyze(src.as_str()).document(), c).map(|r| src[r].to_owned())
         };
         assert_eq!(at("Done :ta|").as_deref(), Some(":ta"));
         assert_eq!(at(":+1|").as_deref(), Some(":+1"));
@@ -2220,16 +2221,18 @@ mod tests {
     fn inserted_blocks_can_select_inside() {
         let mut buf = Buffer::new("Intro|");
         buf.set_selection(Selection::caret(5));
-        let doc = parse(buf.text());
-        insert_block_selecting(&mut buf, &doc, "$$\nx\n$$", 3..4);
+        let analysis = rinc::analyze(buf.text());
+        let doc = analysis.document();
+        insert_block_selecting(&mut buf, doc, "$$\nx\n$$", 3..4);
         assert_eq!(show(&buf), "Intro|\n\n$$\n[x]\n$$");
     }
 
     fn format(src: &str, caret: usize) -> (bool, String, usize) {
         let mut buf = Buffer::new(src);
         buf.set_selection(Selection::caret(caret));
-        let doc = parse(buf.text());
-        let ok = format_table(&mut buf, &doc);
+        let analysis = rinc::analyze(buf.text());
+        let doc = analysis.document();
+        let ok = format_table(&mut buf, doc);
         (ok, buf.text().to_owned(), buf.selection().head)
     }
 
@@ -2247,7 +2250,7 @@ mod tests {
         // Already formatted: nothing to undo.
         let mut buf = Buffer::new(text.clone());
         buf.set_selection(Selection::caret(at));
-        assert!(format_table(&mut buf, &parse(&text)));
+        assert!(format_table(&mut buf, rinc::analyze(text.as_str()).document()));
         assert!(!buf.can_undo());
     }
 

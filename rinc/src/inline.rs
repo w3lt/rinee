@@ -18,7 +18,7 @@ use crate::{Diagnostic, MAX_NESTING};
 const COMMANDS: &str = "`@ref(label)` and `@cite(source)`";
 
 /// The inlines made of `segments` of `src`, and what is wrong in them.
-pub fn parse(src: &str, segments: &[Span]) -> (Vec<Inline>, Vec<Diagnostic>) {
+pub(crate) fn parse(src: &str, segments: &[Span]) -> (Vec<Inline>, Vec<Diagnostic>) {
     let text = segments.iter().map(|s| &src[s.clone()]).collect::<Vec<_>>().join("\n");
     let (mut inlines, mut diagnostics) = Parser { v: &text, toks: Vec::new(), diagnostics: Vec::new() }.run();
     too_deep_as_text(&mut inlines, &text, &mut diagnostics);

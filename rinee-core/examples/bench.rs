@@ -14,14 +14,14 @@ fn main() {
     let t = Instant::now();
     let mut parsed = None;
     for _ in 0..n {
-        parsed = Some(rinc::parse(&doc));
+        parsed = Some(rinc::analyze(doc.as_str()));
     }
     let parse = t.elapsed() / n;
     let parsed = parsed.unwrap();
     let mid = doc.len() / 2;
     let t = Instant::now();
     for _ in 0..n {
-        let _ = rinee_core::html::render(&doc, &parsed, mid..mid, &rinee_core::html::NoResources);
+        let _ = rinee_core::html::render(&doc, parsed.document(), mid..mid, &rinee_core::html::NoResources);
     }
     let render = t.elapsed() / n;
     println!("{} KB: parse {parse:?}, render {render:?}", doc.len() / 1024);

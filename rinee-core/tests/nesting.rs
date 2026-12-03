@@ -57,9 +57,10 @@ fn values(n: usize) -> String {
 
 /// What the editor does with `src`: parse it, check it, draw it.
 fn edit(src: &str) -> Vec<rinee_core::Diagnostic> {
-    let doc = rinc::parse(src);
-    let diagnostics = rinee_core::diagnostics::check(&doc);
-    let blocks = html::render(src, &doc, 0..0, &html::NoResources);
+    let analysis = rinc::analyze(src);
+    let doc = analysis.document();
+    let diagnostics = rinee_core::diagnostics::check(&analysis);
+    let blocks = html::render(src, doc, 0..0, &html::NoResources);
     assert!(!blocks.is_empty());
     diagnostics
 }
@@ -82,12 +83,13 @@ fn a_document_nested_as_deep_as_allowed_is_edited_and_exported() {
         let src = deepest_allowed();
         let errors: Vec<_> = edit(&src).into_iter().filter(|d| d.is_error()).collect();
         assert_eq!(errors, []);
-        let doc = rinc::parse(&src);
-        let _ = html::render(&src, &doc, 0..0, &Svg);
+        let analysis = rinc::analyze(src.as_str());
+        let doc = analysis.document();
+        let _ = html::render(&src, doc, 0..0, &Svg);
     });
     on_stack(2 * MIB, || {
         let src = deepest_allowed();
-        let exported = rinee_core::pdf::to_pdf(&rinc::parse(&src));
+        let exported = rinee_core::pdf::to_pdf(&rinc::analyze(src.as_str()));
         assert!(exported.is_ok_and(|e| e.pdf.starts_with(b"%PDF")));
         assert!(rinee_core::math::to_svg(&formula(MAX_NESTING), true, None).is_some());
     });
@@ -117,13 +119,14 @@ fn documents_nested_too_deep_are_errors_in_the_editor_and_not_exported() {
                     d.is_error() && d.message.contains(&format!("at most {MAX_NESTING} deep"))
                 };
                 assert!(diagnostics.iter().any(nests), "{}: {diagnostics:?}", &src[..40.min(src.len())]);
-                let doc = rinc::parse(&src);
-                let _ = html::render(&src, &doc, 0..0, &Svg);
+                let analysis = rinc::analyze(src.as_str());
+                let doc = analysis.document();
+                let _ = html::render(&src, doc, 0..0, &Svg);
             }
         });
         on_stack(2 * MIB, move || {
             for src in too_deep(n) {
-                assert!(rinee_core::pdf::to_pdf(&rinc::parse(&src)).is_err());
+                assert!(rinee_core::pdf::to_pdf(&rinc::analyze(src.as_str())).is_err());
             }
             assert_eq!(rinee_core::math::to_svg(&formula(n), true, None), None);
         });

@@ -267,21 +267,20 @@ impl Counters {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rinc::parse;
 
     #[test]
     fn footnotes_chained_thousands_long_are_numbered_in_order() {
         let notes: String = (0..10_000).map(|k| format!("[^n{k}]: Note {k}[^n{}].\n", k + 1)).collect();
-        let n = numbering(&rinc::parse(&format!("Start[^n0].\n\n{notes}")));
+        let n = numbering(rinc::analyze(format!("Start[^n0].\n\n{notes}")).document());
         assert_eq!(n.footnotes.get("n0").map(|f| f.0), Some(1));
         assert_eq!(n.footnotes.get("n9999").map(|f| f.0), Some(10_000));
     }
 
     #[test]
     fn footnotes_are_numbered_as_read() {
-        let n = numbering(&rinc::parse(
+        let n = numbering(rinc::analyze(
             "Later[^b] and first?[^a] Again[^b].\n\n[^a]: The *a* note.[^c]\n[^b]: B.\n[^c]: Inside.\n[^d]: Unused.\n\nMissing[^x].",
-        ));
+        ).document());
         let get = |id: &str| n.footnotes.get(id).cloned();
         assert_eq!(get("b"), Some((1, "B.".to_owned())));
         assert_eq!(get("a"), Some((2, "The a note.".to_owned())));
@@ -290,7 +289,7 @@ mod tests {
     }
 
     fn text(src: &str, label: &str) -> Option<String> {
-        targets(&parse(src)).get(label).map(|t| t.text.clone())
+        targets(rinc::analyze(src).document()).get(label).map(|t| t.text.clone())
     }
 
     const DOC: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n## Sub {#sec-sub}\n\n# Next {#sec-next}\n\n\
@@ -320,9 +319,9 @@ mod tests {
     #[test]
     fn numbers_blocks_where_they_stand() {
         let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n$$\nx\n$$ {#e}\n\n$$\ny\n$$\n\n::: lemma\nL.\n:::\n\n![](f.png)\n";
-        let blocks: Vec<String> = numbering(&parse(src)).blocks.into_values().collect();
+        let blocks: Vec<String> = numbering(rinc::analyze(src).document()).blocks.into_values().collect();
         assert_eq!(blocks, ["1", "1.1", "Table 1", "(1)", "Lemma 1", "Figure 1"]);
-        let plain = numbering(&parse("---\nnumbering: no\n---\n# A\n"));
+        let plain = numbering(rinc::analyze("---\nnumbering: no\n---\n# A\n").document());
         assert!(plain.blocks.is_empty());
     }
 
@@ -335,13 +334,13 @@ mod tests {
 
     #[test]
     fn headings_are_unnumbered_unless_asked() {
-        assert!(numbering(&parse("## Hello\n")).blocks.is_empty());
+        assert!(numbering(rinc::analyze("## Hello\n").document()).blocks.is_empty());
         assert_eq!(text("# The *Intro* {#i}\n", "i").as_deref(), Some("The Intro"));
     }
 
     #[test]
     fn unnumbered_headings_read_as_their_title() {
-        let t = targets(&parse("---\nnumbering: false\n---\n# The *Intro* {#i}\n"));
+        let t = targets(rinc::analyze("---\nnumbering: false\n---\n# The *Intro* {#i}\n").document());
         assert_eq!(t["i"], Target { text: "The Intro".into(), heading: true });
     }
 
@@ -357,7 +356,7 @@ mod tests {
 
     #[test]
     fn suggests_labels_starting_with_then_containing() {
-        let t = targets(&parse(DOC));
+        let t = targets(rinc::analyze(DOC).document());
         let s = suggestions(&t, "THM");
         assert_eq!(s, [("thm-a".into(), "Theorem 1".into()), ("thm-b".into(), "Theorem 2".into())]);
         let a: Vec<String> = suggestions(&t, "-a").into_iter().map(|(l, _)| l).collect();
@@ -374,7 +373,7 @@ mod tests {
         assert_eq!(text(&de, "eq-b").as_deref(), Some("Gleichung 2"));
         // Environments are named in English in the PDF too.
         assert_eq!(text(&de, "thm-a").as_deref(), Some("Theorem 1"));
-        let numbering = numbering(&parse(&de));
+        let numbering = numbering(rinc::analyze(de.as_str()).document());
         assert!(numbering.blocks.values().any(|n| n == "Tabelle 1"));
     }
 

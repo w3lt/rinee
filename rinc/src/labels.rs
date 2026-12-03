@@ -63,7 +63,7 @@ pub(crate) fn malformed(src: &str, blocks: &[Block]) -> Vec<Diagnostic> {
 #[cfg(test)]
 mod tests {
     fn labels(src: &str) -> Vec<(String, &str)> {
-        crate::parse(src).labels.into_iter().map(|l| (l.name, &src[l.span])).collect()
+        crate::analyze(src).document().labels.clone().into_iter().map(|l| (l.name, &src[l.span])).collect()
     }
 
     #[test]
@@ -80,7 +80,7 @@ mod tests {
     #[test]
     fn a_malformed_label_is_an_error() {
         let src = "# Title {#a b}\n\n::: note N {#}\nx\n:::\n\n| h |\n|---|\n| 1 |\n: Cap {#c!}\n\n# Fine {#ok}";
-        let found: Vec<&str> = crate::parse(src).diagnostics.iter().map(|d| &src[d.span.clone()]).collect();
+        let found: Vec<&str> = crate::analyze(src).diagnostics().iter().map(|d| &src[d.span.clone()]).collect();
         assert_eq!(found, ["{#a b}", "{#}", "{#c!}"]);
     }
 

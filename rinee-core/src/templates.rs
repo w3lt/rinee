@@ -44,14 +44,14 @@ pub fn template(name: &str) -> Option<(String, Range<usize>)> {
 mod tests {
     use super::*;
     use rinc::ast::{BlockKind, ContainerKind};
-    use rinc::parse;
 
     #[test]
     fn each_template_is_the_block_it_names() {
         for name in names() {
             let (text, sel) = template(name).unwrap();
             assert!(sel.end <= text.len() && text.is_char_boundary(sel.start), "{name}");
-            let doc = parse(&text);
+            let analysis = rinc::analyze(text.as_str());
+            let doc = analysis.document();
             assert_eq!(doc.blocks.len(), 1, "{name}: {text:?}");
             let ok = match (&doc.blocks[0].kind, name) {
                 (BlockKind::Table(t), "table") => t.header.len() == 2 && t.rows.len() == 1,

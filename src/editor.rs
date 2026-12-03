@@ -8,8 +8,9 @@ use std::rc::{Rc, Weak};
 
 use rinee_core::find::{self, FindOptions};
 use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
+use rinee_core::rinc::Analysis;
 use rinee_core::rinc::Color;
-use rinee_core::rinc::ast::{Document, InlineKind};
+use rinee_core::rinc::ast::InlineKind;
 use rinee_core::{Buffer, EditKind, Selection, edit};
 use rinee_core::{outline, refs};
 use serde::Serialize;
@@ -127,7 +128,7 @@ type PieceKey = (u8, String, Option<(usize, usize)>, Vec<String>, Vec<(usize, us
 pub struct Editor {
     root: HtmlElement,
     buf: Buffer,
-    doc: Document,
+    analysis: Analysis,
     parsed_rev: Option<u64>,
     view: Vec<ViewBlock>,
     elems: Vec<Element>,
@@ -204,7 +205,7 @@ impl Editor {
             RefCell::new(Editor {
                 root: root.clone(),
                 buf: Buffer::new(""),
-                doc: Document::default(),
+                analysis: rinee_core::rinc::analyze(""),
                 parsed_rev: None,
                 view: Vec::new(),
                 elems: Vec::new(),
@@ -256,7 +257,7 @@ impl Editor {
         let link = |p: &String| format!("![]({})", rinee_core::rin::address(p));
         let text = paths.iter().map(link).collect::<Vec<_>>().join("\n\n");
         self.parse();
-        edit::insert_block(&mut self.buf, &self.doc, &text);
+        edit::insert_block(&mut self.buf, self.analysis.document(), &text);
         self.after_edit();
     }
 
@@ -277,7 +278,7 @@ impl Editor {
     /// couldn't be loaded, in source order.
     fn all_diagnostics(&self) -> Vec<rinee_core::Diagnostic> {
         let mut out = self.diagnostics.clone();
-        rinee_core::rinc::ast::each_inline(&self.doc.blocks, &mut |i| {
+        rinee_core::rinc::ast::each_inline(&self.analysis.document().blocks, &mut |i| {
             if let InlineKind::Image { url, .. } = &i.kind
                 && let Some(Res::Failed(why)) = self.images.get(url)
             {
@@ -442,7 +443,7 @@ impl Editor {
     pub fn clear_formatting(&mut self) {
         self.sync_selection();
         self.parse();
-        edit::clear_formatting(&mut self.buf, &self.doc);
+        edit::clear_formatting(&mut self.buf, self.analysis.document());
         self.after_edit();
     }
 
@@ -471,7 +472,7 @@ impl Editor {
     /// Where the source `id` is declared.
     fn source_span(&mut self, id: &str) -> Option<std::ops::Range<usize>> {
         self.parse();
-        let listed = rinee_core::sources::listed(self.buf.text(), &self.doc, &[]);
+        let listed = rinee_core::sources::listed(self.buf.text(), self.analysis.document(), &[]);
         listed.into_iter().find(|s| s.id == id).map(|s| s.span)
     }
 
@@ -488,7 +489,7 @@ impl Editor {
             },
             None => {
                 self.parse();
-                rinee_core::sources::insertion(self.buf.text(), &self.doc, declaration)
+                rinee_core::sources::insertion(self.buf.text(), self.analysis.document(), declaration)
             }
         };
         rinee_core::sources::apply(&mut self.buf, edit);
@@ -520,7 +521,7 @@ impl Editor {
         let Some((text, sel)) = rinee_core::templates::template(name) else { return };
         self.sync_selection();
         self.parse();
-        edit::insert_block_selecting(&mut self.buf, &self.doc, &text, sel);
+        edit::insert_block_selecting(&mut self.buf, self.analysis.document(), &text, sel);
         self.after_edit();
         self.focus();
     }
@@ -539,7 +540,7 @@ impl Editor {
     pub fn document_info(&mut self, date: &str) {
         self.sync_selection();
         self.parse();
-        edit::document_info(&mut self.buf, &self.doc, date);
+        edit::document_info(&mut self.buf, self.analysis.document(), date);
         self.after_edit();
         self.focus();
     }
@@ -557,7 +558,7 @@ impl Editor {
     pub fn move_section(&mut self, up: bool) -> bool {
         self.sync_selection();
         self.parse();
-        let moved = edit::move_section(&mut self.buf, &self.doc, up);
+        let moved = edit::move_section(&mut self.buf, self.analysis.document(), up);
         if moved {
             self.after_edit();
         }
@@ -570,7 +571,7 @@ impl Editor {
     pub fn move_section_to(&mut self, from: usize, to: Option<usize>) {
         self.parse();
         let to = to.unwrap_or(self.buf.text().len());
-        if edit::move_section_to(&mut self.buf, &self.doc, from, to) {
+        if edit::move_section_to(&mut self.buf, self.analysis.document(), from, to) {
             self.after_edit();
             self.focus();
         }
@@ -592,13 +593,13 @@ impl Editor {
         self.sync_selection();
         self.parse();
         let done = match op {
-            TableOp::ColumnBefore => edit::insert_column(&mut self.buf, &self.doc, true),
-            TableOp::ColumnAfter => edit::insert_column(&mut self.buf, &self.doc, false),
-            TableOp::DeleteColumn => edit::delete_column(&mut self.buf, &self.doc),
-            TableOp::RowAbove => edit::insert_row(&mut self.buf, &self.doc, true),
-            TableOp::RowBelow => edit::insert_row(&mut self.buf, &self.doc, false),
-            TableOp::DeleteRow => edit::delete_row(&mut self.buf, &self.doc),
-            TableOp::Align(a) => edit::align_column(&mut self.buf, &self.doc, a),
+            TableOp::ColumnBefore => edit::insert_column(&mut self.buf, self.analysis.document(), true),
+            TableOp::ColumnAfter => edit::insert_column(&mut self.buf, self.analysis.document(), false),
+            TableOp::DeleteColumn => edit::delete_column(&mut self.buf, self.analysis.document()),
+            TableOp::RowAbove => edit::insert_row(&mut self.buf, self.analysis.document(), true),
+            TableOp::RowBelow => edit::insert_row(&mut self.buf, self.analysis.document(), false),
+            TableOp::DeleteRow => edit::delete_row(&mut self.buf, self.analysis.document()),
+            TableOp::Align(a) => edit::align_column(&mut self.buf, self.analysis.document(), a),
         };
         if done {
             self.after_edit();
@@ -611,7 +612,7 @@ impl Editor {
         self.sync_selection();
         self.parse();
         let rev = self.buf.revision();
-        if !edit::format_table(&mut self.buf, &self.doc) {
+        if !edit::format_table(&mut self.buf, self.analysis.document()) {
             return false;
         }
         if self.buf.revision() != rev {
@@ -745,15 +746,15 @@ impl Editor {
         if range.is_empty() {
             return 0;
         }
-        let part = rinee_core::rinc::parse(&self.buf.text()[range]);
-        rinee_core::readable::word_count(&rinee_core::readable::text(&part))
+        let part = rinee_core::rinc::analyze(&self.buf.text()[range]);
+        rinee_core::readable::word_count(&rinee_core::readable::text(part.document()))
     }
 
     /// Tells the listener when the caret moved into another section or the
     /// selection's word count changed.
     fn notify_selection(&mut self) {
         self.parse();
-        let outline = outline::outline(&self.doc, &self.numbering);
+        let outline = outline::outline(self.analysis.document(), &self.numbering);
         if self.section(&outline) != self.section.get() || self.selected_word_count() != self.selected_words.get() {
             self.notify();
         }
@@ -762,8 +763,8 @@ impl Editor {
     fn notify(&self) {
         if let Some(f) = &self.on_status {
             // As a reader counts them: without the markup.
-            let text = rinee_core::readable::text(&self.doc);
-            let outline = outline::outline(&self.doc, &self.numbering);
+            let text = rinee_core::readable::text(self.analysis.document());
+            let outline = outline::outline(self.analysis.document(), &self.numbering);
             let section = self.section(&outline);
             self.section.set(section);
             let selected_words = self.selected_word_count();
@@ -773,7 +774,7 @@ impl Editor {
             let diagnostics = self.all_diagnostics();
             let errors = diagnostics.iter().filter(|d| d.is_error()).count();
             f(Status {
-                sources: rinee_core::sources::listed(self.buf.text(), &self.doc, &self.diagnostics),
+                sources: rinee_core::sources::listed(self.buf.text(), self.analysis.document(), &self.diagnostics),
                 errors,
                 warnings: diagnostics.len() - errors,
                 completion,
@@ -796,10 +797,10 @@ impl Editor {
 
     fn parse(&mut self) {
         if self.parsed_rev != Some(self.buf.revision()) {
-            self.doc = rinee_core::rinc::parse(self.buf.text());
+            self.analysis = rinee_core::rinc::analyze(self.buf.text());
             self.parsed_rev = Some(self.buf.revision());
-            self.diagnostics = rinee_core::diagnostics::check(&self.doc);
-            let numbering = refs::numbering(&self.doc);
+            self.diagnostics = rinee_core::diagnostics::check(&self.analysis);
+            let numbering = refs::numbering(self.analysis.document());
             // What references read as may have changed anywhere. (Block
             // numbers are part of each piece's cache key.)
             let (new, old) = (&numbering.footnotes, &self.numbering.footnotes);
@@ -812,18 +813,18 @@ impl Editor {
             }
             self.numbering = numbering;
             // A citation added or removed renumbers others anywhere.
-            let bibliography = rinee_core::cite::bibliography(&self.doc);
+            let bibliography = rinee_core::cite::bibliography(self.analysis.document());
             if bibliography.reading() != self.bibliography.reading() {
                 self.piece_cache.retain(|k, _| !k.1.contains("@cite(") && !k.1.contains("@references("));
             }
             self.bibliography = bibliography;
-            let anchors = outline::anchors(&self.doc);
+            let anchors = outline::anchors(self.analysis.document());
             // A heading renamed anywhere changes which links reach one.
             if anchors != self.anchors {
                 self.piece_cache.clear();
                 self.anchors = anchors;
             }
-            let font = rinee_core::pdf::text_font(&self.doc).map(str::to_owned);
+            let font = rinee_core::pdf::text_font(self.analysis.document()).map(str::to_owned);
             if font != self.math_font {
                 self.math_font = font;
                 self.math.clear();
@@ -858,7 +859,7 @@ impl Editor {
         };
         let text = self.buf.text();
         let sel = self.buf.selection().range();
-        let pieces = html::layout(text, &self.doc);
+        let pieces = html::layout(text, self.analysis.document());
         // A piece renders the same as long as its text and its relation to
         // the selection are the same: reuse those, render the rest.
         let mut cache = HashMap::with_capacity(pieces.len());
@@ -882,7 +883,7 @@ impl Editor {
             let key = (kind, text[piece.span.clone()].to_owned(), html::selection_key(piece, &sel), numbers, errors_in);
             let html = match self.piece_cache.remove(&key) {
                 Some(h) => h,
-                None => html::render_piece(text, &self.doc, piece, sel.clone(), &lookup),
+                None => html::render_piece(text, self.analysis.document(), piece, sel.clone(), &lookup),
             };
             cache.insert(key, html.clone());
             new_view.push(ViewBlock { span: piece.span.clone(), html });
@@ -1134,7 +1135,8 @@ impl Editor {
         let sel = self.buf.selection();
         self.parse();
         // A link's path being typed: list the documents nearby, once.
-        let typed = sel.is_empty().then(|| edit::path_prefix(self.buf.text(), &self.doc, sel.head)).flatten();
+        let typed =
+            sel.is_empty().then(|| edit::path_prefix(self.buf.text(), self.analysis.document(), sel.head)).flatten();
         let dir = self.doc_path.as_deref().and_then(|p| p.rsplit_once(['/', '\\'])).map(|(d, _)| d.to_owned());
         match (dir, typed) {
             (Some(dir), Some((_, images))) => self.fetch_nearby(dir, images),
@@ -1142,23 +1144,23 @@ impl Editor {
         }
         let text = self.buf.text();
         let found = sel.is_empty().then(|| {
-            let reference = edit::reference_prefix(text, &self.doc, sel.head).map(|r| {
+            let reference = edit::reference_prefix(text, self.analysis.document(), sel.head).map(|r| {
                 let items = refs::suggestions(&self.numbering.targets, &text[r.clone()]);
                 (r, items)
             });
             // After `](#`, the headings a link can go to.
             reference
                 .or_else(|| {
-                    let r = edit::citation_prefix(text, &self.doc, sel.head)?;
-                    Some((r.clone(), rinee_core::cite::suggestions(&self.doc, &text[r])))
+                    let r = edit::citation_prefix(text, self.analysis.document(), sel.head)?;
+                    Some((r.clone(), rinee_core::cite::suggestions(self.analysis.document(), &text[r])))
                 })
                 .or_else(|| {
-                    let r = edit::anchor_prefix(text, &self.doc, sel.head)?;
-                    let items = outline::anchor_suggestions(&self.doc, &text[r.clone()]);
+                    let r = edit::anchor_prefix(text, self.analysis.document(), sel.head)?;
+                    let items = outline::anchor_suggestions(self.analysis.document(), &text[r.clone()]);
                     Some((r, items))
                 })
                 .or_else(|| {
-                    let (r, images) = edit::path_prefix(text, &self.doc, sel.head)?;
+                    let (r, images) = edit::path_prefix(text, self.analysis.document(), sel.head)?;
                     let (dir, listed, Some(paths)) = self.nearby.as_ref()? else { return None };
                     if *listed != images {
                         return None;
@@ -1173,7 +1175,7 @@ impl Editor {
                 })
                 .or_else(|| {
                     // Replaced, colon and all, by the emoji itself.
-                    let r = edit::emoji_prefix(text, &self.doc, sel.head)?;
+                    let r = edit::emoji_prefix(text, self.analysis.document(), sel.head)?;
                     Some((r.clone(), rinee_core::emoji::suggestions(&text[r.start + 1..r.end])))
                 })
         });
@@ -1313,11 +1315,11 @@ impl Editor {
             }
             "insertParagraph" | "insertLineBreak" => {
                 self.parse();
-                edit::newline(&mut self.buf, &self.doc, kind == "insertLineBreak");
+                edit::newline(&mut self.buf, self.analysis.document(), kind == "insertLineBreak");
             }
             "deleteContentBackward" | "deleteContentForward" if !self.buf.selection().is_empty() => {
                 self.parse();
-                let r = edit::widen_deletion(&self.doc, self.buf.selection().range());
+                let r = edit::widen_deletion(self.analysis.document(), self.buf.selection().range());
                 let start = r.start;
                 self.buf.replace_with_selection(r, "", Selection::caret(start), EditKind::Other);
             }
@@ -1330,7 +1332,7 @@ impl Editor {
             k if k.starts_with("delete") => match target {
                 Some(r) if !r.is_empty() => {
                     self.parse();
-                    let r = edit::widen_deletion(&self.doc, r);
+                    let r = edit::widen_deletion(self.analysis.document(), r);
                     let start = r.start;
                     self.buf.replace_with_selection(r, "", Selection::caret(start), EditKind::Other);
                 }
@@ -1406,7 +1408,7 @@ impl Editor {
             e.prevent_default();
             self.sync_selection();
             self.parse();
-            if edit::indent(&mut self.buf, &self.doc, e.shift_key()) {
+            if edit::indent(&mut self.buf, self.analysis.document(), e.shift_key()) {
                 self.after_edit();
             }
             return;
@@ -1417,7 +1419,7 @@ impl Editor {
             e.prevent_default();
             self.sync_selection();
             self.parse();
-            edit::newline(&mut self.buf, &self.doc, e.shift_key());
+            edit::newline(&mut self.buf, self.analysis.document(), e.shift_key());
             self.after_edit();
             return;
         }
@@ -1429,7 +1431,7 @@ impl Editor {
                     e.prevent_default();
                     self.sync_selection();
                     self.parse();
-                    self.killed = edit::kill_line(&mut self.buf, &self.doc);
+                    self.killed = edit::kill_line(&mut self.buf, self.analysis.document());
                     self.after_edit();
                     return;
                 }
@@ -1584,7 +1586,7 @@ impl Editor {
             if url.starts_with('#') {
                 // A link within the document goes to its heading's text.
                 self.parse();
-                if let Some(start) = outline::anchor_target(&self.doc, &url) {
+                if let Some(start) = outline::anchor_target(self.analysis.document(), &url) {
                     self.go_to(start + heading_marks(&self.buf.text()[start..]));
                 }
                 return;
@@ -1626,7 +1628,7 @@ impl Editor {
         // All of a bold word's text is the bold word: its hidden markers
         // come along, so it pastes bold and leaves no empty `****`.
         self.parse();
-        let r = edit::widen_deletion(&self.doc, self.buf.selection().range());
+        let r = edit::widen_deletion(self.analysis.document(), self.buf.selection().range());
         let text = self.buf.text()[r.clone()].to_owned();
         e.prevent_default();
         if let Some(dt) = e.clipboard_data() {
@@ -1647,7 +1649,7 @@ impl Editor {
         let Some(to) = self.source_at_point(x, y) else { return };
         self.parse();
         match dragging {
-            Some(from) => edit::move_text(&mut self.buf, &self.doc, from, to, copy),
+            Some(from) => edit::move_text(&mut self.buf, self.analysis.document(), from, to, copy),
             None if !text.is_empty() => edit::drop_text(&mut self.buf, to, text),
             None => return,
         }

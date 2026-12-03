@@ -176,13 +176,13 @@ pub fn file_name(doc: &Document) -> Option<String> {
 mod tests {
     use super::*;
     use crate::refs::numbering;
-    use rinc::parse;
 
     #[test]
     fn lists_headings_with_numbers() {
         let src = "---\nnumbering: true\n---\n# Intro {#i}\n\ntext\n\n## The *Plan*\n\n::: note\n# Not here\n:::\n";
-        let doc = parse(src);
-        let o = outline(&doc, &numbering(&doc));
+        let analysis = rinc::analyze(src);
+        let doc = analysis.document();
+        let o = outline(doc, &numbering(doc));
         assert_eq!(o.len(), 2);
         assert_eq!(
             o[0],
@@ -195,33 +195,35 @@ mod tests {
     #[test]
     fn links_find_their_heading() {
         let src = "# Intro {#i}\n\n## Next *steps*, now!\n\n## Next steps now\n\n# Größe & Maße\n";
-        let doc = parse(src);
+        let analysis = rinc::analyze(src);
+        let doc = analysis.document();
         let at = |s: &str| src.find(s).unwrap();
         assert_eq!(slug("Next steps, now!"), "next-steps-now");
-        assert_eq!(anchor_target(&doc, "#i"), Some(0));
-        assert_eq!(anchor_target(&doc, "#intro"), Some(0));
-        assert_eq!(anchor_target(&doc, "#next-steps-now"), Some(at("## Next *")));
-        assert_eq!(anchor_target(&doc, "#next-steps-now-1"), Some(at("## Next steps now")));
-        assert_eq!(anchor_target(&doc, "#größe--maße"), Some(at("# Größe")));
-        assert_eq!(anchor_target(&doc, "#missing"), None);
-        assert_eq!(anchor_target(&doc, "intro"), None);
-        let ids: Vec<String> = heading_ids(&doc).into_iter().map(|(_, id)| id).collect();
+        assert_eq!(anchor_target(doc, "#i"), Some(0));
+        assert_eq!(anchor_target(doc, "#intro"), Some(0));
+        assert_eq!(anchor_target(doc, "#next-steps-now"), Some(at("## Next *")));
+        assert_eq!(anchor_target(doc, "#next-steps-now-1"), Some(at("## Next steps now")));
+        assert_eq!(anchor_target(doc, "#größe--maße"), Some(at("# Größe")));
+        assert_eq!(anchor_target(doc, "#missing"), None);
+        assert_eq!(anchor_target(doc, "intro"), None);
+        let ids: Vec<String> = heading_ids(doc).into_iter().map(|(_, id)| id).collect();
         assert_eq!(ids, ["i", "next-steps-now", "next-steps-now-1", "größe--maße"]);
-        let names = anchors(&doc);
+        let names = anchors(doc);
         assert!(["i", "intro", "next-steps-now-1"].iter().all(|a| names.contains(*a)) && !names.contains("missing"));
-        assert!(names.iter().all(|a| anchor_target(&doc, &format!("#{a}")).is_some()));
-        let offer = |p: &str| anchor_suggestions(&doc, p).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        assert!(names.iter().all(|a| anchor_target(doc, &format!("#{a}")).is_some()));
+        let offer = |p: &str| anchor_suggestions(doc, p).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
         assert_eq!(offer(""), ["i", "next-steps-now", "next-steps-now-1", "größe--maße"]);
         assert_eq!(offer("in"), ["i"]);
         assert_eq!(offer("now"), ["next-steps-now", "next-steps-now-1"]);
-        assert_eq!(anchor_suggestions(&doc, "ma")[0], ("größe--maße".to_owned(), "Größe & Maße".to_owned()));
+        assert_eq!(anchor_suggestions(doc, "ma")[0], ("größe--maße".to_owned(), "Größe & Maße".to_owned()));
     }
 
     #[test]
     fn finds_the_current_section() {
         let src = "intro\n\n# A\n\nx\n\n# B\n\ny";
-        let doc = parse(src);
-        let o = outline(&doc, &numbering(&doc));
+        let analysis = rinc::analyze(src);
+        let doc = analysis.document();
+        let o = outline(doc, &numbering(doc));
         assert_eq!(current(&o, 0), None);
         assert_eq!(current(&o, src.find('x').unwrap()), Some(0));
         assert_eq!(current(&o, src.len()), Some(1));
@@ -229,7 +231,7 @@ mod tests {
 
     #[test]
     fn file_names_from_the_title_or_first_heading() {
-        let name = |src: &str| file_name(&rinc::parse(src));
+        let name = |src: &str| file_name(rinc::analyze(src).document());
         assert_eq!(name("---\ntitle: Q3 Report: \"Draft\"\n---\n# Intro"), Some("Q3 Report Draft".into()));
         assert_eq!(name("Text first.\n\n## The *Add-in* / Benchmark\n\n# Later"), Some("The Add-in Benchmark".into()));
         assert_eq!(name("Just text."), None);

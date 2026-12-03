@@ -59,7 +59,7 @@ mod tests {
     use crate::Severity;
 
     fn diags(src: &str) -> Vec<(Severity, &str)> {
-        crate::parse(src).diagnostics.into_iter().map(|d| (d.severity, &src[d.span])).collect()
+        crate::analyze(src).diagnostics().iter().cloned().map(|d| (d.severity, &src[d.span])).collect()
     }
 
     #[test]
@@ -85,7 +85,7 @@ mod tests {
     #[test]
     fn a_lone_dollar_is_an_error() {
         let src = "Costs $5 today.\n\nAnd \\$6, `$x` in code, and $$ here.\n\n$a$ fine.";
-        let d = crate::parse(src).diagnostics;
+        let d = crate::analyze(src).diagnostics().to_vec();
         let found: Vec<(&str, &str)> = d.iter().map(|d| (&src[d.span.clone()], d.message.as_str())).collect();
         assert_eq!(
             found,
@@ -100,7 +100,8 @@ mod tests {
     fn each_formula_carries_its_parse() {
         use crate::ast::{BlockKind, InlineKind, each_block, each_inline};
         use crate::math::{self, Mode};
-        let doc = crate::parse("a $x^2$ b\n\n$$\n(a\n+ b\n$$");
+        let a = crate::analyze("a $x^2$ b\n\n$$\n(a\n+ b\n$$");
+        let doc = a.document();
         let mut found = Vec::new();
         each_inline(&doc.blocks, &mut |i| {
             if let InlineKind::Math { math, formula, .. } = &i.kind {
@@ -117,7 +118,7 @@ mod tests {
 
     #[test]
     fn diagnostics_are_in_source_order() {
-        let d = crate::parse("$$\n(a\n$$\n\nx $(b$").diagnostics;
+        let d = crate::analyze("$$\n(a\n$$\n\nx $(b$").diagnostics().to_vec();
         assert!(d.windows(2).all(|w| w[0].span.start <= w[1].span.start), "{d:?}");
     }
 }
