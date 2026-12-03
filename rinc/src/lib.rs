@@ -85,6 +85,7 @@ mod block;
 pub mod color;
 mod diagnostic;
 mod formulas;
+pub mod front_matter;
 pub mod inline;
 mod labels;
 pub mod math;

@@ -22,6 +22,7 @@ pub fn analyze(text: impl Into<Arc<str>>) -> Analysis {
     let text = text.into();
     let (document, mut diagnostics) = crate::block::parse(&text);
     let semantics = crate::semantics::read(&document);
+    crate::front_matter::check(&document, &mut diagnostics);
     crate::sources::check(&document, &mut diagnostics);
     crate::references::check(&document, &semantics, &mut diagnostics);
     // In source order; a stable sort, so of two on one span the syntax's

@@ -8,6 +8,7 @@
 use crate::ast::{
     Block, BlockKind, ContainerKind, DefItem, Document, Inline, InlineKind, Span, each_block, each_inline, plain_text,
 };
+use crate::front_matter::Settings;
 use crate::sources::{CitationStyle, Locator};
 
 /// The meaning rinc reads from a document. Every collection is sorted,
@@ -17,7 +18,7 @@ pub struct Semantics {
     numbered: Vec<Numbered>,
     targets: Vec<Target>,
     footnotes: Vec<Footnote>,
-    citation_style: CitationStyle,
+    settings: Settings,
     citations: Vec<Citation>,
     listed: Vec<Listed>,
     anchors: Vec<Anchor>,
@@ -163,7 +164,12 @@ impl Semantics {
 
     /// The citation style the front matter names; IEEE by default.
     pub fn citation_style(&self) -> CitationStyle {
-        self.citation_style
+        self.settings.citation_style
+    }
+
+    /// What the front matter sets.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
     }
 
     /// Every citation, in source order.
@@ -202,8 +208,9 @@ impl Semantics {
 
 /// Reads the semantics of `doc`.
 pub(crate) fn read(doc: &Document) -> Semantics {
-    let numbered = doc.front_matter.as_ref().and_then(|f| f.get("numbering")) == Some("true");
-    let mut c = Counters { numbered, top: usize::from(top_heading_level(doc)), ..Counters::default() };
+    let settings = crate::front_matter::settings(doc);
+    let mut c =
+        Counters { numbered: settings.numbering, top: usize::from(top_heading_level(doc)), ..Counters::default() };
     c.walk(&doc.blocks);
     let mut targets = c.targets;
     targets.sort_by(|a, b| a.label.cmp(&b.label));
@@ -218,12 +225,9 @@ pub(crate) fn read(doc: &Document) -> Semantics {
         })
         .collect();
     footnotes.sort_by(|a, b| a.id.cmp(&b.id));
-    let citation_style = (doc.front_matter.as_ref().and_then(|f| f.get("citation-style")))
-        .and_then(crate::sources::citation_style)
-        .unwrap_or_default();
-    let (citations, listed) = cite(doc, citation_style);
+    let (citations, listed) = cite(doc, settings.citation_style);
     let anchors = anchors(doc);
-    Semantics { numbered: c.numbered_blocks, targets, footnotes, citation_style, citations, listed, anchors }
+    Semantics { numbered: c.numbered_blocks, targets, footnotes, settings, citations, listed, anchors }
 }
 
 /// The document's top-level headings as anchors.

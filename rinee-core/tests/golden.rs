@@ -142,15 +142,15 @@ fn semantics(a: &Analysis) -> String {
     for e in rinee_core::outline::outline(doc, &n) {
         let _ = writeln!(out, "outline {} {:?} {:?} @{} @{}", e.level, e.number, e.title, e.start, e.text_start);
     }
-    use rinee_core::front_matter as fm;
+    let settings = a.semantics().settings();
     let _ = writeln!(
         out,
         "settings toc={} numbering={} paper={:?} style={:?} fontsize={:?} font={:?} words={:?}",
-        fm::toc(doc),
-        fm::numbering(doc),
-        fm::paper_of(doc),
-        a.semantics().citation_style(),
-        fm::font_size_of(doc).map(f32::to_bits),
+        settings.toc,
+        settings.numbering,
+        settings.paper,
+        settings.citation_style,
+        settings.font_size.map(f32::to_bits),
         rinee_core::pdf::text_font(doc),
         rinee_core::locale::of(doc),
     );

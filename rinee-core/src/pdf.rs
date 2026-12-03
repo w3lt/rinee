@@ -167,8 +167,12 @@ fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document,
     let doc = analysis.document();
     let fm = doc.front_matter.as_ref();
     let get = |key| fm.and_then(|f| f.get(key)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
-    let paper = crate::front_matter::paper_of(doc);
-    let font_size = crate::front_matter::font_size_of(doc);
+    let settings = analysis.semantics().settings();
+    let paper = match settings.paper {
+        rinc::front_matter::Paper::A4 => pdf::Paper::A4,
+        rinc::front_matter::Paper::Letter => pdf::Paper::Letter,
+    };
+    let font_size = settings.font_size;
     let numbering = refs::numbering(analysis);
     let mut defs = HashMap::new();
     footnote_defs(&doc.blocks, &mut defs);
@@ -211,7 +215,7 @@ fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document,
             (crate::locale::of(doc).abstract_.to_owned(), vec![pdf::Inline::Text(text)])
         }),
         lang: get("lang"),
-        toc: crate::front_matter::toc(doc).then(|| crate::locale::of(doc).outline.to_owned()),
+        toc: settings.toc.then(|| crate::locale::of(doc).outline.to_owned()),
         paper,
         font_size,
         font: None,
