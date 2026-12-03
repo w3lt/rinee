@@ -22,7 +22,7 @@ pub fn check(analysis: &Analysis) -> Vec<Diagnostic> {
     front_matter::check(doc, &mut out);
     images::check(doc, &mut out);
     let numbering = crate::refs::numbering(analysis);
-    references::check(doc, &numbering, &mut out);
+    references::check(analysis, &numbering, &mut out);
     sort(&mut out);
     out
 }

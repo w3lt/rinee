@@ -1,6 +1,7 @@
 //! What a document means beyond its syntax: what is numbered and how,
 //! what each label refers to, how its footnotes are numbered, which source
-//! each citation names and the order the citation style lists them in. The
+//! each citation names and the order the citation style lists them in,
+//! and the anchors `#links` reach. The
 //! words a reader sees ("Figure", "Section") are not here: they depend on
 //! the language the document is shown in, and are the presenter's.
 
@@ -19,6 +20,7 @@ pub struct Semantics {
     citation_style: CitationStyle,
     citations: Vec<Citation>,
     listed: Vec<Listed>,
+    anchors: Vec<Anchor>,
 }
 
 /// A citation: `@cite(a, page="12"; b)`.
@@ -55,6 +57,26 @@ pub struct Listed {
     pub id: String,
     /// Where its `@source` starts.
     pub declaration: usize,
+}
+
+/// A top-level heading, as a `#anchor` link names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Anchor {
+    /// Where the heading's span starts.
+    pub at: usize,
+    /// Its label, if it has one.
+    pub label: Option<String>,
+    /// Its title as GitHub makes it an anchor, made unique as GitHub does:
+    /// a repeat takes `-1`, `-2`, …
+    pub slug: String,
+}
+
+impl Anchor {
+    /// Its id where `#anchor` links reach it: the label, or else the slug;
+    /// `None` when that is empty.
+    pub fn id(&self) -> Option<&str> {
+        Some(self.label.as_deref().unwrap_or(&self.slug)).filter(|id| !id.is_empty())
+    }
 }
 
 /// What kind of thing a block numbers as.
@@ -160,6 +182,18 @@ impl Semantics {
         &self.listed
     }
 
+    /// The top-level headings, in source order.
+    pub fn anchors(&self) -> &[Anchor] {
+        &self.anchors
+    }
+
+    /// The heading a link to `#name` goes to: the first labeled `name`,
+    /// or else the first whose slug it is.
+    pub fn anchor(&self, name: &str) -> Option<&Anchor> {
+        let labeled = self.anchors.iter().find(|a| a.label.as_deref() == Some(name));
+        labeled.or_else(|| self.anchors.iter().find(|a| a.slug == name))
+    }
+
     /// The footnote `id`, if defined.
     pub fn footnote(&self, id: &str) -> Option<&Footnote> {
         self.footnotes.binary_search_by(|f| f.id.as_str().cmp(id)).ok().map(|i| &self.footnotes[i])
@@ -188,7 +222,41 @@ pub(crate) fn read(doc: &Document) -> Semantics {
         .and_then(crate::sources::citation_style)
         .unwrap_or_default();
     let (citations, listed) = cite(doc, citation_style);
-    Semantics { numbered: c.numbered_blocks, targets, footnotes, citation_style, citations, listed }
+    let anchors = anchors(doc);
+    Semantics { numbered: c.numbered_blocks, targets, footnotes, citation_style, citations, listed, anchors }
+}
+
+/// The document's top-level headings as anchors.
+fn anchors(doc: &Document) -> Vec<Anchor> {
+    let mut seen: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    doc.blocks
+        .iter()
+        .filter_map(|b| match &b.kind {
+            BlockKind::Heading { content, label, .. } => {
+                let base = slug(&plain_text(content));
+                let n = seen.entry(base.clone()).or_insert(0);
+                let slug = if *n == 0 { base } else { format!("{base}-{n}") };
+                *n += 1;
+                Some(Anchor { at: b.span.start, label: label.clone(), slug })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A heading's text as GitHub makes it an anchor: lower case, spaces as
+/// hyphens, punctuation dropped.
+fn slug(text: &str) -> String {
+    text.trim()
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            '-' | '_' => Some(c),
+            c if c.is_alphanumeric() => Some(c),
+            _ => None,
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Resolves the citations of `doc`, and lists the cited sources in the
@@ -549,5 +617,31 @@ mod tests {
         let k = second.cited[0].resolved.as_ref().unwrap().declaration;
         assert!(CITED[k..].starts_with("@source(k, type=book, title=\"K\")"));
         assert_eq!(s.listed()[1].declaration, k);
+    }
+
+    #[test]
+    fn headings_are_anchors_by_label_or_slug() {
+        let src = "# Hello, World!\n\n## Hello, World!\n\n## Ünïcödé Title {#custom}\n\n> # Quoted\n\n# \n\n# Hello world {#hello-world-1}";
+        let s = semantics(src);
+        let found: Vec<(&str, Option<&str>, Option<&str>)> =
+            s.anchors().iter().map(|a| (&src[a.at..a.at + 3], a.label.as_deref(), a.id())).collect();
+        // Top-level headings only; repeats numbered as GitHub does.
+        assert_eq!(
+            found,
+            [
+                ("# H", None, Some("hello-world")),
+                ("## ", None, Some("hello-world-1")),
+                ("## ", Some("custom"), Some("custom")),
+                ("# \n", None, None),
+                ("# H", Some("hello-world-1"), Some("hello-world-1")),
+            ]
+        );
+        assert_eq!(s.anchors()[2].slug, "ünïcödé-title");
+        let at = |name: &str| s.anchor(name).map(|a| a.at);
+        // A label wins over a slug; then the first slug.
+        assert_eq!(at("hello-world-1"), Some(s.anchors()[4].at));
+        assert_eq!(at("hello-world"), Some(s.anchors()[0].at));
+        assert_eq!(at("ünïcödé-title"), Some(s.anchors()[2].at));
+        assert_eq!((at("quoted"), at("nope")), (None, None));
     }
 }

@@ -172,14 +172,25 @@ fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document,
     let numbering = refs::numbering(analysis);
     let mut defs = HashMap::new();
     footnote_defs(&doc.blocks, &mut defs);
-    let slugs = crate::outline::slugs(doc).into_iter().collect();
+    let slugs = analysis.semantics().anchors().iter().map(|a| (a.at, a.slug.clone())).collect();
     let quotes = Quotes::for_lang(fm.and_then(|f| f.get("lang")).unwrap_or(""));
     let quoter = RefCell::new(Quoter::new(quotes));
     let em = font_size.unwrap_or(11.0);
     let diagnostics = RefCell::default();
     let bibliography = crate::cite::bibliography(analysis);
     let depth = cell::Cell::new(0);
-    let l = Lower { doc, numbering: &numbering, bibliography, slugs, res, quotes, quoter, depth, em, diagnostics };
+    let l = Lower {
+        semantics: analysis.semantics(),
+        numbering: &numbering,
+        bibliography,
+        slugs,
+        res,
+        quotes,
+        quoter,
+        depth,
+        em,
+        diagnostics,
+    };
     // The footnotes in the order the text refers to them.
     let count = numbering.footnotes.values().map(|(n, _)| *n).max().unwrap_or(0);
     let mut notes = vec![Vec::new(); count];
@@ -255,7 +266,7 @@ struct Lower<'a> {
     quotes: Quotes,
     quoter: RefCell<Quoter>,
     depth: cell::Cell<usize>,
-    doc: &'a Document,
+    semantics: &'a rinc::semantics::Semantics,
     numbering: &'a Numbering,
     /// The citations and the list of sources, in the citation style.
     bibliography: crate::cite::Bibliography,
@@ -489,7 +500,7 @@ impl Lower<'_> {
                 children: self.inlines(children),
             },
             InlineKind::Link { url, children, .. } => match url.strip_prefix('#') {
-                Some(name) if crate::outline::anchor_target(self.doc, url).is_some() => {
+                Some(name) if self.semantics.anchor(name).is_some() => {
                     pdf::Inline::Ref { target: name.to_owned(), children: self.inlines(children) }
                 }
                 _ => pdf::Inline::Link { url: url.clone(), children: self.inlines(children) },

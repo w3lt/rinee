@@ -818,7 +818,7 @@ impl Editor {
                 self.piece_cache.retain(|k, _| !k.1.contains("@cite(") && !k.1.contains("@references("));
             }
             self.bibliography = bibliography;
-            let anchors = outline::anchors(self.analysis.document());
+            let anchors = outline::anchor_names(&self.analysis);
             // A heading renamed anywhere changes which links reach one.
             if anchors != self.anchors {
                 self.piece_cache.clear();
@@ -1156,7 +1156,7 @@ impl Editor {
                 })
                 .or_else(|| {
                     let r = edit::anchor_prefix(text, self.analysis.document(), sel.head)?;
-                    let items = outline::anchor_suggestions(self.analysis.document(), &text[r.clone()]);
+                    let items = outline::anchor_suggestions(&self.analysis, &text[r.clone()]);
                     Some((r, items))
                 })
                 .or_else(|| {
@@ -1586,7 +1586,9 @@ impl Editor {
             if url.starts_with('#') {
                 // A link within the document goes to its heading's text.
                 self.parse();
-                if let Some(start) = outline::anchor_target(self.analysis.document(), &url) {
+                if let Some(start) =
+                    url.strip_prefix('#').and_then(|n| self.analysis.semantics().anchor(n)).map(|a| a.at)
+                {
                     self.go_to(start + heading_marks(&self.buf.text()[start..]));
                 }
                 return;

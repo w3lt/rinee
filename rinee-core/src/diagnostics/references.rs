@@ -8,10 +8,11 @@ use rinc::Diagnostic;
 use crate::refs::Numbering;
 use rinc::ast::{BlockKind, ContainerKind, Document, InlineKind, each_block, each_inline};
 
-pub(super) fn check(doc: &Document, numbering: &Numbering, out: &mut Vec<Diagnostic>) {
+pub(super) fn check(analysis: &rinc::Analysis, numbering: &Numbering, out: &mut Vec<Diagnostic>) {
+    let doc = analysis.document();
     labels(doc, numbering, out);
     footnotes(doc, numbering, out);
-    let anchors = crate::outline::anchors(doc);
+    let anchors = crate::outline::anchor_names(analysis);
     each_inline(&doc.blocks, &mut |i| match &i.kind {
         InlineKind::Ref(label) if !numbering.targets.contains_key(label) => out.push(
             Diagnostic::error(i.span.clone(), format!("nothing is labeled `{label}`"))
