@@ -382,10 +382,41 @@ struct Entry {
     kind: EditKind,
 }
 
+/// Where a document's resources (its images, a font beside it) are
+/// found: beside the file at `path`. It is neither a revision nor an
+/// analysis. Saving elsewhere or moving the file gives a new context, with
+/// a new `id`, and only what was made from resources is made again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceContext {
+    id: u64,
+    path: Option<String>,
+}
+
+impl ResourceContext {
+    /// A new context, with an id no other context has.
+    pub fn new(path: Option<String>) -> ResourceContext {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        ResourceContext { id: NEXT.fetch_add(1, Ordering::Relaxed), path }
+    }
+
+    /// What keys everything made from resources.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The document's file, which resources are found beside; `None`
+    /// before it is saved.
+    pub fn path(&self) -> Option<&str> {
+        self.path.as_deref()
+    }
+}
+
 /// The owner of a document's text: the only writer.
 #[derive(Debug)]
 pub struct Session {
     state: State,
+    resources: ResourceContext,
     undo: Vec<Entry>,
     redo: Vec<Entry>,
 }
@@ -395,7 +426,16 @@ impl Session {
     pub fn new(id: SessionId, text: String) -> Session {
         let snapshot = Snapshot::build(Version { session: id, revision: 0 }, text);
         let state = State { snapshot: Arc::new(snapshot), selection: Selection::default() };
-        Session { state, undo: Vec::new(), redo: Vec::new() }
+        Session { state, resources: ResourceContext::new(None), undo: Vec::new(), redo: Vec::new() }
+    }
+
+    pub fn resources(&self) -> &ResourceContext {
+        &self.resources
+    }
+
+    /// Finds resources in `resources` from now on. No revision.
+    pub fn set_resources(&mut self, resources: ResourceContext) {
+        self.resources = resources;
     }
 
     /// The current snapshot and selection.
@@ -585,6 +625,22 @@ mod tests {
         // Moving the caret is no revision.
         s.set_selection(Selection::caret(0));
         assert_eq!(s.state().version().revision, 1);
+    }
+
+    #[test]
+    fn resources_are_neither_a_revision_nor_an_analysis() {
+        let mut s = session("![a](a.png)");
+        let st = s.state();
+        assert_eq!(s.resources().path(), None);
+        let saved = ResourceContext::new(Some("/docs/a.rin".to_owned()));
+        let moved = ResourceContext::new(Some("/docs/a.rin".to_owned()));
+        // Each context is new, even for the same place.
+        assert_ne!(saved.id(), moved.id());
+        assert_ne!(saved.id(), s.resources().id());
+        s.set_resources(saved.clone());
+        assert_eq!(s.resources(), &saved);
+        assert!(Arc::ptr_eq(s.state().snapshot(), st.snapshot()), "the snapshot is untouched");
+        assert!(!s.can_undo());
     }
 
     #[test]
