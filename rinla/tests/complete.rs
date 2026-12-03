@@ -1,0 +1,241 @@
+//! What `complete` offers at a caret (`‸` in each text), and what
+//! accepting an item writes.
+
+use rinla::{CaretError, Completion, Item, Kind, complete};
+
+/// `src` without its `‸`, and where the `‸` was.
+fn split(src: &str) -> (String, usize) {
+    let caret = src.find('‸').expect("a caret");
+    (src.replacen('‸', "", 1), caret)
+}
+
+fn completion(src: &str) -> Option<Completion> {
+    let (text, caret) = split(src);
+    complete(&rinc::analyze(text), caret).unwrap()
+}
+
+/// The labels offered at the `‸`; `None` where Rin has no place to complete.
+fn offered(src: &str) -> Option<Vec<String>> {
+    completion(src).map(|c| c.items.into_iter().map(|i| i.label).collect())
+}
+
+/// The text after accepting the item labeled `label`, the caret marked.
+fn accept(src: &str, label: &str) -> String {
+    let (text, _) = split(src);
+    let c = completion(src).expect("a place to complete");
+    let item: &Item = c.items.iter().find(|i| i.label == label).unwrap_or_else(|| panic!("{label} in {:?}", c.items));
+    let mut out = text.clone();
+    out.replace_range(c.range.clone(), &item.insert);
+    out.insert(c.range.start + item.caret, '‸');
+    out
+}
+
+#[test]
+fn commands_where_a_word_starts_in_text() {
+    assert_eq!(offered("See @‸").unwrap(), ["@ref", "@cite"]);
+    assert_eq!(offered("See @c‸").unwrap(), ["@cite"]);
+    assert_eq!(offered("# Title @r‸").unwrap(), ["@ref"]);
+    // Not in a mail address, nor after `\@`.
+    assert_eq!(offered("me@‸"), None);
+    assert_eq!(offered("a \\@‸"), None);
+    assert_eq!(offered("Just words‸"), None);
+}
+
+#[test]
+fn block_commands_at_a_line_start_and_sources_only_first() {
+    assert_eq!(offered("@‸").unwrap(), ["@ref", "@cite", "@source", "@references"]);
+    assert_eq!(offered("---\ntitle: T\n---\n@s‸").unwrap(), ["@source", "@references"]);
+    assert_eq!(offered("@source(k, type=book, title=\"T\")\n@‸").unwrap(), ["@ref", "@cite", "@source", "@references"]);
+    assert_eq!(offered("Text\n\n@‸").unwrap(), ["@ref", "@cite", "@references"]);
+    // Not after other text on the line.
+    assert_eq!(offered("@‸ x").unwrap(), ["@ref", "@cite"]);
+}
+
+#[test]
+fn a_command_is_written_whole_and_its_parenthesis_not_twice() {
+    assert_eq!(accept("See @ci‸", "@cite"), "See @cite(‸)");
+    assert_eq!(accept("See @ci‸te", "@cite"), "See @cite(‸)", "the whole token is replaced");
+    assert_eq!(accept("See @ci‸(knuth)", "@cite"), "See @cite(‸knuth)");
+    assert_eq!(accept("@ref‸", "@references"), "@references()‸");
+    assert_eq!(accept("@references‸()", "@references"), "@references()‸");
+    // A complete name still writes what follows it.
+    assert_eq!(accept("See @cite‸", "@cite"), "See @cite(‸)");
+}
+
+#[test]
+fn formulas_offer_math_names() {
+    assert_eq!(offered("$@alp‸$").unwrap(), ["@alpha", "@Alpha"], "ignoring case");
+    assert_eq!(accept("Area $@sq‸$", "@sqrt"), "Area $@sqrt(‸)$");
+    assert_eq!(accept("$$\nx = @be‸\n$$", "@beta"), "$$\nx = @beta‸\n$$");
+    // An unclosed `$` on the line opens a formula, as rinc reports it.
+    assert_eq!(accept("Let $x + @sq‸", "@sqrt"), "Let $x + @sqrt(‸)");
+    assert_eq!(offered("$x‸$"), None);
+    assert!(!offered("$@‸$").unwrap().contains(&"@cite".to_owned()));
+}
+
+#[test]
+fn nothing_in_code_or_the_front_matter() {
+    assert_eq!(offered("`@ci‸`"), None);
+    assert_eq!(offered("```\n@ci‸\n```"), None);
+    assert_eq!(offered("---\ntitle: @ci‸\n---\n"), None);
+}
+
+const LABELS: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n$$\nx\n$$ {#eq-t}\n\n";
+
+#[test]
+fn references_offer_labels_in_document_order() {
+    let c = completion(&format!("{LABELS}See @ref(‸)")).unwrap();
+    let shown: Vec<(&str, &str, Kind)> = c.items.iter().map(|i| (&*i.label, &*i.detail, i.kind)).collect();
+    assert_eq!(shown, [("sec-intro", "1", Kind::Label), ("tbl-speed", "1", Kind::Label), ("eq-t", "1", Kind::Label)]);
+    // Prefix matches first, then substring matches, ignoring case.
+    assert_eq!(offered(&format!("{LABELS}See @ref(T‸)")).unwrap(), ["tbl-speed", "sec-intro", "eq-t"]);
+    assert_eq!(accept(&format!("{LABELS}See @ref(tb‸)"), "tbl-speed"), format!("{LABELS}See @ref(tbl-speed‸)"));
+    // A label written out changes nothing to accept: nothing is offered.
+    assert_eq!(offered(&format!("{LABELS}See @ref(eq-t‸)")).unwrap(), Vec::<String>::new());
+    // Only right after the parenthesis.
+    assert_eq!(offered(&format!("{LABELS}See @ref( ‸)")).unwrap(), Vec::<String>::new());
+    assert_eq!(offered(&format!("{LABELS}See @ref(eq-t) ‸")), None);
+}
+
+const SOURCES: &str =
+    "@source(knuth, type=book, title=\"The TeXbook\")\n@source(lamport, type=book, title=@format(*LaTeX*))\n\n";
+
+#[test]
+fn citations_offer_sources_then_locators() {
+    let c = completion(&format!("{SOURCES}See @cite(‸)")).unwrap();
+    let shown: Vec<(&str, &str)> = c.items.iter().map(|i| (&*i.label, &*i.detail)).collect();
+    assert_eq!(shown, [("knuth", "The TeXbook"), ("lamport", "LaTeX")]);
+    assert_eq!(offered(&format!("{SOURCES}See @cite(knuth; ‸)")).unwrap(), ["knuth", "lamport"]);
+    assert_eq!(offered(&format!("{SOURCES}See @cite(knuth, ‸)")).unwrap(), ["page", "chapter", "section"]);
+    assert_eq!(offered(&format!("{SOURCES}See @cite(knuth, page=\"3\", ‸)")).unwrap(), ["chapter", "section"]);
+    assert_eq!(
+        offered(&format!("{SOURCES}See @cite(knuth, page=\"3\"; lamport, ‸)")).unwrap(),
+        ["page", "chapter", "section"]
+    );
+    assert_eq!(
+        accept(&format!("{SOURCES}See @cite(knuth, pa‸)"), "page"),
+        format!("{SOURCES}See @cite(knuth, page=‸)")
+    );
+    // The `=` that follows isn't written again: the caret goes past it.
+    assert_eq!(
+        accept(&format!("{SOURCES}See @cite(knuth, pa‸=\"3\")"), "page"),
+        format!("{SOURCES}See @cite(knuth, page=‸\"3\")")
+    );
+    // Nothing inside a string, or after `@` where a source goes.
+    assert_eq!(offered(&format!("{SOURCES}See @cite(knuth, page=\"a, ‸")).unwrap(), Vec::<String>::new());
+    assert_eq!(offered(&format!("{SOURCES}See @cite(@‸")).unwrap(), Vec::<String>::new());
+    // After the citation, commands again.
+    assert_eq!(offered(&format!("{SOURCES}See @cite(knuth) @c‸")).unwrap(), ["@cite"]);
+}
+
+#[test]
+fn sources_offer_unused_fields_types_and_names() {
+    let all: Vec<String> = rinc::sources::FIELDS.iter().map(|f| f.name.to_owned()).collect();
+    assert_eq!(offered("@source(k, ‸").unwrap(), all);
+    assert_eq!(offered("@source(k,\n  type=book,\n  ‸").unwrap(), all[1..]);
+    assert_eq!(offered("@source(k, type=‸").unwrap(), rinc::sources::TYPES);
+    assert_eq!(accept("@source(k, type=bo‸", "book"), "@source(k, type=book‸");
+    assert_eq!(offered("@source(k, title=‸").unwrap(), ["@format"]);
+    assert_eq!(accept("@source(k, title=@fo‸", "@format"), "@source(k, title=@format(‸)");
+    assert_eq!(offered("@source(k, authors=[‸").unwrap(), ["@person", "@org"]);
+    assert_eq!(offered("@source(k, authors=[@person(given=\"A\"), ‸").unwrap(), ["@person", "@org"]);
+    assert_eq!(offered("@source(k, authors=[@person(‸").unwrap(), ["given", "middle", "family"]);
+    assert_eq!(offered("@source(k, authors=[@person(given=\"A\", ‸").unwrap(), ["middle", "family"]);
+    // The id is new: nothing to offer. A year is a number.
+    assert_eq!(offered("@source(‸").unwrap(), Vec::<String>::new());
+    assert_eq!(offered("@source(k, year=‸").unwrap(), Vec::<String>::new());
+    // A closed source is over.
+    assert_eq!(offered("@source(k, type=book, title=\"T\")\n\nSee @c‸").unwrap(), ["@cite"]);
+}
+
+#[test]
+fn links_offer_headings() {
+    let c = completion("# Next steps\n\n## Costs\n\nSee [the plan](#‸)").unwrap();
+    let shown: Vec<(&str, &str)> = c.items.iter().map(|i| (&*i.label, &*i.detail)).collect();
+    assert_eq!(shown, [("next-steps", "Next steps"), ("costs", "Costs")]);
+    assert_eq!(accept("# Next steps\n\nSee [x](#ne‸)", "next-steps"), "# Next steps\n\nSee [x](#next-steps‸)");
+}
+
+#[test]
+fn a_caret_outside_the_text_is_an_error() {
+    let a = rinc::analyze("é");
+    assert_eq!(complete(&a, 3), Err(CaretError::PastEnd));
+    assert_eq!(complete(&a, 1), Err(CaretError::NotOnCharacter));
+    assert!(complete(&a, 2).is_ok());
+}
+
+/// A small generator of texts, without dependencies.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) % n as u64) as usize
+    }
+}
+
+const PIECES: &[&str] = &[
+    "@",
+    "@ref(",
+    "@cite(",
+    "@source(",
+    "@person(",
+    "@format(",
+    "authors=[",
+    "type=",
+    ", ",
+    "; ",
+    "=",
+    "\"",
+    ")",
+    "]",
+    "(",
+    "[",
+    "$",
+    "$$\n",
+    "`",
+    "```\n",
+    "\n",
+    "\n\n",
+    " ",
+    "é",
+    "{#a}",
+    "](#",
+    "# ",
+    "---\n",
+    "k",
+    "page",
+    "sq",
+    "@alpha",
+    "\\@",
+    "ü",
+];
+
+#[test]
+fn every_caret_of_random_texts_completes_consistently() {
+    let mut r = Rng(0x5EED);
+    for _ in 0..400 {
+        let text: String = (0..1 + r.below(24)).map(|_| PIECES[r.below(PIECES.len())]).collect();
+        let a = rinc::analyze(text.as_str());
+        for caret in 0..=text.len() {
+            let got = complete(&a, caret);
+            if !text.is_char_boundary(caret) {
+                assert_eq!(got, Err(CaretError::NotOnCharacter));
+                continue;
+            }
+            let Some(c) = got.unwrap() else { continue };
+            assert!(c.range.start <= caret && caret <= c.range.end, "{text:?} {caret}");
+            assert_eq!((c.typed.start, c.typed.end), (c.range.start, caret));
+            assert!(text.is_char_boundary(c.range.start) && text.is_char_boundary(c.range.end));
+            let line_rest = text[c.range.end..].split('\n').next().unwrap_or("").len();
+            for item in &c.items {
+                let mut out = text.clone();
+                out.replace_range(c.range.clone(), &item.insert);
+                let at = c.range.start + item.caret;
+                assert!(item.caret <= item.insert.len() + line_rest, "{text:?} {caret} {item:?}");
+                assert!(out.is_char_boundary(at), "{text:?} {caret} {item:?}");
+                assert!(out != text || at != caret, "a no-op is offered: {text:?} {caret} {item:?}");
+            }
+        }
+    }
+}
