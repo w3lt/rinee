@@ -2303,8 +2303,8 @@ try {
     await sleep(50);
     const back = await evaluate("document.activeElement === document.querySelector('.editor')");
     await evaluate("document.querySelector('.status-sources').click()");
-    const template = '"@source(id, type=book, title=\\"\\")",8,10,1]';
-    const ok = !closed && fromClosed === "[true," + template && fromOpen === "[true," + template
+    const fresh = JSON.stringify([true, '@source(id, type=book, title="")', 8, 10, 1]);
+    const ok = !closed && fromClosed === fresh && fromOpen === fresh
       && saved === "@source(a, type=book, title=\"A\")\n@source(smith, type=book, title=\"\")\n\nSee @cite(a) and more." && back;
     results.push(ok);
     console.log(ok ? "  ok  Add Source… opens the Sources pane at a new source" : `FAIL  add source (${JSON.stringify([closed, fromClosed, saved, fromOpen, back])})`);
