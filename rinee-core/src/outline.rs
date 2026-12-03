@@ -1,7 +1,7 @@
 //! The document's outline: its top-level headings.
 
-use crate::ast::{BlockKind, Document, plain_text};
 use crate::refs::Numbering;
+use rinc::ast::{BlockKind, Document, plain_text};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -175,8 +175,8 @@ pub fn file_name(doc: &Document) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse;
     use crate::refs::numbering;
+    use rinc::parse;
 
     #[test]
     fn lists_headings_with_numbers() {
@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn file_names_from_the_title_or_first_heading() {
-        let name = |src: &str| file_name(&crate::parse(src));
+        let name = |src: &str| file_name(&rinc::parse(src));
         assert_eq!(name("---\ntitle: Q3 Report: \"Draft\"\n---\n# Intro"), Some("Q3 Report Draft".into()));
         assert_eq!(name("Text first.\n\n## The *Add-in* / Benchmark\n\n# Later"), Some("The Add-in Benchmark".into()));
         assert_eq!(name("Just text."), None);

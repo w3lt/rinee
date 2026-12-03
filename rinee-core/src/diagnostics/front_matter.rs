@@ -2,8 +2,8 @@
 
 use rinc::Diagnostic;
 
-use crate::ast::Document;
 use crate::front_matter::{self as fm, FONT_SIZES, KEYS};
+use rinc::ast::Document;
 
 pub(super) fn check(doc: &Document, out: &mut Vec<Diagnostic>) {
     let Some(front) = &doc.front_matter else { return };
@@ -54,7 +54,7 @@ pub(super) fn check(doc: &Document, out: &mut Vec<Diagnostic>) {
 #[cfg(test)]
 mod tests {
     fn found(src: &str) -> Vec<(bool, String, String)> {
-        let doc = crate::parse(src);
+        let doc = rinc::parse(src);
         super::super::check(&doc)
             .into_iter()
             .map(|d| (d.is_error(), src[d.span.clone()].to_owned(), d.message))

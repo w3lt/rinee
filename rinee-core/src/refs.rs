@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::ast::{Block, BlockKind, ContainerKind, Document, Inline, InlineKind, plain_text};
+use rinc::ast::{Block, BlockKind, ContainerKind, Document, Inline, InlineKind, plain_text};
 
 /// Something `@ref(label)` can refer to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,7 +46,7 @@ pub fn numbering(doc: &Document) -> Numbering {
     notes.collect(&doc.blocks);
     notes.read(&doc.blocks);
     let number = |id: &str| notes.numbers.get(id).copied().unwrap_or(0);
-    let written = (notes.notes.iter()).map(|(&id, &blocks)| (id, crate::ast::readable_blocks(blocks)));
+    let written = (notes.notes.iter()).map(|(&id, &blocks)| (id, crate::readable::of_blocks(blocks)));
     let footnotes = written.map(|(id, text)| (id.to_owned(), (number(id), text))).collect();
     c.out.footnotes = footnotes;
     c.out
@@ -87,7 +87,7 @@ impl<'a> Notes<'a> {
                 BlockKind::Quote(inner) | BlockKind::Container { blocks: inner, .. } => self.collect(inner),
                 BlockKind::List(l) => l.items.iter().for_each(|it| self.collect(&it.blocks)),
                 BlockKind::DefList(items) => {
-                    items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| self.collect(bs))
+                    items.iter().flat_map(rinc::ast::DefItem::parts).for_each(|bs| self.collect(bs))
                 }
                 _ => {}
             }
@@ -126,7 +126,7 @@ impl<'a> Notes<'a> {
             }
             BlockKind::List(l) => l.items.iter().map(|it| Part::Blocks(it.blocks.iter())).collect(),
             BlockKind::DefList(items) => {
-                items.iter().flat_map(crate::ast::DefItem::parts).map(|bs| Part::Blocks(bs.iter())).collect()
+                items.iter().flat_map(rinc::ast::DefItem::parts).map(|bs| Part::Blocks(bs.iter())).collect()
             }
             BlockKind::Table(t) => {
                 let cells = t.header.iter().chain(t.rows.iter().flatten()).map(|c| Part::Inlines(c.content.iter()));
@@ -237,7 +237,7 @@ impl Counters {
                     if !kind.is_callout() && *kind != ContainerKind::Proof {
                         let n = self.environments.entry(*kind).or_default();
                         *n += 1;
-                        let text = format!("{} {n}", kind.display_name());
+                        let text = format!("{} {n}", crate::locale::container_name(*kind));
                         self.out.blocks.insert(b.span.start, text.clone());
                         self.add(label, text, false);
                     }
@@ -250,7 +250,7 @@ impl Counters {
                     }
                 }
                 BlockKind::DefList(items) => {
-                    items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| self.walk(bs))
+                    items.iter().flat_map(rinc::ast::DefItem::parts).for_each(|bs| self.walk(bs))
                 }
                 _ => {}
             }
@@ -267,19 +267,19 @@ impl Counters {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse;
+    use rinc::parse;
 
     #[test]
     fn footnotes_chained_thousands_long_are_numbered_in_order() {
         let notes: String = (0..10_000).map(|k| format!("[^n{k}]: Note {k}[^n{}].\n", k + 1)).collect();
-        let n = numbering(&crate::parse(&format!("Start[^n0].\n\n{notes}")));
+        let n = numbering(&rinc::parse(&format!("Start[^n0].\n\n{notes}")));
         assert_eq!(n.footnotes.get("n0").map(|f| f.0), Some(1));
         assert_eq!(n.footnotes.get("n9999").map(|f| f.0), Some(10_000));
     }
 
     #[test]
     fn footnotes_are_numbered_as_read() {
-        let n = numbering(&crate::parse(
+        let n = numbering(&rinc::parse(
             "Later[^b] and first?[^a] Again[^b].\n\n[^a]: The *a* note.[^c]\n[^b]: B.\n[^c]: Inside.\n[^d]: Unused.\n\nMissing[^x].",
         ));
         let get = |id: &str| n.footnotes.get(id).cloned();

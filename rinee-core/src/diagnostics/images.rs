@@ -2,7 +2,7 @@
 
 use rinc::Diagnostic;
 
-use crate::ast::{BlockKind, Document, InlineKind, each_block, each_inline};
+use rinc::ast::{BlockKind, Document, InlineKind, each_block, each_inline};
 
 /// The attributes an image takes, besides its `#label`.
 const ATTRIBUTES: &[&str] = &["width", "height"];
@@ -60,7 +60,7 @@ pub fn drawable(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     fn found(src: &str) -> Vec<String> {
-        super::super::check(&crate::parse(src)).into_iter().map(|d| d.message).collect()
+        super::super::check(&rinc::parse(src)).into_iter().map(|d| d.message).collect()
     }
 
     #[test]

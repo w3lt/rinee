@@ -2,7 +2,7 @@
 //! mean. A value that doesn't parse is reported by `diagnostics`; whoever
 //! reads it here gets the default instead, so the editor keeps working.
 
-use crate::ast::Document;
+use rinc::ast::Document;
 
 /// Every key the front matter takes.
 pub const KEYS: &[&str] = &[

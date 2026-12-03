@@ -158,7 +158,7 @@ fn random_text_parses_draws_and_exports() {
     let mut r = Rng(0x9E37_79B9_7F4A_7C15);
     for _ in 0..3000 {
         let s = r.text();
-        let doc = rinee_core::parse(&s);
+        let doc = rinc::parse(&s);
         let (a, b) = (r.at(&s), r.at(&s));
         let _ = rinee_core::html::render(&s, &doc, a.min(b)..a.max(b), &rinee_core::html::NoResources);
     }
@@ -173,7 +173,7 @@ fn random_edits_keep_the_selection_on_characters() {
             let (a, b) = (r.at(buf.text()), r.at(buf.text()));
             buf.set_selection(Selection::new(a, if r.below(2) == 0 { a } else { b }));
             let before = (buf.text().to_owned(), buf.selection());
-            let doc = rinee_core::parse(buf.text());
+            let doc = rinc::parse(buf.text());
             let op = r.below(23);
             match op {
                 0 => e::newline(&mut buf, &doc, false),
@@ -209,7 +209,7 @@ fn random_edits_keep_the_selection_on_characters() {
                 [sel.anchor, sel.head].iter().all(|&p| p <= t.len() && t.is_char_boundary(p)),
                 "command {op} on {before:?} left {sel:?} in {t:?}"
             );
-            let doc = rinee_core::parse(t);
+            let doc = rinc::parse(t);
             let _ = rinee_core::html::render(t, &doc, sel.range(), &rinee_core::html::NoResources);
         }
     }

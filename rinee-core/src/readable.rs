@@ -1,0 +1,105 @@
+//! The text a reader sees, without markup, and its words: what the
+//! status bar counts.
+
+use rinc::ast::{Block, BlockKind, DefItem, Document, Merge, plain_text};
+
+/// The text a reader sees, one block a line: no markup, front matter or
+/// formulas set apart. Words and characters are counted in it.
+pub fn text(doc: &Document) -> String {
+    of_blocks(&doc.blocks)
+}
+
+/// The text a reader sees in `bs`, as [`text`].
+pub fn of_blocks(bs: &[Block]) -> String {
+    fn blocks(bs: &[Block], out: &mut Vec<String>) {
+        for b in bs {
+            match &b.kind {
+                BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => out.push(plain_text(i)),
+                BlockKind::Figure { image, .. } => out.push(plain_text(std::slice::from_ref(image))),
+                BlockKind::CodeBlock { code, .. } => out.push(code.trim_end().to_owned()),
+                BlockKind::Quote(inner) | BlockKind::FootnoteDef { blocks: inner, .. } => blocks(inner, out),
+                BlockKind::List(l) => l.items.iter().for_each(|it| blocks(&it.blocks, out)),
+                BlockKind::DefList(items) => items.iter().flat_map(DefItem::parts).for_each(|bs| blocks(bs, out)),
+                BlockKind::Table(t) => {
+                    for row in std::iter::once(&t.header).chain(&t.rows) {
+                        let cells = row.iter().filter(|c| c.merge == Merge::None).map(|c| plain_text(&c.content));
+                        out.push(cells.collect::<Vec<_>>().join(" "));
+                    }
+                    out.extend(t.caption.as_deref().map(plain_text));
+                }
+                BlockKind::Container { title, blocks: inner, .. } => {
+                    out.push(plain_text(title));
+                    blocks(inner, out);
+                }
+                BlockKind::MathBlock { .. }
+                | BlockKind::ThematicBreak
+                | BlockKind::PageBreak
+                | BlockKind::Source(_)
+                | BlockKind::References => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    blocks(bs, &mut out);
+    out.retain(|l| !l.trim().is_empty());
+    out.join("\n")
+}
+
+/// Words as a word processor counts them: runs between spaces that hold a
+/// letter or digit (a lone `—` is none), and each Chinese or Japanese
+/// character on its own, those scripts having no spaces.
+pub fn word_count(text: &str) -> usize {
+    fn own_word(c: char) -> bool {
+        matches!(c as u32,
+            0x3040..=0x30FF       // Hiragana, Katakana
+            | 0x3400..=0x4DBF     // CJK Extension A
+            | 0x4E00..=0x9FFF     // CJK Unified Ideographs
+            | 0xF900..=0xFAFF     // CJK Compatibility Ideographs
+            | 0x20000..=0x3FFFF) // CJK Extensions B and on
+    }
+    let mut words = 0;
+    for token in text.split_whitespace() {
+        let mut in_word = false;
+        for c in token.chars() {
+            if own_word(c) {
+                words += 1;
+                in_word = false;
+            } else if c.is_alphanumeric() {
+                if !in_word {
+                    words += 1;
+                    in_word = true;
+                }
+            } else if in_word && !matches!(c, '\'' | '’' | '-' | '.' | ',' | '_' | '@' | '/' | ':') {
+                // Punctuation inside a word (it's, e-mail, 1.5) keeps it one.
+                in_word = false;
+            }
+        }
+    }
+    words
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_are_counted_as_a_word_processor_does() {
+        assert_eq!(word_count("It's a well-known fact — 1.5 times, e.g. so."), 8);
+        assert_eq!(word_count("  "), 0);
+        assert_eq!(word_count("Tiếng Việt có dấu"), 4);
+        // Each Chinese or Japanese character is a word; Korean has spaces.
+        assert_eq!(word_count("我爱你。"), 3);
+        assert_eq!(word_count("日本語のテキスト"), 8);
+        assert_eq!(word_count("Rust语言"), 3);
+        assert_eq!(word_count("한국어 문장"), 2);
+    }
+
+    #[test]
+    fn readable_text_leaves_the_markup_out() {
+        let src = "---\ntitle: T\n---\n# Cover\n\n\\newpage\n\n- **Bold** [link](x.md) and `code`\n- [x] done\n\n> quoted\n\n| a | b |\n|---|---|\n| 1 | < |\n: Speeds\n\n::: tip Hint\nSay $x$.[^n]\n:::\n\n[^n]: A note.\n\n$$\nx^2\n$$\n\n```\nfn f()\n```\n";
+        assert_eq!(
+            text(&rinc::parse(src)),
+            "Cover\nBold link and code\ndone\nquoted\na b\n1\nSpeeds\nHint\nSay x.\nA note.\nfn f()"
+        );
+    }
+}

@@ -1066,7 +1066,7 @@ fn current_default_name(ext: &str) -> String {
             _ => format!("{p}{ext}"),
         },
         None => {
-            let name = rinee_core::outline::file_name(&rinee_core::parse(ed.text()));
+            let name = rinee_core::outline::file_name(&rinee_core::rinc::parse(ed.text()));
             format!("{}{ext}", name.as_deref().unwrap_or("Untitled"))
         }
     }
@@ -1471,9 +1471,9 @@ fn on_menu(ui: Ui, id: &str) {
                 "table_row_above" => TableOp::RowAbove,
                 "table_row_below" => TableOp::RowBelow,
                 "table_delete_row" => TableOp::DeleteRow,
-                "table_align_left" => TableOp::Align(rinee_core::ast::Align::None),
-                "table_align_center" => TableOp::Align(rinee_core::ast::Align::Center),
-                "table_align_right" => TableOp::Align(rinee_core::ast::Align::Right),
+                "table_align_left" => TableOp::Align(rinee_core::rinc::ast::Align::Left),
+                "table_align_center" => TableOp::Align(rinee_core::rinc::ast::Align::Center),
+                "table_align_right" => TableOp::Align(rinee_core::rinc::ast::Align::Right),
                 _ => return,
             };
             if !ed.borrow_mut().table_edit(op) {

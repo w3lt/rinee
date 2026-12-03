@@ -2,7 +2,7 @@
 
 use rinc::Diagnostic;
 
-use crate::ast::{BlockKind, Document, InlineKind, ValueKind, each_block, each_inline};
+use rinc::ast::{BlockKind, Document, InlineKind, ValueKind, each_block, each_inline};
 
 /// What a citation may add to a source: where in it, as a string.
 const LOCATORS: &[&str] = &["page", "chapter", "section"];
@@ -57,7 +57,7 @@ pub(super) fn check(doc: &Document, out: &mut Vec<Diagnostic>) {
 #[cfg(test)]
 mod tests {
     fn found(src: &str) -> Vec<(bool, String, String)> {
-        let doc = crate::parse(src);
+        let doc = rinc::parse(src);
         super::super::check(&doc)
             .into_iter()
             .map(|d| (d.is_error(), src[d.span.clone()].to_owned(), d.message))

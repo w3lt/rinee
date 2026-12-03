@@ -6,10 +6,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-use rinee_core::ast::{Document, InlineKind};
 use rinee_core::find::{self, FindOptions};
 use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
-use rinee_core::{Buffer, Color, EditKind, Selection, edit};
+use rinee_core::rinc::Color;
+use rinee_core::rinc::ast::{Document, InlineKind};
+use rinee_core::{Buffer, EditKind, Selection, edit};
 use rinee_core::{outline, refs};
 use serde::Serialize;
 use wasm_bindgen::JsCast;
@@ -100,7 +101,7 @@ pub enum TableOp {
     RowAbove,
     RowBelow,
     DeleteRow,
-    Align(rinee_core::ast::Align),
+    Align(rinee_core::rinc::ast::Align),
 }
 
 /// Formatting commands from the menu or shortcuts.
@@ -276,7 +277,7 @@ impl Editor {
     /// couldn't be loaded, in source order.
     fn all_diagnostics(&self) -> Vec<rinee_core::Diagnostic> {
         let mut out = self.diagnostics.clone();
-        rinee_core::ast::each_inline(&self.doc.blocks, &mut |i| {
+        rinee_core::rinc::ast::each_inline(&self.doc.blocks, &mut |i| {
             if let InlineKind::Image { url, .. } = &i.kind
                 && let Some(Res::Failed(why)) = self.images.get(url)
             {
@@ -744,8 +745,8 @@ impl Editor {
         if range.is_empty() {
             return 0;
         }
-        let part = rinee_core::parse(&self.buf.text()[range]);
-        rinee_core::ast::word_count(&rinee_core::ast::readable_text(&part))
+        let part = rinee_core::rinc::parse(&self.buf.text()[range]);
+        rinee_core::readable::word_count(&rinee_core::readable::text(&part))
     }
 
     /// Tells the listener when the caret moved into another section or the
@@ -761,7 +762,7 @@ impl Editor {
     fn notify(&self) {
         if let Some(f) = &self.on_status {
             // As a reader counts them: without the markup.
-            let text = rinee_core::ast::readable_text(&self.doc);
+            let text = rinee_core::readable::text(&self.doc);
             let outline = outline::outline(&self.doc, &self.numbering);
             let section = self.section(&outline);
             self.section.set(section);
@@ -779,7 +780,7 @@ impl Editor {
                 selected_words,
                 outline,
                 section,
-                words: rinee_core::ast::word_count(&text),
+                words: rinee_core::readable::word_count(&text),
                 chars: text.chars().filter(|&c| c != '\n').count(),
                 dirty: self.is_dirty(),
                 path: self.doc_path.clone(),
@@ -795,7 +796,7 @@ impl Editor {
 
     fn parse(&mut self) {
         if self.parsed_rev != Some(self.buf.revision()) {
-            self.doc = rinee_core::parse(self.buf.text());
+            self.doc = rinee_core::rinc::parse(self.buf.text());
             self.parsed_rev = Some(self.buf.revision());
             self.diagnostics = rinee_core::diagnostics::check(&self.doc);
             let numbering = refs::numbering(&self.doc);

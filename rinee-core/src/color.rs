@@ -2,7 +2,7 @@
 //! accepts, and the text color that reads on a background. The color
 //! itself is rinc's.
 
-pub use rinc::Color;
+use rinc::Color;
 
 /// Text on a dark background ([`is_dark`]).
 pub const LIGHT_TEXT: &str = "#f6f8fa";

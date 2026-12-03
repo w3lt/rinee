@@ -1,7 +1,6 @@
 //! rinee-core: the document model, editing engine and PDF export. Documents
 //! are written in Rin, which rinc parses.
 
-pub mod ast;
 pub mod buffer;
 pub mod cite;
 pub mod color;
@@ -18,6 +17,7 @@ pub mod outline;
 pub mod pdf;
 pub mod quick_open;
 pub mod quotes;
+pub mod readable;
 pub mod refs;
 pub mod rin;
 pub mod sources;
@@ -25,16 +25,15 @@ pub mod starters;
 pub mod templates;
 
 pub use buffer::{Buffer, EditKind, Selection};
-pub use color::Color;
 pub use diagnostics::{Diagnostic, Severity};
-pub use rin::parse;
+pub use rinc;
 
 /// A document showing Rin, for the Help menu.
 pub const GUIDE: &str = include_str!("guide.rin");
 
 #[cfg(test)]
 mod guide_tests {
-    use crate::ast::{Block, BlockKind, Inline, InlineKind};
+    use rinc::ast::{Block, BlockKind, Inline, InlineKind};
 
     fn refs(blocks: &[Block], out: &mut Vec<String>) {
         fn inl(i: &[Inline], out: &mut Vec<String>) {
@@ -55,7 +54,7 @@ mod guide_tests {
                 }
                 BlockKind::List(l) => l.items.iter().for_each(|it| refs(&it.blocks, out)),
                 BlockKind::DefList(items) => {
-                    items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| refs(bs, out))
+                    items.iter().flat_map(rinc::ast::DefItem::parts).for_each(|bs| refs(bs, out))
                 }
                 _ => {}
             }
@@ -64,7 +63,7 @@ mod guide_tests {
 
     #[test]
     fn the_guide_refers_only_to_what_it_defines() {
-        let doc = crate::parse(super::GUIDE);
+        let doc = rinc::parse(super::GUIDE);
         let targets = crate::refs::targets(&doc);
         let mut used = Vec::new();
         refs(&doc.blocks, &mut used);

@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use rinc::Diagnostic;
 
-use crate::ast::{BlockKind, ContainerKind, Document, InlineKind, each_block, each_inline};
 use crate::refs::Numbering;
+use rinc::ast::{BlockKind, ContainerKind, Document, InlineKind, each_block, each_inline};
 
 pub(super) fn check(doc: &Document, numbering: &Numbering, out: &mut Vec<Diagnostic>) {
     labels(doc, numbering, out);
@@ -111,7 +111,7 @@ fn footnotes(doc: &Document, numbering: &Numbering, out: &mut Vec<Diagnostic>) {
 #[cfg(test)]
 mod tests {
     fn found(src: &str) -> Vec<(bool, String, String)> {
-        let doc = crate::parse(src);
+        let doc = rinc::parse(src);
         super::super::check(&doc)
             .into_iter()
             .map(|d| (d.is_error(), src[d.span.clone()].to_owned(), d.message))

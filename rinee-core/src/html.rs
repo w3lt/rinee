@@ -17,7 +17,7 @@
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use crate::ast::*;
+use rinc::ast::*;
 
 /// Renderings the view gets from outside the core (the host loads images
 /// from disk).
@@ -556,7 +556,7 @@ impl Renderer<'_> {
             .map(|p| span.start + p)
             .filter(|&p| p >= open_end && self.src[p + 1..span.end].trim() == ":::")
             .unwrap_or(span.end);
-        let name = escape(num.unwrap_or(kind.display_name()));
+        let name = escape(num.unwrap_or(crate::locale::container_name(kind)));
         let _ = write!(
             self.out,
             "<span class=\"chead{}\" data-name=\"{name}\">",
@@ -862,7 +862,7 @@ pub fn escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse;
+    use rinc::parse;
 
     fn unescape(s: &str) -> String {
         s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")

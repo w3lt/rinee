@@ -243,6 +243,24 @@ impl Default for Words {
 
 /// The words for `lang`, a language code such as `de` or `pt-BR`, as the
 /// front matter gives it; English for a language rinee has none for.
+/// What a container is called when it has no title of its own.
+pub fn container_name(kind: rinc::ast::ContainerKind) -> &'static str {
+    use rinc::ast::ContainerKind::*;
+    match kind {
+        Note => "Note",
+        Tip => "Tip",
+        Warning => "Warning",
+        Important => "Important",
+        Caution => "Caution",
+        Details => "Details",
+        Theorem => "Theorem",
+        Lemma => "Lemma",
+        Definition => "Definition",
+        Proof => "Proof",
+        Example => "Example",
+    }
+}
+
 pub fn words(lang: &str) -> Words {
     let code = language(lang);
     WORDS.iter().find(|(l, _)| *l == code).map_or(WORDS[0].1, |(_, w)| *w)
@@ -260,7 +278,7 @@ fn language(tag: &str) -> String {
 }
 
 /// The document's words, from its front matter's `lang`.
-pub fn of(doc: &crate::ast::Document) -> Words {
+pub fn of(doc: &rinc::ast::Document) -> Words {
     words(doc.front_matter.as_ref().and_then(|f| f.get("lang")).unwrap_or("en"))
 }
 

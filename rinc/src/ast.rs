@@ -198,6 +198,22 @@ pub struct DefItem {
     pub defs: Vec<Definition>,
 }
 
+impl DefItem {
+    /// The term's text.
+    pub fn term_inlines(&self) -> &[Inline] {
+        match &self.term.kind {
+            BlockKind::Paragraph(i) => i,
+            BlockKind::Figure { image, .. } => std::slice::from_ref(image),
+            _ => &[],
+        }
+    }
+
+    /// The term, then each definition's blocks.
+    pub fn parts(&self) -> impl Iterator<Item = &[Block]> {
+        std::iter::once(std::slice::from_ref(&self.term)).chain(self.defs.iter().map(|d| d.blocks.as_slice()))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Definition {
     pub span: Span,
@@ -291,6 +307,12 @@ impl ContainerKind {
     /// The kind `name` (any case) names.
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(name))
+    }
+
+    /// Callouts are boxes; the rest are numbered math environments
+    /// (except proofs, which are unnumbered).
+    pub fn is_callout(self) -> bool {
+        matches!(self, Self::Note | Self::Tip | Self::Warning | Self::Important | Self::Caution | Self::Details)
     }
 }
 

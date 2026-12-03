@@ -9,8 +9,8 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{BlockKind, Document, Inline, InlineKind, Source, Value, ValueKind, each_block, each_inline};
 use crate::front_matter::CitationStyle;
+use rinc::ast::{BlockKind, Document, Inline, InlineKind, Source, Value, ValueKind, each_block, each_inline};
 
 /// What the style makes of a document's citations.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -105,7 +105,7 @@ pub fn suggestions(doc: &Document, prefix: &str) -> Vec<(String, String)> {
         if s.id.is_empty() || !id.contains(&prefix) || found.iter().any(|f| f.1 == s.id) {
             return;
         }
-        let title = text_of(s, "title").map(|t| crate::ast::plain_text(&t)).unwrap_or_default();
+        let title = text_of(s, "title").map(|t| rinc::ast::plain_text(&t)).unwrap_or_default();
         found.push((!id.starts_with(&prefix), s.id.clone(), title));
     });
     found.sort();
@@ -113,7 +113,7 @@ pub fn suggestions(doc: &Document, prefix: &str) -> Vec<(String, String)> {
 }
 
 /// Where in a source a citation points: `p. 12`, `ch. 3`, `Sec. 2.1`.
-fn locator(args: &[crate::ast::Arg]) -> Option<String> {
+fn locator(args: &[rinc::ast::Arg]) -> Option<String> {
     args.iter().find_map(|a| {
         let ValueKind::Str(at) = &a.value.kind else { return None };
         let prefix = match a.key.as_deref()? {
@@ -359,7 +359,7 @@ fn join(parts: Vec<Part>) -> Vec<Inline> {
                 }
             }
             Part::Plain(t) => {
-                let ends_with_period = crate::ast::plain_text(&t).ends_with('.');
+                let ends_with_period = rinc::ast::plain_text(&t).ends_with('.');
                 out.extend(t);
                 match (last, ends_with_period) {
                     (true, true) => {}
@@ -383,7 +383,7 @@ mod tests {
             .map(|i| match &i.kind {
                 InlineKind::Emph(c) => format!("*{}*", shown(c)),
                 InlineKind::Text(t) => t.clone(),
-                _ => crate::ast::plain_text(std::slice::from_ref(i)),
+                _ => rinc::ast::plain_text(std::slice::from_ref(i)),
             })
             .collect()
     }
@@ -405,7 +405,7 @@ mod tests {
         let src = format!(
             "{SOURCES}\nAs @cite(lamport) and @cite(knuth, page=\"12\") show, @cite(b; knuth; lamport; a)\n\n@references()"
         );
-        let doc = crate::parse(&src);
+        let doc = rinc::parse(&src);
         let b = bibliography(&doc);
         let read = |at: &str| b.citations[&src.find(at).unwrap()].clone();
         assert_eq!(read("@cite(lamport)"), "[1]");
@@ -425,14 +425,14 @@ mod tests {
     #[test]
     fn citations_read_in_number_order() {
         let src = format!("{SOURCES}\n@cite(a) @cite(b) @cite(knuth) @cite(knuth; a, chapter=\"2\"; nope)");
-        let doc = crate::parse(&src);
+        let doc = rinc::parse(&src);
         let b = bibliography(&doc);
         assert_eq!(b.citations[&src.find("@cite(knuth;").unwrap()], "[1, ch. 2], [3], [?]");
     }
 
     #[test]
     fn sources_are_suggested_by_id() {
-        let doc = crate::parse(SOURCES);
+        let doc = rinc::parse(SOURCES);
         let ids: Vec<String> = suggestions(&doc, "a").into_iter().map(|(id, _)| id).collect();
         assert_eq!(ids, ["a", "lamport"], "starting with it first");
         assert_eq!(suggestions(&doc, "knu"), [("knuth".to_owned(), "The TeXbook".to_owned())]);
@@ -441,7 +441,7 @@ mod tests {
     #[test]
     fn names_and_editions() {
         let v = |src: &str| {
-            let doc = crate::parse(&format!("@source(x, type=book, title=\"T\", {src})\n\n@cite(x)"));
+            let doc = rinc::parse(&format!("@source(x, type=book, title=\"T\", {src})\n\n@cite(x)"));
             list(&bibliography(&doc)).remove(0)
         };
         assert_eq!(
@@ -459,7 +459,7 @@ mod tests {
     #[test]
     fn other_types_of_work() {
         let entry = |src: &str| {
-            let doc = crate::parse(&format!("{src}\n\n@cite(x)"));
+            let doc = rinc::parse(&format!("{src}\n\n@cite(x)"));
             list(&bibliography(&doc)).remove(0)
         };
         assert_eq!(

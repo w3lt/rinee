@@ -14,7 +14,7 @@ fn main() {
     let t = Instant::now();
     let mut parsed = None;
     for _ in 0..n {
-        parsed = Some(rinee_core::parse(&doc));
+        parsed = Some(rinc::parse(&doc));
     }
     let parse = t.elapsed() / n;
     let parsed = parsed.unwrap();

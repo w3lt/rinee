@@ -2,7 +2,7 @@
 
 use rinc::Diagnostic;
 
-use crate::ast::{Arg, BlockKind, Document, Inline, InlineKind, Source, Value, ValueKind, each_block};
+use rinc::ast::{Arg, BlockKind, Document, Inline, InlineKind, Source, Value, ValueKind, each_block};
 
 /// What a field holds.
 #[derive(Clone, Copy, PartialEq)]
@@ -148,7 +148,7 @@ fn formatted(inlines: &[Inline], out: &mut Vec<Diagnostic>) {
 mod tests {
     /// The errors in `src` (nothing cites these sources: a warning each).
     fn found(src: &str) -> Vec<(String, String)> {
-        let doc = crate::parse(src);
+        let doc = rinc::parse(src);
         let errors = super::super::check(&doc).into_iter().filter(rinc::Diagnostic::is_error);
         errors.map(|d| (src[d.span.clone()].to_owned(), d.message)).collect()
     }

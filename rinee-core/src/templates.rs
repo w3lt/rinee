@@ -43,8 +43,8 @@ pub fn template(name: &str) -> Option<(String, Range<usize>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::{BlockKind, ContainerKind};
-    use crate::parse;
+    use rinc::ast::{BlockKind, ContainerKind};
+    use rinc::parse;
 
     #[test]
     fn each_template_is_the_block_it_names() {

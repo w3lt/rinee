@@ -3,9 +3,9 @@
 
 use std::ops::Range;
 
-use crate::ast::{Align, Block, BlockKind, Cell, Document, Inline, InlineKind};
 use crate::buffer::{Buffer, EditKind, Selection};
-use crate::color::Color;
+use rinc::Color;
+use rinc::ast::{Align, Block, BlockKind, Cell, Document, Inline, InlineKind};
 
 /// Enter (`soft == false`) or Shift+Enter (`soft == true`).
 pub fn newline(buf: &mut Buffer, doc: &Document, soft: bool) {
@@ -992,7 +992,7 @@ pub(crate) fn each_inlines<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a [Inlin
             }
             BlockKind::List(l) => l.items.iter().for_each(|it| each_inlines(&it.blocks, f)),
             BlockKind::DefList(items) => {
-                items.iter().flat_map(crate::ast::DefItem::parts).for_each(|bs| each_inlines(bs, f))
+                items.iter().flat_map(rinc::ast::DefItem::parts).for_each(|bs| each_inlines(bs, f))
             }
             BlockKind::Table(t) => {
                 t.header.iter().chain(t.rows.iter().flatten()).for_each(|c| f(&c.content));
@@ -1356,7 +1356,7 @@ fn write_table(buf: &mut Buffer, t: &TableText, row: usize, col: usize) {
     let start = t.span.start;
     let mut tmp = Buffer::new(buf.text().to_owned());
     tmp.replace_with_selection(start..t.end, &out, Selection::caret(start), EditKind::Other);
-    let doc = crate::parse(tmp.text());
+    let doc = rinc::parse(tmp.text());
     format_table(&mut tmp, &doc);
     let src = tmp.text();
     let end = src.len() - (buf.text().len() - t.end);
@@ -1388,7 +1388,7 @@ pub fn insert_column(buf: &mut Buffer, doc: &Document, before: bool) -> bool {
         let inside = at > 0 && row.get(at).is_some_and(|c| c.trim() == "<");
         row.insert(at, if inside { "<".to_owned() } else { String::new() });
     }
-    t.aligns.insert(at, Align::None);
+    t.aligns.insert(at, Align::Left);
     let row = t.row;
     write_table(buf, &t, row, at);
     true
@@ -1423,7 +1423,7 @@ pub fn delete_column(buf: &mut Buffer, doc: &Document) -> bool {
 pub fn align_column(buf: &mut Buffer, doc: &Document, align: Align) -> bool {
     let Some(mut t) = table_text(buf, doc) else { return false };
     let a = &mut t.aligns[t.col];
-    *a = if *a == align { Align::None } else { align };
+    *a = if *a == align { Align::Left } else { align };
     let (row, col) = (t.row, t.col);
     write_table(buf, &t, row, col);
     true
@@ -1467,14 +1467,14 @@ fn delimiter(align: Align, w: usize) -> String {
     match align {
         Align::Right => format!("{}:", "-".repeat(w - 1)),
         Align::Center => format!(":{}:", "-".repeat(w - 2)),
-        Align::None => "-".repeat(w),
+        Align::Left => "-".repeat(w),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse;
+    use rinc::parse;
 
     /// Applies `f` to `text` with the caret at `|` (or selection `[..]`).
     fn run(text: &str, f: impl FnOnce(&mut Buffer, &Document)) -> String {
@@ -1541,7 +1541,7 @@ mod tests {
             "| Tool  | |Time |\n| ----- | :--: |\n| Ours  | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}"
         );
         assert!(
-            run(&at("| Ours"), |b, d| assert!(align_column(b, d, Align::None)))
+            run(&at("| Ours"), |b, d| assert!(align_column(b, d, Align::Left)))
                 .starts_with("| Tool  | Time |\n| ----- | ---: |")
         );
         assert_eq!(run("not a ‸table", |b, d| assert!(!align_column(b, d, Align::Right))), "not a |table");
@@ -1556,7 +1556,7 @@ mod tests {
         // One undo restores the table.
         let mut buf = Buffer::new(at("| Ours").replace('‸', ""));
         buf.set_selection(Selection::caret(t.find("| Ours").unwrap() + 6));
-        assert!(insert_column(&mut buf, &crate::parse(t), false));
+        assert!(insert_column(&mut buf, &rinc::parse(t), false));
         buf.undo();
         assert_eq!(buf.text(), t);
         assert_eq!(
@@ -1620,7 +1620,7 @@ mod tests {
         let at = |h: &str| src.find(h).unwrap();
         let drop = |from: usize, to: usize| {
             let mut buf = Buffer::new(src.to_owned());
-            let ok = move_section_to(&mut buf, &crate::parse(src), from, to);
+            let ok = move_section_to(&mut buf, &rinc::parse(src), from, to);
             let mut out = buf.text().to_owned();
             if ok {
                 out.insert(buf.selection().head, '|');
@@ -1635,7 +1635,7 @@ mod tests {
         assert_eq!(drop(at("## A1"), at("# C")), "Intro\n\n# A\n\na\n\n# B\n\nb\n\n|## A1\n\nx\n\n# C\n\nc\n");
         // A document without a final newline keeps it that way.
         let mut buf = Buffer::new("# A\n\na\n\n# B\n\nb".to_owned());
-        assert!(move_section_to(&mut buf, &crate::parse("# A\n\na\n\n# B\n\nb"), 8, 0));
+        assert!(move_section_to(&mut buf, &rinc::parse("# A\n\na\n\n# B\n\nb"), 8, 0));
         assert_eq!(buf.text(), "# B\n\nb\n\n# A\n\na");
         // Into itself, onto itself, or from no heading: nothing.
         for (from, to) in [(at("# A"), at("## A1")), (at("# B"), at("# B")), (at("# B"), at("# C")), (0, at("# C"))] {
@@ -1712,7 +1712,7 @@ mod tests {
         let at = |s: &str| {
             let caret = s.find('‸').unwrap();
             let src = s.replace('‸', "");
-            path_prefix(&src, &crate::parse(&src), caret)
+            path_prefix(&src, &rinc::parse(&src), caret)
                 .map(|(r, image)| format!("{}{}", src[r].to_owned(), if image { " (image)" } else { "" }))
         };
         assert_eq!(at("See [a](‸)").as_deref(), Some(""));
@@ -2129,8 +2129,8 @@ mod tests {
         assert_eq!(run("---\ntoc: true\n---\nText|", info), "---|\ntoc: true\n---\nText");
         // The result is front matter the parser reads.
         let mut buf = Buffer::new("Text");
-        document_info(&mut buf, &crate::parse("Text"), "2026-11-27");
-        let doc = crate::parse(buf.text());
+        document_info(&mut buf, &rinc::parse("Text"), "2026-11-27");
+        let doc = rinc::parse(buf.text());
         assert_eq!(doc.front_matter.unwrap().get("date"), Some("2026-11-27"));
     }
 
@@ -2139,7 +2139,7 @@ mod tests {
         let at = |t: &str| {
             let c = t.find('|').unwrap();
             let src = t.replacen('|', "", 1);
-            anchor_prefix(&src, &crate::parse(&src), c).map(|r| src[r].to_owned())
+            anchor_prefix(&src, &rinc::parse(&src), c).map(|r| src[r].to_owned())
         };
         assert_eq!(at("See [it](#|").as_deref(), Some(""));
         assert_eq!(at("See [it](#next-st|)").as_deref(), Some("next-st"));
@@ -2154,7 +2154,7 @@ mod tests {
         let at = |t: &str| {
             let c = t.find('|').unwrap();
             let src = t.replacen('|', "", 1);
-            reference_prefix(&src, &crate::parse(&src), c).map(|r| src[r].to_owned())
+            reference_prefix(&src, &rinc::parse(&src), c).map(|r| src[r].to_owned())
         };
         assert_eq!(at("See @ref(|)").as_deref(), Some(""));
         assert_eq!(at("See @ref(tbl-sp|").as_deref(), Some("tbl-sp"));
@@ -2171,7 +2171,7 @@ mod tests {
         let at = |t: &str| {
             let c = t.find('|').unwrap();
             let src = t.replacen('|', "", 1);
-            citation_prefix(&src, &crate::parse(&src), c).map(|r| src[r].to_owned())
+            citation_prefix(&src, &rinc::parse(&src), c).map(|r| src[r].to_owned())
         };
         assert_eq!(at("See @cite(|)").as_deref(), Some(""));
         assert_eq!(at("See @cite(knu|)").as_deref(), Some("knu"));
@@ -2188,7 +2188,7 @@ mod tests {
         let at = |t: &str| {
             let c = t.find('|').unwrap();
             let src = t.replacen('|', "", 1);
-            emoji_prefix(&src, &crate::parse(&src), c).map(|r| src[r].to_owned())
+            emoji_prefix(&src, &rinc::parse(&src), c).map(|r| src[r].to_owned())
         };
         assert_eq!(at("Done :ta|").as_deref(), Some(":ta"));
         assert_eq!(at(":+1|").as_deref(), Some(":+1"));

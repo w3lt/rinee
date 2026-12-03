@@ -25,11 +25,11 @@ mod tests {
     fn every_reference_resolves() {
         for name in names() {
             let text = starter(name).unwrap();
-            let doc = crate::parse(text);
+            let doc = rinc::parse(text);
             let targets = crate::refs::targets(&doc);
             let mut refs = Vec::new();
-            crate::ast::each_inline(&doc.blocks, &mut |i| {
-                if let crate::ast::InlineKind::Ref(label) = &i.kind {
+            rinc::ast::each_inline(&doc.blocks, &mut |i| {
+                if let rinc::ast::InlineKind::Ref(label) = &i.kind {
                     refs.push(label.clone());
                 }
             });

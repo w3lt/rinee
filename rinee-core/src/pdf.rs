@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use rinpdf::doc as pdf;
 pub use rinpdf::doc::{FaceFile, Family};
 
-use crate::ast::*;
 use crate::diagnostics::{self, Diagnostic};
 use crate::quotes::{Quoter, Quotes};
 use crate::refs::{self, Numbering};
+use rinc::ast::*;
 
 /// What the PDF takes from outside the document. Without it, figures
 /// can't be drawn and only the bundled fonts are found.
@@ -269,7 +269,7 @@ impl Lower<'_> {
     /// as written, with an error, if the PDF can't typeset it yet. (Every
     /// formula that parses is typeset today: this keeps a gap, should one
     /// open, from passing quietly.)
-    fn formula(&self, math: &str, display: bool, lines: &[crate::ast::Span]) -> pdf::Formula {
+    fn formula(&self, math: &str, display: bool, lines: &[rinc::ast::Span]) -> pdf::Formula {
         let (formula, untypeset) = crate::math::typeset(math, display);
         if let Some(part) = untypeset {
             let at = rinc::math::in_source(lines, part.start)..rinc::math::in_source(lines, part.end);
@@ -386,7 +386,7 @@ impl Lower<'_> {
                     caption.extend(self.inlines(text));
                 }
                 let aligns = t.aligns.iter().map(|a| match a {
-                    Align::None => pdf::Align::Left,
+                    Align::Left => pdf::Align::Left,
                     Align::Center => pdf::Align::Center,
                     Align::Right => pdf::Align::Right,
                 });
@@ -398,7 +398,7 @@ impl Lower<'_> {
                 })
             }
             BlockKind::Container { kind, title, blocks, .. } => {
-                let name = self.mark(b).unwrap_or(kind.display_name());
+                let name = self.mark(b).unwrap_or(crate::locale::container_name(*kind));
                 let mut heading = vec![pdf::Inline::Text(name.to_owned())];
                 if !title.is_empty() {
                     heading.push(pdf::Inline::Text(" — ".into()));
@@ -522,7 +522,7 @@ mod tests {
     use pdf::{Block as B, Inline as I};
 
     fn lowered(src: &str) -> pdf::Document {
-        lower(&crate::parse(src))
+        lower(&rinc::parse(src))
     }
 
     fn t(s: &str) -> I {
@@ -589,7 +589,7 @@ mod tests {
                 (url == "cat.png").then(|| b"bytes".to_vec())
             }
         }
-        let doc = lower_with(&crate::parse("![A](cat.png)\n\n![B](dog.png)\n"), &Cat);
+        let doc = lower_with(&rinc::parse("![A](cat.png)\n\n![B](dog.png)\n"), &Cat);
         let images: Vec<_> = doc
             .blocks
             .iter()
@@ -610,7 +610,7 @@ mod tests {
             }
         }
         let src = "![A](cat.png)\n\n![B](dog.png)\n";
-        let d = to_pdf_with(&crate::parse(src), &Cat).unwrap_err();
+        let d = to_pdf_with(&rinc::parse(src), &Cat).unwrap_err();
         let found: Vec<(&str, &str)> = d.iter().map(|d| (&src[d.span.clone()], d.message.as_str())).collect();
         assert_eq!(
             found,
@@ -670,7 +670,7 @@ mod tests {
             (doc.title.as_deref(), doc.author.as_deref(), doc.paper),
             (Some("Plan"), Some("Me"), pdf::Paper::A4)
         );
-        assert!(to_pdf(&crate::parse("# Hi\n")).unwrap().pdf.starts_with(b"%PDF"));
+        assert!(to_pdf(&rinc::parse("# Hi\n")).unwrap().pdf.starts_with(b"%PDF"));
     }
 
     #[test]
@@ -682,7 +682,7 @@ mod tests {
                 pdf::Family::find(family, [data])
             }
         }
-        let pdf = |src: &str| to_pdf_with(&crate::parse(src), &Mono);
+        let pdf = |src: &str| to_pdf_with(&rinc::parse(src), &Mono);
         assert!(pdf("---\nfont: STIX Two Text\n---\nHi\n").is_ok(), "bundled");
         let mono = String::from_utf8_lossy(&pdf("---\nfont: Noto Sans Mono\n---\nHi\n").unwrap().pdf).into_owned();
         assert!(mono.contains("+NotoSansMono-Regular") && !mono.contains("STIXTwoText-Regular"));
@@ -704,9 +704,9 @@ mod tests {
 
     #[test]
     fn errors_stop_the_export_and_warnings_come_with_it() {
-        let d = to_pdf(&crate::parse("Text $x + (y$.\n")).unwrap_err();
+        let d = to_pdf(&rinc::parse("Text $x + (y$.\n")).unwrap_err();
         assert!(d.iter().any(Diagnostic::is_error), "{d:?}");
-        let ok = to_pdf(&crate::parse("Text $@(x)$.\n")).unwrap();
+        let ok = to_pdf(&rinc::parse("Text $@(x)$.\n")).unwrap();
         assert!(ok.pdf.starts_with(b"%PDF"));
         assert_eq!(ok.warnings.len(), 1, "{:?}", ok.warnings);
         assert!(!ok.warnings[0].is_error());
@@ -724,13 +724,13 @@ mod tests {
         assert_eq!(labels, ["[1]", "[2]"]);
         assert_eq!(items[0].1[0], B::Anchor("@b".into()));
         assert_eq!(items[0].1[1], B::Paragraph(vec![I::Emph(vec![t("B")]), t(".")]));
-        assert!(to_pdf(&crate::parse(src)).is_ok());
+        assert!(to_pdf(&rinc::parse(src)).is_ok());
     }
 
     #[test]
     fn a_character_no_font_has_is_a_warning_where_it_first_is() {
         let src = "---\ntitle: Crabs\n---\n\nA `🦀` crab, $\"ب\"$ and 🦀.\n\n```\nب 🦀\n```\n";
-        let ok = to_pdf(&crate::parse(src)).unwrap();
+        let ok = to_pdf(&rinc::parse(src)).unwrap();
         let places: Vec<(&str, String)> =
             ok.warnings.iter().map(|d| (&src[d.span.clone()], d.message.clone())).collect();
         assert_eq!(
@@ -741,6 +741,6 @@ mod tests {
             ]
         );
         assert!(ok.warnings.iter().all(|d| !d.is_error()));
-        assert!(to_pdf(&crate::parse("Tiếng Việt, Ελληνικά, 日本語")).unwrap().warnings.is_empty());
+        assert!(to_pdf(&rinc::parse("Tiếng Việt, Ελληνικά, 日本語")).unwrap().warnings.is_empty());
     }
 }
