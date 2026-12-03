@@ -208,22 +208,49 @@ const SOURCES_KEY: &str = "rinee.sources";
 /// Where the sidebars' widths, as last dragged, are remembered.
 const FILES_WIDTH_KEY: &str = "rinee.files.width";
 const OUTLINE_WIDTH_KEY: &str = "rinee.outline.width";
+const SOURCES_WIDTH_KEY: &str = "rinee.sources.width";
 /// A sidebar's width at first, and how narrow or wide it can be dragged.
 const SIDEBAR_WIDTH: f64 = 240.0;
 const SIDEBAR_MIN: f64 = 160.0;
 const SIDEBAR_MAX: f64 = 480.0;
 /// Dragged narrower than this, a sidebar is hidden instead.
 const SIDEBAR_COLLAPSE: f64 = 80.0;
+/// The Sources pane's width at first.
+const SOURCES_WIDTH: f64 = 280.0;
+
+/// Whether the sidebar whose width is remembered under `key` is the
+/// Sources pane, at the right: dragged left, it widens.
+fn at_right(key: &str) -> bool {
+    key == SOURCES_WIDTH_KEY
+}
+
+/// The usual width of the sidebar remembered under `key`.
+fn usual_width(key: &str) -> f64 {
+    if at_right(key) { SOURCES_WIDTH } else { SIDEBAR_WIDTH }
+}
+
+/// `w` made a width the sidebar remembered under `key` can have: the
+/// Sources pane is never more than half the window (as its style keeps
+/// it while the window is resized), the others than `SIDEBAR_MAX`.
+fn fit_width(key: &str, w: f64) -> f64 {
+    let widest = if at_right(key) {
+        let window = web_sys::window().and_then(|w| w.inner_width().ok()).and_then(|w| w.as_f64());
+        window.map_or(SIDEBAR_MAX, |w| (w / 2.0).floor())
+    } else {
+        SIDEBAR_MAX
+    };
+    w.max(SIDEBAR_MIN).min(widest).round()
+}
 
 /// A sidebar's width as last dragged, or the usual one.
 fn saved_width(key: &str) -> f64 {
     let saved = local_storage().and_then(|s| s.get_item(key).ok().flatten()).and_then(|w| w.parse::<f64>().ok());
-    saved.filter(|w| w.is_finite()).map_or(SIDEBAR_WIDTH, |w| w.clamp(SIDEBAR_MIN, SIDEBAR_MAX))
+    fit_width(key, saved.filter(|w| w.is_finite()).unwrap_or_else(|| usual_width(key)))
 }
 
 /// Sets a sidebar's width and remembers it.
 fn set_width(width: RwSignal<f64>, key: &str, w: f64) {
-    let w = w.clamp(SIDEBAR_MIN, SIDEBAR_MAX).round();
+    let w = fit_width(key, w);
     width.set(w);
     if let Some(store) = local_storage() {
         let _ = store.set_item(key, &w.to_string());
@@ -1673,15 +1700,17 @@ pub fn App() -> impl IntoView {
     // width and key, where the press began and the width then.
     let files_width = RwSignal::new(saved_width(FILES_WIDTH_KEY));
     let outline_width = RwSignal::new(saved_width(OUTLINE_WIDTH_KEY));
+    let sources_width = RwSignal::new(saved_width(SOURCES_WIDTH_KEY));
     let resizing = RwSignal::new(None::<(RwSignal<f64>, &'static str, f64, f64)>);
     // Dragged well past its narrowest, a sidebar is hidden on letting go,
     // dimmed until then.
     let collapsing = RwSignal::new(false);
     let _resize_move = window_event_listener(leptos::ev::mousemove, move |ev| {
-        let Some((width, _, x0, w0)) = resizing.get_untracked() else { return };
-        let wanted = w0 + f64::from(ev.client_x()) - x0;
+        let Some((width, key, x0, w0)) = resizing.get_untracked() else { return };
+        let moved = f64::from(ev.client_x()) - x0;
+        let wanted = if at_right(key) { w0 - moved } else { w0 + moved };
         collapsing.set(wanted < SIDEBAR_COLLAPSE);
-        width.set(wanted.clamp(SIDEBAR_MIN, SIDEBAR_MAX).round());
+        width.set(fit_width(key, wanted));
     });
     let _resize_end = window_event_listener(leptos::ev::mouseup, move |_| {
         let Some((width, key, _, w0)) = resizing.get_untracked() else { return };
@@ -1690,18 +1719,28 @@ pub fn App() -> impl IntoView {
             // Hidden, as its menu command does, to open at its width before.
             collapsing.set(false);
             width.set(w0);
-            on_menu(ui, if key == FILES_WIDTH_KEY { "toggle_files" } else { "toggle_outline" });
+            match key {
+                FILES_WIDTH_KEY => on_menu(ui, "toggle_files"),
+                OUTLINE_WIDTH_KEY => on_menu(ui, "toggle_outline"),
+                _ => show_sources(ui, false),
+            }
             return;
         }
         set_width(width, key, width.get_untracked());
     });
-    // A sidebar's right edge: dragged, or with the arrow keys, it sets the
-    // width; a double click brings back the usual one.
+    // A sidebar's inner edge (the Sources pane's left one): dragged, or with
+    // the arrow keys, it sets the width; a double click brings back the
+    // usual one.
     let edge = move |width: RwSignal<f64>, key: &'static str, label: &'static str| {
+        let right = at_right(key);
+        let title = if right {
+            "Drag to resize, or to the right to hide. Double-click for the usual width."
+        } else {
+            "Drag to resize, or to the left to hide. Double-click for the usual width."
+        };
         view! {
-            <div class="sidebar-edge" role="separator" aria-orientation="vertical" aria-label=label tabindex="0"
-                title="Drag to resize, or to the left to hide. Double-click for the usual width."
-                aria-valuemin=SIDEBAR_MIN aria-valuemax=SIDEBAR_MAX aria-valuenow=move || width.get()
+            <div class="sidebar-edge" role="separator" aria-orientation="vertical" aria-label=label tabindex="0" title=title
+                aria-valuemin=SIDEBAR_MIN aria-valuemax=move || fit_width(key, f64::INFINITY) aria-valuenow=move || width.get()
                 class:active=move || resizing.with(|r| r.is_some_and(|r| r.0 == width))
                 on:mousedown=move |ev| {
                     ev.prevent_default();
@@ -1710,17 +1749,18 @@ pub fn App() -> impl IntoView {
                     let shown = ev
                         .current_target()
                         .and_then(|t| wasm_bindgen::JsCast::dyn_into::<web_sys::Element>(t).ok())
-                        .and_then(|edge| edge.previous_element_sibling())
-                        .map_or_else(|| width.get_untracked(), |nav| nav.get_bounding_client_rect().width().round());
+                        .and_then(|edge| if right { edge.next_element_sibling() } else { edge.previous_element_sibling() })
+                        .map_or_else(|| width.get_untracked(), |bar| bar.get_bounding_client_rect().width().round());
                     resizing.set(Some((width, key, f64::from(ev.client_x()), shown)));
                 }
-                on:dblclick=move |_| set_width(width, key, SIDEBAR_WIDTH)
+                on:dblclick=move |_| set_width(width, key, usual_width(key))
                 on:keydown=move |ev: web_sys::KeyboardEvent| {
                     let step = match ev.key().as_str() {
                         "ArrowLeft" => -16.0,
                         "ArrowRight" => 16.0,
                         _ => return,
                     };
+                    let step = if right { -step } else { step };
                     ev.prevent_default();
                     set_width(width, key, width.get_untracked() + step);
                 }></div>
@@ -2053,7 +2093,8 @@ pub fn App() -> impl IntoView {
                     <div class="editor" node_ref=surface></div>
                 </div>
                 <Show when=move || ui.sources_open.get()>
-                    <aside class="sources" aria-label="Sources">
+                    {edge(sources_width, SOURCES_WIDTH_KEY, "Sources width")}
+                    <aside class="sources" aria-label="Sources" style=move || format!("width:{}px", sources_width.get())>
                         <input class="sources-search" type="search" placeholder="Search sources" aria-label="Search sources"
                             autocomplete="off" autocapitalize="off" spellcheck="false" use:no_autocorrect
                             prop:value=move || sources_query.get()
@@ -2445,6 +2486,13 @@ pub fn App() -> impl IntoView {
 
 /// Shows or hides the Sources pane, and remembers which for next time.
 fn show_sources(ui: Ui, open: bool) {
+    // The typing goes back to the document from a pane closing around it.
+    if !open
+        && document().active_element().is_some_and(|el| el.closest(".sources").ok().flatten().is_some())
+        && let Some(ed) = editor()
+    {
+        ed.borrow().focus();
+    }
     ui.sources_open.set(open);
     if let Some(store) = local_storage() {
         let _ = store.set_item(SOURCES_KEY, if open { "1" } else { "0" });

@@ -2197,6 +2197,66 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  the status bar's right button shows and hides the Sources pane" : `FAIL  sources button (${[before, last, shown, remembered, reopened, hidden, ticked]})`);
   }
+  {
+    // The Sources pane's edge: dragged left it widens, right it narrows,
+    // never past half the window, and near the window's right edge it
+    // closes, to open again at its width before. A narrower window narrows
+    // it. The document keeps its text, selection and scroll throughout.
+    await evaluate("localStorage.removeItem('rinee.sources'); localStorage.removeItem('rinee.sources.width')");
+    await reloadApp();
+    const paras = Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
+    await load(paras, 0);
+    const at = paras.indexOf("Paragraph 40.");
+    await evaluate(`wasmBindings.rinee_select(${at}, ${at + 9})`);
+    await evaluate("document.querySelector('.editor').parentElement.scrollTop = 600");
+    await sleep(50);
+    const editorState = () => evaluate(`JSON.stringify([wasmBindings.rinee_text().length, Array.from(wasmBindings.rinee_selection()).join(),
+      document.querySelector('.editor').parentElement.scrollTop, document.querySelector('.status-file').textContent.includes('edited')])`);
+    const before = await editorState();
+    const width = () => evaluate("document.querySelector('.sources') ? Math.round(document.querySelector('.sources').getBoundingClientRect().width) : 0");
+    const half = await evaluate("Math.floor(innerWidth / 2)");
+    const drag = async (to) => {
+      const [x, y] = await evaluate("(r => [r.left + r.width / 2, r.top + 100])(document.querySelector('.sources').previousElementSibling.getBoundingClientRect())");
+      const target = typeof to === "function" ? to(x) : x + to;
+      const mouse = (type, mx) => send("Input.dispatchMouseEvent", { type, x: mx, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+      await mouse("mousePressed", x);
+      await sleep(30);
+      await mouse("mouseMoved", (x + target) / 2);
+      await mouse("mouseMoved", target);
+      await sleep(30);
+      const during = [await width(), await evaluate("document.querySelector('.app').classList.contains('collapsing')")];
+      await mouse("mouseReleased", target);
+      await sleep(50);
+      return during;
+    };
+    await evaluate("document.querySelector('.status-sources').click()");
+    await sleep(50);
+    const opened = await width();
+    await drag(-100);
+    const wider = await width();
+    await drag(60);
+    const narrower = await width();
+    const [dragging] = await drag(-2000);
+    const widest = await width();
+    await send("Emulation.setDeviceMetricsOverride", { width: 700, height: 600, deviceScaleFactor: 1, mobile: false });
+    await sleep(100);
+    const small = await width();
+    const fits = await evaluate("document.documentElement.scrollWidth <= 700 && document.querySelector('.sources').scrollWidth <= document.querySelector('.sources').clientWidth");
+    await send("Emulation.clearDeviceMetricsOverride", {});
+    await sleep(100);
+    const [nearEdge, dimmed] = await drag(() => half * 2 - 30);
+    const closed = await evaluate("JSON.stringify([!!document.querySelector('.sources'), document.querySelector('.status-sources').getAttribute('aria-pressed')])");
+    await evaluate("document.querySelector('.status-sources').click()");
+    await sleep(50);
+    const reopened = await width();
+    const after = await editorState();
+    await evaluate("document.querySelector('.status-sources').click(); localStorage.removeItem('rinee.sources.width')");
+    const ok = opened === 280 && wider === 380 && narrower === 320 && dragging === half && widest === half
+      && small === 350 && fits && nearEdge === 160 && dimmed && closed === '[false,"false"]' && reopened === half
+      && before === after && JSON.parse(after)[2] === 600 && !JSON.parse(after)[3];
+    results.push(ok);
+    console.log(ok ? "  ok  the Sources pane resizes up to half the window and closes near the edge" : `FAIL  sources resize (${JSON.stringify([opened, wider, narrower, dragging, half, widest, small, fits, nearEdge, dimmed, closed, reopened, before, after])})`);
+  }
 
   console.log("help");
   {
