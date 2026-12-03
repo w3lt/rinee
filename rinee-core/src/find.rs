@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::buffer::{Buffer, EditKind, Selection};
+use crate::session::{Change, Edit, EditKind, Replace, Selection, State};
 
 /// Options for matching.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -83,22 +83,19 @@ pub fn nearest(matches: &[Range<usize>], from: usize, backwards: bool) -> Option
     })
 }
 
-/// Replaces every match as one undoable edit; returns how many were replaced.
-pub fn replace_all(buf: &mut Buffer, query: &str, replacement: &str, opts: FindOptions) -> usize {
-    let matches = find_all(buf.text(), query, opts);
-    let (Some(first), Some(last)) = (matches.first(), matches.last()) else { return 0 };
-    let span = first.start..last.end;
-    let mut text = String::with_capacity(span.len());
-    let mut pos = span.start;
-    for m in &matches {
-        text.push_str(&buf.text()[pos..m.start]);
-        text.push_str(&expand(buf.text(), m.clone(), query, replacement, opts));
-        pos = m.end;
-    }
-    let caret = span.start + text.len();
-    buf.replace_with_selection(span, &text, Selection::caret(caret), EditKind::Other);
-    buf.break_undo_group();
-    matches.len()
+/// Every match replaced, as one undoable change that puts the caret after
+/// the last; and how many were. `None` when nothing matches.
+pub fn replace_all(st: &State, query: &str, replacement: &str, opts: FindOptions) -> Option<(Edit, usize)> {
+    let text = st.text();
+    let matches = find_all(text, query, opts);
+    let last = matches.last()?.end;
+    let edits: Vec<Replace> = (matches.iter())
+        .map(|m| Replace { range: m.clone(), text: expand(text, m.clone(), query, replacement, opts) })
+        .collect();
+    let growth: isize = edits.iter().map(|e| e.text.len() as isize - e.range.len() as isize).sum();
+    let caret = Selection::caret((last as isize + growth) as usize);
+    let change = Change::placing(st, edits, caret).ok()?;
+    Some((Edit { change, kind: EditKind::Other }, matches.len()))
 }
 
 fn match_at(text: &str, pos: usize, needle: &[char], fold: impl Fn(char) -> char) -> Option<usize> {
@@ -136,6 +133,17 @@ fn is_word_boundary(text: &str, pos: usize) -> bool {
 mod tests {
     use super::*;
 
+    fn session(text: &str) -> crate::session::Session {
+        crate::session::Session::new(crate::session::SessionId(1), text.to_owned())
+    }
+
+    /// Replaces every match in `s`; how many there were.
+    fn replace(s: &mut crate::session::Session, query: &str, replacement: &str, opts: FindOptions) -> usize {
+        let Some((e, n)) = replace_all(&s.state(), query, replacement, opts) else { return 0 };
+        s.commit(e.change, e.kind).unwrap();
+        n
+    }
+
     const CI: FindOptions = FindOptions { case_sensitive: false, whole_word: false, regex: false };
     const RE: FindOptions = FindOptions { regex: true, ..CI };
 
@@ -157,9 +165,9 @@ mod tests {
 
     #[test]
     fn replacements_fill_in_groups() {
-        let mut buf = Buffer::new("See Fig. 3 and Fig. 12.".to_owned());
-        assert_eq!(replace_all(&mut buf, r"Fig\. (\d+)", "@ref(fig-$1)", RE), 2);
-        assert_eq!(buf.text(), "See @ref(fig-3) and @ref(fig-12).");
+        let mut s = session("See Fig. 3 and Fig. 12.");
+        assert_eq!(replace(&mut s, r"Fig\. (\d+)", "@ref(fig-$1)", RE), 2);
+        assert_eq!(s.state().text(), "See @ref(fig-3) and @ref(fig-12).");
         let text = "Ada Lovelace";
         let q = r"(?<first>\w+) (?<last>\w+)";
         assert_eq!(expand(text, 0..12, q, "${last}, ${first}", RE), "Lovelace, Ada");
@@ -208,12 +216,13 @@ mod tests {
 
     #[test]
     fn replaces_all_in_one_undo_step() {
-        let mut buf = Buffer::new("a cat, a Cat.");
-        assert_eq!(replace_all(&mut buf, "cat", "dog", CI), 2);
-        assert_eq!(buf.text(), "a dog, a dog.");
-        buf.undo();
-        assert_eq!(buf.text(), "a cat, a Cat.");
-        assert_eq!(replace_all(&mut buf, "zebra", "x", CI), 0);
-        assert_eq!(buf.text(), "a cat, a Cat.");
+        let mut s = session("a cat, a Cat.");
+        assert_eq!(replace(&mut s, "cat", "dog", CI), 2);
+        assert_eq!(s.state().text(), "a dog, a dog.");
+        assert_eq!(s.state().selection(), Selection::caret(12), "after the last");
+        s.undo();
+        assert_eq!(s.state().text(), "a cat, a Cat.");
+        assert_eq!(replace(&mut s, "zebra", "x", CI), 0);
+        assert_eq!(s.state().text(), "a cat, a Cat.");
     }
 }

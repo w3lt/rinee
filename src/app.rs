@@ -853,7 +853,7 @@ fn close_folder_search(ui: Ui, hit: Option<Hit>) {
             let ed = ed.borrow();
             let text = ed.text();
             let line_start: usize = text.split_inclusive('\n').take(hit.line.saturating_sub(1)).map(str::len).sum();
-            let matches = rinee_core::find::find_all(text, &query, FindOptions::default());
+            let matches = rinee_core::find::find_all(&text, &query, FindOptions::default());
             matches.into_iter().find(|m| m.start >= line_start)
         };
         if let Some(m) = found {
@@ -962,7 +962,7 @@ async fn save(save_as: bool) -> bool {
     let Some(ed) = editor() else { return false };
     let (text, current) = {
         let ed = ed.borrow();
-        (ed.text().to_owned(), ed.path().map(str::to_owned))
+        (ed.text(), ed.path().map(str::to_owned))
     };
     let path = match current.clone().filter(|_| !save_as) {
         Some(p) => p,
@@ -1066,7 +1066,7 @@ fn current_default_name(ext: &str) -> String {
             _ => format!("{p}{ext}"),
         },
         None => {
-            let name = rinee_core::outline::file_name(rinee_core::rinc::analyze(ed.text()).document());
+            let name = rinee_core::outline::file_name(ed.state().analysis().document());
             format!("{}{ext}", name.as_deref().unwrap_or("Untitled"))
         }
     }
@@ -1105,7 +1105,7 @@ async fn save_recovery(last: Rc<RefCell<String>>) {
     let Some(ed) = editor() else { return };
     let (dirty, text, path) = {
         let ed = ed.borrow();
-        (ed.is_dirty(), ed.text().to_owned(), ed.path().map(str::to_owned))
+        (ed.is_dirty(), ed.text(), ed.path().map(str::to_owned))
     };
     if !dirty || *last.borrow() == text {
         return;
@@ -1201,7 +1201,7 @@ async fn export_pdf(ui: Ui, again: bool) {
     let Some(ed) = editor() else { return };
     let (source, doc_path) = {
         let ed = ed.borrow();
-        (ed.text().to_owned(), ed.path().map(str::to_owned))
+        (ed.text(), ed.path().map(str::to_owned))
     };
     let previous = LAST_EXPORT.with_borrow(|last| match last {
         Some((doc, out)) if again && *doc == doc_path => Some(out.clone()),
@@ -1249,7 +1249,7 @@ async fn print(ui: Ui) {
     let Some(ed) = editor() else { return };
     let (source, doc_path) = {
         let ed = ed.borrow();
-        (ed.text().to_owned(), ed.path().map(str::to_owned))
+        (ed.text(), ed.path().map(str::to_owned))
     };
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -2529,7 +2529,7 @@ pub mod testing {
     use super::editor;
 
     pub fn text() -> String {
-        editor().map(|e| e.borrow().text().to_owned()).unwrap_or_default()
+        editor().map(|e| e.borrow().text()).unwrap_or_default()
     }
 
     pub fn load(text: &str) {

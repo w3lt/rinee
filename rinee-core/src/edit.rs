@@ -1,14 +1,174 @@
-//! Editing commands: what Enter, Tab and formatting shortcuts do to the
-//! source, depending on where the caret is.
+//! Editing commands: what typing, Enter, Tab and formatting shortcuts do
+//! to the source, depending on where the caret is.
+//!
+//! Each is a pure function of a [`State`]: it returns the [`Edit`] to
+//! commit, or `None` when it has nothing to do there. One that takes
+//! several steps works them out on a [`Scratch`] of its own, which is
+//! never published.
 
 use std::ops::Range;
 
-use crate::buffer::{Buffer, EditKind, Selection};
+use crate::session::{Change, Edit, EditKind, Intent, Replace, Selection, State};
 use rinc::Color;
 use rinc::ast::{Align, Block, BlockKind, Cell, Document, Inline, InlineKind};
 
+/// The text and selection an operation works on, before it returns its
+/// edit: its own, never published.
+pub(crate) struct Scratch {
+    text: String,
+    sel: Selection,
+    /// Each replacement made, against the text as it was then, and its kind.
+    made: Vec<(Replace, EditKind)>,
+}
+
+impl Scratch {
+    /// `st`'s text and selection.
+    pub(crate) fn new(st: &State) -> Scratch {
+        Scratch { text: st.text().to_owned(), sel: st.selection(), made: Vec::new() }
+    }
+
+    /// `text`, the caret at its start.
+    pub(crate) fn of(text: String) -> Scratch {
+        Scratch { text, sel: Selection::default(), made: Vec::new() }
+    }
+
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub(crate) fn selection(&self) -> Selection {
+        self.sel
+    }
+
+    /// Moves the selection, each end to the character boundary at or
+    /// before it.
+    pub(crate) fn set_selection(&mut self, sel: Selection) {
+        self.sel = Selection::new(self.clamp(sel.anchor), self.clamp(sel.head));
+    }
+
+    /// Replaces `range` with `text`, the caret after it.
+    pub(crate) fn replace(&mut self, range: Range<usize>, text: &str, kind: EditKind) {
+        let start = self.clamp(range.start);
+        let caret = start + text.len();
+        self.replace_with_selection(range, text, Selection::caret(caret), kind);
+    }
+
+    /// Replaces `range` with `text`, leaving `sel_after` selected.
+    pub(crate) fn replace_with_selection(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        sel_after: Selection,
+        kind: EditKind,
+    ) {
+        let start = self.clamp(range.start);
+        let end = self.clamp(range.end.max(start));
+        if start < end || !text.is_empty() {
+            self.text.replace_range(start..end, text);
+            self.made.push((Replace { range: start..end, text: text.to_owned() }, kind));
+        }
+        self.sel = sel_after;
+    }
+
+    /// Types `text` over the selection.
+    pub(crate) fn insert(&mut self, text: &str) {
+        let kind = if text.contains('\n') { EditKind::Other } else { EditKind::Typing };
+        self.replace(self.sel.range(), text, kind);
+    }
+
+    fn clamp(&self, pos: usize) -> usize {
+        let mut pos = pos.min(self.text.len());
+        while !self.text.is_char_boundary(pos) {
+            pos -= 1;
+        }
+        pos
+    }
+
+    /// The edit from `st`, which this started as, to what it is now, for
+    /// an operation that read the selection.
+    pub(crate) fn edit(self, st: &State) -> Edit {
+        let after = self.sel;
+        self.finish(st, Intent::At { after })
+    }
+
+    /// As [`edit`](Self::edit), for an operation that places the selection
+    /// without reading it.
+    pub(crate) fn placed(self, st: &State) -> Edit {
+        let after = self.sel;
+        self.finish(st, Intent::Placing { after })
+    }
+
+    /// One replacement is kept as made, so typing joins the step before
+    /// it as it did; several become the one change between the texts.
+    fn finish(mut self, st: &State, intent: Intent) -> Edit {
+        if let [(edit, kind)] = &mut self.made[..] {
+            let (edit, kind) = (std::mem::replace(edit, Replace { range: 0..0, text: String::new() }), *kind);
+            let change = match intent {
+                Intent::At { after } => Change::at(st, vec![edit], after),
+                Intent::Placing { after } => Change::placing(st, vec![edit], after),
+                Intent::Keeping => Change::keeping(st, vec![edit]),
+            };
+            if let Ok(change) = change {
+                return Edit { change, kind };
+            }
+        }
+        Edit { change: Change::between(st, &self.text, intent), kind: EditKind::Other }
+    }
+}
+
+/// Types `text` over the selection.
+pub fn insert(st: &State, text: &str) -> Edit {
+    let mut buf = Scratch::new(st);
+    buf.insert(text);
+    buf.edit(st)
+}
+
+/// Replaces `range` with `text`, the caret after it.
+pub fn replace(st: &State, range: Range<usize>, text: &str) -> Edit {
+    let mut buf = Scratch::new(st);
+    buf.replace(range, text, EditKind::Other);
+    buf.edit(st)
+}
+
+/// Deletes the selection, or the character before the caret.
+pub fn delete_backward(st: &State) -> Option<Edit> {
+    let (sel, src) = (st.selection(), st.text());
+    let range = if sel.is_empty() { prev_boundary(src, sel.head)..sel.head } else { sel.range() };
+    if range.is_empty() {
+        return None;
+    }
+    let mut buf = Scratch::new(st);
+    buf.replace(range, "", EditKind::Deleting);
+    Some(buf.edit(st))
+}
+
+/// Deletes the selection, or the character after the caret.
+pub fn delete_forward(st: &State) -> Option<Edit> {
+    let (sel, src) = (st.selection(), st.text());
+    let range = if sel.is_empty() { sel.head..next_boundary(src, sel.head) } else { sel.range() };
+    if range.is_empty() {
+        return None;
+    }
+    let mut buf = Scratch::new(st);
+    let start = range.start;
+    buf.replace_with_selection(range, "", Selection::caret(start), EditKind::Other);
+    Some(buf.edit(st))
+}
+
+/// The character boundary before `pos` (or 0).
+pub fn prev_boundary(src: &str, pos: usize) -> usize {
+    src[..pos].char_indices().next_back().map_or(0, |(i, _)| i)
+}
+
+/// The character boundary after `pos` (or the text's length).
+pub fn next_boundary(src: &str, pos: usize) -> usize {
+    src[pos..].chars().next().map_or(pos, |c| pos + c.len_utf8())
+}
+
 /// Enter (`soft == false`) or Shift+Enter (`soft == true`).
-pub fn newline(buf: &mut Buffer, doc: &Document, soft: bool) {
+pub fn newline(st: &State, soft: bool) -> Edit {
+    let mut buf = Scratch::new(st);
+    let doc = st.analysis().document();
     let sel = buf.selection();
     let caret = sel.range().start;
     let src = buf.text();
@@ -25,7 +185,7 @@ pub fn newline(buf: &mut Buffer, doc: &Document, soft: bool) {
         // A cell can't hold a line break, so Shift+Enter in a row does
         // nothing.
         if soft && trimmed.starts_with('|') {
-            return;
+            return buf.edit(st);
         }
         // Enter anywhere in a row adds a row below it rather than
         // splitting it.
@@ -44,14 +204,14 @@ pub fn newline(buf: &mut Buffer, doc: &Document, soft: bool) {
             }
             let caret_at = end + indent.len() + 3;
             buf.replace_with_selection(end..end, &row, Selection::caret(caret_at), EditKind::Other);
-            return;
+            return buf.edit(st);
         }
         format!("\n{indent}")
     } else if let Some(item) = list_line(line) {
         if !soft && line[item.content..].trim().is_empty() && caret >= ls + item.content {
             // Enter on an empty item ends the list.
             buf.replace_with_selection(ls..ls + line.len(), "", Selection::caret(ls), EditKind::Other);
-            return;
+            return buf.edit(st);
         }
         let pad = " ".repeat(item.content);
         if soft {
@@ -63,7 +223,7 @@ pub fn newline(buf: &mut Buffer, doc: &Document, soft: bool) {
     } else if let Some((prefix, marker_len)) = quote_prefix(line) {
         if !soft && line[marker_len..].trim().is_empty() {
             buf.replace_with_selection(ls..ls + line.len(), "", Selection::caret(ls), EditKind::Other);
-            return;
+            return buf.edit(st);
         }
         if soft { format!("\\\n{prefix}") } else { format!("\n{prefix}") }
     } else if !soft
@@ -73,7 +233,7 @@ pub fn newline(buf: &mut Buffer, doc: &Document, soft: bool) {
         if line[prefix.len()..].trim().is_empty() {
             // Enter on an empty definition ends it, for the next term.
             buf.replace_with_selection(ls..ls + line.len(), "", Selection::caret(ls), EditKind::Other);
-            return;
+            return buf.edit(st);
         }
         // Another definition of the same term.
         format!("\n{prefix}")
@@ -85,13 +245,16 @@ pub fn newline(buf: &mut Buffer, doc: &Document, soft: bool) {
         "\n\n".to_owned()
     };
     buf.replace(sel.range(), &insert, EditKind::Other);
+    buf.edit(st)
 }
 
 /// Tab (`outdent == false`) or Shift+Tab. Returns false if Tab has no
 /// meaning here, so the caller can leave the key alone.
-pub fn indent(buf: &mut Buffer, doc: &Document, outdent: bool) -> bool {
-    if table_tab(buf, doc, outdent) {
-        return true;
+pub fn indent(st: &State, outdent: bool) -> Option<Edit> {
+    let mut buf = Scratch::new(st);
+    let doc = st.analysis().document();
+    if table_tab(&mut buf, doc, outdent) {
+        return Some(buf.edit(st));
     }
     let sel = buf.selection();
     let range = sel.range();
@@ -115,12 +278,12 @@ pub fn indent(buf: &mut Buffer, doc: &Document, outdent: bool) -> bool {
     } else if ctx == Some(Ctx::Code) {
         4
     } else {
-        return false;
+        return None;
     };
 
     if !is_list && !outdent && sel.is_empty() {
         buf.insert(&" ".repeat(width));
-        return true;
+        return Some(buf.edit(st));
     }
     let mut out = String::new();
     // Each line's start before and after, and the spaces it gained or lost.
@@ -144,7 +307,7 @@ pub fn indent(buf: &mut Buffer, doc: &Document, outdent: bool) -> bool {
         moves.push((*pos, new_pos, d));
     }
     if out == src[first..last_end] {
-        return true;
+        return Some(buf.edit(st));
     }
     // An end keeps its column in its own line, less the spaces taken off
     // it, never before the line's start (nor in the line above).
@@ -154,11 +317,12 @@ pub fn indent(buf: &mut Buffer, doc: &Document, outdent: bool) -> bool {
     };
     let new_sel = Selection::new(shift(sel.anchor), shift(sel.head));
     buf.replace_with_selection(first..last_end, &out, new_sel, EditKind::Other);
-    true
+    Some(buf.edit(st))
 }
 
 /// Wraps the selection in `open`/`close`, or unwraps it if already wrapped.
-pub fn toggle_wrap(buf: &mut Buffer, open: &str, close: &str) {
+pub fn toggle_wrap(st: &State, open: &str, close: &str) -> Edit {
+    let mut buf = Scratch::new(st);
     let sel = buf.selection();
     let r = sel.range();
     let src = buf.text();
@@ -168,41 +332,45 @@ pub fn toggle_wrap(buf: &mut Buffer, open: &str, close: &str) {
         let inner = src[r.clone()].to_owned();
         let new_sel = Selection::new(s, s + inner.len());
         buf.replace_with_selection(s..r.end + close.len(), &inner, new_sel, EditKind::Other);
-        return;
+        return buf.edit(st);
     }
     let text = &src[r.clone()];
     if text.len() >= open.len() + close.len() && text.starts_with(open) && text.ends_with(close) && !text.is_empty() {
         let inner = text[open.len()..text.len() - close.len()].to_owned();
         let new_sel = Selection::new(r.start, r.start + inner.len());
         buf.replace_with_selection(r, &inner, new_sel, EditKind::Other);
-        return;
+        return buf.edit(st);
     }
     let wrapped = format!("{open}{text}{close}");
     let new_sel = Selection::new(r.start + open.len(), r.end + open.len());
     buf.replace_with_selection(r, &wrapped, new_sel, EditKind::Other);
+    buf.edit(st)
 }
 
 /// Colors the selection (text color, or background when `background`).
-pub fn color(buf: &mut Buffer, color: Color, background: bool) {
+pub fn color(st: &State, color: Color, background: bool) -> Edit {
     let tag = if background {
         format!("{{bg:{}}}", crate::color::to_hex(color))
     } else {
         format!("{{{}}}", crate::color::to_hex(color))
     };
-    toggle_wrap(buf, &tag, "{/}");
+    toggle_wrap(st, &tag, "{/}")
 }
 
 /// Wraps the selection in a link, putting the caret where the URL goes.
-pub fn link(buf: &mut Buffer) {
+pub fn link(st: &State) -> Edit {
+    let mut buf = Scratch::new(st);
     let r = buf.selection().range();
     let text = buf.text()[r.clone()].to_owned();
     let replacement = format!("[{text}]()");
     let caret = r.start + text.len() + 3;
     buf.replace_with_selection(r, &replacement, Selection::caret(caret), EditKind::Other);
+    buf.edit(st)
 }
 
 /// Makes the caret's line a heading of `level` (0 for a paragraph).
-pub fn set_heading(buf: &mut Buffer, level: u8) {
+pub fn set_heading(st: &State, level: u8) -> Edit {
+    let mut buf = Scratch::new(st);
     let sel = buf.selection();
     let src = buf.text();
     let ls = line_start(src, sel.head);
@@ -220,14 +388,15 @@ pub fn set_heading(buf: &mut Buffer, level: u8) {
     let shift = |p: usize| if p < ls + old_prefix { ls + new_prefix.len() } else { (p as isize + delta) as usize };
     let new_sel = Selection::new(shift(sel.anchor), shift(sel.head));
     buf.replace_with_selection(ls..ls + old_prefix, &new_prefix, new_sel, EditKind::Other);
+    buf.edit(st)
 }
 
 /// Raises (`up`) or lowers the caret line one step on the ladder
 /// paragraph, Heading 6, …, Heading 1: Paragraph › Increase and Decrease
 /// Heading Level. Heading 1 can't go higher, nor a paragraph lower.
-pub fn shift_heading(buf: &mut Buffer, up: bool) {
-    let src = buf.text();
-    let caret = buf.selection().head;
+pub fn shift_heading(st: &State, up: bool) -> Option<Edit> {
+    let src = st.text();
+    let caret = st.selection().head;
     let line = &src[line_start(src, caret)..line_end(src, caret)];
     let hashes = line.bytes().take_while(|&c| c == b'#').count();
     let level = if (1..=6).contains(&hashes) && (line.len() == hashes || line[hashes..].starts_with(' ')) {
@@ -236,19 +405,21 @@ pub fn shift_heading(buf: &mut Buffer, up: bool) {
         0
     };
     let to = match (level, up) {
-        (1, true) | (0, false) => return,
+        (1, true) | (0, false) => return None,
         (0, true) => 6,
         (6, false) => 0,
         (n, true) => n - 1,
         (n, false) => n + 1,
     };
-    set_heading(buf, to);
+    Some(set_heading(st, to))
 }
 
 /// Takes the markers off every styled text and code span the selection
 /// touches (or the caret is inside), keeping links, formulas and the like.
 /// Code whose text would turn into markup without its backticks stays.
-pub fn clear_formatting(buf: &mut Buffer, doc: &Document) {
+pub fn clear_formatting(st: &State) -> Edit {
+    let mut buf = Scratch::new(st);
+    let doc = st.analysis().document();
     fn visit(inlines: &[Inline], r: &Range<usize>, cuts: &mut Vec<Range<usize>>) {
         for i in inlines {
             let touched = if r.is_empty() {
@@ -293,7 +464,7 @@ pub fn clear_formatting(buf: &mut Buffer, doc: &Document) {
     each_inlines(&doc.blocks, &mut |inlines| visit(inlines, &r, &mut cuts));
     cuts.retain(|c| !c.is_empty());
     if cuts.is_empty() {
-        return;
+        return buf.edit(st);
     }
     cuts.sort_by_key(|c| c.start);
     let src = buf.text();
@@ -310,6 +481,7 @@ pub fn clear_formatting(buf: &mut Buffer, doc: &Document) {
     let map = |p: usize| p - cuts.iter().map(|c| p.min(c.end).saturating_sub(c.start)).sum::<usize>();
     let new_sel = Selection::new(map(sel.anchor), map(sel.head));
     buf.replace_with_selection(start..end, &out, new_sel, EditKind::Other);
+    buf.edit(st)
 }
 
 /// The lines `sel` touches, to select; when it holds whole lines already,
@@ -356,7 +528,8 @@ fn list_marker(line: &str) -> Option<(LineMarker, usize)> {
 /// Starts each line the selection touches with `marker`: a quote, or a
 /// list's marker in place of any other. When every line has it already,
 /// takes it off instead. Blank lines stay blank, except inside a quote.
-pub fn toggle_line_marker(buf: &mut Buffer, marker: LineMarker) {
+pub fn toggle_line_marker(st: &State, marker: LineMarker) -> Edit {
+    let mut buf = Scratch::new(st);
     let src = buf.text();
     let sel = buf.selection();
     let r = sel.range();
@@ -374,7 +547,7 @@ pub fn toggle_line_marker(buf: &mut Buffer, marker: LineMarker) {
     let text = |ls: usize| &src[ls..line_end(src, ls)];
     let filled: Vec<usize> = (0..lines.len()).filter(|&i| !text(lines[i].0).trim().is_empty()).collect();
     if filled.is_empty() {
-        return;
+        return buf.edit(st);
     }
     let has = |line: &str| match marker {
         LineMarker::Quote => line.starts_with('>'),
@@ -436,13 +609,15 @@ pub fn toggle_line_marker(buf: &mut Buffer, marker: LineMarker) {
     };
     let new_sel = Selection::new(map(sel.anchor), map(sel.head));
     buf.replace_with_selection(start..end, &out, new_sel, EditKind::Other);
+    buf.edit(st)
 }
 
 /// Inserts text at the caret as one undo step, normalizing line endings.
 /// A URL pasted over selected text links that text instead.
 /// Moves the lines the selection touches above the line before them (`up`)
 /// or below the line after, keeping them selected. False at the edge.
-pub fn move_lines(buf: &mut Buffer, up: bool) -> bool {
+pub fn move_lines(st: &State, up: bool) -> Option<Edit> {
+    let mut buf = Scratch::new(st);
     let src = buf.text();
     let sel = buf.selection();
     let r = sel.range();
@@ -453,14 +628,14 @@ pub fn move_lines(buf: &mut Buffer, up: bool) -> bool {
     let lines = src[start..end].to_owned();
     let (range, text, shift, other) = if up {
         if start == 0 {
-            return false;
+            return None;
         }
         let above = src[..start - 1].rfind('\n').map_or(0, |i| i + 1);
         let prev = &src[above..start - 1];
         (above..end, format!("{lines}\n{prev}"), -((start - above) as isize), prev)
     } else {
         if end == src.len() {
-            return false;
+            return None;
         }
         let below = src[end + 1..].find('\n').map_or(src.len(), |i| end + 1 + i);
         let next = &src[end + 1..below];
@@ -468,7 +643,7 @@ pub fn move_lines(buf: &mut Buffer, up: bool) -> bool {
     };
     // A table's header stays above its `|---|` line.
     if is_delimiter_row(other) || lines.lines().any(is_delimiter_row) {
-        return false;
+        return None;
     }
     // A selection ending at the next line's start keeps ending at the start
     // of the line after the moved ones (that line itself doesn't move).
@@ -477,14 +652,16 @@ pub fn move_lines(buf: &mut Buffer, up: bool) -> bool {
     let moved = |p: usize| if p <= end { shifted(p) } else { (shifted(end) + 1).min(len) };
     let after = Selection::new(moved(sel.anchor), moved(sel.head));
     buf.replace_with_selection(range, &text, after, EditKind::Other);
-    true
+    Some(buf.edit(st))
 }
 
 /// Moves the section holding the caret (its heading and all up to the
 /// next heading of its level or above) before the previous section of its
 /// level (`up`) or after the next, never out of its parent. The caret moves
 /// with it. False when there is no such section.
-pub fn move_section(buf: &mut Buffer, doc: &Document, up: bool) -> bool {
+pub fn move_section(st: &State, up: bool) -> Option<Edit> {
+    let mut buf = Scratch::new(st);
+    let doc = st.analysis().document();
     let src = buf.text();
     let caret = buf.selection().head;
     let heads: Vec<(usize, u8)> = doc
@@ -495,21 +672,21 @@ pub fn move_section(buf: &mut Buffer, doc: &Document, up: bool) -> bool {
             _ => None,
         })
         .collect();
-    let Some(i) = heads.iter().rposition(|&(at, _)| at <= caret) else { return false };
+    let i = heads.iter().rposition(|&(at, _)| at <= caret)?;
     let level = heads[i].1;
     // Where the section starting at heading `j` ends.
     let end = |j: usize| heads[j + 1..].iter().find(|h| h.1 <= heads[j].1).map_or(src.len(), |h| h.0);
     let (first, second) = if up {
-        let Some(p) = heads[..i].iter().rposition(|h| h.1 <= level) else { return false };
+        let p = heads[..i].iter().rposition(|h| h.1 <= level)?;
         if heads[p].1 != level {
-            return false;
+            return None;
         }
         (p, i)
     } else {
         let e = end(i);
-        let Some(n) = heads.iter().position(|h| h.0 == e) else { return false };
+        let n = heads.iter().position(|h| h.0 == e)?;
         if heads[n].1 != level {
-            return false;
+            return None;
         }
         (i, n)
     };
@@ -530,7 +707,7 @@ pub fn move_section(buf: &mut Buffer, doc: &Document, up: bool) -> bool {
     let caret = if up { a + (caret - b).min(later.len()) } else { a + later.len() + (caret - a).min(earlier.len()) };
     let text = format!("{later}{earlier}");
     buf.replace_with_selection(a..stop, &text, Selection::caret(caret), EditKind::Other);
-    true
+    Some(buf.edit(st))
 }
 
 /// Moves the section whose heading starts at `from` (with its subsections)
@@ -538,7 +715,9 @@ pub fn move_section(buf: &mut Buffer, doc: &Document, up: bool) -> bool {
 /// the text's length: an outline dragged into a new order. The caret goes
 /// to the moved heading. False when `from` is no heading or `to` lies in
 /// the section itself.
-pub fn move_section_to(buf: &mut Buffer, doc: &Document, from: usize, to: usize) -> bool {
+pub fn move_section_to(st: &State, from: usize, to: usize) -> Option<Edit> {
+    let mut buf = Scratch::new(st);
+    let doc = st.analysis().document();
     let src = buf.text();
     let heads: Vec<(usize, u8)> = doc
         .blocks
@@ -548,10 +727,10 @@ pub fn move_section_to(buf: &mut Buffer, doc: &Document, from: usize, to: usize)
             _ => None,
         })
         .collect();
-    let Some(i) = heads.iter().position(|h| h.0 == from) else { return false };
+    let i = heads.iter().position(|h| h.0 == from)?;
     let end = heads[i + 1..].iter().find(|h| h.1 <= heads[i].1).map_or(src.len(), |h| h.0);
     if (from..=end).contains(&to) || !(to == src.len() || heads.iter().any(|h| h.0 == to)) {
-        return false;
+        return None;
     }
     let newlines = |s: &str| s.len() - s.trim_end_matches('\n').len();
     let section = src[from..end].trim_end_matches('\n');
@@ -580,7 +759,7 @@ pub fn move_section_to(buf: &mut Buffer, doc: &Document, from: usize, to: usize)
     out.truncate(out.trim_end_matches('\n').len());
     out.push_str(&"\n".repeat(newlines(src)));
     buf.replace_with_selection(0..src.len(), &out, Selection::caret(caret), EditKind::Other);
-    true
+    Some(buf.placed(st))
 }
 
 /// Whether `line` is a table's `| --- | :-: |` line.
@@ -605,9 +784,10 @@ const MARKS: [char; 5] = ['*', '`', '~', '=', '$'];
 /// marker, over a one-line selection wraps it; an opener before whitespace, a closer or the end
 /// adds its closer; a closer just before the same closer, left open on its
 /// line, steps over it. False when `text` is not handled here.
-pub fn type_bracket(buf: &mut Buffer, text: &str) -> bool {
+pub fn type_bracket(st: &State, text: &str) -> Option<Edit> {
+    let mut buf = Scratch::new(st);
     let mut chars = text.chars();
-    let (Some(c), None) = (chars.next(), chars.next()) else { return false };
+    let (Some(c), None) = (chars.next(), chars.next()) else { return None };
     let sel = buf.selection().range();
     let src = buf.text();
     let after = src[sel.end..].chars().next();
@@ -615,56 +795,58 @@ pub fn type_bracket(buf: &mut Buffer, text: &str) -> bool {
         let wrapped = format!("{c}{}{c}", &src[sel.clone()]);
         let inside = Selection::new(sel.start + 1, sel.end + 1);
         buf.replace_with_selection(sel, &wrapped, inside, EditKind::Other);
-        return true;
+        return Some(buf.edit(st));
     }
     if let Some(&(open, close)) = PAIRS.iter().find(|p| p.0 == c) {
         if !sel.is_empty() {
             let inner = &src[sel.clone()];
             if inner.contains('\n') {
-                return false;
+                return None;
             }
             let wrapped = format!("{open}{inner}{close}");
             let inside = Selection::new(sel.start + 1, sel.end + 1);
             buf.replace_with_selection(sel, &wrapped, inside, EditKind::Other);
-            return true;
+            return Some(buf.edit(st));
         }
         if after.is_none_or(|a| a.is_whitespace() || PAIRS.iter().any(|p| p.1 == a)) {
             let caret = Selection::caret(sel.start + 1);
             buf.replace_with_selection(sel, &format!("{open}{close}"), caret, EditKind::Typing);
-            return true;
+            return Some(buf.edit(st));
         }
-        return false;
+        return None;
     }
-    let Some(&(open, close)) = PAIRS.iter().find(|p| p.1 == c) else { return false };
+    let &(open, close) = PAIRS.iter().find(|p| p.1 == c)?;
     if !sel.is_empty() || after != Some(close) {
-        return false;
+        return None;
     }
     let line = &src[src[..sel.start].rfind('\n').map_or(0, |i| i + 1)..sel.start];
     if line.matches(open).count() <= line.matches(close).count() {
-        return false;
+        return None;
     }
     buf.set_selection(Selection::caret(sel.start + 1));
-    true
+    Some(buf.edit(st))
 }
 
 /// Backspace between an empty pair of brackets removes both. False when
 /// the caret is not there.
-pub fn delete_pair(buf: &mut Buffer) -> bool {
+pub fn delete_pair(st: &State) -> Option<Edit> {
+    let mut buf = Scratch::new(st);
     let sel = buf.selection();
     if !sel.is_empty() {
-        return false;
+        return None;
     }
     let (src, at) = (buf.text(), sel.head);
     let before = src[..at].chars().next_back();
     let after = src[at..].chars().next();
     if !PAIRS.iter().any(|&(o, c)| before == Some(o) && after == Some(c)) {
-        return false;
+        return None;
     }
     buf.replace(at - 1..at + 1, "", EditKind::Deleting);
-    true
+    Some(buf.edit(st))
 }
 
-pub fn paste(buf: &mut Buffer, text: &str) {
+pub fn paste(st: &State, text: &str) -> Edit {
+    let mut buf = Scratch::new(st);
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let r = buf.selection().range();
     let selected = &buf.text()[r.clone()];
@@ -672,9 +854,10 @@ pub fn paste(buf: &mut Buffer, text: &str) {
         let link = format!("[{selected}]({})", text.trim());
         let caret = r.start + link.len();
         buf.replace_with_selection(r, &link, Selection::caret(caret), EditKind::Other);
-        return;
+        return buf.edit(st);
     }
     buf.replace(r, &text, EditKind::Other);
+    buf.edit(st)
 }
 
 /// A single web or mail address.
@@ -686,12 +869,14 @@ fn is_url(s: &str) -> bool {
 /// Inserts `text` as a block of its own: on the caret's line when that line
 /// is blank, otherwise after the top-level block holding the caret, with
 /// blank lines around it as needed. The caret ends after it.
-pub fn insert_block(buf: &mut Buffer, doc: &Document, text: &str) {
-    insert_block_selecting(buf, doc, text, text.len()..text.len());
+pub fn insert_block(st: &State, text: &str) -> Edit {
+    insert_block_selecting(st, text, text.len()..text.len())
 }
 
 /// Like `insert_block`, but selects `sel` (offsets within `text`) after.
-pub fn insert_block_selecting(buf: &mut Buffer, doc: &Document, text: &str, sel: Range<usize>) {
+pub fn insert_block_selecting(st: &State, text: &str, sel: Range<usize>) -> Edit {
+    let mut buf = Scratch::new(st);
+    let doc = st.analysis().document();
     let src = buf.text();
     let caret = buf.selection().range().end;
     let (ls, le) = (line_start(src, caret), line_end(src, caret));
@@ -726,6 +911,7 @@ pub fn insert_block_selecting(buf: &mut Buffer, doc: &Document, text: &str, sel:
         Selection::new(at + sel.start, at + sel.end),
         EditKind::Other,
     );
+    buf.edit(st)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -866,7 +1052,7 @@ fn quote_prefix(line: &str) -> Option<(String, usize)> {
 
 /// Tab in a table: selects the next cell's text (the previous one with
 /// `back`); past the last cell, adds a row. False outside tables.
-fn table_tab(buf: &mut Buffer, doc: &Document, back: bool) -> bool {
+fn table_tab(buf: &mut Scratch, doc: &Document, back: bool) -> bool {
     let caret = buf.selection().head;
     let Some(t) = doc.blocks.iter().find_map(|b| match &b.kind {
         BlockKind::Table(t) if b.span.start <= caret && caret <= b.span.end => Some(t),
@@ -903,7 +1089,9 @@ fn table_tab(buf: &mut Buffer, doc: &Document, back: bool) -> bool {
 /// Starts the document with front matter (title, author and `date`) and
 /// puts the caret at the title. When it has front matter already, selects
 /// its title value instead (or the end of its first line without one).
-pub fn document_info(buf: &mut Buffer, doc: &Document, date: &str) {
+pub fn document_info(st: &State, date: &str) -> Edit {
+    let mut buf = Scratch::new(st);
+    let doc = st.analysis().document();
     let src = buf.text();
     if let Some(fm) = &doc.front_matter {
         let block = &src[fm.span.clone()];
@@ -920,12 +1108,13 @@ pub fn document_info(buf: &mut Buffer, doc: &Document, date: &str) {
                 (p, p)
             });
         buf.set_selection(Selection::new(sel.0, sel.1));
-        return;
+        return buf.edit(st);
     }
     let head = format!("---\ntitle: \nauthor: \ndate: {date}\n---\n");
     let gap = if src.is_empty() || src.starts_with('\n') { "" } else { "\n" };
     let caret = "---\ntitle: ".len();
     buf.replace_with_selection(0..0, &format!("{head}{gap}"), Selection::caret(caret), EditKind::Other);
+    buf.edit(st)
 }
 
 /// The label being typed after an `@ref(` that ends at `caret` (empty
@@ -1057,11 +1246,13 @@ pub fn widen_deletion(doc: &Document, range: Range<usize>) -> Range<usize> {
 /// Drops the text at `from` at `to`: moves it, or copies it with `copy`,
 /// as one undo step, and selects it there. Dragged words take a space
 /// along and get one where they land, as in other Mac text views.
-pub fn move_text(buf: &mut Buffer, doc: &Document, from: Range<usize>, to: usize, copy: bool) {
+pub fn move_text(st: &State, from: Range<usize>, to: usize, copy: bool) -> Edit {
+    let mut buf = Scratch::new(st);
+    let doc = st.analysis().document();
     let from = widen_deletion(doc, from);
     let src = buf.text();
     if from.is_empty() || (!copy && from.start <= to && to <= from.end) {
-        return;
+        return buf.placed(st);
     }
     let moved = &src[from.clone()];
     let words = is_words(moved);
@@ -1087,15 +1278,18 @@ pub fn move_text(buf: &mut Buffer, doc: &Document, from: Range<usize>, to: usize
     };
     let sel = Selection::new(start, start + put.len() - lead - trail);
     buf.replace_with_selection(range, &text, sel, EditKind::Other);
+    buf.placed(st)
 }
 
 /// Text dropped from elsewhere at `to`, spaced from the words it lands
 /// against when it is words itself, and selected.
-pub fn drop_text(buf: &mut Buffer, to: usize, text: &str) {
+pub fn drop_text(st: &State, to: usize, text: &str) -> Edit {
+    let mut buf = Scratch::new(st);
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let (put, lead, trail) = spaced(buf.text(), to, &text);
     let start = to + lead;
     buf.replace_with_selection(to..to, &put, Selection::new(start, start + put.len() - lead - trail), EditKind::Other);
+    buf.placed(st)
 }
 
 /// Words on one line, as a drag of them gets spaced.
@@ -1125,7 +1319,9 @@ fn spaced(src: &str, to: usize, text: &str) -> (String, usize, usize) {
 /// Ctrl+K: deletes the selection, or to the end of the line (its line
 /// break, when the caret is already there), and returns what it deleted
 /// for Ctrl+Y.
-pub fn kill_line(buf: &mut Buffer, doc: &Document) -> String {
+pub fn kill_line(st: &State) -> (Edit, String) {
+    let mut buf = Scratch::new(st);
+    let doc = st.analysis().document();
     let sel = buf.selection();
     let src = buf.text();
     let range = if sel.is_empty() {
@@ -1140,7 +1336,7 @@ pub fn kill_line(buf: &mut Buffer, doc: &Document) -> String {
         let start = range.start;
         buf.replace_with_selection(range, "", Selection::caret(start), EditKind::Other);
     }
-    killed
+    (buf.edit(st), killed)
 }
 
 /// The heading name being typed after `](#` that ends at `caret` (empty
@@ -1209,7 +1405,8 @@ pub fn path_prefix(src: &str, doc: &Document, caret: usize) -> Option<(Range<usi
 /// Adds a footnote: a `[^n]` marker after the selection, with `n` the next
 /// unused number, and its `[^n]: ` definition at the end of the document,
 /// where the caret goes. One undo step.
-pub fn insert_footnote(buf: &mut Buffer) {
+pub fn insert_footnote(st: &State) -> Edit {
+    let mut buf = Scratch::new(st);
     let src = buf.text();
     let n = src
         .match_indices("[^")
@@ -1226,12 +1423,19 @@ pub fn insert_footnote(buf: &mut Buffer) {
     let text = format!("[^{n}]{body}\n\n[^{n}]: ");
     let caret = at + text.len();
     buf.replace_with_selection(at..src.len(), &text, Selection::caret(caret), EditKind::Other);
+    buf.edit(st)
 }
 
 /// Lines up the columns of the table holding the caret, as one undo step.
 /// False when the caret is in no table, or the table has more cells in a
 /// row than columns (formatting would drop them).
-pub fn format_table(buf: &mut Buffer, doc: &Document) -> bool {
+pub fn format_table(st: &State) -> Option<Edit> {
+    let mut buf = Scratch::new(st);
+    format_table_on(&mut buf, st.analysis().document()).then(|| buf.edit(st))
+}
+
+/// Lines up the table at `buf`'s caret, `doc` being `buf`'s text analyzed.
+fn format_table_on(buf: &mut Scratch, doc: &Document) -> bool {
     let src = buf.text();
     let caret = buf.selection().head;
     let Some((span, t)) = doc.blocks.iter().find_map(|b| match &b.kind {
@@ -1319,7 +1523,7 @@ struct TableText {
     aligns: Vec<Align>,
 }
 
-fn table_text(buf: &Buffer, doc: &Document) -> Option<TableText> {
+fn table_text(buf: &Scratch, doc: &Document) -> Option<TableText> {
     let src = buf.text();
     let caret = buf.selection().head;
     let (span, t) = doc.blocks.iter().find_map(|b| match &b.kind {
@@ -1341,7 +1545,7 @@ fn table_text(buf: &Buffer, doc: &Document) -> Option<TableText> {
 
 /// Writes `t` back, lined up, with the caret at the start of cell
 /// (`row`, `col`), as one edit to undo.
-fn write_table(buf: &mut Buffer, t: &TableText, row: usize, col: usize) {
+fn write_table(buf: &mut Scratch, t: &TableText, row: usize, col: usize) {
     let mut out = String::new();
     for (r, cells) in t.rows.iter().enumerate() {
         out.push_str(&format!("| {} |\n", cells.join(" | ")));
@@ -1354,10 +1558,10 @@ fn write_table(buf: &mut Buffer, t: &TableText, row: usize, col: usize) {
     out.pop();
     // Line it up in a scratch copy, then apply the result once.
     let start = t.span.start;
-    let mut tmp = Buffer::new(buf.text().to_owned());
+    let mut tmp = Scratch::of(buf.text().to_owned());
     tmp.replace_with_selection(start..t.end, &out, Selection::caret(start), EditKind::Other);
     let scratch = rinc::analyze(tmp.text());
-    format_table(&mut tmp, scratch.document());
+    format_table_on(&mut tmp, scratch.document());
     let src = tmp.text();
     let end = src.len() - (buf.text().len() - t.end);
     // Formatted cells start two characters after their opening `|`.
@@ -1378,8 +1582,10 @@ fn write_table(buf: &mut Buffer, t: &TableText, row: usize, col: usize) {
 
 /// Adds an empty column beside the caret's (`before` it or after), with
 /// the caret in it. False outside a table.
-pub fn insert_column(buf: &mut Buffer, doc: &Document, before: bool) -> bool {
-    let Some(mut t) = table_text(buf, doc) else { return false };
+pub fn insert_column(st: &State, before: bool) -> Option<Edit> {
+    let mut buf = Scratch::new(st);
+    let doc = st.analysis().document();
+    let mut t = table_text(&buf, doc)?;
     let at = if before { t.col } else { t.col + 1 };
     for row in &mut t.rows {
         row.resize(t.aligns.len(), String::new());
@@ -1390,15 +1596,17 @@ pub fn insert_column(buf: &mut Buffer, doc: &Document, before: bool) -> bool {
     }
     t.aligns.insert(at, Align::Left);
     let row = t.row;
-    write_table(buf, &t, row, at);
-    true
+    write_table(&mut buf, &t, row, at);
+    Some(buf.edit(st))
 }
 
 /// Removes the caret's column, unless it is the only one.
-pub fn delete_column(buf: &mut Buffer, doc: &Document) -> bool {
-    let Some(mut t) = table_text(buf, doc) else { return false };
+pub fn delete_column(st: &State) -> Option<Edit> {
+    let mut buf = Scratch::new(st);
+    let doc = st.analysis().document();
+    let mut t = table_text(&buf, doc)?;
     if t.aligns.len() < 2 {
-        return false;
+        return None;
     }
     for row in &mut t.rows {
         row.resize(t.aligns.len(), String::new());
@@ -1413,41 +1621,47 @@ pub fn delete_column(buf: &mut Buffer, doc: &Document) -> bool {
     }
     t.aligns.remove(t.col);
     let (row, col) = (t.row, t.col.min(t.aligns.len() - 1));
-    write_table(buf, &t, row, col);
-    true
+    write_table(&mut buf, &t, row, col);
+    Some(buf.edit(st))
 }
 
 /// Aligns the caret's column as `align`, or, when it is aligned so
 /// already, takes the alignment off. Left is how a column aligns unless
 /// told otherwise, so aligning one left takes its alignment off.
-pub fn align_column(buf: &mut Buffer, doc: &Document, align: Align) -> bool {
-    let Some(mut t) = table_text(buf, doc) else { return false };
+pub fn align_column(st: &State, align: Align) -> Option<Edit> {
+    let mut buf = Scratch::new(st);
+    let doc = st.analysis().document();
+    let mut t = table_text(&buf, doc)?;
     let a = &mut t.aligns[t.col];
     *a = if *a == align { Align::Left } else { align };
     let (row, col) = (t.row, t.col);
-    write_table(buf, &t, row, col);
-    true
+    write_table(&mut buf, &t, row, col);
+    Some(buf.edit(st))
 }
 
 /// Adds an empty row above or below the caret's, with the caret in it;
 /// nothing goes above the header.
-pub fn insert_row(buf: &mut Buffer, doc: &Document, above: bool) -> bool {
-    let Some(mut t) = table_text(buf, doc) else { return false };
+pub fn insert_row(st: &State, above: bool) -> Option<Edit> {
+    let mut buf = Scratch::new(st);
+    let doc = st.analysis().document();
+    let mut t = table_text(&buf, doc)?;
     if above && t.row == 0 {
-        return false;
+        return None;
     }
     let at = if above { t.row } else { t.row + 1 };
     t.rows.insert(at, vec![String::new(); t.aligns.len()]);
     let col = t.col;
-    write_table(buf, &t, at, col);
-    true
+    write_table(&mut buf, &t, at, col);
+    Some(buf.edit(st))
 }
 
 /// Removes the caret's body row; the header row stays.
-pub fn delete_row(buf: &mut Buffer, doc: &Document) -> bool {
-    let Some(mut t) = table_text(buf, doc) else { return false };
+pub fn delete_row(st: &State) -> Option<Edit> {
+    let mut buf = Scratch::new(st);
+    let doc = st.analysis().document();
+    let mut t = table_text(&buf, doc)?;
     if t.row == 0 || t.rows.len() < 2 {
-        return false;
+        return None;
     }
     let gone = t.rows.remove(t.row);
     // Cells joining the removed row from below (`^`) take its text.
@@ -1459,8 +1673,8 @@ pub fn delete_row(buf: &mut Buffer, doc: &Document) -> bool {
         }
     }
     let (row, col) = (t.row.min(t.rows.len() - 1), t.col);
-    write_table(buf, &t, row, col);
-    true
+    write_table(&mut buf, &t, row, col);
+    Some(buf.edit(st))
 }
 
 fn delimiter(align: Align, w: usize) -> String {
@@ -1475,8 +1689,62 @@ fn delimiter(align: Align, w: usize) -> String {
 mod tests {
     use super::*;
 
+    use crate::session::{Session, SessionId};
+
+    /// A session to run operations in, as the editor does.
+    struct Ed {
+        session: Session,
+        state: State,
+    }
+
+    impl Ed {
+        fn new(text: impl Into<String>) -> Ed {
+            let session = Session::new(SessionId(1), text.into());
+            Ed { state: session.state(), session }
+        }
+
+        fn text(&self) -> &str {
+            self.state.text()
+        }
+
+        fn selection(&self) -> Selection {
+            self.state.selection()
+        }
+
+        fn set_selection(&mut self, sel: Selection) {
+            self.session.set_selection(sel);
+            self.state = self.session.state();
+        }
+
+        /// Commits what `f` makes of the current state; whether it made
+        /// anything.
+        fn op<E: Into<Option<Edit>>>(&mut self, f: impl FnOnce(&State) -> E) -> bool {
+            let Some(e) = f(&self.session.state()).into() else { return false };
+            self.session.commit(e.change, e.kind).expect("an operation's edit commits");
+            self.state = self.session.state();
+            true
+        }
+
+        fn insert(&mut self, text: &str) {
+            self.op(|st| insert(st, text));
+        }
+
+        fn delete_backward(&mut self) {
+            self.op(delete_backward);
+        }
+
+        fn can_undo(&self) -> bool {
+            self.session.can_undo()
+        }
+
+        fn undo(&mut self) {
+            self.session.undo();
+            self.state = self.session.state();
+        }
+    }
+
     /// Applies `f` to `text` with the caret at `|` (or selection `[..]`).
-    fn run(text: &str, f: impl FnOnce(&mut Buffer, &Document)) -> String {
+    fn run<R>(text: &str, f: impl FnOnce(&mut Ed) -> R) -> String {
         // The caret is `‸`, or `|` when the text has no `‸`.
         let mark = if text.contains('‸') { "‸" } else { "|" };
         let (src, sel) = if let Some(c) = text.find(mark) {
@@ -1487,15 +1755,13 @@ mod tests {
             let e = without.find(']').unwrap();
             (without.replacen(']', "", 1), Selection::new(s, e))
         };
-        let mut buf = Buffer::new(src);
+        let mut buf = Ed::new(src);
         buf.set_selection(sel);
-        let analysis = rinc::analyze(buf.text());
-        let doc = analysis.document();
-        f(&mut buf, doc);
+        f(&mut buf);
         show(&buf)
     }
 
-    fn show(buf: &Buffer) -> String {
+    fn show(buf: &Ed) -> String {
         let s = buf.selection();
         let mut t = buf.text().to_owned();
         if s.is_empty() {
@@ -1509,15 +1775,15 @@ mod tests {
     }
 
     fn enter(t: &str) -> String {
-        run(t, |b, d| newline(b, d, false))
+        run(t, |b| b.op(|st| newline(st, false)))
     }
 
     /// Types each char of `keys` as `type_bracket` or plain typing would.
     fn typed(t: &str, keys: &str) -> String {
-        run(t, |b, _| {
+        run(t, |b| {
             for k in keys.chars() {
                 let k = k.to_string();
-                if !type_bracket(b, &k) {
+                if !b.op(|st| type_bracket(st, &k)) {
                     b.insert(&k);
                 }
             }
@@ -1529,71 +1795,71 @@ mod tests {
         let t = "| Tool | Time |\n|------|-----:|\n| Ours | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}";
         let at = |needle: &str| t.replacen(needle, &format!("{needle}‸"), 1);
         assert_eq!(
-            run(&at("| Ours"), |b, d| assert!(insert_column(b, d, false))),
+            run(&at("| Ours"), |b| assert!(b.op(|st| insert_column(st, false)))),
             "| Tool  |     | Time |\n| ----- | --- | ---: |\n| Ours  | |    | 1.2s |\n| Other |     | 2.8s |\n: Speed {#tbl-s}"
         );
         assert_eq!(
-            run(&at("| Tim"), |b, d| assert!(insert_column(b, d, true))),
+            run(&at("| Tim"), |b| assert!(b.op(|st| insert_column(st, true)))),
             "| Tool  | |    | Time |\n| ----- | --- | ---: |\n| Ours  |     | 1.2s |\n| Other |     | 2.8s |\n: Speed {#tbl-s}"
         );
         assert_eq!(
-            run(&at("| Tim"), |b, d| assert!(align_column(b, d, Align::Center))),
+            run(&at("| Tim"), |b| assert!(b.op(|st| align_column(st, Align::Center)))),
             "| Tool  | |Time |\n| ----- | :--: |\n| Ours  | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}"
         );
         assert!(
-            run(&at("| Ours"), |b, d| assert!(align_column(b, d, Align::Left)))
+            run(&at("| Ours"), |b| assert!(b.op(|st| align_column(st, Align::Left))))
                 .starts_with("| Tool  | Time |\n| ----- | ---: |")
         );
-        assert_eq!(run("not a ‸table", |b, d| assert!(!align_column(b, d, Align::Right))), "not a |table");
+        assert_eq!(run("not a ‸table", |b| assert!(!b.op(|st| align_column(st, Align::Right)))), "not a |table");
         assert_eq!(
-            run(&at("| Ours"), |b, d| assert!(delete_column(b, d))),
+            run(&at("| Ours"), |b| assert!(b.op(delete_column))),
             "| Time |\n| ---: |\n| |1.2s |\n| 2.8s |\n: Speed {#tbl-s}"
         );
         assert_eq!(
-            run(&at("| Ours"), |b, d| assert!(delete_row(b, d))),
+            run(&at("| Ours"), |b| assert!(b.op(delete_row))),
             "| Tool  | Time |\n| ----- | ---: |\n| |Other | 2.8s |\n: Speed {#tbl-s}"
         );
         // One undo restores the table.
-        let mut buf = Buffer::new(at("| Ours").replace('‸', ""));
+        let mut buf = Ed::new(at("| Ours").replace('‸', ""));
         buf.set_selection(Selection::caret(t.find("| Ours").unwrap() + 6));
-        assert!(insert_column(&mut buf, rinc::analyze(t).document(), false));
+        assert!(buf.op(|st| insert_column(st, false)));
         buf.undo();
         assert_eq!(buf.text(), t);
         assert_eq!(
-            run(&at("| Ours"), |b, d| assert!(insert_row(b, d, true))),
+            run(&at("| Ours"), |b| assert!(b.op(|st| insert_row(st, true)))),
             "| Tool  | Time |\n| ----- | ---: |\n| |      |      |\n| Ours  | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}"
         );
         assert_eq!(
-            run(&at("| Tool"), |b, d| assert!(insert_row(b, d, false))),
+            run(&at("| Tool"), |b| assert!(b.op(|st| insert_row(st, false)))),
             "| Tool  | Time |\n| ----- | ---: |\n| |      |      |\n| Ours  | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}"
         );
-        assert_eq!(run(&at("| Tool"), |b, d| assert!(!insert_row(b, d, true))), at("| Tool").replace('‸', "|"));
+        assert_eq!(run(&at("| Tool"), |b| assert!(!b.op(|st| insert_row(st, true)))), at("| Tool").replace('‸', "|"));
         // A table of only a header keeps its `|---|` line (once dropped, the
         // table turning into text).
         assert_eq!(
-            run("| a‸ | b |\n|---|---|", |b, d| assert!(insert_column(b, d, false))),
+            run("| a‸ | b |\n|---|---|", |b| assert!(b.op(|st| insert_column(st, false)))),
             "| a   | |    | b   |\n| --- | --- | --- |"
         );
         // Merged cells keep spanning what they spanned.
         let merged = "| a | < | c |\n|---|---|---|\n| 1‸ | 2 | 3 |";
-        assert!(run(merged, |b, d| assert!(insert_column(b, d, false))).starts_with("| a   | <   | <   | c   |"));
-        let m = run(&merged.replace("1‸", "1").replacen("| a ", "| a‸ ", 1), |b, d| assert!(delete_column(b, d)));
+        assert!(run(merged, |b| assert!(b.op(|st| insert_column(st, false)))).starts_with("| a   | <   | <   | c   |"));
+        let m = run(&merged.replace("1‸", "1").replacen("| a ", "| a‸ ", 1), |b| assert!(b.op(delete_column)));
         assert!(m.starts_with("| |a   | c   |"), "{m}");
         let down = "| h | i |\n|---|---|\n| x‸ | y |\n| ^ | z |";
-        let m = run(down, |b, d| assert!(delete_row(b, d)));
+        let m = run(down, |b| assert!(b.op(delete_row)));
         assert!(m.ends_with("| |x   | z   |"), "{m}");
         // The header row stays; so does a lone column.
-        assert_eq!(run(&at("| Tool"), |b, d| assert!(!delete_row(b, d))), at("| Tool").replace('‸', "|"));
+        assert_eq!(run(&at("| Tool"), |b| assert!(!b.op(delete_row))), at("| Tool").replace('‸', "|"));
         let one = "| a‸ |\n|---|\n| 1 |";
-        assert_eq!(run(one, |b, d| assert!(!delete_column(b, d))), one.replace('‸', "|"));
-        assert_eq!(run("text‸", |b, d| assert!(!insert_column(b, d, false))), "text|");
+        assert_eq!(run(one, |b| assert!(!b.op(delete_column))), one.replace('‸', "|"));
+        assert_eq!(run("text‸", |b| assert!(!b.op(|st| insert_column(st, false)))), "text|");
     }
 
     #[test]
     fn sections_move_past_their_siblings() {
         let doc = "# A\n\na\n\n## A1\n\nx\n\n# B‸\n\nb\n\n# C\n\nc";
-        let up = |t: &str| run(t, |b, d| assert!(move_section(b, d, true)));
-        let down = |t: &str| run(t, |b, d| assert!(move_section(b, d, false)));
+        let up = |t: &str| run(t, |b| assert!(b.op(|st| move_section(st, true))));
+        let down = |t: &str| run(t, |b| assert!(b.op(|st| move_section(st, false))));
         // A section takes its subsections along, and the caret.
         assert_eq!(up(doc), "# B|\n\nb\n\n# A\n\na\n\n## A1\n\nx\n\n# C\n\nc");
         // The last section gets a blank line to stand apart; the end keeps none.
@@ -1601,10 +1867,10 @@ mod tests {
         assert_eq!(up(&down(doc).replace('|', "‸")), doc.replace('‸', "|"));
         // Not past the parent, nor past the edges.
         let sub = "# A\n\n## A1‸\n\nx\n\n# B\n\nb";
-        assert_eq!(run(sub, |b, d| assert!(!move_section(b, d, true))), sub.replace('‸', "|"));
-        assert_eq!(run(sub, |b, d| assert!(!move_section(b, d, false))), sub.replace('‸', "|"));
+        assert_eq!(run(sub, |b| assert!(!b.op(|st| move_section(st, true)))), sub.replace('‸', "|"));
+        assert_eq!(run(sub, |b| assert!(!b.op(|st| move_section(st, false)))), sub.replace('‸', "|"));
         let top = "Intro‸\n\n# A\n\na";
-        assert_eq!(run(top, |b, d| assert!(!move_section(b, d, false))), top.replace('‸', "|"));
+        assert_eq!(run(top, |b| assert!(!b.op(|st| move_section(st, false)))), top.replace('‸', "|"));
         // A heading-like line in code is not a heading.
         let code = "# A\n\n```\n# not\n```\n\n# B‸\n";
         assert_eq!(up(code), "# B|\n\n# A\n\n```\n# not\n```\n");
@@ -1619,8 +1885,8 @@ mod tests {
         let src = "Intro\n\n# A\n\na\n\n## A1\n\nx\n\n# B\n\nb\n\n# C\n\nc\n";
         let at = |h: &str| src.find(h).unwrap();
         let drop = |from: usize, to: usize| {
-            let mut buf = Buffer::new(src.to_owned());
-            let ok = move_section_to(&mut buf, rinc::analyze(src).document(), from, to);
+            let mut buf = Ed::new(src.to_owned());
+            let ok = buf.op(|st| move_section_to(st, from, to));
             let mut out = buf.text().to_owned();
             if ok {
                 out.insert(buf.selection().head, '|');
@@ -1634,8 +1900,8 @@ mod tests {
         // A subsection into another section.
         assert_eq!(drop(at("## A1"), at("# C")), "Intro\n\n# A\n\na\n\n# B\n\nb\n\n|## A1\n\nx\n\n# C\n\nc\n");
         // A document without a final newline keeps it that way.
-        let mut buf = Buffer::new("# A\n\na\n\n# B\n\nb".to_owned());
-        assert!(move_section_to(&mut buf, rinc::analyze("# A\n\na\n\n# B\n\nb").document(), 8, 0));
+        let mut buf = Ed::new("# A\n\na\n\n# B\n\nb".to_owned());
+        assert!(buf.op(|st| move_section_to(st, 8, 0)));
         assert_eq!(buf.text(), "# B\n\nb\n\n# A\n\na");
         // Into itself, onto itself, or from no heading: nothing.
         for (from, to) in [(at("# A"), at("## A1")), (at("# B"), at("# B")), (at("# B"), at("# C")), (0, at("# C"))] {
@@ -1645,15 +1911,15 @@ mod tests {
 
     #[test]
     fn lines_move_up_and_down() {
-        let up = |t: &str| run(t, |b, _| assert!(move_lines(b, true)));
-        let down = |t: &str| run(t, |b, _| assert!(move_lines(b, false)));
+        let up = |t: &str| run(t, |b| assert!(b.op(|st| move_lines(st, true))));
+        let down = |t: &str| run(t, |b| assert!(b.op(|st| move_lines(st, false))));
         assert_eq!(up("- a\n- b‸b\n- c"), "- b|b\n- a\n- c");
         assert_eq!(down("- a‸\n- b\n- c"), "- b\n- a|\n- c");
         assert_eq!(down("| x |\n|‸ 1 |\n| 2 |"), "| x |\n| 2 |\n|| 1 |");
         // A selection moves whole, and stays selected.
-        let mut buf = Buffer::new("one\ntwo\nthree\nfour".to_owned());
+        let mut buf = Ed::new("one\ntwo\nthree\nfour".to_owned());
         buf.set_selection(Selection::new(5, 10));
-        assert!(move_lines(&mut buf, false));
+        assert!(buf.op(|st| move_lines(st, false)));
         assert_eq!((buf.text(), buf.selection().range()), ("one\nfour\ntwo\nthree", 10..15));
         // Ending at the next line's start, it keeps ending at a line start,
         // never past the text or inside a letter (once a crash).
@@ -1662,22 +1928,22 @@ mod tests {
             ("one\n…two", false, (0, 4), "…two\none", 7..10),
             ("one\ntwo\nthree", true, (4, 8), "two\none\nthree", 0..4),
         ] {
-            let mut buf = Buffer::new(text.to_owned());
+            let mut buf = Ed::new(text.to_owned());
             buf.set_selection(Selection::new(a, h));
-            assert!(move_lines(&mut buf, up));
+            assert!(buf.op(|st| move_lines(st, up)));
             assert_eq!((buf.text(), buf.selection().range()), (moved, sel), "{text:?}");
         }
         // Table headers stay put; body rows move among themselves.
         let table = "| h |\n|---|\n| 1 |\n| 2 |";
-        assert_eq!(run("| h‸ |\n|---|\n| 1 |", |b, _| assert!(!move_lines(b, false))), "| h| |\n|---|\n| 1 |");
-        assert_eq!(run("| h |\n|:-:|\n| 1‸ |", |b, _| assert!(!move_lines(b, true))), "| h |\n|:-:|\n| 1| |");
-        assert_eq!(run("| h |\n|-‸--|\n| 1 |", |b, _| assert!(!move_lines(b, false))), "| h |\n|-|--|\n| 1 |");
+        assert_eq!(run("| h‸ |\n|---|\n| 1 |", |b| assert!(!b.op(|st| move_lines(st, false)))), "| h| |\n|---|\n| 1 |");
+        assert_eq!(run("| h |\n|:-:|\n| 1‸ |", |b| assert!(!b.op(|st| move_lines(st, true)))), "| h |\n|:-:|\n| 1| |");
+        assert_eq!(run("| h |\n|-‸--|\n| 1 |", |b| assert!(!b.op(|st| move_lines(st, false)))), "| h |\n|-|--|\n| 1 |");
         assert_eq!(down(&table.replace("| 1 |", "| 1‸ |")), "| h |\n|---|\n| 2 |\n| 1| |");
         // A rule is not a table line.
         assert_eq!(up("a\n---\nb‸"), "a\nb|\n---");
         // Nothing above the first line or below the last.
-        assert_eq!(run("a‸\nb", |b, _| assert!(!move_lines(b, true))), "a|\nb");
-        assert_eq!(run("a\nb‸", |b, _| assert!(!move_lines(b, false))), "a\nb|");
+        assert_eq!(run("a‸\nb", |b| assert!(!b.op(|st| move_lines(st, true)))), "a|\nb");
+        assert_eq!(run("a\nb‸", |b| assert!(!b.op(|st| move_lines(st, false)))), "a\nb|");
     }
 
     #[test]
@@ -1726,28 +1992,28 @@ mod tests {
 
     #[test]
     fn brackets_wrap_a_selection() {
-        let mut buf = Buffer::new("a word here".to_owned());
+        let mut buf = Ed::new("a word here".to_owned());
         buf.set_selection(Selection::new(2, 6));
-        assert!(type_bracket(&mut buf, "["));
+        assert!(buf.op(|st| type_bracket(st, "[")));
         assert_eq!((buf.text(), buf.selection().range()), ("a [word] here", 3..7));
         // Markers too: twice makes bold.
-        assert!(type_bracket(&mut buf, "*") && type_bracket(&mut buf, "*"));
+        assert!(buf.op(|st| type_bracket(st, "*")) && buf.op(|st| type_bracket(st, "*")));
         assert_eq!((buf.text(), buf.selection().range()), ("a [**word**] here", 5..9));
         // `_` marks nothing in Rin: it is typed over the selection.
-        assert!(!type_bracket(&mut buf, "_"));
+        assert!(!buf.op(|st| type_bracket(st, "_")));
         // Not with nothing selected, nor over lines.
         buf.set_selection(Selection::caret(0));
-        assert!(!type_bracket(&mut buf, "="));
-        buf = Buffer::new("a\nb".to_owned());
+        assert!(!buf.op(|st| type_bracket(st, "=")));
+        buf = Ed::new("a\nb".to_owned());
         buf.set_selection(Selection::new(0, 3));
-        assert!(!type_bracket(&mut buf, "`"));
+        assert!(!buf.op(|st| type_bracket(st, "`")));
     }
 
     #[test]
     fn backspace_removes_an_empty_pair() {
         let del = |t: &str| {
-            run(t, |b, _| {
-                if !delete_pair(b) {
+            run(t, |b| {
+                if !b.op(delete_pair) {
                     b.delete_backward();
                 }
             })
@@ -1758,7 +2024,7 @@ mod tests {
     }
 
     fn shift_enter(t: &str) -> String {
-        run(t, |b, d| newline(b, d, true))
+        run(t, |b| b.op(|st| newline(st, true)))
     }
 
     #[test]
@@ -1809,8 +2075,8 @@ mod tests {
     #[test]
     fn dragging_text_moves_it() {
         let drop = |src: &str, from: Range<usize>, to: usize, copy: bool| {
-            let mut b = Buffer::new(src);
-            move_text(&mut b, rinc::analyze(src).document(), from, to, copy);
+            let mut b = Ed::new(src);
+            b.op(|st| move_text(st, from, to, copy));
             let sel = b.selection().range();
             format!("{}[{}]{}", &b.text()[..sel.start], &b.text()[sel.clone()], &b.text()[sel.end..])
         };
@@ -1833,8 +2099,8 @@ mod tests {
     #[test]
     fn text_dropped_from_elsewhere_is_spaced_from_words() {
         let drop = |src: &str, to: usize, text: &str| {
-            let mut b = Buffer::new(src);
-            drop_text(&mut b, to, text);
+            let mut b = Ed::new(src);
+            b.op(|st| drop_text(st, to, text));
             let sel = b.selection().range();
             format!("{}[{}]{}", &b.text()[..sel.start], &b.text()[sel.clone()], &b.text()[sel.end..])
         };
@@ -1848,7 +2114,13 @@ mod tests {
     fn kill_line_deletes_to_the_end_of_the_line() {
         let k = |t: &str| {
             let mut killed = String::new();
-            let text = run(t, |b, d| killed = kill_line(b, d));
+            let text = run(t, |b| {
+                b.op(|st| {
+                    let (edit, k) = kill_line(st);
+                    killed = k;
+                    edit
+                })
+            });
             (text, killed)
         };
         assert_eq!(k("ab‸ **cd** ef\nnext"), ("ab|\nnext".into(), " **cd** ef".into()));
@@ -1892,7 +2164,7 @@ mod tests {
 
     #[test]
     fn shift_enter_in_a_table_cell_does_nothing() {
-        let soft = |t: &str| run(t, |b, d| newline(b, d, true));
+        let soft = |t: &str| run(t, |b| b.op(|st| newline(st, true)));
         assert_eq!(soft("| a | b |\n|---|---|\n| one‸ two | |"), "| a | b |\n|---|---|\n| one| two | |");
     }
 
@@ -1928,92 +2200,92 @@ mod tests {
 
     #[test]
     fn tab_indents_list_items() {
-        assert_eq!(run("- a\n- b|", |b, d| assert!(indent(b, d, false))), "- a\n  - b|");
-        assert_eq!(run("- a\n  - b|", |b, d| assert!(indent(b, d, true))), "- a\n- b|");
-        assert_eq!(run("1. a\n2. b|", |b, d| assert!(indent(b, d, false))), "1. a\n   2. b|");
-        assert_eq!(run("[- a\n- b]", |b, d| assert!(indent(b, d, false))), "  [- a\n  - b]");
+        assert_eq!(run("- a\n- b|", |b| assert!(b.op(|st| indent(st, false)))), "- a\n  - b|");
+        assert_eq!(run("- a\n  - b|", |b| assert!(b.op(|st| indent(st, true)))), "- a\n- b|");
+        assert_eq!(run("1. a\n2. b|", |b| assert!(b.op(|st| indent(st, false)))), "1. a\n   2. b|");
+        assert_eq!(run("[- a\n- b]", |b| assert!(b.op(|st| indent(st, false)))), "  [- a\n  - b]");
     }
 
     #[test]
     fn tab_in_code_inserts_spaces() {
-        assert_eq!(run("```\n|x\n```", |b, d| assert!(indent(b, d, false))), "```\n    |x\n```");
+        assert_eq!(run("```\n|x\n```", |b| assert!(b.op(|st| indent(st, false)))), "```\n    |x\n```");
         // Shift+Tab: a selection ending in the spaces taken off its line stays
         // at that line's start, not back in the line above (once inside its
         // "é", a crash).
-        let back = |t: &str| run(t, |b, d| assert!(indent(b, d, true)));
+        let back = |t: &str| run(t, |b| assert!(b.op(|st| indent(st, true))));
         assert_eq!(back("```\n    [aé\n  ] b\n```"), "```\n[aé\n]b\n```");
         assert_eq!(back("```\n    a[é\n      b]\n```"), "```\na[é\n  b]\n```");
     }
 
     #[test]
     fn tab_elsewhere_does_nothing() {
-        assert_eq!(run("para|", |b, d| assert!(!indent(b, d, false))), "para|");
+        assert_eq!(run("para|", |b| assert!(!b.op(|st| indent(st, false)))), "para|");
     }
 
     #[test]
     fn toggle_wrap_wraps_and_unwraps() {
-        assert_eq!(run("a [b] c", |b, _| toggle_wrap(b, "**", "**")), "a **[b]** c");
-        assert_eq!(run("a **[b]** c", |b, _| toggle_wrap(b, "**", "**")), "a [b] c");
-        assert_eq!(run("a [**b**] c", |b, _| toggle_wrap(b, "**", "**")), "a [b] c");
-        assert_eq!(run("a | c", |b, _| toggle_wrap(b, "*", "*")), "a *|* c");
+        assert_eq!(run("a [b] c", |b| b.op(|st| toggle_wrap(st, "**", "**"))), "a **[b]** c");
+        assert_eq!(run("a **[b]** c", |b| b.op(|st| toggle_wrap(st, "**", "**"))), "a [b] c");
+        assert_eq!(run("a [**b**] c", |b| b.op(|st| toggle_wrap(st, "**", "**"))), "a [b] c");
+        assert_eq!(run("a | c", |b| b.op(|st| toggle_wrap(st, "*", "*"))), "a *|* c");
     }
 
     #[test]
     fn wrap_is_one_undo_step() {
-        let mut buf = Buffer::new("ab");
+        let mut buf = Ed::new("ab");
         buf.set_selection(Selection::new(0, 2));
-        toggle_wrap(&mut buf, "**", "**");
+        buf.op(|st| toggle_wrap(st, "**", "**"));
         buf.undo();
         assert_eq!(buf.text(), "ab");
     }
 
     #[test]
     fn colors_selection() {
-        assert_eq!(run("[hot]", |b, _| color(b, Color::rgb(255, 0, 0), false)), "{#ff0000}[hot]{/}");
-        assert_eq!(run("[hot]", |b, _| color(b, Color::rgb(255, 255, 0), true)), "{bg:#ffff00}[hot]{/}");
+        assert_eq!(run("[hot]", |b| b.op(|st| color(st, Color::rgb(255, 0, 0), false))), "{#ff0000}[hot]{/}");
+        assert_eq!(run("[hot]", |b| b.op(|st| color(st, Color::rgb(255, 255, 0), true))), "{bg:#ffff00}[hot]{/}");
     }
 
     #[test]
     fn links() {
-        assert_eq!(run("[site]", |b, _| link(b)), "[site](|)");
+        assert_eq!(run("[site]", |b| b.op(link)), "[site](|)");
     }
 
     #[test]
     fn headings() {
-        assert_eq!(run("tit|le", |b, _| set_heading(b, 2)), "## tit|le");
-        assert_eq!(run("## tit|le", |b, _| set_heading(b, 1)), "# tit|le");
-        assert_eq!(run("## tit|le", |b, _| set_heading(b, 0)), "tit|le");
-        assert_eq!(run("a\n#| b", |b, _| set_heading(b, 3)), "a\n### |b");
-        assert_eq!(run("tit|le", |b, _| shift_heading(b, true)), "###### tit|le");
-        assert_eq!(run("## tit|le", |b, _| shift_heading(b, true)), "# tit|le");
-        assert_eq!(run("# tit|le", |b, _| shift_heading(b, true)), "# tit|le");
-        assert_eq!(run("## tit|le", |b, _| shift_heading(b, false)), "### tit|le");
-        assert_eq!(run("###### tit|le", |b, _| shift_heading(b, false)), "tit|le");
+        assert_eq!(run("tit|le", |b| b.op(|st| set_heading(st, 2))), "## tit|le");
+        assert_eq!(run("## tit|le", |b| b.op(|st| set_heading(st, 1))), "# tit|le");
+        assert_eq!(run("## tit|le", |b| b.op(|st| set_heading(st, 0))), "tit|le");
+        assert_eq!(run("a\n#| b", |b| b.op(|st| set_heading(st, 3))), "a\n### |b");
+        assert_eq!(run("tit|le", |b| b.op(|st| shift_heading(st, true))), "###### tit|le");
+        assert_eq!(run("## tit|le", |b| b.op(|st| shift_heading(st, true))), "# tit|le");
+        assert_eq!(run("# tit|le", |b| b.op(|st| shift_heading(st, true))), "# tit|le");
+        assert_eq!(run("## tit|le", |b| b.op(|st| shift_heading(st, false))), "### tit|le");
+        assert_eq!(run("###### tit|le", |b| b.op(|st| shift_heading(st, false))), "tit|le");
         // A rule after text is a rule, not an underline.
-        assert_eq!(run("tit|le\n---", |b, _| set_heading(b, 2)), "## tit|le\n---");
-        assert_eq!(run("tit|le", |b, _| shift_heading(b, false)), "tit|le");
-        assert_eq!(run("#hashtag| here", |b, _| shift_heading(b, true)), "###### #hashtag| here");
+        assert_eq!(run("tit|le\n---", |b| b.op(|st| set_heading(st, 2))), "## tit|le\n---");
+        assert_eq!(run("tit|le", |b| b.op(|st| shift_heading(st, false))), "tit|le");
+        assert_eq!(run("#hashtag| here", |b| b.op(|st| shift_heading(st, true))), "###### #hashtag| here");
     }
 
     #[test]
     fn clears_formatting() {
-        let clear = |t: &str| run(t, clear_formatting);
+        let clear = |t: &str| run(t, |b| b.op(clear_formatting));
         assert_eq!(clear("a **b‸old** c"), "a b|old c");
         assert_eq!(clear("[**bold** and *it*] ==hi=="), "[bold and it] ==hi==");
         // Nested styles all go; a link and a formula stay.
         assert_eq!(clear("‸x **a *b* ~~c~~** y"), "|x **a *b* ~~c~~** y");
         assert_eq!(
-            run("x **a *b* ~~c~~**‸ y", |b, d| {
+            run("x **a *b* ~~c~~**‸ y", |b| {
                 b.set_selection(Selection::new(0, 17));
-                clear_formatting(b, d)
+                b.op(clear_formatting)
             }),
             "[x a b c] y"
         );
         assert_eq!(clear("H~2~O, m^2^, {red}r‸ed{/}"), "H~2~O, m^2^, r|ed");
         assert_eq!(
-            run("~~see [the *docs*](u) and $x^2$~~ end‸", |b, d| {
+            run("~~see [the *docs*](u) and $x^2$~~ end‸", |b| {
                 b.set_selection(Selection::new(0, 33));
-                clear_formatting(b, d)
+                b.op(clear_formatting)
             }),
             "[see [the docs](u) and $x^2$] end"
         );
@@ -2041,7 +2313,7 @@ mod tests {
 
     #[test]
     fn line_markers_toggle() {
-        let mark = |t: &str, m| run(t, |b, _| toggle_line_marker(b, m));
+        let mark = |t: &str, m| run(t, |b| b.op(|st| toggle_line_marker(st, m)));
         assert_eq!(mark("tit|le", LineMarker::Bullet), "- tit|le");
         assert_eq!(mark("- tit|le", LineMarker::Bullet), "tit|le");
         assert_eq!(mark("[one\ntwo]\nthree", LineMarker::Numbered), "1. [one\n2. two]\nthree");
@@ -2064,7 +2336,7 @@ mod tests {
 
     #[test]
     fn inserts_blocks_after_the_current_one() {
-        let img = |t: &str| run(t, |b, d| insert_block(b, d, "IMG"));
+        let img = |t: &str| run(t, |b| b.op(|st| insert_block(st, "IMG")));
         assert_eq!(img("|"), "IMG|");
         assert_eq!(img("a|b"), "ab\n\nIMG|");
         assert_eq!(img("first\n\nsec|ond\n\nthird"), "first\n\nsecond\n\nIMG|\n\nthird");
@@ -2074,7 +2346,7 @@ mod tests {
 
     #[test]
     fn inserts_blocks_on_a_blank_line() {
-        let img = |t: &str| run(t, |b, d| insert_block(b, d, "IMG"));
+        let img = |t: &str| run(t, |b| b.op(|st| insert_block(st, "IMG")));
         assert_eq!(img("para\n\n|"), "para\n\nIMG|");
         assert_eq!(img("para\n|\nnext"), "para\n\nIMG|\n\nnext");
         assert_eq!(img("para\n\n  |\n\nnext"), "para\n\nIMG|\n\nnext");
@@ -2084,13 +2356,13 @@ mod tests {
 
     #[test]
     fn paste_normalizes_newlines() {
-        assert_eq!(run("a|", |b, _| paste(b, "x\r\ny")), "ax\ny|");
+        assert_eq!(run("a|", |b| b.op(|st| paste(st, "x\r\ny"))), "ax\ny|");
     }
 
     #[test]
     fn tab_walks_table_cells() {
-        let tab = |b: &mut Buffer, d: &Document| assert!(indent(b, d, false));
-        let back = |b: &mut Buffer, d: &Document| assert!(indent(b, d, true));
+        let tab = |b: &mut Ed| assert!(b.op(|st| indent(st, false)));
+        let back = |b: &mut Ed| assert!(b.op(|st| indent(st, true)));
         let t = "| a‸ | bb |\n|---|---|\n| 1 |  |";
         assert_eq!(run(t, tab), "| a | [bb] |\n|---|---|\n| 1 |  |");
         assert_eq!(run("| a | b‸b |\n|---|---|\n| 1 |  |", tab), "| a | bb |\n|---|---|\n| [1] |  |");
@@ -2101,7 +2373,7 @@ mod tests {
 
     #[test]
     fn tab_past_the_last_cell_adds_a_row() {
-        let tab = |b: &mut Buffer, d: &Document| assert!(indent(b, d, false));
+        let tab = |b: &mut Ed| assert!(b.op(|st| indent(st, false)));
         assert_eq!(
             run("| a | b |\n|---|---|\n| 1 | 2‸ |\n: Cap", tab),
             "| a | b |\n|---|---|\n| 1 | 2 |\n| | |  |\n: Cap"
@@ -2110,26 +2382,26 @@ mod tests {
 
     #[test]
     fn pasting_a_url_over_text_links_it() {
-        let paste_url = |b: &mut Buffer, _: &Document| paste(b, " https://example.com/a?b=1\n");
+        let paste_url = |b: &mut Ed| b.op(|st| paste(st, " https://example.com/a?b=1\n"));
         assert_eq!(run("See [the report] now", paste_url), "See [the report](https://example.com/a?b=1)| now");
-        assert_eq!(run("Mail [me]", |b, _| paste(b, "mailto:a@b.c")), "Mail [me](mailto:a@b.c)|");
+        assert_eq!(run("Mail [me]", |b| b.op(|st| paste(st, "mailto:a@b.c"))), "Mail [me](mailto:a@b.c)|");
         // No selection, several words or a line break: plain paste.
-        assert_eq!(run("Go |", |b, _| paste(b, "https://x.io")), "Go https://x.io|");
-        assert_eq!(run("[a]", |b, _| paste(b, "see https://x.io")), "see https://x.io|");
-        assert_eq!(run("[a\nb]", |b, _| paste(b, "https://x.io")), "https://x.io|");
-        assert_eq!(run("[a]", |b, _| paste(b, "https://")), "https://|");
+        assert_eq!(run("Go |", |b| b.op(|st| paste(st, "https://x.io"))), "Go https://x.io|");
+        assert_eq!(run("[a]", |b| b.op(|st| paste(st, "see https://x.io"))), "see https://x.io|");
+        assert_eq!(run("[a\nb]", |b| b.op(|st| paste(st, "https://x.io"))), "https://x.io|");
+        assert_eq!(run("[a]", |b| b.op(|st| paste(st, "https://"))), "https://|");
     }
 
     #[test]
     fn document_info_adds_or_finds_front_matter() {
-        let info = |b: &mut Buffer, d: &Document| document_info(b, d, "2026-11-27");
+        let info = |b: &mut Ed| b.op(|st| document_info(st, "2026-11-27"));
         assert_eq!(run("# Report|", info), "---\ntitle: |\nauthor: \ndate: 2026-11-27\n---\n\n# Report");
         assert_eq!(run("|", info), "---\ntitle: |\nauthor: \ndate: 2026-11-27\n---\n");
         assert_eq!(run("---\ntitle: Plan\n---\n\nText|", info), "---\ntitle: [Plan]\n---\n\nText");
         assert_eq!(run("---\ntoc: true\n---\nText|", info), "---|\ntoc: true\n---\nText");
         // The result is front matter the parser reads.
-        let mut buf = Buffer::new("Text");
-        document_info(&mut buf, rinc::analyze("Text").document(), "2026-11-27");
+        let mut buf = Ed::new("Text");
+        buf.op(|st| document_info(st, "2026-11-27"));
         let analysis = rinc::analyze(buf.text());
         let doc = analysis.document();
         assert_eq!(doc.front_matter.as_ref().unwrap().get("date"), Some("2026-11-27"));
@@ -2209,30 +2481,26 @@ mod tests {
 
     #[test]
     fn footnotes_take_the_next_number() {
-        assert_eq!(run("Claim|.\n", |b, _| insert_footnote(b)), "Claim[^1].\n\n[^1]: |");
+        assert_eq!(run("Claim|.\n", |b| b.op(insert_footnote)), "Claim[^1].\n\n[^1]: |");
         assert_eq!(
-            run("A[^1] B|\n\n[^1]: one\n[^note]: x\n", |b, _| insert_footnote(b)),
+            run("A[^1] B|\n\n[^1]: one\n[^note]: x\n", |b| b.op(insert_footnote)),
             "A[^1] B[^2]\n\n[^1]: one\n[^note]: x\n\n[^2]: |"
         );
-        assert_eq!(run("[word]", |b, _| insert_footnote(b)), "word[^1]\n\n[^1]: |");
+        assert_eq!(run("[word]", |b| b.op(insert_footnote)), "word[^1]\n\n[^1]: |");
     }
 
     #[test]
     fn inserted_blocks_can_select_inside() {
-        let mut buf = Buffer::new("Intro|");
+        let mut buf = Ed::new("Intro|");
         buf.set_selection(Selection::caret(5));
-        let analysis = rinc::analyze(buf.text());
-        let doc = analysis.document();
-        insert_block_selecting(&mut buf, doc, "$$\nx\n$$", 3..4);
+        buf.op(|st| insert_block_selecting(st, "$$\nx\n$$", 3..4));
         assert_eq!(show(&buf), "Intro|\n\n$$\n[x]\n$$");
     }
 
     fn format(src: &str, caret: usize) -> (bool, String, usize) {
-        let mut buf = Buffer::new(src);
+        let mut buf = Ed::new(src);
         buf.set_selection(Selection::caret(caret));
-        let analysis = rinc::analyze(buf.text());
-        let doc = analysis.document();
-        let ok = format_table(&mut buf, doc);
+        let ok = buf.op(format_table);
         (ok, buf.text().to_owned(), buf.selection().head)
     }
 
@@ -2248,9 +2516,9 @@ mod tests {
         );
         assert_eq!(&text[at - 2..at + 4], "Theirs", "the caret stays in its cell");
         // Already formatted: nothing to undo.
-        let mut buf = Buffer::new(text.clone());
+        let mut buf = Ed::new(text.clone());
         buf.set_selection(Selection::caret(at));
-        assert!(format_table(&mut buf, rinc::analyze(text.as_str()).document()));
+        assert!(buf.op(format_table));
         assert!(!buf.can_undo());
     }
 
@@ -2279,5 +2547,37 @@ mod tests {
         let src = "| a | b |\n|---|---|\n| 1 | 2 | 3 |";
         assert_eq!(format(src, 0), (true, "| a   | b   |\n| --- | --- |\n| 1 | 2 | 3 |".to_owned(), 0));
         assert!(!format("text", 0).0);
+    }
+
+    #[test]
+    fn typing_and_deleting_go_by_whole_characters() {
+        let mut b = Ed::new("");
+        for c in ["h", "é", "l", "l", "o"] {
+            b.insert(c);
+        }
+        assert_eq!((b.text(), b.selection()), ("héllo", Selection::caret(6)));
+        b.set_selection(Selection::new(6, 0));
+        b.insert("hi");
+        assert_eq!((b.text(), b.selection()), ("hi", Selection::caret(2)), "typing replaces the selection");
+        let mut b = Ed::new("aé");
+        b.set_selection(Selection::caret(3));
+        b.delete_backward();
+        assert_eq!((b.text(), b.selection()), ("a", Selection::caret(1)));
+        b.delete_backward();
+        b.delete_backward();
+        assert_eq!(b.text(), "");
+        assert!(!b.op(delete_backward), "nothing before the caret");
+        let mut b = Ed::new("aéc");
+        b.set_selection(Selection::caret(1));
+        assert!(b.op(delete_forward));
+        assert_eq!((b.text(), b.selection()), ("ac", Selection::caret(1)), "the caret stays");
+        b.set_selection(Selection::caret(2));
+        assert!(!b.op(delete_forward), "nothing after it");
+        // A selection inside a character goes to its start.
+        let mut b = Ed::new("é");
+        b.set_selection(Selection::caret(1));
+        assert_eq!(b.selection(), Selection::caret(0));
+        b.set_selection(Selection::caret(9));
+        assert_eq!(b.selection(), Selection::caret(2));
     }
 }

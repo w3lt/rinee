@@ -1,7 +1,6 @@
 //! rinee-core: the document model, editing engine and PDF export. Documents
 //! are written in Rin, which rinc parses.
 
-pub mod buffer;
 pub mod cite;
 pub mod color;
 pub mod diagnostics;
@@ -24,9 +23,9 @@ pub mod sources;
 pub mod starters;
 pub mod templates;
 
-pub use buffer::{Buffer, EditKind, Selection};
 pub use diagnostics::{Diagnostic, Severity};
 pub use rinc;
+pub use session::{EditKind, Selection};
 
 /// A document showing Rin, for the Help menu.
 pub const GUIDE: &str = include_str!("guide.rin");

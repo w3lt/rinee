@@ -17,8 +17,42 @@ use std::sync::Arc;
 
 use rinc::Analysis;
 
-pub use crate::buffer::{EditKind, Selection};
 use crate::diagnostics::Diagnostic;
+
+/// A selection: `anchor` stays put while `head` moves with the caret.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Selection {
+    pub anchor: usize,
+    pub head: usize,
+}
+
+impl Selection {
+    pub fn caret(pos: usize) -> Self {
+        Self { anchor: pos, head: pos }
+    }
+
+    pub fn new(anchor: usize, head: usize) -> Self {
+        Self { anchor, head }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.anchor == self.head
+    }
+
+    pub fn range(&self) -> Range<usize> {
+        self.anchor.min(self.head)..self.anchor.max(self.head)
+    }
+}
+
+/// What kind of user action produced a change; consecutive changes of the
+/// same kind at adjacent positions are merged into one undo step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditKind {
+    Typing,
+    Deleting,
+    /// Never merged (paste, formatting commands, newlines, ...).
+    Other,
+}
 
 /// Which session: opening a document starts a new one, with an id from a
 /// counter the app owns, so a revision count starting again at 0 is never
@@ -182,6 +216,14 @@ pub enum Intent {
     At { after: Selection },
     Keeping,
     Placing { after: Selection },
+}
+
+/// What an editing operation returns: its change, and the kind of edit it
+/// is, which decides whether it joins the undo step before it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edit {
+    pub change: Change,
+    pub kind: EditKind,
 }
 
 /// Replacements of one version's text, bound to the state they were made

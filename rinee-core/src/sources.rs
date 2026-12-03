@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use rinc::Diagnostic;
 
-use crate::buffer::{Buffer, EditKind, Selection};
+use crate::session::{Change, Edit, EditKind, Replace, State};
 use rinc::Analysis;
 use rinc::ast::{BlockKind, Document, plain_text};
 
@@ -88,18 +88,11 @@ pub fn removal(src: &str, span: Range<usize>) -> Range<usize> {
     span.start..end
 }
 
-/// Makes `edit` as one undoable change, the selection kept where it was
-/// in the text around it (at the edit's start, if it was inside).
-pub fn apply(buf: &mut Buffer, (range, text): (Range<usize>, String)) {
-    let map = |pos: usize| match pos {
-        p if p <= range.start => p,
-        p if p >= range.end => p - range.len() + text.len(),
-        _ => range.start,
-    };
-    let sel = buf.selection();
-    let after = Selection::new(map(sel.anchor), map(sel.head));
-    buf.replace_with_selection(range.clone(), &text, after, EditKind::Other);
-    buf.break_undo_group();
+/// `edit` as one undoable change that keeps the selection: it is mapped
+/// through the edit when committed.
+pub fn apply(st: &State, (range, text): (Range<usize>, String)) -> Option<Edit> {
+    let change = Change::keeping(st, vec![Replace { range, text }]).ok()?;
+    Some(Edit { change, kind: EditKind::Other })
 }
 
 #[cfg(test)]
@@ -136,18 +129,24 @@ mod tests {
 
     #[test]
     fn an_edit_keeps_the_selection_where_it_was() {
-        let mut buf = Buffer::new("@source(a, type=book, title=\"A\")\n\nText here.");
-        buf.set_selection(Selection::new(37, 41));
-        apply(&mut buf, (8..9, "alpha".to_owned()));
-        assert_eq!(buf.text(), "@source(alpha, type=book, title=\"A\")\n\nText here.");
-        assert_eq!(buf.selection(), Selection::new(41, 45));
-        apply(&mut buf, (0..10, String::new()));
-        assert_eq!(buf.selection(), Selection::new(31, 35));
-        buf.set_selection(Selection::caret(3));
-        apply(&mut buf, (0..5, "x".to_owned()));
-        assert_eq!(buf.selection(), Selection::caret(0));
-        buf.undo();
-        assert_eq!(buf.text(), "pha, type=book, title=\"A\")\n\nText here.");
+        use crate::session::{Selection, Session, SessionId};
+        let mut s = Session::new(SessionId(1), "@source(a, type=book, title=\"A\")\n\nText here.".to_owned());
+        let apply = |s: &mut Session, edit: (Range<usize>, String)| {
+            let e = apply(&s.state(), edit).unwrap();
+            s.commit(e.change, e.kind).unwrap();
+        };
+        s.set_selection(Selection::new(37, 41));
+        apply(&mut s, (8..9, "alpha".to_owned()));
+        assert_eq!(s.state().text(), "@source(alpha, type=book, title=\"A\")\n\nText here.");
+        assert_eq!(s.state().selection(), Selection::new(41, 45));
+        apply(&mut s, (0..10, String::new()));
+        assert_eq!(s.state().selection(), Selection::new(31, 35));
+        // Inside what is replaced: to the end of what replaces it.
+        s.set_selection(Selection::caret(3));
+        apply(&mut s, (0..5, "x".to_owned()));
+        assert_eq!(s.state().selection(), Selection::caret(1));
+        s.undo();
+        assert_eq!(s.state().text(), "pha, type=book, title=\"A\")\n\nText here.");
     }
 
     #[test]
