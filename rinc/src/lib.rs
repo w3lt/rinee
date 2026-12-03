@@ -83,6 +83,7 @@ mod args;
 pub mod ast;
 mod block;
 pub mod color;
+pub mod commands;
 mod diagnostic;
 mod formulas;
 pub mod front_matter;

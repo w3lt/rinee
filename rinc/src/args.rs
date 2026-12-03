@@ -15,6 +15,7 @@
 //! What a command makes of its arguments is up to it.
 
 use crate::ast::{Arg, Value, ValueKind};
+use crate::commands::{Place, Syntax};
 use crate::inline::is_label_byte;
 use crate::{Diagnostic, MAX_NESTING};
 
@@ -262,7 +263,7 @@ impl P<'_> {
         if name.is_empty() || b.get(open) != Some(&b'(') {
             return Err(Diagnostic::error(start..open, "a call is written `@name(…)`"));
         }
-        if name == "format" {
+        if crate::commands::command(name).is_some_and(|c| c.place == Place::Field && c.syntax == Syntax::Text) {
             let Some(close) = format_close(self.t, open) else {
                 return Err(Diagnostic::error(start..open + 1, "`@format(` isn't closed"));
             };

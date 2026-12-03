@@ -12,10 +12,8 @@
 
 use crate::ast::{Arg, Cited, Inline, InlineKind, Span, Value, ValueKind, plain_text};
 use crate::color::Color;
+use crate::commands::{Place, Syntax};
 use crate::{Diagnostic, MAX_NESTING};
-
-/// The commands text may hold, as they are written.
-const COMMANDS: &str = "`@ref(label)` and `@cite(source)`";
 
 /// The inlines made of `segments` of `src`, and what is wrong in them.
 pub(crate) fn parse(src: &str, segments: &[Span]) -> (Vec<Inline>, Vec<Diagnostic>) {
@@ -518,17 +516,24 @@ impl Parser<'_> {
         }
         let open = i + 1 + b[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric()).count();
         let name = &self.v[i + 1..open];
-        let error = match (name, b.get(open)) {
-            ("ref", Some(b'(')) => return self.reference(i, open),
-            ("cite", Some(b'(')) => return self.citation(i, open),
-            ("cite", _) => Diagnostic::error(i..open, "`@cite` is written `@cite(source)`"),
-            ("ref", _) => Diagnostic::error(i..open, "`@ref` is written `@ref(label)`"),
-            ("source", _) => Diagnostic::error(i..open, "`@source(…)` is a block of its own")
-                .help("start a line with it, at the document's start"),
-            ("references", _) => Diagnostic::error(i..open, "`@references()` is a block of its own")
-                .help("write `@references()` on a line of its own, where the list goes"),
-            (_, Some(b'(')) => Diagnostic::error(i..open, format!("there is no command `@{name}`"))
-                .help(format!("text holds {COMMANDS}; write `\\@` for an at sign")),
+        // Commands of a source's fields are no commands in text.
+        let command = crate::commands::command(name).filter(|c| c.place != Place::Field);
+        let error = match (command, b.get(open)) {
+            (Some(c), Some(b'(')) if c.place == Place::Text && c.syntax == Syntax::Label => {
+                return self.reference(i, open);
+            }
+            (Some(c), Some(b'(')) if c.place == Place::Text && c.syntax == Syntax::Citations => {
+                return self.citation(i, open);
+            }
+            (Some(c), _) if c.place == Place::Text => {
+                Diagnostic::error(i..open, format!("`@{name}` is written `{}`", c.usage))
+            }
+            (Some(c), _) => {
+                let written = if c.syntax == Syntax::Nothing { "()" } else { "(…)" };
+                Diagnostic::error(i..open, format!("`@{name}{written}` is a block of its own")).help(c.placement)
+            }
+            (None, Some(b'(')) => Diagnostic::error(i..open, format!("there is no command `@{name}`"))
+                .help(format!("text holds {}; write `\\@` for an at sign", crate::commands::in_text())),
             _ => {
                 // All of what reads as a label, for the help.
                 let mut len = b[i + 1..].iter().take_while(|&&c| is_label_byte(c)).count();

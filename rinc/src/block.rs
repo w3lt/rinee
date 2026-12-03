@@ -7,6 +7,7 @@
 //! its first byte, so spans always point into the original text.
 
 use crate::ast::*;
+use crate::commands::{Syntax, line_command};
 use crate::inline;
 use crate::{Diagnostic, MAX_NESTING};
 
@@ -260,9 +261,7 @@ impl<'a> Parser<'a> {
     /// `@source(id, key=value, …)` from line `i` to the line its `)` ends,
     /// holding no blank line.
     fn source(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
-        if !lines[i].text.starts_with("@source(") {
-            return None;
-        }
+        line_command(lines[i].text).filter(|c| c.syntax == Syntax::Declaration)?;
         let last = (i..lines.len()).find(|&j| lines[j].is_blank()).unwrap_or(lines.len());
         let segments: Vec<Span> = lines[i..last].iter().map(|l| l.start..l.end()).collect();
         let text = segments.iter().map(|s| &self.src[s.clone()]).collect::<Vec<_>>().join("\n");
@@ -313,9 +312,7 @@ impl<'a> Parser<'a> {
 
     /// `@references()` alone on `line`.
     fn references(&self, line: Line<'a>) -> Option<Block> {
-        if !line.text.starts_with("@references(") {
-            return None;
-        }
+        line_command(line.text).filter(|c| c.syntax == Syntax::Nothing)?;
         if line.marker() != "@references()" {
             let d = Diagnostic::error(line.trimmed_span(), "`@references()` takes nothing, on a line of its own");
             self.report(d.help("write `@references()` where the list goes"));
@@ -475,8 +472,7 @@ impl<'a> Parser<'a> {
             && (fence(line.text).is_some()
                 || line.marker() == "$$"
                 || line.marker().starts_with(":::")
-                || line.text.starts_with("@source(")
-                || line.text.starts_with("@references(")
+                || line_command(line.text).is_some()
                 || self.heading(line).is_some()
                 || thematic_break(line).is_some()
                 || page_break(line).is_some()
