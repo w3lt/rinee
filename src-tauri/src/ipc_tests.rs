@@ -341,10 +341,10 @@ fn menu_settings_are_remembered_for_rebuilds() {
         let (tx, label) = (tx.clone(), window.label().to_owned());
         window.listen("setting", move |e| tx.send((label.clone(), e.payload().to_owned())).unwrap());
     }
-    call(&w, "set_menu_checked", json!({ "id": "toggle_focus_mode", "checked": true })).unwrap();
-    call(&other, "set_menu_checked", json!({ "id": "toggle_focus_mode", "checked": true })).unwrap();
+    call(&w, "set_menu_checked", json!({ "id": "toggle_pair_brackets", "checked": true })).unwrap();
+    call(&other, "set_menu_checked", json!({ "id": "toggle_pair_brackets", "checked": true })).unwrap();
     let got: Vec<(String, String)> = rx.try_iter().collect();
-    assert_eq!(got, [("doc-2".to_owned(), r#"{"id":"toggle_focus_mode","checked":true}"#.to_owned())]);
+    assert_eq!(got, [("doc-2".to_owned(), r#"{"id":"toggle_pair_brackets","checked":true}"#.to_owned())]);
     std::fs::remove_dir_all(dir).ok();
 }
 

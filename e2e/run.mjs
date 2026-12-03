@@ -1612,21 +1612,18 @@ try {
   }
 
   {
-    // Increase Contrast and Reduce Motion, in both themes.
+    // Increase Contrast, in both themes.
     const muted = "getComputedStyle(document.documentElement).getPropertyValue('--muted').trim()";
     const plain = await evaluate(muted);
-    await send("Emulation.setEmulatedMedia", { features: [...LIGHT, { name: "prefers-contrast", value: "more" }, { name: "prefers-reduced-motion", value: "reduce" }] });
+    await send("Emulation.setEmulatedMedia", { features: [...LIGHT, { name: "prefers-contrast", value: "more" }] });
     const light = await evaluate(muted);
     await evaluate("document.documentElement.setAttribute('data-theme', 'dark')");
     const dark = await evaluate(muted);
     await evaluate("document.documentElement.removeAttribute('data-theme')");
-    const fade = "(e => { e.classList.add('focus'); const t = getComputedStyle(e.querySelector('.b')).transitionDuration; e.classList.remove('focus'); return t; })(document.querySelector('.editor'))";
-    const still = await evaluate(fade);
     await send("Emulation.setEmulatedMedia", { features: LIGHT });
-    const fades = await evaluate(fade);
-    const ok = plain === "#8b949e" && light === "#57606a" && dark === "#adb5bd" && still === "0s" && fades === "0.2s";
+    const ok = plain === "#8b949e" && light === "#57606a" && dark === "#adb5bd";
     results.push(ok);
-    console.log(ok ? "  ok  Increase Contrast strengthens faint text; Reduce Motion stops the fade" : `FAIL  contrast/motion (${plain} ${light} ${dark} ${still} ${fades})`);
+    console.log(ok ? "  ok  Increase Contrast strengthens faint text" : `FAIL  contrast (${plain} ${light} ${dark})`);
   }
   {
     // Windows High Contrast: a toggle that is on, a picked item and
@@ -2208,27 +2205,6 @@ try {
       const shot = await send("Page.captureScreenshot", { format: "png" });
       writeFileSync(process.env.GUIDE_SHOT, Buffer.from(shot.data, "base64"));
     }
-  }
-
-  {
-    await reloadApp();
-    await load("# One\n\nTwo is being written.\n\nThree", 10);
-    await evaluate(`__listeners["menu"][0]({ payload: "toggle_focus_mode" })`);
-    await sleep(400);
-    // Blank lines between blocks are blocks of their own: look at those with text.
-    const opacity = `[...document.querySelectorAll('.editor > .b')].filter(b => b.textContent.trim()).map(b => getComputedStyle(b).opacity).join()`;
-    const on = await evaluate(opacity);
-    const menu = await evaluate("JSON.stringify(__args.set_menu_checked)");
-    if (process.env.FOCUS_SHOT) {
-      const shot = await send("Page.captureScreenshot", { format: "png" });
-      writeFileSync(process.env.FOCUS_SHOT, Buffer.from(shot.data, "base64"));
-    }
-    await evaluate(`__listeners["menu"][0]({ payload: "toggle_focus_mode" })`);
-    await sleep(400);
-    const off = await evaluate(opacity);
-    const ok = on === "0.3,1,0.3" && off === "1,1,1" && menu === '{"id":"toggle_focus_mode","checked":true}';
-    results.push(ok);
-    console.log(ok ? "  ok  focus mode fades all but the block being written" : `FAIL  focus mode (${on} / ${off} / ${menu})`);
   }
 
   {

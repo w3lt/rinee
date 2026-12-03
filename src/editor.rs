@@ -533,11 +533,6 @@ impl Editor {
         let _ = self.root.class_list().toggle_with_force("typewriter", on);
     }
 
-    /// Fades every block but the one being written, or stops doing so.
-    pub fn set_focus_mode(&self, on: bool) {
-        let _ = self.root.class_list().toggle_with_force("focus", on);
-    }
-
     /// Turns bracket pairing while typing on or off.
     pub fn set_pair_brackets(&mut self, on: bool) {
         self.pair_brackets = on;

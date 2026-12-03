@@ -137,20 +137,6 @@ body {
   padding-bottom: 50vh;
 }
 
-/* Focus mode: only the block being written stays sharp. */
-.editor.focus > .b {
-  transition: opacity 0.2s;
-}
-.editor.focus > .b:not(.on) {
-  opacity: 0.3;
-}
-/* Reduce Motion: it dims at once instead of fading. */
-@media (prefers-reduced-motion: reduce) {
-  .editor.focus > .b {
-    transition: none;
-  }
-}
-
 /* ---- reference completion ---- */
 
 .completion {
