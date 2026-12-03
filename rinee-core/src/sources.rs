@@ -169,8 +169,9 @@ mod tests {
         for src in
             ["---\ntitle: T\n---\n@source(a, type=book, title=\"A\")\n\nText.", "---\ntitle: T\n---\nText.", "# H"]
         {
+            // Valid Rin; only uncited, which is a warning.
             let analysis = rinc::analyze(after(src));
-            assert!(analysis.diagnostics().is_empty(), "{src}: {:?}", analysis.diagnostics());
+            assert!(!analysis.diagnostics().iter().any(|d| d.is_error()), "{src}: {:?}", analysis.diagnostics());
         }
     }
 

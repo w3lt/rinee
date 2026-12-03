@@ -1,8 +1,67 @@
-//! Sources' fields: each known, of its kind, and those a source needs.
+//! Sources and citations: the fields a source has and what each holds,
+//! what a citation may add, and what is wrong with a document's sources
+//! and citations.
 
-use rinc::Diagnostic;
+use crate::Diagnostic;
+use crate::ast::{Arg, BlockKind, Document, Inline, InlineKind, Source, Value, ValueKind, each_block, each_inline};
 
-use rinc::ast::{Arg, BlockKind, Document, Inline, InlineKind, Source, Value, ValueKind, each_block};
+/// What is wrong with the document's sources and citations.
+pub(crate) fn check(doc: &Document, out: &mut Vec<Diagnostic>) {
+    sources(doc, out);
+    citations(doc, out);
+}
+
+/// What a citation may add to a source: where in it, as a string.
+const LOCATORS: &[&str] = &["page", "chapter", "section"];
+
+/// Citations naming declared sources and adding only locators; sources
+/// listed once, and cited.
+fn citations(doc: &Document, out: &mut Vec<Diagnostic>) {
+    let mut sources = Vec::new();
+    let mut lists = Vec::new();
+    each_block(&doc.blocks, &mut |b| match &b.kind {
+        BlockKind::Source(s) => sources.push(s),
+        BlockKind::References => lists.push(b.span.clone()),
+        _ => {}
+    });
+    for list in lists.iter().skip(1) {
+        let d = Diagnostic::error(list.clone(), "the sources are listed already");
+        out.push(d.help("keep one `@references()`"));
+    }
+    let mut first_cite = None;
+    let mut cited: Vec<&str> = Vec::new();
+    each_inline(&doc.blocks, &mut |i| {
+        let InlineKind::Cite(items) = &i.kind else { return };
+        first_cite.get_or_insert(i.span.clone());
+        for c in items {
+            cited.push(&c.source);
+            if !sources.iter().any(|s| s.id == c.source) {
+                let d = Diagnostic::error(c.source_span.clone(), format!("no source is declared as `{}`", c.source));
+                out.push(d.help(format!(
+                    "declare it at the document's start: `@source({}, type=book, title=\"…\")`",
+                    c.source
+                )));
+            }
+            for a in &c.args {
+                let key = a.key.as_deref().unwrap_or_default();
+                if !LOCATORS.contains(&key) || !matches!(a.value.kind, ValueKind::Str(_)) {
+                    let d = Diagnostic::error(a.span.clone(), format!("a citation can't add `{key}`"));
+                    out.push(d.help("it may add `page=\"12\"`, `chapter=\"3\"` or `section=\"2.1\"`"));
+                }
+            }
+        }
+    });
+    if let Some(cite) = first_cite.filter(|_| lists.is_empty()) {
+        let d = Diagnostic::warning(cite, "the cited sources are listed nowhere");
+        out.push(d.help("write `@references()` on a line of its own, where the list goes"));
+    }
+    for s in sources {
+        if !s.id.is_empty() && !cited.contains(&s.id.as_str()) {
+            let d = Diagnostic::warning(s.id_span.clone(), format!("nothing cites the source `{}`", s.id));
+            out.push(d.help(format!("cite it with `@cite({})`, or remove it", s.id)));
+        }
+    }
+}
 
 /// What a field holds.
 #[derive(Clone, Copy, PartialEq)]
@@ -42,7 +101,9 @@ const TYPES: &[&str] = &["article", "book", "chapter", "paper", "report", "thesi
 /// The fields every source has.
 const REQUIRED: &[&str] = &["type", "title"];
 
-pub(super) fn check(doc: &Document, out: &mut Vec<Diagnostic>) {
+/// Each source declared once, with known fields of their kinds and those
+/// every source needs.
+fn sources(doc: &Document, out: &mut Vec<Diagnostic>) {
     let mut ids: Vec<&str> = Vec::new();
     each_block(&doc.blocks, &mut |b| {
         let BlockKind::Source(s) = &b.kind else { return };
@@ -147,10 +208,19 @@ fn formatted(inlines: &[Inline], out: &mut Vec<Diagnostic>) {
 #[cfg(test)]
 mod tests {
     /// The errors in `src` (nothing cites these sources: a warning each).
-    fn found(src: &str) -> Vec<(String, String)> {
-        let analysis = rinc::analyze(src);
-        let errors = super::super::check(&analysis).into_iter().filter(rinc::Diagnostic::is_error);
-        errors.map(|d| (src[d.span.clone()].to_owned(), d.message)).collect()
+    fn errors(src: &str) -> Vec<(String, String)> {
+        let analysis = crate::analyze(src);
+        let errors = analysis.diagnostics().iter().filter(|d| d.is_error());
+        errors.map(|d| (src[d.span.clone()].to_owned(), d.message.clone())).collect()
+    }
+
+    fn found(src: &str) -> Vec<(bool, String, String)> {
+        let analysis = crate::analyze(src);
+        analysis
+            .diagnostics()
+            .iter()
+            .map(|d| (d.is_error(), src[d.span.clone()].to_owned(), d.message.clone()))
+            .collect()
     }
 
     #[test]
@@ -158,14 +228,14 @@ mod tests {
         let src = "@source(knuth84, type=book, title=@format(The *TeX*book), year=1984,\n  \
                    authors=[@person(given=\"Donald\", middle=\"E.\", family=\"Knuth\"), @org(\"AMS\")],\n  \
                    publisher=\"Addison-Wesley\", pages=\"1–483\")\n\nText.";
-        assert_eq!(found(src), []);
+        assert_eq!(errors(src), []);
     }
 
     #[test]
     fn fields_are_known_and_of_their_kind() {
         let src = "@source(a, type=novel, title=\"T\", year=\"1984\", color=\"red\", publisher=@format(X))";
         assert_eq!(
-            found(src),
+            errors(src),
             [
                 ("novel".into(), "`novel` isn't a type of work".into()),
                 ("\"1984\"".into(), "`year` is a number".into()),
@@ -174,7 +244,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            found("@source(a, title=\"T\")\n@source(a, type=book)"),
+            errors("@source(a, title=\"T\")\n@source(a, type=book)"),
             [
                 ("a".into(), "the source `a` has no `type`".into()),
                 ("a".into(), "the source `a` is declared already".into()),
@@ -188,7 +258,7 @@ mod tests {
         let src = "@source(a, type=book, title=@format(See @ref(x)),\n  \
                    authors=[@person(given=\"A\"), @person(family=\"B\", nick=\"b\"), @org(name=\"C\"), \"D\"])";
         assert_eq!(
-            found(src),
+            errors(src),
             [
                 ("@ref(x)".into(), "a source's text refers to nothing".into()),
                 ("@person(given=\"A\")".into(), "a person has a `family` name".into()),
@@ -197,5 +267,33 @@ mod tests {
                 ("\"D\"".into(), "a name is `@person(…)` or `@org(…)`".into()),
             ]
         );
+    }
+    #[test]
+    fn a_citation_names_a_declared_source() {
+        let src = "@source(a, type=book, title=\"A\")\n@source(b, type=book, title=\"B\")\n\n\
+                   As @cite(a, page=\"12\"; c, chapter=\"3\", line=\"4\", section=5) shows.\n\n@references()";
+        assert_eq!(
+            found(src),
+            [
+                (false, "b".into(), "nothing cites the source `b`".into()),
+                (true, "c".into(), "no source is declared as `c`".into()),
+                (true, "line=\"4\"".into(), "a citation can't add `line`".into()),
+                (true, "section=5".into(), "a citation can't add `section`".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_source_is_cited_from_anywhere() {
+        let src = "@source(a, type=book, title=\"A\")\n\n- Item @cite(a).\n\n@references()";
+        assert_eq!(found(src), []);
+    }
+
+    #[test]
+    fn the_sources_are_listed_once() {
+        let src = "@source(a, type=book, title=\"A\")\n\nAs @cite(a) shows.";
+        assert_eq!(found(src), [(false, "@cite(a)".into(), "the cited sources are listed nowhere".into())]);
+        let src = "@source(a, type=book, title=\"A\")\n\nAs @cite(a) shows.\n\n@references()\n\n@references()";
+        assert_eq!(found(src), [(true, "@references()".into(), "the sources are listed already".into())]);
     }
 }
