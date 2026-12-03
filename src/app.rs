@@ -49,6 +49,10 @@ struct Ui {
     find: Find,
     outline_open: RwSignal<bool>,
     sources_open: RwSignal<bool>,
+    /// The source being edited in the Sources pane (`Some(None)` for a new
+    /// one), and its declaration as edited so far.
+    source_editing: RwSignal<Option<Option<String>>>,
+    source_text: RwSignal<String>,
     files_open: RwSignal<bool>,
     /// What the Files panel shows.
     files: RwSignal<FileTree>,
@@ -453,6 +457,18 @@ fn reveal_current(nav: &str) {
     } else if at.bottom() > box_.bottom() {
         el.scroll_into_view_with_bool(false);
     }
+}
+
+/// Shows the document's own right-click menu (the clipboard's items and
+/// Add Source…) in place of the browser's.
+fn editor_menu(ev: web_sys::MouseEvent) {
+    if !tauri::available() {
+        return;
+    }
+    ev.prevent_default();
+    spawn_local(async {
+        let _: Result<(), String> = tauri::invoke("editor_menu", &()).await;
+    });
 }
 
 /// Shows the menu for the document (or folder) at `path` that the Files
@@ -1508,6 +1524,12 @@ fn on_menu(ui: Ui, id: &str) {
                 let _ = store.set_item(OUTLINE_KEY, if open { "1" } else { "0" });
             }
         }
+        // From the document's right-click menu: a new source, declared in the
+        // Sources pane, opened for it.
+        "add_source" => {
+            show_sources(ui, true);
+            edit_source(ui, None, rinee_core::sources::TEMPLATE.to_owned());
+        }
         "find" => ui.find.show(false),
         "replace" => ui.find.show(true),
         "find_next" => ui.find.step(false),
@@ -1579,6 +1601,8 @@ pub fn App() -> impl IntoView {
         sources_open: RwSignal::new(
             local_storage().and_then(|s| s.get_item(SOURCES_KEY).ok().flatten()).as_deref() == Some("1"),
         ),
+        source_editing: RwSignal::new(None),
+        source_text: RwSignal::new(String::new()),
         files_open: RwSignal::new(
             local_storage().and_then(|s| s.get_item(FILES_KEY).ok().flatten()).as_deref() == Some("1"),
         ),
@@ -1769,24 +1793,8 @@ pub fn App() -> impl IntoView {
     let section = Memo::new(move |_| ui.status.with(|s| s.section));
     let sources = Memo::new(move |_| ui.status.with(|s| s.sources.clone()));
     let sources_query = RwSignal::new(String::new());
-    // The source being edited in the panel (`Some(None)` for a new one), and
-    // its declaration as edited so far.
-    let source_editing = RwSignal::new(None::<Option<String>>);
-    let source_text = RwSignal::new(String::new());
-    let open_source = move |id: Option<String>, text: String| {
-        source_text.set(text);
-        let new = id.is_none();
-        source_editing.set(Some(id));
-        request_animation_frame(move || {
-            let Some(el) = document().query_selector(".source-text").ok().flatten() else { return };
-            let area: web_sys::HtmlTextAreaElement = wasm_bindgen::JsCast::unchecked_into(el);
-            let _ = area.focus();
-            // A new source's id, to be typed over.
-            if new {
-                let _ = area.set_selection_range(8, 10);
-            }
-        });
-    };
+    let (source_editing, source_text) = (ui.source_editing, ui.source_text);
+    let open_source = move |id: Option<String>, text: String| edit_source(ui, id, text);
     let close_source = move || {
         source_editing.set(None);
         if let Some(ed) = editor() {
@@ -2089,7 +2097,7 @@ pub fn App() -> impl IntoView {
                     </nav>
                     {edge(outline_width, OUTLINE_WIDTH_KEY, "Outline width")}
                 </Show>
-                <div class="scroller">
+                <div class="scroller" on:contextmenu=editor_menu>
                     <div class="editor" node_ref=surface></div>
                 </div>
                 <Show when=move || ui.sources_open.get()>
@@ -2482,6 +2490,23 @@ pub fn App() -> impl IntoView {
             </footer>
         </div>
     }
+}
+
+/// Opens source `id`'s declaration, `text`, to be edited in the Sources
+/// pane (a new one's with no `id`), the typing going there.
+fn edit_source(ui: Ui, id: Option<String>, text: String) {
+    ui.source_text.set(text);
+    let new = id.is_none();
+    ui.source_editing.set(Some(id));
+    request_animation_frame(move || {
+        let Some(el) = document().query_selector(".source-text").ok().flatten() else { return };
+        let area: web_sys::HtmlTextAreaElement = wasm_bindgen::JsCast::unchecked_into(el);
+        let _ = area.focus();
+        // A new source's id, to be typed over.
+        if new {
+            let _ = area.set_selection_range(8, 10);
+        }
+    });
 }
 
 /// Shows or hides the Sources pane, and remembers which for next time.

@@ -276,6 +276,23 @@ pub fn file_menu<R: Runtime>(app: &AppHandle<R>, path: &str, document: bool) -> 
     Ok(menu)
 }
 
+/// The menu a right click in the document shows: the native clipboard
+/// items, as in the Edit menu, then Add Source…, which opens the Sources
+/// pane at a new declaration.
+pub fn editor_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    Menu::with_items(
+        app,
+        &[
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItemBuilder::with_id("add_source", "Add Source…").build(app)?,
+        ],
+    )
+}
+
 fn open_recent<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result<Submenu<R>> {
     let mut menu = SubmenuBuilder::new(app, "Open Recent");
     for (i, label) in crate::recent::labels(recent).into_iter().enumerate() {

@@ -542,6 +542,13 @@ fn file_menu<R: Runtime>(
     window.popup_menu(&menu).map_err(|e| e.to_string())
 }
 
+/// Shows the document's right-click menu where the pointer is.
+#[tauri::command]
+fn editor_menu<R: Runtime>(app: tauri::AppHandle<R>, window: tauri::Window<R>) -> Result<(), String> {
+    let menu = menu::editor_menu(&app).map_err(|e| e.to_string())?;
+    window.popup_menu(&menu).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn set_title<R: Runtime>(window: tauri::Window<R>, title: String) -> Result<(), String> {
     window.set_title(&title).map_err(|e| e.to_string())
@@ -589,6 +596,7 @@ fn open_files<R: Runtime>(app: &tauri::AppHandle<R>, paths: Vec<String>) {
 fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         drop::drop_info,
+        editor_menu,
         file_menu,
         rename_file,
         read_file,

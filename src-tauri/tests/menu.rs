@@ -148,5 +148,18 @@ fn main() {
         folder,
         [("new_in:/w/notes".to_owned(), "New Document".to_owned()), ("reveal:/w/notes".to_owned(), reveal.to_owned())]
     );
+    // The document's: the clipboard's native items, then Add Source….
+    let editor = rinee_lib::menu::editor_menu(app.handle()).expect("editor menu").items().unwrap();
+    let kinds: Vec<&str> = editor
+        .iter()
+        .map(|i| match i {
+            MenuItemKind::Predefined(_) => "native",
+            MenuItemKind::MenuItem(_) => "item",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds, ["native", "native", "native", "native", "native", "item"]);
+    let add = editor.last().and_then(|i| i.as_menuitem()).expect("Add Source…");
+    assert_eq!((add.id().0.as_str(), add.text().unwrap().as_str()), ("add_source", "Add Source…"));
     println!("menu: ok");
 }

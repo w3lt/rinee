@@ -2257,6 +2257,58 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  the Sources pane resizes up to half the window and closes near the edge" : `FAIL  sources resize (${JSON.stringify([opened, wider, narrower, dragging, half, widest, small, fits, nearEdge, dimmed, closed, reopened, before, after])})`);
   }
+  {
+    // A right click in the document asks for its own menu, in place of the
+    // browser's, and changes nothing.
+    await reloadApp();
+    await load("See @cite(a) here.", 4);
+    const [x, y] = await evaluate("(r => [r.left + 20, r.top + r.height / 2])(document.querySelector('.editor .b').getBoundingClientRect())");
+    await evaluate("__calls.length = 0; window.__menuPrevented = null; document.addEventListener('contextmenu', e => { window.__menuPrevented = e.defaultPrevented; }, { once: true })");
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "right", buttons: 2, clickCount: 1 });
+    await sleep(30);
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "right", buttons: 0, clickCount: 1 });
+    await sleep(50);
+    const asked = await evaluate(calls("editor_menu"));
+    const prevented = await evaluate("window.__menuPrevented");
+    const text = await evaluate("wasmBindings.rinee_text()");
+    const ok = asked === "editor_menu" && prevented === true && text === "See @cite(a) here.";
+    results.push(ok);
+    console.log(ok ? "  ok  a right click in the document shows its own menu" : `FAIL  editor menu (${JSON.stringify([asked, prevented, text])})`);
+  }
+  {
+    // Its Add Source… opens the Sources pane, closed or open, at a new
+    // declaration with the id selected, to be typed over and saved.
+    await evaluate("localStorage.removeItem('rinee.sources')");
+    await reloadApp();
+    const doc = "@source(a, type=book, title=\"A\")\n\nSee @cite(a) and more.";
+    await load(doc, doc.length);
+    const addSource = () => evaluate(`__listeners["menu"][0]({ payload: "add_source" })`);
+    const form = () => evaluate(`(a => a ? JSON.stringify([document.activeElement === a, a.value, a.selectionStart, a.selectionEnd,
+      document.querySelectorAll('.source-form').length]) : "none")(document.querySelector('.source-text'))`);
+    const closed = await evaluate("!!document.querySelector('.sources')");
+    await addSource();
+    await sleep(100);
+    const fromClosed = await form();
+    await type("smith");
+    await key("Enter", { cmd: true });
+    await sleep(50);
+    const saved = await evaluate("wasmBindings.rinee_text()");
+    // Open, and another source being edited: the new one takes its place.
+    await evaluate("document.querySelector('.source-item').click()");
+    await sleep(50);
+    await addSource();
+    await sleep(100);
+    const fromOpen = await form();
+    await key("Escape");
+    await sleep(50);
+    const back = await evaluate("document.activeElement === document.querySelector('.editor')");
+    await evaluate("document.querySelector('.status-sources').click()");
+    const template = '"@source(id, type=book, title=\\"\\")",8,10,1]';
+    const ok = !closed && fromClosed === "[true," + template && fromOpen === "[true," + template
+      && saved === "@source(a, type=book, title=\"A\")\n@source(smith, type=book, title=\"\")\n\nSee @cite(a) and more." && back;
+    results.push(ok);
+    console.log(ok ? "  ok  Add Source… opens the Sources pane at a new source" : `FAIL  add source (${JSON.stringify([closed, fromClosed, saved, fromOpen, back])})`);
+  }
 
   console.log("help");
   {
