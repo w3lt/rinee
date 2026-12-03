@@ -10,6 +10,7 @@ pub use rinpdf::doc::{FaceFile, Family};
 use crate::diagnostics::{self, Diagnostic};
 use crate::quotes::{Quoter, Quotes};
 use crate::refs::{self, Numbering};
+use rinc::Analysis;
 use rinc::ast::*;
 use rinc::math::Parsed;
 
@@ -50,7 +51,7 @@ pub fn to_pdf(analysis: &rinc::Analysis) -> Result<Exported, Vec<Diagnostic>> {
 pub fn to_pdf_with(analysis: &rinc::Analysis, res: &dyn PdfResources) -> Result<Exported, Vec<Diagnostic>> {
     let doc = analysis.document();
     let mut diagnostics = diagnostics::check(analysis);
-    let (mut lowered, missing) = lower_checked(doc, res);
+    let (mut lowered, missing) = lower_checked(analysis, res);
     diagnostics.extend(missing);
     match font(doc, res) {
         Ok(font) => lowered.font = font,
@@ -149,25 +150,26 @@ fn font(doc: &Document, res: &dyn PdfResources) -> Result<Option<pdf::Family>, D
     }
 }
 
-/// `doc` as rinpdf's document.
-pub fn lower(doc: &Document) -> pdf::Document {
-    lower_with(doc, &NoResources)
+/// The analyzed document as rinpdf's document.
+pub fn lower(analysis: &Analysis) -> pdf::Document {
+    lower_with(analysis, &NoResources)
 }
 
-/// `doc` as rinpdf's document, with what `res` provides.
-pub fn lower_with(doc: &Document, res: &dyn PdfResources) -> pdf::Document {
-    lower_checked(doc, res).0
+/// The analyzed document as rinpdf's document, with what `res` provides.
+pub fn lower_with(analysis: &Analysis, res: &dyn PdfResources) -> pdf::Document {
+    lower_checked(analysis, res).0
 }
 
-/// `doc` as rinpdf's document, with what `res` provides, and what it
-/// couldn't provide: images that can't be read or drawn, and formulas it
-/// can't typeset.
-fn lower_checked(doc: &Document, res: &dyn PdfResources) -> (pdf::Document, Vec<Diagnostic>) {
+/// The analyzed document as rinpdf's document, with what `res`
+/// provides, and what it couldn't provide: images that can't be read or
+/// drawn, and formulas it can't typeset.
+fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document, Vec<Diagnostic>) {
+    let doc = analysis.document();
     let fm = doc.front_matter.as_ref();
     let get = |key| fm.and_then(|f| f.get(key)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
     let paper = crate::front_matter::paper_of(doc);
     let font_size = crate::front_matter::font_size_of(doc);
-    let numbering = refs::numbering(doc);
+    let numbering = refs::numbering(analysis);
     let mut defs = HashMap::new();
     footnote_defs(&doc.blocks, &mut defs);
     let slugs = crate::outline::slugs(doc).into_iter().collect();
@@ -525,7 +527,7 @@ mod tests {
     use pdf::{Block as B, Inline as I};
 
     fn lowered(src: &str) -> pdf::Document {
-        lower(rinc::analyze(src).document())
+        lower(&rinc::analyze(src))
     }
 
     fn t(s: &str) -> I {
@@ -592,7 +594,7 @@ mod tests {
                 (url == "cat.png").then(|| b"bytes".to_vec())
             }
         }
-        let doc = lower_with(rinc::analyze("![A](cat.png)\n\n![B](dog.png)\n").document(), &Cat);
+        let doc = lower_with(&rinc::analyze("![A](cat.png)\n\n![B](dog.png)\n"), &Cat);
         let images: Vec<_> = doc
             .blocks
             .iter()

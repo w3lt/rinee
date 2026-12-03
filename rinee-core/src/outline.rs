@@ -182,7 +182,7 @@ mod tests {
         let src = "---\nnumbering: true\n---\n# Intro {#i}\n\ntext\n\n## The *Plan*\n\n::: note\n# Not here\n:::\n";
         let analysis = rinc::analyze(src);
         let doc = analysis.document();
-        let o = outline(doc, &numbering(doc));
+        let o = outline(doc, &numbering(&analysis));
         assert_eq!(o.len(), 2);
         assert_eq!(
             o[0],
@@ -223,7 +223,7 @@ mod tests {
         let src = "intro\n\n# A\n\nx\n\n# B\n\ny";
         let analysis = rinc::analyze(src);
         let doc = analysis.document();
-        let o = outline(doc, &numbering(doc));
+        let o = outline(doc, &numbering(&analysis));
         assert_eq!(current(&o, 0), None);
         assert_eq!(current(&o, src.find('x').unwrap()), Some(0));
         assert_eq!(current(&o, src.len()), Some(1));

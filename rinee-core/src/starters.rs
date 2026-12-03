@@ -27,7 +27,7 @@ mod tests {
             let text = starter(name).unwrap();
             let analysis = rinc::analyze(text);
             let doc = analysis.document();
-            let targets = crate::refs::targets(doc);
+            let targets = crate::refs::targets(&analysis);
             let mut refs = Vec::new();
             rinc::ast::each_inline(&doc.blocks, &mut |i| {
                 if let rinc::ast::InlineKind::Ref(label) = &i.kind {

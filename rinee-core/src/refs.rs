@@ -1,9 +1,12 @@
-//! Reference targets: what `@ref(label)` points to and how it reads, numbered
-//! the way the PDF numbers it.
+//! Reference targets: what `@ref(label)` points to and how it reads. rinc
+//! numbers them; this puts them in the words of the document's language,
+//! as the PDF writes them.
 
 use std::collections::{BTreeMap, HashMap};
 
-use rinc::ast::{Block, BlockKind, ContainerKind, Document, Inline, InlineKind, plain_text};
+use rinc::Analysis;
+use rinc::ast::{BlockKind, each_block};
+use rinc::semantics::{Kind, Refers};
 
 /// Something `@ref(label)` can refer to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,138 +27,59 @@ pub struct Numbering {
     /// span starts at: "1.2" for a heading, "Table 1", "Figure 3", "(2)" for
     /// an equation, "Theorem 1".
     pub blocks: BTreeMap<usize, String>,
-    /// Each footnote's number, counted in reading order as the PDF counts
-    /// them (0 for one nothing the PDF shows refers to), and its text.
+    /// Each footnote's number (0 for one nothing read refers to) and its
+    /// text.
     pub footnotes: HashMap<String, (usize, String)>,
 }
 
 /// All reference targets by label. Headings are numbered only when the
 /// front matter says `numbering: true`.
-pub fn targets(doc: &Document) -> HashMap<String, Target> {
-    numbering(doc).targets
+pub fn targets(analysis: &Analysis) -> HashMap<String, Target> {
+    numbering(analysis).targets
 }
 
-/// Numbers the document like the PDF does.
-pub fn numbering(doc: &Document) -> Numbering {
-    let numbered = crate::front_matter::numbering(doc);
-    let top = usize::from(top_heading_level(doc));
-    let mut c = Counters { numbered, top, words: crate::locale::of(doc), ..Counters::default() };
-    c.walk(&doc.blocks);
-    // Footnotes are numbered as the PDF meets them.
-    let mut notes = Notes::default();
-    notes.collect(&doc.blocks);
-    notes.read(&doc.blocks);
-    let number = |id: &str| notes.numbers.get(id).copied().unwrap_or(0);
-    let written = (notes.notes.iter()).map(|(&id, &blocks)| (id, crate::readable::of_blocks(blocks)));
-    let footnotes = written.map(|(id, text)| (id.to_owned(), (number(id), text))).collect();
-    c.out.footnotes = footnotes;
-    c.out
-}
-
-/// The level of the document's biggest heading: numbers count from there,
-/// so a document of `###` headings numbers them 1, 2, … and not 0.0.1.
-fn top_heading_level(doc: &Document) -> u8 {
-    let levels = doc.blocks.iter().filter_map(|b| match b.kind {
-        BlockKind::Heading { level, .. } => Some(level),
-        _ => None,
+/// The analyzed document's numbers, in the words of its language, as the
+/// PDF writes them.
+pub fn numbering(analysis: &Analysis) -> Numbering {
+    let (doc, semantics) = (analysis.document(), analysis.semantics());
+    let words = crate::locale::of(doc);
+    let word = |kind: Kind| match kind {
+        Kind::Heading => words.heading,
+        Kind::Figure => words.figure,
+        Kind::Table => words.table,
+        Kind::Equation => words.equation,
+        Kind::Environment(k) => crate::locale::container_name(k),
+    };
+    let dotted = |n: &[u32]| n.iter().map(u32::to_string).collect::<Vec<_>>().join(".");
+    let mut out = Numbering::default();
+    for n in semantics.numbered() {
+        let text = match n.kind {
+            Kind::Heading => dotted(&n.number),
+            Kind::Equation => format!("({})", dotted(&n.number)),
+            kind => format!("{} {}", word(kind), dotted(&n.number)),
+        };
+        out.blocks.insert(n.at, text);
+    }
+    for t in semantics.targets() {
+        let target = match &t.refers {
+            Refers::Number { kind, number } => {
+                Target { text: format!("{} {}", word(*kind), dotted(number)), heading: *kind == Kind::Heading }
+            }
+            Refers::Title(title) => Target { text: title.clone(), heading: true },
+        };
+        out.targets.insert(t.label.clone(), target);
+    }
+    let mut defined = HashMap::new();
+    each_block(&doc.blocks, &mut |b| {
+        if let BlockKind::FootnoteDef { blocks, .. } = &b.kind {
+            defined.entry(b.span.clone()).or_insert(blocks);
+        }
     });
-    levels.min().unwrap_or(1).max(1)
-}
-
-/// Walks the text as the PDF reads it: a footnote where it is referenced
-/// (the first time), not where it is defined.
-#[derive(Default)]
-struct Notes<'a> {
-    notes: HashMap<&'a str, &'a [Block]>,
-    /// The footnotes met so far, numbered in the order met.
-    numbers: HashMap<&'a str, usize>,
-}
-
-/// What is left to read of some blocks or inlines.
-enum Part<'a> {
-    Blocks(std::slice::Iter<'a, Block>),
-    Inlines(std::slice::Iter<'a, Inline>),
-}
-
-impl<'a> Notes<'a> {
-    fn collect(&mut self, blocks: &'a [Block]) {
-        for b in blocks {
-            match &b.kind {
-                BlockKind::FootnoteDef { id, blocks } => {
-                    self.notes.entry(id).or_insert(blocks);
-                }
-                BlockKind::Quote(inner) | BlockKind::Container { blocks: inner, .. } => self.collect(inner),
-                BlockKind::List(l) => l.items.iter().for_each(|it| self.collect(&it.blocks)),
-                BlockKind::DefList(items) => {
-                    items.iter().flat_map(rinc::ast::DefItem::parts).for_each(|bs| self.collect(bs))
-                }
-                _ => {}
-            }
-        }
+    for f in semantics.footnotes() {
+        let text = defined.get(&f.definition).map_or_else(String::new, |bs| crate::readable::of_blocks(bs));
+        out.footnotes.insert(f.id.clone(), (f.number.map_or(0, |n| n as usize), text));
     }
-
-    /// Reads `blocks`, numbering the footnotes met. A footnote is read
-    /// where it is first referenced, and may reference another: it is read
-    /// a part at a time, without recursion, as footnotes may chain on and
-    /// on.
-    fn read(&mut self, blocks: &'a [Block]) {
-        let mut parts = vec![Part::Blocks(blocks.iter())];
-        while let Some(part) = parts.last_mut() {
-            let inside = match part {
-                Part::Blocks(blocks) => blocks.next().map(|b| self.inside_block(b)),
-                Part::Inlines(inlines) => inlines.next().map(|i| self.inside_inline(i)),
-            };
-            match inside {
-                // Read next, in order.
-                Some(inside) => parts.extend(inside.into_iter().rev()),
-                None => {
-                    parts.pop();
-                }
-            }
-        }
-    }
-
-    /// What `b` holds that the PDF reads, in order.
-    fn inside_block(&self, b: &'a Block) -> Vec<Part<'a>> {
-        match &b.kind {
-            BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => vec![Part::Inlines(i.iter())],
-            BlockKind::Figure { image, .. } => vec![Part::Inlines(std::slice::from_ref(image).iter())],
-            BlockKind::Quote(inner) => vec![Part::Blocks(inner.iter())],
-            BlockKind::Container { title, blocks, .. } => {
-                vec![Part::Inlines(title.iter()), Part::Blocks(blocks.iter())]
-            }
-            BlockKind::List(l) => l.items.iter().map(|it| Part::Blocks(it.blocks.iter())).collect(),
-            BlockKind::DefList(items) => {
-                items.iter().flat_map(rinc::ast::DefItem::parts).map(|bs| Part::Blocks(bs.iter())).collect()
-            }
-            BlockKind::Table(t) => {
-                let cells = t.header.iter().chain(t.rows.iter().flatten()).map(|c| Part::Inlines(c.content.iter()));
-                cells.chain([Part::Inlines(t.caption.as_deref().unwrap_or_default().iter())]).collect()
-            }
-            BlockKind::FootnoteDef { .. }
-            | BlockKind::CodeBlock { .. }
-            | BlockKind::MathBlock { .. }
-            | BlockKind::ThematicBreak
-            | BlockKind::PageBreak
-            | BlockKind::Source(_)
-            | BlockKind::References => Vec::new(),
-        }
-    }
-
-    /// What `i` holds that the PDF reads: a footnote referenced the first
-    /// time, numbered here.
-    fn inside_inline(&mut self, i: &'a Inline) -> Vec<Part<'a>> {
-        match &i.kind {
-            InlineKind::FootnoteRef(id) => match self.notes.get(id.as_str()) {
-                Some(&note) if !self.numbers.contains_key(id.as_str()) => {
-                    self.numbers.insert(id, self.numbers.len() + 1);
-                    vec![Part::Blocks(note.iter())]
-                }
-                _ => Vec::new(),
-            },
-            _ => vec![Part::Inlines(i.children().iter())],
-        }
-    }
+    out
 }
 
 /// Labels to complete `prefix` with, and how each reads: those starting
@@ -180,90 +104,6 @@ pub fn suggestions(targets: &HashMap<String, Target>, prefix: &str) -> Vec<(Stri
     found.into_iter().map(|(_, l, r)| (l.clone(), r.clone())).collect()
 }
 
-#[derive(Default)]
-struct Counters {
-    numbered: bool,
-    /// The level numbered as 1.
-    top: usize,
-    words: crate::locale::Words,
-    headings: Vec<u32>,
-    figures: u32,
-    tables: u32,
-    equations: u32,
-    environments: HashMap<ContainerKind, u32>,
-    out: Numbering,
-}
-
-impl Counters {
-    fn walk(&mut self, blocks: &[Block]) {
-        for b in blocks {
-            match &b.kind {
-                BlockKind::Heading { level, content, label, .. } => {
-                    let level = usize::from(*level).max(self.top) - self.top + 1;
-                    self.headings.resize(level, 0);
-                    self.headings[level - 1] += 1;
-                    let text = if self.numbered {
-                        let n: Vec<String> = self.headings.iter().map(u32::to_string).collect();
-                        let n = n.join(".");
-                        self.out.blocks.insert(b.span.start, n.clone());
-                        format!("{} {n}", self.words.heading)
-                    } else {
-                        plain_text(content)
-                    };
-                    self.add(label, text, true);
-                }
-                BlockKind::Figure { label, .. } => {
-                    self.figures += 1;
-                    let text = format!("{} {}", self.words.figure, self.figures);
-                    self.out.blocks.insert(b.span.start, text.clone());
-                    self.add(label, text, false);
-                }
-                // Only captioned or labeled tables are numbered figures.
-                BlockKind::Table(t) if t.caption.is_some() || t.label.is_some() => {
-                    self.tables += 1;
-                    let text = format!("{} {}", self.words.table, self.tables);
-                    self.out.blocks.insert(b.span.start, text.clone());
-                    self.add(&t.label, text, false);
-                }
-                // Only labeled equations are numbered.
-                BlockKind::MathBlock { label: label @ Some(_), .. } => {
-                    self.equations += 1;
-                    self.out.blocks.insert(b.span.start, format!("({})", self.equations));
-                    let text = format!("{} {}", self.words.equation, self.equations);
-                    self.add(label, text, false);
-                }
-                BlockKind::Container { kind, label, blocks, .. } => {
-                    // Callouts and proofs are not numbered.
-                    if !kind.is_callout() && *kind != ContainerKind::Proof {
-                        let n = self.environments.entry(*kind).or_default();
-                        *n += 1;
-                        let text = format!("{} {n}", crate::locale::container_name(*kind));
-                        self.out.blocks.insert(b.span.start, text.clone());
-                        self.add(label, text, false);
-                    }
-                    self.walk(blocks);
-                }
-                BlockKind::Quote(blocks) => self.walk(blocks),
-                BlockKind::List(l) => {
-                    for item in &l.items {
-                        self.walk(&item.blocks);
-                    }
-                }
-                BlockKind::DefList(items) => {
-                    items.iter().flat_map(rinc::ast::DefItem::parts).for_each(|bs| self.walk(bs))
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn add(&mut self, label: &Option<String>, text: String, heading: bool) {
-        if let Some(l) = label {
-            self.out.targets.entry(l.clone()).or_insert(Target { text, heading });
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,16 +111,16 @@ mod tests {
     #[test]
     fn footnotes_chained_thousands_long_are_numbered_in_order() {
         let notes: String = (0..10_000).map(|k| format!("[^n{k}]: Note {k}[^n{}].\n", k + 1)).collect();
-        let n = numbering(rinc::analyze(format!("Start[^n0].\n\n{notes}")).document());
+        let n = numbering(&rinc::analyze(format!("Start[^n0].\n\n{notes}")));
         assert_eq!(n.footnotes.get("n0").map(|f| f.0), Some(1));
         assert_eq!(n.footnotes.get("n9999").map(|f| f.0), Some(10_000));
     }
 
     #[test]
     fn footnotes_are_numbered_as_read() {
-        let n = numbering(rinc::analyze(
+        let n = numbering(&rinc::analyze(
             "Later[^b] and first?[^a] Again[^b].\n\n[^a]: The *a* note.[^c]\n[^b]: B.\n[^c]: Inside.\n[^d]: Unused.\n\nMissing[^x].",
-        ).document());
+        ));
         let get = |id: &str| n.footnotes.get(id).cloned();
         assert_eq!(get("b"), Some((1, "B.".to_owned())));
         assert_eq!(get("a"), Some((2, "The a note.".to_owned())));
@@ -289,7 +129,7 @@ mod tests {
     }
 
     fn text(src: &str, label: &str) -> Option<String> {
-        targets(rinc::analyze(src).document()).get(label).map(|t| t.text.clone())
+        targets(&rinc::analyze(src)).get(label).map(|t| t.text.clone())
     }
 
     const DOC: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n## Sub {#sec-sub}\n\n# Next {#sec-next}\n\n\
@@ -319,9 +159,9 @@ mod tests {
     #[test]
     fn numbers_blocks_where_they_stand() {
         let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n$$\nx\n$$ {#e}\n\n$$\ny\n$$\n\n::: lemma\nL.\n:::\n\n![](f.png)\n";
-        let blocks: Vec<String> = numbering(rinc::analyze(src).document()).blocks.into_values().collect();
+        let blocks: Vec<String> = numbering(&rinc::analyze(src)).blocks.into_values().collect();
         assert_eq!(blocks, ["1", "1.1", "Table 1", "(1)", "Lemma 1", "Figure 1"]);
-        let plain = numbering(rinc::analyze("---\nnumbering: no\n---\n# A\n").document());
+        let plain = numbering(&rinc::analyze("---\nnumbering: no\n---\n# A\n"));
         assert!(plain.blocks.is_empty());
     }
 
@@ -334,13 +174,13 @@ mod tests {
 
     #[test]
     fn headings_are_unnumbered_unless_asked() {
-        assert!(numbering(rinc::analyze("## Hello\n").document()).blocks.is_empty());
+        assert!(numbering(&rinc::analyze("## Hello\n")).blocks.is_empty());
         assert_eq!(text("# The *Intro* {#i}\n", "i").as_deref(), Some("The Intro"));
     }
 
     #[test]
     fn unnumbered_headings_read_as_their_title() {
-        let t = targets(rinc::analyze("---\nnumbering: false\n---\n# The *Intro* {#i}\n").document());
+        let t = targets(&rinc::analyze("---\nnumbering: false\n---\n# The *Intro* {#i}\n"));
         assert_eq!(t["i"], Target { text: "The Intro".into(), heading: true });
     }
 
@@ -356,7 +196,7 @@ mod tests {
 
     #[test]
     fn suggests_labels_starting_with_then_containing() {
-        let t = targets(rinc::analyze(DOC).document());
+        let t = targets(&rinc::analyze(DOC));
         let s = suggestions(&t, "THM");
         assert_eq!(s, [("thm-a".into(), "Theorem 1".into()), ("thm-b".into(), "Theorem 2".into())]);
         let a: Vec<String> = suggestions(&t, "-a").into_iter().map(|(l, _)| l).collect();
@@ -373,7 +213,7 @@ mod tests {
         assert_eq!(text(&de, "eq-b").as_deref(), Some("Gleichung 2"));
         // Environments are named in English in the PDF too.
         assert_eq!(text(&de, "thm-a").as_deref(), Some("Theorem 1"));
-        let numbering = numbering(rinc::analyze(de.as_str()).document());
+        let numbering = numbering(&rinc::analyze(de.as_str()));
         assert!(numbering.blocks.values().any(|n| n == "Tabelle 1"));
     }
 

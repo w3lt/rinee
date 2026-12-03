@@ -106,7 +106,7 @@ fn root() -> PathBuf {
 fn semantics(a: &Analysis) -> String {
     let doc = a.document();
     let mut out = String::new();
-    let n = rinee_core::refs::numbering(doc);
+    let n = rinee_core::refs::numbering(a);
     let mut targets: Vec<_> = n.targets.iter().collect();
     targets.sort_by(|x, y| x.0.cmp(y.0));
     for (label, t) in targets {
@@ -174,7 +174,7 @@ fn presented(a: &Analysis) -> String {
     for v in view {
         let _ = writeln!(out, "view @{:?}: {}", v.span, v.html);
     }
-    let _ = writeln!(out, "pdf {:#?}", rinee_core::pdf::lower(a.document()));
+    let _ = writeln!(out, "pdf {:#?}", rinee_core::pdf::lower(a));
     out
 }
 

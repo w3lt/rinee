@@ -800,7 +800,7 @@ impl Editor {
             self.analysis = rinee_core::rinc::analyze(self.buf.text());
             self.parsed_rev = Some(self.buf.revision());
             self.diagnostics = rinee_core::diagnostics::check(&self.analysis);
-            let numbering = refs::numbering(self.analysis.document());
+            let numbering = refs::numbering(&self.analysis);
             // What references read as may have changed anywhere. (Block
             // numbers are part of each piece's cache key.)
             let (new, old) = (&numbering.footnotes, &self.numbering.footnotes);

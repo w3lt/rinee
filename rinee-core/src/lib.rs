@@ -65,7 +65,7 @@ mod guide_tests {
     fn the_guide_refers_only_to_what_it_defines() {
         let analysis = rinc::analyze(super::GUIDE);
         let doc = analysis.document();
-        let targets = crate::refs::targets(doc);
+        let targets = crate::refs::targets(&analysis);
         let mut used = Vec::new();
         refs(&doc.blocks, &mut used);
         assert!(used.len() >= 5, "{used:?}");
