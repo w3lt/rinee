@@ -265,7 +265,7 @@ body {
   color: var(--muted);
 }
 
-/* ---- the Sources panel, at the right ---- */
+/* ---- the Sources pane, at the right ---- */
 
 .sources {
   width: 280px;
@@ -849,6 +849,10 @@ code.i {
 }
 .status-sidebar:not(.on) .status-sidebar-fill {
   opacity: 0;
+}
+/* Its mirror, at the right end, for the Sources pane. */
+.status-sources {
+  margin: -2px -6px -2px 0;
 }
 /* The document's errors and warnings; a click shows the next one. */
 .status-problems {

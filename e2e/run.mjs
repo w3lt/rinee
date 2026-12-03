@@ -2072,11 +2072,11 @@ try {
     console.log(ok ? "  ok  a sidebar's edge drags to another width, remembered, or hides it" : `FAIL  sidebar width (${[w0, dragged, saved, arrowed, reset, narrowest, dimmed, hidden, reopened]})`);
   }
   {
-    // View › Sources lists the declared sources; the search narrows them,
+    // The Sources pane lists the declared sources; the search narrows them,
     // and one clicked opens to be edited, its Show selecting its declaration.
     await reloadApp();
     await load("@source(knuth, type=book, title=\"The TeXbook\", year=1984)\n@source(lamport, type=book, title=\"LaTeX\")\n\nSee @cite(knuth).\n\n@references()", 0);
-    await evaluate(`__listeners["menu"][0]({ payload: "toggle_sources" })`);
+    await evaluate("document.querySelector('.status-sources').click()");
     await sleep(100);
     const items = () => evaluate("[...document.querySelectorAll('.source-item')].map(i => i.textContent).join(' / ')");
     const listed = await items();
@@ -2090,19 +2090,19 @@ try {
     await evaluate("document.querySelector('.source-goto').click()");
     await sleep(50);
     const sel = await evaluate("Array.from(wasmBindings.rinee_selection()).join()");
-    await evaluate(`__listeners["menu"][0]({ payload: "toggle_sources" })`);
+    await evaluate("document.querySelector('.status-sources').click()");
     const ok = listed === "knuthThe TeXbook, 1984. / lamportnot citedLaTeX." && remembered === "1"
       && searched === "lamportnot citedLaTeX." && opened === "@source(lamport, type=book, title=\"LaTeX\")" && sel === "58,100";
     results.push(ok);
-    console.log(ok ? "  ok  the Sources panel lists, searches and goes to sources" : `FAIL  sources panel (${JSON.stringify([listed, remembered, searched, opened, sel])})`);
+    console.log(ok ? "  ok  the Sources pane lists, searches and goes to sources" : `FAIL  sources panel (${JSON.stringify([listed, remembered, searched, opened, sel])})`);
   }
   {
-    // The Sources panel edits, adds and removes declarations, each one
+    // The Sources pane edits, adds and removes declarations, each one
     // undoable edit that keeps the caret where it was.
     await reloadApp();
     const doc = "@source(a, type=book, title=\"A\")\n\nSee @cite(a) and more.";
     await load(doc);
-    await evaluate(`__listeners["menu"][0]({ payload: "toggle_sources" })`);
+    await evaluate("document.querySelector('.status-sources').click()");
     await sleep(100);
     const text = () => evaluate("wasmBindings.rinee_text()");
     const write = (t) => evaluate(`(a => { a.value = ${JSON.stringify(t)}; a.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector(".source-text"))`);
@@ -2125,7 +2125,7 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "undo" })`);
     await sleep(50);
     const undone = await text();
-    await evaluate(`__listeners["menu"][0]({ payload: "toggle_sources" })`);
+    await evaluate("document.querySelector('.status-sources').click()");
     const alpha = "@source(a, type=book, title=\"Alpha\")";
     const b = "@source(b, type=novel, title=\"B\")";
     const ok = edited === `${alpha}\n\nSee @cite(a) and more.` && caret === `${doc.length + 4},${doc.length + 4}`
@@ -2133,7 +2133,7 @@ try {
       && added === `${alpha}\n${b}\n\nSee @cite(a) and more.` && errors === "`novel` isn't a type of work"
       && removed === edited && undone === added;
     results.push(ok);
-    console.log(ok ? "  ok  the Sources panel edits, adds and removes sources" : `FAIL  sources editing (${JSON.stringify([edited, caret, template, added, errors, removed, undone])})`);
+    console.log(ok ? "  ok  the Sources pane edits, adds and removes sources" : `FAIL  sources editing (${JSON.stringify([edited, caret, template, added, errors, removed, undone])})`);
   }
   {
     // In a narrow window the sidebars give way, the document keeping room.
@@ -2172,6 +2172,30 @@ try {
       && ticked === '{"id":"toggle_files","checked":true}';
     results.push(ok);
     console.log(ok ? "  ok  the status bar's button shows and hides the Files sidebar" : `FAIL  sidebar button (${[before, shown, remembered, hidden, ticked]})`);
+  }
+  {
+    // The button at the status bar's other end shows and hides the Sources
+    // pane, closed at first, its state told and remembered; no menu ticks it.
+    await evaluate("localStorage.removeItem('rinee.sources')");
+    await reloadApp();
+    await load("One two.", 3);
+    const state = () => evaluate("JSON.stringify([!!document.querySelector('.sources'), document.querySelector('.status-sources').getAttribute('aria-pressed')])");
+    const before = await state();
+    const last = await evaluate("(f => f.lastElementChild.classList.contains('status-sources'))(document.querySelector('footer.status'))");
+    await evaluate("__args.set_menu_checked = null; document.querySelector('.status-sources').click()");
+    await sleep(50);
+    const shown = await state();
+    const remembered = await evaluate("localStorage.getItem('rinee.sources')");
+    await reloadApp();
+    const reopened = await state();
+    await evaluate("document.querySelector('.status-sources').click()");
+    await sleep(50);
+    const hidden = await state();
+    const ticked = await evaluate("JSON.stringify(__args.set_menu_checked)");
+    const ok = before === '[false,"false"]' && last && shown === '[true,"true"]' && remembered === "1"
+      && reopened === '[true,"true"]' && hidden === '[false,"false"]' && !ticked.includes("sources");
+    results.push(ok);
+    console.log(ok ? "  ok  the status bar's right button shows and hides the Sources pane" : `FAIL  sources button (${[before, last, shown, remembered, reopened, hidden, ticked]})`);
   }
 
   console.log("help");

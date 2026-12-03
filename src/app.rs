@@ -203,7 +203,7 @@ fn apply_zoom(z: f64) {
 /// Where the outline sidebar's visibility is remembered.
 const OUTLINE_KEY: &str = "rinee.outline";
 const FILES_KEY: &str = "rinee.files";
-/// Where the Sources panel's visibility is remembered.
+/// Where the Sources pane's visibility is remembered.
 const SOURCES_KEY: &str = "rinee.sources";
 /// Where the sidebars' widths, as last dragged, are remembered.
 const FILES_WIDTH_KEY: &str = "rinee.files.width";
@@ -1481,14 +1481,6 @@ fn on_menu(ui: Ui, id: &str) {
                 let _ = store.set_item(OUTLINE_KEY, if open { "1" } else { "0" });
             }
         }
-        "toggle_sources" => {
-            let open = !ui.sources_open.get_untracked();
-            ui.sources_open.set(open);
-            show_setting("toggle_sources", open);
-            if let Some(store) = local_storage() {
-                let _ = store.set_item(SOURCES_KEY, if open { "1" } else { "0" });
-            }
-        }
         "find" => ui.find.show(false),
         "replace" => ui.find.show(true),
         "find_next" => ui.find.step(false),
@@ -1846,7 +1838,6 @@ pub fn App() -> impl IntoView {
     let show_sidebars = move || {
         show_setting("toggle_files", ui.files_open.get_untracked());
         show_setting("toggle_outline", ui.outline_open.get_untracked());
-        show_setting("toggle_sources", ui.sources_open.get_untracked());
     };
     show_sidebars();
     let _focus = window_event_listener(leptos::ev::focus, move |_| {
@@ -1870,7 +1861,6 @@ pub fn App() -> impl IntoView {
             ("g", true, false, _) => "find_next",
             ("g", true, true, _) => "find_previous",
             ("o", true, true, false) => "toggle_outline",
-            ("b", true, true, false) => "toggle_sources",
             ("=" | "+", true, _, false) => "zoom_in",
             ("-", true, false, false) => "zoom_out",
             ("0" | ")", true, true, false) => "zoom_reset",
@@ -2435,8 +2425,29 @@ pub fn App() -> impl IntoView {
                         }
                     }}
                 </span>
+                // The Sources pane, at the right, as the Files button is at the left.
+                <button class="status-sidebar status-sources" class:on=move || ui.sources_open.get()
+                    aria-pressed=move || if ui.sources_open.get() { "true" } else { "false" }
+                    aria-label="Sources pane"
+                    title=move || if ui.sources_open.get() { "Hide the Sources pane" } else { "Show the Sources pane" }
+                    on:mousedown=|ev| ev.prevent_default()
+                    on:click=move |_| show_sources(ui, !ui.sources_open.get_untracked())>
+                    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                        <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor"/>
+                        <path d="M10 2.5v11" stroke="currentColor"/>
+                        <path class="status-sidebar-fill" d="M11 4.5h2.5v7H11z" fill="currentColor"/>
+                    </svg>
+                </button>
             </footer>
         </div>
+    }
+}
+
+/// Shows or hides the Sources pane, and remembers which for next time.
+fn show_sources(ui: Ui, open: bool) {
+    ui.sources_open.set(open);
+    if let Some(store) = local_storage() {
+        let _ = store.set_item(SOURCES_KEY, if open { "1" } else { "0" });
     }
 }
 

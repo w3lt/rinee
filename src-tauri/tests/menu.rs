@@ -99,7 +99,6 @@ fn main() {
             ("toggle_files".to_owned(), false),
             ("toggle_outline".to_owned(), false),
             ("toggle_pair_brackets".to_owned(), true),
-            ("toggle_sources".to_owned(), false),
             ("toggle_spellcheck".to_owned(), true)
         ]
     );
@@ -120,7 +119,6 @@ fn main() {
             ("toggle_files".to_owned(), false),
             ("toggle_outline".to_owned(), false),
             ("toggle_pair_brackets".to_owned(), true),
-            ("toggle_sources".to_owned(), false),
             ("toggle_spellcheck".to_owned(), false)
         ]
     );
