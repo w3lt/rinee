@@ -114,7 +114,7 @@ pub fn command(name: &str) -> Option<&'static Command> {
 }
 
 /// The command `text` starts with, as a line starts a block: `@name(`.
-pub(crate) fn line_command(text: &str) -> Option<&'static Command> {
+pub fn line_command(text: &str) -> Option<&'static Command> {
     let rest = text.strip_prefix('@')?;
     let c = COMMANDS.iter().find(|c| c.place == Place::Line && rest.starts_with(c.name))?;
     rest[c.name.len()..].starts_with('(').then_some(c)
