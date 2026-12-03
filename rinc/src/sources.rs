@@ -107,9 +107,9 @@ fn citations(doc: &Document, out: &mut Vec<Diagnostic>) {
     }
 }
 
-/// What a field holds.
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
+/// What a source's field holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldKind {
     /// One of [`TYPES`].
     Type,
     /// A string, or `@format(…)` for text with markup.
@@ -120,30 +120,39 @@ enum Kind {
     Names,
 }
 
-/// Each field: its key, what it holds, and how it is written.
-const FIELDS: &[(&str, Kind, &str)] = &[
-    ("type", Kind::Type, "type=book"),
-    ("title", Kind::Text, "title=\"…\""),
-    ("authors", Kind::Names, "authors=[@person(given=\"Ada\", family=\"Lovelace\")]"),
-    ("editors", Kind::Names, "editors=[@person(given=\"Ada\", family=\"Lovelace\")]"),
-    ("year", Kind::Number, "year=1984"),
-    ("container", Kind::Text, "container=\"Nature\""),
-    ("publisher", Kind::String, "publisher=\"…\""),
-    ("place", Kind::String, "place=\"…\""),
-    ("edition", Kind::String, "edition=\"2\""),
-    ("volume", Kind::String, "volume=\"12\""),
-    ("issue", Kind::String, "issue=\"3\""),
-    ("pages", Kind::String, "pages=\"12–19\""),
-    ("doi", Kind::String, "doi=\"10.1000/xyz\""),
-    ("isbn", Kind::String, "isbn=\"…\""),
-    ("url", Kind::String, "url=\"https://…\""),
+/// A field a source may have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Field {
+    pub name: &'static str,
+    pub kind: FieldKind,
+    /// How it is written: `year=1984`.
+    pub example: &'static str,
+}
+
+/// Every field a source may have, in the order they are listed.
+pub const FIELDS: &[Field] = &[
+    Field { name: "type", kind: FieldKind::Type, example: "type=book" },
+    Field { name: "title", kind: FieldKind::Text, example: "title=\"…\"" },
+    Field { name: "authors", kind: FieldKind::Names, example: "authors=[@person(given=\"Ada\", family=\"Lovelace\")]" },
+    Field { name: "editors", kind: FieldKind::Names, example: "editors=[@person(given=\"Ada\", family=\"Lovelace\")]" },
+    Field { name: "year", kind: FieldKind::Number, example: "year=1984" },
+    Field { name: "container", kind: FieldKind::Text, example: "container=\"Nature\"" },
+    Field { name: "publisher", kind: FieldKind::String, example: "publisher=\"…\"" },
+    Field { name: "place", kind: FieldKind::String, example: "place=\"…\"" },
+    Field { name: "edition", kind: FieldKind::String, example: "edition=\"2\"" },
+    Field { name: "volume", kind: FieldKind::String, example: "volume=\"12\"" },
+    Field { name: "issue", kind: FieldKind::String, example: "issue=\"3\"" },
+    Field { name: "pages", kind: FieldKind::String, example: "pages=\"12–19\"" },
+    Field { name: "doi", kind: FieldKind::String, example: "doi=\"10.1000/xyz\"" },
+    Field { name: "isbn", kind: FieldKind::String, example: "isbn=\"…\"" },
+    Field { name: "url", kind: FieldKind::String, example: "url=\"https://…\"" },
 ];
 
-/// The kinds of work a source is.
-const TYPES: &[&str] = &["article", "book", "chapter", "paper", "report", "thesis", "webpage", "misc"];
+/// The kinds of work a source is: the values of its `type`.
+pub const TYPES: &[&str] = &["article", "book", "chapter", "paper", "report", "thesis", "webpage", "misc"];
 
 /// The fields every source has.
-const REQUIRED: &[&str] = &["type", "title"];
+pub const REQUIRED: &[&str] = &["type", "title"];
 
 /// Each source declared once, with known fields of their kinds and those
 /// every source needs.
@@ -164,10 +173,10 @@ fn sources(doc: &Document, out: &mut Vec<Diagnostic>) {
 fn source(s: &Source, out: &mut Vec<Diagnostic>) {
     for f in &s.fields {
         let key = f.key.as_deref().unwrap_or_default();
-        match FIELDS.iter().find(|(k, ..)| *k == key) {
-            Some(&(_, kind, example)) => field(key, kind, example, &f.value, out),
+        match FIELDS.iter().find(|field| field.name == key) {
+            Some(def) => field(key, def.kind, def.example, &f.value, out),
             None => {
-                let keys: Vec<String> = FIELDS.iter().map(|(k, ..)| format!("`{k}`")).collect();
+                let keys: Vec<String> = FIELDS.iter().map(|f| format!("`{}`", f.name)).collect();
                 let d = Diagnostic::error(f.span.clone(), format!("a source has no field `{key}`"));
                 out.push(d.help(format!("its fields are {}", keys.join(", "))));
             }
@@ -175,36 +184,39 @@ fn source(s: &Source, out: &mut Vec<Diagnostic>) {
     }
     for key in REQUIRED {
         if !s.fields.iter().any(|f| f.key.as_deref() == Some(key)) && !s.id.is_empty() {
-            let (_, _, example) = FIELDS.iter().find(|(k, ..)| k == key).expect("a field");
+            let example = FIELDS.iter().find(|f| f.name == *key).expect("a field").example;
             let d = Diagnostic::error(s.id_span.clone(), format!("the source `{}` has no `{key}`", s.id));
             out.push(d.help(format!("add `{example}`")));
         }
     }
 }
 
-fn field(key: &str, kind: Kind, example: &str, v: &Value, out: &mut Vec<Diagnostic>) {
+fn field(key: &str, kind: FieldKind, example: &str, v: &Value, out: &mut Vec<Diagnostic>) {
     let what = match kind {
-        Kind::Type => "a type of work",
-        Kind::Text => "text",
-        Kind::String => "a string",
-        Kind::Number => "a number",
-        Kind::Names => "a list of names",
+        FieldKind::Type => "a type of work",
+        FieldKind::Text => "text",
+        FieldKind::String => "a string",
+        FieldKind::Number => "a number",
+        FieldKind::Names => "a list of names",
     };
     let wrong = || Diagnostic::error(v.span.clone(), format!("`{key}` is {what}")).help(format!("write `{example}`"));
     match (kind, &v.kind) {
-        (Kind::Type, ValueKind::Name(t)) if !TYPES.contains(&t.as_str()) => {
+        (FieldKind::Type, ValueKind::Name(t)) if !TYPES.contains(&t.as_str()) => {
             let types: Vec<String> = TYPES.iter().map(|t| format!("`{t}`")).collect();
             let d = Diagnostic::error(v.span.clone(), format!("`{t}` isn't a type of work"));
             out.push(d.help(format!("the types are {}", types.join(", "))));
         }
-        (Kind::Text, ValueKind::Format(inlines)) => formatted(inlines, out),
-        (Kind::Names, ValueKind::List(names)) => names.iter().for_each(|n| name(n, out)),
-        (Kind::Type, ValueKind::Name(_))
-        | (Kind::Text | Kind::String, ValueKind::Str(_))
-        | (Kind::Number, ValueKind::Number(_)) => {}
+        (FieldKind::Text, ValueKind::Format(inlines)) => formatted(inlines, out),
+        (FieldKind::Names, ValueKind::List(names)) => names.iter().for_each(|n| name(n, out)),
+        (FieldKind::Type, ValueKind::Name(_))
+        | (FieldKind::Text | FieldKind::String, ValueKind::Str(_))
+        | (FieldKind::Number, ValueKind::Number(_)) => {}
         _ => out.push(wrong()),
     }
 }
+
+/// The names a `@person(…)` holds, each a string; `family` is required.
+pub const PERSON_NAMES: &[&str] = &["given", "middle", "family"];
 
 /// `@person(given=…, middle=…, family=…)` or `@org("…")`.
 fn name(v: &Value, out: &mut Vec<Diagnostic>) {
@@ -212,7 +224,7 @@ fn name(v: &Value, out: &mut Vec<Diagnostic>) {
     match &v.kind {
         ValueKind::Call { name, args } if name == "person" => {
             for a in args {
-                let known = matches!(a.key.as_deref(), Some("given" | "middle" | "family"));
+                let known = a.key.as_deref().is_some_and(|k| PERSON_NAMES.contains(&k));
                 if !known || !is_str(a) {
                     let d = Diagnostic::error(a.span.clone(), "a person's names are `given`, `middle` and `family`");
                     out.push(d.help("write `@person(given=\"Ada\", family=\"Lovelace\")`"));
@@ -339,5 +351,19 @@ mod tests {
         assert_eq!(found(src), [(false, "@cite(a)".into(), "the cited sources are listed nowhere".into())]);
         let src = "@source(a, type=book, title=\"A\")\n\nAs @cite(a) shows.\n\n@references()\n\n@references()";
         assert_eq!(found(src), [(true, "@references()".into(), "the sources are listed already".into())]);
+    }
+
+    #[test]
+    fn each_fields_example_is_valid_and_the_tables_are_shared() {
+        use super::{FIELDS, PERSON_NAMES, REQUIRED, TYPES};
+        for f in FIELDS {
+            let fields = if REQUIRED.contains(&f.name) { String::new() } else { format!(", {}", f.example) };
+            let src = format!("@source(x, type=book, title=\"T\"{fields})\n\n@cite(x)");
+            assert!(errors(&src).is_empty(), "{}: {:?}", f.name, errors(&src));
+            assert!(f.example.starts_with(&format!("{}=", f.name)), "{}", f.name);
+        }
+        assert!(REQUIRED.iter().all(|r| FIELDS.iter().any(|f| f.name == *r)));
+        assert_eq!(PERSON_NAMES, ["given", "middle", "family"]);
+        assert!(TYPES.contains(&"book"));
     }
 }
