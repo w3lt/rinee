@@ -82,6 +82,7 @@ pub fn bibliography(analysis: &Analysis) -> Bibliography {
         .map(|(n, l)| Entry {
             id: l.id.clone(),
             label: format!("[{}]", n + 1),
+            // A listed source is declared where it says (`Analysis::validate`).
             text: ieee_entry(declared[&l.declaration]),
         })
         .collect();

@@ -11,10 +11,10 @@ use crate::semantics::Semantics;
 /// one, so its parts always belong to its text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Analysis {
-    text: Arc<str>,
-    document: Document,
-    semantics: Semantics,
-    diagnostics: Vec<Diagnostic>,
+    pub(crate) text: Arc<str>,
+    pub(crate) document: Document,
+    pub(crate) semantics: Semantics,
+    pub(crate) diagnostics: Vec<Diagnostic>,
 }
 
 /// Reads `text`, a Rin document whose line endings are `\n`.

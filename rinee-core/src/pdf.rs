@@ -521,7 +521,8 @@ impl Lower<'_> {
                     text(read)
                 }
             }
-            // As the style reads it, linked to the first source's entry.
+            // As the style reads it, linked to the first source's entry (a
+            // citation names one at least: `Analysis::validate`).
             InlineKind::Cite(cited) => {
                 let read = self.bibliography.citations.get(&i.span.start).cloned().unwrap_or_default();
                 self.skip(read.chars().last());

@@ -15,13 +15,13 @@ use crate::sources::{CitationStyle, Locator};
 /// so equal documents have equal semantics.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Semantics {
-    numbered: Vec<Numbered>,
-    targets: Vec<Target>,
-    footnotes: Vec<Footnote>,
-    settings: Settings,
-    citations: Vec<Citation>,
-    listed: Vec<Listed>,
-    anchors: Vec<Anchor>,
+    pub(crate) numbered: Vec<Numbered>,
+    pub(crate) targets: Vec<Target>,
+    pub(crate) footnotes: Vec<Footnote>,
+    pub(crate) settings: Settings,
+    pub(crate) citations: Vec<Citation>,
+    pub(crate) listed: Vec<Listed>,
+    pub(crate) anchors: Vec<Anchor>,
 }
 
 /// A citation: `@cite(a, page="12"; b)`.

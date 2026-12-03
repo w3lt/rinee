@@ -1,5 +1,5 @@
 //! Random Markdown-like text through the parser, every export and the
-//! editing commands: none may panic (in the editor a panic ends the
+//! editing commands: every analysis is valid, none may panic (in the editor a panic ends the
 //! window), make an edit the session rejects, or leave the selection
 //! inside a character. A fixed seed keeps
 //! runs repeatable; each failure found this way has its own test too.
@@ -17,6 +17,7 @@ fn random_text_parses_draws_and_exports() {
     for _ in 0..3000 {
         let s = r.text();
         let analysis = rinc::analyze(s.as_str());
+        assert_eq!(analysis.validate(), Ok(()), "{s:?}");
         let doc = analysis.document();
         let (a, b) = (r.at(&s), r.at(&s));
         let _ = rinee_core::html::render(&s, doc, a.min(b)..a.max(b), &rinee_core::html::NoResources);

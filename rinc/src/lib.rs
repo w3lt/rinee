@@ -93,8 +93,10 @@ pub mod math;
 mod references;
 pub mod semantics;
 pub mod sources;
+mod validate;
 
 pub use analysis::{Analysis, analyze};
+pub use validate::Invalid;
 
 /// How deep Rin nests: blocks in blocks, styles in styles, a source's
 /// lists and calls in each other, and a formula's groups, brackets,

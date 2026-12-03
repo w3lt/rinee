@@ -212,3 +212,14 @@ fn random_documents_mean_as_recorded() {
     }
     compare("random", &out);
 }
+
+/// Every analysis rinc makes holds Rin's structural invariants: those a
+/// decoded one is checked for.
+#[test]
+fn every_analysis_is_valid() {
+    let texts = named().into_iter().map(|(_, t)| t).chain(random());
+    for text in texts {
+        let a = rinee_core::rinc::analyze(text.as_str());
+        assert_eq!(a.validate(), Ok(()), "{text:?}");
+    }
+}

@@ -1,0 +1,575 @@
+//! Rin's structural invariants of an [`Analysis`]: what the code that
+//! lowers and renders a document relies on, checked rather than assumed.
+//! [`analyze`](crate::analyze) always makes an analysis that holds them; one
+//! decoded from bytes is checked with [`Analysis::validate`] before use.
+//!
+//! A valid analysis is structurally sound. It isn't necessarily what
+//! `analyze` makes of its text, and nothing that reads it needs it to be.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::analysis::Analysis;
+use crate::ast::{
+    Arg, Block, BlockKind, Document, Inline, InlineKind, Span, Value, ValueKind, each_block, each_inline,
+};
+use crate::front_matter::FONT_SIZES;
+use crate::math::Parsed;
+use crate::math::ast::{Expr, ExprKind};
+use crate::semantics::{Kind, Refers, Semantics};
+
+/// An invariant an analysis breaks, and where.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Invalid {
+    /// A span reversed, off a character, or outside the text or the node
+    /// that holds it.
+    Span(Span),
+    /// Nodes side by side that overlap or are out of order: the second.
+    Order(Span),
+    /// A heading's level outside 1 to 6: the heading's span.
+    HeadingLevel(Span),
+    /// A table row (or its header) not as wide as the alignment row: the
+    /// table's span.
+    TableWidth(Span),
+    /// A citation naming no source: its span.
+    EmptyCitation(Span),
+    /// A formula whose source isn't the text it was written as: the
+    /// formula's span in the document.
+    FormulaSource(Span),
+    /// A formula's span, or one of its diagnostics', outside its source or
+    /// off a character there: the span, in the formula's source.
+    FormulaSpan(Span),
+    /// A numbered block that isn't where it says, or isn't of its kind:
+    /// where it says.
+    Numbered(usize),
+    /// A target whose label no block there carries.
+    Target(String),
+    /// A footnote whose definition isn't where it says.
+    Footnote(String),
+    /// A citation that isn't where it says, or names a source the list
+    /// doesn't hold there: where it says.
+    Citation(usize),
+    /// A listed source not declared where it says, or listed twice.
+    Listed(String),
+    /// An anchor that isn't a heading's: where it says.
+    Anchor(usize),
+    /// A `fontsize` that isn't a number from 6 to 24.
+    FontSize(f32),
+}
+
+impl Analysis {
+    /// Whether this analysis holds Rin's structural invariants: every span
+    /// on characters of the text and inside the node holding it, nodes
+    /// side by side in order, tables as wide as their alignments, formula
+    /// spans inside their formula's source, semantic tables that name what
+    /// the tree holds, and front-matter values in their range. The first
+    /// invariant broken is the error.
+    pub fn validate(&self) -> Result<(), Invalid> {
+        let text = self.text();
+        let doc = self.document();
+        let all = 0..text.len();
+        let tree = Tree { text };
+        if let Some(fm) = &doc.front_matter {
+            tree.within(&fm.span, &all)?;
+            for e in &fm.entries {
+                tree.within(&e.value_span, &fm.span)?;
+            }
+        }
+        for l in &doc.labels {
+            tree.within(&l.span, &all)?;
+        }
+        for d in self.diagnostics() {
+            tree.within(&d.span, &all)?;
+        }
+        tree.blocks(&doc.blocks, &all)?;
+        semantics(doc, self.semantics())
+    }
+}
+
+/// The checks of a tree over `text`.
+struct Tree<'a> {
+    text: &'a str,
+}
+
+impl Tree<'_> {
+    /// `span` is ordered, on characters, and inside `parent`.
+    fn within(&self, span: &Span, parent: &Span) -> Result<(), Invalid> {
+        let fits = span.start <= span.end && parent.start <= span.start && span.end <= parent.end;
+        if fits && self.text.is_char_boundary(span.start) && self.text.is_char_boundary(span.end) {
+            Ok(())
+        } else {
+            Err(Invalid::Span(span.clone()))
+        }
+    }
+
+    /// Each span inside `parent`, each after the one before.
+    fn in_order<'s>(&self, spans: impl IntoIterator<Item = &'s Span>, parent: &Span) -> Result<(), Invalid> {
+        let mut end = parent.start;
+        for s in spans {
+            self.within(s, parent)?;
+            if s.start < end {
+                return Err(Invalid::Order(s.clone()));
+            }
+            end = s.end;
+        }
+        Ok(())
+    }
+
+    fn blocks(&self, blocks: &[Block], parent: &Span) -> Result<(), Invalid> {
+        self.in_order(blocks.iter().map(|b| &b.span), parent)?;
+        blocks.iter().try_for_each(|b| self.block(b))
+    }
+
+    fn block(&self, b: &Block) -> Result<(), Invalid> {
+        let span = &b.span;
+        match &b.kind {
+            BlockKind::Paragraph(inlines) => self.inlines(inlines, span),
+            BlockKind::Heading { level, content, .. } => {
+                if !(1..=6).contains(level) {
+                    return Err(Invalid::HeadingLevel(span.clone()));
+                }
+                self.inlines(content, span)
+            }
+            BlockKind::Figure { image, .. } => self.inlines(std::slice::from_ref(image), span),
+            BlockKind::CodeBlock { code_span, .. } => self.within(code_span, span),
+            BlockKind::MathBlock { math, lines, formula, .. } => {
+                self.in_order(lines, span)?;
+                let written: Vec<&str> = lines.iter().map(|l| &self.text[l.clone()]).collect();
+                if written.join("\n") != *math {
+                    return Err(Invalid::FormulaSource(span.clone()));
+                }
+                formula_spans(math, formula)
+            }
+            BlockKind::Quote(blocks) | BlockKind::FootnoteDef { blocks, .. } => self.blocks(blocks, span),
+            BlockKind::List(list) => {
+                self.in_order(list.items.iter().map(|i| &i.span), span)?;
+                for item in &list.items {
+                    self.within(&item.marker, &item.span)?;
+                    self.blocks(&item.blocks, &(item.marker.end..item.span.end))?;
+                }
+                Ok(())
+            }
+            BlockKind::DefList(items) => {
+                let mut end = span.start;
+                for item in items {
+                    let parts = std::iter::once(&item.term.span).chain(item.defs.iter().map(|d| &d.span));
+                    self.in_order(parts, &(end..span.end))?;
+                    self.block(&item.term)?;
+                    for d in &item.defs {
+                        self.within(&d.marker, &d.span)?;
+                        self.blocks(&d.blocks, &(d.marker.end..d.span.end))?;
+                    }
+                    end = item.defs.last().map_or(item.term.span.end, |d| d.span.end);
+                }
+                Ok(())
+            }
+            BlockKind::Table(t) => {
+                let rows = std::iter::once(&t.header).chain(&t.rows);
+                if rows.clone().any(|r| r.len() != t.aligns.len()) {
+                    return Err(Invalid::TableWidth(span.clone()));
+                }
+                self.in_order(rows.clone().flatten().map(|c| &c.span), span)?;
+                for c in rows.flatten() {
+                    self.inlines(&c.content, &c.span)?;
+                }
+                match &t.caption {
+                    Some(caption) => self.inlines(caption, span),
+                    None => Ok(()),
+                }
+            }
+            BlockKind::Container { title, blocks, .. } => {
+                self.inlines(title, span)?;
+                self.blocks(blocks, span)
+            }
+            BlockKind::Source(s) => {
+                self.within(&s.id_span, span)?;
+                self.args(&s.fields, span)
+            }
+            BlockKind::ThematicBreak | BlockKind::PageBreak | BlockKind::References => Ok(()),
+        }
+    }
+
+    fn inlines(&self, inlines: &[Inline], parent: &Span) -> Result<(), Invalid> {
+        self.in_order(inlines.iter().map(|i| &i.span), parent)?;
+        inlines.iter().try_for_each(|i| self.inline(i))
+    }
+
+    fn inline(&self, i: &Inline) -> Result<(), Invalid> {
+        let span = &i.span;
+        match &i.kind {
+            InlineKind::Code { content, .. } => self.within(content, span),
+            InlineKind::Math { math, content, formula } => {
+                self.within(content, span)?;
+                if self.text[content.clone()] != *math {
+                    return Err(Invalid::FormulaSource(span.clone()));
+                }
+                formula_spans(math, formula)
+            }
+            InlineKind::Cite(cited) => {
+                if cited.is_empty() {
+                    return Err(Invalid::EmptyCitation(span.clone()));
+                }
+                self.in_order(cited.iter().map(|c| &c.span), span)?;
+                for c in cited {
+                    self.within(&c.source_span, &c.span)?;
+                    self.args(&c.args, &c.span)?;
+                }
+                Ok(())
+            }
+            _ => self.inlines(i.children(), span),
+        }
+    }
+
+    fn args(&self, args: &[Arg], parent: &Span) -> Result<(), Invalid> {
+        self.in_order(args.iter().map(|a| &a.span), parent)?;
+        for a in args {
+            self.value(&a.value, &a.span)?;
+        }
+        Ok(())
+    }
+
+    fn value(&self, v: &Value, parent: &Span) -> Result<(), Invalid> {
+        self.within(&v.span, parent)?;
+        match &v.kind {
+            ValueKind::List(items) => {
+                self.in_order(items.iter().map(|i| &i.span), &v.span)?;
+                items.iter().try_for_each(|i| self.value(i, &v.span))
+            }
+            ValueKind::Call { args, .. } => self.args(args, &v.span),
+            ValueKind::Format(inlines) => self.inlines(inlines, &v.span),
+            ValueKind::Name(_) | ValueKind::Str(_) | ValueKind::Number(_) => Ok(()),
+        }
+    }
+}
+
+/// Every span of `formula`, and of its diagnostics, inside its source
+/// `math` and on characters there.
+fn formula_spans(math: &str, formula: &Parsed) -> Result<(), Invalid> {
+    let ok = |s: &Span| {
+        if s.start <= s.end && s.end <= math.len() && math.is_char_boundary(s.start) && math.is_char_boundary(s.end) {
+            Ok(())
+        } else {
+            Err(Invalid::FormulaSpan(s.clone()))
+        }
+    };
+    fn walk(e: &Expr, ok: &impl Fn(&Span) -> Result<(), Invalid>) -> Result<(), Invalid> {
+        ok(&e.span)?;
+        let one = |e: &Option<Box<Expr>>| e.as_deref().map_or(Ok(()), |e| walk(e, ok));
+        match &e.kind {
+            ExprKind::Juxt(items) => items.iter().try_for_each(|e| walk(e, ok)),
+            ExprKind::Frac { num, den } => walk(num, ok).and_then(|()| walk(den, ok)),
+            ExprKind::Scripts { base, sub, sup } => walk(base, ok).and_then(|()| one(sub)).and_then(|()| one(sup)),
+            ExprKind::Postfix { base, .. } | ExprKind::Group(base) => walk(base, ok),
+            ExprKind::Signed { sign, operand } => ok(&sign.span).and_then(|()| walk(operand, ok)),
+            ExprKind::Fenced { body, .. } | ExprKind::Differential(body) => one(body),
+            ExprKind::Call { rows, .. } => rows.iter().flatten().try_for_each(|e| walk(e, ok)),
+            ExprKind::Large { sub, sup, body, .. } => one(sub).and_then(|()| one(sup)).and_then(|()| walk(body, ok)),
+            ExprKind::Infix { first, rest } => {
+                one(first)?;
+                rest.iter().try_for_each(|(op, e)| ok(&op.span).and_then(|()| walk(e, ok)))
+            }
+            ExprKind::Number(_)
+            | ExprKind::Letter(_)
+            | ExprKind::Symbol(_)
+            | ExprKind::Text(_)
+            | ExprKind::Escape(_)
+            | ExprKind::Lone(_)
+            | ExprKind::Error => Ok(()),
+        }
+    }
+    formula.diagnostics.iter().try_for_each(|d| ok(&d.span))?;
+    formula.formula.lines.iter().try_for_each(|l| walk(&l.expr, &ok))
+}
+
+/// The semantic tables name what the tree holds: each entry's block,
+/// citation or source is where it says, and of its kind.
+fn semantics(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
+    let mut starts: HashMap<usize, Vec<&Block>> = HashMap::new();
+    each_block(&doc.blocks, &mut |b| starts.entry(b.span.start).or_default().push(b));
+    let at =
+        |at: usize, wanted: &dyn Fn(&Block) -> bool| starts.get(&at).is_some_and(|bs| bs.iter().any(|b| wanted(b)));
+    let labels: HashSet<&str> = doc.labels.iter().map(|l| l.name.as_str()).collect();
+    for n in s.numbered() {
+        let of_kind = |b: &Block| match (n.kind, &b.kind) {
+            (Kind::Heading, BlockKind::Heading { .. })
+            | (Kind::Figure, BlockKind::Figure { .. })
+            | (Kind::Table, BlockKind::Table(_))
+            | (Kind::Equation, BlockKind::MathBlock { .. }) => true,
+            (Kind::Environment(k), BlockKind::Container { kind, .. }) => k == *kind,
+            _ => false,
+        };
+        if n.number.is_empty() || !at(n.at, &of_kind) {
+            return Err(Invalid::Numbered(n.at));
+        }
+    }
+    for t in s.targets() {
+        let labeled = |b: &Block| block_label(b) == Some(t.label.as_str());
+        let numbered = match &t.refers {
+            Refers::Number { number, .. } => !number.is_empty(),
+            Refers::Title(_) => true,
+        };
+        if !labels.contains(t.label.as_str()) || !numbered || !at(t.at, &labeled) {
+            return Err(Invalid::Target(t.label.clone()));
+        }
+    }
+    for f in s.footnotes() {
+        let defines = |b: &Block| matches!(&b.kind, BlockKind::FootnoteDef { id, .. } if *id == f.id);
+        if !at(f.definition.start, &|b| b.span == f.definition && defines(b)) {
+            return Err(Invalid::Footnote(f.id.clone()));
+        }
+    }
+    let mut ids = HashSet::new();
+    for l in s.listed() {
+        let declares = |b: &Block| matches!(&b.kind, BlockKind::Source(src) if src.id == l.id);
+        if !ids.insert(l.id.as_str()) || !at(l.declaration, &declares) {
+            return Err(Invalid::Listed(l.id.clone()));
+        }
+    }
+    let mut cites: HashMap<usize, &[crate::ast::Cited]> = HashMap::new();
+    each_inline(&doc.blocks, &mut |i| {
+        if let InlineKind::Cite(cited) = &i.kind {
+            cites.insert(i.span.start, cited);
+        }
+    });
+    for c in s.citations() {
+        let written = cites
+            .get(&c.at)
+            .is_some_and(|w| w.len() == c.cited.len() && w.iter().zip(&c.cited).all(|(w, c)| w.source == c.id));
+        let resolved = c.cited.iter().all(|cite| {
+            cite.resolved.is_none_or(|r| {
+                s.listed().get(r.position as usize).is_some_and(|l| l.id == cite.id && l.declaration == r.declaration)
+            })
+        });
+        if !written || !resolved {
+            return Err(Invalid::Citation(c.at));
+        }
+    }
+    for a in s.anchors() {
+        if !at(a.at, &|b| matches!(b.kind, BlockKind::Heading { .. })) {
+            return Err(Invalid::Anchor(a.at));
+        }
+    }
+    match s.settings().font_size {
+        Some(size) if !FONT_SIZES.contains(&size) => Err(Invalid::FontSize(size)),
+        _ => Ok(()),
+    }
+}
+
+/// The label a block carries.
+fn block_label(b: &Block) -> Option<&str> {
+    match &b.kind {
+        BlockKind::Heading { label, .. }
+        | BlockKind::Figure { label, .. }
+        | BlockKind::MathBlock { label, .. }
+        | BlockKind::Container { label, .. }
+        | BlockKind::Table(crate::ast::Table { label, .. }) => label.as_deref(),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analyze;
+    use crate::ast::Table;
+
+    const DOC: &str = "---\nnumbering: true\nfontsize: 11pt\n---\n@source(k, type=book, title=\"K\")\n\n\
+# Intro {#sec}\n\nSee @ref(sec), @cite(k, page=\"2\") and $x^2$[^1].\n\n- item\n\n\
+| a | b |\n|---|---|\n| 1 | 2 |\n: Cap {#tbl}\n\n$$\n@alpha\n$$ {#eq}\n\nTerm\n: Def\n\n[^1]: Note.\n";
+
+    /// `DOC`'s analysis, which is valid, changed by `f`, then validated.
+    fn broken(f: impl FnOnce(&mut Analysis)) -> Result<(), Invalid> {
+        let mut a = analyze(DOC);
+        assert_eq!(a.validate(), Ok(()));
+        f(&mut a);
+        a.validate()
+    }
+
+    /// `DOC`'s first top-level block of the kind `of` picks.
+    fn block(a: &mut Analysis, of: fn(&BlockKind) -> bool) -> &mut Block {
+        a.document.blocks.iter_mut().find(|b| of(&b.kind)).unwrap()
+    }
+
+    fn heading(k: &BlockKind) -> bool {
+        matches!(k, BlockKind::Heading { .. })
+    }
+
+    fn paragraph(k: &BlockKind) -> bool {
+        matches!(k, BlockKind::Paragraph(_))
+    }
+
+    /// The paragraph's inline the kind `of` picks.
+    fn inline(a: &mut Analysis, of: fn(&InlineKind) -> bool) -> &mut Inline {
+        let BlockKind::Paragraph(inlines) = &mut block(a, paragraph).kind else { unreachable!() };
+        inlines.iter_mut().find(|i| of(&i.kind)).unwrap()
+    }
+
+    #[test]
+    fn spans_are_ordered_on_characters_and_in_the_text() {
+        let mut a = analyze("é");
+        a.document.blocks[0].span = 0..1;
+        assert_eq!(a.validate(), Err(Invalid::Span(0..1)));
+        let len = DOC.len();
+        let start = analyze(DOC).document.blocks[0].span.start;
+        assert_eq!(broken(|a| a.document.blocks[0].span.end = len + 1), Err(Invalid::Span(start..len + 1)));
+        let reversed = Span { start: 41, end: 40 };
+        assert_eq!(broken(|a| a.document.blocks[0].span = reversed.clone()), Err(Invalid::Span(reversed)));
+        assert_eq!(
+            broken(|a| a.diagnostics.push(crate::Diagnostic::error(len..len + 1, "x"))),
+            Err(Invalid::Span(len..len + 1))
+        );
+    }
+
+    #[test]
+    fn children_stay_inside_their_parents_and_in_order() {
+        let mut want = 0..0;
+        let got = broken(|a| {
+            let end = block(a, heading).span.end;
+            let BlockKind::Heading { content, .. } = &mut block(a, heading).kind else { unreachable!() };
+            content[0].span.end = end + 1;
+            want = content[0].span.clone();
+        });
+        assert_eq!(got, Err(Invalid::Span(want)));
+        let mut want = 0..0;
+        let got = broken(|a| {
+            a.document.blocks.swap(1, 2);
+            want = a.document.blocks[2].span.clone();
+        });
+        assert_eq!(got, Err(Invalid::Order(want)));
+        let mut want = 0..0;
+        let got = broken(|a| {
+            let BlockKind::List(l) = &mut block(a, |k| matches!(k, BlockKind::List(_))).kind else { unreachable!() };
+            l.items[0].marker.end = l.items[0].span.end + 1;
+            want = l.items[0].marker.clone();
+        });
+        assert_eq!(got, Err(Invalid::Span(want)), "a list marker is in its item");
+        let mut want = 0..0;
+        let got = broken(|a| {
+            let InlineKind::Cite(cited) = &mut inline(a, |k| matches!(k, InlineKind::Cite(_))).kind else {
+                unreachable!()
+            };
+            cited[0].args[0].value.span.start -= 20;
+            want = cited[0].args[0].value.span.clone();
+        });
+        assert_eq!(got, Err(Invalid::Span(want)), "an argument's value is in its argument");
+    }
+
+    #[test]
+    fn headings_tables_and_citations_keep_their_shape() {
+        let mut want = 0..0;
+        let got = broken(|a| {
+            let b = block(a, heading);
+            want = b.span.clone();
+            let BlockKind::Heading { level, .. } = &mut b.kind else { unreachable!() };
+            *level = 7;
+        });
+        assert_eq!(got, Err(Invalid::HeadingLevel(want)));
+        let mut want = 0..0;
+        let got = broken(|a| {
+            let b = block(a, |k| matches!(k, BlockKind::Table(_)));
+            want = b.span.clone();
+            let BlockKind::Table(Table { rows, .. }) = &mut b.kind else { unreachable!() };
+            rows[0].pop();
+        });
+        assert_eq!(got, Err(Invalid::TableWidth(want)), "a row narrower than the alignments");
+        let mut want = 0..0;
+        let got = broken(|a| {
+            let i = inline(a, |k| matches!(k, InlineKind::Cite(_)));
+            want = i.span.clone();
+            i.kind = InlineKind::Cite(Vec::new());
+        });
+        assert_eq!(got, Err(Invalid::EmptyCitation(want)));
+    }
+
+    #[test]
+    fn formula_spans_stay_in_their_formula() {
+        let got = broken(|a| {
+            let InlineKind::Math { formula, .. } = &mut inline(a, |k| matches!(k, InlineKind::Math { .. })).kind else {
+                unreachable!()
+            };
+            formula.formula.lines[0].expr.span = 0..4;
+        });
+        assert_eq!(got, Err(Invalid::FormulaSpan(0..4)), "`x^2` is 3 bytes");
+        let got = broken(|a| {
+            let BlockKind::MathBlock { formula, .. } = &mut block(a, |k| matches!(k, BlockKind::MathBlock { .. })).kind
+            else {
+                unreachable!()
+            };
+            formula.diagnostics.push(crate::Diagnostic::error(6..7, "x"));
+        });
+        assert_eq!(got, Err(Invalid::FormulaSpan(6..7)), "a diagnostic past `@alpha`");
+    }
+
+    #[test]
+    fn a_formula_is_the_text_it_was_written_as() {
+        let mut want = 0..0;
+        let got = broken(|a| {
+            let i = inline(a, |k| matches!(k, InlineKind::Math { .. }));
+            want = i.span.clone();
+            let InlineKind::Math { math, .. } = &mut i.kind else { unreachable!() };
+            math.push('y');
+        });
+        assert_eq!(got, Err(Invalid::FormulaSource(want)));
+        let mut want = 0..0;
+        let got = broken(|a| {
+            let b = block(a, |k| matches!(k, BlockKind::MathBlock { .. }));
+            want = b.span.clone();
+            let BlockKind::MathBlock { math, .. } = &mut b.kind else { unreachable!() };
+            *math = "@beta".to_owned();
+        });
+        assert_eq!(got, Err(Invalid::FormulaSource(want)));
+    }
+
+    #[test]
+    fn the_semantic_tables_name_what_the_tree_holds() {
+        let at = |a: &mut Analysis, of: fn(&BlockKind) -> bool| block(a, of).span.start;
+        let mut want = 0;
+        let got = broken(|a| {
+            want = at(a, paragraph);
+            a.semantics.numbered[0].at = want;
+        });
+        assert_eq!(got, Err(Invalid::Numbered(want)), "a paragraph isn't numbered");
+        assert_eq!(broken(|a| a.semantics.numbered[0].kind = Kind::Figure), Err(Invalid::Numbered(a_heading_start())));
+        assert_eq!(broken(|a| a.semantics.targets[0].label = "zzz".to_owned()), Err(Invalid::Target("zzz".to_owned())));
+        assert_eq!(
+            broken(|a| {
+                let p = at(a, paragraph);
+                a.semantics.targets.iter_mut().find(|t| t.label == "sec").unwrap().at = p;
+            }),
+            Err(Invalid::Target("sec".to_owned()))
+        );
+        assert_eq!(broken(|a| a.semantics.footnotes[0].definition.end -= 1), Err(Invalid::Footnote("1".to_owned())));
+        assert_eq!(broken(|a| a.semantics.listed[0].declaration += 1), Err(Invalid::Listed("k".to_owned())));
+        assert_eq!(
+            broken(|a| a.semantics.listed.push(a.semantics.listed[0].clone())),
+            Err(Invalid::Listed("k".to_owned())),
+            "listed twice"
+        );
+        let mut want = 0;
+        let got = broken(|a| {
+            want = a.semantics.citations[0].at;
+            a.semantics.citations[0].cited[0].resolved.as_mut().unwrap().position = 1;
+        });
+        assert_eq!(got, Err(Invalid::Citation(want)), "the list holds one source");
+        let mut want = 0;
+        let got = broken(|a| {
+            want = a.semantics.citations[0].at + 1;
+            a.semantics.citations[0].at = want;
+        });
+        assert_eq!(got, Err(Invalid::Citation(want)));
+        let mut want = 0;
+        let got = broken(|a| {
+            want = at(a, paragraph);
+            a.semantics.anchors[0].at = want;
+        });
+        assert_eq!(got, Err(Invalid::Anchor(want)));
+        for size in [5.5, 24.5, f32::NAN, f32::INFINITY] {
+            let got = broken(|a| a.semantics.settings.font_size = Some(size));
+            assert!(matches!(got, Err(Invalid::FontSize(s)) if s.to_bits() == size.to_bits()), "{size}");
+        }
+    }
+
+    fn a_heading_start() -> usize {
+        let mut a = analyze(DOC);
+        block(&mut a, heading).span.start
+    }
+}
