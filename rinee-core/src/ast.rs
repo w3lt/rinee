@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use crate::color::Color;
+use rinc::Color;
 
 pub type Span = Range<usize>;
 

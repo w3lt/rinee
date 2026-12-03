@@ -707,10 +707,10 @@ impl Renderer<'_> {
                 // An opaque background brings its own text color, to read on
                 // it in either theme.
                 let style = if *background {
-                    let text = color.text_on().map_or(String::new(), |c| format!(";color:{c}"));
-                    format!(" style=\"background-color:{}{text}\"", color.to_hex())
+                    let text = crate::color::text_on(*color).map_or(String::new(), |c| format!(";color:{c}"));
+                    format!(" style=\"background-color:{}{text}\"", crate::color::to_hex(*color))
                 } else {
-                    format!(" style=\"color:{}\"", color.to_hex())
+                    format!(" style=\"color:{}\"", crate::color::to_hex(*color))
                 };
                 self.element("span", "color", i, &style);
             }

@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rinee_core::Color;
+
 use rinee_core::find::FindOptions;
 use serde::Serialize;
 
@@ -2018,7 +2018,7 @@ pub fn App() -> impl IntoView {
 
     let hex = RwSignal::new(String::new());
     let background = RwSignal::new(false);
-    let apply_color = move |value: String| match Color::parse(&value) {
+    let apply_color = move |value: String| match rinee_core::color::parse(&value) {
         Some(c) => {
             if let Some(ed) = editor() {
                 ed.borrow_mut().color(c, background.get_untracked());

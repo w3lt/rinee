@@ -184,7 +184,11 @@ pub fn toggle_wrap(buf: &mut Buffer, open: &str, close: &str) {
 
 /// Colors the selection (text color, or background when `background`).
 pub fn color(buf: &mut Buffer, color: Color, background: bool) {
-    let tag = if background { format!("{{bg:{}}}", color.to_hex()) } else { format!("{{{}}}", color.to_hex()) };
+    let tag = if background {
+        format!("{{bg:{}}}", crate::color::to_hex(color))
+    } else {
+        format!("{{{}}}", crate::color::to_hex(color))
+    };
     toggle_wrap(buf, &tag, "{/}");
 }
 

@@ -3,7 +3,6 @@
 use rinc::ast as rin;
 
 use crate::ast::*;
-use crate::color::Color;
 
 /// Parses a Rin document. Line endings must be `\n`.
 pub fn parse(src: &str) -> Document {
@@ -187,11 +186,9 @@ fn inline(i: rin::Inline) -> Inline {
         R::Highlight(c) => InlineKind::Highlight(inlines(c)),
         R::Sub(c) => InlineKind::Sub(inlines(c)),
         R::Sup(c) => InlineKind::Sup(inlines(c)),
-        R::Color { color, background, children } => InlineKind::Color {
-            color: Color { r: color.r, g: color.g, b: color.b, a: color.a },
-            background,
-            children: inlines(children),
-        },
+        R::Color { color, background, children } => {
+            InlineKind::Color { color, background, children: inlines(children) }
+        }
         R::Link { url, title, children } => InlineKind::Link { url, title, children: inlines(children) },
         R::Image { url, alt, title, attrs, id } => InlineKind::Image { url, alt, title, attrs, id },
         R::Ref(l) => InlineKind::Ref(l),
