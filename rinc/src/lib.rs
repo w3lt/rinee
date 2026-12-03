@@ -88,6 +88,7 @@ mod formulas;
 pub mod inline;
 mod labels;
 pub mod math;
+mod references;
 pub mod semantics;
 pub mod sources;
 

@@ -78,8 +78,10 @@ mod tests {
 
     #[test]
     fn formulas_anywhere_are_checked() {
+        // (The footnote nothing refers to is a warning.)
         let src = "- item $(x$\n\n| h |\n|---|\n| $(y$ |\n\n[^n]: note $(z$";
-        assert_eq!(diags(src).len(), 3, "{:?}", diags(src));
+        let errors = diags(src).into_iter().filter(|d| d.0 == Severity::Error).count();
+        assert_eq!(errors, 3, "{:?}", diags(src));
     }
 
     #[test]

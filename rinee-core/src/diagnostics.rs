@@ -8,7 +8,6 @@
 
 mod front_matter;
 mod images;
-mod references;
 
 pub use rinc::{Diagnostic, Severity};
 
@@ -21,8 +20,6 @@ pub fn check(analysis: &Analysis) -> Vec<Diagnostic> {
     let mut out = analysis.diagnostics().to_vec();
     front_matter::check(doc, &mut out);
     images::check(doc, &mut out);
-    let numbering = crate::refs::numbering(analysis);
-    references::check(analysis, &numbering, &mut out);
     sort(&mut out);
     out
 }
