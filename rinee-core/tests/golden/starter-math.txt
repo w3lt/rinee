@@ -8,12 +8,12 @@ number @97: "Definition 1"
 number @298: "Theorem 1"
 number @442: "(1)"
 number @525: "Example 1"
-anchor "definitions" -> None
-anchor "examples" -> None
-anchor "results" -> None
-anchor "sec-definitions" -> None
-anchor "sec-examples" -> None
-anchor "sec-results" -> None
+anchor "definitions" -> Some(63)
+anchor "examples" -> Some(497)
+anchor "results" -> Some(272)
+anchor "sec-definitions" -> Some(63)
+anchor "sec-examples" -> Some(497)
+anchor "sec-results" -> Some(272)
 heading id @63: "sec-definitions"
 heading id @272: "sec-results"
 heading id @497: "sec-examples"

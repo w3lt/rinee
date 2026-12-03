@@ -8,7 +8,7 @@ entry "lamport" "[1]": [Inline { kind: Text("L. Lamport"), span: 0..0 }, Inline 
 entry "knuth" "[2]": [Inline { kind: Text("D. E. Knuth"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Emph([Inline { kind: Text("The TeXbook"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("Addison-Wesley"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("1984"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
 entry "art" "[3]": [Inline { kind: Text("A. B and Org"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("An Article"), span: 0..0 }, Inline { kind: Text(",”"), span: 0..0 }, Inline { kind: Text(" "), span: 0..0 }, Inline { kind: Text("vol. 3"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("no. 4"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("pp. 1-10"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2001"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
 entry "web" "[4]": [Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("Site"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }, Inline { kind: Text(" [Online]. Available: https://example.org"), span: 0..0 }]
-anchor "references" -> None
+anchor "references" -> Some(835)
 heading id @835: "references"
 outline 1 None "References" @835 @837
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }

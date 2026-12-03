@@ -10,16 +10,16 @@ number @1174: "(1)"
 number @1308: "Table 1"
 number @2184: "Theorem 1"
 footnote "where": 1 "Like this one, written as [^where] and [^where]: …."
-anchor "math" -> None
-anchor "sec-document" -> None
-anchor "sec-math" -> None
-anchor "sec-structure" -> None
-anchor "sec-tables" -> None
-anchor "sec-writing" -> None
-anchor "structure" -> None
-anchor "tables-and-figures" -> None
-anchor "the-document" -> None
-anchor "writing" -> None
+anchor "math" -> Some(925)
+anchor "sec-document" -> Some(2640)
+anchor "sec-math" -> Some(925)
+anchor "sec-structure" -> Some(1883)
+anchor "sec-tables" -> Some(1272)
+anchor "sec-writing" -> Some(36)
+anchor "structure" -> Some(1883)
+anchor "tables-and-figures" -> Some(1272)
+anchor "the-document" -> Some(2640)
+anchor "writing" -> Some(36)
 heading id @36: "sec-writing"
 heading id @925: "sec-math"
 heading id @1272: "sec-tables"

@@ -132,7 +132,8 @@ fn semantics(a: &Analysis) -> String {
     let mut anchors: Vec<String> = rinee_core::outline::anchors(doc).into_iter().collect();
     anchors.sort();
     for anchor in anchors {
-        let _ = writeln!(out, "anchor {anchor:?} -> {:?}", rinee_core::outline::anchor_target(doc, &anchor));
+        let _ =
+            writeln!(out, "anchor {anchor:?} -> {:?}", rinee_core::outline::anchor_target(doc, &format!("#{anchor}")));
     }
     for (at, id) in rinee_core::outline::heading_ids(doc) {
         let _ = writeln!(out, "heading id @{at}: {id:?}");

@@ -34,15 +34,15 @@ number @619: "Figure 2"
 number @651: "Figure 3"
 number @684: "Figure 4"
 number @719: "3"
-anchor "intro" -> None
-anchor "next" -> None
-anchor "next-1" -> None
-anchor "sec-intro" -> None
-anchor "sec-next" -> None
-anchor "sec-skip" -> None
-anchor "sec-sub" -> None
-anchor "skipped" -> None
-anchor "sub" -> None
+anchor "intro" -> Some(60)
+anchor "next" -> Some(229)
+anchor "next-1" -> Some(719)
+anchor "sec-intro" -> Some(60)
+anchor "sec-next" -> Some(229)
+anchor "sec-skip" -> Some(203)
+anchor "sec-sub" -> Some(184)
+anchor "skipped" -> Some(203)
+anchor "sub" -> Some(184)
 heading id @60: "sec-intro"
 heading id @184: "sec-sub"
 heading id @203: "sec-skip"

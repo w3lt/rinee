@@ -1,5 +1,5 @@
 citation @74: "[?]"
-anchor "only-heading" -> None
+anchor "only-heading" -> Some(57)
 heading id @57: "only-heading"
 outline 2 None "Only heading" @57 @60
 settings toc=true numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }

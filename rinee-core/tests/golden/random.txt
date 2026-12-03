@@ -80,7 +80,7 @@ title None file None
 Error @9..15: `@fig-x` isn't a command | Some("refer to a label with `@ref(fig-x)`; write `\\@` for an at sign")
 
 === 16 "<p align=\"center\"><pre></p>---[!WARNING]# ~~~<details>\n</font>[^1]: </dl>\n> [!TIP] t\n\\frac{a}{b}[x]: http://a<span></b>\\frac{a}{b}\t| a | b |\n|---|---|\n[- [ ] $$<div align=\"right\">\n#\r\n=="
-anchor "" -> None
+anchor "" -> Some(180)
 outline 1 None "" @180 @182
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -137,7 +137,7 @@ settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None w
 title None file None
 
 === 27 "# ## <li><kbd>\"[!WARNING]<div align=\"right\">\n](#top)1. "
-anchor "-likbdwarningdiv-alignright" -> None
+anchor "-likbdwarningdiv-alignright" -> Some(0)
 heading id @0: "-likbdwarningdiv-alignright"
 outline 1 None "## <li><kbd>\"[!WARNING]<div align=\"right\">" @0 @2
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -311,7 +311,7 @@ number @330: "(1)"
 number @346: "Theorem 1"
 number @371: "1"
 citation @178: "[?]"
-anchor "" -> None
+anchor "" -> Some(371)
 outline 1 Some("1") "" @371 @373
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -330,7 +330,7 @@ listed "l" @100..177 cited=false "@source(l, type=article, title=\"L\", authors=
 
 === 61 "\n\n::: proof\nP\n:::\n\n#### \n\n\n@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n[link](#a)@ref(b)\n\n::: note {#n}\nN\n:::\n\n$(x$\n\n[^2]: "
 footnote "2": 0 ""
-anchor "" -> None
+anchor "" -> Some(19)
 outline 4 None "" @19 @24
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -364,7 +364,7 @@ number @87: "1"
 footnote "2": 1 "@a(x(xlink{#a}>  @references()"
 citation @152: "[?]"
 citation @259: "[?]"
-anchor "" -> None
+anchor "" -> Some(87)
 outline 2 Some("1") "##" @87 @90
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("##") file Some("##")
@@ -446,7 +446,7 @@ number @24: "1"
 footnote "1": 0 "@b"
 citation @28: "[?], [?]"
 citation @66: "[?], [?]"
-anchor "" -> None
+anchor "" -> Some(24)
 outline 2 Some("1") "" @24 @27
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -474,7 +474,7 @@ citation @130: "[?]"
 citation @156: "[?]"
 citation @171: "[1, p. 3], [?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "" -> None
+anchor "" -> Some(220)
 outline 3 None "" @220 @224
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -517,7 +517,7 @@ footnote "1": 0 ""
 citation @354: "[1], [2, p. 3]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
 entry "l" "[2]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "sourcek-typebook-titlek-year2000" -> None
+anchor "sourcek-typebook-titlek-year2000" -> Some(158)
 heading id @158: "sourcek-typebook-titlek-year2000"
 outline 2 Some("1") "@source(k, type=book, title=\"K\", year=2000)" @158 @161
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -553,7 +553,7 @@ number @456: "Theorem 2"
 footnote "1": 1 "xx"
 citation @40: "[1, p. 3], [?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "" -> None
+anchor "" -> Some(449)
 outline 4 None "" @449 @454
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -616,7 +616,7 @@ number @155: "(1)"
 footnote "1": 1 "x{#a b}-"
 citation @2: "[?]"
 citation @10: "[?]"
-anchor "a-b" -> None
+anchor "a-b" -> Some(0)
 heading id @0: "a-b"
 outline 1 None "{#a b}" @0 @2
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -639,9 +639,9 @@ citation @16: "[?]"
 citation @85: "[?]"
 citation @296: "[?]"
 citation @341: "[?]"
-anchor "a-b" -> None
-anchor "bsourcel-typearticle-titlel-authorspersongivena-familyb" -> None
-anchor "term" -> None
+anchor "a-b" -> Some(0)
+anchor "bsourcel-typearticle-titlel-authorspersongivena-familyb" -> Some(171)
+anchor "term" -> Some(427)
 heading id @0: "a-b"
 heading id @171: "bsourcel-typearticle-titlel-authorspersongivena-familyb"
 heading id @427: "term"
@@ -683,8 +683,8 @@ footnote "1": 0 ""
 footnote "2": 1 ""
 citation @64: "[?], [?]"
 citation @344: "[?]"
-anchor "c" -> None
-anchor "x--term" -> None
+anchor "c" -> Some(24)
+anchor "x--term" -> Some(61)
 heading id @24: "c"
 heading id @61: "x--term"
 outline 2 Some("1") "@c" @24 @27
@@ -764,7 +764,7 @@ footnote "2": 0 ""
 citation @218: "[1]"
 citation @226: "[?]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "references" -> None
+anchor "references" -> Some(174)
 heading id @174: "references"
 outline 2 Some("1") "@references()" @174 @177
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -806,8 +806,8 @@ footnote "1": 0 ""
 footnote "2": 0 ""
 citation @67: "[1]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "" -> None
-anchor "xxbx" -> None
+anchor "" -> Some(231)
+anchor "xxbx" -> Some(277)
 heading id @277: "xxbx"
 outline 4 None "###" @231 @236
 outline 3 None "(xx{#b}(x##" @277 @281
@@ -832,7 +832,7 @@ listed "k" @129..172 cited=true "@source(k, type=book, title=\"K\", year=2000)" 
 === 80 "[link](#a)\n\n[^2]: - {#a}## @cite(z)\n\n#### $x$\n\n\n\n$$\ny\n$$\n\n@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n@ref(c)- [^2]$(x$@source(k, type=book, title=\"K\", year=2000)\n$(x$@source(k, type=book, title=\"K\", year=2000)\n[link](#text)\n\n::: note {#n}\nN\n:::\n\n{#b}{#b}\n\n[^2]: [link](#text)@ref(a)Term\n: # # ####  "
 footnote "2": 1 "{#a}## "
 citation @27: "[?]"
-anchor "x" -> None
+anchor "x" -> Some(37)
 heading id @37: "x"
 outline 4 None "x" @37 @42
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -858,7 +858,7 @@ listed "l" @58..135 cited=false "@source(l, type=article, title=\"L\", authors=[
 number @71: "1"
 footnote "1": 1 "(x"
 footnote "2": 0 ""
-anchor "" -> None
+anchor "" -> Some(71)
 outline 2 Some("1") "###" @71 @75
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("###") file Some("###")
@@ -879,7 +879,7 @@ citation @269: "[?]"
 citation @338: "[1, p. 3], [?]"
 citation @400: "[1, p. 3], [?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "" -> None
+anchor "" -> Some(266)
 outline 2 None "####" @266 @269
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("####") file Some("####")
@@ -935,10 +935,10 @@ target "th": "Theorem 1" heading=false
 number @30: "(1)"
 number @139: "Theorem 1"
 number @202: "Table 1"
-anchor "" -> None
-anchor "-1" -> None
-anchor "a-b" -> None
-anchor "b" -> None
+anchor "" -> Some(182)
+anchor "-1" -> Some(198)
+anchor "a-b" -> Some(44)
+anchor "b" -> Some(44)
 heading id @44: "b"
 heading id @198: "-1"
 outline 3 None "{#a b}####" @44 @48
@@ -988,7 +988,7 @@ Error @37..38: no source is declared as `z` | Some("declare it at the document's
 === 88 "#  \n\n| a |\n|---|\n| 1 |\n\n\n\n::: proof\nP\n:::\n\ntext\n\n$$\nx\n$$ {#e}\n\n@ref(b){#b}\n\n$$\ny\n$$\n\n- "
 target "e": "Equation 1" heading=false
 number @49: "(1)"
-anchor "" -> None
+anchor "" -> Some(0)
 outline 1 None "" @0 @3
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -1005,7 +1005,7 @@ citation @57: "[?]"
 citation @69: "[?], [?]"
 citation @107: "[?], [?]"
 citation @145: "[?], [?]"
-anchor "xb" -> None
+anchor "xb" -> Some(38)
 heading id @38: "xb"
 outline 3 None "x{#b}" @38 @42
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -1035,8 +1035,8 @@ footnote "1": 1 "@a"
 citation @24: "[?], [?]"
 citation @51: "[?]"
 citation @308: "[?], [?]"
-anchor "link-" -> None
-anchor "term" -> None
+anchor "link-" -> Some(200)
+anchor "term" -> Some(166)
 heading id @166: "term"
 heading id @200: "link-"
 outline 1 Some("1") "Term" @166 @169
@@ -1060,8 +1060,8 @@ Error @314..315: no source is declared as `k` | Some("declare it at the document
 Error @317..318: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 
 === 91 "\n\n| a |\n|---|\n| 1 |\n\n\n\n# Term\n: # @ref(a)[^2]\n\n$$\ny\n$$\n\n## @source(k, type=book, title=\"K\", year=2000)\n@source(k, type=book, title=\"K\", year=2000)\n> {#a}\n\n::: note {#n}\nN\n:::\n\n"
-anchor "sourcek-typebook-titlek-year2000" -> None
-anchor "term" -> None
+anchor "sourcek-typebook-titlek-year2000" -> Some(56)
+anchor "term" -> Some(23)
 heading id @23: "term"
 heading id @56: "sourcek-typebook-titlek-year2000"
 outline 1 None "Term" @23 @25
@@ -1116,8 +1116,8 @@ number @111: "1.1"
 number @150: "Theorem 1"
 footnote "2": 1 ""
 citation @263: "[?]"
-anchor "" -> None
-anchor "term" -> None
+anchor "" -> Some(107)
+anchor "term" -> Some(111)
 heading id @111: "term"
 outline 1 Some("1") "" @107 @109
 outline 2 Some("1.1") "Term" @111 @114
@@ -1145,7 +1145,7 @@ footnote "1": 0 ""
 citation @94: "[?]"
 citation @431: "[1], [?]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "sourcek-typebook-titlek-year2000" -> None
+anchor "sourcek-typebook-titlek-year2000" -> Some(262)
 heading id @262: "sourcek-typebook-titlek-year2000"
 outline 3 None "@source(k, type=book, title=\"K\", year=2000)" @262 @266
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -1215,9 +1215,9 @@ number @49: "1"
 number @69: "(2)"
 number @84: "2"
 citation @54: "[?]"
-anchor "c" -> None
-anchor "x" -> None
-anchor "ünï" -> None
+anchor "c" -> Some(84)
+anchor "x" -> Some(84)
+anchor "ünï" -> Some(49)
 heading id @49: "ünï"
 heading id @84: "c"
 outline 4 Some("1") "Ünï" @49 @54
@@ -1297,7 +1297,7 @@ number @147: "1"
 footnote "2": 0 "text@cite(k; l, page=\"3\")"
 citation @66: "[?]"
 citation @151: "[?]"
-anchor "---" -> None
+anchor "---" -> Some(147)
 heading id @147: "---"
 outline 1 Some("1") "-  ##" @147 @149
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -1366,7 +1366,7 @@ number @308: "Theorem 2"
 citation @290: "[?]"
 citation @298: "[?]"
 citation @413: "[?]"
-anchor "bc" -> None
+anchor "bc" -> Some(154)
 heading id @154: "bc"
 outline 2 Some("1") "@b@c" @154 @157
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -1487,7 +1487,7 @@ Warning @173..178: nothing refers to the footnote `[^2]` | Some("refer to it wit
 footnote "2": 1 "{#a b}"
 citation @232: "[1], [?]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "" -> None
+anchor "" -> Some(343)
 outline 2 None "" @343 @346
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -1547,7 +1547,7 @@ citation @105: "[?], [?]"
 citation @150: "[?], [?]"
 citation @207: "[?], [?]"
 citation @299: "[?]"
-anchor "" -> None
+anchor "" -> Some(16)
 outline 2 None "" @16 @19
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -1584,8 +1584,8 @@ number @261: "Theorem 1"
 number @309: "Table 2"
 footnote "1": 0 ""
 footnote "2": 1 ""
-anchor "" -> None
-anchor "-" -> None
+anchor "" -> Some(127)
+anchor "-" -> Some(104)
 heading id @104: "-"
 outline 4 Some("0.0.0.1") " -" @104 @109
 outline 1 Some("1") "" @127 @129
@@ -1611,7 +1611,7 @@ number @94: "Table 1"
 number @177: "Theorem 1"
 footnote "1": 0 "@references()"
 footnote "2": 0 ""
-anchor "" -> None
+anchor "" -> Some(202)
 outline 3 None "" @202 @206
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -1629,8 +1629,8 @@ listed "k" @48..91 cited=false "@source(k, type=book, title=\"K\", year=2000)" "
 target "th": "Theorem 1" heading=false
 number @10: "Theorem 1"
 footnote "1": 0 ""
-anchor "-text" -> None
-anchor "xlinkb--x--b-bterm" -> None
+anchor "-text" -> Some(147)
+anchor "xlinkb--x--b-bterm" -> Some(35)
 heading id @35: "xlinkb--x--b-bterm"
 heading id @147: "-text"
 outline 4 None "xlink{#b}- x- @b> {#b}Term" @35 @40
@@ -1674,7 +1674,7 @@ number @160: "Theorem 1"
 footnote "2": 0 "x{#a b}"
 citation @45: "[?], [?]"
 citation @189: "[?], [?]"
-anchor "sourcel-typearticle-titlel-authorspersongivena-familyb" -> None
+anchor "sourcel-typearticle-titlel-authorspersongivena-familyb" -> Some(77)
 heading id @77: "sourcel-typearticle-titlel-authorspersongivena-familyb"
 outline 2 None "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" @77 @80
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -1696,7 +1696,7 @@ number @147: "(1)"
 number @194: "1"
 citation @61: "[?], [?]"
 citation @165: "[?]"
-anchor "" -> None
+anchor "" -> Some(194)
 outline 3 Some("1") "" @194 @198
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -1754,7 +1754,7 @@ number @261: "Theorem 1"
 citation @184: "[1, p. 3], [?]"
 citation @307: "[1, p. 3], [?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "a-b" -> None
+anchor "a-b" -> Some(173)
 heading id @173: "a-b"
 outline 4 None "{#a b}" @173 @178
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -1801,7 +1801,7 @@ target "th": "Theorem 1" heading=false
 number @82: "Table 1"
 number @119: "Theorem 1"
 footnote "2": 0 ""
-anchor "" -> None
+anchor "" -> Some(112)
 outline 4 None "" @112 @117
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -1819,7 +1819,7 @@ number @24: "1"
 citation @272: "[1], [2, p. 3]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
 entry "l" "[2]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "references" -> None
+anchor "references" -> Some(24)
 heading id @24: "references"
 outline 1 Some("1") "@references()" @24 @26
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -1868,8 +1868,8 @@ footnote "1": 0 "x x>"
 footnote "2": 0 ""
 citation @84: "[?]"
 citation @139: "[?]"
-anchor "" -> None
-anchor "term" -> None
+anchor "" -> Some(298)
+anchor "term" -> Some(250)
 heading id @250: "term"
 outline 2 Some("1") "Term" @250 @253
 outline 4 Some("1.0.1") "" @298 @304
@@ -1902,8 +1902,8 @@ number @223: "Theorem 2"
 footnote "2": 0 ""
 citation @154: "[?], [?]"
 citation @213: "[?]"
-anchor "c" -> None
-anchor "x" -> None
+anchor "c" -> Some(93)
+anchor "x" -> Some(93)
 heading id @93: "c"
 outline 2 None "x" @93 @96
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -1929,7 +1929,7 @@ target "t": "Table 1" heading=false
 number @10: "(1)"
 number @36: "Table 1"
 footnote "2": 0 ""
-anchor "ünï" -> None
+anchor "ünï" -> Some(24)
 heading id @24: "ünï"
 outline 4 None "Ünï" @24 @29
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -1943,8 +1943,8 @@ number @211: "1.1"
 footnote "2": 0 ""
 citation @55: "[?]"
 citation @89: "[?]"
-anchor "-" -> None
-anchor "-term" -> None
+anchor "-" -> Some(211)
+anchor "-term" -> Some(47)
 heading id @47: "-term"
 heading id @211: "-"
 outline 1 Some("1") "> Term" @47 @49
@@ -2061,8 +2061,8 @@ Error @0..7: nothing is labeled `a` | Some("label what this refers to with `{#a}
 === 137 "[link](#a)@source(k, type=book, title=\"K\", year=2000)\n\n### {#b}\n\n::: note {#n}\nN\n:::\n\n@cite(k; l, page=\"3\")"
 target "b": "" heading=true
 citation @86: "[?], [?]"
-anchor "" -> None
-anchor "b" -> None
+anchor "" -> Some(55)
+anchor "b" -> Some(55)
 heading id @55: "b"
 outline 3 None "" @55 @63
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -2089,8 +2089,8 @@ citation @32: "[?]"
 citation @40: "[?]"
 citation @136: "[1, p. 3], [?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "" -> None
-anchor "-1" -> None
+anchor "" -> Some(395)
+anchor "-1" -> Some(537)
 heading id @537: "-1"
 outline 1 Some("1") "" @395 @397
 outline 4 Some("1.0.0.1") "" @537 @542
@@ -2134,8 +2134,8 @@ citation @17: "[?]"
 citation @119: "[?]"
 citation @196: "[?]"
 citation @247: "[?], [?]"
-anchor "" -> None
-anchor "-1" -> None
+anchor "" -> Some(78)
+anchor "-1" -> Some(174)
 heading id @174: "-1"
 outline 1 None "" @78 @80
 outline 4 None "" @174 @179
@@ -2185,7 +2185,7 @@ number @162: "Table 2"
 footnote "2": 0 ""
 citation @192: "[?], [?]"
 citation @277: "[?]"
-anchor "link" -> None
+anchor "link" -> Some(64)
 heading id @64: "link"
 outline 4 None "link" @64 @69
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -2209,8 +2209,8 @@ Warning @324..329: nothing refers to the footnote `[^2]` | Some("refer to it wit
 === 143 "\n\n| a |\n|---|\n| 1 |\n\n@cite(z)\n\n# Term\n: # $(x$\n\n[^2]: {#b}\n\n| a |\n|---|\n| 1 |\n\n# "
 footnote "2": 0 "{#b}"
 citation @21: "[?]"
-anchor "" -> None
-anchor "term" -> None
+anchor "" -> Some(79)
+anchor "term" -> Some(31)
 heading id @31: "term"
 outline 1 None "Term" @31 @33
 outline 1 None "" @79 @81
@@ -2277,8 +2277,8 @@ citation @81: "[?]"
 citation @110: "[1], [?]"
 citation @397: "[1], [?]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "" -> None
-anchor "-" -> None
+anchor "" -> Some(256)
+anchor "-" -> Some(226)
 heading id @226: "-"
 outline 2 None "#### ##" @226 @229
 outline 3 None "" @256 @260
@@ -2343,7 +2343,7 @@ number @101: "Table 2"
 citation @0: "[?]"
 citation @183: "[?], [?]"
 citation @218: "[?]"
-anchor "-a-bsourcel-typearticle-titlel-authorspersongivena-familyb" -> None
+anchor "-a-bsourcel-typearticle-titlel-authorspersongivena-familyb" -> Some(292)
 heading id @292: "-a-bsourcel-typearticle-titlel-authorspersongivena-familyb"
 outline 2 None "# {#a b}@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" @292 @295
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -2380,8 +2380,8 @@ footnote "2": 0 ""
 citation @117: "[?]"
 citation @253: "[?]"
 citation @286: "[?]"
-anchor "c-" -> None
-anchor "textlink" -> None
+anchor "c-" -> Some(243)
+anchor "textlink" -> Some(145)
 heading id @145: "textlink"
 heading id @243: "c-"
 outline 1 None "textlink" @145 @147
@@ -2421,8 +2421,8 @@ number @342: "Table 1"
 number @372: "2"
 footnote "1": 0 ""
 footnote "2": 0 "(x"
-anchor "-a-b" -> None
-anchor "b" -> None
+anchor "-a-b" -> Some(372)
+anchor "b" -> Some(317)
 heading id @317: "b"
 heading id @372: "-a-b"
 outline 3 Some("1") "@b" @317 @321
@@ -2488,7 +2488,7 @@ listed "l" @69..146 cited=false "@source(l, type=article, title=\"L\", authors=[
 
 === 153 "---\nnumbering: true\n---\n> @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n## @ref(a)![x](a.png){#c}Term\n: #### ## "
 number @182: "1"
-anchor "axterm" -> None
+anchor "axterm" -> Some(182)
 heading id @182: "axterm"
 outline 2 Some("1") "@axTerm" @182 @185
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -2538,7 +2538,7 @@ footnote "2": 0 "{#b}@source(l, type=article, title=\"L\", authors=[@person(give
 citation @13: "[?]"
 citation @242: "[?]"
 citation @250: "[?], [?]"
-anchor "a-references" -> None
+anchor "a-references" -> Some(202)
 heading id @202: "a-references"
 outline 1 None "@a## @references()" @202 @204
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -2585,7 +2585,7 @@ footnote "1": 0 ""
 footnote "2": 0 "{#b}"
 citation @60: "[?], [?]"
 citation @241: "[?], [?]"
-anchor "--a" -> None
+anchor "--a" -> Some(98)
 heading id @98: "--a"
 outline 4 None "- @a###" @98 @103
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -2648,9 +2648,9 @@ citation @63: "[1]"
 citation @117: "[1]"
 citation @238: "[1]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "" -> None
-anchor "references" -> None
-anchor "xreferences" -> None
+anchor "" -> Some(194)
+anchor "references" -> Some(175)
+anchor "xreferences" -> Some(24)
 heading id @24: "xreferences"
 heading id @175: "references"
 outline 2 Some("1") "(x@references()" @24 @27
@@ -2716,7 +2716,7 @@ number @158: "Theorem 1"
 number @189: "Table 1"
 number @299: "Table 2"
 citation @105: "[?]"
-anchor "---x" -> None
+anchor "---x" -> Some(99)
 heading id @99: "---x"
 outline 3 None "> - (x" @99 @103
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -2814,8 +2814,8 @@ Error @223..224: unclosed `(` | None
 number @35: "0.0.0.1"
 number @61: "1"
 footnote "1": 0 ""
-anchor "" -> None
-anchor "-1" -> None
+anchor "" -> Some(35)
+anchor "-1" -> Some(61)
 heading id @61: "-1"
 outline 4 Some("0.0.0.1") "#" @35 @40
 outline 1 Some("1") "" @61 @63
@@ -2934,8 +2934,8 @@ citation @57: "[?]"
 citation @80: "[?]"
 citation @182: "[1, p. 3], [?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "" -> None
-anchor "--creferences" -> None
+anchor "" -> Some(148)
+anchor "--creferences" -> Some(178)
 heading id @178: "--creferences"
 outline 2 Some("1") "" @148 @151
 outline 3 Some("1.1") "### # @c@references()" @178 @182
@@ -2959,10 +2959,10 @@ listed "l" @239..316 cited=true "@source(l, type=article, title=\"L\", authors=[
 === 172 "### \n\n| a |\n|---|\n| 1 |\n\n#### $(x$### [^1]$x$[^1]\n\n[^1]: @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n\n$$\ny\n$$\n\n\n\n$$\ny\n$$\n\n[link](#a)@ref(a)@source(k, type=book, title=\"K\", year=2000)\nÜnï@ref(c)$x$Term\n: \n\n[^2]:  text[link](#text) @references()\n## \n@references()\n### "
 footnote "1": 1 ""
 footnote "2": 0 "textlink @references()"
-anchor "" -> None
-anchor "-1" -> None
-anchor "-2" -> None
-anchor "x-x" -> None
+anchor "" -> Some(0)
+anchor "-1" -> Some(281)
+anchor "-2" -> Some(299)
+anchor "x-x" -> Some(25)
 heading id @25: "x-x"
 heading id @281: "-1"
 heading id @299: "-2"
@@ -3019,8 +3019,8 @@ citation @24: "[?], [?]"
 citation @59: "[?], [?]"
 citation @152: "[?]"
 citation @279: "[?], [?]"
-anchor "---term" -> None
-anchor "linkreferences" -> None
+anchor "---term" -> Some(147)
+anchor "linkreferences" -> Some(118)
 heading id @118: "linkreferences"
 heading id @147: "---term"
 outline 1 Some("1") "link@references()" @118 @120
@@ -3103,7 +3103,7 @@ Error @47..54: nothing is labeled `a` | Some("label what this refers to with `{#
 target "e": "Equation 1" heading=false
 number @102: "1"
 number @119: "(1)"
-anchor "ünïx" -> None
+anchor "ünïx" -> Some(102)
 heading id @102: "ünïx"
 outline 4 Some("1") "Ünïx" @102 @107
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -3140,7 +3140,7 @@ footnote "1": 0 ""
 citation @168: "[1, p. 3], [?]"
 citation @223: "[?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "----references" -> None
+anchor "----references" -> Some(287)
 heading id @287: "----references"
 outline 1 None "### # - @references()" @287 @289
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -3208,8 +3208,8 @@ citation @0: "[?]"
 citation @122: "[1], [?]"
 citation @301: "[?]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "" -> None
-anchor "-1" -> None
+anchor "" -> Some(79)
+anchor "-1" -> Some(145)
 heading id @145: "-1"
 outline 4 None ">" @79 @84
 outline 3 None "" @145 @149
@@ -3240,7 +3240,7 @@ footnote "1": 1 ""
 citation @316: "[1, p. 3], [?]"
 citation @362: "[1, p. 3], [?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "x" -> None
+anchor "x" -> Some(175)
 heading id @175: "x"
 outline 2 None "x###" @175 @178
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -3308,8 +3308,8 @@ number @428: "Theorem 3"
 footnote "1": 0 ""
 citation @233: "[?]"
 citation @331: "[?]"
-anchor "" -> None
-anchor "-" -> None
+anchor "" -> Some(306)
+anchor "-" -> Some(28)
 heading id @28: "-"
 outline 3 None "#### ##" @28 @32
 outline 3 None "" @306 @310
@@ -3338,8 +3338,8 @@ target "e": "Equation 1" heading=false
 number @45: "1"
 number @60: "(1)"
 number @74: "1.0.1"
-anchor "" -> None
-anchor "-1" -> None
+anchor "" -> Some(45)
+anchor "-1" -> Some(74)
 heading id @74: "-1"
 outline 1 Some("1") "" @45 @47
 outline 3 Some("1.0.1") "" @74 @78
@@ -3374,7 +3374,7 @@ Error @166..168: only an image alone in its paragraph is a figure, which a label
 
 === 188 "[^2] @cite(k)@ref(a)Term\n: \n\n::: proof\nP\n:::\n\n### @ref(a)"
 citation @5: "[?]"
-anchor "a" -> None
+anchor "a" -> Some(46)
 heading id @46: "a"
 outline 3 None "@a" @46 @50
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -3390,8 +3390,8 @@ number @24: "0.0.0.1"
 number @148: "1"
 citation @170: "[?], [?]"
 citation @205: "[?], [?]"
-anchor "sourcel-typearticle-titlel-authorspersongivena-familyb" -> None
-anchor "x" -> None
+anchor "sourcel-typearticle-titlel-authorspersongivena-familyb" -> Some(24)
+anchor "x" -> Some(148)
 heading id @24: "sourcel-typearticle-titlel-authorspersongivena-familyb"
 heading id @148: "x"
 outline 4 Some("0.0.0.1") "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" @24 @29
@@ -3420,9 +3420,9 @@ citation @152: "[1, p. 3], [?]"
 citation @206: "[1, p. 3], [?]"
 citation @401: "[?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "" -> None
-anchor "-1" -> None
-anchor "b--xünï" -> None
+anchor "" -> Some(107)
+anchor "-1" -> Some(189)
+anchor "b--xünï" -> Some(389)
 heading id @189: "-1"
 heading id @389: "b--xünï"
 outline 2 None "" @107 @110
@@ -3461,7 +3461,7 @@ footnote "2": 0 "@references()"
 citation @38: "[1]"
 citation @87: "[1]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "" -> None
+anchor "" -> Some(567)
 outline 1 None "####" @567 @569
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("####") file Some("####")
@@ -3586,8 +3586,8 @@ number @24: "1"
 number @56: "(1)"
 number @155: "1.1"
 number @163: "Theorem 1"
-anchor "" -> None
-anchor "-" -> None
+anchor "" -> Some(24)
+anchor "-" -> Some(155)
 heading id @155: "-"
 outline 2 Some("1") "#### " @24 @27
 outline 3 Some("1.1") "-" @155 @159
@@ -3729,8 +3729,8 @@ listed "l" @335..412 cited=false "@source(l, type=article, title=\"L\", authors=
 target "c": "### x" heading=true
 target "e": "Equation 1" heading=false
 number @143: "(1)"
-anchor "-x" -> None
-anchor "c" -> None
+anchor "-x" -> Some(117)
+anchor "c" -> Some(117)
 heading id @117: "c"
 outline 4 None "### x" @117 @122
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -3745,7 +3745,7 @@ Error @164..171: nothing is labeled `a` | Some("label what this refers to with `
 
 === 206 "[^1]@cite(k)- @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n## @references()\n"
 citation @4: "[?]"
-anchor "references" -> None
+anchor "references" -> Some(92)
 heading id @92: "references"
 outline 2 None "@references()" @92 @95
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -3767,7 +3767,7 @@ number @399: "Theorem 1"
 number @437: "Table 3"
 footnote "2": 1 ""
 citation @108: "[?]"
-anchor "" -> None
+anchor "" -> Some(292)
 outline 3 Some("1") "" @292 @296
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -3881,7 +3881,7 @@ footnote "2": 1 ""
 citation @68: "[?]"
 citation @79: "[?], [?]"
 citation @106: "[?], [?]"
-anchor "asourcek-typebook-titlek-year2000" -> None
+anchor "asourcek-typebook-titlek-year2000" -> Some(264)
 heading id @264: "asourcek-typebook-titlek-year2000"
 outline 1 None "@a@source(k, type=book, title=\"K\", year=2000)" @264 @266
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -3963,7 +3963,7 @@ number @49: "(1)"
 number @161: "Table 2"
 footnote "1": 0 ""
 footnote "2": 0 "xlink- {#a}xÜnï@references()"
-anchor "bsourcek-typebook-titlek-year2000" -> None
+anchor "bsourcek-typebook-titlek-year2000" -> Some(220)
 heading id @220: "bsourcek-typebook-titlek-year2000"
 outline 1 None "{#b}@source(k, type=book, title=\"K\", year=2000)" @220 @222
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -3992,7 +3992,7 @@ number @122: "Table 3"
 number @154: "Table 4"
 number @364: "2"
 footnote "2": 0 ""
-anchor "" -> None
+anchor "" -> Some(115)
 outline 4 Some("1") "" @115 @120
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -4057,7 +4057,7 @@ number @428: "Table 3"
 number @477: "Table 4"
 footnote "1": 0 ""
 citation @341: "[?]"
-anchor "" -> None
+anchor "" -> Some(195)
 outline 3 None "" @195 @199
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -4094,8 +4094,8 @@ number @199: "Theorem 1"
 footnote "2": 1 "Term"
 citation @54: "[1]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "" -> None
-anchor "b" -> None
+anchor "" -> Some(45)
+anchor "b" -> Some(45)
 heading id @45: "b"
 outline 3 Some("1") "" @45 @53
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -4112,7 +4112,7 @@ listed "k" @129..172 cited=true "@source(k, type=book, title=\"K\", year=2000)" 
 citation @348: "[?]"
 citation @371: "[?], [?]"
 citation @437: "[?], [?]"
-anchor "cxxsourcel-typearticle-titlel-authorspersongivena-familyb" -> None
+anchor "cxxsourcel-typearticle-titlel-authorspersongivena-familyb" -> Some(185)
 heading id @185: "cxxsourcel-typearticle-titlel-authorspersongivena-familyb"
 outline 4 None "@cxx@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" @185 @190
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -4155,7 +4155,7 @@ number @41: "(1)"
 number @61: "Theorem 1"
 footnote "1": 0 "{#a b}"
 footnote "2": 1 "{#a}{#a b}x"
-anchor "link-" -> None
+anchor "link-" -> Some(292)
 heading id @292: "link-"
 outline 3 None "link### ####" @292 @296
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -4188,8 +4188,8 @@ number @163: "(1)"
 number @177: "1"
 number @247: "Theorem 2"
 footnote "2": 0 "(xTerm"
-anchor "" -> None
-anchor "references" -> None
+anchor "" -> Some(38)
+anchor "references" -> Some(177)
 heading id @177: "references"
 outline 3 Some("0.0.1") "" @38 @42
 outline 1 Some("1") "@references()" @177 @180
@@ -4215,7 +4215,7 @@ number @150: "(1)"
 number @274: "Theorem 1"
 footnote "1": 1 "#"
 citation @241: "[?]"
-anchor "--" -> None
+anchor "--" -> Some(123)
 heading id @123: "--"
 outline 4 None "## -" @123 @128
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -4237,7 +4237,7 @@ citation @42: "[1]"
 citation @268: "[1], [?]"
 citation @289: "[1], [?]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "bctext" -> None
+anchor "bctext" -> Some(118)
 heading id @118: "bctext"
 outline 2 None "@b@ctext" @118 @121
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -4274,9 +4274,9 @@ target "t": "Table 1" heading=false
 number @188: "Table 1"
 number @234: "(1)"
 citation @269: "[?]"
-anchor "" -> None
-anchor "-1" -> None
-anchor "-2" -> None
+anchor "" -> Some(0)
+anchor "-1" -> Some(37)
+anchor "-2" -> Some(278)
 heading id @37: "-1"
 heading id @278: "-2"
 outline 3 None "###" @0 @4
@@ -4300,7 +4300,7 @@ number @283: "Table 1"
 footnote "2": 1 ""
 citation @0: "[?]"
 citation @207: "[?]"
-anchor "" -> None
+anchor "" -> Some(177)
 outline 4 None "###" @177 @182
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("###") file Some("###")
@@ -4335,10 +4335,10 @@ citation @169: "[?]"
 citation @198: "[1, p. 3], [?]"
 citation @228: "[?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "" -> None
-anchor "b-" -> None
-anchor "term" -> None
-anchor "xterm" -> None
+anchor "" -> Some(437)
+anchor "b-" -> Some(461)
+anchor "term" -> Some(408)
+anchor "xterm" -> Some(24)
 heading id @24: "xterm"
 heading id @408: "term"
 heading id @461: "b-"
@@ -4397,10 +4397,10 @@ citation @0: "[?]"
 citation @49: "[1]"
 citation @82: "[1], [?]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "c" -> None
-anchor "c-sourcel-typearticle-titlel-authorspersongivena-familyb" -> None
-anchor "linka-x" -> None
-anchor "x" -> None
+anchor "c" -> Some(258)
+anchor "c-sourcel-typearticle-titlel-authorspersongivena-familyb" -> Some(445)
+anchor "linka-x" -> Some(47)
+anchor "x" -> Some(258)
 heading id @47: "linka-x"
 heading id @258: "c"
 heading id @445: "c-sourcel-typearticle-titlel-authorspersongivena-familyb"
@@ -4439,7 +4439,7 @@ citation @324: "[1], [?]"
 citation @348: "[1], [?]"
 citation @449: "[?]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "a-b---sourcel-typearticle-titlel-authorspersongivena-familyb" -> None
+anchor "a-b---sourcel-typearticle-titlel-authorspersongivena-familyb" -> Some(313)
 heading id @313: "a-b---sourcel-typearticle-titlel-authorspersongivena-familyb"
 outline 3 Some("1") "{#a b} ## # @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" @313 @317
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -4527,8 +4527,8 @@ citation @301: "[?]"
 citation @310: "[1], [2, p. 3]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
 entry "l" "[2]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "" -> None
-anchor "link" -> None
+anchor "" -> Some(455)
+anchor "link" -> Some(371)
 heading id @371: "link"
 outline 3 Some("0.1") "link" @371 @375
 outline 2 Some("1") "" @455 @458
@@ -4554,7 +4554,7 @@ footnote "2": 1 "@b"
 citation @37: "[?]"
 citation @181: "[1], [?]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "x" -> None
+anchor "x" -> Some(256)
 heading id @256: "x"
 outline 4 None "(x" @256 @261
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -4579,7 +4579,7 @@ listed "k" @47..90 cited=true "@source(k, type=book, title=\"K\", year=2000)" "K
 citation @0: "[?]"
 citation @29: "[?], [?]"
 citation @95: "[?]"
-anchor "ünïreferences" -> None
+anchor "ünïreferences" -> Some(72)
 heading id @72: "ünïreferences"
 outline 3 None "Ünï@references()" @72 @76
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -4596,8 +4596,8 @@ Error @101..102: no source is declared as `z` | Some("declare it at the document
 number @24: "1"
 number @50: "1.0.0.1"
 footnote "2": 0 ""
-anchor "" -> None
-anchor "-1" -> None
+anchor "" -> Some(24)
+anchor "-1" -> Some(50)
 heading id @50: "-1"
 outline 1 Some("1") "" @24 @26
 outline 4 Some("1.0.0.1") "" @50 @55
@@ -4609,7 +4609,7 @@ Warning @57..62: nothing refers to the footnote `[^2]` | Some("refer to it with 
 === 238 "# @source(k, type=book, title=\"K\", year=2000)\n{#a b}\n\n$$\nx\n$$ {#e}\n\n@ref(b)"
 target "e": "Equation 1" heading=false
 number @54: "(1)"
-anchor "sourcek-typebook-titlek-year2000" -> None
+anchor "sourcek-typebook-titlek-year2000" -> Some(0)
 heading id @0: "sourcek-typebook-titlek-year2000"
 outline 1 None "@source(k, type=book, title=\"K\", year=2000)" @0 @2
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -4620,7 +4620,7 @@ Error @68..75: nothing is labeled `b` | Some("label what this refers to with `{#
 === 239 "Term\n: > @ref(a){#b}- @ref(c)[^1]$(x$\n\n::: note {#n}\nN\n:::\n\n![x](a.png){#c} Ünï> \n\n$$\ny\n$$\n\n@references()\n# ### @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n\n::: note {#n}\nN\n:::\n\nÜnï\n\n::: theorem {#th}\nT\n:::\n\nÜnï[link](#text)$x$$(x$@ref(c)@ref(c)\n\n| a |\n|---|\n| 1 |\n\n\n"
 target "th": "Theorem 1" heading=false
 number @222: "Theorem 1"
-anchor "-sourcel-typearticle-titlel-authorspersongivena-familyb" -> None
+anchor "-sourcel-typearticle-titlel-authorspersongivena-familyb" -> Some(108)
 heading id @108: "-sourcel-typearticle-titlel-authorspersongivena-familyb"
 outline 1 None "### @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" @108 @110
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -4674,7 +4674,7 @@ target "e": "Equation 1" heading=false
 target "t": "Table 1" heading=false
 number @79: "(1)"
 number @147: "Table 1"
-anchor "term" -> None
+anchor "term" -> Some(21)
 heading id @21: "term"
 outline 1 None "Term" @21 @23
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -4719,7 +4719,7 @@ number @234: "Theorem 1"
 footnote "1": 0 ""
 citation @24: "[?], [?]"
 citation @209: "[?]"
-anchor "term" -> None
+anchor "term" -> Some(54)
 heading id @54: "term"
 outline 1 Some("1") "Term" @54 @56
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -4758,7 +4758,7 @@ number @25: "Table 1"
 footnote "1": 0 ""
 citation @15: "[?]"
 citation @152: "[?]"
-anchor "" -> None
+anchor "" -> Some(198)
 outline 1 None "" @198 @201
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -4782,7 +4782,7 @@ citation @79: "[1], [2, p. 3]"
 citation @118: "[1], [2, p. 3]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
 entry "l" "[2]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "" -> None
+anchor "" -> Some(54)
 outline 3 Some("1") "" @54 @58
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -4839,7 +4839,7 @@ footnote "1": 0 "{#a b}>"
 footnote "2": 0 ""
 citation @7: "[?]"
 citation @145: "[?]"
-anchor "ablinkünï" -> None
+anchor "ablinkünï" -> Some(167)
 heading id @167: "ablinkünï"
 outline 2 None "{#a}{#b}linkÜnï" @167 @170
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -4864,7 +4864,7 @@ footnote "1": 1 "@source(l, type=article, title=\"L\", authors=[@person(given=\"
 citation @5: "[?], [?]"
 citation @107: "[?]"
 citation @310: "[?]"
-anchor "xb" -> None
+anchor "xb" -> Some(1)
 heading id @1: "xb"
 outline 3 None "(x@b" @1 @5
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -4911,8 +4911,8 @@ number @211: "Theorem 1"
 footnote "1": 0 ""
 footnote "2": 1 ""
 citation @160: "[?]"
-anchor "" -> None
-anchor "link" -> None
+anchor "" -> Some(157)
+anchor "link" -> Some(360)
 heading id @360: "link"
 outline 2 None "" @157 @160
 outline 4 None "link" @360 @365
@@ -4970,7 +4970,7 @@ target "th": "Theorem 1" heading=false
 number @9: "Table 1"
 number @52: "Theorem 1"
 footnote "1": 0 ""
-anchor "" -> None
+anchor "" -> Some(39)
 outline 2 None "" @39 @42
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -4993,7 +4993,7 @@ number @214: "1"
 footnote "1": 2 ""
 footnote "2": 1 "x{#b}### #  Ünï@ref(b)###"
 citation @149: "[?], [?]"
-anchor "ba-bünïünï" -> None
+anchor "ba-bünïünï" -> Some(214)
 heading id @214: "ba-bünïünï"
 outline 1 Some("1") "{#b}{#a b}ÜnïÜnï" @214 @216
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -5056,7 +5056,7 @@ footnote "1": 1 ""
 citation @210: "[?]"
 citation @253: "[?], [?]"
 citation @326: "[?], [?]"
-anchor "--references" -> None
+anchor "--references" -> Some(157)
 heading id @157: "--references"
 outline 2 Some("1") "> ## @references()" @157 @160
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -5078,8 +5078,8 @@ number @206: "(1)"
 citation @11: "[?]"
 citation @124: "[?]"
 citation @194: "[?]"
-anchor "" -> None
-anchor "-1" -> None
+anchor "" -> Some(119)
+anchor "-1" -> Some(220)
 heading id @220: "-1"
 outline 1 None "" @119 @122
 outline 1 None "" @220 @222
@@ -5108,8 +5108,8 @@ number @235: "Theorem 2"
 citation @338: "[1], [2, p. 3]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
 entry "l" "[2]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "" -> None
-anchor "--link" -> None
+anchor "" -> Some(193)
+anchor "--link" -> Some(21)
 heading id @21: "--link"
 outline 4 None "> ## link" @21 @26
 outline 1 None "" @193 @195
@@ -5141,7 +5141,7 @@ footnote "2": 0 "{#b}> - ###"
 citation @129: "[?], [?]"
 citation @178: "[?]"
 citation @232: "[?]"
-anchor "" -> None
+anchor "" -> Some(127)
 outline 1 Some("1") "" @127 @129
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -5165,7 +5165,7 @@ footnote "1": 0 "x"
 footnote "2": 0 "{#a b}### {#a} # @source(k, type=book, title=\"K\", year=2000)"
 citation @26: "[?]"
 citation @214: "[?], [?]"
-anchor "" -> None
+anchor "" -> Some(360)
 outline 4 None "" @360 @365
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -5277,8 +5277,8 @@ citation @269: "[1]"
 citation @288: "[1], [?]"
 citation @415: "[1], [?]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "a" -> None
-anchor "b--" -> None
+anchor "a" -> Some(412)
+anchor "b--" -> Some(412)
 heading id @412: "a"
 outline 2 Some("1") "@b#### # ##" @412 @415
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -5316,8 +5316,8 @@ footnote "1": 1 "texttext@cite(z)# @source(l, type=article, title=\"L\", authors
 footnote "2": 0 ""
 citation @211: "[?]"
 citation @324: "[?]"
-anchor "" -> None
-anchor "-1" -> None
+anchor "" -> Some(152)
+anchor "-1" -> Some(263)
 heading id @263: "-1"
 outline 4 None "" @152 @157
 outline 4 None "" @263 @268
@@ -5376,7 +5376,7 @@ Error @110..114: there is no footnote `[^2]` | Some("write it on a line of its o
 === 276 "---\nnumbering: true\n---\n- $x$@cite(k; l, page=\"3\")@references()\n@ref(b)@source(k, type=book, title=\"K\", year=2000)\n$x$\n\n| a |\n|---|\n| 1 |\n\n@ref(a)## @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n## Ünï"
 number @227: "1"
 citation @29: "[?], [?]"
-anchor "ünï" -> None
+anchor "ünï" -> Some(227)
 heading id @227: "ünï"
 outline 2 Some("1") "Ünï" @227 @230
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -5393,7 +5393,7 @@ Error @194..201: there is no command `@person` | Some("text holds `@ref(label)` 
 
 === 277 "\n\n::: note {#n}\nN\n:::\n\n### {#b}@cite(k; l, page=\"3\")"
 citation @31: "[?], [?]"
-anchor "b" -> None
+anchor "b" -> Some(23)
 heading id @23: "b"
 outline 3 None "{#b}" @23 @27
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -5412,8 +5412,8 @@ number @72: "Theorem 2"
 number @130: "(2)"
 number @146: "Theorem 3"
 number @173: "Theorem 4"
-anchor "" -> None
-anchor "-1" -> None
+anchor "" -> Some(66)
+anchor "-1" -> Some(97)
 heading id @97: "-1"
 outline 3 None "" @66 @70
 outline 3 None "" @97 @101
@@ -5442,7 +5442,7 @@ Error @180..187: nothing is labeled `a` | Some("label what this refers to with `
 listed "k" @136..179 cited=true "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start"]
 
 === 280 "{#b}\n### $(x$"
-anchor "x" -> None
+anchor "x" -> Some(5)
 heading id @5: "x"
 outline 3 None "(x" @5 @9
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -5456,8 +5456,8 @@ number @2: "Theorem 1"
 number @125: "Table 1"
 citation @193: "[?]"
 citation @237: "[?]"
-anchor "a-b" -> None
-anchor "sourcel-typearticle-titlel-authorspersongivena-familyb" -> None
+anchor "a-b" -> Some(285)
+anchor "sourcel-typearticle-titlel-authorspersongivena-familyb" -> Some(27)
 heading id @27: "sourcel-typearticle-titlel-authorspersongivena-familyb"
 heading id @285: "a-b"
 outline 3 None "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" @27 @32
@@ -5492,8 +5492,8 @@ number @441: "(3)"
 number @455: "1.0.1"
 footnote "1": 1 ""
 citation @431: "[?]"
-anchor "-cünïrefb--" -> None
-anchor "link" -> None
+anchor "-cünïrefb--" -> Some(455)
+anchor "link" -> Some(234)
 heading id @234: "link"
 heading id @455: "-cünïrefb--"
 outline 1 Some("1") "link" @234 @236
@@ -5605,9 +5605,9 @@ citation @124: "[?]"
 citation @289: "[?]"
 citation @322: "[1, p. 3], [?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "" -> None
-anchor "ax" -> None
-anchor "c" -> None
+anchor "" -> Some(97)
+anchor "ax" -> Some(54)
+anchor "c" -> Some(54)
 heading id @54: "c"
 outline 2 None "{#a}x" @54 @57
 outline 1 None "" @97 @99
@@ -5641,7 +5641,7 @@ footnote "1": 0 ""
 citation @277: "[1, p. 3], [?]"
 citation @312: "[?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "ab-a-blink--breferences" -> None
+anchor "ab-a-blink--breferences" -> Some(110)
 heading id @110: "ab-a-blink--breferences"
 outline 3 None "@a{#b}## {#a b}link#### # {#b}@references()" @110 @114
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -5679,8 +5679,8 @@ number @176: "1"
 citation @35: "[?], [?]"
 citation @119: "[?]"
 citation @186: "[?], [?]"
-anchor "term" -> None
-anchor "xbcbreferences" -> None
+anchor "term" -> Some(24)
+anchor "xbcbreferences" -> Some(176)
 heading id @24: "term"
 heading id @176: "xbcbreferences"
 outline 3 Some("0.1") "Term" @24 @28
@@ -5767,7 +5767,7 @@ footnote "2": 1 "x> @b"
 citation @23: "[?]"
 citation @128: "[?]"
 citation @283: "[?]"
-anchor "--x-b" -> None
+anchor "--x-b" -> Some(164)
 heading id @164: "--x-b"
 outline 3 None "### #### (x### @b" @164 @168
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -5881,7 +5881,7 @@ listed "k" @85..128 cited=true "@source(k, type=book, title=\"K\", year=2000)" "
 footnote "2": 0 "link{#a}@references()"
 citation @80: "[?]"
 citation @224: "[?]"
-anchor "link" -> None
+anchor "link" -> Some(204)
 heading id @204: "link"
 outline 1 None "link" @204 @206
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -5942,7 +5942,7 @@ Error @176..180: `e` labels something else already | Some("give each label a nam
 
 === 301 "#### @cite(k; l, page=\"3\")"
 citation @5: "[?], [?]"
-anchor "" -> None
+anchor "" -> Some(0)
 outline 4 None "" @0 @5
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -5957,7 +5957,7 @@ footnote "2": 1 ""
 citation @0: "[1]"
 citation @193: "[?]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-anchor "" -> None
+anchor "" -> Some(126)
 outline 3 None "" @126 @130
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -5979,7 +5979,7 @@ number @180: "(1)"
 citation @108: "[?], [?]"
 citation @130: "[?]"
 citation @220: "[?]"
-anchor "-text" -> None
+anchor "-text" -> Some(168)
 heading id @168: "-text"
 outline 2 Some("1") "## text" @168 @171
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -6050,7 +6050,7 @@ number @24: "1"
 footnote "2": 0 ""
 citation @60: "[?], [?]"
 citation @116: "[?]"
-anchor "" -> None
+anchor "" -> Some(24)
 outline 4 Some("1") "#" @24 @29
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("#") file Some("#")
@@ -6089,8 +6089,8 @@ number @391: "Table 2"
 footnote "2": 0 "x"
 citation @89: "[1, p. 3], [?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "" -> None
-anchor "-a-b" -> None
+anchor "" -> Some(272)
+anchor "-a-b" -> Some(353)
 heading id @353: "-a-b"
 outline 4 None "" @272 @277
 outline 4 None "### {#a b}" @353 @358
@@ -6148,7 +6148,7 @@ target "th": "Theorem 1" heading=false
 number @43: "(1)"
 number @141: "Theorem 1"
 citation @171: "[?]"
-anchor "x" -> None
+anchor "x" -> Some(166)
 heading id @166: "x"
 outline 1 None "x##" @166 @168
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -6163,7 +6163,7 @@ Error @177..178: no source is declared as `k` | Some("declare it at the document
 target "t": "Table 1" heading=false
 number @2: "Table 1"
 footnote "1": 1 "Ünï@ref(b)@references()"
-anchor "a" -> None
+anchor "a" -> Some(32)
 heading id @32: "a"
 outline 3 None "@a# " @32 @36
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -6180,7 +6180,7 @@ number @101: "Table 1"
 number @135: "1"
 number @186: "Table 2"
 footnote "1": 1 "(xx@source(k, type=book, title=\"K\", year=2000)"
-anchor "xb" -> None
+anchor "xb" -> Some(135)
 heading id @135: "xb"
 outline 2 Some("1") "x@b" @135 @138
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -6204,7 +6204,7 @@ citation @0: "[?]"
 citation @11: "[?]"
 citation @194: "[?]"
 citation @263: "[?]"
-anchor "clinka-bca-x" -> None
+anchor "clinka-bca-x" -> Some(153)
 heading id @153: "clinka-bca-x"
 outline 3 None "@clink{#a b}@c{#a}# x>" @153 @157
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -6272,8 +6272,8 @@ number @258: "(1)"
 number @348: "(2)"
 citation @180: "[?], [?]"
 citation @275: "[?]"
-anchor "-b" -> None
-anchor "-xünïtext--sourcek-typebook-titlek-year2000" -> None
+anchor "-b" -> Some(110)
+anchor "-xünïtext--sourcek-typebook-titlek-year2000" -> Some(272)
 heading id @110: "-b"
 heading id @272: "-xünïtext--sourcek-typebook-titlek-year2000"
 outline 2 None "### {#b}>" @110 @113
@@ -6323,7 +6323,7 @@ listed "k" @164..207 cited=false "@source(k, type=book, title=\"K\", year=2000)"
 target "t": "Table 1" heading=false
 number @55: "Table 1"
 citation @12: "[?]"
-anchor "" -> None
+anchor "" -> Some(50)
 outline 2 None "" @50 @53
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -6345,7 +6345,7 @@ citation @230: "[?]"
 citation @242: "[?]"
 citation @422: "[1, p. 3], [?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "-xtextcitek-l-page3ünï" -> None
+anchor "-xtextcitek-l-page3ünï" -> Some(327)
 heading id @327: "-xtextcitek-l-page3ünï"
 outline 4 Some("1") "## xtext@cite(k; l, page=\"3\")Ünï" @327 @332
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -6428,8 +6428,8 @@ citation @257: "[?]"
 citation @428: "[1]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
 entry "l" "[2]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "" -> None
-anchor "linka-b--text" -> None
+anchor "" -> Some(192)
+anchor "linka-b--text" -> Some(407)
 heading id @407: "linka-b--text"
 outline 1 None "" @192 @194
 outline 1 None "link{#a b}- text##" @407 @409
@@ -6507,8 +6507,8 @@ number @302: "Theorem 1"
 footnote "2": 1 "link@references()"
 citation @169: "[?]"
 citation @288: "[?]"
-anchor "" -> None
-anchor "-1" -> None
+anchor "" -> Some(102)
+anchor "-1" -> Some(194)
 heading id @194: "-1"
 outline 4 None "" @102 @107
 outline 3 None "" @194 @198
@@ -6584,7 +6584,7 @@ footnote "2": 2 ""
 citation @22: "[?], [?]"
 citation @116: "[?], [?]"
 citation @137: "[?]"
-anchor "linklink" -> None
+anchor "linklink" -> Some(90)
 heading id @90: "linklink"
 outline 4 None "linklink" @90 @95
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -6612,7 +6612,7 @@ number @227: "(1)"
 footnote "1": 1 "Ünï"
 citation @163: "[?]"
 citation @241: "[?]"
-anchor "text" -> None
+anchor "text" -> Some(58)
 heading id @58: "text"
 outline 2 Some("1") "text" @58 @61
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -6673,8 +6673,8 @@ target "th": "Theorem 1" heading=false
 number @24: "1"
 number @47: "Theorem 1"
 number @74: "Theorem 2"
-anchor "c" -> None
-anchor "x" -> None
+anchor "c" -> Some(24)
+anchor "x" -> Some(24)
 heading id @24: "c"
 outline 4 Some("1") "x" @24 @29
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -6688,7 +6688,7 @@ number @177: "(1)"
 footnote "1": 1 ""
 citation @149: "[?]"
 citation @269: "[?]"
-anchor "" -> None
+anchor "" -> Some(0)
 outline 3 None "" @0 @4
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -6723,7 +6723,7 @@ number @61: "Theorem 1"
 number @161: "(2)"
 number @201: "Theorem 2"
 number @228: "Theorem 3"
-anchor "link" -> None
+anchor "link" -> Some(46)
 heading id @46: "link"
 outline 2 Some("1") "link" @46 @49
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -6749,7 +6749,7 @@ number @54: "Theorem 1"
 number @227: "(2)"
 footnote "2": 0 ""
 citation @31: "[?], [?]"
-anchor "textcitezsourcek-typebook-titlek-year2000" -> None
+anchor "textcitezsourcek-typebook-titlek-year2000" -> Some(162)
 heading id @162: "textcitezsourcek-typebook-titlek-year2000"
 outline 4 None "text@cite(z)@source(k, type=book, title=\"K\", year=2000)" @162 @169
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -6823,7 +6823,7 @@ target "t": "Table 1" heading=false
 number @12: "(1)"
 number @295: "Table 1"
 citation @475: "[?]"
-anchor "" -> None
+anchor "" -> Some(0)
 outline 3 None ">" @0 @4
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some(">") file None
@@ -6887,9 +6887,9 @@ footnote "1": 0 ""
 citation @0: "[?]"
 citation @11: "[?]"
 citation @79: "[?]"
-anchor "" -> None
-anchor "-1" -> None
-anchor "-2" -> None
+anchor "" -> Some(271)
+anchor "-1" -> Some(308)
+anchor "-2" -> Some(357)
 heading id @308: "-1"
 heading id @357: "-2"
 outline 4 None "" @271 @276
@@ -6918,7 +6918,7 @@ number @26: "(1)"
 number @251: "1"
 footnote "2": 0 ""
 citation @40: "[?]"
-anchor "--references" -> None
+anchor "--references" -> Some(251)
 heading id @251: "--references"
 outline 4 Some("1") "- @references()" @251 @256
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -6942,8 +6942,8 @@ number @375: "Table 1"
 number @445: "Table 2"
 footnote "1": 0 ""
 footnote "2": 1 ""
-anchor "" -> None
-anchor "-1" -> None
+anchor "" -> Some(405)
+anchor "-1" -> Some(431)
 heading id @431: "-1"
 outline 2 None "" @405 @408
 outline 3 None "" @431 @435
@@ -7007,8 +7007,8 @@ number @61: "Table 2"
 footnote "2": 0 "x"
 citation @292: "[1, p. 3], [?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "references" -> None
-anchor "sourcel-typearticle-titlel-authorspersongivena-familyb" -> None
+anchor "references" -> Some(169)
+anchor "sourcel-typearticle-titlel-authorspersongivena-familyb" -> Some(186)
 heading id @169: "references"
 heading id @186: "sourcel-typearticle-titlel-authorspersongivena-familyb"
 outline 2 None "@references()" @169 @172
@@ -7035,7 +7035,7 @@ listed "l" @91..168 cited=true "@source(l, type=article, title=\"L\", authors=[@
 target "e": "Equation 1" heading=false
 number @233: "(1)"
 citation @6: "[?]"
-anchor "-sourcel-typearticle-titlel-authorspersongivena-familyb" -> None
+anchor "-sourcel-typearticle-titlel-authorspersongivena-familyb" -> Some(140)
 heading id @140: "-sourcel-typearticle-titlel-authorspersongivena-familyb"
 outline 2 None "## @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" @140 @143
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -7061,8 +7061,8 @@ footnote "1": 0 "{#a b}"
 footnote "2": 1 "@references()"
 citation @95: "[1, p. 3], [?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "-ax" -> None
-anchor "b" -> None
+anchor "-ax" -> Some(243)
+anchor "b" -> Some(243)
 heading id @243: "b"
 outline 3 Some("1") "#### {#a}(x#" @243 @248
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -7090,8 +7090,8 @@ citation @5: "[?], [?]"
 citation @34: "[?]"
 citation @359: "[?]"
 citation @367: "[?], [?]"
-anchor "" -> None
-anchor "ac-references" -> None
+anchor "" -> Some(429)
+anchor "ac-references" -> Some(144)
 heading id @144: "ac-references"
 outline 1 None "{#a}@c#### @references()" @144 @146
 outline 2 None "" @429 @432
@@ -7124,7 +7124,7 @@ Error @396..401: the footnote `[^1]` is written twice | Some("give each footnote
 
 === 356 "#### \n- \n\n[^1]: "
 footnote "1": 0 ""
-anchor "" -> None
+anchor "" -> Some(0)
 outline 4 None "" @0 @5
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -7151,7 +7151,7 @@ number @280: "Theorem 2"
 citation @170: "[1, p. 3], [?]"
 citation @191: "[?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
-anchor "link" -> None
+anchor "link" -> Some(323)
 heading id @323: "link"
 outline 4 None "link" @323 @328
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -7369,7 +7369,7 @@ settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None w
 title None file None
 
 === 397 "{/}[^1]~~~<tr><td colspan=2></pre>\n</summary>\n<summary></dl>\n\n</h1>\n <li>> [!NOTE]\n# - Term\n: <b>1. </details>\n1. "
-anchor "--term" -> None
+anchor "--term" -> Some(83)
 heading id @83: "--term"
 outline 1 None "- Term" @83 @85
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
