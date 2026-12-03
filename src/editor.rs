@@ -472,7 +472,7 @@ impl Editor {
     /// Where the source `id` is declared.
     fn source_span(&mut self, id: &str) -> Option<std::ops::Range<usize>> {
         self.parse();
-        let listed = rinee_core::sources::listed(self.buf.text(), self.analysis.document(), &[]);
+        let listed = rinee_core::sources::listed(&self.analysis, &[]);
         listed.into_iter().find(|s| s.id == id).map(|s| s.span)
     }
 
@@ -774,7 +774,7 @@ impl Editor {
             let diagnostics = self.all_diagnostics();
             let errors = diagnostics.iter().filter(|d| d.is_error()).count();
             f(Status {
-                sources: rinee_core::sources::listed(self.buf.text(), self.analysis.document(), &self.diagnostics),
+                sources: rinee_core::sources::listed(&self.analysis, &self.diagnostics),
                 errors,
                 warnings: diagnostics.len() - errors,
                 completion,
@@ -813,7 +813,7 @@ impl Editor {
             }
             self.numbering = numbering;
             // A citation added or removed renumbers others anywhere.
-            let bibliography = rinee_core::cite::bibliography(self.analysis.document());
+            let bibliography = rinee_core::cite::bibliography(&self.analysis);
             if bibliography.reading() != self.bibliography.reading() {
                 self.piece_cache.retain(|k, _| !k.1.contains("@cite(") && !k.1.contains("@references("));
             }

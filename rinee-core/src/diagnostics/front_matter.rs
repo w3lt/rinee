@@ -30,8 +30,8 @@ pub(super) fn check(doc: &Document, out: &mut Vec<Diagnostic>) {
         let d = match key {
             "toc" | "numbering" if fm::flag(value).is_none() => Some(wrong("`true` or `false`")),
             "paper" if fm::paper(value).is_none() => Some(wrong("`a4` or `letter`")),
-            "citation-style" if fm::citation_style(value).is_none() => {
-                let names: Vec<String> = fm::CITATION_STYLES.iter().map(|(n, _)| format!("`{n}`")).collect();
+            "citation-style" if rinc::sources::citation_style(value).is_none() => {
+                let names: Vec<String> = rinc::sources::CITATION_STYLES.iter().map(|(n, _)| format!("`{n}`")).collect();
                 Some(wrong("a citation style").help(format!("the styles are {}", names.join(", "))))
             }
             "fontsize" if fm::font_size(value).is_none() => Some(

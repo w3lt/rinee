@@ -8,7 +8,8 @@ use std::ops::Range;
 use rinc::Diagnostic;
 
 use crate::buffer::{Buffer, EditKind, Selection};
-use rinc::ast::{BlockKind, Document, InlineKind, each_inline, plain_text};
+use rinc::Analysis;
+use rinc::ast::{BlockKind, Document, plain_text};
 
 /// What a new source starts as.
 pub const TEMPLATE: &str = "@source(id, type=book, title=\"\")";
@@ -39,13 +40,10 @@ impl Listed {
 
 /// The document's sources, in the order declared, with the errors of
 /// `diagnostics` in each.
-pub fn listed(src: &str, doc: &Document, diagnostics: &[Diagnostic]) -> Vec<Listed> {
-    let mut cited: Vec<&str> = Vec::new();
-    each_inline(&doc.blocks, &mut |i| {
-        if let InlineKind::Cite(items) = &i.kind {
-            cited.extend(items.iter().map(|c| c.source.as_str()));
-        }
-    });
+pub fn listed(analysis: &Analysis, diagnostics: &[Diagnostic]) -> Vec<Listed> {
+    let (src, doc) = (analysis.text(), analysis.document());
+    let cites = analysis.semantics().citations().iter().flat_map(|c| &c.cited);
+    let cited: Vec<&str> = cites.map(|c| c.id.as_str()).collect();
     let mut out = Vec::new();
     rinc::ast::each_block(&doc.blocks, &mut |b| {
         let BlockKind::Source(s) = &b.kind else { return };
@@ -53,7 +51,7 @@ pub fn listed(src: &str, doc: &Document, diagnostics: &[Diagnostic]) -> Vec<List
             id: s.id.clone(),
             span: b.span.clone(),
             declaration: src[b.span.clone()].to_owned(),
-            entry: plain_text(&crate::cite::entry(doc, s)),
+            entry: plain_text(&crate::cite::entry(analysis, s)),
             cited: cited.contains(&s.id.as_str()),
             errors: diagnostics
                 .iter()
@@ -119,8 +117,7 @@ mod tests {
     fn sources_are_listed_with_their_entry() {
         let src = "@source(b, type=book, title=\"Beta\",\n  year=2001)\n@source(a, type=misc, title=\"Alpha\")\n\nSee @cite(a).";
         let analysis = rinc::analyze(src);
-        let doc = analysis.document();
-        let listed = listed(src, doc, &crate::diagnostics::check(&analysis));
+        let listed = listed(&analysis, &crate::diagnostics::check(&analysis));
         let shown: Vec<(&str, &str, bool)> =
             listed.iter().map(|l| (l.id.as_str(), l.entry.as_str(), l.cited)).collect();
         assert_eq!(shown, [("b", "Beta, 2001.", false), ("a", "“Alpha.”", true)]);
@@ -133,8 +130,7 @@ mod tests {
     fn a_source_has_its_errors() {
         let src = "@source(a, type=novel)\n\n@cite(a)";
         let analysis = rinc::analyze(src);
-        let doc = analysis.document();
-        let listed = listed(src, doc, &crate::diagnostics::check(&analysis));
+        let listed = listed(&analysis, &crate::diagnostics::check(&analysis));
         assert_eq!(listed[0].errors, ["the source `a` has no `title`", "`novel` isn't a type of work"]);
     }
 
@@ -179,8 +175,7 @@ mod tests {
     fn removing_a_source_takes_its_lines() {
         let src = "@source(a, type=book,\n  title=\"A\")\n@source(b, type=book, title=\"B\")\n\nText.";
         let analysis = rinc::analyze(src);
-        let doc = analysis.document();
-        let listed = listed(src, doc, &[]);
+        let listed = listed(&analysis, &[]);
         let gone = removal(src, listed[0].span.clone());
         assert_eq!(edited(src, (gone, String::new())), "@source(b, type=book, title=\"B\")\n\nText.");
     }

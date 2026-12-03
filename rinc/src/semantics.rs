@@ -1,9 +1,13 @@
 //! What a document means beyond its syntax: what is numbered and how,
-//! what each label refers to, and how its footnotes are numbered. The
+//! what each label refers to, how its footnotes are numbered, which source
+//! each citation names and the order the citation style lists them in. The
 //! words a reader sees ("Figure", "Section") are not here: they depend on
 //! the language the document is shown in, and are the presenter's.
 
-use crate::ast::{Block, BlockKind, ContainerKind, DefItem, Document, Inline, InlineKind, Span, plain_text};
+use crate::ast::{
+    Block, BlockKind, ContainerKind, DefItem, Document, Inline, InlineKind, Span, each_block, each_inline, plain_text,
+};
+use crate::sources::{CitationStyle, Locator};
 
 /// The meaning rinc reads from a document. Every collection is sorted,
 /// so equal documents have equal semantics.
@@ -12,6 +16,45 @@ pub struct Semantics {
     numbered: Vec<Numbered>,
     targets: Vec<Target>,
     footnotes: Vec<Footnote>,
+    citation_style: CitationStyle,
+    citations: Vec<Citation>,
+    listed: Vec<Listed>,
+}
+
+/// A citation: `@cite(a, page="12"; b)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Citation {
+    /// Where the citation's span starts.
+    pub at: usize,
+    /// The sources it names, in the order written.
+    pub cited: Vec<Cite>,
+}
+
+/// A source as a citation names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cite {
+    pub id: String,
+    /// The source declared with that id; `None` when none is.
+    pub resolved: Option<Resolved>,
+    /// Where in the source it points.
+    pub locator: Option<Locator>,
+}
+
+/// A declared source a citation names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Resolved {
+    /// Where the (first) `@source` with its id starts.
+    pub declaration: usize,
+    /// Its place in [`Semantics::listed`].
+    pub position: u32,
+}
+
+/// A source the list of sources holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub id: String,
+    /// Where its `@source` starts.
+    pub declaration: usize,
 }
 
 /// What kind of thing a block numbers as.
@@ -96,6 +139,27 @@ impl Semantics {
         &self.footnotes
     }
 
+    /// The citation style the front matter names; IEEE by default.
+    pub fn citation_style(&self) -> CitationStyle {
+        self.citation_style
+    }
+
+    /// Every citation, in source order.
+    pub fn citations(&self) -> &[Citation] {
+        &self.citations
+    }
+
+    /// The citation whose span starts at `at`.
+    pub fn citation_at(&self, at: usize) -> Option<&Citation> {
+        self.citations.binary_search_by_key(&at, |c| c.at).ok().map(|i| &self.citations[i])
+    }
+
+    /// The cited sources, in the order the citation style lists them: for
+    /// IEEE, as first cited. Only cited sources are listed.
+    pub fn listed(&self) -> &[Listed] {
+        &self.listed
+    }
+
     /// The footnote `id`, if defined.
     pub fn footnote(&self, id: &str) -> Option<&Footnote> {
         self.footnotes.binary_search_by(|f| f.id.as_str().cmp(id)).ok().map(|i| &self.footnotes[i])
@@ -120,7 +184,46 @@ pub(crate) fn read(doc: &Document) -> Semantics {
         })
         .collect();
     footnotes.sort_by(|a, b| a.id.cmp(&b.id));
-    Semantics { numbered: c.numbered_blocks, targets, footnotes }
+    let citation_style = (doc.front_matter.as_ref().and_then(|f| f.get("citation-style")))
+        .and_then(crate::sources::citation_style)
+        .unwrap_or_default();
+    let (citations, listed) = cite(doc, citation_style);
+    Semantics { numbered: c.numbered_blocks, targets, footnotes, citation_style, citations, listed }
+}
+
+/// Resolves the citations of `doc`, and lists the cited sources in the
+/// order `style` gives them.
+fn cite(doc: &Document, style: CitationStyle) -> (Vec<Citation>, Vec<Listed>) {
+    let CitationStyle::Ieee = style;
+    let mut declared: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    each_block(&doc.blocks, &mut |b| {
+        if let BlockKind::Source(s) = &b.kind {
+            declared.entry(&s.id).or_insert(b.span.start);
+        }
+    });
+    // Listed as first cited.
+    let mut listed: Vec<Listed> = Vec::new();
+    let mut positions = std::collections::BTreeMap::new();
+    let mut citations = Vec::new();
+    each_inline(&doc.blocks, &mut |i| {
+        let InlineKind::Cite(cited) = &i.kind else { return };
+        let cited = cited
+            .iter()
+            .map(|c| {
+                let resolved = declared.get(c.source.as_str()).map(|&declaration| {
+                    let position = *positions.entry(declaration).or_insert_with(|| {
+                        listed.push(Listed { id: c.source.clone(), declaration });
+                        listed.len() as u32 - 1
+                    });
+                    Resolved { declaration, position }
+                });
+                Cite { id: c.source.clone(), resolved, locator: crate::sources::locator(&c.args) }
+            })
+            .collect();
+        citations.push(Citation { at: i.span.start, cited });
+    });
+    citations.sort_by_key(|c| c.at);
+    (citations, listed)
 }
 
 /// The level of the document's biggest heading: numbers count from there,
@@ -418,5 +521,33 @@ mod tests {
         let s = semantics(&format!("Start[^n0].\n\n{notes}"));
         assert_eq!(s.footnote("n0").and_then(|f| f.number), Some(1));
         assert_eq!(s.footnote("n9999").and_then(|f| f.number), Some(10_000));
+    }
+
+    const CITED: &str = "@source(k, type=book, title=\"K\")\n@source(l, type=book, title=\"L\")\n\
+        @source(u, type=book, title=\"U\")\n@source(k, type=book, title=\"Again\")\n\n\
+        See @cite(l) and @cite(k, page=\"12\"; z; l, line=\"1\", chapter=\"3\").\n\n@references()";
+
+    #[test]
+    fn citations_name_declared_sources_in_the_styles_order() {
+        use crate::sources::{CitationStyle, Locator, LocatorKind};
+        let s = semantics(CITED);
+        assert_eq!(s.citation_style(), CitationStyle::Ieee);
+        // IEEE lists the cited sources as first cited; `u` isn't cited.
+        let listed: Vec<&str> = s.listed().iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(listed, ["l", "k"]);
+        let [first, second] = s.citations() else { panic!("{:?}", s.citations()) };
+        assert_eq!(&CITED[first.at..first.at + 8], "@cite(l)");
+        let got: Vec<(&str, Option<u32>, Option<Locator>)> = second
+            .cited
+            .iter()
+            .map(|c| (c.id.as_str(), c.resolved.as_ref().map(|r| r.position), c.locator.clone()))
+            .collect();
+        let page = Locator { kind: LocatorKind::Page, value: "12".into() };
+        let chapter = Locator { kind: LocatorKind::Chapter, value: "3".into() };
+        assert_eq!(got, [("k", Some(1), Some(page)), ("z", None, None), ("l", Some(0), Some(chapter))]);
+        // The first declaration of an id is the one cited.
+        let k = second.cited[0].resolved.as_ref().unwrap().declaration;
+        assert!(CITED[k..].starts_with("@source(k, type=book, title=\"K\")"));
+        assert_eq!(s.listed()[1].declaration, k);
     }
 }

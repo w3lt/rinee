@@ -1,7 +1,7 @@
 //! Citations set in a citation style: the processor the editor and the PDF
-//! share. The document says what is cited and where; the style, chosen by
-//! the front matter's `citation-style`, numbers the sources and writes each
-//! citation and each entry of the list. Only cited sources are listed.
+//! share. rinc resolves what each citation names and lists the cited
+//! sources in the order of the style the front matter's `citation-style`
+//! names; this writes each citation and each entry of the list.
 //!
 //! IEEE is the style written so far: sources are numbered in the order they
 //! are first cited, a citation reads `[1]`, `[1], [3]` or `[1]–[3]` (with
@@ -9,8 +9,9 @@
 
 use std::collections::HashMap;
 
-use crate::front_matter::CitationStyle;
-use rinc::ast::{BlockKind, Document, Inline, InlineKind, Source, Value, ValueKind, each_block, each_inline};
+use rinc::Analysis;
+use rinc::ast::{BlockKind, Document, Inline, InlineKind, Source, Value, ValueKind, each_block};
+use rinc::sources::{CitationStyle, Locator, LocatorKind};
 
 /// What the style makes of a document's citations.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -56,40 +57,33 @@ impl Bibliography {
     }
 }
 
-/// The document's citations and list, set in its citation style.
-pub fn bibliography(doc: &Document) -> Bibliography {
-    let CitationStyle::Ieee = crate::front_matter::citation_style_of(doc);
-    let mut sources: HashMap<&str, &Source> = HashMap::new();
-    each_block(&doc.blocks, &mut |b| {
+/// The analyzed document's citations and list, set in its citation
+/// style.
+pub fn bibliography(analysis: &Analysis) -> Bibliography {
+    let semantics = analysis.semantics();
+    let CitationStyle::Ieee = semantics.citation_style();
+    let mut declared: HashMap<usize, &Source> = HashMap::new();
+    each_block(&analysis.document().blocks, &mut |b| {
         if let BlockKind::Source(s) = &b.kind {
-            sources.entry(&s.id).or_insert(s);
+            declared.insert(b.span.start, s);
         }
     });
-    // Numbered as first cited.
-    let mut numbers: HashMap<&str, usize> = HashMap::new();
-    let mut order: Vec<&Source> = Vec::new();
     let mut citations = HashMap::new();
-    each_inline(&doc.blocks, &mut |i| {
-        let InlineKind::Cite(cited) = &i.kind else { return };
-        let mut parts: Vec<(Option<usize>, Option<String>)> = cited
+    for c in semantics.citations() {
+        let mut parts: Vec<(Option<usize>, Option<String>)> = c
+            .cited
             .iter()
-            .map(|c| {
-                let n = sources.get(c.source.as_str()).map(|&s| {
-                    *numbers.entry(&s.id).or_insert_with(|| {
-                        order.push(s);
-                        order.len()
-                    })
-                });
-                (n, locator(&c.args))
-            })
+            .map(|cite| (cite.resolved.map(|r| r.position as usize + 1), cite.locator.as_ref().map(locator)))
             .collect();
         parts.sort_by_key(|(n, _)| n.unwrap_or(usize::MAX));
-        citations.insert(i.span.start, ieee_citation(&parts));
-    });
-    let entries = order
-        .iter()
-        .enumerate()
-        .map(|(n, s)| Entry { id: s.id.clone(), label: format!("[{}]", n + 1), text: ieee_entry(s) })
+        citations.insert(c.at, ieee_citation(&parts));
+    }
+    let entries = (semantics.listed().iter().enumerate())
+        .map(|(n, l)| Entry {
+            id: l.id.clone(),
+            label: format!("[{}]", n + 1),
+            text: ieee_entry(declared[&l.declaration]),
+        })
         .collect();
     Bibliography { citations, entries }
 }
@@ -112,18 +106,15 @@ pub fn suggestions(doc: &Document, prefix: &str) -> Vec<(String, String)> {
     found.into_iter().map(|(_, id, title)| (id, title)).collect()
 }
 
-/// Where in a source a citation points: `p. 12`, `ch. 3`, `Sec. 2.1`.
-fn locator(args: &[rinc::ast::Arg]) -> Option<String> {
-    args.iter().find_map(|a| {
-        let ValueKind::Str(at) = &a.value.kind else { return None };
-        let prefix = match a.key.as_deref()? {
-            "page" => "p.",
-            "chapter" => "ch.",
-            "section" => "Sec.",
-            _ => return None,
-        };
-        Some(format!("{prefix} {at}"))
-    })
+/// Where in a source a citation points, as IEEE writes it: `p. 12`,
+/// `ch. 3`, `Sec. 2.1`.
+fn locator(l: &Locator) -> String {
+    let prefix = match l.kind {
+        LocatorKind::Page => "p.",
+        LocatorKind::Chapter => "ch.",
+        LocatorKind::Section => "Sec.",
+    };
+    format!("{prefix} {}", l.value)
 }
 
 /// `[1]`, `[1], [3]`, `[1]–[3]` for three or more in a row, `[2, p. 5]`;
@@ -263,8 +254,8 @@ enum Part {
 
 /// The entry for `s` in the document's citation style, whether cited or
 /// not: what the Source Manager shows of it.
-pub fn entry(doc: &Document, s: &Source) -> Vec<Inline> {
-    let CitationStyle::Ieee = crate::front_matter::citation_style_of(doc);
+pub fn entry(analysis: &Analysis, s: &Source) -> Vec<Inline> {
+    let CitationStyle::Ieee = analysis.semantics().citation_style();
     ieee_entry(s)
 }
 
@@ -406,8 +397,7 @@ mod tests {
             "{SOURCES}\nAs @cite(lamport) and @cite(knuth, page=\"12\") show, @cite(b; knuth; lamport; a)\n\n@references()"
         );
         let analysis = rinc::analyze(src.as_str());
-        let doc = analysis.document();
-        let b = bibliography(doc);
+        let b = bibliography(&analysis);
         let read = |at: &str| b.citations[&src.find(at).unwrap()].clone();
         assert_eq!(read("@cite(lamport)"), "[1]");
         assert_eq!(read("@cite(knuth,"), "[2, p. 12]");
@@ -427,8 +417,7 @@ mod tests {
     fn citations_read_in_number_order() {
         let src = format!("{SOURCES}\n@cite(a) @cite(b) @cite(knuth) @cite(knuth; a, chapter=\"2\"; nope)");
         let analysis = rinc::analyze(src.as_str());
-        let doc = analysis.document();
-        let b = bibliography(doc);
+        let b = bibliography(&analysis);
         assert_eq!(b.citations[&src.find("@cite(knuth;").unwrap()], "[1, ch. 2], [3], [?]");
     }
 
@@ -445,8 +434,7 @@ mod tests {
     fn names_and_editions() {
         let v = |src: &str| {
             let analysis = rinc::analyze(format!("@source(x, type=book, title=\"T\", {src})\n\n@cite(x)"));
-            let doc = analysis.document();
-            list(&bibliography(doc)).remove(0)
+            list(&bibliography(&analysis)).remove(0)
         };
         assert_eq!(
             v("authors=[@person(given=\"Jean-Pierre Marie\", family=\"Serre\")], edition=\"2\""),
@@ -464,8 +452,7 @@ mod tests {
     fn other_types_of_work() {
         let entry = |src: &str| {
             let analysis = rinc::analyze(format!("{src}\n\n@cite(x)"));
-            let doc = analysis.document();
-            list(&bibliography(doc)).remove(0)
+            list(&bibliography(&analysis)).remove(0)
         };
         assert_eq!(
             entry(

@@ -89,7 +89,7 @@ pub mod inline;
 mod labels;
 pub mod math;
 pub mod semantics;
-mod sources;
+pub mod sources;
 
 pub use analysis::{Analysis, analyze};
 

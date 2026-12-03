@@ -1155,7 +1155,7 @@ mod tests {
         let src = "@source(a, type=book, title=@format(*A* & B))\n\nSee @cite(a).\n\n@references()";
         let analysis = rinc::analyze(src);
         let doc = analysis.document();
-        let res = Cited(crate::cite::bibliography(doc));
+        let res = Cited(crate::cite::bibliography(&analysis));
         let html = |sel: Range<usize>| render(src, doc, sel, &res).into_iter().map(|v| v.html).collect::<String>();
         let away = html(0..0);
         assert!(

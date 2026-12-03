@@ -177,7 +177,7 @@ fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document,
     let quoter = RefCell::new(Quoter::new(quotes));
     let em = font_size.unwrap_or(11.0);
     let diagnostics = RefCell::default();
-    let bibliography = crate::cite::bibliography(doc);
+    let bibliography = crate::cite::bibliography(analysis);
     let depth = cell::Cell::new(0);
     let l = Lower { doc, numbering: &numbering, bibliography, slugs, res, quotes, quoter, depth, em, diagnostics };
     // The footnotes in the order the text refers to them.

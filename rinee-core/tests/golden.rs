@@ -120,7 +120,7 @@ fn semantics(a: &Analysis) -> String {
     for (id, (num, text)) in notes {
         let _ = writeln!(out, "footnote {id:?}: {num} {text:?}");
     }
-    let b = rinee_core::cite::bibliography(doc);
+    let b = rinee_core::cite::bibliography(a);
     let mut cites: Vec<_> = b.citations.iter().collect();
     cites.sort();
     for (at, c) in cites {
@@ -147,7 +147,7 @@ fn semantics(a: &Analysis) -> String {
         fm::toc(doc),
         fm::numbering(doc),
         fm::paper_of(doc),
-        fm::citation_style_of(doc),
+        a.semantics().citation_style(),
         fm::font_size_of(doc).map(f32::to_bits),
         rinee_core::pdf::text_font(doc),
         rinee_core::locale::of(doc),
@@ -157,7 +157,7 @@ fn semantics(a: &Analysis) -> String {
     for d in &diagnostics {
         let _ = writeln!(out, "{:?} @{}..{}: {} | {:?}", d.severity, d.span.start, d.span.end, d.message, d.help);
     }
-    for s in rinee_core::sources::listed(a.text(), doc, &diagnostics) {
+    for s in rinee_core::sources::listed(a, &diagnostics) {
         let _ = writeln!(
             out,
             "listed {:?} @{:?} cited={} {:?} {:?} {:?}",

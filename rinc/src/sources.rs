@@ -11,8 +11,52 @@ pub(crate) fn check(doc: &Document, out: &mut Vec<Diagnostic>) {
     citations(doc, out);
 }
 
-/// What a citation may add to a source: where in it, as a string.
-const LOCATORS: &[&str] = &["page", "chapter", "section"];
+/// How citations and the list of sources are written: an established
+/// standard, named by the front matter's `citation-style`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CitationStyle {
+    /// IEEE: sources listed and numbered in the order first cited.
+    #[default]
+    Ieee,
+}
+
+/// The citation styles, as the front matter names them.
+pub const CITATION_STYLES: &[(&str, CitationStyle)] = &[("ieee", CitationStyle::Ieee)];
+
+/// The citation style `value` names: `ieee`.
+pub fn citation_style(value: &str) -> Option<CitationStyle> {
+    CITATION_STYLES.iter().find(|(name, _)| *name == value).map(|&(_, s)| s)
+}
+
+/// Where in a source a citation points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocatorKind {
+    Page,
+    Chapter,
+    Section,
+}
+
+/// What a citation may add to a source, as a string: where in it.
+pub const LOCATORS: &[(&str, LocatorKind)] =
+    &[("page", LocatorKind::Page), ("chapter", LocatorKind::Chapter), ("section", LocatorKind::Section)];
+
+/// A place in a source: `page="12"`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Locator {
+    pub kind: LocatorKind,
+    pub value: String,
+}
+
+/// Where in its source a citation points: the first of its arguments
+/// that is a locator written as a string.
+pub(crate) fn locator(args: &[Arg]) -> Option<Locator> {
+    args.iter().find_map(|a| {
+        let ValueKind::Str(value) = &a.value.kind else { return None };
+        let key = a.key.as_deref()?;
+        let &(_, kind) = LOCATORS.iter().find(|(name, _)| *name == key)?;
+        Some(Locator { kind, value: value.clone() })
+    })
+}
 
 /// Citations naming declared sources and adding only locators; sources
 /// listed once, and cited.
@@ -44,7 +88,7 @@ fn citations(doc: &Document, out: &mut Vec<Diagnostic>) {
             }
             for a in &c.args {
                 let key = a.key.as_deref().unwrap_or_default();
-                if !LOCATORS.contains(&key) || !matches!(a.value.kind, ValueKind::Str(_)) {
+                if !LOCATORS.iter().any(|(name, _)| *name == key) || !matches!(a.value.kind, ValueKind::Str(_)) {
                     let d = Diagnostic::error(a.span.clone(), format!("a citation can't add `{key}`"));
                     out.push(d.help("it may add `page=\"12\"`, `chapter=\"3\"` or `section=\"2.1\"`"));
                 }
