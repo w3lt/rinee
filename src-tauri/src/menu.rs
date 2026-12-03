@@ -24,7 +24,7 @@ pub const QUIT: &str = "quit";
 /// Settings shown with a check mark; they are on unless `checked` says
 /// otherwise, except those in `OFF_BY_DEFAULT`. (The sidebars are each
 /// window's: the window in front shows its own.)
-pub const SETTINGS: [&str; 10] = [
+pub const SETTINGS: [&str; 9] = [
     "theme_dark",
     "theme_light",
     "theme_system",
@@ -34,17 +34,9 @@ pub const SETTINGS: [&str; 10] = [
     "toggle_pair_brackets",
     "toggle_sources",
     "toggle_spellcheck",
-    "toggle_typewriter_mode",
 ];
-pub const OFF_BY_DEFAULT: [&str; 7] = [
-    "theme_dark",
-    "theme_light",
-    "toggle_auto_save",
-    "toggle_files",
-    "toggle_outline",
-    "toggle_sources",
-    "toggle_typewriter_mode",
-];
+pub const OFF_BY_DEFAULT: [&str; 6] =
+    ["theme_dark", "theme_light", "toggle_auto_save", "toggle_files", "toggle_outline", "toggle_sources"];
 
 /// Makes `menu` the menu bar. On macOS its Window menu then lists the open
 /// windows, to switch between them.
@@ -260,7 +252,6 @@ pub fn build<R: Runtime>(
         .item(&setting("toggle_files", "Files", Some("CmdOrCtrl+Shift+F"))?)
         .item(&setting("toggle_outline", "Outline", Some("CmdOrCtrl+Shift+O"))?)
         .item(&setting("toggle_sources", "Sources", Some("CmdOrCtrl+Shift+B"))?)
-        .item(&setting("toggle_typewriter_mode", "Typewriter Mode", Some("F9"))?)
         .item(&setting("toggle_spellcheck", "Check Spelling", None)?)
         .item(&appearance)
         .separator()

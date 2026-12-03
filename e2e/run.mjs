@@ -1164,22 +1164,6 @@ try {
     await sleep(50);
     await inView("document.querySelectorAll('.editor .b.blank')[1]");
   }, blanks.replace("\n\n\n\np", "\n\n‸\n\np") + "‸");
-  // As a click on text, a click on a formula in view leaves it where it is.
-  const amid = "p\n\n".repeat(40) + "$drawn$ here\n\n" + "p\n\n".repeat(100) + "End";
-  await test("in typewriter mode a formula clicked in view stays where it is", amid + "‸", async () => {
-    const typewriter = () => evaluate(`__listeners["menu"][0]({ payload: "toggle_typewriter_mode" })`);
-    const fromTop = (find) => `${find}.getBoundingClientRect().top - document.querySelector('.editor').parentElement.getBoundingClientRect().top`;
-    await typewriter();
-    try {
-      const find = await shown(".w.math");
-      await evaluate(`document.querySelector('.editor').parentElement.scrollTop += ${fromTop(find)} - 100`);
-      await clickIn(".w.math");
-      const at = await evaluate(fromTop("document.querySelector('.mathsrc')"));
-      if (Math.abs(at - 100) > 10) throw new Error(`the formula moved to ${at}px from the top`);
-    } finally {
-      await typewriter();
-    }
-  }, amid.replace("$ here", "‸$ here"));
   await test("double-clicking a formula edits it, selecting nothing", "Intro\n\n$$\ndrawn +\n  ∑ α\n$$\n\nEnd‸", async () => {
     const [x, y] = await clickIn(".w.math.display");
     const mouse = (type, buttons) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 2 });
@@ -2205,30 +2189,6 @@ try {
       const shot = await send("Page.captureScreenshot", { format: "png" });
       writeFileSync(process.env.GUIDE_SHOT, Buffer.from(shot.data, "base64"));
     }
-  }
-
-  {
-    await reloadApp();
-    const paras = Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
-    const fromMiddle = `(() => {
-      const r = getSelection().getRangeAt(0).getBoundingClientRect();
-      const v = document.querySelector('.editor').parentElement.getBoundingClientRect();
-      return Math.round((r.top + r.bottom) / 2 - (v.top + v.bottom) / 2);
-    })()`;
-    // Without the mode, typing only keeps the line in view.
-    await load(paras, paras.indexOf("Paragraph 50.") + 9);
-    await type("x");
-    await sleep(100);
-    const plain = await evaluate(fromMiddle);
-    await load(paras, paras.indexOf("Paragraph 50.") + 9);
-    await evaluate(`__listeners["menu"][0]({ payload: "toggle_typewriter_mode" })`);
-    await type("x");
-    await sleep(100);
-    const offset = await evaluate(fromMiddle);
-    await evaluate(`__listeners["menu"][0]({ payload: "toggle_typewriter_mode" })`);
-    const ok = Math.abs(offset) <= 12 && Math.abs(plain) > 100;
-    results.push(ok);
-    console.log(ok ? "  ok  typewriter mode keeps the typed line at the middle" : `FAIL  typewriter mode (caret ${offset}px from the middle; ${plain}px without it)`);
   }
 
   {

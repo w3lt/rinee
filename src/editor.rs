@@ -179,8 +179,6 @@ pub struct Editor {
     /// The text last dragged from this editor, until the next press: in the
     /// app the window takes the drop, and reports it after the drag ends.
     dragging: Option<std::ops::Range<usize>>,
-    /// Whether the caret's line is kept at the middle of the window.
-    typewriter: bool,
     on_status: Option<Rc<dyn Fn(Status)>>,
     search: Option<Search>,
     /// Receives image files pasted into the document.
@@ -232,7 +230,6 @@ impl Editor {
                 pair_brackets: true,
                 killed: String::new(),
                 dragging: None,
-                typewriter: false,
                 on_status: None,
                 search: None,
                 on_image_paste: None,
@@ -527,12 +524,6 @@ impl Editor {
         self.focus();
     }
 
-    /// Keeps the line being typed at the middle of the window, or stops.
-    pub fn set_typewriter(&mut self, on: bool) {
-        self.typewriter = on;
-        let _ = self.root.class_list().toggle_with_force("typewriter", on);
-    }
-
     /// Turns bracket pairing while typing on or off.
     pub fn set_pair_brackets(&mut self, on: bool) {
         self.pair_brackets = on;
@@ -706,7 +697,7 @@ impl Editor {
         }
         self.render();
         if let Some(range) = self.search.as_ref().and_then(|s| self.dom_range(s.matches[s.current?].clone())) {
-            self.scroll_into_view(range.get_bounding_client_rect(), self.typewriter);
+            self.scroll_into_view(range.get_bounding_client_rect());
         }
         self.notify();
     }
@@ -1130,7 +1121,7 @@ impl Editor {
 
     fn scroll_to_caret(&self) {
         if let Some(rect) = caret_rect() {
-            self.scroll_into_view(rect, self.typewriter);
+            self.scroll_into_view(rect);
         }
     }
 
@@ -1266,16 +1257,10 @@ impl Editor {
         true
     }
 
-    /// Scrolls the editor so `rect` is visible with some margin, or to the
-    /// middle with `centre` (typewriter mode).
-    fn scroll_into_view(&self, rect: web_sys::DomRect, centre: bool) {
+    /// Scrolls the editor so `rect` is visible with some margin.
+    fn scroll_into_view(&self, rect: web_sys::DomRect) {
         let Some(scroller) = self.root.parent_element() else { return };
         let view = scroller.get_bounding_client_rect();
-        if centre {
-            let off = (rect.top() + rect.bottom()) / 2.0 - (view.top() + view.bottom()) / 2.0;
-            scroller.set_scroll_top(scroller.scroll_top() + off as i32);
-            return;
-        }
         let margin = 48.0;
         if rect.bottom() > view.bottom() - margin {
             scroller.set_scroll_top(scroller.scroll_top() + (rect.bottom() - view.bottom() + margin) as i32);
@@ -1572,9 +1557,8 @@ impl Editor {
         // selection is what focusing keeps, with no old caret to scroll to.
         self.apply_selection();
         let _ = self.root.focus();
-        // Only if out of view: a click doesn't centre in typewriter mode.
         if let Some(rect) = caret_rect() {
-            self.scroll_into_view(rect, false);
+            self.scroll_into_view(rect);
         }
     }
 

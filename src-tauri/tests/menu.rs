@@ -100,8 +100,7 @@ fn main() {
             ("toggle_outline".to_owned(), false),
             ("toggle_pair_brackets".to_owned(), true),
             ("toggle_sources".to_owned(), false),
-            ("toggle_spellcheck".to_owned(), true),
-            ("toggle_typewriter_mode".to_owned(), false)
+            ("toggle_spellcheck".to_owned(), true)
         ]
     );
     let mut ids: Vec<String> = shown.into_iter().map(|(id, _)| id).collect();
@@ -122,8 +121,7 @@ fn main() {
             ("toggle_outline".to_owned(), false),
             ("toggle_pair_brackets".to_owned(), true),
             ("toggle_sources".to_owned(), false),
-            ("toggle_spellcheck".to_owned(), false),
-            ("toggle_typewriter_mode".to_owned(), false)
+            ("toggle_spellcheck".to_owned(), false)
         ]
     );
     // The Files panel's menu for a document, and for a folder.

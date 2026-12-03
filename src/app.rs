@@ -75,16 +75,14 @@ const PAIR_KEY: &str = "rinee.pairBrackets";
 /// Where the auto save setting is remembered; unlike the others, it is
 /// off until turned on.
 const AUTOSAVE_KEY: &str = "rinee.autoSave";
-/// Where the typewriter mode setting is remembered; off until turned on.
-const TYPEWRITER_KEY: &str = "rinee.typewriterMode";
 
 /// Whether a remembered setting is on: on unless turned off, except auto
-/// save and typewriter mode, which are off unless turned on.
+/// save, which is off unless turned on.
 fn setting_on(key: &str) -> bool {
     let stored = local_storage().and_then(|s| s.get_item(key).ok().flatten());
     match stored.as_deref() {
         Some(v) => v != "0",
-        None => ![AUTOSAVE_KEY, TYPEWRITER_KEY].contains(&key),
+        None => key != AUTOSAVE_KEY,
     }
 }
 
@@ -149,7 +147,6 @@ fn show_setting(id: &'static str, on: bool) {
 fn apply_setting(id: &str, on: bool) {
     let Some(ed) = editor() else { return };
     match id {
-        "toggle_typewriter_mode" => ed.borrow_mut().set_typewriter(on),
         "toggle_spellcheck" => ed.borrow().set_spellcheck(on),
         "toggle_pair_brackets" => ed.borrow_mut().set_pair_brackets(on),
         "toggle_auto_save" => AUTOSAVE_PAUSED.set(false),
@@ -1392,11 +1389,6 @@ fn on_menu(ui: Ui, id: &str) {
                 AUTOSAVE_PAUSED.set(false);
             }
         }),
-        "toggle_typewriter_mode" => {
-            let on = toggle_setting(TYPEWRITER_KEY);
-            show_setting("toggle_typewriter_mode", on);
-            apply_setting("toggle_typewriter_mode", on);
-        }
         "toggle_auto_save" => {
             let on = toggle_setting(AUTOSAVE_KEY);
             show_setting("toggle_auto_save", on);
@@ -1908,8 +1900,6 @@ pub fn App() -> impl IntoView {
         show_setting("toggle_spellcheck", setting_on(SPELL_KEY));
         show_setting("toggle_pair_brackets", setting_on(PAIR_KEY));
         show_setting("toggle_auto_save", setting_on(AUTOSAVE_KEY));
-        ed.borrow_mut().set_typewriter(setting_on(TYPEWRITER_KEY));
-        show_setting("toggle_typewriter_mode", setting_on(TYPEWRITER_KEY));
         // Called while the editor is borrowed: must not touch it.
         let last = Rc::new(RefCell::new(None::<(bool, Option<String>)>));
         let recovered = Rc::new(RefCell::new(String::new()));

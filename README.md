@@ -107,7 +107,6 @@ By @ref(thm-conv) and @ref(eq-geom), the series converges.
 - **⌘=** / **⌘-** zoom the text in and out; **⌘⇧0** returns to actual size.
 - **Your own look:** a `custom.css` in rinee's data folder (`~/Library/Application Support/com.w3lt.rinee` on macOS, `%APPDATA%\com.w3lt.rinee` on Windows, `~/.local/share/com.w3lt.rinee` on Linux) is laid over rinee's styles, and read again whenever you come back to a window, as Typora's themes are (**View › Appearance › Custom CSS…** opens it, starting one if needed); the variables at the top of `styles.css` (`--fg`, `--bg`, `--accent`, `--font-text`, …) are the easiest to change.
 - **View › Appearance** picks a light or dark look for every window, or follows the system's (the default).
-- **F9** (View › Typewriter Mode) keeps the line you type at the middle of the window.
 - rinee follows the system's accessibility settings: with **Increase Contrast** on, faint text and lines are drawn stronger, and in Windows' **High Contrast** themes the picked item, toggles that are on and highlighted text keep showing.  Its own controls are labeled for screen readers, and an image's alt text (`![this text](…)`) is what a screen reader says for it in exported PDF, Word and HTML.
 - Spelling is checked as you type (not in code, math or front matter); **View › Check Spelling** turns it off.
 - Pasting inserts the clipboard's text as it is, without its formatting.

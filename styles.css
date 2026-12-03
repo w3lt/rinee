@@ -132,11 +132,6 @@ body {
   cursor: help;
 }
 
-/* Typewriter mode: room for the last line to reach the middle. */
-.editor.typewriter {
-  padding-bottom: 50vh;
-}
-
 /* ---- reference completion ---- */
 
 .completion {
