@@ -1290,7 +1290,9 @@ async fn add_images(ui: Ui, images: Vec<ImageSource>) {
             return;
         }
     }
-    let Some(doc_path) = ed.borrow().path().map(str::to_owned) else { return };
+    // The images are stored beside the file and linked relative to it.
+    let context = ed.borrow().resources();
+    let Some(doc_path) = context.path().map(str::to_owned) else { return };
     let mut paths = Vec::new();
     for image in images {
         let result = match image {
@@ -1321,6 +1323,9 @@ async fn add_images(ui: Ui, images: Vec<ImageSource>) {
             Ok(p) => paths.push(p),
             Err(e) => flash(ui, e),
         }
+    }
+    if ed.borrow().resources() != context {
+        return flash(ui, "The document moved while its images were stored: add them again".to_owned());
     }
     ed.borrow_mut().insert_images(&paths);
 }

@@ -287,7 +287,6 @@ impl Editor {
         self.after_edit();
     }
 
-    /// Moves the caret to `pos` and scrolls its block to the top.
     /// [`go_to`](Self::go_to) `at`, if it is of the current text.
     pub fn go_to_anchor(&mut self, at: Anchor) {
         if let Some(pos) = self.state().resolve(at) {
@@ -295,6 +294,7 @@ impl Editor {
         }
     }
 
+    /// Moves the caret to `pos` and scrolls its block to the top.
     pub fn go_to(&mut self, pos: usize) {
         self.session.set_selection(Selection::caret(pos));
         self.render();
@@ -385,6 +385,11 @@ impl Editor {
 
     pub fn path(&self) -> Option<&str> {
         self.session.resources().path()
+    }
+
+    /// Where the document's resources are found now.
+    pub fn resources(&self) -> ResourceContext {
+        self.session.resources().clone()
     }
 
     /// The document is now the file at `path`: its resources are found

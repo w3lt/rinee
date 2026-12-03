@@ -886,6 +886,7 @@ try {
       core: { invoke: async (cmd, args) => {
         __calls.push(cmd);
         __args[cmd] = args;
+        if (cmd === "save_image" && window.__saveImage) return window.__saveImage(args);
         if (cmd === "save_image") return "assets/" + args.name;
         if (cmd === "import_image") return args.path.split("/").pop();
         if (cmd === "take_recovery") return preset("recovery", null);
@@ -1332,6 +1333,24 @@ try {
     const ok = !shown && asked === "/old/a.rin,/new/b.rin";
     results.push(ok);
     console.log(ok ? "  ok  an image found beside the old file is not shown after Save As" : `FAIL  an image found beside the old file is not shown after Save As (shown ${shown}, asked ${asked})`);
+  }
+  {
+    // An image stored beside the old file while the document is saved
+    // elsewhere is not linked: its address is from the old folder.
+    await reloadApp({ disk: "Start", savePath: "/new/b.rin" });
+    await evaluate(`__listeners["open-file"][0]({ payload: "/old/a.rin" })`);
+    await sleep(100);
+    await evaluate(`window.__saveImage = async (args) => { await new Promise(r => setTimeout(r, 300)); return "assets/" + args.name; }`);
+    await pasteImage("late.png");
+    await sleep(50);
+    await evaluate(`__listeners["menu"][0]({ payload: "save_as" })`);
+    await sleep(600);
+    const text = await evaluate("wasmBindings.rinee_text()");
+    const said = await evaluate("document.querySelector('.status-msg')?.textContent");
+    await evaluate("window.__saveImage = null");
+    const ok = text === "Start" && said === "The document moved while its images were stored: add them again";
+    results.push(ok);
+    console.log(ok ? "  ok  an image stored beside the old file is not linked after Save As" : `FAIL  an image stored beside the old file is not linked after Save As (${JSON.stringify(text)}, ${JSON.stringify(said)})`);
   }
   for (const [text, expected] of [["Notes\n\n## Q3 *Report*: draft\n", "Q3 Report draft.rin"], ["Just text.", "Untitled.rin"]]) {
     // A document not saved yet is offered a name from its first heading.
