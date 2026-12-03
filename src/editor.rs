@@ -39,7 +39,7 @@ pub struct Status {
     /// How many errors and warnings the document has.
     pub errors: usize,
     pub warnings: usize,
-    /// The declared sources, for the Sources panel.
+    /// The declared sources, for the Sources pane.
     pub sources: Vec<rinee_core::sources::Listed>,
 }
 
