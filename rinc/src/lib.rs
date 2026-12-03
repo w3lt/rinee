@@ -79,7 +79,7 @@
 //! deeper is an error, read as text.
 
 mod analysis;
-mod args;
+pub mod args;
 pub mod ast;
 mod block;
 pub mod color;

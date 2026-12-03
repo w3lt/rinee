@@ -13,6 +13,10 @@
 //!   Rin text, its markup kept, to the `)` that closes it.
 //!
 //! What a command makes of its arguments is up to it.
+//!
+//! When the text ends inside a list or a call, what it held so far is kept
+//! apart, in [`Parsed::unclosed`], for completion: the arguments a command
+//! reads are the same either way.
 
 use crate::ast::{Arg, Value, ValueKind};
 use crate::commands::{Place, Syntax};
@@ -20,28 +24,33 @@ use crate::inline::is_label_byte;
 use crate::{Diagnostic, MAX_NESTING};
 
 /// The arguments of a command, from the `(` at `open` of `text`.
-pub(crate) struct Parsed {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Parsed {
     /// The arguments, in groups that `;` separates where the command takes
     /// several (`@cite(a, page="2"; b)`); one group otherwise, none for `()`.
     pub groups: Vec<Vec<Arg>>,
     /// Just past the `)` that closes them; `None` if nothing does.
     pub end: Option<usize>,
+    /// When the text ends inside a list or call, the argument that holds
+    /// it, as far as it goes; not in `groups`.
+    pub unclosed: Option<Arg>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
 /// The arguments from the `(` at `open`: groups separated by `;` if
 /// `grouped`, else one.
-pub(crate) fn parse(text: &str, open: usize, grouped: bool) -> Parsed {
+pub fn parse(text: &str, open: usize, grouped: bool) -> Parsed {
     parse_in(text, open, grouped, 0)
 }
 
 /// `parse`, for arguments `depth` lists and calls deep.
 fn parse_in(text: &str, open: usize, grouped: bool, depth: usize) -> Parsed {
-    let mut p = P { t: text, pos: open + 1, diagnostics: Vec::new(), depth };
+    let mut p = P { t: text, pos: open + 1, diagnostics: Vec::new(), depth, ended: None };
     let mut groups: Vec<Vec<Arg>> = Vec::new();
+    let mut unclosed = None;
     p.space();
     if p.peek() == Some(b')') {
-        return Parsed { groups, end: Some(p.pos + 1), diagnostics: p.diagnostics };
+        return Parsed { groups, end: Some(p.pos + 1), unclosed, diagnostics: p.diagnostics };
     }
     let mut args = Vec::new();
     let expected = if grouped {
@@ -51,9 +60,16 @@ fn parse_in(text: &str, open: usize, grouped: bool, depth: usize) -> Parsed {
     };
     loop {
         match p.arg() {
-            Ok(arg) => args.push(arg),
+            Ok(arg) => {
+                args.push(arg);
+                unclosed = None;
+            }
             Err(d) => {
                 p.diagnostics.push(d);
+                unclosed = match p.ended.take() {
+                    Some(Some(Partial::Arg(arg))) => Some(arg),
+                    _ => None,
+                };
                 p.skip_arg();
             }
         }
@@ -74,11 +90,11 @@ fn parse_in(text: &str, open: usize, grouped: bool, depth: usize) -> Parsed {
                 }
                 Some(b')') => {
                     groups.push(args);
-                    return Parsed { groups, end: Some(p.pos + 1), diagnostics: p.diagnostics };
+                    return Parsed { groups, end: Some(p.pos + 1), unclosed: None, diagnostics: p.diagnostics };
                 }
                 None => {
                     groups.push(args);
-                    return Parsed { groups, end: None, diagnostics: p.diagnostics };
+                    return Parsed { groups, end: None, unclosed, diagnostics: p.diagnostics };
                 }
                 Some(_) => {
                     let d = p.unexpected(expected);
@@ -97,6 +113,16 @@ struct P<'a> {
     diagnostics: Vec<Diagnostic>,
     /// How many lists and calls hold the value here.
     depth: usize,
+    /// Set when the text ended where more was needed: the argument, or
+    /// else the list or call, it ended in, as far as it went (`None` when
+    /// it is no list or call).
+    ended: Option<Option<Partial>>,
+}
+
+/// What the text ended inside.
+enum Partial {
+    Value(Value),
+    Arg(Arg),
 }
 
 impl P<'_> {
@@ -158,9 +184,20 @@ impl P<'_> {
         if let Some(k) = &key {
             self.pos += k.len() + 1;
         }
-        let value = self.value()?;
+        let value = match self.value() {
+            Ok(value) => value,
+            Err(d) => {
+                if let Some(Some(Partial::Value(value))) = self.ended.take() {
+                    let arg = Arg { key, value, span: start..self.t.len() };
+                    self.ended = Some(Some(Partial::Arg(arg)));
+                } else if self.ended.is_some() {
+                    self.ended = Some(None);
+                }
+                return Err(d);
+            }
+        };
         if key.is_none() && matches!(value.kind, ValueKind::Name(_)) {
-            let mut look = P { t: self.t, pos: self.pos, diagnostics: Vec::new(), depth: self.depth };
+            let mut look = P { t: self.t, pos: self.pos, diagnostics: Vec::new(), depth: self.depth, ended: None };
             look.space();
             if look.peek() == Some(b'=') {
                 return Err(Diagnostic::error(
@@ -192,6 +229,10 @@ impl P<'_> {
                 } else {
                     ValueKind::Name(word)
                 }
+            }
+            None => {
+                self.ended = Some(None);
+                return Err(self.unexpected("a value"));
             }
             _ => return Err(self.unexpected("a value")),
         };
@@ -229,6 +270,7 @@ impl P<'_> {
 
     /// The items of the list whose `[` is here.
     fn items(&mut self) -> Result<Vec<Value>, Diagnostic> {
+        let start = self.pos;
         self.pos += 1;
         let mut items = Vec::new();
         self.space();
@@ -237,7 +279,18 @@ impl P<'_> {
             return Ok(items);
         }
         loop {
-            items.push(self.value()?);
+            match self.value() {
+                Ok(v) => items.push(v),
+                Err(d) => {
+                    if let Some(ended) = self.ended.take() {
+                        if let Some(Partial::Value(v)) = ended {
+                            items.push(v);
+                        }
+                        self.end_in(start, ValueKind::List(items));
+                    }
+                    return Err(d);
+                }
+            }
             self.space();
             match self.peek() {
                 Some(b',') => {
@@ -248,9 +301,20 @@ impl P<'_> {
                     self.pos += 1;
                     return Ok(items);
                 }
+                None => {
+                    let d = self.unexpected("`,` between items, or `]` after them");
+                    self.end_in(start, ValueKind::List(items));
+                    return Err(d);
+                }
                 _ => return Err(self.unexpected("`,` between items, or `]` after them")),
             }
         }
+    }
+
+    /// Notes that the text ended in the list or call from `start`, which
+    /// holds `kind` so far.
+    fn end_in(&mut self, start: usize, kind: ValueKind) {
+        self.ended = Some(Some(Partial::Value(Value { kind, span: start..self.t.len() })));
     }
 
     /// `@name(args)` here, or `@format(Rin text)`.
@@ -275,6 +339,8 @@ impl P<'_> {
         let inner = parse_in(self.t, open, false, self.depth + 1);
         self.diagnostics.extend(inner.diagnostics);
         let Some(end) = inner.end else {
+            let args = inner.groups.into_iter().flatten().chain(inner.unclosed).collect();
+            self.end_in(start, ValueKind::Call { name: name.to_owned(), args });
             return Err(Diagnostic::error(start..open + 1, format!("`@{name}(` isn't closed")));
         };
         self.pos = end;
@@ -319,7 +385,11 @@ mod tests {
         let parsed = parse(&text, 2, false);
         let shown: Vec<String> = parsed.groups.iter().flatten().map(show_arg).collect();
         let errors = parsed.diagnostics.iter().map(|d| format!("{}: {d}", &text[d.span.clone()])).collect();
-        let end = if parsed.end.is_some() { "" } else { " …" };
+        let end = match (&parsed.end, &parsed.unclosed) {
+            (Some(_), _) => String::new(),
+            (None, None) => " …".to_owned(),
+            (None, Some(a)) => format!(" … open {}", show_arg(a)),
+        };
         (format!("{}{end}", shown.join(" | ")), errors)
     }
 
@@ -453,5 +523,33 @@ mod tests {
             assert_eq!(parsed.diagnostics.len(), 1);
             assert_eq!(parsed.end, Some(text.len()));
         }
+    }
+
+    #[test]
+    fn an_unclosed_list_or_call_at_the_end_is_kept_apart() {
+        // What it held so far, with the error it always had.
+        assert_eq!(
+            args("a, b=[1, @person(given=\"A\""),
+            ("a … open b=[#1, @person(given=\"A\")]".to_owned(), vec!["@person(: `@person(` isn't closed".to_owned()])
+        );
+        assert_eq!(
+            args("a, [1, 2"),
+            ("a … open [#1, #2]".to_owned(), vec![": expected `,` between items, or `]` after them".to_owned()])
+        );
+        assert_eq!(args("[1, ").0, " … open [#1]");
+        assert_eq!(args("x=@org(").0, " … open x=@org()");
+        assert_eq!(args("x=[[1, [").0, " … open x=[[#1, []]]");
+        // Not a list or call, or not at the end: nothing is kept.
+        assert_eq!(args("a, b").0, "a | b …");
+        assert_eq!(args("a, \"b").0, "a …");
+        assert_eq!(args("a, @per").0, "a …");
+        assert_eq!(args("t=@format(*x*").0, " …");
+        assert_eq!(args("[1 2], b").0, "b …");
+        assert_eq!(args("[1, 2]").0, "[#1, #2] …");
+        // Grouped, too.
+        let text = "@cite(a; b, page=[\"1\"";
+        let parsed = parse(text, 5, true);
+        assert_eq!(parsed.groups.len(), 2);
+        assert_eq!(parsed.unclosed.map(|a| a.span), Some(text.find("page").unwrap()..text.len()));
     }
 }
