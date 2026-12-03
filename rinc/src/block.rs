@@ -380,7 +380,9 @@ impl<'a> Parser<'a> {
         let j = close.unwrap_or(lines.len());
         let body = &lines[i + 1..j];
         let math = body.iter().map(|l| l.text).collect::<Vec<_>>().join("\n");
-        let kind = BlockKind::MathBlock { math, lines: body.iter().map(|l| l.start..l.end()).collect(), label };
+        let formula = crate::math::parse(&math, crate::math::Mode::Display);
+        let spans = body.iter().map(|l| l.start..l.end()).collect();
+        let kind = BlockKind::MathBlock { math, lines: spans, label, formula };
         let last = close.unwrap_or(lines.len() - 1);
         Some((Block { kind, span: lines[i].start..lines[last].end() }, last + 1))
     }

@@ -673,7 +673,7 @@ impl Renderer<'_> {
                 self.run(content.end..span.end, "mk");
                 self.out.push_str("</code>");
             }
-            InlineKind::Math { math, content } => {
+            InlineKind::Math { math, content, .. } => {
                 let svg = (!self.active(&span)).then(|| self.res.math_svg(math, false)).flatten();
                 if let Some(svg) = svg {
                     self.widget_open("span", "math", &span, content.end);

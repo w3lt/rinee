@@ -92,6 +92,9 @@ pub enum BlockKind {
         /// with `\n`.
         lines: Vec<Span>,
         label: Option<String>,
+        /// `math` parsed as display math. Its spans are offsets into
+        /// `math`.
+        formula: crate::math::Parsed,
     },
     Quote(Vec<Block>),
     List(List),
@@ -339,6 +342,8 @@ pub enum InlineKind {
     Math {
         math: String,
         content: Span,
+        /// `math` parsed as inline math. Its spans are offsets into `math`.
+        formula: Box<crate::math::Parsed>,
     },
     /// `*emph*` or `_emph_`
     Emph(Vec<Inline>),

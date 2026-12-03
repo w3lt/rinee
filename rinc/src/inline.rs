@@ -390,7 +390,8 @@ impl Parser<'_> {
                 b'$' => {
                     let content = i + 1..j;
                     let math = self.v[content.clone()].to_owned();
-                    self.node(InlineKind::Math { math, content }, i..j + 1);
+                    let formula = Box::new(crate::math::parse(&math, crate::math::Mode::Inline));
+                    self.node(InlineKind::Math { math, content, formula }, i..j + 1);
                     return j + 1;
                 }
                 _ => j += 1,

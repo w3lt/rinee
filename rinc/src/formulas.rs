@@ -1,20 +1,20 @@
 //! The diagnostics of a document's formulas, at their place in the
-//! document: each formula is parsed as Rin math and what it reports is
-//! moved from the formula's own offsets to the source's.
+//! document: what parsing each formula reported, moved from the formula's
+//! own offsets to the source's.
 
 use crate::Diagnostic;
 use crate::ast::{Block, BlockKind, InlineKind, Span, each_block, each_inline};
-use crate::math::{self, Mode};
+use crate::math;
 
 pub(crate) fn diagnostics(src: &str, blocks: &[Block]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     each_block(blocks, &mut |b| {
-        if let BlockKind::MathBlock { math, lines, .. } = &b.kind {
-            out.extend(placed(math, Mode::Display, lines));
+        if let BlockKind::MathBlock { formula, lines, .. } = &b.kind {
+            out.extend(placed(formula, lines));
         }
     });
     each_inline(blocks, &mut |i| match &i.kind {
-        InlineKind::Math { math, content } => out.extend(placed(math, Mode::Inline, std::slice::from_ref(content))),
+        InlineKind::Math { formula, content, .. } => out.extend(placed(formula, std::slice::from_ref(content))),
         // A `$` left in text opened no formula: `\$` is an escape, not text.
         InlineKind::Text(t) if t.contains('$') => out.extend(lone_dollars(src, i.span.clone())),
         _ => {}
@@ -44,10 +44,10 @@ fn lone_dollars(src: &str, span: Span) -> Vec<Diagnostic> {
     out
 }
 
-/// The diagnostics of formula `math`, whose lines (joined with `\n`) stand
-/// at `lines` in the source.
-fn placed(math: &str, mode: Mode, lines: &[Span]) -> Vec<Diagnostic> {
-    let mut out = math::parse(math, mode).diagnostics;
+/// The diagnostics of `formula`, whose lines (joined with `\n`) stand at
+/// `lines` in the source.
+fn placed(formula: &math::Parsed, lines: &[Span]) -> Vec<Diagnostic> {
+    let mut out = formula.diagnostics.clone();
     for d in &mut out {
         d.span = math::in_source(lines, d.span.start)..math::in_source(lines, d.span.end);
     }
@@ -94,6 +94,25 @@ mod tests {
                 ("$$", "display math is `$$` on a line of its own"),
             ]
         );
+    }
+
+    #[test]
+    fn each_formula_carries_its_parse() {
+        use crate::ast::{BlockKind, InlineKind, each_block, each_inline};
+        use crate::math::{self, Mode};
+        let doc = crate::parse("a $x^2$ b\n\n$$\n(a\n+ b\n$$");
+        let mut found = Vec::new();
+        each_inline(&doc.blocks, &mut |i| {
+            if let InlineKind::Math { math, formula, .. } = &i.kind {
+                found.push((**formula == math::parse(math, Mode::Inline), math.clone()));
+            }
+        });
+        each_block(&doc.blocks, &mut |b| {
+            if let BlockKind::MathBlock { math, formula, .. } = &b.kind {
+                found.push((*formula == math::parse(math, Mode::Display), math.clone()));
+            }
+        });
+        assert_eq!(found, [(true, "x^2".to_owned()), (true, "(a\n+ b".to_owned())]);
     }
 
     #[test]

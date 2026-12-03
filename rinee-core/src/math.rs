@@ -1,7 +1,7 @@
 //! Rin math, lowered from rinc's tree for the backends that draw it.
 //!
-//! The document keeps a formula's Rin source; it is parsed and lowered
-//! where it meets a backend.
+//! The tree carries each formula parsed; it is lowered where it meets a
+//! backend.
 
 use rinc::math::Mode;
 use rinc::math::ast::{Expr, ExprKind, Postfix};
@@ -19,7 +19,8 @@ pub(crate) fn mode(display: bool) -> Mode {
 /// holds what rinpdf doesn't typeset yet. A family that can't set the text
 /// leaves it in STIX Two Text here; the PDF's export says why.
 pub fn to_svg(src: &str, display: bool, font: Option<&rinpdf::doc::Family>) -> Option<String> {
-    match to_pdf(src, display) {
+    let parsed = rinc::math::parse(src, mode(display));
+    match typeset(src, &parsed).0 {
         rinpdf::doc::Formula::Set(math) => {
             rinpdf::formula_svg(&math, display, font).or_else(|_| rinpdf::formula_svg(&math, display, None)).ok()
         }
@@ -27,18 +28,16 @@ pub fn to_svg(src: &str, display: bool, font: Option<&rinpdf::doc::Family>) -> O
     }
 }
 
-/// The formula `src` for rinpdf to typeset; set as written if it has
-/// errors, or holds what rinpdf doesn't typeset yet.
-pub(crate) fn to_pdf(src: &str, display: bool) -> rinpdf::doc::Formula {
-    typeset(src, display).0
-}
-
-/// `to_pdf`, and what of `src` the PDF can't typeset yet when it parses but
-/// is set as written: the smallest part it can't set (its range in `src`),
-/// or the whole formula when each part can be set but not together.
-pub(crate) fn typeset(src: &str, display: bool) -> (rinpdf::doc::Formula, Option<std::ops::Range<usize>>) {
+/// The formula `src`, parsed as `parsed`, for rinpdf to typeset; set as
+/// written if it has errors, or holds what rinpdf doesn't typeset yet. With
+/// it, what of `src` the PDF can't typeset yet when it parses but is set as
+/// written: the smallest part it can't set (its range in `src`), or the
+/// whole formula when each part can be set but not together.
+pub(crate) fn typeset(
+    src: &str,
+    parsed: &rinc::math::Parsed,
+) -> (rinpdf::doc::Formula, Option<std::ops::Range<usize>>) {
     use rinpdf::doc::Formula;
-    let parsed = rinc::math::parse(src, mode(display));
     let lines = &parsed.formula.lines;
     let set = match lines.as_slice() {
         _ if !parsed.is_ok() => None,
@@ -319,6 +318,16 @@ fn pdf_class(class: Class) -> Option<rinpdf::doc::Class> {
 mod tests {
     use super::*;
 
+    /// `src` for rinpdf, parsed here.
+    fn to_pdf(src: &str, display: bool) -> rinpdf::doc::Formula {
+        typeset(src, &rinc::math::parse(src, mode(display))).0
+    }
+
+    /// What of `src`, parsed here, the PDF can't typeset yet.
+    fn untypeset(src: &str, display: bool) -> Option<std::ops::Range<usize>> {
+        typeset(src, &rinc::math::parse(src, mode(display))).1
+    }
+
     #[test]
     fn formulas_become_svg_unless_written_out() {
         let svg = to_svg("@(a+b)/2", true, None).unwrap();
@@ -344,9 +353,9 @@ mod tests {
             .filter(|src| rinc::math::parse(src, rinc::math::Mode::Display).is_ok())
             .collect();
         assert!(formulas.len() > 50, "{}", formulas.len());
-        let untypeset: Vec<&String> = formulas.iter().filter(|f| typeset(f, true).1.is_some()).collect();
-        assert!(untypeset.is_empty(), "{untypeset:?}");
-        assert_eq!(typeset("x + (y", false).1, None, "an error says what is wrong");
+        let unset: Vec<&String> = formulas.iter().filter(|f| untypeset(f, true).is_some()).collect();
+        assert!(unset.is_empty(), "{unset:?}");
+        assert_eq!(untypeset("x + (y", false), None, "an error says what is wrong");
     }
 
     #[test]
