@@ -88,6 +88,7 @@ mod formulas;
 pub mod inline;
 mod labels;
 pub mod math;
+pub mod semantics;
 
 pub use analysis::{Analysis, analyze};
 

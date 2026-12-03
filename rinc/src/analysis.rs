@@ -1,10 +1,11 @@
-//! What rinc knows about a text: its syntax tree and what is wrong with
-//! it, made once and never changed.
+//! What rinc knows about a text: its syntax tree, what it means and what
+//! is wrong with it, made once and never changed.
 
 use std::sync::Arc;
 
 use crate::Diagnostic;
 use crate::ast::Document;
+use crate::semantics::Semantics;
 
 /// A Rin text and everything rinc reads from it. Only [`analyze`] makes
 /// one, so its parts always belong to its text.
@@ -12,6 +13,7 @@ use crate::ast::Document;
 pub struct Analysis {
     text: Arc<str>,
     document: Document,
+    semantics: Semantics,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -19,7 +21,8 @@ pub struct Analysis {
 pub fn analyze(text: impl Into<Arc<str>>) -> Analysis {
     let text = text.into();
     let (document, diagnostics) = crate::block::parse(&text);
-    Analysis { text, document, diagnostics }
+    let semantics = crate::semantics::read(&document);
+    Analysis { text, document, semantics, diagnostics }
 }
 
 impl Analysis {
@@ -31,6 +34,11 @@ impl Analysis {
     /// Its syntax tree, formulas' trees included.
     pub fn document(&self) -> &Document {
         &self.document
+    }
+
+    /// What it means: numbers, references and footnotes.
+    pub fn semantics(&self) -> &Semantics {
+        &self.semantics
     }
 
     /// What is wrong with it, in source order: its syntax, and Rin's
