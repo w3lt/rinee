@@ -264,6 +264,15 @@ async fn import_image(doc_path: String, path: String) -> Result<files::Imported,
         .map_err(|e| e.to_string())?
 }
 
+/// Removes an image `save_image` or `import_image` copied beside the
+/// document, by the path it returned.
+#[tauri::command]
+async fn remove_asset(doc_path: String, path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || files::remove_asset(&doc_path, &path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Where the app keeps its own files, when not the platform's app data
 /// folder (tests use a temporary one).
 struct DataDir(PathBuf);
@@ -665,6 +674,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         image_src,
         save_image,
         import_image,
+        remove_asset,
         save_recovery,
         custom_css,
         open_custom_css,

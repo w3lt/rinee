@@ -129,6 +129,8 @@ fn pasted_and_dropped_images() {
         json!({ "docPath": doc, "name": "image.png", "dataUrl": "data:image/png;base64,iVBORw0K" }),
     );
     assert_eq!(pasted.unwrap(), json!("assets/image.png"));
+    call(&w, "remove_asset", json!({ "docPath": doc, "path": "assets/image.png" })).unwrap();
+    assert!(!dir.join("assets/image.png").exists());
     let src = dir.join("figure.gif");
     std::fs::write(&src, b"GIF89a").unwrap();
     let dropped = call(&w, "import_image", json!({ "docPath": doc, "path": src }));
