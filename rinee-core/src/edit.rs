@@ -1204,7 +1204,8 @@ pub fn path_prefix(src: &str, doc: &Document, caret: usize) -> Option<(Range<usi
 
 /// Adds a footnote: a `[^n]` marker after the selection, with `n` the next
 /// unused number, and its `[^n]: ` definition at the end of the document,
-/// where the caret goes. One undo step.
+/// where the caret goes. One undo step. Nothing changes when the highest
+/// number in the document is the largest there can be.
 pub fn insert_footnote(buf: &mut Buffer) {
     let src = buf.text();
     let n = src
@@ -1215,7 +1216,8 @@ pub fn insert_footnote(buf: &mut Buffer) {
             (digits > 0 && rest[digits..].starts_with(']')).then(|| rest[..digits].parse::<u64>().ok())?
         })
         .max()
-        .map_or(1, |m| m + 1);
+        .map_or(Some(1), |m| m.checked_add(1));
+    let Some(n) = n else { return };
     let at = buf.selection().range().end;
     let tail = &src[at..];
     let body = tail.trim_end_matches('\n');
@@ -2210,6 +2212,8 @@ mod tests {
             "A[^1] B[^2]\n\n[^1]: one\n[^note]: x\n\n[^2]: |"
         );
         assert_eq!(run("[word]", |b, _| insert_footnote(b)), "word[^1]\n\n[^1]: |");
+        let last = format!("A[^{}]|", u64::MAX);
+        assert_eq!(run(&last, |b, _| insert_footnote(b)), last);
     }
 
     #[test]
