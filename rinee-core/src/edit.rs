@@ -595,32 +595,40 @@ pub fn toggle_line_marker(st: &State, marker: LineMarker) -> Edit {
             };
         }
     }
+    let out = reprefixed(src, start..end, &lines);
+    let new_sel = Selection::new(moved(&lines, sel.anchor), moved(&lines, sel.head));
+    buf.replace_with_selection(start..end, &out, new_sel, EditKind::Other);
+    buf.edit(st)
+}
+
+/// `src[range]` with each of `lines`' old prefix, `(start, old length,
+/// new prefix)`, in order, replaced by its new one.
+fn reprefixed(src: &str, range: Range<usize>, lines: &[(usize, usize, String)]) -> String {
     let mut out = String::new();
-    let mut prev = start;
-    for (ls, old, new) in &lines {
+    let mut prev = range.start;
+    for (ls, old, new) in lines {
         out.push_str(&src[prev..*ls]);
         out.push_str(new);
         prev = ls + old;
     }
-    out.push_str(&src[prev..end]);
-    // Positions move with their line's prefix; one inside an old prefix
-    // goes to the end of the new one.
-    let map = |p: usize| {
-        let mut delta = 0isize;
-        for (ls, old, new) in &lines {
-            if p < *ls {
-                break;
-            }
-            if p < ls + old {
-                return (*ls as isize + delta) as usize + new.len();
-            }
-            delta += new.len() as isize - *old as isize;
+    out.push_str(&src[prev..range.end]);
+    out
+}
+
+/// Where `p` goes when `lines`' prefixes are replaced: it moves with its
+/// line's prefix, and from inside an old prefix to the end of the new one.
+fn moved(lines: &[(usize, usize, String)], p: usize) -> usize {
+    let mut delta = 0isize;
+    for (ls, old, new) in lines {
+        if p < *ls {
+            break;
         }
-        (p as isize + delta) as usize
-    };
-    let new_sel = Selection::new(map(sel.anchor), map(sel.head));
-    buf.replace_with_selection(start..end, &out, new_sel, EditKind::Other);
-    buf.edit(st)
+        if p < ls + old {
+            return (*ls as isize + delta) as usize + new.len();
+        }
+        delta += new.len() as isize - *old as isize;
+    }
+    (p as isize + delta) as usize
 }
 
 /// Inserts text at the caret as one undo step, normalizing line endings.
