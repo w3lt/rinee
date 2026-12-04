@@ -138,6 +138,33 @@ fn pasted_and_dropped_images() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// Only an image the app copied beside a document is removed, once: not
+/// one that was there already, of whatever name.
+#[test]
+fn only_images_the_app_stored_are_removed() {
+    let (_app, w) = app();
+    let dir = temp_dir("remove");
+    let doc = dir.join("doc.rin").to_string_lossy().into_owned();
+    let remove = |path: &str| call(&w, "remove_asset", json!({ "docPath": doc, "path": path }));
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("assets/theirs.png"), b"x").unwrap();
+    assert!(remove("assets/theirs.png").is_err());
+    assert!(dir.join("assets/theirs.png").exists());
+    let outside = temp_dir("remove-src");
+    std::fs::write(outside.join("chart.png"), b"x").unwrap();
+    let dropped = call(&w, "import_image", json!({ "docPath": doc, "path": outside.join("chart.png") })).unwrap();
+    assert_eq!(dropped, json!({ "path": "assets/chart.png", "copied": true }));
+    remove("assets/chart.png").unwrap();
+    assert!(!dir.join("assets/chart.png").exists());
+    // Gone, and no longer the app's to remove: one of that name put there
+    // since stays.
+    std::fs::write(dir.join("assets/chart.png"), b"y").unwrap();
+    assert!(remove("assets/chart.png").is_err());
+    assert!(dir.join("assets/chart.png").exists());
+    std::fs::remove_dir_all(dir).ok();
+    std::fs::remove_dir_all(outside).ok();
+}
+
 /// The bytes of a request typesetting `math`, beside `doc`, in `font`.
 fn formula_request(math: &str, mode: Mode, doc: Option<&str>, font: Option<&str>) -> Vec<u8> {
     let formula = Standalone::parse(math, mode).encode();

@@ -31,6 +31,9 @@ struct AppState {
     checked: Mutex<HashMap<String, bool>>,
     /// Recently opened documents, as File > Open Recent lists them.
     recent: Mutex<Vec<String>>,
+    /// The images `save_image` and `import_image` copied beside documents:
+    /// those `remove_asset` may take back.
+    stored: Mutex<std::collections::HashSet<PathBuf>>,
 }
 
 #[derive(Serialize)]
@@ -249,28 +252,43 @@ async fn image_src(doc_path: Option<String>, url: String) -> Result<String, Stri
 
 /// Stores a pasted image next to the document; returns the path to link.
 #[tauri::command]
-async fn save_image(doc_path: String, name: String, data_url: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || files::save_image_data(&doc_path, &name, &data_url))
+async fn save_image(
+    state: State<'_, AppState>,
+    doc_path: String,
+    name: String,
+    data_url: String,
+) -> Result<String, String> {
+    let root = files::document_root(Some(&doc_path));
+    let path = tauri::async_runtime::spawn_blocking(move || files::save_image_data(&doc_path, &name, &data_url))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    state.stored.lock().unwrap().insert(root.join(&path));
+    Ok(path)
 }
 
 /// Makes a dropped image file linkable from the document; returns its path
 /// and whether it was copied.
 #[tauri::command]
-async fn import_image(doc_path: String, path: String) -> Result<files::Imported, String> {
-    tauri::async_runtime::spawn_blocking(move || files::import_image(&doc_path, Path::new(&path)))
+async fn import_image(state: State<'_, AppState>, doc_path: String, path: String) -> Result<files::Imported, String> {
+    let root = files::document_root(Some(&doc_path));
+    let imported = tauri::async_runtime::spawn_blocking(move || files::import_image(&doc_path, Path::new(&path)))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    if imported.copied {
+        state.stored.lock().unwrap().insert(root.join(&imported.path));
+    }
+    Ok(imported)
 }
 
 /// Removes an image `save_image` or `import_image` copied beside the
-/// document, by the path it returned.
+/// document, by the path it returned; no other file, and that one once.
 #[tauri::command]
-async fn remove_asset(doc_path: String, path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || files::remove_asset(&doc_path, &path))
-        .await
-        .map_err(|e| e.to_string())?
+fn remove_asset(state: State<'_, AppState>, doc_path: String, path: String) -> Result<(), String> {
+    let file = files::document_root(Some(&doc_path)).join(&path);
+    if !state.stored.lock().unwrap().remove(&file) {
+        return Err(format!("{path} is not an image rinee stored"));
+    }
+    std::fs::remove_file(&file).map_err(|e| format!("Cannot remove {}: {e}", file.display()))
 }
 
 /// Where the app keeps its own files, when not the platform's app data

@@ -348,19 +348,6 @@ fn save_asset(doc_path: &str, name: &str, bytes: &[u8]) -> Result<String, String
     Ok(format!("{ASSETS_DIR}/{}", path.file_name().unwrap_or_default().to_string_lossy()))
 }
 
-/// Removes an image `save_asset` stored for the document at `doc_path`,
-/// `path` as it returned it: only a file directly in the assets folder,
-/// under a name it could have given.
-pub fn remove_asset(doc_path: &str, path: &str) -> Result<(), String> {
-    let name = path
-        .strip_prefix(ASSETS_DIR)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .filter(|name| sanitize_file_name(name) == *name)
-        .ok_or_else(|| format!("{path} is not an image rinee stored"))?;
-    let file = document_root(Some(doc_path)).join(ASSETS_DIR).join(name);
-    fs::remove_file(&file).map_err(|e| format!("Cannot remove {}: {e}", file.display()))
-}
-
 /// A file name safe in Rin links and on every platform.
 fn sanitize_file_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
@@ -601,24 +588,6 @@ mod tests {
         assert_eq!(save_image_data(&doc, "image.png", &url).unwrap(), "assets/image-1.png");
         assert_eq!(fs::read(dir.join("assets/image-1.png")).unwrap(), b"png-bytes");
         assert!(save_image_data(&doc, "x", "data:text/html;base64,PGI+").is_err());
-        fs::remove_dir_all(dir).ok();
-    }
-
-    #[test]
-    fn only_stored_images_are_removed() {
-        let dir = temp_dir("remove");
-        let doc = dir.join("doc.rin").to_string_lossy().into_owned();
-        let url = format!("data:image/png;base64,{}", base64(b"png-bytes"));
-        let stored = save_image_data(&doc, "shot.png", &url).unwrap();
-        remove_asset(&doc, &stored).unwrap();
-        assert!(!dir.join(&stored).exists());
-        assert!(remove_asset(&doc, &stored).is_err());
-        fs::write(dir.join("doc.png"), b"x").unwrap();
-        for path in ["doc.png", "assets/../doc.png", "assets/..", "assets/", "assets/sub/x.png", "assets\\..\\doc.png"]
-        {
-            assert!(remove_asset(&doc, path).is_err(), "{path}");
-        }
-        assert!(dir.join("doc.png").exists());
         fs::remove_dir_all(dir).ok();
     }
 
