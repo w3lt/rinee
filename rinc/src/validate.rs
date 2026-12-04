@@ -44,8 +44,8 @@ pub enum Invalid {
     /// A target whose label no block there carries, or one out of order or
     /// listed twice.
     Target(String),
-    /// A footnote whose definition isn't where it says, or one out of order
-    /// or listed twice.
+    /// A footnote whose definition isn't where it says, one out of order or
+    /// listed twice, or one numbered other than 1, 2, … in turn.
     Footnote(String),
     /// A citation that isn't where it says, or names a source the list
     /// doesn't hold there, or one out of order or listed twice: where it
@@ -333,6 +333,12 @@ fn semantics(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
         }
     }
     ascending(s.footnotes(), |f| f.id.as_str(), |f| Invalid::Footnote(f.id.clone()))?;
+    // The numbered ones are numbered 1, 2, … in some order, each once.
+    let mut numbers: Vec<(u32, &str)> = s.footnotes().iter().filter_map(|f| Some((f.number?, f.id.as_str()))).collect();
+    numbers.sort_unstable();
+    if let Some((&(_, id), _)) = numbers.iter().zip(1..).find(|&(&(n, _), want)| n != want) {
+        return Err(Invalid::Footnote(id.to_owned()));
+    }
     let mut ids = HashSet::new();
     for l in s.listed() {
         let declares = |b: &Block| matches!(&b.kind, BlockKind::Source(src) if src.id == l.id);
@@ -627,6 +633,17 @@ mod tests {
             a.semantics.citations.push(a.semantics.citations[0].clone());
         });
         assert_eq!(got, Err(Invalid::Citation(want)), "a citation twice");
+    }
+
+    /// Footnotes are numbered 1, 2, … in some order: export sizes its list
+    /// of notes by the greatest.
+    #[test]
+    fn footnotes_are_numbered_from_one_without_gaps() {
+        for number in [0, 2, u32::MAX] {
+            let got = broken(|a| a.semantics.footnotes[0].number = Some(number));
+            assert_eq!(got, Err(Invalid::Footnote("1".to_owned())), "{number}");
+        }
+        assert_eq!(broken(|a| a.semantics.footnotes[0].number = None), Ok(()), "a footnote nothing refers to");
     }
 
     fn a_heading_start() -> usize {

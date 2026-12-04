@@ -690,8 +690,8 @@ invariants that the generic codec can't express:
 - list markers inside their items;
 - formula spans in range of their formula's source;
 - semantic tables consistent with the tree (every resolved reference names
-  a label that exists; every number keys a real block; citation order
-  lists only declared sources);
+  a label that exists; every number keys a real block; footnotes are
+  numbered 1, 2, … in turn; citation order lists only declared sources);
 - front-matter values in their schema (`fontsize` finite and within 6–24).
 
 **The audit.** Every invariant that lowering and rendering rely on
