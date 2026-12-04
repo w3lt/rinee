@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use crate::session::{Change, Edit, EditKind, Intent, Replace, Selection, State};
 use rinc::Color;
-use rinc::ast::{Align, Block, BlockKind, Cell, Document, Inline, InlineKind};
+use rinc::ast::{Align, Block, BlockKind, Cell, Document, Inline, InlineKind, each_block};
 
 /// The text and selection an operation works on, before it returns its
 /// edit: its own, never published.
@@ -231,29 +231,30 @@ fn table_newline(mut buf: Scratch, st: &State, ls: usize, indent: &str, soft: bo
     let caret = sel.range().start;
     let src = buf.text();
     let line = &src[ls..line_end(src, caret)];
-    let trimmed = line.trim();
-    if !trimmed.starts_with('|') {
+    // The table the caret is in: where it starts, and how many columns.
+    let mut table = None;
+    each_block(&st.analysis().document().blocks, &mut |b| {
+        if let BlockKind::Table(t) = &b.kind
+            && b.span.start <= caret
+            && caret <= b.span.end
+        {
+            table = Some((b.span.start, t.aligns.len()));
+        }
+    });
+    let Some((start, cols)) = table.filter(|_| line.trim().starts_with('|')) else {
         buf.replace(sel.range(), &format!("\n{indent}"), EditKind::Other);
         return buf.edit(st);
-    }
+    };
     // A cell can't hold a line break, so Shift+Enter in a row does
     // nothing.
     if soft {
         return buf.edit(st);
     }
-    // Enter anywhere in a row adds a row below it rather than splitting it.
-    let cols = row_cells(trimmed).max(1);
+    // Enter anywhere in a row adds a row below it rather than splitting
+    // it; on the header, below the delimiter row.
     let row = format!("\n{indent}|{}", "  |".repeat(cols));
-    let mut end = ls + line.trim_end().len();
-    // On the header, the row goes below the delimiter row.
-    let next_start = line_end(src, caret) + 1;
-    if next_start <= src.len() {
-        let next_end = line_end(src, next_start);
-        let next = src[next_start..next_end].trim();
-        if next.contains('-') && next.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
-            end = next_end;
-        }
-    }
+    let end =
+        if line_start(src, start) == ls { line_end(src, line_end(src, caret) + 1) } else { ls + line.trim_end().len() };
     let caret_at = end + indent.len() + 3;
     buf.replace_with_selection(end..end, &row, Selection::caret(caret_at), EditKind::Other);
     buf.edit(st)
@@ -986,11 +987,6 @@ fn line_start(src: &str, pos: usize) -> usize {
 
 fn line_end(src: &str, pos: usize) -> usize {
     src[pos..].find('\n').map_or(src.len(), |p| pos + p)
-}
-
-fn row_cells(row: &str) -> usize {
-    let inner = row.trim().trim_start_matches('|').trim_end_matches('|');
-    inner.split('|').count()
 }
 
 struct ListLine<'a> {
@@ -2155,6 +2151,21 @@ mod tests {
             enter("| a | b |\n|---|---|\n| 1‸ | 2 |\n| 3 | 4 |"),
             "| a | b |\n|---|---|\n| 1 | 2 |\n| | |  |\n| 3 | 4 |"
         );
+    }
+
+    /// The row added is as wide as the table, whatever pipes its cells
+    /// hold: an escaped one, or one in code.
+    #[test]
+    fn enter_in_table_adds_a_row_as_wide_as_the_table() {
+        assert_eq!(enter("| a | b |\n|---|---|\n| x\\|y | 2 |‸"), "| a | b |\n|---|---|\n| x\\|y | 2 |\n| | |  |");
+        assert_eq!(enter("| a | b |\n|---|---|\n| `x|y` | 2 |‸"), "| a | b |\n|---|---|\n| `x|y` | 2 |\n| | |  |");
+    }
+
+    /// Only Enter on the header goes past the delimiter row: a body row
+    /// of dashes is a row like any other.
+    #[test]
+    fn enter_in_table_goes_past_only_the_delimiter_row() {
+        assert_eq!(enter("| H |\n|---|\n| a‸ |\n| - |\n| b |"), "| H |\n|---|\n| a |\n| | |\n| - |\n| b |");
     }
 
     #[test]
