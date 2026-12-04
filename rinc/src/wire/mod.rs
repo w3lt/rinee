@@ -9,6 +9,85 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
+pub use codec::Error;
+use codec::{put_nat, put_u32};
+use crc32c::crc32c;
+
 /// The codec's version: the Lean specification's `ALGORITHM`. Conformance
 /// vectors for it live in `tests/wire/vectors/v<ALGORITHM>/`.
 pub const ALGORITHM: u32 = 1;
+
+/// The longest frame, in bytes: eight times it is at most 2^31 − 1 bits,
+/// so CRC-32C detects every error of up to three bits in any frame (Lean:
+/// `maxFrame`, `detects_weight_le_three`).
+pub(crate) const MAX_FRAME: usize = (1 << 28) - 1;
+
+/// The shortest frame: magic, algorithm, compiler, a one-byte descriptor
+/// length, an empty descriptor and body, and the CRC (Lean: `minFrame`).
+pub(crate) const MIN_FRAME: usize = 4 + 4 + 16 + 1 + 4;
+
+/// "RINA" (Lean: `magic`).
+const MAGIC: &[u8; 4] = b"RINA";
+
+/// What sender and receiver must agree on (Lean: `Header`).
+pub(crate) struct Header<'a> {
+    /// The codec's version: [`ALGORITHM`].
+    pub algorithm: u32,
+    /// The compiler's identity.
+    pub compiler: [u8; 16],
+    /// The schema's descriptor.
+    pub descriptor: &'a [u8],
+}
+
+impl Header<'_> {
+    /// The descriptor's length, as the frame writes it before the
+    /// descriptor (Lean: `Header.desc`).
+    fn descriptor_len(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        put_nat(self.descriptor.len() as u64, &mut out);
+        out
+    }
+}
+
+/// A frame: the header, the body, and the CRC-32C of everything before it
+/// (Lean: `frame`).
+pub(crate) fn frame(h: &Header<'_>, body: &[u8]) -> Vec<u8> {
+    let len = h.descriptor_len();
+    let mut out = Vec::with_capacity(4 + 4 + 16 + len.len() + h.descriptor.len() + body.len() + 4);
+    out.extend_from_slice(MAGIC);
+    put_u32(h.algorithm, &mut out);
+    out.extend_from_slice(&h.compiler);
+    out.extend_from_slice(&len);
+    out.extend_from_slice(h.descriptor);
+    out.extend_from_slice(body);
+    put_u32(crc32c(&out), &mut out);
+    out
+}
+
+/// The body of `bytes`, if they are a frame with the header `h`, checked
+/// in the order of design §10.1, each failure its own error: the length,
+/// the magic, the CRC, the algorithm, the compiler and the descriptor
+/// (Lean: `unframe`).
+pub(crate) fn unframe<'a>(h: &Header<'_>, bytes: &'a [u8]) -> Result<&'a [u8], Error> {
+    if bytes.len() < MIN_FRAME || bytes.len() > MAX_FRAME {
+        return Err(Error::Length);
+    }
+    if !bytes.starts_with(MAGIC) {
+        return Err(Error::Magic);
+    }
+    let (pre, crc) = bytes.split_at(bytes.len() - 4);
+    if crc != crc32c(pre).to_le_bytes() {
+        return Err(Error::Crc);
+    }
+    // At least MIN_FRAME − 4 bytes: magic, algorithm and compiler are there.
+    let rest = &pre[4..];
+    if !rest.starts_with(&h.algorithm.to_le_bytes()) {
+        return Err(Error::Algorithm);
+    }
+    if !rest[4..].starts_with(&h.compiler) {
+        return Err(Error::Compiler);
+    }
+    let rest = &rest[20..];
+    let len = h.descriptor_len();
+    rest.strip_prefix(len.as_slice()).and_then(|rest| rest.strip_prefix(h.descriptor)).ok_or(Error::Descriptor)
+}

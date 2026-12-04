@@ -164,3 +164,40 @@ fn payloads_match_the_vectors() {
     }
     assert!(cases > 150, "{cases} cases");
 }
+
+#[test]
+fn frames_match_the_vectors() {
+    use super::{Header, MAX_FRAME, MIN_FRAME, frame, unframe};
+    let lines = vectors("frame.txt");
+    let [kind, algorithm, compiler, descriptor] = lines[0].as_slice() else { panic!("no header") };
+    assert_eq!(kind, "header");
+    let compiler: [u8; 16] = unhex(compiler).try_into().unwrap();
+    let descriptor = unhex(descriptor);
+    let h = Header { algorithm: algorithm.parse().unwrap(), compiler, descriptor: &descriptor };
+    assert_eq!(lines[1], ["limits".to_owned(), MIN_FRAME.to_string(), MAX_FRAME.to_string()]);
+    let mut cases = 0;
+    for l in &lines[2..] {
+        let [kind, label, bytes, verdict @ ..] = l.as_slice() else { panic!("unreadable: {l:?}") };
+        assert_eq!(kind, "frame");
+        let bytes = unhex(bytes);
+        let got = match unframe(&h, &bytes) {
+            Ok(body) => {
+                assert_eq!(frame(&h, body), bytes, "{label}: framed again");
+                format!("ok {}", hex(body))
+            }
+            Err(e) => format!("err {}", e.class()),
+        };
+        assert_eq!(got, verdict.join(" "), "{label}");
+        cases += 1;
+    }
+    assert!(cases >= 14, "{cases} cases");
+}
+
+#[test]
+fn frames_past_the_limit_are_rejected_by_length() {
+    use super::{Error, Header, MAX_FRAME, unframe};
+    let h = Header { algorithm: ALGORITHM, compiler: [0; 16], descriptor: &[] };
+    // Not rejected for their length, the longest frames go on to the magic.
+    assert_eq!(unframe(&h, &vec![0; MAX_FRAME]), Err(Error::Magic));
+    assert_eq!(unframe(&h, &vec![0; MAX_FRAME + 1]), Err(Error::Length));
+}
