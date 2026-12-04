@@ -41,12 +41,29 @@ fn commands_where_a_word_starts_in_text() {
     assert_eq!(offered("Just words‸"), None);
 }
 
+/// A link's destination is an address, not text: no command there. Its
+/// text is text.
+#[test]
+fn no_commands_in_a_link_or_image_destination() {
+    assert_eq!(offered("[x](https://example.org/@ci‸)"), None);
+    assert_eq!(offered("![x](img/@ci‸.png)"), None);
+    assert_eq!(offered("[see @ci‸](u)").unwrap(), ["@cite"]);
+}
+
+/// A command in code earlier on the line isn't open where the caret is.
+#[test]
+fn commands_in_code_before_the_caret_are_not_open() {
+    assert_eq!(offered("`@ref(` then @ci‸").unwrap(), ["@cite"]);
+}
+
 #[test]
 fn block_commands_at_a_line_start_and_sources_only_first() {
     assert_eq!(offered("@‸").unwrap(), ["@ref", "@cite", "@source", "@references"]);
     assert_eq!(offered("---\ntitle: T\n---\n@s‸").unwrap(), ["@source", "@references"]);
     assert_eq!(offered("@source(k, type=book, title=\"T\")\n@‸").unwrap(), ["@ref", "@cite", "@source", "@references"]);
     assert_eq!(offered("Text\n\n@‸").unwrap(), ["@ref", "@cite", "@references"]);
+    // On the line after text, in its paragraph, a source isn't first.
+    assert_eq!(offered("Text\n@s‸").unwrap(), ["@references"]);
     // Not after other text on the line.
     assert_eq!(offered("@‸ x").unwrap(), ["@ref", "@cite"]);
 }

@@ -67,7 +67,7 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
         return None;
     }
     let block = block_at(&doc.blocks, caret);
-    let (code, math) = literal_at(block, caret, &within);
+    let Literal { code, math, destination } = literal_at(text, block, caret, &within);
     if code {
         return None;
     }
@@ -86,7 +86,7 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
     let call = word > 0 && text.as_bytes()[word - 1] == b'@';
     let start = if call { word - 1 } else { word };
     let end = caret + text[caret..].bytes().take_while(|&c| is_label_byte(c)).count();
-    if let Some(slot) = in_arguments(text, ls, start, call) {
+    if let Some(slot) = in_arguments(text, &code_spans(block), ls, start, call).filter(|_| !destination) {
         return Some(Found { slot, range: start..end, typed: start..caret });
     }
     // A heading's name, after `](#`.
@@ -94,6 +94,11 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
     if text[..name].ends_with("](#") {
         let end = caret + text[caret..].bytes().take_while(|c| !b" \t\n()[]#".contains(c)).count();
         return Some(Found { slot: Slot::Anchor, range: name..end, typed: name..caret });
+    }
+    // A link's destination is an address: a heading's name goes there,
+    // never a command.
+    if destination {
+        return None;
     }
     // A command, where a word starts, as the parser reads one.
     let name = caret - text[..caret].bytes().rev().take_while(u8::is_ascii_alphanumeric).count();
@@ -106,8 +111,10 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
     let le = text[end..].find('\n').map_or(text.len(), |i| end + i);
     let rest = text[end..le].trim();
     let line = at == ls && (rest.is_empty() || rest.starts_with('('));
-    // Sources are declared before any other block.
-    let sources = doc.blocks.iter().take_while(|b| b.span.end <= ls).all(|b| matches!(b.kind, BlockKind::Source(_)));
+    // Sources are declared before any other block: every block begun
+    // before this line, the paragraph this line may continue included, is
+    // one.
+    let sources = doc.blocks.iter().take_while(|b| b.span.start < ls).all(|b| matches!(b.kind, BlockKind::Source(_)));
     Some(Found { slot: Slot::Commands { line, sources }, range: at..end, typed: at..caret })
 }
 
@@ -117,22 +124,52 @@ fn block_at(blocks: &[Block], caret: usize) -> Option<&Block> {
     i.checked_sub(1).map(|i| &blocks[i]).filter(|b| caret <= b.span.end)
 }
 
-/// Whether `caret` is in code, and whether in a formula, in `block`.
-fn literal_at(block: Option<&Block>, caret: usize, within: &impl Fn(&Range<usize>) -> bool) -> (bool, bool) {
-    let Some(block) = block else { return (false, false) };
+/// What, taken as written, a caret is in.
+#[derive(Default)]
+struct Literal {
+    code: bool,
+    math: bool,
+    /// A link's or image's destination.
+    destination: bool,
+}
+
+/// What, taken as written, `caret` is in, in `block`.
+fn literal_at(text: &str, block: Option<&Block>, caret: usize, within: &impl Fn(&Range<usize>) -> bool) -> Literal {
+    let Some(block) = block else { return Literal::default() };
     let blocks = std::slice::from_ref(block);
-    let (mut code, mut math) = (false, false);
+    let (mut code, mut math, mut destination) = (false, false, false);
     each_block(blocks, &mut |b| match &b.kind {
         BlockKind::CodeBlock { .. } => code |= within(&b.span),
         BlockKind::MathBlock { lines, .. } => math |= lines.iter().any(|l| l.start <= caret && caret <= l.end),
         _ => {}
     });
+    let inside = |span: &Range<usize>| span.start < caret && caret < span.end;
     each_inline(blocks, &mut |i| match &i.kind {
-        InlineKind::Code { .. } => code |= i.span.start < caret && caret < i.span.end,
-        InlineKind::Math { .. } => math |= i.span.start < caret && caret < i.span.end,
+        InlineKind::Code { .. } => code |= inside(&i.span),
+        InlineKind::Math { .. } => math |= inside(&i.span),
+        // From the `](` after the text (an image's alt holds none) to the
+        // closing `)`.
+        InlineKind::Link { children, .. } => {
+            let from = children.last().map_or(i.span.start, |c| c.span.end);
+            destination |= text[from..i.span.end].find("](").is_some_and(|k| inside(&(from + k + 1..i.span.end)));
+        }
+        InlineKind::Image { .. } => {
+            destination |= text[i.span.clone()].find("](").is_some_and(|k| inside(&(i.span.start + k + 1..i.span.end)));
+        }
         _ => {}
     });
-    (code, math)
+    Literal { code, math, destination }
+}
+
+/// The inline code in `block`: what a command there is only written in.
+fn code_spans(block: Option<&Block>) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    each_inline(block.map(std::slice::from_ref).unwrap_or_default(), &mut |i| {
+        if let InlineKind::Code { .. } = i.kind {
+            spans.push(i.span.clone());
+        }
+    });
+    spans
 }
 
 /// Whether a `$` before `caret` on its line opens a formula that isn't
@@ -145,9 +182,10 @@ fn unclosed_formula(a: &Analysis, caret: usize) -> bool {
 
 /// The place in a command's arguments the token at `start` (a call's
 /// `@name` if `call`) is, if the caret is in the arguments of a source
-/// declared on lines up to here or of a command in text on this line.
-fn in_arguments(text: &str, ls: usize, start: usize, call: bool) -> Option<Slot> {
-    [source_open(text, ls), text_command(text, ls, start)]
+/// declared on lines up to here or of a command in text on this line,
+/// outside the inline `code`.
+fn in_arguments(text: &str, code: &[Range<usize>], ls: usize, start: usize, call: bool) -> Option<Slot> {
+    [source_open(text, ls), text_command(text, code, ls, start)]
         .into_iter()
         .flatten()
         .find_map(|(command, open)| arguments_slot(text, command, open, start, call))
@@ -215,13 +253,14 @@ fn source_open(text: &str, ls: usize) -> Option<(&'static Command, usize)> {
 }
 
 /// The last command in text with arguments before `start` on the line at
-/// `ls`: `@ref(` or `@cite(`, where a word starts.
-fn text_command(text: &str, ls: usize, start: usize) -> Option<(&'static Command, usize)> {
+/// `ls`: `@ref(` or `@cite(`, where a word starts, and not in `code`.
+fn text_command(text: &str, code: &[Range<usize>], ls: usize, start: usize) -> Option<(&'static Command, usize)> {
     let b = text.as_bytes();
     for (k, _) in text[ls..start].match_indices('@').collect::<Vec<_>>().into_iter().rev() {
         let at = ls + k;
         let before = text[..at].chars().next_back();
-        if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '\\') {
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '\\') || code.iter().any(|c| c.contains(&at))
+        {
             continue;
         }
         let open = at + 1 + b[at + 1..].iter().take_while(|c| c.is_ascii_alphanumeric()).count();
