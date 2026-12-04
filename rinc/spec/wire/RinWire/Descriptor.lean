@@ -31,7 +31,7 @@ def metaRoot : Ty := .prod [
   .seq (.prod [.str, .ref 0]),
   .seq (.prod [.str, .seq .str]),
   .ref 0,
-  .prod [metaNat, metaNat, metaNat, metaNat]]
+  .prod [metaNat, metaNat, metaNat]]
 
 /-- The meta-schema. Its limits only bound decoding a descriptor, which
 the receiver never does: it compares descriptors byte for byte. -/
@@ -39,7 +39,7 @@ def metaSchema : Schema where
   types := [([0x74, 0x79], tyMeta)]  -- "ty"
   tables := []
   root := metaRoot
-  limits := { nodes := 2 ^ 20, depth := 256, alloc := 2 ^ 24, frame := 2 ^ 24 }
+  limits := { nodes := 2 ^ 20, depth := 256, alloc := 2 ^ 24 }
 
 mutual
 /-- A type, as a value of `ty`. -/
@@ -72,7 +72,7 @@ def tableVal (p : Bytes × List Bytes) : Val := .prod [.str p.1, .seq (p.2.map .
 /-- A schema, as a root value of the meta-schema. -/
 def schemaVal (S : Schema) : Val :=
   .prod [.str [], .seq (S.types.map namedVal), .seq (S.tables.map tableVal), tyVal S.root,
-    .prod [.nat S.limits.nodes, .nat S.limits.depth, .nat S.limits.alloc, .nat S.limits.frame]]
+    .prod [.nat S.limits.nodes, .nat S.limits.depth, .nat S.limits.alloc]]
 
 /-- A schema's descriptor. -/
 def desc (S : Schema) : Bytes := encodePayload (schemaVal S)
@@ -118,10 +118,10 @@ def valTable : Val → Option (Bytes × List Bytes)
 
 /-- The schema a root value of the meta-schema describes. -/
 def valSchema : Val → Option Schema
-  | .prod [.str _, .seq ts, .seq tbs, r, .prod [.nat a, .nat b, .nat c, .nat d]] =>
+  | .prod [.str _, .seq ts, .seq tbs, r, .prod [.nat a, .nat b, .nat c]] =>
     match ts.mapM valNamed, tbs.mapM valTable, valTy r with
     | some types, some tables, some root =>
-      some { types, tables, root, limits := { nodes := a, depth := b, alloc := c, frame := d } }
+      some { types, tables, root, limits := { nodes := a, depth := b, alloc := c } }
     | _, _, _ => none
   | _ => none
 
@@ -161,7 +161,6 @@ structure WF (S : Schema) : Prop where
   nodes : 0 < S.limits.nodes ∧ S.limits.nodes ≤ natLimit
   depth : 0 < S.limits.depth ∧ S.limits.depth ≤ natLimit
   alloc : S.limits.alloc ≤ natLimit
-  frame : 0 < S.limits.frame ∧ S.limits.frame ≤ natLimit
 
 /-- `NameOk`, decided. -/
 def nameCheck (n : Bytes) : Bool := validUtf8 n && decide (n.length ≤ natLimit)
@@ -190,7 +189,6 @@ def wfCheck (S : Schema) : Bool :=
   tyCheck S S.root && (rootShape S.root).isSome &&
   decide (0 < S.limits.nodes) && decide (S.limits.nodes ≤ natLimit) &&
   decide (0 < S.limits.depth) && decide (S.limits.depth ≤ natLimit) &&
-  decide (S.limits.alloc ≤ natLimit) &&
-  decide (0 < S.limits.frame) && decide (S.limits.frame ≤ natLimit)
+  decide (S.limits.alloc ≤ natLimit)
 
 end RinWire

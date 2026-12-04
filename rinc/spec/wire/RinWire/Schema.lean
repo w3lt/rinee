@@ -46,8 +46,6 @@ structure Limits where
   depth : Nat
   /-- Abstract allocation units, under a weight function. -/
   alloc : Nat
-  /-- Bytes in a frame. -/
-  frame : Nat
   deriving Repr, DecidableEq, Inhabited
 
 /-- A schema: named types (referred to by index), symbol tables, the root

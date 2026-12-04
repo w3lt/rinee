@@ -87,9 +87,9 @@ end
 /-- **T8** (`wfCheck` is sound). -/
 theorem wfCheck_sound {S : Schema} (h : wfCheck S = true) : WF S := by
   simp only [wfCheck, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hty, htb⟩, htyl⟩, htbl⟩, hroot⟩, hshape⟩, hn0⟩, hn1⟩, hd0⟩, hd1⟩, ha⟩, hf0⟩, hf1⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hty, htb⟩, htyl⟩, htbl⟩, hroot⟩, hshape⟩, hn0⟩, hn1⟩, hd0⟩, hd1⟩, ha⟩ := h
   refine ⟨fun p hp => ?_, fun p hp => ?_, htyl, htbl, tyCheck_sound S _ hroot, hshape, ⟨hn0, hn1⟩,
-    ⟨hd0, hd1⟩, ha, ⟨hf0, hf1⟩⟩
+    ⟨hd0, hd1⟩, ha⟩
   · have := hty p hp
     exact ⟨nameCheck_sound this.1, tyCheck_sound S _ this.2⟩
   · have := htb p hp
@@ -180,7 +180,7 @@ theorem schemaVal_conforms (c : Ctx) (hc : c.schema = metaSchema) (S : Schema) (
   have htypes : ∀ p ∈ S.types, conforms { c with txt := [] } (e + 2) (.ref 0) (tyVal p.2) = true :=
     fun p hp => tyVal_conforms _ hc' S hS.typesLen hS.tablesLen p.2 (hS.types p hp).2 _
       (by have := le_sum_of_mem (tyDepth ·.2) hp; simp [schemaDepth] at hd; omega)
-  have hn := hS.nodes; have hdp := hS.depth; have ha := hS.alloc; have hf := hS.frame
+  have hn := hS.nodes; have hdp := hS.depth; have ha := hS.alloc
   have htl := hS.typesLen; have hbl := hS.tablesLen
   simp only [rootConforms, hc, metaSchema, metaRoot, rootShape, schemaVal, valShape, allTwo,
     show e + 4 = (e + 3) + 1 from rfl, show e + 3 = (e + 2) + 1 from rfl, show e + 2 = (e + 1) + 1 from rfl,
@@ -191,7 +191,7 @@ theorem schemaVal_conforms (c : Ctx) (hc : c.schema = metaSchema) (S : Schema) (
   have nm : ∀ n : Bytes, NameOk n → n.length ≤ natLimit ∧ validUtf8 n = true := fun n h => ⟨h.2, h.1⟩
   refine ⟨⟨Nat.zero_le _, rfl⟩, ⟨htl, fun p hp => ⟨nm _ (hS.types p hp).1, ?_⟩⟩,
     ⟨hbl, fun p hp => ⟨nm _ (hS.tables p hp).1, (hS.tables p hp).2.1, fun n hn => nm _ ((hS.tables p hp).2.2 n hn)⟩⟩,
-    hroot, ⟨hn.2, hn.2⟩, ⟨hdp.2, hdp.2⟩, ⟨ha, ha⟩, hf.2, hf.2⟩
+    hroot, ⟨hn.2, hn.2⟩, ⟨hdp.2, hdp.2⟩, ha, ha⟩
   have := htypes p hp
   rw [hc] at this
   exact this
