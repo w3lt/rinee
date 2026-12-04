@@ -291,7 +291,7 @@ compile_error!("O_NONBLOCK is not known for this target: add its value from the 
 /// On Unix the open doesn't wait, so a pipe put at `path` after it was
 /// checked is refused rather than waited on for a writer. A file reads
 /// the same without waiting.
-pub fn open_file(path: &Path) -> std::io::Result<(fs::File, fs::Metadata)> {
+fn open_file(path: &Path) -> std::io::Result<(fs::File, fs::Metadata)> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -305,20 +305,28 @@ pub fn open_file(path: &Path) -> std::io::Result<(fs::File, fs::Metadata)> {
 }
 
 /// The bytes of the image file at `path`, if it is a file of at most
-/// `MAX_IMAGE_BYTES`. A pipe or device is refused, which could wait or
-/// never end; one not a file by its path isn't even opened. A file that
-/// grows meanwhile is read no further than the limit.
+/// `MAX_IMAGE_BYTES`, as [`read_file`] reads it.
 pub fn read_image(path: &Path) -> std::io::Result<Vec<u8>> {
+    read_file(path, MAX_IMAGE_BYTES)
+}
+
+/// The bytes of the file at `path`, if it is a file of at most `max`
+/// bytes. A pipe or device is refused, which could wait or never end; one
+/// not a file by its path isn't even opened. Room for it is asked for, so
+/// a size there is no memory for is an error rather than an abort, and a
+/// file that grows meanwhile is read no further than `max`.
+pub fn read_file(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
     if !fs::metadata(path)?.is_file() {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file"));
     }
     let (file, meta) = open_file(path)?;
-    if meta.len() > MAX_IMAGE_BYTES {
+    if meta.len() > max {
         return Err(std::io::ErrorKind::FileTooLarge.into());
     }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(usize::try_from(meta.len()).unwrap_or(usize::MAX)).map_err(std::io::Error::other)?;
+    file.take(max.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max {
         return Err(std::io::ErrorKind::FileTooLarge.into());
     }
     Ok(bytes)

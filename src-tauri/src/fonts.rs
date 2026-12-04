@@ -43,18 +43,15 @@ fn squash(name: &str) -> String {
     name.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
 }
 
-/// The files at `paths`, read one at a time as they are needed; a path
-/// that is no longer a file when it is read is passed over.
-fn read(paths: impl IntoIterator<Item = PathBuf>) -> impl Iterator<Item = Arc<Vec<u8>>> {
-    paths.into_iter().filter_map(|p| read_file(&p).ok()).map(Arc::new)
-}
+/// Font files larger than this are passed over: the largest installed on
+/// macOS, Apple Color Emoji, is 183 MB.
+const MAX_FONT_BYTES: u64 = 256 << 20;
 
-fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
-    use std::io::Read;
-    let (mut file, meta) = crate::files::open_file(path)?;
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.read_to_end(&mut bytes)?;
-    Ok(bytes)
+/// The files at `paths`, read one at a time as they are needed; one that
+/// is no longer a file when it is read, or is over `MAX_FONT_BYTES`, is
+/// passed over.
+fn read(paths: impl IntoIterator<Item = PathBuf>) -> impl Iterator<Item = Arc<Vec<u8>>> {
+    paths.into_iter().filter_map(|p| crate::files::read_file(&p, MAX_FONT_BYTES).ok()).map(Arc::new)
 }
 
 /// The TrueType and OpenType fonts and collections in `dir` and the
@@ -127,8 +124,11 @@ mod tests {
         assert!(std::process::Command::new("mkfifo").arg(dir.join("pipe.ttf")).status().unwrap().success());
         std::fs::write(dir.join("real.ttf"), b"").unwrap();
         assert_eq!(font_files(&dir), [dir.join("real.ttf")]);
-        // One that became a pipe after the folder was looked through.
-        assert_eq!(read([dir.join("pipe.ttf"), dir.join("real.ttf")]).count(), 1);
+        // One that became a pipe after the folder was looked through, and
+        // one too large, are passed over.
+        let huge = std::fs::File::create(dir.join("huge.ttf")).unwrap();
+        huge.set_len(MAX_FONT_BYTES + 1).unwrap();
+        assert_eq!(read([dir.join("pipe.ttf"), dir.join("huge.ttf"), dir.join("real.ttf")]).count(), 1);
         std::fs::remove_dir_all(dir).ok();
     }
 
