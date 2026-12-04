@@ -217,9 +217,16 @@ def Bounded (L : Limits) (bs : Bytes) (s : St) : Prop :=
 
 /-- **T7** (resource bounds). Decoding any bytes, accepted or rejected,
 ends with what it charged within the limits, what it built covered by
-what it charged, and having read only a prefix of the input. Every step
-of the execution is itself such a step, so the bounds hold at every
-point; nesting never passes the depth limit, the decoder's structural
+what it charged, and having read only a prefix of the input.
+
+The bounds hold at every point, not only at the end: every state the
+decoder passes through is where one of its steps ends (a value decoded,
+at any depth, a byte read, a charge, a build), each step started from a
+state within the invariant. Each is `SafeC` (`safe_decodeValue`,
+`safe_readNat`, `safe_byte`, `safe_take`, `safeC_chargeNodes`,
+`safeC_chargeAlloc`, `safeC_build`), so each ends within the limits with
+what was built covered by what was charged: nothing is built before it is
+charged. Nesting never passes the depth limit, the decoder's structural
 argument (T6). -/
 theorem decodeRoot_bounds (S : Schema) (w : Ty → Nat) (bs : Bytes) :
     Bounded S.limits bs (stateOf (decodeRoot S.limits.depth (rootCtx S w) { rest := bs })) := by

@@ -102,8 +102,10 @@ theorem toPoly_clmul (k : Nat) : ∀ a b, b < 2 ^ k → toPoly (clmul k a b) = t
     rw [clmul, toPoly_xor, ih _ _ (by rw [pow_succ] at h; omega), toPoly_shiftLeft, toPoly_halve b]
     rcases Nat.mod_two_eq_zero_or_one b with hb | hb <;> simp [hb, toPoly_zero, toPoly_one] <;> ring
 
-/-- Clears bits `d + i − 1` down to `d` of `a`, each by adding `p` shifted
-so that its bit `d` lands there. -/
+/-- Adds to `a`, for each set bit from `d + i − 1` down to `d`, `p` shifted so
+that its bit `d` lands there. When `d` is `p`'s highest set bit, this
+clears those bits, as the CRC proofs use it; otherwise it may not
+(`reduce 1 1 1 2 = 3`). `reduce_dvd` holds either way. -/
 def reduce (p d : Nat) : Nat → Nat → Nat
   | 0, a => a
   | i + 1, a => reduce p d i (if a.testBit (d + i) then a ^^^ (p <<< i) else a)

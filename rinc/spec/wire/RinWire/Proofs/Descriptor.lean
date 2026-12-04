@@ -8,7 +8,9 @@ import RinWire.Proofs.Payload
 equal schemas: a schema's value conforms to the meta-schema (at a depth
 that depends on the schema), T5's argument makes the encoding injective
 on conforming values, and `valSchema` reads every schema back from its
-value. `wfCheck` decides `WF`.
+value. `wfCheck` is sound: a schema it accepts is `WF`. That it accepts
+every `WF` schema isn't proved; a receiver never runs it, and CI runs it
+on Rin's descriptors, which it accepts.
 -/
 
 namespace RinWire
@@ -45,7 +47,7 @@ theorem schemaVal_inj {S1 S2 : Schema} (h : schemaVal S1 = schemaVal S2) : S1 = 
   rw [h, valSchema_schemaVal] at this
   exact (Option.some.inj this).symm
 
-/-! ## `wfCheck` decides `WF` -/
+/-! ## `wfCheck` is sound -/
 
 theorem nameCheck_sound {n : Bytes} (h : nameCheck n = true) : NameOk n := by
   simpa [nameCheck, NameOk] using h

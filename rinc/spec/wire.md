@@ -198,9 +198,9 @@ In Lean 4 with Mathlib, every theorem on the standard axioms only
 | T4 | An accepted payload is its value's encoding; trailing bytes are rejected | `decodePayload_sound`, `decodePayload_trailing` |
 | T5 | Encoding is injective, so an accepted payload is the one encoding of its value | `encodePayload_inj` |
 | T6 | Decoding is total: the decoder recurses structurally on its depth argument, so Lean accepts it only because it terminates | (the definitions) |
-| T7 | For any input, accepted or rejected, at every step the charged nodes and allocation stay within the limits, and every construction comes after its charge | `decodeRoot_bounds`, `decodePayload_fits` |
-| T8 | Equal descriptors mean equal schemas; `wfCheck` decides well-formedness | `desc_inj`, `wfCheck_sound` |
-| T9 | A frame of a header, within the frame size, unframes to its body under that header; whatever unframes is that frame | `unframe_frame`, `unframe_sound` |
+| T7 | For any input, accepted or rejected, at every step the charged nodes and allocation stay within the limits, and every construction comes after its charge | `decodeRoot_bounds` for the end; at every step, the `SafeC` lemmas of each step (`safe_decodeValue`, `safe_byte`, …); `decodePayload_fits` |
+| T8 | Equal descriptors mean equal schemas; a schema `wfCheck` accepts is well formed (soundness only: that it accepts every well-formed schema isn't proved) | `desc_inj`, `wfCheck_sound` |
+| T9 | A frame of a header (its algorithm a `u32`, its compiler identity 16 bytes), within the frame size, unframes to its body under that header; whatever unframes is that frame | `unframe_frame`, `unframe_sound` |
 | C1 | The table-driven CRC-32C equals the bitwise one, which is the remainder modulo G with the initial value, reflection and final XOR made explicit | `crc32c_eq_bits`, `crc32cBits_spec` |
 | C2 | An error flipping message bits *e* and CRC bits *ec* goes undetected exactly when G divides E(x)·x^32 + EC(x) | `undetected_iff` |
 | C3 | Every single-bit error is detected | `single_bit` |
