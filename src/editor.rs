@@ -7,10 +7,12 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use rinee_core::edit;
+use rinee_core::export::FormulaRequest;
 use rinee_core::find::{self, FindOptions};
 use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
 use rinee_core::rinc::Color;
 use rinee_core::rinc::ast::InlineKind;
+use rinee_core::rinc::math::{Mode, Standalone};
 use rinee_core::session::{
     Anchor, Change, Edit, EditKind, Rejected, Replace, ResourceContext, Selection, Session, SessionId, Snapshot, State,
     Version,
@@ -1066,7 +1068,7 @@ impl Editor {
     /// result is kept under its own key, and only if its context is still
     /// the document's: one found beside where the document no longer is
     /// is let go.
-    fn fetch(&mut self, math: Vec<MathKey>, images: Vec<ImageKey>) {
+    fn fetch(&mut self, math: Vec<(MathKey, Standalone)>, images: Vec<ImageKey>) {
         if !tauri::available() {
             return;
         }
@@ -1075,25 +1077,16 @@ impl Editor {
             self.math.retain(|_, r| matches!(r, Res::Pending));
         }
         let path = self.path().map(str::to_owned);
-        for key in math {
+        for (key, formula) in math {
             if self.math.contains_key(&key) {
                 continue;
             }
             self.math.insert(key.clone(), Res::Pending);
             let me = self.me.clone();
-            let doc_path = path.clone();
+            let request =
+                FormulaRequest { context: self.resources(), font: key.2.clone(), formula: formula.encode() }.encode();
             wasm_bindgen_futures::spawn_local(async move {
-                #[derive(Serialize)]
-                #[serde(rename_all = "camelCase")]
-                struct Args<'a> {
-                    math: &'a str,
-                    display: bool,
-                    font: Option<&'a str>,
-                    doc_path: Option<&'a str>,
-                }
-                let (math, display, font, _) = &key;
-                let args = Args { math, display: *display, font: font.as_deref(), doc_path: doc_path.as_deref() };
-                let r: Result<Option<String>, String> = tauri::invoke("render_math", &args).await;
+                let r: Result<Option<String>, String> = tauri::invoke_bytes("render_math", &request).await;
                 if let Some(ed) = me.upgrade() {
                     let mut ed = ed.borrow_mut();
                     if key.3 != ed.session.resources().id() {
@@ -1906,7 +1899,8 @@ struct Lookup<'a> {
     numbering: &'a refs::Numbering,
     bibliography: &'a rinee_core::cite::Bibliography,
     semantics: &'a rinee_core::rinc::semantics::Semantics,
-    missing_math: RefCell<Vec<MathKey>>,
+    /// Formulas to typeset, each with what the backend is sent of it.
+    missing_math: RefCell<Vec<(MathKey, Standalone)>>,
     missing_images: RefCell<Vec<ImageKey>>,
 }
 
@@ -1943,13 +1937,15 @@ impl Resources for Lookup<'_> {
     }
 
     /// A formula typeset as the PDF sets it, once the backend has.
-    fn math_svg(&self, math: &str, display: bool) -> Option<String> {
+    fn math_svg(&self, math: &str, parsed: &rinee_core::rinc::math::Parsed, display: bool) -> Option<String> {
         let key = (math.to_owned(), display, self.math_font.clone(), self.context);
         match self.math.get(&key) {
             Some(Res::Ready(svg)) => Some(svg.clone()),
             Some(_) => None,
             None => {
-                self.missing_math.borrow_mut().push(key);
+                let mode = if display { Mode::Display } else { Mode::Inline };
+                let formula = Standalone { source: math.into(), mode, parsed: parsed.clone() };
+                self.missing_math.borrow_mut().push((key, formula));
                 None
             }
         }

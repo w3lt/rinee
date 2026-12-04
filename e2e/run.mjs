@@ -924,7 +924,8 @@ try {
           return 2;
         }
         if (cmd === "export_pdf") return exported(__args[cmd], []);
-        if (cmd === "render_math") return args.math.includes("drawn") ? '<svg class="drawn"></svg>' : null;
+        // The request's frame holds the formula's source as it is.
+        if (cmd === "render_math") return new TextDecoder().decode(args).includes("drawn") ? '<svg class="drawn"></svg>' : null;
         if (cmd === "print_pdf") return exported(__args[cmd], preset("printWarnings", []));
         if (cmd === "documents_under") return window.__under ?? [];
         if (cmd === "images_under") return window.__images ?? [];

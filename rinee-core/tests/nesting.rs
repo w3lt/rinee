@@ -10,14 +10,16 @@
 use std::ops::Range;
 
 use rinc::MAX_NESTING;
+use rinc::math::{Mode, Standalone};
 use rinee_core::html::{self, Resources};
 
 /// Formulas drawn as the app draws them.
 struct Svg;
 
 impl Resources for Svg {
-    fn math_svg(&self, math: &str, display: bool) -> Option<String> {
-        rinee_core::math::to_svg(math, display, None)
+    fn math_svg(&self, math: &str, parsed: &rinc::math::Parsed, display: bool) -> Option<String> {
+        let mode = if display { Mode::Display } else { Mode::Inline };
+        rinee_core::math::to_svg(&Standalone { source: math.into(), mode, parsed: parsed.clone() }, None)
     }
 
     fn error_at(&self, _span: &Range<usize>) -> Option<String> {
@@ -94,7 +96,7 @@ fn a_document_nested_as_deep_as_allowed_is_edited_and_exported() {
         let src = deepest_allowed();
         let exported = rinee_core::pdf::to_pdf(&rinc::analyze(src.as_str()));
         assert!(exported.is_ok_and(|e| e.pdf.starts_with(b"%PDF")));
-        assert!(rinee_core::math::to_svg(&formula(MAX_NESTING), true, None).is_some());
+        assert!(rinee_core::math::to_svg(&Standalone::parse(&formula(MAX_NESTING), Mode::Display), None).is_some());
     });
 }
 
@@ -131,7 +133,7 @@ fn documents_nested_too_deep_are_errors_in_the_editor_and_not_exported() {
             for src in too_deep(n) {
                 assert!(rinee_core::pdf::to_pdf(&rinc::analyze(src.as_str())).is_err());
             }
-            assert_eq!(rinee_core::math::to_svg(&formula(n), true, None), None);
+            assert_eq!(rinee_core::math::to_svg(&Standalone::parse(&formula(n), Mode::Display), None), None);
         });
     }
 }

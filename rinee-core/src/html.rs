@@ -22,8 +22,9 @@ use rinc::ast::*;
 /// Renderings the view gets from outside the core (the host loads images
 /// from disk).
 pub trait Resources {
-    /// SVG markup for a formula, if already available.
-    fn math_svg(&self, _math: &str, _display: bool) -> Option<String> {
+    /// SVG markup for a formula, its source `math` parsed as `parsed`, if
+    /// already available.
+    fn math_svg(&self, _math: &str, _parsed: &rinc::math::Parsed, _display: bool) -> Option<String> {
         None
     }
 
@@ -352,7 +353,7 @@ impl Renderer<'_> {
                 InlineKind::Code { code, .. } => {
                     let _ = write!(out, "<code class=\"i\">{}</code>", escape(code));
                 }
-                InlineKind::Math { math, .. } => match self.res.math_svg(math, false) {
+                InlineKind::Math { math, formula, .. } => match self.res.math_svg(math, formula, false) {
                     Some(svg) => out.push_str(&svg),
                     None => out.push_str(&escape(math)),
                 },
@@ -422,8 +423,8 @@ impl Renderer<'_> {
                 self.code(code_span.clone(), lang, &class);
                 self.gap(code_span.end..b.span.end, Gap::MarkerLines);
             }
-            BlockKind::MathBlock { math, lines, .. } => {
-                let svg = (!self.active(&b.span)).then(|| self.res.math_svg(math, true)).flatten();
+            BlockKind::MathBlock { math, lines, formula, .. } => {
+                let svg = (!self.active(&b.span)).then(|| self.res.math_svg(math, formula, true)).flatten();
                 let formula = lines.first().zip(lines.last()).map_or(b.span.clone(), |(f, l)| f.start..l.end);
                 match svg {
                     Some(svg) => {
@@ -673,8 +674,8 @@ impl Renderer<'_> {
                 self.run(content.end..span.end, "mk");
                 self.out.push_str("</code>");
             }
-            InlineKind::Math { math, content, .. } => {
-                let svg = (!self.active(&span)).then(|| self.res.math_svg(math, false)).flatten();
+            InlineKind::Math { math, content, formula } => {
+                let svg = (!self.active(&span)).then(|| self.res.math_svg(math, formula, false)).flatten();
                 if let Some(svg) = svg {
                     self.widget_open("span", "math", &span, content.end);
                     self.out.push_str(&svg);
@@ -963,7 +964,7 @@ mod tests {
         fn has_anchor(&self, anchor: &str) -> bool {
             anchor == "plan"
         }
-        fn math_svg(&self, _: &str, _: bool) -> Option<String> {
+        fn math_svg(&self, _: &str, _: &rinc::math::Parsed, _: bool) -> Option<String> {
             Some("<svg></svg>".into())
         }
         fn image_src(&self, url: &str) -> Option<String> {

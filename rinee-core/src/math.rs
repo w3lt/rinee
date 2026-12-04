@@ -9,18 +9,14 @@ use rinc::math::library::{Class, Structure, Style};
 
 pub use rinc::math::library;
 
-pub(crate) fn mode(display: bool) -> Mode {
-    if display { Mode::Display } else { Mode::Inline }
-}
-
-/// The Rin formula `src` typeset as SVG, as the PDF sets it (see
+/// The Rin formula `formula` typeset as SVG, as the PDF sets it (see
 /// `rinpdf::formula_svg`), its text in `font`, the family the front matter
 /// names; `None` when the PDF sets it as written, because it has errors or
 /// holds what rinpdf doesn't typeset yet. A family that can't set the text
 /// leaves it in STIX Two Text here; the PDF's export says why.
-pub fn to_svg(src: &str, display: bool, font: Option<&rinpdf::doc::Family>) -> Option<String> {
-    let parsed = rinc::math::parse(src, mode(display));
-    match typeset(src, &parsed).0 {
+pub fn to_svg(formula: &rinc::math::Standalone, font: Option<&rinpdf::doc::Family>) -> Option<String> {
+    let display = formula.mode == Mode::Display;
+    match typeset(&formula.source, &formula.parsed).0 {
         rinpdf::doc::Formula::Set(math) => {
             rinpdf::formula_svg(&math, display, font).or_else(|_| rinpdf::formula_svg(&math, display, None)).ok()
         }
@@ -326,6 +322,14 @@ mod tests {
     /// What of `src`, parsed here, the PDF can't typeset yet.
     fn untypeset(src: &str, display: bool) -> Option<std::ops::Range<usize>> {
         typeset(src, &rinc::math::parse(src, mode(display))).1
+    }
+
+    fn mode(display: bool) -> Mode {
+        if display { Mode::Display } else { Mode::Inline }
+    }
+
+    fn to_svg(src: &str, display: bool, font: Option<&rinpdf::doc::Family>) -> Option<String> {
+        super::to_svg(&rinc::math::Standalone::parse(src, mode(display)), font)
     }
 
     #[test]

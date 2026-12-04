@@ -129,22 +129,19 @@ fn show_in_folder(path: String) -> Result<(), String> {
     tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| format!("Cannot show {path}: {e}"))
 }
 
-/// A formula typeset as SVG for the editor, as the PDF sets it: its text in
-/// the `font` the front matter names, found as the PDF finds it beside
-/// `doc_path`. `None` when the PDF sets it as written, as one with errors.
+/// A formula typeset as the PDF sets it, from a formula request's bytes
+/// (`export::FormulaRequest`), its text in the font the request names,
+/// found beside the document; `None` when the PDF sets it as written.
 #[tauri::command]
-async fn render_math(
-    math: String,
-    display: bool,
-    font: Option<String>,
-    doc_path: Option<String>,
-) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let family = font.and_then(|name| fonts::remembered(&files::document_root(doc_path.as_deref()), &name));
-        rinee_core::math::to_svg(&math, display, family.as_ref())
+async fn render_math(request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
+    let request = rinee_core::export::FormulaRequest::decode(raw(&request)?).map_err(|e| e.to_string())?;
+    on_request_stack(move || {
+        let formula = rinee_core::rinc::math::Standalone::decode(&request.formula).map_err(|e| e.to_string())?;
+        let root = files::document_root(request.context.path());
+        let family = request.font.and_then(|name| fonts::remembered(&root, &name));
+        Ok(rinee_core::math::to_svg(&formula, family.as_ref()))
     })
-    .await
-    .map_err(|e| e.to_string())
+    .await?
 }
 
 /// The bytes of a raw request: what the frontend sends as a `Uint8Array`.

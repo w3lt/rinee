@@ -8,7 +8,8 @@ use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_
 use tauri::webview::InvokeRequest;
 use tauri::{Listener, Manager, WebviewWindow, WebviewWindowBuilder};
 
-use rinee_core::export::{Request, Target};
+use rinee_core::export::{FormulaRequest, Request, Target};
+use rinee_core::rinc::math::{Mode, Standalone};
 use rinee_core::session::{ResourceContext, SessionId, Version};
 
 use crate::{AppState, DataDir, handlers};
@@ -135,13 +136,42 @@ fn pasted_and_dropped_images() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// The bytes of a request typesetting `math`, beside `doc`, in `font`.
+fn formula_request(math: &str, mode: Mode, doc: Option<&str>, font: Option<&str>) -> Vec<u8> {
+    let formula = Standalone::parse(math, mode).encode();
+    FormulaRequest { context: ResourceContext::new(doc.map(str::to_owned)), font: font.map(str::to_owned), formula }
+        .encode()
+}
+
 #[test]
 fn formulas_are_typeset_as_svg() {
     let (_app, w) = app();
-    let svg = call(&w, "render_math", json!({ "math": "x^2", "display": false })).unwrap();
+    let svg = call_bytes(&w, "render_math", formula_request("x^2", Mode::Inline, None, None)).unwrap();
     assert!(svg.as_str().unwrap().starts_with("<svg"), "{svg}");
     // One with errors is shown as written.
-    assert_eq!(call(&w, "render_math", json!({ "math": "e^-x^2", "display": true })).unwrap(), Value::Null);
+    assert_eq!(
+        call_bytes(&w, "render_math", formula_request("e^-x^2", Mode::Display, None, None)).unwrap(),
+        Value::Null
+    );
+}
+
+/// Only a formula request carrying a formula's frame of this build, whose
+/// spans are in its source, is typeset.
+#[test]
+fn render_math_takes_only_a_valid_request() {
+    let (_app, w) = app();
+    let refused = |r: Result<Value, Value>| r.unwrap_err().to_string();
+    assert!(
+        refused(call(&w, "render_math", json!({ "math": "x", "display": false }))).contains("not a request's bytes")
+    );
+    assert!(refused(call_bytes(&w, "render_math", vec![0; 3])).contains("malformed"));
+    let analysis = rinee_core::rinc::analyze("$x$").encode();
+    let as_formula = FormulaRequest { context: ResourceContext::new(None), font: None, formula: analysis }.encode();
+    assert!(refused(call_bytes(&w, "render_math", as_formula)).contains("not a frame from this build"));
+    let mut formula = Standalone::parse("x^2", Mode::Inline);
+    formula.parsed.formula.lines[0].expr.span = 0..9;
+    let past = FormulaRequest { context: ResourceContext::new(None), font: None, formula: formula.encode() }.encode();
+    assert!(refused(call_bytes(&w, "render_math", past)).contains("FormulaSpan"));
 }
 
 #[test]
@@ -152,8 +182,8 @@ fn a_formulas_text_is_set_in_the_font_beside_the_document() {
     std::fs::write(dir.join("fonts/mono.ttf"), include_bytes!("../../rinpdf/fonts/NotoSansMono-Regular.ttf")).unwrap();
     let doc = dir.join("doc.rin").to_string_lossy().into_owned();
     let svg = |font: Option<&str>| {
-        let args = json!({ "math": "\"if\" x", "display": false, "font": font, "docPath": doc });
-        call(&w, "render_math", args).unwrap().as_str().unwrap().to_owned()
+        let request = formula_request("\"if\" x", Mode::Inline, Some(&doc), font);
+        call_bytes(&w, "render_math", request).unwrap().as_str().unwrap().to_owned()
     };
     let width = |svg: &str| svg.split("width=\"").nth(1).unwrap().split("em").next().unwrap().parse::<f32>().unwrap();
     // Two monospaced letters and an x, wider than in STIX Two Text.
