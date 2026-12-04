@@ -87,8 +87,10 @@ fn main() -> ExitCode {
                         return ExitCode::FAILURE;
                     }
                 };
-                let name =
+                // A label is one token of a line split on spaces.
+                let stem =
                     std::path::Path::new(path).file_stem().map_or("doc".into(), std::ffi::OsStr::to_string_lossy);
+                let name = stem.replace(char::is_whitespace, "_");
                 let p = probe::payload(&rinc::analyze(text.replace("\r\n", "\n")));
                 println!("payload {name} {}", hex(&p));
                 for k in 0..MUTANTS {
