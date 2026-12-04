@@ -201,3 +201,10 @@ fn frames_past_the_limit_are_rejected_by_length() {
     assert_eq!(unframe(&h, &vec![0; MAX_FRAME]), Err(Error::Magic));
     assert_eq!(unframe(&h, &vec![0; MAX_FRAME + 1]), Err(Error::Length));
 }
+
+#[test]
+fn the_compiler_id_is_a_digest() {
+    // Not all zeros or a constant pattern: the build script ran.
+    let id = super::COMPILER_ID;
+    assert!(id.iter().any(|&b| b != id[0]), "{id:?}");
+}

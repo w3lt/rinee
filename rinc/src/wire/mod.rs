@@ -17,6 +17,11 @@ use crc32c::crc32c;
 /// vectors for it live in `tests/wire/vectors/v<ALGORITHM>/`.
 pub const ALGORITHM: u32 = 1;
 
+/// This build of rinc's identity: a 128-bit digest of its sources, which
+/// `build.rs` computes. Not cryptographic, it guards against mismatched
+/// builds and authenticates nothing (design §10.2, U1).
+pub(crate) const COMPILER_ID: [u8; 16] = include!(concat!(env!("OUT_DIR"), "/compiler_id.rs"));
+
 /// The longest frame, in bytes: eight times it is at most 2^31 − 1 bits,
 /// so CRC-32C detects every error of up to three bits in any frame (Lean:
 /// `maxFrame`, `detects_weight_le_three`).
