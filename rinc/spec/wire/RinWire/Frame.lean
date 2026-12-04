@@ -33,8 +33,9 @@ def minFrame : Nat := 4 + 4 + 16 + 1 + 4
 
 /-- What sender and receiver must agree on. -/
 structure Header where
-  /-- The codec's version: `ALGORITHM`. -/
+  /-- The codec's version: `ALGORITHM`, a `u32` as the frame writes it. -/
   algorithm : Nat
+  algorithmLt : algorithm < 2 ^ 32
   /-- The compiler's identity: `COMPILER_ID`. -/
   compiler : Bytes
   compilerLen : compiler.length = 16

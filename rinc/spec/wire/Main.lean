@@ -41,15 +41,16 @@ def unhexDigit (c : Char) : Option Nat :=
 
 def unhex (s : String) : Option Bytes :=
   if s = "-" then some [] else
-  let rec go : List Char → Option Bytes
-    | [] => some []
+  -- Tail-recursive, the bytes so far in reverse: a payload's length
+  -- doesn't bound the stack.
+  let rec go (acc : Bytes) : List Char → Option Bytes
+    | [] => some acc.reverse
     | a :: b :: rest => do
       let x ← unhexDigit a
       let y ← unhexDigit b
-      let r ← go rest
-      pure ((x * 16 + y).toUInt8 :: r)
+      go ((x * 16 + y).toUInt8 :: acc) rest
     | _ => none
-  go s.toList
+  go [] s.toList
 
 def utf8 (s : String) : Bytes := s.toUTF8.toList
 
@@ -313,7 +314,8 @@ def crcFile : String :=
 
 def testCompiler : Bytes := (List.range 16).map Nat.toUInt8
 
-def testHeader : Header := { algorithm := ALGORITHM, compiler := testCompiler, compilerLen := rfl, descriptor := desc testSchema }
+def testHeader : Header :=
+  { algorithm := ALGORITHM, algorithmLt := by decide, compiler := testCompiler, compilerLen := rfl, descriptor := desc testSchema }
 
 def otherDescriptor : Bytes := desc { testSchema with limits := { testLimits with nodes := 999 } }
 
@@ -337,7 +339,7 @@ def frameFile : String :=
     frameLine "magic_last" (setByte good 3 0x42),
     frameLine "crc" (setByte good (n - 1) ((good.getD (n - 1) 0) ^^^ 1)),
     frameLine "body_bit" (flipBit good (8 * (n - 10))),
-    frameLine "algorithm" (frame { testHeader with algorithm := ALGORITHM + 1 } full),
+    frameLine "algorithm" (frame { testHeader with algorithm := ALGORITHM + 1, algorithmLt := by decide } full),
     frameLine "compiler" (frame { testHeader with compiler := (List.range 16).map (fun i => (i + 1).toUInt8), compilerLen := by simp } full),
     frameLine "descriptor" (frame { testHeader with descriptor := otherDescriptor } full),
     frameLine "descriptor_prefix" (frame { testHeader with descriptor := (desc testSchema).dropLast } full),
