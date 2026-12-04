@@ -308,17 +308,27 @@ pub fn save_image_data(doc_path: &str, name: &str, data_url: &str) -> Result<Str
     save_asset(doc_path, &format!("{stem}.{ext}"), &bytes)
 }
 
+/// An image file made usable from a document.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Imported {
+    /// Its path relative to the document.
+    pub path: String,
+    /// Whether it was copied into the assets folder, rather than linked
+    /// where it is.
+    pub copied: bool,
+}
+
 /// Makes an image file usable from the document: files inside the
 /// document's folder are referenced where they are, others are copied into
-/// its assets folder. Returns the path relative to the document.
-pub fn import_image(doc_path: &str, src: &Path) -> Result<String, String> {
+/// its assets folder.
+pub fn import_image(doc_path: &str, src: &Path) -> Result<Imported, String> {
     if mime_for(src).is_none() {
         return Err(format!("{} is not a supported image", src.display()));
     }
     let root = document_root(Some(doc_path));
     let canonical = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     if let Ok(rel) = canonical(src).strip_prefix(canonical(&root)) {
-        return Ok(relative_url(rel));
+        return Ok(Imported { path: relative_url(rel), copied: false });
     }
     let meta = fs::metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
     if meta.len() > MAX_IMAGE_BYTES {
@@ -326,7 +336,7 @@ pub fn import_image(doc_path: &str, src: &Path) -> Result<String, String> {
     }
     let bytes = fs::read(src).map_err(|e| format!("{}: {e}", src.display()))?;
     let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    save_asset(doc_path, &name, &bytes)
+    Ok(Imported { path: save_asset(doc_path, &name, &bytes)?, copied: true })
 }
 
 /// Writes `bytes` into the assets folder under a free variant of `name`.
@@ -590,8 +600,9 @@ mod tests {
         fs::write(outside.join("chart.svg"), b"<svg/>").unwrap();
         fs::write(outside.join("notes.txt"), b"x").unwrap();
         let doc = dir.join("doc.rin").to_string_lossy().into_owned();
-        assert_eq!(import_image(&doc, &dir.join("figs/a b.png")).unwrap(), "figs/a b.png");
-        assert_eq!(import_image(&doc, &outside.join("chart.svg")).unwrap(), "assets/chart.svg");
+        let imported = |path: &str, copied| Imported { path: path.to_owned(), copied };
+        assert_eq!(import_image(&doc, &dir.join("figs/a b.png")).unwrap(), imported("figs/a b.png", false));
+        assert_eq!(import_image(&doc, &outside.join("chart.svg")).unwrap(), imported("assets/chart.svg", true));
         assert_eq!(fs::read(dir.join("assets/chart.svg")).unwrap(), b"<svg/>");
         assert!(import_image(&doc, &outside.join("notes.txt")).is_err());
         fs::remove_dir_all(dir).ok();

@@ -920,7 +920,7 @@ try {
         __args[cmd] = cmd === "export_pdf" || cmd === "print_pdf" ? envelope(args) : args;
         if (cmd === "save_image" && window.__saveImage) return window.__saveImage(args);
         if (cmd === "save_image") return "assets/" + args.name;
-        if (cmd === "import_image") return args.path.split("/").pop();
+        if (cmd === "import_image") return { path: args.path.split("/").pop(), copied: false };
         if (cmd === "take_recovery") return preset("recovery", null);
         if (cmd === "custom_css") return preset("css", "");
         if (cmd === "show_document") return preset("shown", false);

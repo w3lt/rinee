@@ -1345,7 +1345,11 @@ async fn add_images(ui: Ui, images: Vec<ImageSource>) {
                     doc_path: &'a str,
                     path: String,
                 }
-                tauri::invoke("import_image", &Args { doc_path: &doc_path, path }).await
+                #[derive(serde::Deserialize)]
+                struct Imported {
+                    path: String,
+                }
+                tauri::invoke("import_image", &Args { doc_path: &doc_path, path }).await.map(|i: Imported| i.path)
             }
         };
         match result {

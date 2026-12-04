@@ -255,9 +255,10 @@ async fn save_image(doc_path: String, name: String, data_url: String) -> Result<
         .map_err(|e| e.to_string())?
 }
 
-/// Makes a dropped image file linkable from the document; returns the path.
+/// Makes a dropped image file linkable from the document; returns its path
+/// and whether it was copied.
 #[tauri::command]
-async fn import_image(doc_path: String, path: String) -> Result<String, String> {
+async fn import_image(doc_path: String, path: String) -> Result<files::Imported, String> {
     tauri::async_runtime::spawn_blocking(move || files::import_image(&doc_path, Path::new(&path)))
         .await
         .map_err(|e| e.to_string())?

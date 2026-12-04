@@ -132,7 +132,7 @@ fn pasted_and_dropped_images() {
     let src = dir.join("figure.gif");
     std::fs::write(&src, b"GIF89a").unwrap();
     let dropped = call(&w, "import_image", json!({ "docPath": doc, "path": src }));
-    assert_eq!(dropped.unwrap(), json!("figure.gif"));
+    assert_eq!(dropped.unwrap(), json!({ "path": "figure.gif", "copied": false }));
     std::fs::remove_dir_all(dir).ok();
 }
 
