@@ -15,7 +15,7 @@ import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { extname, join, resolve, sep } from "node:path";
+import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The newest modification time under `dir`, in ms. */
@@ -45,6 +45,17 @@ async function serveDist() {
   const root = mkdtempSync(join(tmpdir(), "rinee-dist-"));
   cpSync(dist, root, { recursive: true });
   const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".css": "text/css" };
+  // Each file of the copy, by the path a request names it with: a request
+  // is served only one of these, so its path never reaches the disk.
+  const files = new Map();
+  const list = (dir, at) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const file = join(dir, e.name);
+      if (e.isDirectory()) list(file, `${at}${e.name}/`);
+      else files.set(`${at}${e.name}`, file);
+    }
+  };
+  list(root, "/");
   const server = createServer((req, res) => {
     let path;
     try {
@@ -54,9 +65,8 @@ async function serveDist() {
       return res.end();
     }
     if (path.endsWith("/")) path += "index.html";
-    // Inside the copy: a sibling whose name starts with the copy's is not.
-    const file = resolve(root, `.${path}`);
-    if (!file.startsWith(root + sep) || !existsSync(file) || statSync(file).isDirectory()) {
+    const file = files.get(path);
+    if (!file) {
       res.writeHead(404);
       return res.end();
     }
