@@ -15,3 +15,4 @@ import RinWire.Proofs.Descriptor
 import RinWire.Proofs.Frame
 import RinWire.Crc32c.Poly
 import RinWire.Crc32c.Factor
+import RinWire.Crc32c.Algorithm
