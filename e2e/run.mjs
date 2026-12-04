@@ -15,7 +15,7 @@ import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The newest modification time under `dir`, in ms. */
@@ -46,10 +46,19 @@ async function serveDist() {
   cpSync(dist, root, { recursive: true });
   const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".css": "text/css" };
   const server = createServer((req, res) => {
-    let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    let path;
+    try {
+      path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    } catch {
+      res.writeHead(400);
+      return res.end();
+    }
     if (path.endsWith("/")) path += "index.html";
     const file = join(root, path);
-    if (!file.startsWith(root) || !existsSync(file) || statSync(file).isDirectory()) {
+    // Inside the copy: a sibling whose name starts with the copy's is not.
+    const rel = relative(root, file);
+    const inside = rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+    if (!inside || !existsSync(file) || statSync(file).isDirectory()) {
       res.writeHead(404);
       return res.end();
     }
