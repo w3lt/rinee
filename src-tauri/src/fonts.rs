@@ -49,7 +49,8 @@ fn read(paths: impl IntoIterator<Item = PathBuf>) -> impl Iterator<Item = Arc<Ve
 }
 
 /// The TrueType and OpenType fonts and collections in `dir` and the
-/// folders in it, in order.
+/// folders in it, in order: files only, as a pipe named like a font would
+/// never be read to its end.
 fn font_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     walk(dir, 0, &mut out);
@@ -65,9 +66,10 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             if depth < 6 {
                 walk(&path, depth + 1, out);
             }
-        } else if path
-            .extension()
-            .is_some_and(|e| matches!(e.to_ascii_lowercase().to_str(), Some("ttf" | "otf" | "ttc" | "otc")))
+        } else if path.is_file()
+            && path
+                .extension()
+                .is_some_and(|e| matches!(e.to_ascii_lowercase().to_str(), Some("ttf" | "otf" | "ttc" | "otc")))
         {
             out.push(path);
         }
@@ -106,6 +108,17 @@ mod tests {
         let family = find(&root, "noto sans mono").unwrap();
         assert_eq!(family.regular.map(|f| f.data.len()), Some(mono.len()));
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_named_like_a_font_is_not_one() {
+        let dir = std::env::temp_dir().join(format!("rinee-fonts-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(dir.join("pipe.ttf")).status().unwrap().success());
+        std::fs::write(dir.join("real.ttf"), b"").unwrap();
+        assert_eq!(font_files(&dir), [dir.join("real.ttf")]);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
