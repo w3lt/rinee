@@ -98,6 +98,9 @@ fn png(data: &[u8]) -> Option<ImageFile> {
             pixels.copy_within(px..px + channels, i * channels);
         }
         pixels.truncate(count * channels);
+        // The PDF holds every image until it is written: not the
+        // transparency's room too.
+        pixels.shrink_to_fit();
         // An image opaque throughout needs no mask.
         let opaque = alpha_bytes.iter().all(|&a| a == 255);
         (pixels, (!opaque).then_some(alpha_bytes))
