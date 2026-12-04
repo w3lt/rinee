@@ -270,20 +270,49 @@ pub fn document_root(doc_path: Option<&str>) -> PathBuf {
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir()))
 }
 
-/// The bytes of the image file at `path`, if it is a file of at most
-/// `MAX_IMAGE_BYTES`. A pipe or device is not opened, which could wait or
-/// never end, and a file that grows meanwhile is read no further than the
-/// limit.
-pub fn read_image(path: &Path) -> std::io::Result<Vec<u8>> {
-    let not_a_file = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file");
-    if !fs::metadata(path)?.is_file() {
-        return Err(not_a_file());
-    }
-    let file = fs::File::open(path)?;
+/// `O_NONBLOCK` as `<fcntl.h>` gives it: `0x00000004` in the macOS SDK's
+/// `sys/fcntl.h`, and `(1 << 11)` in Linux's
+/// `include/uapi/asm-generic/fcntl.h`, which x86_64 and arm64 take
+/// unchanged. Other Unix targets don't build until theirs is added here.
+#[cfg(all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64")))]
+const O_NONBLOCK: i32 = 0x0004;
+#[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "x86_64")))]
+const O_NONBLOCK: i32 = 1 << 11;
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64")),
+        all(target_os = "linux", any(target_arch = "aarch64", target_arch = "x86_64")),
+    ))
+))]
+compile_error!("O_NONBLOCK is not known for this target: add its value from the platform's <fcntl.h>");
+
+/// The file at `path`, opened for reading, and its metadata: a file only.
+/// On Unix the open doesn't wait, so a pipe put at `path` after it was
+/// checked is refused rather than waited on for a writer. A file reads
+/// the same without waiting.
+fn open_file(path: &Path) -> std::io::Result<(fs::File, fs::Metadata)> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, O_NONBLOCK);
+    let file = options.open(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() {
-        return Err(not_a_file());
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file"));
     }
+    Ok((file, meta))
+}
+
+/// The bytes of the image file at `path`, if it is a file of at most
+/// `MAX_IMAGE_BYTES`. A pipe or device is refused, which could wait or
+/// never end; one not a file by its path isn't even opened. A file that
+/// grows meanwhile is read no further than the limit.
+pub fn read_image(path: &Path) -> std::io::Result<Vec<u8>> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file"));
+    }
+    let (file, meta) = open_file(path)?;
     if meta.len() > MAX_IMAGE_BYTES {
         return Err(std::io::ErrorKind::FileTooLarge.into());
     }
@@ -786,5 +815,26 @@ mod tests {
         assert!(import_image(&elsewhere.join("doc.rin").to_string_lossy(), &pipe).is_err());
         fs::remove_dir_all(d).ok();
         fs::remove_dir_all(elsewhere).ok();
+    }
+
+    /// A pipe put where a file was checked is refused at once, not waited
+    /// on for a writer.
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_pipe_does_not_wait() {
+        let d = temp_dir("open-pipe");
+        let pipe = d.join("pipe.png");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let (sent, opened) = std::sync::mpsc::channel();
+        let path = pipe.clone();
+        std::thread::spawn(move || sent.send(open_file(&path).map(|_| ()).map_err(|e| e.kind())));
+        let opened = opened.recv_timeout(std::time::Duration::from_secs(5)).expect("the open waited for a writer");
+        assert_eq!(opened, Err(std::io::ErrorKind::InvalidInput));
+        fs::write(d.join("a.png"), b"png").unwrap();
+        let (mut file, _) = open_file(&d.join("a.png")).unwrap();
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"png");
+        fs::remove_dir_all(d).ok();
     }
 }
