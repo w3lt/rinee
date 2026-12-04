@@ -88,15 +88,19 @@ fn png(data: &[u8]) -> Option<ImageFile> {
         png::ColorType::Indexed => return None,
     };
     let (pixels, alpha) = if alpha {
-        let mut color_bytes = Vec::with_capacity(pixels.len() / (channels + 1) * channels);
-        let mut alpha_bytes = Vec::with_capacity(pixels.len() / (channels + 1));
-        for px in pixels.chunks_exact(channels + 1) {
-            color_bytes.extend_from_slice(&px[..channels]);
-            alpha_bytes.push(px[channels]);
+        // The color moves down in place, so the decoded pixels, which may
+        // be as large as MAX_PIXEL_BYTES, are not held twice.
+        let count = pixels.len() / (channels + 1);
+        let mut alpha_bytes = Vec::with_capacity(count);
+        for i in 0..count {
+            let px = i * (channels + 1);
+            alpha_bytes.push(pixels[px + channels]);
+            pixels.copy_within(px..px + channels, i * channels);
         }
+        pixels.truncate(count * channels);
         // An image opaque throughout needs no mask.
         let opaque = alpha_bytes.iter().all(|&a| a == 255);
-        (color_bytes, (!opaque).then_some(alpha_bytes))
+        (pixels, (!opaque).then_some(alpha_bytes))
     } else {
         (pixels, None)
     };
@@ -123,6 +127,12 @@ mod tests {
         assert_eq!((img.width, img.height, img.color, img.jpeg), (2, 1, "/DeviceRGB", false));
         assert_eq!(img.data, [255, 0, 0, 0, 255, 0]);
         assert_eq!(img.alpha, Some(vec![255, 128]));
+    }
+
+    #[test]
+    fn parts_the_transparency_of_every_gray_pixel() {
+        let img = read(&encode(3, 1, png::ColorType::GrayscaleAlpha, &[1, 10, 2, 20, 3, 30])).unwrap();
+        assert_eq!((img.data.as_slice(), img.alpha), (&[1, 2, 3][..], Some(vec![10, 20, 30])));
     }
 
     #[test]
