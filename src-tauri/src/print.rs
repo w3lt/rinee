@@ -65,9 +65,16 @@ pub fn print<R: Runtime>(_window: &tauri::Window<R>, pdf: Vec<u8>, title: String
 /// A new folder in the temporary folder that only this user can open.
 #[cfg(any(not(target_os = "macos"), test))]
 fn private_dir() -> std::io::Result<std::path::PathBuf> {
-    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let builder = {
+        let mut builder = std::fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+    };
+    // Windows gives a folder in the user's own temporary folder to the
+    // user alone.
+    #[cfg(not(unix))]
+    let builder = std::fs::DirBuilder::new();
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     // A name someone else took first is passed over, never reused.
     for attempt in 0..100 {

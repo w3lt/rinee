@@ -25,12 +25,11 @@ impl PdfResources for Beside<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     /// A pipe has no end to read to: the PDF says it can't read it.
-    #[cfg(unix)]
     #[test]
     fn a_pipe_is_not_drawn() {
         let root = std::env::temp_dir().join(format!("rinee-resources-{}", std::process::id()));
