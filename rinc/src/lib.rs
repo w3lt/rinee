@@ -94,6 +94,8 @@ mod references;
 pub mod semantics;
 pub mod sources;
 mod validate;
+#[cfg_attr(not(test), expect(dead_code, reason = "the codec that uses it is added next"))]
+pub mod wire;
 
 pub use analysis::{Analysis, analyze};
 pub use validate::Invalid;
