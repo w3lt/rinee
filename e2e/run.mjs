@@ -1720,10 +1720,10 @@ try {
     await reloadApp();
     await load("# T\n\nSee $x + (y$ and $(z$.\n");
     await sleep(100);
-    for (const payload of ["export_pdf", "print"]) {
-      await evaluate(`__listeners["menu"][0]({ payload: "${payload}" })`);
-      await sleep(100);
-    }
+    await evaluate(`__listeners["menu"][0]({ payload: "export_pdf" })`);
+    await sleep(100);
+    await evaluate(`__listeners["menu"][0]({ payload: "print" })`);
+    await sleep(100);
     const seen = await evaluate(calls("dialog_save", "export_pdf", "print_pdf"));
     const msg = await evaluate("document.querySelector('.status-msg').textContent");
     // In the first formula, `x + (y`.
