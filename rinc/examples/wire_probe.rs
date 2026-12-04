@@ -87,7 +87,8 @@ fn main() -> ExitCode {
                         return ExitCode::FAILURE;
                     }
                 };
-                let name = std::path::Path::new(path).file_stem().map_or("doc".into(), |s| s.to_string_lossy());
+                let name =
+                    std::path::Path::new(path).file_stem().map_or("doc".into(), std::ffi::OsStr::to_string_lossy);
                 let p = probe::payload(&rinc::analyze(text.replace("\r\n", "\n")));
                 println!("payload {name} {}", hex(&p));
                 for k in 0..MUTANTS {

@@ -485,7 +485,7 @@ impl Codec for Local {
 pub(crate) trait Table {
     type T;
     /// Its name in the descriptor.
-    const NAME: &'static str;
+    const NAME: &str;
     /// Its place among the listing's tables.
     const INDEX: u64;
     /// Every name, in order.

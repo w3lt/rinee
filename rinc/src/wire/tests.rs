@@ -96,7 +96,7 @@ mod synthetic {
 
     impl Table for Words {
         type T = &'static str;
-        const NAME: &'static str = "words";
+        const NAME: &str = "words";
         const INDEX: u64 = 0;
         fn names() -> Vec<&'static str> {
             WORDS.to_vec()

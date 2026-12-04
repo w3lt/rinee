@@ -25,19 +25,19 @@ pub(crate) struct MathEntries;
 
 impl MathEntries {
     fn all() -> &'static [&'static MathEntry] {
-        static ALL: OnceLock<Vec<&'static MathEntry>> = OnceLock::new();
+        static ALL: OnceLock<Vec<&MathEntry>> = OnceLock::new();
         ALL.get_or_init(|| library::ASCII.iter().chain([library::COMMA]).chain(library::NAMED).collect())
     }
 
     fn indices() -> &'static HashMap<&'static str, u64> {
-        static INDICES: OnceLock<HashMap<&'static str, u64>> = OnceLock::new();
+        static INDICES: OnceLock<HashMap<&str, u64>> = OnceLock::new();
         INDICES.get_or_init(|| Self::all().iter().zip(0..).map(|(e, i)| (e.name, i)).collect())
     }
 }
 
 impl SymbolTable for MathEntries {
     type T = &'static MathEntry;
-    const NAME: &'static str = "math";
+    const NAME: &str = "math";
     const INDEX: u64 = 0;
     fn names() -> Vec<&'static str> {
         Self::all().iter().map(|e| e.name).collect()
