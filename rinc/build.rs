@@ -50,7 +50,11 @@ fn files(root: &Path, dir: &Path, out: &mut Vec<String>) {
 }
 
 fn main() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Read as it runs: `env!` would keep the package of whichever checkout
+    // built this script first, and cargo reuses it for others sharing the
+    // target directory.
+    let dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let root = Path::new(&dir);
     let mut paths = vec!["build.rs".to_owned(), "Cargo.toml".to_owned()];
     files(root, &root.join("src"), &mut paths);
     paths.sort();
