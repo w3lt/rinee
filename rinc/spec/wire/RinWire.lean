@@ -13,3 +13,4 @@ import RinWire.Proofs.Payload
 import RinWire.Proofs.Bounds
 import RinWire.Proofs.Descriptor
 import RinWire.Proofs.Frame
+import RinWire.Crc32c.Poly
