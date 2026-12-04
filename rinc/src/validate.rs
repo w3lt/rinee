@@ -38,15 +38,18 @@ pub enum Invalid {
     /// A formula's span, or one of its diagnostics', outside its source or
     /// off a character there: the span, in the formula's source.
     FormulaSpan(Span),
-    /// A numbered block that isn't where it says, or isn't of its kind:
-    /// where it says.
+    /// A numbered block that isn't where it says, or isn't of its kind, or
+    /// one out of order or listed twice: where it says.
     Numbered(usize),
-    /// A target whose label no block there carries.
+    /// A target whose label no block there carries, or one out of order or
+    /// listed twice.
     Target(String),
-    /// A footnote whose definition isn't where it says.
+    /// A footnote whose definition isn't where it says, or one out of order
+    /// or listed twice.
     Footnote(String),
     /// A citation that isn't where it says, or names a source the list
-    /// doesn't hold there: where it says.
+    /// doesn't hold there, or one out of order or listed twice: where it
+    /// says.
     Citation(usize),
     /// A listed source not declared where it says, or listed twice.
     Listed(String),
@@ -309,6 +312,9 @@ fn semantics(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
             return Err(Invalid::Numbered(n.at));
         }
     }
+    // Each table looked up by binary search is sorted, each key once,
+    // checked after its entries are.
+    ascending(s.numbered(), |n| n.at, |n| Invalid::Numbered(n.at))?;
     for t in s.targets() {
         let labeled = |b: &Block| block_label(b) == Some(t.label.as_str());
         let numbered = match &t.refers {
@@ -319,12 +325,14 @@ fn semantics(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
             return Err(Invalid::Target(t.label.clone()));
         }
     }
+    ascending(s.targets(), |t| t.label.as_str(), |t| Invalid::Target(t.label.clone()))?;
     for f in s.footnotes() {
         let defines = |b: &Block| matches!(&b.kind, BlockKind::FootnoteDef { id, .. } if *id == f.id);
         if !at(f.definition.start, &|b| b.span == f.definition && defines(b)) {
             return Err(Invalid::Footnote(f.id.clone()));
         }
     }
+    ascending(s.footnotes(), |f| f.id.as_str(), |f| Invalid::Footnote(f.id.clone()))?;
     let mut ids = HashSet::new();
     for l in s.listed() {
         let declares = |b: &Block| matches!(&b.kind, BlockKind::Source(src) if src.id == l.id);
@@ -351,6 +359,7 @@ fn semantics(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
             return Err(Invalid::Citation(c.at));
         }
     }
+    ascending(s.citations(), |c| c.at, |c| Invalid::Citation(c.at))?;
     for a in s.anchors() {
         if !at(a.at, &|b| matches!(b.kind, BlockKind::Heading { .. })) {
             return Err(Invalid::Anchor(a.at));
@@ -359,6 +368,19 @@ fn semantics(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
     match s.settings().font_size {
         Some(size) if !FONT_SIZES.contains(&size) => Err(Invalid::FontSize(size)),
         _ => Ok(()),
+    }
+}
+
+/// Whether `items` are in strictly ascending order of `key`; if not,
+/// `invalid` of the first item not after the one before it.
+fn ascending<'a, T, K: Ord>(
+    items: &'a [T],
+    key: impl Fn(&'a T) -> K,
+    invalid: impl Fn(&T) -> Invalid,
+) -> Result<(), Invalid> {
+    match items.windows(2).find(|w| key(&w[0]) >= key(&w[1])) {
+        Some(w) => Err(invalid(&w[1])),
+        None => Ok(()),
     }
 }
 
@@ -574,6 +596,31 @@ mod tests {
             let got = broken(|a| a.semantics.settings.font_size = Some(size));
             assert!(matches!(got, Err(Invalid::FontSize(s)) if s.to_bits() == size.to_bits()), "{size}");
         }
+    }
+
+    /// The tables looked up by binary search are sorted, each key once.
+    #[test]
+    fn the_semantic_tables_are_in_order() {
+        let mut want = 0;
+        let got = broken(|a| {
+            a.semantics.numbered.swap(0, 1);
+            want = a.semantics.numbered[1].at;
+        });
+        assert_eq!(got, Err(Invalid::Numbered(want)));
+        let mut want = String::new();
+        let got = broken(|a| {
+            a.semantics.targets.swap(0, 1);
+            want = a.semantics.targets[1].label.clone();
+        });
+        assert_eq!(got, Err(Invalid::Target(want)));
+        let got = broken(|a| a.semantics.footnotes.push(a.semantics.footnotes[0].clone()));
+        assert_eq!(got, Err(Invalid::Footnote("1".to_owned())), "a footnote twice");
+        let mut want = 0;
+        let got = broken(|a| {
+            want = a.semantics.citations[0].at;
+            a.semantics.citations.push(a.semantics.citations[0].clone());
+        });
+        assert_eq!(got, Err(Invalid::Citation(want)), "a citation twice");
     }
 
     fn a_heading_start() -> usize {
