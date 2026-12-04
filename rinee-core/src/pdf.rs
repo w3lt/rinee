@@ -12,12 +12,21 @@ use crate::diagnostics::{self, Diagnostic};
 use crate::quotes::{Quoter, Quotes};
 use crate::refs::{self, Numbering};
 
+/// Why the file an image's URL names isn't there to draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// No file is at that path, or it can't be read.
+    Missing,
+    /// The file is larger than the `max` bytes an image may be.
+    TooLarge { max: u64 },
+}
+
 /// What the PDF takes from outside the document. Without it, figures
 /// can't be drawn and only the bundled fonts are found.
 pub trait PdfResources {
     /// The file an image's URL names: a JPEG or PNG to draw.
-    fn image(&self, _url: &str) -> Option<Vec<u8>> {
-        None
+    fn image(&self, _url: &str) -> Result<Vec<u8>, Unread> {
+        Err(Unread::Missing)
     }
 
     /// The faces of the font family the front matter's `font` names, from
@@ -329,19 +338,24 @@ impl Lower<'_> {
                 };
                 let image = self.res.image(&path);
                 // A figure the document check passed: a local PNG or JPEG.
+                let put = "put the file at that path, relative to the document";
                 let problem = match &image {
-                    None => Some(format!("can't read the image `{path}`")),
-                    Some(data) if !rinpdf::can_draw(data) => {
-                        Some(format!("`{path}` isn't a PNG or JPEG rinee can read"))
+                    Err(Unread::Missing) => Some((format!("can't read the image `{path}`"), put)),
+                    Err(Unread::TooLarge { max }) => Some((
+                        format!("`{path}` is larger than the {} MiB an image may be", max >> 20),
+                        "make the image smaller",
+                    )),
+                    Ok(data) if !rinpdf::can_draw(data) => {
+                        Some((format!("`{path}` isn't a PNG or JPEG rinee can read"), put))
                     }
-                    Some(_) => None,
+                    Ok(_) => None,
                 };
-                if let Some(problem) = problem.filter(|_| diagnostics::figure_is_drawable(&path)) {
-                    let d = Diagnostic::error(image_span.clone(), problem)
-                        .help("put the file at that path, relative to the document");
+                if let Some((problem, help)) = problem.filter(|_| diagnostics::figure_is_drawable(&path)) {
+                    let d = Diagnostic::error(image_span.clone(), problem).help(help);
                     self.diagnostics.borrow_mut().push(d);
                 }
                 let (width, height) = (size("width"), size("height"));
+                let image = image.ok();
                 pdf::Block::Figure { path, image, width, height, caption: vec![pdf::Inline::Text(caption)] }
             }
             BlockKind::CodeBlock { code, .. } => pdf::Block::Code(code.clone()),
@@ -585,8 +599,8 @@ mod tests {
     fn figures_take_their_image_from_the_resources() {
         struct Cat;
         impl PdfResources for Cat {
-            fn image(&self, url: &str) -> Option<Vec<u8>> {
-                (url == "cat.png").then(|| b"bytes".to_vec())
+            fn image(&self, url: &str) -> Result<Vec<u8>, Unread> {
+                (url == "cat.png").then(|| b"bytes".to_vec()).ok_or(Unread::Missing)
             }
         }
         let doc = lower_with(&crate::parse("![A](cat.png)\n\n![B](dog.png)\n"), &Cat);
@@ -605,11 +619,15 @@ mod tests {
     fn figures_that_cant_be_read_or_drawn_stop_the_export() {
         struct Cat;
         impl PdfResources for Cat {
-            fn image(&self, url: &str) -> Option<Vec<u8>> {
-                (url == "cat.png").then(|| b"not an image".to_vec())
+            fn image(&self, url: &str) -> Result<Vec<u8>, Unread> {
+                match url {
+                    "cat.png" => Ok(b"not an image".to_vec()),
+                    "big.png" => Err(Unread::TooLarge { max: 25 << 20 }),
+                    _ => Err(Unread::Missing),
+                }
             }
         }
-        let src = "![A](cat.png)\n\n![B](dog.png)\n";
+        let src = "![A](cat.png)\n\n![B](dog.png)\n\n![C](big.png)\n";
         let d = to_pdf_with(&crate::parse(src), &Cat).unwrap_err();
         let found: Vec<(&str, &str)> = d.iter().map(|d| (&src[d.span.clone()], d.message.as_str())).collect();
         assert_eq!(
@@ -617,6 +635,7 @@ mod tests {
             [
                 ("![A](cat.png)", "`cat.png` isn't a PNG or JPEG rinee can read"),
                 ("![B](dog.png)", "can't read the image `dog.png`"),
+                ("![C](big.png)", "`big.png` is larger than the 25 MiB an image may be"),
             ]
         );
     }

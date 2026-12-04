@@ -10,7 +10,7 @@ const MAX_DOCUMENT_BYTES: u64 = 20 * 1024 * 1024;
 
 /// Images larger than this are not read: not shown inline in the editor,
 /// copied in, or drawn in a PDF.
-const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
+pub const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 
 /// Whether `path` names a Rin document, the only kind rinee opens and
 /// saves: its extension is `.rin`.

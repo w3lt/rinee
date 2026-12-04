@@ -8,8 +8,8 @@ use std::process::ExitCode;
 struct Images(PathBuf);
 
 impl rinee_core::pdf::PdfResources for Images {
-    fn image(&self, url: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.0.join(rinee_core::rin::local_path(url))).ok()
+    fn image(&self, url: &str) -> Result<Vec<u8>, rinee_core::pdf::Unread> {
+        std::fs::read(self.0.join(rinee_core::rin::local_path(url))).map_err(|_| rinee_core::pdf::Unread::Missing)
     }
 }
 
