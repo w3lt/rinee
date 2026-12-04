@@ -1,14 +1,15 @@
 //! Reading and writing documents and loading images for the editor.
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Documents larger than this are not opened: no hand-written document is
 /// near it, and the editor would hang on one.
 const MAX_DOCUMENT_BYTES: u64 = 20 * 1024 * 1024;
 
-/// Images larger than this are not shown inline in the editor.
+/// Images larger than this are not read: not shown inline in the editor,
+/// copied in, or drawn in a PDF.
 const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 
 /// Whether `path` names a Rin document, the only kind rinee opens and
@@ -269,6 +270,31 @@ pub fn document_root(doc_path: Option<&str>) -> PathBuf {
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir()))
 }
 
+/// The bytes of the image file at `path`, if it is a file of at most
+/// `MAX_IMAGE_BYTES`. A pipe or device is not opened, which could wait or
+/// never end, and a file that grows meanwhile is read no further than the
+/// limit.
+pub fn read_image(path: &Path) -> std::io::Result<Vec<u8>> {
+    let not_a_file = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file");
+    if !fs::metadata(path)?.is_file() {
+        return Err(not_a_file());
+    }
+    let file = fs::File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(not_a_file());
+    }
+    if meta.len() > MAX_IMAGE_BYTES {
+        return Err(std::io::ErrorKind::FileTooLarge.into());
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err(std::io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(bytes)
+}
+
 /// A URL the webview can display for an image referenced by a document:
 /// web URLs pass through, local files become data URLs.
 pub fn image_src(doc_path: Option<&str>, url: &str) -> Result<String, String> {
@@ -279,15 +305,12 @@ pub fn image_src(doc_path: Option<&str>, url: &str) -> Result<String, String> {
     let local = percent_decode(local);
     let path = Path::new(&local);
     let path = if path.is_absolute() { path.to_path_buf() } else { document_root(doc_path).join(path) };
-    let meta = fs::metadata(&path).map_err(|e| match e.kind() {
+    let mime = mime_for(&path).ok_or_else(|| format!("{} is not a supported image", path.display()))?;
+    let bytes = read_image(&path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => format!("{} was not found", path.display()),
+        std::io::ErrorKind::FileTooLarge => format!("{} is too large to preview", path.display()),
         _ => format!("{}: {e}", path.display()),
     })?;
-    if meta.len() > MAX_IMAGE_BYTES {
-        return Err(format!("{} is too large to preview", path.display()));
-    }
-    let mime = mime_for(&path).ok_or_else(|| format!("{} is not a supported image", path.display()))?;
-    let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(format!("data:{mime};base64,{}", base64(&bytes)))
 }
 
@@ -320,11 +343,10 @@ pub fn import_image(doc_path: &str, src: &Path) -> Result<String, String> {
     if let Ok(rel) = canonical(src).strip_prefix(canonical(&root)) {
         return Ok(relative_url(rel));
     }
-    let meta = fs::metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
-    if meta.len() > MAX_IMAGE_BYTES {
-        return Err(format!("{} is too large", src.display()));
-    }
-    let bytes = fs::read(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    let bytes = read_image(src).map_err(|e| match e.kind() {
+        std::io::ErrorKind::FileTooLarge => format!("{} is too large", src.display()),
+        _ => format!("{}: {e}", src.display()),
+    })?;
     let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     save_asset(doc_path, &name, &bytes)
 }
@@ -734,5 +756,35 @@ mod tests {
         assert!(missing.ends_with("missing.png was not found"), "{missing}");
         assert_eq!(image_src(None, "https://x.y/a.png").unwrap(), "https://x.y/a.png");
         fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn images_are_read_only_from_files_up_to_the_limit() {
+        let d = temp_dir("img-limit");
+        let doc = d.join("doc.rin");
+        let at_limit = fs::File::create(d.join("full.png")).unwrap();
+        at_limit.set_len(MAX_IMAGE_BYTES).unwrap();
+        assert_eq!(read_image(&d.join("full.png")).unwrap().len() as u64, MAX_IMAGE_BYTES);
+        at_limit.set_len(MAX_IMAGE_BYTES + 1).unwrap();
+        assert_eq!(read_image(&d.join("full.png")).unwrap_err().kind(), std::io::ErrorKind::FileTooLarge);
+        let big = image_src(doc.to_str(), "full.png").unwrap_err();
+        assert!(big.ends_with("full.png is too large to preview"), "{big}");
+        fs::create_dir(d.join("folder.png")).unwrap();
+        assert!(image_src(doc.to_str(), "folder.png").is_err());
+        fs::remove_dir_all(d).ok();
+    }
+
+    /// A pipe has no end to read to: it is refused, not waited on.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_is_not_read_as_an_image() {
+        let d = temp_dir("img-pipe");
+        let pipe = d.join("pipe.png");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        assert_eq!(read_image(&pipe).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        let elsewhere = temp_dir("img-pipe-doc");
+        assert!(import_image(&elsewhere.join("doc.rin").to_string_lossy(), &pipe).is_err());
+        fs::remove_dir_all(d).ok();
+        fs::remove_dir_all(elsewhere).ok();
     }
 }
