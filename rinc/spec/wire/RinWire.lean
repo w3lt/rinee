@@ -4,3 +4,4 @@ import RinWire.Decode
 import RinWire.Conform
 import RinWire.Proofs.Monad
 import RinWire.Proofs.Leb
+import RinWire.Proofs.Sound
