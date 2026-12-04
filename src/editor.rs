@@ -1008,6 +1008,18 @@ impl Editor {
         let missing_math = lookup.missing_math.into_inner();
         let missing_images = lookup.missing_images.into_inner();
 
+        let changed = self.patch_view(new_view);
+        // An empty document shows a placeholder.
+        let _ = self.root.toggle_attribute_with_force("data-empty", st.text().is_empty());
+        self.fetch(missing_math, missing_images);
+        self.paint_search();
+        changed
+    }
+
+    /// Shows `new_view` in place of the view shown, leaving in the DOM the
+    /// blocks the two share at their start and end; returns whether DOM
+    /// nodes were replaced.
+    fn patch_view(&mut self, new_view: Vec<ViewBlock>) -> bool {
         let old = &self.view;
         let mut prefix = 0;
         while prefix < old.len() && prefix < new_view.len() && old[prefix].html == new_view[prefix].html {
@@ -1055,13 +1067,8 @@ impl Editor {
             self.elems.splice(prefix..prefix, created);
             replaced = true;
         }
-        let changed = replaced;
         self.view = new_view;
-        // An empty document shows a placeholder.
-        let _ = self.root.toggle_attribute_with_force("data-empty", st.text().is_empty());
-        self.fetch(missing_math, missing_images);
-        self.paint_search();
-        changed
+        replaced
     }
 
     /// Requests the formulas and images the view is waiting for. Each
