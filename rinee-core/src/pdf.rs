@@ -11,7 +11,9 @@ use crate::diagnostics::{self, Diagnostic};
 use crate::quotes::{Quoter, Quotes};
 use crate::refs::{self, Numbering};
 use rinc::Analysis;
-use rinc::ast::*;
+use rinc::ast::{
+    Align, Block, BlockKind, Cell, DefItem, Document, Inline, InlineKind, Merge, Span, Table, each_block, each_inline,
+};
 use rinc::math::Parsed;
 
 /// What the PDF takes from outside the document. Without it, figures
