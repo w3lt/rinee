@@ -992,7 +992,9 @@ try {
   await test("a pasted image is saved, then linked after the paragraph", "one tw|o\n\nthree", async () => {
     await pasteImage("shot 1.png");
     await sleep(100);
-    await expectEq(calls("write_file", "save_image"), "write_file,save_image");
+    await expectEq(calls("write_file", "save_image", "keep_assets"), "write_file,save_image,keep_assets");
+    // Linked, the copy is no longer one to take back.
+    await expectEq("JSON.stringify(__args.keep_assets.paths)", JSON.stringify(["assets/shot 1.png"]));
   }, "one two\n\n![](assets/shot%201.png)|\n\nthree");
   await test("a dropped image is linked where it lands", "first\n\nsecond", async () => {
     await evaluate(`(() => {

@@ -1384,6 +1384,15 @@ async fn add_images(ui: Ui, images: Vec<ImageSource>) {
         return flash(ui, "The document moved while its images were stored: add them again".to_owned());
     }
     ed.borrow_mut().insert_images(&paths);
+    if !copies.is_empty() {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Args<'a> {
+            doc_path: &'a str,
+            paths: Vec<String>,
+        }
+        let _: Result<(), String> = tauri::invoke("keep_assets", &Args { doc_path: &doc_path, paths: copies }).await;
+    }
 }
 
 /// Files dropped on the window: images are linked where they land, a

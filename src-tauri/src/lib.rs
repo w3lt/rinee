@@ -31,8 +31,8 @@ struct AppState {
     checked: Mutex<HashMap<String, bool>>,
     /// Recently opened documents, as File > Open Recent lists them.
     recent: Mutex<Vec<String>>,
-    /// The images `save_image` and `import_image` copied beside documents:
-    /// those `remove_asset` may take back.
+    /// The images `save_image` and `import_image` copied beside documents
+    /// and not yet linked: those `remove_asset` may take back.
     stored: Mutex<std::collections::HashSet<PathBuf>>,
 }
 
@@ -289,6 +289,18 @@ fn remove_asset(state: State<'_, AppState>, doc_path: String, path: String) -> R
         return Err(format!("{path} is not an image rinee stored"));
     }
     std::fs::remove_file(&file).map_err(|e| format!("Cannot remove {}: {e}", file.display()))
+}
+
+/// Keeps the images `save_image` or `import_image` copied beside the
+/// document, by the paths they returned, now that they are linked:
+/// `remove_asset` no longer takes them.
+#[tauri::command]
+fn keep_assets(state: State<'_, AppState>, doc_path: String, paths: Vec<String>) {
+    let root = files::document_root(Some(&doc_path));
+    let mut stored = state.stored.lock().unwrap();
+    for path in paths {
+        stored.remove(&root.join(path));
+    }
 }
 
 /// Where the app keeps its own files, when not the platform's app data
@@ -693,6 +705,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         save_image,
         import_image,
         remove_asset,
+        keep_assets,
         save_recovery,
         custom_css,
         open_custom_css,

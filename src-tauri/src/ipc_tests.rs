@@ -161,6 +161,12 @@ fn only_images_the_app_stored_are_removed() {
     std::fs::write(dir.join("assets/chart.png"), b"y").unwrap();
     assert!(remove("assets/chart.png").is_err());
     assert!(dir.join("assets/chart.png").exists());
+    // One kept, now that it is linked, is no longer the app's to remove.
+    let url = "data:image/png;base64,iVBORw0K";
+    let pasted = call(&w, "save_image", json!({ "docPath": doc, "name": "kept.png", "dataUrl": url })).unwrap();
+    call(&w, "keep_assets", json!({ "docPath": doc, "paths": [pasted] })).unwrap();
+    assert!(remove("assets/kept.png").is_err());
+    assert!(dir.join("assets/kept.png").exists());
     std::fs::remove_dir_all(dir).ok();
     std::fs::remove_dir_all(outside).ok();
 }
