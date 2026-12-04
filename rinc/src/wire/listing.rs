@@ -4,6 +4,9 @@
 //! or retyping anything here changes the format and is rejected by a build
 //! that differs.
 //!
+//! Two roots share the listing: an analysis, whose root text is the
+//! document, and a formula on its own, whose root text is its source.
+//!
 //! Spans of the document are `span`s, checked against the root text by the
 //! codec. Spans inside a formula are offsets into its own source, so they
 //! are `Local` pairs, which Rin's validation checks against that source.
@@ -58,6 +61,9 @@ wire! {
         semantics: Semantics,
         diagnostics: Seq<Diagnostic>,
     }
+    limits { nodes: 1 << 26, depth: 4096, alloc: 1 << 31 }
+
+    root FormulaRoot for math::Standalone { source: Text, mode: Mode, parsed: Parsed }
     limits { nodes: 1 << 26, depth: 4096, alloc: 1 << 31 }
 
     struct Diagnostic for diagnostic::Diagnostic { severity: Severity, span: Span, message: Str, help: Opt<Str> }
@@ -147,6 +153,7 @@ wire! {
     }
     struct Color for color::Color { r: Nat<u8>, g: Nat<u8>, b: Nat<u8>, a: Nat<u8> }
 
+    enum Mode for math::Mode { 0 Inline, 1 Display }
     struct Parsed for math::Parsed { formula: Formula, diagnostics: Seq<FormulaDiagnostic> }
     struct FormulaDiagnostic for diagnostic::Diagnostic { severity: Severity, span: Local, message: Str, help: Opt<Str> }
     struct Formula for math::ast::Formula { lines: Seq<Line> }

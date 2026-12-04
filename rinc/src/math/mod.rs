@@ -23,6 +23,24 @@ pub enum Mode {
     Display,
 }
 
+/// A formula on its own, with the source it was parsed from and how: what
+/// a formula's frame carries (design §15), its spans offsets into
+/// `source`. Rin's validation checks them against it, as it does a
+/// formula's in an analysis.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Standalone {
+    pub source: std::sync::Arc<str>,
+    pub mode: Mode,
+    pub parsed: Parsed,
+}
+
+impl Standalone {
+    /// `source` parsed in `mode`.
+    pub fn parse(source: &str, mode: Mode) -> Standalone {
+        Standalone { source: source.into(), mode, parsed: parse(source, mode) }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parsed {
     pub formula: Formula,

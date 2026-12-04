@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! wire_probe descriptor               Rin's descriptor, in hex
+//! wire_probe formula-descriptor       a formula frame's descriptor, in hex
 //! wire_probe payloads FILE...         each file's analysis as a payload,
 //!                                     then deterministic mutations of it
 //! wire_probe verdicts PAYLOADS        the codec's verdict on each payload
@@ -75,6 +76,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("descriptor") => println!("{}", hex(&probe::descriptor())),
+        Some("formula-descriptor") => println!("{}", hex(&probe::formula_descriptor())),
         Some("payloads") => {
             println!("descriptor {}", hex(&probe::descriptor()));
             for path in &args[1..] {
@@ -124,7 +126,7 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("usage: wire_probe (descriptor | payloads FILE... | verdicts PAYLOADS)");
+            eprintln!("usage: wire_probe (descriptor | formula-descriptor | payloads FILE... | verdicts PAYLOADS)");
             return ExitCode::from(2);
         }
     }

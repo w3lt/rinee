@@ -341,3 +341,49 @@ fn analyses_are_framed_for_this_build() {
         Err(super::Rejected::Wire(super::Error::Compiler))
     );
 }
+
+/// Every formula of the corpus, on its own, crosses the wire in a frame
+/// whose root text is its source.
+#[test]
+fn formulas_cross_the_wire() {
+    use crate::math::{Mode, Standalone};
+    let a = crate::analyze("Inline $x^2 + @alpha_i$ and $(y$.\n\n$$\na &= b\n  &= @sqrt(c)\n$$\n\n$$\né = 1\n$$\n");
+    let mut formulas = Vec::new();
+    crate::ast::each_block(&a.document.blocks, &mut |b| {
+        if let crate::ast::BlockKind::MathBlock { math, .. } = &b.kind {
+            formulas.push((math.clone(), Mode::Display));
+        }
+    });
+    crate::ast::each_inline(&a.document.blocks, &mut |i| {
+        if let crate::ast::InlineKind::Math { math, .. } = &i.kind {
+            formulas.push((math.clone(), Mode::Inline));
+        }
+    });
+    assert_eq!(formulas.len(), 4);
+    for (math, mode) in formulas {
+        let f = Standalone::parse(math.as_str(), mode);
+        assert_eq!(Standalone::decode(&f.encode()).as_ref(), Ok(&f), "{math}");
+    }
+}
+
+#[test]
+fn decoded_formulas_are_validated() {
+    use crate::math::{Mode, Standalone};
+    let mut f = Standalone::parse("x^2", Mode::Inline);
+    f.parsed.formula.lines[0].expr.span = 0..4;
+    assert_eq!(Standalone::decode(&f.encode()), Err(super::Rejected::Invalid(crate::Invalid::FormulaSpan(0..4))));
+    // Off a character: `"é"` is `"`, then é in two bytes.
+    let mut f = Standalone::parse("\"é\"", Mode::Inline);
+    f.parsed.formula.lines[0].expr.span = 0..2;
+    assert_eq!(Standalone::decode(&f.encode()), Err(super::Rejected::Invalid(crate::Invalid::FormulaSpan(0..2))));
+}
+
+/// A formula's frame isn't an analysis's, nor the other way round.
+#[test]
+fn formulas_and_analyses_have_their_own_descriptors() {
+    use crate::math::{Mode, Standalone};
+    let f = Standalone::parse("x", Mode::Inline).encode();
+    assert_eq!(crate::Analysis::decode(&f), Err(super::Rejected::Wire(super::Error::Descriptor)));
+    let a = crate::analyze("x").encode();
+    assert_eq!(Standalone::decode(&a), Err(super::Rejected::Wire(super::Error::Descriptor)));
+}

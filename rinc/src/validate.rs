@@ -13,8 +13,8 @@ use crate::ast::{
     Arg, Block, BlockKind, Document, Inline, InlineKind, Span, Value, ValueKind, each_block, each_inline,
 };
 use crate::front_matter::FONT_SIZES;
-use crate::math::Parsed;
 use crate::math::ast::{Expr, ExprKind};
+use crate::math::{Parsed, Standalone};
 use crate::semantics::{Kind, Refers, Semantics};
 
 /// An invariant an analysis breaks, and where.
@@ -238,6 +238,14 @@ impl Tree<'_> {
             ValueKind::Format(inlines) => self.inlines(inlines, &v.span),
             ValueKind::Name(_) | ValueKind::Str(_) | ValueKind::Number(_) => Ok(()),
         }
+    }
+}
+
+impl Standalone {
+    /// Whether this formula holds Rin's invariants: every span of it, and
+    /// of its diagnostics, inside its source and on characters there.
+    pub fn validate(&self) -> Result<(), Invalid> {
+        formula_spans(&self.source, &self.parsed)
     }
 }
 

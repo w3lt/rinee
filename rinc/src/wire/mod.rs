@@ -15,25 +15,26 @@ use std::sync::OnceLock;
 pub use codec::Error;
 use codec::{Weight, put_nat, put_u32};
 use crc32c::crc32c;
-use listing::AnalysisRoot;
+use listing::{AnalysisRoot, FormulaRoot};
 
+use crate::math::Standalone;
 use crate::{Analysis, Invalid};
 
-/// Why bytes were not taken for an analysis.
+/// Why bytes were not taken for an analysis, or a formula.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Rejected {
-    /// They aren't a frame of this build's format, or its payload doesn't
-    /// decode within the budgets.
+    /// They aren't a frame of this build's format for what was asked, or
+    /// its payload doesn't decode within the budgets.
     Wire(Error),
-    /// They decode to an analysis that breaks Rin's invariants.
+    /// They decode to a value that breaks Rin's invariants.
     Invalid(Invalid),
 }
 
 impl std::fmt::Display for Rejected {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Wire(e) => write!(f, "not an analysis from this build: {e}"),
-            Self::Invalid(e) => write!(f, "an invalid analysis: {e:?}"),
+            Self::Wire(e) => write!(f, "not a frame from this build: {e}"),
+            Self::Invalid(e) => write!(f, "invalid: {e:?}"),
         }
     }
 }
@@ -45,12 +46,17 @@ impl std::fmt::Display for Rejected {
 #[doc(hidden)]
 pub mod probe {
     use super::codec::Weight;
-    use super::listing::AnalysisRoot;
+    use super::listing::{AnalysisRoot, FormulaRoot};
     use crate::Analysis;
 
     /// Rin's descriptor.
     pub fn descriptor() -> Vec<u8> {
         AnalysisRoot::descriptor()
+    }
+
+    /// The descriptor of a formula on its own.
+    pub fn formula_descriptor() -> Vec<u8> {
+        FormulaRoot::descriptor()
     }
 
     /// The payload of `a`: what a frame carries as its body.
@@ -75,6 +81,28 @@ pub mod probe {
 fn analysis_header() -> Header<'static> {
     static DESCRIPTOR: OnceLock<Vec<u8>> = OnceLock::new();
     Header { algorithm: ALGORITHM, compiler: COMPILER_ID, descriptor: DESCRIPTOR.get_or_init(AnalysisRoot::descriptor) }
+}
+
+/// The header of a formula's frame.
+fn formula_header() -> Header<'static> {
+    static DESCRIPTOR: OnceLock<Vec<u8>> = OnceLock::new();
+    Header { algorithm: ALGORITHM, compiler: COMPILER_ID, descriptor: DESCRIPTOR.get_or_init(FormulaRoot::descriptor) }
+}
+
+impl Standalone {
+    /// This formula as bytes: one frame, whose root text is its source.
+    pub fn encode(&self) -> Vec<u8> {
+        frame(&formula_header(), &FormulaRoot::encode(self))
+    }
+
+    /// The formula `bytes` encode, checked as
+    /// [`Analysis::decode`] checks an analysis.
+    pub fn decode(bytes: &[u8]) -> Result<Standalone, Rejected> {
+        let body = unframe(&formula_header(), bytes).map_err(Rejected::Wire)?;
+        let (formula, _) = FormulaRoot::decode(body, FormulaRoot::LIMITS, Weight::SizeOf).map_err(Rejected::Wire)?;
+        formula.validate().map_err(Rejected::Invalid)?;
+        Ok(formula)
+    }
 }
 
 impl Analysis {

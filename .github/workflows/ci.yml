@@ -142,7 +142,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      # Lean checks Rin's descriptor is a well-formed schema's, then decodes
+      # Lean checks Rin's descriptors are well-formed schemas', then decodes
       # Rin's payloads and deterministic mutations of them: its verdicts must
       # be Rust's, at the codec's level, before Rin's validation.
       - name: Compare Lean's decoder with Rust's
@@ -151,6 +151,8 @@ jobs:
           lean() { rinc/spec/wire/.lake/build/bin/rin-wire "$@"; }
           probe descriptor > "$RUNNER_TEMP/descriptor.hex"
           lean check-descriptor "$RUNNER_TEMP/descriptor.hex"
+          probe formula-descriptor > "$RUNNER_TEMP/formula.hex"
+          lean check-descriptor "$RUNNER_TEMP/formula.hex"
           probe payloads rinee-core/src/guide.rin rinee-core/src/starters/*.rin rinee-core/tests/golden/corpus/*.rin > "$RUNNER_TEMP/payloads.txt"
           lean diff "$RUNNER_TEMP/payloads.txt" > "$RUNNER_TEMP/lean.txt"
           probe verdicts "$RUNNER_TEMP/payloads.txt" > "$RUNNER_TEMP/rust.txt"
