@@ -84,3 +84,75 @@ jobs:
         env:
           CHROME: google-chrome
         run: node e2e/run.mjs
+
+  spec:
+    name: Wire format specification
+    # Any change to the tree changes Rin's descriptor, so this runs on
+    # every pull request: the Lean proofs, their axioms, the vectors, and
+    # Lean's decoder against Rust's on Rin's own payloads.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install elan
+        run: |
+          curl --proto "=https" -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/elan.tar.gz" https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  $RUNNER_TEMP/elan.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --default-toolchain none --no-modify-path
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # The toolchain lean-toolchain pins, and Mathlib at the revision
+      # lake-manifest.json pins.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.elan
+            rinc/spec/wire/.lake
+          key: lean-${{ hashFiles('rinc/spec/wire/lean-toolchain', 'rinc/spec/wire/lake-manifest.json') }}
+
+      - name: Fetch Mathlib's prebuilt files
+        working-directory: rinc/spec/wire
+        run: lake exe cache get
+
+      # Audit.lean prints every theorem's axioms under #guard_msgs: a sorry
+      # or any axiom but propext, Classical.choice and Quot.sound fails it.
+      - name: Check every proof and its axioms
+        working-directory: rinc/spec/wire
+        run: lake build && lake build rin-wire
+
+      - name: Regenerate the vectors
+        working-directory: rinc/spec/wire
+        run: |
+          .lake/build/bin/rin-wire vectors ../../tests/wire/vectors
+          if [ -n "$(git status --porcelain -- ../../tests/wire/vectors)" ]; then
+            git status --porcelain -- ../../tests/wire/vectors
+            git diff -- ../../tests/wire/vectors | head -50
+            echo "The vectors differ from what the Lean specification generates: bump ALGORITHM and regenerate them."
+            exit 1
+          fi
+
+      - name: Install Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # Lean checks Rin's descriptor is a well-formed schema's, then decodes
+      # Rin's payloads and deterministic mutations of them: its verdicts must
+      # be Rust's, at the codec's level, before Rin's validation.
+      - name: Compare Lean's decoder with Rust's
+        run: |
+          probe() { cargo run -q -p rinc --example wire_probe -- "$@"; }
+          lean() { rinc/spec/wire/.lake/build/bin/rin-wire "$@"; }
+          probe descriptor > "$RUNNER_TEMP/descriptor.hex"
+          lean check-descriptor "$RUNNER_TEMP/descriptor.hex"
+          probe payloads rinee-core/src/guide.rin rinee-core/src/starters/*.rin rinee-core/tests/golden/corpus/*.rin > "$RUNNER_TEMP/payloads.txt"
+          lean diff "$RUNNER_TEMP/payloads.txt" > "$RUNNER_TEMP/lean.txt"
+          probe verdicts "$RUNNER_TEMP/payloads.txt" > "$RUNNER_TEMP/rust.txt"
+          wc -l "$RUNNER_TEMP/lean.txt"
+          diff "$RUNNER_TEMP/lean.txt" "$RUNNER_TEMP/rust.txt"
