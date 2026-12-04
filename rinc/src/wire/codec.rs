@@ -135,7 +135,6 @@ pub(crate) enum Weight {
     SizeOf,
     /// Its minimum encoded size plus one: the weight of the Lean
     /// specification's vectors and of the differential job.
-    #[cfg_attr(not(test), expect(dead_code, reason = "wire_probe, which weighs this way too, is added later"))]
     Spec,
 }
 

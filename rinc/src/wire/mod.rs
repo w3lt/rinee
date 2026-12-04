@@ -38,6 +38,38 @@ impl std::fmt::Display for Rejected {
     }
 }
 
+/// The generic level, for `examples/wire_probe.rs` and the differential
+/// job against the Lean specification (design §14.4): payloads before
+/// framing, and the codec's verdict on one before Rin's validation, under
+/// the weight the specification's checker uses.
+#[doc(hidden)]
+pub mod probe {
+    use super::codec::Weight;
+    use super::listing::AnalysisRoot;
+    use crate::Analysis;
+
+    /// Rin's descriptor.
+    pub fn descriptor() -> Vec<u8> {
+        AnalysisRoot::descriptor()
+    }
+
+    /// The payload of `a`: what a frame carries as its body.
+    pub fn payload(a: &Analysis) -> Vec<u8> {
+        AnalysisRoot::encode(a)
+    }
+
+    /// The codec's verdict on a payload, as the Lean checker prints it:
+    /// `ok NODES ALLOC`, or `err CLASS`. An accepted payload must encode
+    /// back to its own bytes; `reencoded_differently` says it didn't.
+    pub fn verdict(payload: &[u8]) -> String {
+        match AnalysisRoot::decode(payload, AnalysisRoot::LIMITS, Weight::Spec) {
+            Ok((a, _)) if AnalysisRoot::encode(&a) != payload => "reencoded_differently".into(),
+            Ok((_, (nodes, alloc))) => format!("ok {nodes} {alloc}"),
+            Err(e) => format!("err {}", e.class()),
+        }
+    }
+}
+
 /// The header of an analysis's frame: this codec, this build and Rin's
 /// listing.
 fn analysis_header() -> Header<'static> {
