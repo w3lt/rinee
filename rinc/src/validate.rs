@@ -340,6 +340,21 @@ fn semantics(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
             return Err(Invalid::Listed(l.id.clone()));
         }
     }
+    citations(doc, s)?;
+    for a in s.anchors() {
+        if !at(a.at, &|b| matches!(b.kind, BlockKind::Heading { .. })) {
+            return Err(Invalid::Anchor(a.at));
+        }
+    }
+    match s.settings().font_size {
+        Some(size) if !FONT_SIZES.contains(&size) => Err(Invalid::FontSize(size)),
+        _ => Ok(()),
+    }
+}
+
+/// Each citation in the tables is one in the tree, of the same sources,
+/// and resolves to the source listed where it says.
+fn citations(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
     let mut cites: HashMap<usize, &[crate::ast::Cited]> = HashMap::new();
     each_inline(&doc.blocks, &mut |i| {
         if let InlineKind::Cite(cited) = &i.kind {
@@ -359,16 +374,7 @@ fn semantics(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
             return Err(Invalid::Citation(c.at));
         }
     }
-    ascending(s.citations(), |c| c.at, |c| Invalid::Citation(c.at))?;
-    for a in s.anchors() {
-        if !at(a.at, &|b| matches!(b.kind, BlockKind::Heading { .. })) {
-            return Err(Invalid::Anchor(a.at));
-        }
-    }
-    match s.settings().font_size {
-        Some(size) if !FONT_SIZES.contains(&size) => Err(Invalid::FontSize(size)),
-        _ => Ok(()),
-    }
+    ascending(s.citations(), |c| c.at, |c| Invalid::Citation(c.at))
 }
 
 /// Whether `items` are in strictly ascending order of `key`; if not,
