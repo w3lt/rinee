@@ -189,86 +189,90 @@ def decodeList (f : Ty → M Val) : List Ty → M (List Val)
     let vs ← decodeList f ts
     pure (v :: vs)
 
+/-- A value of type `t`, past its own node, `k` decoding what is nested. -/
+def decodeStep (k : Ty → M Val) : Ty → M Val
+  | .nat max => do
+    let n ← readNat
+    if n ≤ max then pure (.nat n) else fail .natAboveMax
+  | .bool => do
+    let b ← byte
+    if b = 0 then pure (.bool false) else if b = 1 then pure (.bool true) else fail .badBool
+  | .char => do
+    let c ← readNat
+    if scalar c then pure (.char c) else fail .badChar
+  | .bits32 => do
+    let b0 ← byte
+    let b1 ← byte
+    let b2 ← byte
+    let b3 ← byte
+    pure (.bits32 (b0.toNat + 256 * b1.toNat + 65536 * b2.toNat + 16777216 * b3.toNat))
+  | .str => do
+    let n ← readNat
+    chargeAlloc n
+    let bs ← take n
+    if validUtf8 bs then do
+      build 0 n
+      pure (.str bs)
+    else fail .badUtf8
+  | .span => do
+    let a ← readNat
+    let b ← readNat
+    let c ← ctx
+    if validSpan c.txt a b then pure (.span a b) else fail .badSpan
+  | .symbol i => do
+    let k ← readNat
+    let c ← ctx
+    if k < c.schema.tableSize i then pure (.symbol k) else fail .badSymbol
+  | .seq u => do
+    let n ← readNat
+    let r ← left
+    if 0 < minSize u ∧ r / minSize u < n then fail .countTooLarge
+    else do
+      let c ← ctx
+      chargeNodes n
+      chargeAlloc (n * c.w u)
+      build 0 (n * c.w u)
+      let vs ← many (k u) n
+      pure (.seq vs)
+  | .opt u => do
+    let b ← byte
+    if b = 0 then pure (.opt none)
+    else if b = 1 then do
+      let v ← k u
+      pure (.opt (some v))
+    else fail .badOpt
+  | .box u => do
+    let c ← ctx
+    chargeAlloc (c.w u)
+    let v ← k u
+    build 0 (c.w u)
+    pure v
+  | .prod us => do
+    let vs ← decodeList k us
+    pure (.prod vs)
+  | .sum us => do
+    let tag ← readNat
+    match us[tag]? with
+    | some u => do
+      let v ← k u
+      pure (.sum tag v)
+    | none => fail .badTag
+  | .ref i => do
+    let c ← ctx
+    match c.schema.type? i with
+    | some u => k u
+    | none => fail .badRef
+
 /-- A value of type `t`, nested at most `d` deep. Each value charges a
 node before anything else, and is built last. -/
 def decodeValue : Nat → Ty → M Val
   | 0, _ => fail .depth
   | d + 1, t => do
     chargeNodes 1
-    let v ← match t with
-      | .nat max => do
-        let n ← readNat
-        if n ≤ max then pure (.nat n) else fail .natAboveMax
-      | .bool => do
-        let b ← byte
-        if b = 0 then pure (.bool false) else if b = 1 then pure (.bool true) else fail .badBool
-      | .char => do
-        let c ← readNat
-        if scalar c then pure (.char c) else fail .badChar
-      | .bits32 => do
-        let b0 ← byte
-        let b1 ← byte
-        let b2 ← byte
-        let b3 ← byte
-        pure (.bits32 (b0.toNat + 256 * b1.toNat + 65536 * b2.toNat + 16777216 * b3.toNat))
-      | .str => do
-        let n ← readNat
-        chargeAlloc n
-        let bs ← take n
-        if validUtf8 bs then do
-          build 0 n
-          pure (.str bs)
-        else fail .badUtf8
-      | .span => do
-        let a ← readNat
-        let b ← readNat
-        let c ← ctx
-        if validSpan c.txt a b then pure (.span a b) else fail .badSpan
-      | .symbol i => do
-        let k ← readNat
-        let c ← ctx
-        if k < c.schema.tableSize i then pure (.symbol k) else fail .badSymbol
-      | .seq u => do
-        let n ← readNat
-        let r ← left
-        if 0 < minSize u ∧ r / minSize u < n then fail .countTooLarge
-        else do
-          let c ← ctx
-          chargeNodes n
-          chargeAlloc (n * c.w u)
-          build 0 (n * c.w u)
-          let vs ← many (decodeValue d u) n
-          pure (.seq vs)
-      | .opt u => do
-        let b ← byte
-        if b = 0 then pure (.opt none)
-        else if b = 1 then do
-          let v ← decodeValue d u
-          pure (.opt (some v))
-        else fail .badOpt
-      | .box u => do
-        let c ← ctx
-        chargeAlloc (c.w u)
-        let v ← decodeValue d u
-        build 0 (c.w u)
-        pure v
-      | .prod us => do
-        let vs ← decodeList (decodeValue d) us
-        pure (.prod vs)
-      | .sum us => do
-        let k ← readNat
-        match us[k]? with
-        | some u => do
-          let v ← decodeValue d u
-          pure (.sum k v)
-        | none => fail .badTag
-      | .ref i => do
-        let c ← ctx
-        match c.schema.type? i with
-        | some u => decodeValue d u
-        | none => fail .badRef
+    let v ← decodeStep (decodeValue d) t
     build 1 0
     pure v
+
 
 /-- The root value, nested at most `d` deep: a `prod` whose first part is
 the root text, which the spans of the other parts refer to. -/
