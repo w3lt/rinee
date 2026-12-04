@@ -199,25 +199,31 @@ theorem rootUsage_limits (c : Ctx) (L : Limits) (d : Nat) (v : Val) :
       rw [this, usage_limits { c with txt := txt } L d]
     · rfl
 
+/-- Two root values, conforming at the same depth in the same context,
+with the same encoding are equal: both decode from it under limits wide
+enough for either, and the decoder is a function. -/
+theorem root_inj (c : Ctx) (d : Nat) (v1 v2 : Val)
+    (h1 : rootConforms c d v1 = true) (h2 : rootConforms c d v2 = true)
+    (he : enc v1 = enc v2) : v1 = v2 := by
+  let L : Limits := { c.limits with nodes := (rootUsage c d v1).1 + (rootUsage c d v2).1,
+                                    alloc := (rootUsage c d v1).2 + (rootUsage c d v2).2 }
+  have k1 : rootConforms { c with limits := L } d v1 = true := by rw [rootConforms_limits]; exact h1
+  have k2 : rootConforms { c with limits := L } d v2 = true := by rw [rootConforms_limits]; exact h2
+  obtain ⟨s1, e1, -⟩ := decodeRoot_enc d { c with limits := L } v1 { rest := enc v1 } [] k1
+    (by simp)
+    (by simp only [Fits, rootUsage_limits]; show 0 + _ ≤ _ ∧ 0 + _ ≤ _; simp [L])
+  obtain ⟨s2, e2, -⟩ := decodeRoot_enc d { c with limits := L } v2 { rest := enc v1 } [] k2
+    (by simpa using he)
+    (by simp only [Fits, rootUsage_limits]; show 0 + _ ≤ _ ∧ 0 + _ ≤ _; simp [L])
+  rw [e1] at e2
+  exact (Res.ok.inj e2).1
+
 /-- **T5** (canonical). Two root values with the same encoding are equal;
 with T3 and T4, every accepted payload is the one encoding of its value. -/
 theorem encodePayload_inj (S : Schema) (w : Ty → Nat) (v1 v2 : Val)
     (h1 : rootConforms (rootCtx S w) (rootDepth S) v1 = true)
     (h2 : rootConforms (rootCtx S w) (rootDepth S) v2 = true)
-    (he : encodePayload v1 = encodePayload v2) : v1 = v2 := by
-  let c := rootCtx S w
-  let d := rootDepth S
-  let L : Limits := { S.limits with nodes := (rootUsage c d v1).1 + (rootUsage c d v2).1,
-                                    alloc := (rootUsage c d v1).2 + (rootUsage c d v2).2 }
-  have k1 : rootConforms { c with limits := L } d v1 = true := by rw [rootConforms_limits]; exact h1
-  have k2 : rootConforms { c with limits := L } d v2 = true := by rw [rootConforms_limits]; exact h2
-  obtain ⟨s1, e1, -⟩ := decodeRoot_enc d { c with limits := L } v1 { rest := encodePayload v1 } [] k1
-    (by simp [encodePayload])
-    (by simp only [Fits, rootUsage_limits]; show 0 + _ ≤ _ ∧ 0 + _ ≤ _; simp [L])
-  obtain ⟨s2, e2, -⟩ := decodeRoot_enc d { c with limits := L } v2 { rest := encodePayload v1 } [] k2
-    (by simpa [encodePayload] using he)
-    (by simp only [Fits, rootUsage_limits]; show 0 + _ ≤ _ ∧ 0 + _ ≤ _; simp [L])
-  rw [e1] at e2
-  exact (Res.ok.inj e2).1
+    (he : encodePayload v1 = encodePayload v2) : v1 = v2 :=
+  root_inj _ _ v1 v2 h1 h2 he
 
 end RinWire

@@ -2,9 +2,11 @@ import RinWire.Schema
 import RinWire.Encode
 import RinWire.Decode
 import RinWire.Conform
+import RinWire.Descriptor
 import RinWire.Proofs.Monad
 import RinWire.Proofs.Leb
 import RinWire.Proofs.Sound
 import RinWire.Proofs.RoundTrip
 import RinWire.Proofs.Payload
 import RinWire.Proofs.Bounds
+import RinWire.Proofs.Descriptor

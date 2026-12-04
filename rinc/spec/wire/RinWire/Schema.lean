@@ -53,8 +53,8 @@ structure Limits where
 /-- A schema: named types (referred to by index), symbol tables, the root
 type and limits. -/
 structure Schema where
-  types : List (String × Ty)
-  tables : List (String × List String)
+  types : List (Bytes × Ty)
+  tables : List (Bytes × List Bytes)
   root : Ty
   limits : Limits
   deriving Repr, Inhabited
