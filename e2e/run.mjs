@@ -15,7 +15,7 @@ import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { extname, isAbsolute, join, relative, sep } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The newest modification time under `dir`, in ms. */
@@ -48,17 +48,15 @@ async function serveDist() {
   const server = createServer((req, res) => {
     let path;
     try {
-      path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+      path = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
     } catch {
       res.writeHead(400);
       return res.end();
     }
     if (path.endsWith("/")) path += "index.html";
-    const file = join(root, path);
     // Inside the copy: a sibling whose name starts with the copy's is not.
-    const rel = relative(root, file);
-    const inside = rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-    if (!inside || !existsSync(file) || statSync(file).isDirectory()) {
+    const file = resolve(root, `.${path}`);
+    if (!file.startsWith(root + sep) || !existsSync(file) || statSync(file).isDirectory()) {
       res.writeHead(404);
       return res.end();
     }
