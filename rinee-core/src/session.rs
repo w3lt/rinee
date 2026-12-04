@@ -400,6 +400,13 @@ impl ResourceContext {
         ResourceContext { id: NEXT.fetch_add(1, Ordering::Relaxed), path }
     }
 
+    /// The context a request names: the one with `id`, as the frontend
+    /// made it, for a backend to resolve resources in and tag what it
+    /// answers with.
+    pub(crate) fn received(id: u64, path: Option<String>) -> ResourceContext {
+        ResourceContext { id, path }
+    }
+
     /// What keys everything made from resources.
     pub fn id(&self) -> u64 {
         self.id

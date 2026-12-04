@@ -6,6 +6,7 @@ pub mod color;
 pub mod diagnostics;
 pub mod edit;
 pub mod emoji;
+pub mod export;
 pub mod find;
 pub mod highlight;
 pub mod html;
