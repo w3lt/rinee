@@ -4,14 +4,65 @@
 
 mod codec;
 mod crc32c;
+mod listing;
 mod schema;
 
 #[cfg(test)]
 mod tests;
 
+use std::sync::OnceLock;
+
 pub use codec::Error;
-use codec::{put_nat, put_u32};
+use codec::{Weight, put_nat, put_u32};
 use crc32c::crc32c;
+use listing::AnalysisRoot;
+
+use crate::{Analysis, Invalid};
+
+/// Why bytes were not taken for an analysis.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Rejected {
+    /// They aren't a frame of this build's format, or its payload doesn't
+    /// decode within the budgets.
+    Wire(Error),
+    /// They decode to an analysis that breaks Rin's invariants.
+    Invalid(Invalid),
+}
+
+impl std::fmt::Display for Rejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Wire(e) => write!(f, "not an analysis from this build: {e}"),
+            Self::Invalid(e) => write!(f, "an invalid analysis: {e:?}"),
+        }
+    }
+}
+
+/// The header of an analysis's frame: this codec, this build and Rin's
+/// listing.
+fn analysis_header() -> Header<'static> {
+    static DESCRIPTOR: OnceLock<Vec<u8>> = OnceLock::new();
+    Header { algorithm: ALGORITHM, compiler: COMPILER_ID, descriptor: DESCRIPTOR.get_or_init(AnalysisRoot::descriptor) }
+}
+
+impl Analysis {
+    /// This analysis as bytes: one frame (design §10.1).
+    pub fn encode(&self) -> Vec<u8> {
+        frame(&analysis_header(), &AnalysisRoot::encode(self))
+    }
+
+    /// The analysis `bytes` encode, if they are a frame from this build of
+    /// rinc whose payload decodes within the budgets and holds Rin's
+    /// invariants. Every check runs in full; a matching CRC grants no
+    /// trust. A decoded analysis is structurally valid, not necessarily
+    /// what [`analyze`](crate::analyze) makes of its text.
+    pub fn decode(bytes: &[u8]) -> Result<Analysis, Rejected> {
+        let body = unframe(&analysis_header(), bytes).map_err(Rejected::Wire)?;
+        let (analysis, _) = AnalysisRoot::decode(body, AnalysisRoot::LIMITS, Weight::SizeOf).map_err(Rejected::Wire)?;
+        analysis.validate().map_err(Rejected::Invalid)?;
+        Ok(analysis)
+    }
+}
 
 /// The codec's version: the Lean specification's `ALGORITHM`. Conformance
 /// vectors for it live in `tests/wire/vectors/v<ALGORITHM>/`.

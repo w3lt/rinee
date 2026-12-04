@@ -223,3 +223,14 @@ fn every_analysis_is_valid() {
         assert_eq!(a.validate(), Ok(()), "{text:?}");
     }
 }
+
+/// Every analysis rinc makes crosses the wire unchanged: encoded as a
+/// frame, decoded, checked.
+#[test]
+fn every_analysis_crosses_the_wire() {
+    let texts = named().into_iter().map(|(_, t)| t).chain(random());
+    for text in texts {
+        let a = rinee_core::rinc::analyze(text.as_str());
+        assert_eq!(Analysis::decode(&a.encode()).as_ref(), Ok(&a), "{text:?}");
+    }
+}

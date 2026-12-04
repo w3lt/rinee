@@ -94,8 +94,6 @@ mod references;
 pub mod semantics;
 pub mod sources;
 mod validate;
-#[expect(dead_code, reason = "Rin's listing, which uses the codec, is added next")]
-#[cfg_attr(not(test), expect(unused_macros, unused_imports, reason = "only the vectors' schema uses `wire!` yet"))]
 pub mod wire;
 
 pub use analysis::{Analysis, analyze};

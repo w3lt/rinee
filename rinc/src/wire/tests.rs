@@ -208,3 +208,136 @@ fn the_compiler_id_is_a_digest() {
     let id = super::COMPILER_ID;
     assert!(id.iter().any(|&b| b != id[0]), "{id:?}");
 }
+
+/// The least depth limit `text`'s analysis decodes under.
+fn depth_needed(text: &str) -> u64 {
+    use super::listing::AnalysisRoot;
+    let a = crate::analyze(text);
+    let payload = AnalysisRoot::encode(&a);
+    let fits = |depth| AnalysisRoot::decode(&payload, Limits { depth, ..AnalysisRoot::LIMITS }, Weight::SizeOf).is_ok();
+    let (mut lo, mut hi) = (0, 1 << 20);
+    assert!(fits(hi));
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        if fits(mid) { hi = mid } else { lo = mid }
+    }
+    hi
+}
+
+/// The deepest documents `analyze` reads, at [`MAX_NESTING`](crate::MAX_NESTING),
+/// decode with the depth limit to spare: legitimate analyses are never
+/// rejected for their depth.
+#[test]
+fn the_deepest_documents_fit_the_depth_limit_twice() {
+    let n = crate::MAX_NESTING;
+    let nest = |open: &str, close: &str, inner: &str| format!("{}{inner}{}", open.repeat(n), close.repeat(n));
+    let formulas = [
+        nest("@sqrt(", ")", "x"),
+        nest("-(", ")'_1^2/2 + 1", "x"),
+        nest("@sum_(i=1)^n (", ")!", "x"),
+        nest("a = -[", "]_x^y'/z + 1", "x"),
+        nest("@mat(1, ", "; 2, 3)", "x"),
+        format!("x{}", "'".repeat(n)),
+    ];
+    let list: String = (0..n).map(|i| format!("{}- a\n", "  ".repeat(i))).collect();
+    let deflist: String = (0..n).map(|i| format!("{0}T\n{0}: d\n\n", "    ".repeat(i))).collect();
+    let quotes = format!("{}x\n", "> ".repeat(n));
+    let containers = format!("{}x\n{}", "::: note\n".repeat(n), ":::\n".repeat(n));
+    let styles =
+        |inner: &str| format!("{}{inner}{}", "**a *b ~~c ==d [e ".repeat(n / 5), "](u) d== c~~ b* a**".repeat(n / 5));
+    let mut deepest = 0;
+    for blocks in [&list, &deflist, &quotes, &containers] {
+        for f in &formulas {
+            // The formula, in styles, in the innermost block.
+            let text = format!("{}{}\n", blocks.trim_end_matches(['x', '\n']), styles(&format!("${f}$")));
+            deepest = deepest.max(depth_needed(&text));
+        }
+    }
+    let limit = super::listing::AnalysisRoot::LIMITS.depth;
+    assert!(deepest > 1200 && 2 * deepest <= limit, "{deepest}");
+}
+
+/// An analysis of `x` whose one paragraph is quoted `n` deep, its formula
+/// `$x$` grouped `m` deep: deeper than `analyze` nests, as a forged payload
+/// could be.
+fn deep(n: usize, m: usize) -> crate::Analysis {
+    use crate::ast::{Block, BlockKind, Inline, InlineKind};
+    use crate::math::ast::{Expr, ExprKind, Formula, Line};
+    let mut expr = Expr { kind: ExprKind::Letter('x'), span: 0..1 };
+    for _ in 0..m {
+        expr = Expr { kind: ExprKind::Group(Box::new(expr)), span: 0..1 };
+    }
+    let parsed =
+        crate::math::Parsed { formula: Formula { lines: vec![Line { expr, continues: false }] }, diagnostics: vec![] };
+    let math =
+        Inline { kind: InlineKind::Math { math: "x".into(), content: 1..2, formula: Box::new(parsed) }, span: 0..3 };
+    let mut block = Block { kind: BlockKind::Paragraph(vec![math]), span: 0..3 };
+    for _ in 0..n {
+        block = Block { kind: BlockKind::Quote(vec![block]), span: 0..3 };
+    }
+    let mut a = crate::analyze("$x$");
+    a.document.blocks = vec![block];
+    a
+}
+
+/// The deepest payloads the depth limit admits, deeper than `analyze`
+/// nests, decode, validate, compare and drop on a 2 MiB stack in a debug
+/// build (a release build needs well under half of it), and one level
+/// deeper is rejected for its depth.
+#[test]
+fn the_deepest_payloads_decode_on_a_small_stack() {
+    use super::listing::AnalysisRoot;
+    // Each quote and each group takes 6 levels; the root and the path to
+    // the formula take 40.
+    let k = (AnalysisRoot::LIMITS.depth as usize - 40) / 12;
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            let a = deep(k, k);
+            assert_eq!(crate::Analysis::decode(&a.encode()).as_ref(), Ok(&a));
+            let b = deep(k + 1, k + 1);
+            assert_eq!(crate::Analysis::decode(&b.encode()), Err(super::Rejected::Wire(super::Error::Depth)));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn math_entries_are_named_once_and_found_by_name() {
+    use super::codec::Table;
+    use super::listing::MathEntries;
+    let names = MathEntries::names();
+    let unique: std::collections::HashSet<_> = names.iter().collect();
+    assert_eq!(unique.len(), names.len());
+    for i in 0..names.len() as u64 {
+        let e = MathEntries::get(i).unwrap();
+        assert_eq!(MathEntries::index(&e), i);
+    }
+    assert_eq!(MathEntries::get(names.len() as u64), None);
+}
+
+/// A payload the codec accepts that breaks Rin's invariants is rejected
+/// by the validation `decode` runs after it.
+#[test]
+fn decoded_analyses_are_validated() {
+    use crate::ast::BlockKind;
+    let mut a = crate::analyze("# Title\n");
+    let BlockKind::Heading { level, .. } = &mut a.document.blocks[0].kind else { panic!() };
+    *level = 7;
+    let span = a.document.blocks[0].span.clone();
+    assert_eq!(crate::Analysis::decode(&a.encode()), Err(super::Rejected::Invalid(crate::Invalid::HeadingLevel(span))));
+}
+
+#[test]
+fn analyses_are_framed_for_this_build() {
+    let bytes = crate::analyze("x").encode();
+    let body = super::unframe(&super::analysis_header(), &bytes).unwrap();
+    assert_eq!(bytes[4..8], super::ALGORITHM.to_le_bytes());
+    assert_eq!(bytes[8..24], super::COMPILER_ID);
+    let other = super::Header { compiler: [0; 16], ..super::analysis_header() };
+    assert_eq!(
+        crate::Analysis::decode(&super::frame(&other, body)),
+        Err(super::Rejected::Wire(super::Error::Compiler))
+    );
+}
