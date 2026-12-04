@@ -64,6 +64,47 @@ pub mod probe {
         AnalysisRoot::encode(a)
     }
 
+    /// How many quotes and formula groups, together, the deepest analysis
+    /// the depth limit admits nests: each takes 6 levels of it.
+    pub const LEVELS: usize = 677;
+
+    /// The deepest analyses the depth limit admits, as frames: `$x$`
+    /// quoted [`LEVELS`] deep, grouped `LEVELS` deep, and half of each.
+    /// `analyze` never nests a tenth as deep; a forged frame can, and a
+    /// receiver must decode, use and drop each on the stack it runs on.
+    pub fn deepest() -> Vec<Vec<u8>> {
+        [(LEVELS, 0), (0, LEVELS), (LEVELS / 2, LEVELS - LEVELS / 2)]
+            .into_iter()
+            .map(|(quotes, groups)| nested(quotes, groups).encode())
+            .collect()
+    }
+
+    /// An analysis of `$x$` whose one paragraph is quoted `quotes` deep and
+    /// its formula grouped `groups` deep.
+    pub(crate) fn nested(quotes: usize, groups: usize) -> Analysis {
+        use crate::ast::{Block, BlockKind, Inline, InlineKind};
+        use crate::math::ast::{Expr, ExprKind, Formula, Line};
+        let mut expr = Expr { kind: ExprKind::Letter('x'), span: 0..1 };
+        for _ in 0..groups {
+            expr = Expr { kind: ExprKind::Group(Box::new(expr)), span: 0..1 };
+        }
+        let parsed = crate::math::Parsed {
+            formula: Formula { lines: vec![Line { expr, continues: false }] },
+            diagnostics: vec![],
+        };
+        let math = Inline {
+            kind: InlineKind::Math { math: "x".into(), content: 1..2, formula: Box::new(parsed) },
+            span: 0..3,
+        };
+        let mut block = Block { kind: BlockKind::Paragraph(vec![math]), span: 0..3 };
+        for _ in 0..quotes {
+            block = Block { kind: BlockKind::Quote(vec![block]), span: 0..3 };
+        }
+        let mut a = crate::analyze("$x$");
+        a.document.blocks = vec![block];
+        a
+    }
+
     /// The codec's verdict on a payload, as the Lean checker prints it:
     /// `ok NODES ALLOC`, or `err CLASS`. An accepted payload must encode
     /// back to its own bytes; `reencoded_differently` says it didn't.

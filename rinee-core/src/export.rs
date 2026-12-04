@@ -15,6 +15,12 @@
 
 use crate::session::{ResourceContext, SessionId, Version};
 
+/// The stack a backend runs a request on. Decoding, validating, lowering,
+/// typesetting and dropping each recurse once per level of a frame, and
+/// the deepest frames the wire admits need far more than a thread's
+/// default; `tests/nesting.rs` runs them on this.
+pub const STACK: usize = 32 << 20;
+
 /// Where an exported PDF goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {

@@ -257,46 +257,24 @@ fn the_deepest_documents_fit_the_depth_limit_twice() {
     assert!(deepest > 1200 && 2 * deepest <= limit, "{deepest}");
 }
 
-/// An analysis of `x` whose one paragraph is quoted `n` deep, its formula
-/// `$x$` grouped `m` deep: deeper than `analyze` nests, as a forged payload
-/// could be.
-fn deep(n: usize, m: usize) -> crate::Analysis {
-    use crate::ast::{Block, BlockKind, Inline, InlineKind};
-    use crate::math::ast::{Expr, ExprKind, Formula, Line};
-    let mut expr = Expr { kind: ExprKind::Letter('x'), span: 0..1 };
-    for _ in 0..m {
-        expr = Expr { kind: ExprKind::Group(Box::new(expr)), span: 0..1 };
-    }
-    let parsed =
-        crate::math::Parsed { formula: Formula { lines: vec![Line { expr, continues: false }] }, diagnostics: vec![] };
-    let math =
-        Inline { kind: InlineKind::Math { math: "x".into(), content: 1..2, formula: Box::new(parsed) }, span: 0..3 };
-    let mut block = Block { kind: BlockKind::Paragraph(vec![math]), span: 0..3 };
-    for _ in 0..n {
-        block = Block { kind: BlockKind::Quote(vec![block]), span: 0..3 };
-    }
-    let mut a = crate::analyze("$x$");
-    a.document.blocks = vec![block];
-    a
-}
-
-/// The deepest payloads the depth limit admits, deeper than `analyze`
-/// nests, decode, validate, compare and drop on a 2 MiB stack in a debug
-/// build (a release build needs well under half of it), and one level
-/// deeper is rejected for its depth.
+/// The deepest payloads the depth limit admits, far deeper than `analyze`
+/// nests, decode, validate, compare and drop on a 4 MiB stack in a debug
+/// build (they need 3; a release build, under 1), and one level deeper is
+/// rejected for its depth.
 #[test]
 fn the_deepest_payloads_decode_on_a_small_stack() {
-    use super::listing::AnalysisRoot;
-    // Each quote and each group takes 6 levels; the root and the path to
-    // the formula take 40.
-    let k = (AnalysisRoot::LIMITS.depth as usize - 40) / 12;
+    use super::probe::{LEVELS, nested};
     std::thread::Builder::new()
-        .stack_size(2 << 20)
+        .stack_size(4 << 20)
         .spawn(move || {
-            let a = deep(k, k);
-            assert_eq!(crate::Analysis::decode(&a.encode()).as_ref(), Ok(&a));
-            let b = deep(k + 1, k + 1);
-            assert_eq!(crate::Analysis::decode(&b.encode()), Err(super::Rejected::Wire(super::Error::Depth)));
+            for (quotes, groups) in [(LEVELS, 0), (0, LEVELS), (LEVELS / 2, LEVELS - LEVELS / 2)] {
+                // Compared, not printed: a failure would print the tree.
+                let a = nested(quotes, groups);
+                assert!(crate::Analysis::decode(&a.encode()).is_ok_and(|d| d == a), "{quotes} {groups}");
+                let depth = Err(super::Rejected::Wire(super::Error::Depth));
+                assert!(crate::Analysis::decode(&nested(quotes + 1, groups).encode()) == depth, "{quotes}+1");
+                assert!(crate::Analysis::decode(&nested(quotes, groups + 1).encode()) == depth, "{groups}+1");
+            }
         })
         .unwrap()
         .join()

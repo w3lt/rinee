@@ -1,8 +1,11 @@
 //! Documents nested as deep as Rin allows, and far deeper, through the
 //! parser, the diagnostics, the editor's HTML, formulas' SVG and the PDF.
-//! Each runs on a thread with the stack it gets in the app: 2 MiB, as
-//! Tauri's blocking tasks (the PDF, formulas' SVG) have, and 1 MiB for what
-//! the editor does, as WebAssembly has. A stack overflow aborts the run.
+//! Each runs on a thread with a stack no larger than it gets in the app:
+//! 1 MiB for what the editor does, as WebAssembly has; 2 MiB for the PDF
+//! and formulas' SVG of what `analyze` makes; and the backend's
+//! [`STACK`](rinee_core::export::STACK) for the deepest frames the wire
+//! admits, which the backend runs its requests on. A stack overflow aborts
+//! the run.
 
 use std::ops::Range;
 
@@ -131,4 +134,18 @@ fn documents_nested_too_deep_are_errors_in_the_editor_and_not_exported() {
             assert_eq!(rinee_core::math::to_svg(&formula(n), true, None), None);
         });
     }
+}
+
+/// The backend takes the deepest frames the wire admits, far deeper than
+/// `analyze` nests, on the stack it runs requests on: it decodes, lowers,
+/// exports and drops each.
+#[test]
+fn the_deepest_frames_export_on_the_backends_stack() {
+    // A debug build needs 5 to 8 MiB of it, a release build far less.
+    on_stack(rinee_core::export::STACK, || {
+        for frame in rinc::wire::probe::deepest() {
+            let analysis = rinc::Analysis::decode(&frame).expect("admitted");
+            let _ = rinee_core::pdf::to_pdf(&analysis);
+        }
+    });
 }
