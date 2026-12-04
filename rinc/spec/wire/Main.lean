@@ -132,7 +132,7 @@ def itemTy : Ty := .sum [
 def pointTy : Ty := .prod [natU16, natU16]
 
 /-- `Doc { text: Arc<str>, items: Vec<Item>, tag: Option<u16> }`, the root. -/
-def docTy : Ty := .prod [.str, .seq (.ref 0), .opt (.nat 1000)]
+def docTy : Ty := .prod [.str, .seq (.ref 0), .opt natU16]
 
 def testLimits : Limits := { nodes := 1000, depth := 32, alloc := 10000 }
 
@@ -170,7 +170,7 @@ def fullItems : List Val := [
   item 12 [.prod [.nat 65535, .nat 0]],
   item 13 [.seq [.str (utf8 "w"), .str []]]]
 
-def full : Bytes := encodePayload (doc text fullItems (some 1000))
+def full : Bytes := encodePayload (doc text fullItems (some 65535))
 
 /-- A payload whose items are `items`, given as their bytes. -/
 def withItems (txt : Bytes) (items : List Bytes) : Bytes :=
@@ -194,7 +194,7 @@ def payloadCases : List Case :=
   let raw := fun (label : String) (items : List Bytes) => ({ label, bytes := withItems text items } : Case)
   -- accepted
   [ok "empty" (doc [] [] none),
-   ok "full" (doc text fullItems (some 1000)),
+   ok "full" (doc text fullItems (some 65535)),
    ok "tag_zero" (doc [] [] (some 0)),
    ok "nested_5" (doc [] [nested 5] none),
    { label := "nat_largest", bytes := withItems text [[10] ++ [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01]] },
@@ -204,7 +204,7 @@ def payloadCases : List Case :=
    raw "nat_overflow" [[10, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x02]],
    raw "nat_too_long" [[10, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x81, 0x00]],
    raw "nat_above_max" [[0, 0x80, 0x02]],
-   { label := "tag_above_max", bytes := (withItems [] []).dropLast ++ [1, 0xE9, 0x07] },
+   { label := "tag_above_max", bytes := (withItems [] []).dropLast ++ [1, 0x80, 0x80, 0x04] },
    -- primitives
    raw "bad_bool" [[9, 2]],
    raw "char_surrogate" [[1] ++ encNat 0xD800],
