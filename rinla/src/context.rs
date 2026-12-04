@@ -253,23 +253,43 @@ fn source_open(text: &str, ls: usize) -> Option<(&'static Command, usize)> {
 }
 
 /// The last command in text with arguments before `start` on the line at
-/// `ls`: `@ref(` or `@cite(`, where a word starts, and not in `code`.
+/// `ls`: `@ref(` or `@cite(`, where a word starts, not in `code`, and not
+/// in the arguments of the one before it.
 fn text_command(text: &str, code: &[Range<usize>], ls: usize, start: usize) -> Option<(&'static Command, usize)> {
     let b = text.as_bytes();
-    for (k, _) in text[ls..start].match_indices('@').collect::<Vec<_>>().into_iter().rev() {
+    // The command found so far, its `(`, and the end of its arguments if
+    // they close before `start`.
+    let mut found: Option<(&'static Command, usize, Option<usize>)> = None;
+    for (k, _) in text[ls..start].match_indices('@') {
         let at = ls + k;
         let before = text[..at].chars().next_back();
         if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '\\') || code.iter().any(|c| c.contains(&at))
         {
             continue;
         }
+        let in_found = found.is_some_and(|(c, open, end)| match end {
+            Some(end) => at < end,
+            None => c.syntax != Syntax::Label && in_string(text, open, at),
+        });
+        if in_found {
+            continue;
+        }
         let open = at + 1 + b[at + 1..].iter().take_while(|c| c.is_ascii_alphanumeric()).count();
         let command = commands::command(&text[at + 1..open]).filter(|c| c.place == Place::Text);
         if let Some(c) = command.filter(|_| b.get(open) == Some(&b'(') && open < start) {
-            return Some((c, open));
+            found = Some((c, open, arguments_end(text, c, open, start)));
         }
     }
-    None
+    found.map(|(c, open, _)| (c, open))
+}
+
+/// Just past the `)` that closes the arguments of `command` from the `(`
+/// at `open`, if one does before `start`.
+fn arguments_end(text: &str, command: &Command, open: usize, start: usize) -> Option<usize> {
+    if command.syntax == Syntax::Label {
+        return text[open..start].find(')').map(|i| open + i + 1);
+    }
+    args::parse(&text[..start], open, command.syntax == Syntax::Citations).end
 }
 
 /// Where in `command`'s arguments, parsed up to the token (`prefix`), the

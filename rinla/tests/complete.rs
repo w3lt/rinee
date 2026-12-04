@@ -56,6 +56,19 @@ fn commands_in_code_before_the_caret_are_not_open() {
     assert_eq!(offered("`@ref(` then @ci‸").unwrap(), ["@cite"]);
 }
 
+/// A command written in a string of another's arguments isn't open: the
+/// arguments it's in are. Nor is one in arguments closed before the caret.
+#[test]
+fn commands_in_strings_before_the_caret_are_not_open() {
+    assert_eq!(offered(&format!("{SOURCES}See @cite(knuth, page=\"@ref(\", ‸)")).unwrap(), ["chapter", "section"]);
+    assert_eq!(offered(&format!("{SOURCES}See @cite(knuth, page=\"@ref(\") @ci‸")).unwrap(), ["@cite"]);
+    // A string's quote closed with its arguments doesn't hold what follows.
+    assert_eq!(
+        offered(&format!("{SOURCES}See @cite(knuth, page=\"3\") said \"@cite(‸")).unwrap(),
+        ["knuth", "lamport"]
+    );
+}
+
 #[test]
 fn block_commands_at_a_line_start_and_sources_only_first() {
     assert_eq!(offered("@‸").unwrap(), ["@ref", "@cite", "@source", "@references"]);
