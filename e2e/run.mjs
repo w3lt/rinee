@@ -52,7 +52,8 @@ async function serveDist() {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const file = join(dir, e.name);
       if (e.isDirectory()) list(file, `${at}${e.name}/`);
-      else files.set(`${at}${e.name}`, file);
+      // Files only: a link, perhaps to nothing, is not read.
+      else if (e.isFile()) files.set(`${at}${e.name}`, file);
     }
   };
   list(root, "/");
