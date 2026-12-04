@@ -147,16 +147,59 @@ async fn render_math(
     .map_err(|e| e.to_string())
 }
 
-/// The PDF of a Rin document, its images found beside `doc_path`, and its
-/// warnings; or its diagnostics, errors first, when it has errors. Each is
-/// one line naming the line of the source it is about.
-fn pdf_of(source: &str, doc_path: Option<&str>) -> Result<(Vec<u8>, Vec<String>), Vec<String>> {
-    let root = files::document_root(doc_path);
-    let source = source.replace("\r\n", "\n").replace('\r', "\n");
-    let analysis = rinee_core::rinc::analyze(source.as_str());
-    let describe = |d: &rinee_core::Diagnostic| rinee_core::diagnostics::describe(&source, d);
+/// The bytes of a raw request: what the frontend sends as a `Uint8Array`.
+fn raw<'a>(request: &'a tauri::ipc::Request<'_>) -> Result<&'a [u8], String> {
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => Ok(bytes),
+        tauri::ipc::InvokeBody::Json(_) => Err("not a request's bytes".to_owned()),
+    }
+}
+
+/// Runs `f` off the async runtime, on a thread with the stack a request
+/// needs: the deepest frames the wire admits recurse far deeper than a
+/// blocking task's stack allows.
+async fn on_request_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let worker = std::thread::Builder::new()
+            .name("request".to_owned())
+            .stack_size(rinee_core::export::STACK)
+            .spawn(f)
+            .map_err(|e| e.to_string())?;
+        worker.join().map_err(|_| "the request failed".to_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// What an export or a print says, tagged with the revision and the
+/// resource context it was of.
+#[derive(Serialize)]
+struct Exported {
+    session: u64,
+    revision: u64,
+    context: u64,
+    /// Each one line naming the line of the source it is about.
+    warnings: Vec<String>,
+}
+
+/// The PDF of a request's analysis, its images found in the request's
+/// resource context, and what to say of it; or, when it has errors, its
+/// diagnostics, errors first, each one line naming the line of the source
+/// it is about.
+fn pdf_of(request: &rinee_core::export::Request) -> Result<(Vec<u8>, Exported), Vec<String>> {
+    let analysis = rinee_core::rinc::Analysis::decode(&request.analysis).map_err(|e| vec![e.to_string()])?;
+    let root = files::document_root(request.context.path());
+    let describe = |d: &rinee_core::Diagnostic| rinee_core::diagnostics::describe(analysis.text(), d);
     match rinee_core::pdf::to_pdf_with(&analysis, &resources::Beside { root: &root }) {
-        Ok(exported) => Ok((exported.pdf, exported.warnings.iter().map(describe).collect())),
+        Ok(exported) => Ok((
+            exported.pdf,
+            Exported {
+                session: request.version.session.0,
+                revision: request.version.revision,
+                context: request.context.id(),
+                warnings: exported.warnings.iter().map(describe).collect(),
+            },
+        )),
         Err(mut diagnostics) => {
             diagnostics.sort_by_key(|d| !d.is_error());
             Err(diagnostics.iter().map(describe).collect())
@@ -164,33 +207,40 @@ fn pdf_of(source: &str, doc_path: Option<&str>) -> Result<(Vec<u8>, Vec<String>)
     }
 }
 
-/// Exports to PDF; returns the warnings, or the diagnostics when the
-/// document has errors (no PDF is written then).
+/// Exports to PDF, from an export request's bytes (`export::Request`);
+/// returns what to say, or the diagnostics when the document has errors
+/// (no PDF is written then).
 #[tauri::command]
-async fn export_pdf(source: String, doc_path: Option<String>, out_path: String) -> Result<Vec<String>, Vec<String>> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let (pdf, warnings) = pdf_of(&source, doc_path.as_deref())?;
-        files::write_atomic(Path::new(&out_path), &pdf).map_err(|e| vec![e])?;
-        Ok(warnings)
+async fn export_pdf(request: tauri::ipc::Request<'_>) -> Result<Exported, Vec<String>> {
+    let request =
+        rinee_core::export::Request::decode(raw(&request).map_err(|e| vec![e])?).map_err(|e| vec![e.to_string()])?;
+    on_request_stack(move || {
+        let rinee_core::export::Target::File(out) = &request.target else {
+            return Err(vec!["not an export to a file".to_owned()]);
+        };
+        let (pdf, exported) = pdf_of(&request)?;
+        files::write_atomic(Path::new(out), &pdf).map_err(|e| vec![e])?;
+        Ok(exported)
     })
     .await
-    .map_err(|e| vec![e.to_string()])?
+    .map_err(|e| vec![e])?
 }
 
-/// Prints the document as its PDF; returns the warnings, or the
-/// diagnostics when the document has errors.
+/// Prints the document as its PDF, from an export request's bytes;
+/// returns what to say, or the diagnostics when the document has errors.
 #[tauri::command]
 async fn print_pdf<R: Runtime>(
     window: tauri::Window<R>,
-    source: String,
-    doc_path: Option<String>,
-    title: String,
-) -> Result<Vec<String>, Vec<String>> {
-    let (pdf, warnings) = tauri::async_runtime::spawn_blocking(move || pdf_of(&source, doc_path.as_deref()))
-        .await
-        .map_err(|e| vec![e.to_string()])??;
+    request: tauri::ipc::Request<'_>,
+) -> Result<Exported, Vec<String>> {
+    let request =
+        rinee_core::export::Request::decode(raw(&request).map_err(|e| vec![e])?).map_err(|e| vec![e.to_string()])?;
+    let rinee_core::export::Target::Print(title) = request.target.clone() else {
+        return Err(vec!["not a print".to_owned()]);
+    };
+    let (pdf, exported) = on_request_stack(move || pdf_of(&request)).await.map_err(|e| vec![e])??;
     print::print(&window, pdf, title).map_err(|e| vec![e])?;
-    Ok(warnings)
+    Ok(exported)
 }
 
 #[tauri::command]

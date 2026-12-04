@@ -8,6 +8,7 @@ use std::rc::Rc;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use rinee_core::export::{Request, Target};
 use rinee_core::find::FindOptions;
 use serde::Serialize;
 
@@ -1195,14 +1196,51 @@ thread_local! {
     static LAST_EXPORT: RefCell<Option<(Option<String>, String)>> = const { RefCell::new(None) };
 }
 
+/// What the backend says of an export or a print, tagged with the
+/// revision and the resource context it was of.
+#[derive(serde::Deserialize)]
+struct Exported {
+    session: u64,
+    context: u64,
+    warnings: Vec<String>,
+}
+
+impl Exported {
+    /// Its warnings, if it was of the document the editor shows now, in
+    /// its present resource context: of another, they would say nothing
+    /// true of it.
+    fn warnings_for(self, ed: &Editor) -> Vec<String> {
+        let now = (ed.state().version().session.0, ed.resources().id());
+        if (self.session, self.context) == now { self.warnings } else { Vec::new() }
+    }
+}
+
+/// The request exporting this revision to `target`, or, when the document
+/// has errors, `None` once the first is selected and said.
+fn export_request(ui: Ui, ed: &Rc<RefCell<Editor>>, target: Target) -> Option<Vec<u8>> {
+    let mut ed = ed.borrow_mut();
+    match ed.exportable() {
+        Ok(state) => {
+            let context = ed.resources();
+            let request = Request { version: state.version(), context, target, analysis: state.analysis().encode() };
+            Some(request.encode())
+        }
+        Err(first) => {
+            flash(ui, format!("Fix the errors first: {first}"));
+            None
+        }
+    }
+}
+
 /// Exports to PDF, asking where unless `again` and this document was
-/// exported before.
+/// exported before. A document with errors isn't exported: the first is
+/// selected and said.
 async fn export_pdf(ui: Ui, again: bool) {
     let Some(ed) = editor() else { return };
-    let (source, doc_path) = {
-        let ed = ed.borrow();
-        (ed.text(), ed.path().map(str::to_owned))
-    };
+    if let Err(first) = ed.borrow_mut().exportable() {
+        return flash(ui, format!("Fix the errors first: {first}"));
+    }
+    let doc_path = ed.borrow().path().map(str::to_owned);
     let previous = LAST_EXPORT.with_borrow(|last| match last {
         Some((doc, out)) if again && *doc == doc_path => Some(out.clone()),
         _ => None,
@@ -1214,23 +1252,19 @@ async fn export_pdf(ui: Ui, again: bool) {
             None => return,
         },
     };
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Args {
-        source: String,
-        doc_path: Option<String>,
-        out_path: String,
-    }
+    let Some(request) = export_request(ui, &ed, Target::File(out.clone())) else { return };
     ui.busy.set(Some("Exporting PDF…"));
-    let result: Result<Vec<String>, String> =
-        tauri::invoke("export_pdf", &Args { source, doc_path: doc_path.clone(), out_path: out.clone() }).await;
+    let result: Result<Exported, String> = tauri::invoke_bytes("export_pdf", &request).await;
     ui.busy.set(None);
-    if result.is_ok() {
-        LAST_EXPORT.set(Some((doc_path, out.clone())));
-    }
     match result {
-        Ok(warnings) if warnings.is_empty() => flash(ui, format!("Exported {}", file_name(Some(&out)))),
-        Ok(warnings) => flash(ui, format!("Exported with {} warning(s): {}", warnings.len(), warnings.join("; "))),
+        Ok(exported) => {
+            LAST_EXPORT.set(Some((doc_path, out.clone())));
+            let warnings = exported.warnings_for(&ed.borrow());
+            match warnings.as_slice() {
+                [] => flash(ui, format!("Exported {}", file_name(Some(&out)))),
+                _ => flash(ui, format!("Exported with {} warning(s): {}", warnings.len(), warnings.join("; "))),
+            }
+        }
         Err(e) => tauri::show_error("PDF export failed", &e).await,
     }
 }
@@ -1244,27 +1278,22 @@ fn next_diagnostic(ui: Ui) {
     }
 }
 
-/// Prints the document as its PDF export.
+/// Prints the document as its PDF export. A document with errors isn't
+/// printed: the first is selected and said.
 async fn print(ui: Ui) {
     let Some(ed) = editor() else { return };
-    let (source, doc_path) = {
-        let ed = ed.borrow();
-        (ed.text(), ed.path().map(str::to_owned))
-    };
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Args {
-        source: String,
-        doc_path: Option<String>,
-        title: String,
-    }
-    let title = file_name(doc_path.as_deref());
+    let title = file_name(ed.borrow().path());
+    let Some(request) = export_request(ui, &ed, Target::Print(title)) else { return };
     ui.busy.set(Some("Preparing to print…"));
-    let result: Result<Vec<String>, String> = tauri::invoke("print_pdf", &Args { source, doc_path, title }).await;
+    let result: Result<Exported, String> = tauri::invoke_bytes("print_pdf", &request).await;
     ui.busy.set(None);
     match result {
-        Ok(warnings) if warnings.is_empty() => {}
-        Ok(warnings) => flash(ui, format!("Printing with {} warning(s): {}", warnings.len(), warnings.join("; "))),
+        Ok(exported) => {
+            let warnings = exported.warnings_for(&ed.borrow());
+            if !warnings.is_empty() {
+                flash(ui, format!("Printing with {} warning(s): {}", warnings.len(), warnings.join("; ")));
+            }
+        }
         Err(e) => tauri::show_error("Cannot print", &e).await,
     }
 }

@@ -58,15 +58,27 @@ pub async fn invoke<A: Serialize, R: for<'de> Deserialize<'de>>(cmd: &str, args:
         return Err("not running in the rinee app".into());
     }
     let args = serde_wasm_bindgen::to_value(args).map_err(|e| e.to_string())?;
-    let value = invoke_raw(cmd, args).await.map_err(|e| {
-        // Commands reject with their error value, which may be a list.
-        if let Ok(list) = serde_wasm_bindgen::from_value::<Vec<String>>(e.clone()) {
-            list.join("\n")
-        } else {
-            error_text(e)
-        }
-    })?;
+    let value = invoke_raw(cmd, args).await.map_err(rejection)?;
     serde_wasm_bindgen::from_value(value).map_err(|e| e.to_string())
+}
+
+/// Calls a backend command with a request's bytes, which Tauri sends as
+/// they are rather than as JSON.
+pub async fn invoke_bytes<R: for<'de> Deserialize<'de>>(cmd: &str, bytes: &[u8]) -> Result<R, String> {
+    if !available() {
+        return Err("not running in the rinee app".into());
+    }
+    let value = invoke_raw(cmd, js_sys::Uint8Array::from(bytes).into()).await.map_err(rejection)?;
+    serde_wasm_bindgen::from_value(value).map_err(|e| e.to_string())
+}
+
+/// What a command rejected with: its error value, which may be a list.
+fn rejection(e: JsValue) -> String {
+    if let Ok(list) = serde_wasm_bindgen::from_value::<Vec<String>>(e.clone()) {
+        list.join("\n")
+    } else {
+        error_text(e)
+    }
 }
 
 /// Listens for the lifetime of the app to a backend event sent to this

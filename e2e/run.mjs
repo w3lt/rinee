@@ -894,10 +894,22 @@ try {
     window.__args = {};
     window.__listeners = {};
     const preset = (k, d) => JSON.parse(sessionStorage.getItem(k) ?? JSON.stringify(d));
+    // An export request's envelope (rinee_core::export), for tests to read.
+    const envelope = (b) => {
+      const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+      let at = 0;
+      const u64 = () => { const n = Number(v.getBigUint64(at, true)); at += 8; return n; };
+      const str = () => { const n = v.getUint32(at, true); const s = new TextDecoder().decode(b.subarray(at + 4, at + 4 + n)); at += 4 + n; return s; };
+      const opt = () => b[at++] ? str() : null;
+      const session = u64(), revision = u64(), context = u64(), docPath = opt();
+      const target = b[at++] ? "title" : "outPath";
+      return { session, revision, context, docPath, [target]: str(), frame: b.length - at };
+    };
+    const exported = (r, warnings) => ({ session: r.session, revision: r.revision, context: r.context, warnings });
     window.__TAURI__ = {
       core: { invoke: async (cmd, args) => {
         __calls.push(cmd);
-        __args[cmd] = args;
+        __args[cmd] = cmd === "export_pdf" || cmd === "print_pdf" ? envelope(args) : args;
         if (cmd === "save_image" && window.__saveImage) return window.__saveImage(args);
         if (cmd === "save_image") return "assets/" + args.name;
         if (cmd === "import_image") return args.path.split("/").pop();
@@ -911,9 +923,9 @@ try {
           if (preset("writeError", false)) throw "disk full";
           return 2;
         }
-        if (cmd === "export_pdf") return [];
+        if (cmd === "export_pdf") return exported(__args[cmd], []);
         if (cmd === "render_math") return args.math.includes("drawn") ? '<svg class="drawn"></svg>' : null;
-        if (cmd === "print_pdf") return preset("printWarnings", []);
+        if (cmd === "print_pdf") return exported(__args[cmd], preset("printWarnings", []));
         if (cmd === "documents_under") return window.__under ?? [];
         if (cmd === "images_under") return window.__images ?? [];
         if (cmd === "search_folder") return window.__hits ?? [];
@@ -1375,14 +1387,14 @@ try {
     console.log(name === expected ? `  ok  Save offers ${expected}` : `FAIL  Save offers ${expected} (${name})`);
   }
   {
-    // Print sends the document, and says when the PDF has warnings.
+    // Print sends the document's analysis, and says when the PDF has warnings.
     await reloadApp({ disk: "# Plan", printWarnings: ["image x.png was not found"] });
     await openFile("/docs/p.rin");
     await evaluate(`__listeners["menu"][0]({ payload: "print" })`);
     await sleep(100);
-    const args = await evaluate("JSON.stringify(__args.print_pdf)");
+    const args = await evaluate("JSON.stringify((({ docPath, title, frame }) => ({ docPath, title, frame: frame > 29 }))(__args.print_pdf))");
     const msg = await evaluate("document.querySelector('.status-msg').textContent");
-    const ok = args === JSON.stringify({ source: "# Plan", docPath: "/docs/p.rin", title: "p.rin" })
+    const ok = args === JSON.stringify({ docPath: "/docs/p.rin", title: "p.rin", frame: true })
       && msg === "Printing with 1 warning(s): image x.png was not found";
     results.push(ok);
     console.log(ok ? "  ok  Print sends the document as a PDF" : `FAIL  Print sends the document (${args}, ${msg})`);
@@ -1693,6 +1705,25 @@ try {
     const ok = seen === "dialog_save,export_pdf,export_pdf" && out === "/docs/report.rin";
     results.push(ok);
     console.log(ok ? "  ok  exporting again reuses the last PDF's path" : `FAIL  export again (${seen}, ${out})`);
+  }
+  {
+    // A document with errors isn't sent: its first error is selected and said.
+    await reloadApp();
+    await load("# T\n\nSee $x + (y$ and $(z$.\n");
+    await sleep(100);
+    for (const payload of ["export_pdf", "print"]) {
+      await evaluate(`__listeners["menu"][0]({ payload: "${payload}" })`);
+      await sleep(100);
+    }
+    const seen = await evaluate(calls("dialog_save", "export_pdf", "print_pdf"));
+    const msg = await evaluate("document.querySelector('.status-msg').textContent");
+    // In the first formula, `x + (y`.
+    const selected = await evaluate("JSON.stringify(Array.from(wasmBindings.rinee_selection()))");
+    const [from, to] = JSON.parse(selected);
+    const ok = seen === "" && msg === "Fix the errors first: Line 3: unclosed `(` (and 1 more errors)"
+      && from >= 10 && from < to && to <= 16;
+    results.push(ok);
+    console.log(ok ? "  ok  a document with errors is neither exported nor printed" : `FAIL  errors stop export (${seen}, ${msg}, ${selected})`);
   }
   {
     await reloadApp();

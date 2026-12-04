@@ -355,6 +355,23 @@ impl Editor {
         Some(rinee_core::diagnostics::describe(self.state().text(), &d))
     }
 
+    /// This revision, to export or print; or, when it has errors, what
+    /// to say instead, the first of them selected.
+    pub fn exportable(&mut self) -> Result<State, String> {
+        let st = self.state();
+        let errors: Vec<_> = st.snapshot().diagnostics().iter().filter(|d| d.is_error()).collect();
+        let Some(first) = errors.first() else { return Ok(st) };
+        let (span, count) = (first.span.clone(), errors.len());
+        let first = rinee_core::diagnostics::describe(st.text(), first);
+        self.go_to(span.start);
+        self.select(span.start, span.end);
+        self.notify();
+        Err(match count {
+            1 => first,
+            n => format!("{first} (and {} more errors)", n - 1),
+        })
+    }
+
     /// Puts the caret at a viewport point (where something was dropped).
     pub fn caret_to_point(&mut self, x: f64, y: f64) {
         if let Some(pos) = self.source_at_point(x, y) {
