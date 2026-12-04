@@ -1380,10 +1380,13 @@ try {
     await sleep(600);
     const text = await evaluate("wasmBindings.rinee_text()");
     const said = await evaluate("document.querySelector('.status-msg')?.textContent");
+    // The copy stored beside the old file is taken back.
+    const removed = await evaluate("JSON.stringify(__args.remove_asset ?? null)");
     await evaluate("window.__saveImage = null");
-    const ok = text === "Start" && said === "The document moved while its images were stored: add them again";
+    const ok = text === "Start" && said === "The document moved while its images were stored: add them again"
+      && removed === JSON.stringify({ docPath: "/old/a.rin", path: "assets/late.png" });
     results.push(ok);
-    console.log(ok ? "  ok  an image stored beside the old file is not linked after Save As" : `FAIL  an image stored beside the old file is not linked after Save As (${JSON.stringify(text)}, ${JSON.stringify(said)})`);
+    console.log(ok ? "  ok  an image stored beside the old file is not linked after Save As, and is removed" : `FAIL  an image stored beside the old file is not linked after Save As (${JSON.stringify(text)}, ${JSON.stringify(said)}, ${removed})`);
   }
   for (const [text, expected] of [["Notes\n\n## Q3 *Report*: draft\n", "Q3 Report draft.rin"], ["Just text.", "Untitled.rin"]]) {
     // A document not saved yet is offered a name from its first heading.

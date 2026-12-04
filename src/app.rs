@@ -1323,6 +1323,8 @@ async fn add_images(ui: Ui, images: Vec<ImageSource>) {
     let context = ed.borrow().resources();
     let Some(doc_path) = context.path().map(str::to_owned) else { return };
     let mut paths = Vec::new();
+    // The images copied beside the document, to take back if it moves.
+    let mut copies = Vec::new();
     for image in images {
         let result = match image {
             ImageSource::File(file) => match dom::data_url(&file).await {
@@ -1334,7 +1336,9 @@ async fn add_images(ui: Ui, images: Vec<ImageSource>) {
                         name: String,
                         data_url: String,
                     }
-                    tauri::invoke("save_image", &Args { doc_path: &doc_path, name: file.name(), data_url }).await
+                    tauri::invoke("save_image", &Args { doc_path: &doc_path, name: file.name(), data_url })
+                        .await
+                        .map(|p: String| (p, true))
                 }
                 Err(e) => Err(e),
             },
@@ -1348,16 +1352,35 @@ async fn add_images(ui: Ui, images: Vec<ImageSource>) {
                 #[derive(serde::Deserialize)]
                 struct Imported {
                     path: String,
+                    copied: bool,
                 }
-                tauri::invoke("import_image", &Args { doc_path: &doc_path, path }).await.map(|i: Imported| i.path)
+                tauri::invoke("import_image", &Args { doc_path: &doc_path, path })
+                    .await
+                    .map(|i: Imported| (i.path, i.copied))
             }
         };
         match result {
-            Ok(p) => paths.push(p),
+            Ok((p, copied)) => {
+                if copied {
+                    copies.push(p.clone());
+                }
+                paths.push(p);
+            }
             Err(e) => flash(ui, e),
         }
     }
     if ed.borrow().resources() != context {
+        // Their links would be relative to where the document was: the
+        // copies stored there go, so adding them again makes no second one.
+        for path in copies {
+            #[derive(Serialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Args<'a> {
+                doc_path: &'a str,
+                path: String,
+            }
+            let _: Result<(), String> = tauri::invoke("remove_asset", &Args { doc_path: &doc_path, path }).await;
+        }
         return flash(ui, "The document moved while its images were stored: add them again".to_owned());
     }
     ed.borrow_mut().insert_images(&paths);
