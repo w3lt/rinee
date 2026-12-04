@@ -1201,17 +1201,19 @@ thread_local! {
 #[derive(serde::Deserialize)]
 struct Exported {
     session: u64,
+    revision: u64,
     context: u64,
     warnings: Vec<String>,
 }
 
 impl Exported {
-    /// Its warnings, if it was of the document the editor shows now, in
-    /// its present resource context: of another, they would say nothing
-    /// true of it.
+    /// Its warnings, if it was of the revision the editor shows now, in
+    /// its present resource context: of another, the lines they name may
+    /// hold other text.
     fn warnings_for(self, ed: &Editor) -> Vec<String> {
-        let now = (ed.state().version().session.0, ed.resources().id());
-        if (self.session, self.context) == now { self.warnings } else { Vec::new() }
+        let version = ed.state().version();
+        let now = (version.session.0, version.revision, ed.resources().id());
+        if (self.session, self.revision, self.context) == now { self.warnings } else { Vec::new() }
     }
 }
 

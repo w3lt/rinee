@@ -934,7 +934,11 @@ try {
         if (cmd === "export_pdf") return exported(__args[cmd], []);
         // The request's frame holds the formula's source as it is.
         if (cmd === "render_math") return new TextDecoder().decode(args).includes("drawn") ? '<svg class="drawn"></svg>' : null;
-        if (cmd === "print_pdf") return exported(__args[cmd], preset("printWarnings", []));
+        if (cmd === "print_pdf") {
+          // A test can hold the answer, as a slow print would.
+          await window.__printHeld;
+          return exported(__args[cmd], preset("printWarnings", []));
+        }
         if (cmd === "documents_under") return window.__under ?? [];
         if (cmd === "images_under") return window.__images ?? [];
         if (cmd === "search_folder") return window.__hits ?? [];
@@ -1412,6 +1416,21 @@ try {
       && msg === "Printing with 1 warning(s): image x.png was not found";
     results.push(ok);
     console.log(ok ? "  ok  Print sends the document as a PDF" : `FAIL  Print sends the document (${args}, ${msg})`);
+  }
+  {
+    // Warnings of a revision edited since are not said: their lines may be others now.
+    await reloadApp({ disk: "# Plan", printWarnings: ["line 1: image x.png was not found"] });
+    await openFile("/docs/p.rin");
+    await evaluate("void (window.__printHeld = new Promise((r) => { window.__releasePrint = r; }))");
+    await evaluate(`__listeners["menu"][0]({ payload: "print" })`);
+    await sleep(100);
+    await type("!");
+    await evaluate("window.__releasePrint()");
+    await sleep(100);
+    const msg = await evaluate("document.querySelector('.status-msg')?.textContent ?? ''");
+    const ok = !msg.includes("warning");
+    results.push(ok);
+    console.log(ok ? "  ok  Print does not say warnings of an edited revision" : `FAIL  Print warnings of an edited revision (${msg})`);
   }
   {
     // Show in Finder: an untitled document says to save first; a saved one asks the backend.
