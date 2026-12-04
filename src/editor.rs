@@ -1743,6 +1743,11 @@ impl Editor {
 
     fn on_pointer_up(&mut self) {
         self.pointer_down = false;
+        // Text being composed keeps the selection it started from, which
+        // its commit is bound to.
+        if self.composing.is_some() {
+            return;
+        }
         if self.sync_selection() && (self.render() || self.selection_resolved) {
             self.apply_selection();
         }

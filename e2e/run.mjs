@@ -321,6 +321,14 @@ try {
   await test("composing inside bold text", "**bo|ld**", () => compose("ư", "ươ", "ươ"), "**boươ|ld**");
   await test("composing at the end of bold text", "**bold|**", () => compose("ă", "ắ", "ắ"), "**boldắ|**");
   await test("composing over a selection replaces it", "a |bc| d", () => compose("か", "かな", "仮名"), "a 仮名| d");
+  await test("a button released while composing keeps what is composed", "a |b", async () => {
+    await send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 });
+    await sleep(20);
+    await evaluate("document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))");
+    await sleep(20);
+    await send("Input.insertText", { text: "日本" });
+    await sleep(30);
+  }, "a 日本|b");
 
   console.log("enter");
   await test("enter makes a paragraph", "one|", () => key("Enter"), "one\n\n|");
