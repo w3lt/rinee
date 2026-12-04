@@ -230,17 +230,24 @@ pub(crate) fn read(doc: &Document) -> Semantics {
     Semantics { numbered: c.numbered_blocks, targets, footnotes, settings, citations, listed, anchors }
 }
 
-/// The document's top-level headings as anchors.
+/// The document's top-level headings as anchors, each slug unique as
+/// GitHub makes them: a repeat is suffixed `-1`, `-2`, …, past every slug
+/// already taken, its own or another heading's.
 fn anchors(doc: &Document) -> Vec<Anchor> {
-    let mut seen: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    // For each slug taken, how many repeats of it were suffixed.
+    let mut taken: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     doc.blocks
         .iter()
         .filter_map(|b| match &b.kind {
             BlockKind::Heading { content, label, .. } => {
                 let base = slug(&plain_text(content));
-                let n = seen.entry(base.clone()).or_insert(0);
-                let slug = if *n == 0 { base } else { format!("{base}-{n}") };
-                *n += 1;
+                let mut slug = base.clone();
+                while taken.contains_key(&slug) {
+                    let n = taken.get_mut(&base).expect("the base is taken");
+                    *n += 1;
+                    slug = format!("{base}-{n}");
+                }
+                taken.insert(slug.clone(), 0);
                 Some(Anchor { at: b.span.start, label: label.clone(), slug })
             }
             _ => None,
@@ -647,5 +654,14 @@ mod tests {
         assert_eq!(at("hello-world"), Some(s.anchors()[0].at));
         assert_eq!(at("ünïcödé-title"), Some(s.anchors()[2].at));
         assert_eq!((at("quoted"), at("nope")), (None, None));
+    }
+
+    /// A suffixed slug that another heading already has is suffixed again,
+    /// so no two headings share one, whatever their order.
+    #[test]
+    fn slugs_are_unique_whatever_the_order() {
+        let slugs = |src: &str| semantics(src).anchors().iter().map(|a| a.slug.clone()).collect::<Vec<_>>();
+        assert_eq!(slugs("# A\n\n# A\n\n# A 1\n"), ["a", "a-1", "a-1-1"]);
+        assert_eq!(slugs("# A 1\n\n# A\n\n# A\n"), ["a-1", "a", "a-2"]);
     }
 }
