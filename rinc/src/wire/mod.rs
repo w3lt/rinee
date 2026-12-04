@@ -2,7 +2,9 @@
 //! boundary as bytes, as `rinc/spec/wire.md` describes and the Lean
 //! specification in `rinc/spec/wire` defines and proves.
 
+mod codec;
 mod crc32c;
+mod schema;
 
 #[cfg(test)]
 mod tests;

@@ -2,6 +2,7 @@
 //! (`lake exe rin-wire vectors`), read with std only.
 
 use super::ALGORITHM;
+use super::codec::{Limits, Weight};
 use super::crc32c::crc32c;
 
 /// The lines of vector file `name`, comments left out.
@@ -36,4 +37,130 @@ fn crc32c_matches_the_vectors() {
 #[test]
 fn crc32c_check_value() {
     assert_eq!(crc32c(b"123456789"), 0xE306_9283);
+}
+
+/// Bytes as lowercase hex, `-` for none.
+fn hex(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return "-".into();
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The synthetic schema the vectors are generated for, declared through
+/// the same macro as Rin's listing. It uses every constructor.
+mod synthetic {
+    use crate::wire::codec::{Bits32, Bool, Boxed, Char, Local, Nat, Opt, Seq, Span, Str, Sym, Table};
+    use crate::wire::schema::wire;
+
+    pub(super) mod model {
+        use std::ops::Range;
+        use std::sync::Arc;
+
+        #[derive(Debug, PartialEq)]
+        pub enum Item {
+            Leaf(u8),
+            Ch(char),
+            Sp(Range<usize>),
+            Word(&'static str),
+            Node(Box<Item>),
+            Many(Vec<Item>),
+            Pair { name: String, next: Option<Box<Item>> },
+            Unit,
+            Float(f32),
+            Flag(bool),
+            Big(u64),
+            Local(Range<usize>),
+            Pt(Point),
+            Words(Vec<String>),
+        }
+
+        #[derive(Debug, PartialEq)]
+        pub struct Point {
+            pub x: u16,
+            pub y: u16,
+        }
+
+        #[derive(Debug, PartialEq)]
+        pub struct Doc {
+            pub text: Arc<str>,
+            pub items: Vec<Item>,
+            pub tag: Option<u16>,
+        }
+    }
+
+    /// The table `words`.
+    pub(super) struct Words;
+
+    const WORDS: [&str; 3] = ["alpha", "beta", "gamma"];
+
+    impl Table for Words {
+        type T = &'static str;
+        const NAME: &'static str = "words";
+        const INDEX: u64 = 0;
+        fn names() -> Vec<&'static str> {
+            WORDS.to_vec()
+        }
+        fn get(i: u64) -> Option<&'static str> {
+            usize::try_from(i).ok().and_then(|i| WORDS.get(i).copied())
+        }
+        fn index(v: &&'static str) -> u64 {
+            WORDS.iter().position(|w| w == v).unwrap() as u64
+        }
+    }
+
+    wire! {
+        tables [Words];
+        root DocRoot for model::Doc { text: Text, items: Seq<Item>, tag: Opt<Nat<u16>> }
+        limits { nodes: 1000, depth: 32, alloc: 10000 }
+        enum Item for model::Item {
+            0 Leaf(n: Nat<u8>),
+            1 Ch(c: Char),
+            2 Sp(span: Span),
+            3 Word(word: Sym<Words>),
+            4 Node(item: Boxed<Item>),
+            5 Many(items: Seq<Item>),
+            6 Pair { name: Str, next: Opt<Boxed<Item>> },
+            7 Unit,
+            8 Float(f: Bits32),
+            9 Flag(b: Bool),
+            10 Big(n: Nat<u64>),
+            11 Local(span: Local),
+            12 Pt(p: Point),
+            13 Words(words: Seq<Str>),
+        }
+        struct Point for model::Point { x: Nat<u16>, y: Nat<u16> }
+    }
+}
+
+use synthetic::DocRoot;
+
+#[test]
+fn payloads_match_the_vectors() {
+    let mut cases = 0;
+    for l in vectors("payload.txt") {
+        match l.as_slice() {
+            [kind, n] if kind == "algorithm" => assert_eq!(*n, ALGORITHM.to_string()),
+            [kind, d] if kind == "descriptor" => assert_eq!(hex(&DocRoot::descriptor()), *d, "the descriptor"),
+            [kind, label, nodes, depth, alloc, payload, verdict @ ..] if kind == "case" => {
+                let limits = Limits {
+                    nodes: nodes.parse().unwrap(),
+                    depth: depth.parse().unwrap(),
+                    alloc: alloc.parse().unwrap(),
+                };
+                let bytes = unhex(payload);
+                let got = match DocRoot::decode(&bytes, limits, Weight::Spec) {
+                    Ok((doc, (nodes, alloc))) => {
+                        assert_eq!(hex(&DocRoot::encode(&doc)), *payload, "{label}: re-encoded");
+                        format!("ok {nodes} {alloc}")
+                    }
+                    Err(e) => format!("err {}", e.class()),
+                };
+                assert_eq!(got, verdict.join(" "), "{label}");
+                cases += 1;
+            }
+            _ => panic!("unreadable: {l:?}"),
+        }
+    }
+    assert!(cases > 150, "{cases} cases");
 }
