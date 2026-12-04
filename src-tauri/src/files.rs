@@ -291,7 +291,7 @@ compile_error!("O_NONBLOCK is not known for this target: add its value from the 
 /// On Unix the open doesn't wait, so a pipe put at `path` after it was
 /// checked is refused rather than waited on for a writer. A file reads
 /// the same without waiting.
-fn open_file(path: &Path) -> std::io::Result<(fs::File, fs::Metadata)> {
+pub fn open_file(path: &Path) -> std::io::Result<(fs::File, fs::Metadata)> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
