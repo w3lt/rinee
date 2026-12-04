@@ -178,34 +178,10 @@ pub fn newline(st: &State, soft: bool) -> Edit {
     let in_front_matter = doc.front_matter.as_ref().is_some_and(|f| f.span.start < caret && caret < f.span.end);
 
     let indent: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    if !in_front_matter && ctx == Some(Ctx::Table) {
+        return table_newline(buf, st, ls, &indent, soft);
+    }
     let insert = if in_front_matter || matches!(ctx, Some(Ctx::Code | Ctx::Math)) {
-        format!("\n{indent}")
-    } else if ctx == Some(Ctx::Table) {
-        let trimmed = line.trim();
-        // A cell can't hold a line break, so Shift+Enter in a row does
-        // nothing.
-        if soft && trimmed.starts_with('|') {
-            return buf.edit(st);
-        }
-        // Enter anywhere in a row adds a row below it rather than
-        // splitting it.
-        if !soft && trimmed.starts_with('|') {
-            let cols = row_cells(trimmed).max(1);
-            let row = format!("\n{indent}|{}", "  |".repeat(cols));
-            let mut end = ls + line.trim_end().len();
-            // On the header, the row goes below the delimiter row.
-            let next_start = line_end(src, caret) + 1;
-            if next_start <= src.len() {
-                let next_end = line_end(src, next_start);
-                let next = src[next_start..next_end].trim();
-                if next.contains('-') && next.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
-                    end = next_end;
-                }
-            }
-            let caret_at = end + indent.len() + 3;
-            buf.replace_with_selection(end..end, &row, Selection::caret(caret_at), EditKind::Other);
-            return buf.edit(st);
-        }
         format!("\n{indent}")
     } else if let Some(item) = list_line(line) {
         if !soft && line[item.content..].trim().is_empty() && caret >= ls + item.content {
@@ -245,6 +221,41 @@ pub fn newline(st: &State, soft: bool) -> Edit {
         "\n\n".to_owned()
     };
     buf.replace(sel.range(), &insert, EditKind::Other);
+    buf.edit(st)
+}
+
+/// Enter or Shift+Enter in a table, on the line at `ls`, indented by
+/// `indent`.
+fn table_newline(mut buf: Scratch, st: &State, ls: usize, indent: &str, soft: bool) -> Edit {
+    let sel = buf.selection();
+    let caret = sel.range().start;
+    let src = buf.text();
+    let line = &src[ls..line_end(src, caret)];
+    let trimmed = line.trim();
+    if !trimmed.starts_with('|') {
+        buf.replace(sel.range(), &format!("\n{indent}"), EditKind::Other);
+        return buf.edit(st);
+    }
+    // A cell can't hold a line break, so Shift+Enter in a row does
+    // nothing.
+    if soft {
+        return buf.edit(st);
+    }
+    // Enter anywhere in a row adds a row below it rather than splitting it.
+    let cols = row_cells(trimmed).max(1);
+    let row = format!("\n{indent}|{}", "  |".repeat(cols));
+    let mut end = ls + line.trim_end().len();
+    // On the header, the row goes below the delimiter row.
+    let next_start = line_end(src, caret) + 1;
+    if next_start <= src.len() {
+        let next_end = line_end(src, next_start);
+        let next = src[next_start..next_end].trim();
+        if next.contains('-') && next.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
+            end = next_end;
+        }
+    }
+    let caret_at = end + indent.len() + 3;
+    buf.replace_with_selection(end..end, &row, Selection::caret(caret_at), EditKind::Other);
     buf.edit(st)
 }
 
