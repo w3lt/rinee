@@ -1,4 +1,4 @@
-import RinWire.Schema
+module
 
 /-!
 # CRC-32C, as computed (design §13)
@@ -9,6 +9,8 @@ bitwise shift register, and the table-driven one Rust implements. C1
 (`RinWire.Crc32c`, with Mathlib) proves them equal to each other and to
 the remainder modulo the generator.
 -/
+
+@[expose] public section
 
 namespace RinWire
 
@@ -23,16 +25,18 @@ def crcByte (c : Nat) (b : UInt8) : Nat :=
   (Nat.repeat crcBit 8) (c ^^^ b.toNat)
 
 /-- CRC-32C, bit by bit. -/
-def crc32cBits (bs : Bytes) : Nat := bs.foldl crcByte 0xFFFFFFFF ^^^ 0xFFFFFFFF
+def crc32cBits (bs : List UInt8) : Nat := bs.foldl crcByte 0xFFFFFFFF ^^^ 0xFFFFFFFF
 
 /-- The table: entry `i` is `i` run through eight bits of the register. -/
-def crcTable : Array Nat := (List.range 256).toArray.map (Nat.repeat crcBit 8)
+def crcTable : List Nat := (List.range 256).map (Nat.repeat crcBit 8)
 
 /-- One byte through the table. -/
 def crcByteTable (c : Nat) (b : UInt8) : Nat :=
-  c / 256 ^^^ crcTable[(c ^^^ b.toNat) % 256]!
+  c / 256 ^^^ crcTable.getD ((c ^^^ b.toNat) % 256) 0
 
 /-- CRC-32C, table-driven: the algorithm Rust implements. -/
-def crc32c (bs : Bytes) : Nat := bs.foldl crcByteTable 0xFFFFFFFF ^^^ 0xFFFFFFFF
+def crc32c (bs : List UInt8) : Nat := bs.foldl crcByteTable 0xFFFFFFFF ^^^ 0xFFFFFFFF
 
 end RinWire
+
+end
