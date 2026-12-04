@@ -274,6 +274,12 @@ def decodeValue : Nat → Ty → M Val
     pure v
 
 
+/-- The parts after the root text, if `t` is a root type: a `prod` whose
+first part is `str`. -/
+def rootShape : Ty → Option (List Ty)
+  | .prod (.str :: us) => some us
+  | _ => none
+
 /-- The root value, nested at most `d` deep: a `prod` whose first part is
 the root text, which the spans of the other parts refer to. -/
 def decodeRoot : Nat → M Val
@@ -281,8 +287,8 @@ def decodeRoot : Nat → M Val
   | d + 1 => do
     chargeNodes 1
     let c ← ctx
-    match c.schema.root with
-    | .prod (.str :: us) => do
+    match rootShape c.schema.root with
+    | some us => do
       let t ← decodeValue d .str
       match t with
       | .str txt => do
@@ -290,7 +296,7 @@ def decodeRoot : Nat → M Val
         build 1 0
         pure (.prod (t :: vs))
       | _ => fail .badRoot
-    | _ => fail .badRoot
+    | none => fail .badRoot
 
 /-- The context a payload is decoded in: the schema's own limits, the
 weight `w`, no root text yet. -/
