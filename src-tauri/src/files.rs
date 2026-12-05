@@ -196,16 +196,21 @@ pub fn modified_ms(path: &Path) -> Option<u64> {
     Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
 }
 
-/// Writes a file atomically: a crash mid-write never leaves it truncated.
-/// A file made read-only is left alone, and one replaced keeps its
-/// permissions. Through a symbolic link it writes the file linked to, and
-/// the link stays.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+/// Writes a document the user saves, as [`write_atomic`] does, but through
+/// a symbolic link: the file linked to is written, and the link stays.
+pub fn write_document(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let linked = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
     let target = if linked { fs::canonicalize(path).ok() } else { None };
-    let path = target.as_deref().unwrap_or(path);
+    write_atomic(target.as_deref().unwrap_or(path), bytes)
+}
+
+/// Writes a file atomically: a crash mid-write never leaves it truncated.
+/// A file made read-only is left alone, and one replaced keeps its
+/// permissions. A symbolic link in its place is replaced, not written
+/// through, so a link planted where a file is exported can't redirect it.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path.file_name().ok_or("Invalid file name")?.to_string_lossy();
-    let old = fs::metadata(path).ok();
+    let old = fs::symlink_metadata(path).ok().filter(|m| !m.file_type().is_symlink());
     if old.as_ref().is_some_and(|m| m.permissions().readonly()) {
         return Err(format!("Cannot save {}: the file is read-only. Save As saves a copy.", path.display()));
     }
@@ -674,17 +679,38 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn atomic_write_goes_through_symbolic_links() {
+    fn a_document_is_written_through_symbolic_links() {
         let d = temp_dir("link");
         fs::create_dir_all(d.join("real")).unwrap();
         let real = d.join("real/notes.rin");
         fs::write(&real, "old").unwrap();
         let link = d.join("notes.rin");
         std::os::unix::fs::symlink("real/notes.rin", &link).unwrap();
-        write_atomic(&link, b"new").unwrap();
+        write_document(&link, b"new").unwrap();
         assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link was replaced");
         assert_eq!(fs::read_to_string(&real).unwrap(), "new");
         assert_eq!(fs::read_dir(d.join("real")).unwrap().count(), 1, "temp file left behind");
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_replaces_a_symbolic_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp_dir("export-link");
+        fs::create_dir_all(d.join("doc")).unwrap();
+        let other = d.join("authorized_keys");
+        fs::write(&other, "keep").unwrap();
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o444)).unwrap();
+        // Where the export goes, a link planted beside the document.
+        let out = d.join("doc/report.pdf");
+        std::os::unix::fs::symlink("../authorized_keys", &out).unwrap();
+        write_atomic(&out, b"%PDF").unwrap();
+        assert_eq!(fs::read_to_string(&other).unwrap(), "keep");
+        assert!(fs::symlink_metadata(&out).unwrap().is_file(), "the link was kept");
+        assert_eq!(fs::read(&out).unwrap(), b"%PDF");
+        assert_eq!(fs::read_dir(d.join("doc")).unwrap().count(), 1, "temp file left behind");
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o644)).unwrap();
         fs::remove_dir_all(d).ok();
     }
 

@@ -67,7 +67,7 @@ fn write_file(path: String, text: String, expected_modified: Option<u64>) -> Res
     {
         return Err(CHANGED_ON_DISK.to_owned());
     }
-    files::write_atomic(path, text.as_bytes())?;
+    files::write_document(path, text.as_bytes())?;
     Ok(files::modified_ms(path))
 }
 
