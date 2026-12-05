@@ -43,9 +43,11 @@ fn squash(name: &str) -> String {
     name.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
 }
 
-/// The files at `paths`, read one at a time as they are needed.
+/// The files at `paths`, read one at a time as they are needed: only
+/// files, so a font linked to a device such as /dev/zero, or a pipe, beside
+/// a document isn't read without end.
 fn read(paths: impl IntoIterator<Item = PathBuf>) -> impl Iterator<Item = Arc<Vec<u8>>> {
-    paths.into_iter().filter_map(|p| std::fs::read(p).ok()).map(Arc::new)
+    paths.into_iter().filter(|p| p.is_file()).filter_map(|p| std::fs::read(p).ok()).map(Arc::new)
 }
 
 /// The TrueType and OpenType fonts and collections in `dir` and the
@@ -103,6 +105,20 @@ mod tests {
         std::fs::create_dir_all(root.join("fonts/more")).unwrap();
         let mono = include_bytes!("../../rinpdf/fonts/NotoSansMono-Regular.ttf");
         std::fs::write(root.join("fonts/more/Mono.TTF"), mono).unwrap();
+        let family = find(&root, "noto sans mono").unwrap();
+        assert_eq!(family.regular.map(|f| f.data.len()), Some(mono.len()));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_font_linked_to_a_device_is_not_read() {
+        let root = std::env::temp_dir().join(format!("rinee-fonts-device-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("fonts")).unwrap();
+        // Read first, in name order: without end, were it read.
+        std::os::unix::fs::symlink("/dev/zero", root.join("fonts/A.ttf")).unwrap();
+        let mono = include_bytes!("../../rinpdf/fonts/NotoSansMono-Regular.ttf");
+        std::fs::write(root.join("fonts/Mono.ttf"), mono).unwrap();
         let family = find(&root, "noto sans mono").unwrap();
         assert_eq!(family.regular.map(|f| f.data.len()), Some(mono.len()));
         std::fs::remove_dir_all(root).ok();
