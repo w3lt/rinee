@@ -1,14 +1,14 @@
 //! Reading and writing documents and loading images for the editor.
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Documents larger than this are not opened: no hand-written document is
 /// near it, and the editor would hang on one.
 const MAX_DOCUMENT_BYTES: u64 = 20 * 1024 * 1024;
 
-/// Images larger than this are not shown inline in the editor.
+/// Images larger than this are neither shown nor exported.
 const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 
 /// Whether `path` names a Rin document, the only kind rinee opens and
@@ -276,13 +276,21 @@ pub fn image_src(doc_path: Option<&str>, url: &str) -> Result<String, String> {
         return Ok(url.to_owned());
     }
     let path = own_file(&document_root(doc_path), url)?;
-    let meta = fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if meta.len() > MAX_IMAGE_BYTES {
-        return Err(format!("{} is too large to preview", path.display()));
-    }
     let mime = mime_for(&path).ok_or_else(|| format!("{} is not a supported image", path.display()))?;
-    let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(format!("data:{mime};base64,{}", base64(&bytes)))
+    Ok(format!("data:{mime};base64,{}", base64(&read_image(&path)?)))
+}
+
+/// The bytes of the image file `path`, read no further than
+/// [`MAX_IMAGE_BYTES`]: an error if it holds more.
+pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err(format!("{} is too large", path.display()));
+    }
+    Ok(bytes)
 }
 
 /// The file of its own that a document in `root` names by the local
@@ -745,6 +753,20 @@ mod tests {
             assert!(err.ends_with("is not a file in the document's folder"), "{url}: {err}");
             assert!(image_src(root.join("a.rin").to_str(), url).is_err(), "{url}");
         }
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn images_are_read_up_to_the_limit() {
+        let d = temp_dir("big-image");
+        let p = d.join("a.png");
+        let f = fs::File::create(&p).unwrap();
+        f.set_len(MAX_IMAGE_BYTES).unwrap();
+        assert_eq!(read_image(&p).unwrap().len() as u64, MAX_IMAGE_BYTES);
+        f.set_len(MAX_IMAGE_BYTES + 1).unwrap();
+        let err = read_image(&p).unwrap_err();
+        assert!(err.ends_with("a.png is too large"), "{err}");
+        assert!(image_src(d.join("doc.rin").to_str(), "a.png").unwrap_err().ends_with("a.png is too large"));
         fs::remove_dir_all(d).ok();
     }
 

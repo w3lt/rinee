@@ -11,10 +11,11 @@ pub struct Beside<'a> {
 }
 
 impl PdfResources for Beside<'_> {
-    /// The document's own file a local image URL names; web images are not
-    /// fetched, and files outside the document's folder are not read.
+    /// The document's own file a local image URL names, as large as the
+    /// editor shows; web images are not fetched, and files outside the
+    /// document's folder are not read.
     fn image(&self, url: &str) -> Option<Vec<u8>> {
-        std::fs::read(crate::files::own_file(self.root, url).ok()?).ok()
+        crate::files::read_image(&crate::files::own_file(self.root, url).ok()?).ok()
     }
 
     fn font(&self, family: &str) -> Option<Family> {
