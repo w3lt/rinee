@@ -1970,7 +1970,14 @@ impl Resources for Lookup<'_> {
         within.find(|d| d.span.end <= span.end).map(ToString::to_string)
     }
 
+    /// The document's own images, from the backend, and `data:` URLs as
+    /// they are. Images from the web aren't fetched, nor files outside the
+    /// document's folder: the check reports them.
     fn image_src(&self, url: &str) -> Option<String> {
+        if url.starts_with("data:") {
+            return Some(url.to_owned());
+        }
+        rinee_core::rin::own_path(url)?;
         let key = (self.context, url.to_owned());
         match self.images.get(&key) {
             Some(Res::Ready(src)) => Some(src.clone()),

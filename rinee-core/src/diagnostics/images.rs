@@ -37,7 +37,7 @@ pub(super) fn check(doc: &Document, out: &mut Vec<Diagnostic>) {
             );
         } else if remote(url) {
             out.push(
-                Diagnostic::error(at, "the PDF doesn't fetch images from the web")
+                Diagnostic::error(at, "rinee doesn't fetch images from the web")
                     .help("save the image beside the document and give its path"),
             );
         } else if crate::rin::own_path(url).is_none() {
@@ -87,7 +87,7 @@ mod tests {
             found("Text ![a](a.png) here.\n\n![W](https://e.x/w.png)\n\n![S](s.svg)"),
             [
                 "the PDF draws an image only alone in its paragraph, as a figure",
-                "the PDF doesn't fetch images from the web",
+                "rinee doesn't fetch images from the web",
                 "the PDF draws PNG and JPEG images",
             ]
         );

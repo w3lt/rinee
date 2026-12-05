@@ -284,12 +284,9 @@ pub fn document_root(doc_path: Option<&str>) -> PathBuf {
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir()))
 }
 
-/// A URL the webview can display for an image referenced by a document:
-/// web URLs pass through, its own files become data URLs.
+/// A data URL the webview can display for an image file of the document's
+/// own; images from the web are not fetched.
 pub fn image_src(doc_path: Option<&str>, url: &str) -> Result<String, String> {
-    if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("data:") {
-        return Ok(url.to_owned());
-    }
     let path = own_file(&document_root(doc_path), url)?;
     let mime = mime_for(&path).ok_or_else(|| format!("{} is not a supported image", path.display()))?;
     Ok(format!("data:{mime};base64,{}", base64(&read_image(&path)?)))
@@ -788,7 +785,9 @@ mod tests {
         assert!(src.starts_with("data:image/svg+xml;base64,"));
         let missing = image_src(doc.to_str(), "missing.png").unwrap_err();
         assert!(missing.ends_with("missing.png was not found"), "{missing}");
-        assert_eq!(image_src(None, "https://x.y/a.png").unwrap(), "https://x.y/a.png");
+        for url in ["https://x.y/a.png", "http://192.168.1.1/a.png"] {
+            assert!(image_src(doc.to_str(), url).is_err(), "{url}");
+        }
         fs::remove_dir_all(d).ok();
     }
 
