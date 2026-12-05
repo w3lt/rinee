@@ -257,6 +257,26 @@ fn the_deepest_documents_fit_the_depth_limit_twice() {
     assert!(deepest > 1200 && 2 * deepest <= limit, "{deepest}");
 }
 
+/// Citations in `@format(…)` text, each with styles and a formula around
+/// the next, are errors that add no depth: text and arguments don't nest
+/// in turn.
+#[test]
+fn citations_in_formatted_text_fit_the_depth_limit_twice() {
+    let n = crate::MAX_NESTING;
+    let formula = format!("${}x{}$", "@sqrt(".repeat(n), ")".repeat(n));
+    let styles =
+        |inner: &str| format!("{}{inner}{}", "**a *b ~~c ==d [e ".repeat(n / 5), "](u) d== c~~ b* a**".repeat(n / 5));
+    let mut cited = formula.clone();
+    for _ in 0..n {
+        cited = format!("@cite(a, page=@format({}))", styles(&format!("{cited} {formula}")));
+    }
+    let text = format!("@source(a, type=book, title=\"A\")\n\n{}{}\n", "> ".repeat(n), styles(&cited));
+    let nests = |d: &crate::Diagnostic| d.is_error() && d.message.contains(&format!("at most {n} deep"));
+    assert!(crate::analyze(text.as_str()).diagnostics().iter().any(nests));
+    let limit = super::listing::AnalysisRoot::LIMITS.depth;
+    assert!(2 * depth_needed(&text) <= limit, "{}", depth_needed(&text));
+}
+
 /// The deepest payloads the depth limit admits, far deeper than `analyze`
 /// nests, decode, validate, compare and drop on a 4 MiB stack in a debug
 /// build (they need 3; a release build, under 1), and one level deeper is

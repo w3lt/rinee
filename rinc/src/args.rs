@@ -332,7 +332,7 @@ impl P<'_> {
                 return Err(Diagnostic::error(start..open + 1, "`@format(` isn't closed"));
             };
             let (inlines, diagnostics) =
-                crate::inline::parse_in(self.t, std::slice::from_ref(&(open + 1..close)), self.depth + 1);
+                crate::inline::parse_in(self.t, std::slice::from_ref(&(open + 1..close)), true);
             self.diagnostics.extend(diagnostics);
             self.pos = close + 1;
             return Ok(ValueKind::Format(inlines));
