@@ -11,12 +11,10 @@ pub struct Beside<'a> {
 }
 
 impl PdfResources for Beside<'_> {
-    /// The file a local image URL names; web images are not fetched.
+    /// The document's own file a local image URL names; web images are not
+    /// fetched, and files outside the document's folder are not read.
     fn image(&self, url: &str) -> Option<Vec<u8>> {
-        if url.contains("://") {
-            return None;
-        }
-        std::fs::read(self.root.join(rinee_core::rin::local_path(url))).ok()
+        std::fs::read(crate::files::own_file(self.root, url).ok()?).ok()
     }
 
     fn font(&self, family: &str) -> Option<Family> {

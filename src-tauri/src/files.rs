@@ -270,25 +270,37 @@ pub fn document_root(doc_path: Option<&str>) -> PathBuf {
 }
 
 /// A URL the webview can display for an image referenced by a document:
-/// web URLs pass through, local files become data URLs.
+/// web URLs pass through, its own files become data URLs.
 pub fn image_src(doc_path: Option<&str>, url: &str) -> Result<String, String> {
     if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("data:") {
         return Ok(url.to_owned());
     }
-    let local = url.strip_prefix("file://").unwrap_or(url);
-    let local = percent_decode(local);
-    let path = Path::new(&local);
-    let path = if path.is_absolute() { path.to_path_buf() } else { document_root(doc_path).join(path) };
-    let meta = fs::metadata(&path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => format!("{} was not found", path.display()),
-        _ => format!("{}: {e}", path.display()),
-    })?;
+    let path = own_file(&document_root(doc_path), url)?;
+    let meta = fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     if meta.len() > MAX_IMAGE_BYTES {
         return Err(format!("{} is too large to preview", path.display()));
     }
     let mime = mime_for(&path).ok_or_else(|| format!("{} is not a supported image", path.display()))?;
     let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(format!("data:{mime};base64,{}", base64(&bytes)))
+}
+
+/// The file of its own that a document in `root` names by the local
+/// address `url` (see [`rinee_core::rin::own_path`]), its links followed.
+/// Nothing outside the folder is touched for an address that leaves it,
+/// and a link that leads out of it, or to anything but a file, is refused.
+pub fn own_file(root: &Path, url: &str) -> Result<PathBuf, String> {
+    let outside = |shown: &dyn std::fmt::Display| format!("{shown} is not a file in the document's folder");
+    let path = root.join(rinee_core::rin::own_path(url).ok_or_else(|| outside(&url))?);
+    let resolved = fs::canonicalize(&path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("{} was not found", path.display()),
+        _ => format!("{}: {e}", path.display()),
+    })?;
+    let root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    if !resolved.starts_with(&root) || !resolved.is_file() {
+        return Err(outside(&path.display()));
+    }
+    Ok(resolved)
 }
 
 /// Where pasted and dropped images are stored, next to the document.
@@ -407,25 +419,6 @@ fn mime_for(path: &Path) -> Option<&'static str> {
         "webp" => "image/webp",
         _ => return None,
     })
-}
-
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok())
-        {
-            out.push(v);
-            i += 3;
-            continue;
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
 }
 
 fn base64(data: &[u8]) -> String {
@@ -610,15 +603,6 @@ mod tests {
     }
 
     #[test]
-    fn percent_decoding() {
-        assert_eq!(percent_decode("a%20b%2Fc"), "a b/c");
-        assert_eq!(percent_decode("%E4%B8%96"), "世");
-        assert_eq!(percent_decode("100%"), "100%");
-        assert_eq!(percent_decode("%世界"), "%世界");
-        assert_eq!(percent_decode("%zz"), "%zz");
-    }
-
-    #[test]
     fn base64_matches_rfc4648() {
         for (input, expected) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
             assert_eq!(base64(input.as_bytes()), expected);
@@ -744,6 +728,43 @@ mod tests {
         let missing = image_src(doc.to_str(), "missing.png").unwrap_err();
         assert!(missing.ends_with("missing.png was not found"), "{missing}");
         assert_eq!(image_src(None, "https://x.y/a.png").unwrap(), "https://x.y/a.png");
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn images_are_files_in_the_documents_folder() {
+        let d = temp_dir("own");
+        fs::create_dir_all(d.join("doc/assets")).unwrap();
+        fs::write(d.join("secret.png"), "outside").unwrap();
+        fs::write(d.join("doc/assets/a.png"), "inside").unwrap();
+        let root = d.join("doc");
+        assert!(own_file(&root, "assets/a.png").unwrap().ends_with("doc/assets/a.png"));
+        let abs = d.join("secret.png");
+        for url in ["../secret.png", "assets/../../secret.png", abs.to_str().unwrap(), "//host/share/a.png"] {
+            let err = own_file(&root, url).unwrap_err();
+            assert!(err.ends_with("is not a file in the document's folder"), "{url}: {err}");
+            assert!(image_src(root.join("a.rin").to_str(), url).is_err(), "{url}");
+        }
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_out_of_the_documents_folder_are_not_followed() {
+        let d = temp_dir("own-links");
+        fs::create_dir_all(d.join("doc/assets")).unwrap();
+        fs::write(d.join("secret.png"), "outside").unwrap();
+        fs::write(d.join("doc/assets/a.png"), "inside").unwrap();
+        let root = d.join("doc");
+        std::os::unix::fs::symlink("assets/a.png", root.join("in.png")).unwrap();
+        std::os::unix::fs::symlink("../secret.png", root.join("out.png")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", root.join("zero.png")).unwrap();
+        std::os::unix::fs::symlink("..", root.join("up")).unwrap();
+        assert!(own_file(&root, "in.png").unwrap().ends_with("doc/assets/a.png"));
+        for url in ["out.png", "zero.png", "up/secret.png", "assets"] {
+            let err = own_file(&root, url).unwrap_err();
+            assert!(err.ends_with("is not a file in the document's folder"), "{url}: {err}");
+        }
         fs::remove_dir_all(d).ok();
     }
 }
