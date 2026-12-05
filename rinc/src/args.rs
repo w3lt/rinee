@@ -44,7 +44,7 @@ pub fn parse(text: &str, open: usize, grouped: bool) -> Parsed {
 }
 
 /// `parse`, for arguments `depth` lists and calls deep.
-fn parse_in(text: &str, open: usize, grouped: bool, depth: usize) -> Parsed {
+pub(crate) fn parse_in(text: &str, open: usize, grouped: bool, depth: usize) -> Parsed {
     let mut p = P { t: text, pos: open + 1, diagnostics: Vec::new(), depth, ended: None };
     let mut groups: Vec<Vec<Arg>> = Vec::new();
     let mut unclosed = None;
@@ -331,7 +331,8 @@ impl P<'_> {
             let Some(close) = format_close(self.t, open) else {
                 return Err(Diagnostic::error(start..open + 1, "`@format(` isn't closed"));
             };
-            let (inlines, diagnostics) = crate::inline::parse(self.t, std::slice::from_ref(&(open + 1..close)));
+            let (inlines, diagnostics) =
+                crate::inline::parse_in(self.t, std::slice::from_ref(&(open + 1..close)), self.depth + 1);
             self.diagnostics.extend(diagnostics);
             self.pos = close + 1;
             return Ok(ValueKind::Format(inlines));

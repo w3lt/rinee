@@ -60,6 +60,11 @@ fn values(n: usize) -> String {
     format!("{}x{}", "[".repeat(n), "]".repeat(n))
 }
 
+/// Citations `n` deep, each in the text of the one around it.
+fn citations(n: usize) -> String {
+    format!("{}x{}", "@cite(a, note=@format(".repeat(n), "))".repeat(n))
+}
+
 /// What the editor does with `src`: parse it, check it, draw it.
 fn edit(src: &str) -> Vec<rinee_core::Diagnostic> {
     let analysis = rinc::analyze(src);
@@ -110,6 +115,7 @@ fn too_deep(n: usize) -> Vec<String> {
         format!("$$\n{}\n$$", formula(n)),
         format!("@source(a, type=book, title=\"A\", note={})\n\nx", values(n)),
         format!("@source(a, type=book, title=\"A\")\n\nx @cite(a, page={})", values(n)),
+        format!("@source(a, type=book, title=\"A\")\n\nx {}", citations(n)),
         blocks(n, &styles(n, &format!("${}$", formula(n)))),
     ]
 }
