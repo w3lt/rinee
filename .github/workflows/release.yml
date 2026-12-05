@@ -63,9 +63,12 @@ jobs:
           rustup toolchain install stable --profile minimal --target "$TARGET",wasm32-unknown-unknown
           rustup default stable
 
+      # Checked against its digest: a release's files can be replaced.
       - name: Install trunk
         run: |
-          curl --proto "=https" -fsSL --retry 5 --retry-all-errors https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-aarch64-apple-darwin.tar.gz | tar -xz -C "$RUNNER_TEMP"
+          curl --proto "=https" -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/trunk.tar.gz" https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-aarch64-apple-darwin.tar.gz
+          echo "84238ecc7def5ece23c257a392789ead196121adf4e1e7c25302a3d9c475275a  $RUNNER_TEMP/trunk.tar.gz" | shasum -a 256 --check
+          tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
       # There is no Developer ID to sign with, so the bundle is signed ad hoc.
@@ -109,9 +112,11 @@ jobs:
           rustup toolchain install stable --profile minimal --target "$TARGET",wasm32-unknown-unknown
           rustup default stable
 
+      # Checked against its digest: a release's files can be replaced.
       - name: Install trunk
         run: |
           curl --proto "=https" -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/trunk.zip" https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-pc-windows-msvc.zip
+          echo "d8bb35a396c6bc3df97ce108b945cb4b2f15f71b8be0972efd48b5e02664bcef  $RUNNER_TEMP/trunk.zip" | sha256sum --check
           unzip -o "$RUNNER_TEMP/trunk.zip" -d "$RUNNER_TEMP/trunk"
           echo "$RUNNER_TEMP/trunk" >> "$GITHUB_PATH"
 
