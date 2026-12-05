@@ -39,6 +39,20 @@ pub fn local_path(url: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| url.to_owned())
 }
 
+/// The path, relative to the document's folder, of the file of its own a
+/// local address names, decoded as [`local_path`]: `None` unless the path
+/// stays in that folder. It can't start with `/` or `\`, go up with `..`
+/// or name a drive or a stream with `:`, so a document shows and exports
+/// only files it comes with, and never reaches a network share.
+pub fn own_path(url: &str) -> Option<String> {
+    let path = local_path(url);
+    let inside = !path.is_empty()
+        && !path.starts_with(['/', '\\'])
+        && !path.contains(':')
+        && path.split(['/', '\\']).all(|part| part != "..");
+    inside.then_some(path)
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -56,5 +70,30 @@ mod tests {
         let doc = analysis.document();
         let BlockKind::Figure { image, .. } = &doc.blocks[0].kind else { panic!("{doc:?}") };
         assert!(matches!(&image.kind, InlineKind::Image { url, .. } if local_path(url) == "a (b).png"));
+    }
+
+    #[test]
+    fn own_paths_stay_in_the_documents_folder() {
+        for url in ["a.png", "assets/a%20b.png", "./a.png", "a..b/c.png", "assets\\a.png"] {
+            assert!(own_path(url).is_some(), "{url}");
+        }
+        let outside = [
+            "",
+            "/Users/me/a.png",
+            "../a.png",
+            "assets/../../a.png",
+            "%2E%2E/a.png",
+            "a\\..\\..\\b.png",
+            "//host/share/a.png",
+            "\\\\host\\share\\a.png",
+            "%5C%5Chost/share/a.png",
+            "C:\\a.png",
+            "C:a.png",
+            "file:///a.png",
+            "a.png:stream",
+        ];
+        for url in outside {
+            assert_eq!(own_path(url), None, "{url}");
+        }
     }
 }

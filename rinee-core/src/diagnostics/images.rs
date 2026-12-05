@@ -40,6 +40,11 @@ pub(super) fn check(doc: &Document, out: &mut Vec<Diagnostic>) {
                 Diagnostic::error(at, "the PDF doesn't fetch images from the web")
                     .help("save the image beside the document and give its path"),
             );
+        } else if crate::rin::own_path(url).is_none() {
+            out.push(
+                Diagnostic::error(at, "an image is a file in the document's folder")
+                    .help("give its path from the document, as `assets/photo.png`: no `/` first, `..` or `:`"),
+            );
         } else if !super::figure_is_drawable(url) {
             out.push(Diagnostic::error(at, "the PDF draws PNG and JPEG images").help("save the image as PNG or JPEG"));
         }
@@ -86,5 +91,12 @@ mod tests {
                 "the PDF draws PNG and JPEG images",
             ]
         );
+    }
+
+    #[test]
+    fn a_figure_is_a_file_in_the_documents_folder() {
+        let outside = "an image is a file in the document's folder";
+        assert_eq!(found("![A](/Users/me/a.png)\n\n![B](../b.png)\n\n![C](//host/share/c.png)"), [outside; 3]);
+        assert!(found("![A](assets/a.png)").is_empty());
     }
 }
