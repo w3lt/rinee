@@ -312,21 +312,49 @@ pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// The file of its own that a document in `root` names by the local
-/// address `url` (see [`rinee_core::rin::own_path`]), its links followed.
-/// Nothing outside the folder is touched for an address that leaves it,
-/// and a link that leads out of it, or to anything but a file, is refused.
+/// address `url` (see [`rinee_core::rin::own_path`]). Its links are read
+/// one at a time and none is followed out of the folder: one that leads
+/// out of it, or names an absolute path, a drive or a share, is refused
+/// before anything there is touched, as is anything but a file.
 pub fn own_file(root: &Path, url: &str) -> Result<PathBuf, String> {
-    let outside = |shown: &dyn std::fmt::Display| format!("{shown} is not a file in the document's folder");
-    let path = root.join(rinee_core::rin::own_path(url).ok_or_else(|| outside(&url))?);
-    let resolved = fs::canonicalize(&path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => format!("{} was not found", path.display()),
-        _ => format!("{}: {e}", path.display()),
-    })?;
+    use std::path::Component;
+    let outside = || format!("{url} is not a file in the document's folder");
+    let rel = rinee_core::rin::own_path(url).ok_or_else(outside)?;
+    let shown = root.join(&rel);
     let root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
-    if !resolved.starts_with(&root) || !resolved.is_file() {
-        return Err(outside(&path.display()));
+    let parts = |p: &Path| p.components().rev().map(|c| PathBuf::from(c.as_os_str())).collect::<Vec<_>>();
+    // What is left to walk, its next part last.
+    let mut left = parts(Path::new(&rel));
+    let mut path = root.clone();
+    let mut links = 0;
+    while let Some(part) = left.pop() {
+        match part.components().next() {
+            Some(Component::Normal(name)) => path.push(name),
+            Some(Component::ParentDir) => _ = path.pop(),
+            Some(Component::CurDir) | None => continue,
+            Some(Component::RootDir | Component::Prefix(_)) => return Err(outside()),
+        }
+        if !path.starts_with(&root) {
+            return Err(outside());
+        }
+        let meta = fs::symlink_metadata(&path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => format!("{} was not found", shown.display()),
+            _ => format!("{}: {e}", shown.display()),
+        })?;
+        if meta.file_type().is_symlink() {
+            links += 1;
+            let target = fs::read_link(&path).map_err(|e| format!("{}: {e}", shown.display()))?;
+            if links > 32 || target.has_root() || target.components().any(|c| matches!(c, Component::Prefix(_))) {
+                return Err(outside());
+            }
+            path.pop();
+            left.extend(parts(&target));
+        }
     }
-    Ok(resolved)
+    if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+        return Err(outside());
+    }
+    Ok(path)
 }
 
 /// Where pasted and dropped images are stored, next to the document.
@@ -866,7 +894,11 @@ mod tests {
         std::os::unix::fs::symlink("assets/blob", root.join("photo.png")).unwrap();
         let src = image_src(root.join("a.rin").to_str(), "photo.png").unwrap();
         assert!(src.starts_with("data:image/png;base64,"), "{src}");
-        for url in ["out.png", "zero.png", "up/secret.png", "assets"] {
+        // Refused by what the link says, before anything it names is touched.
+        std::os::unix::fs::symlink("//host/share/a.png", root.join("share.png")).unwrap();
+        std::os::unix::fs::symlink("/no/such/folder/a.png", root.join("absolute.png")).unwrap();
+        std::os::unix::fs::symlink("loop.png", root.join("loop.png")).unwrap();
+        for url in ["out.png", "zero.png", "up/secret.png", "assets", "share.png", "absolute.png", "loop.png"] {
             let err = own_file(&root, url).unwrap_err();
             assert!(err.ends_with("is not a file in the document's folder"), "{url}: {err}");
         }
