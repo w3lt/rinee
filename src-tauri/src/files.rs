@@ -218,16 +218,16 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     };
     let mut tmp = None;
     let result = (|| {
-        let (made, mut f) = match new_beside(path, &name) {
+        let (made, mut f) = match new_beside(path, &name, old.is_some()) {
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && old.is_some() => return in_place(),
             made => made?,
         };
         let made = tmp.insert(made);
-        f.write_all(bytes)?;
-        f.sync_all()?;
         if let Some(old) = &old {
             fs::set_permissions(&*made, old.permissions())?;
         }
+        f.write_all(bytes)?;
+        f.sync_all()?;
         fs::rename(&*made, path)
     })();
     result.map_err(|e| {
@@ -241,16 +241,26 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// A new, hidden file beside `path`, whose name is `name`, for its next
 /// contents. Its name can't be foreseen, and it must not exist yet, so
 /// nothing put there before, such as a link to another file, is written
-/// through.
-fn new_beside(path: &Path, name: &str) -> std::io::Result<(PathBuf, fs::File)> {
+/// through. One `replacing` a file is made readable by its owner alone,
+/// until it takes that file's permissions, so nobody can open it who
+/// couldn't open the file.
+fn new_beside(path: &Path, name: &str, replacing: bool) -> std::io::Result<(PathBuf, fs::File)> {
     use std::hash::{BuildHasher, Hasher};
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if replacing {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = replacing;
     let mut taken = None;
     for attempt in 0..16u32 {
         // Seeded at random for each process, and differently each time.
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
         h.write_u32(attempt);
         let tmp = path.with_file_name(format!(".{name}.{:016x}.rinee-tmp", h.finish()));
-        match fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+        match options.open(&tmp) {
             Ok(f) => return Ok((tmp, f)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => taken = Some(e),
             Err(e) => return Err(e),
@@ -723,6 +733,23 @@ mod tests {
         written.unwrap();
         assert_eq!(fs::read_to_string(&p).unwrap(), "in place");
         assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "temp file left behind");
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_file_stays_private_while_saved() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp_dir("private");
+        let p = d.join("private.rin");
+        fs::write(&p, "old").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+        let (tmp, _) = new_beside(&p, "private.rin", true).unwrap();
+        assert_eq!(fs::metadata(&tmp).unwrap().permissions().mode() & 0o777, 0o600);
+        fs::remove_file(tmp).unwrap();
+        write_atomic(&p, b"new").unwrap();
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read_to_string(&p).unwrap(), "new");
         fs::remove_dir_all(d).ok();
     }
 
