@@ -1,24 +1,25 @@
 //! What the PDF takes from beside the document: its images (PNG and
 //! JPEG) and the font its front matter names.
 
-use std::path::Path;
-
 use rinee_core::pdf::{Family, PdfResources};
 
-/// The files beside a document in `root`.
+use crate::files;
+
+/// The files beside the document at `doc_path`, if it is saved.
 pub struct Beside<'a> {
-    pub root: &'a Path,
+    pub doc_path: Option<&'a str>,
 }
 
 impl PdfResources for Beside<'_> {
     /// The document's own file a local image URL names, as large as the
     /// editor shows; web images are not fetched, and files outside the
-    /// document's folder are not read.
+    /// document's folder, or of a document not saved, are not read.
     fn image(&self, url: &str) -> Option<Vec<u8>> {
-        crate::files::read_image(&crate::files::own_file(self.root, url).ok()?).ok()
+        let root = files::document_folder(self.doc_path)?;
+        files::read_image(&files::own_file(root, url).ok()?).ok()
     }
 
     fn font(&self, family: &str) -> Option<Family> {
-        crate::fonts::find(self.root, family)
+        crate::fonts::find(&files::document_root(self.doc_path), family)
     }
 }

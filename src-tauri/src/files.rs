@@ -276,18 +276,22 @@ fn new_beside(path: &Path, name: &str, replacing: bool) -> std::io::Result<(Path
 
 /// The folder relative paths in a document resolve against.
 pub fn document_root(doc_path: Option<&str>) -> PathBuf {
-    doc_path
-        .map(Path::new)
-        .and_then(Path::parent)
-        .filter(|p| !p.as_os_str().is_empty())
+    document_folder(doc_path)
         .map(Path::to_path_buf)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir()))
 }
 
+/// The folder a saved document is in; one not saved has none of its own.
+pub fn document_folder(doc_path: Option<&str>) -> Option<&Path> {
+    doc_path.map(Path::new).and_then(Path::parent).filter(|p| !p.as_os_str().is_empty())
+}
+
 /// A data URL the webview can display for an image file of the document's
-/// own; images from the web are not fetched.
+/// own; images from the web are not fetched. A document not saved yet has
+/// no files of its own.
 pub fn image_src(doc_path: Option<&str>, url: &str) -> Result<String, String> {
-    let path = own_file(&document_root(doc_path), url)?;
+    let root = document_folder(doc_path).ok_or_else(|| format!("{url}: save the document to show its images"))?;
+    let path = own_file(root, url)?;
     let mime = mime_for(&path).ok_or_else(|| format!("{} is not a supported image", path.display()))?;
     Ok(format!("data:{mime};base64,{}", base64(&read_image(&path)?)))
 }
@@ -788,6 +792,9 @@ mod tests {
         for url in ["https://x.y/a.png", "http://192.168.1.1/a.png"] {
             assert!(image_src(doc.to_str(), url).is_err(), "{url}");
         }
+        // Not saved, it has no folder of its own, not even the app's.
+        let unsaved = image_src(None, "my%20pic.svg").unwrap_err();
+        assert!(unsaved.ends_with("save the document to show its images"), "{unsaved}");
         fs::remove_dir_all(d).ok();
     }
 

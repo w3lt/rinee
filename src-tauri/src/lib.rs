@@ -188,9 +188,8 @@ struct Exported {
 /// it is about.
 fn pdf_of(request: &rinee_core::export::Request) -> Result<(Vec<u8>, Exported), Vec<String>> {
     let analysis = rinee_core::rinc::Analysis::decode(&request.analysis).map_err(|e| vec![e.to_string()])?;
-    let root = files::document_root(request.context.path());
     let describe = |d: &rinee_core::Diagnostic| rinee_core::diagnostics::describe(analysis.text(), d);
-    match rinee_core::pdf::to_pdf_with(&analysis, &resources::Beside { root: &root }) {
+    match rinee_core::pdf::to_pdf_with(&analysis, &resources::Beside { doc_path: request.context.path() }) {
         Ok(exported) => Ok((
             exported.pdf,
             Exported {
