@@ -363,7 +363,11 @@ pub fn import_image(doc_path: &str, src: &Path) -> Result<Imported, String> {
     }
     let root = document_root(Some(doc_path));
     let canonical = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    if let Ok(rel) = canonical(src).strip_prefix(canonical(&root)) {
+    // One already in the folder is linked in place, if Rin can name it
+    // there: a name with `:` (a `/` in the Finder) is copied.
+    if let Ok(rel) = canonical(src).strip_prefix(canonical(&root))
+        && rinee_core::rin::own_path(&rinee_core::rin::address(&relative_url(rel))).is_some()
+    {
         return Ok(Imported { path: relative_url(rel), copied: false });
     }
     let meta = fs::metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
@@ -624,6 +628,19 @@ mod tests {
         assert!(import_image(&doc, &outside.join("notes.txt")).is_err());
         fs::remove_dir_all(dir).ok();
         fs::remove_dir_all(outside).ok();
+    }
+
+    // Windows names can't hold `:`.
+    #[cfg(unix)]
+    #[test]
+    fn an_image_beside_the_document_that_rin_cant_name_is_copied() {
+        let dir = temp_dir("import-colon");
+        fs::write(dir.join("2026:12:05.png"), b"a").unwrap();
+        let doc = dir.join("doc.rin").to_string_lossy().into_owned();
+        let imported = import_image(&doc, &dir.join("2026:12:05.png")).unwrap();
+        assert_eq!(imported, Imported { path: "assets/2026-12-05.png".to_owned(), copied: true });
+        assert!(image_src(Some(&doc), &rinee_core::rin::address(&imported.path)).is_ok());
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]
