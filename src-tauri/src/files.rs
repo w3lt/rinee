@@ -291,8 +291,10 @@ pub fn document_folder(doc_path: Option<&str>) -> Option<&Path> {
 /// no files of its own.
 pub fn image_src(doc_path: Option<&str>, url: &str) -> Result<String, String> {
     let root = document_folder(doc_path).ok_or_else(|| format!("{url}: save the document to show its images"))?;
+    // Its type by the name the document gives it, which a link keeps.
+    let mime = mime_for(Path::new(&rinee_core::rin::local_path(url)))
+        .ok_or_else(|| format!("{url} is not a supported image"))?;
     let path = own_file(root, url)?;
-    let mime = mime_for(&path).ok_or_else(|| format!("{} is not a supported image", path.display()))?;
     Ok(format!("data:{mime};base64,{}", base64(&read_image(&path)?)))
 }
 
@@ -859,6 +861,11 @@ mod tests {
         std::os::unix::fs::symlink("/dev/zero", root.join("zero.png")).unwrap();
         std::os::unix::fs::symlink("..", root.join("up")).unwrap();
         assert!(own_file(&root, "in.png").unwrap().ends_with("doc/assets/a.png"));
+        // A link in the folder shows as the type its name says.
+        fs::write(root.join("assets/blob"), "png bytes").unwrap();
+        std::os::unix::fs::symlink("assets/blob", root.join("photo.png")).unwrap();
+        let src = image_src(root.join("a.rin").to_str(), "photo.png").unwrap();
+        assert!(src.starts_with("data:image/png;base64,"), "{src}");
         for url in ["out.png", "zero.png", "up/secret.png", "assets"] {
             let err = own_file(&root, url).unwrap_err();
             assert!(err.ends_with("is not a file in the document's folder"), "{url}: {err}");
