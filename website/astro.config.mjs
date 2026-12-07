@@ -19,6 +19,7 @@ export default defineConfig({
 			expressiveCode: { shiki: { langs: [rin] } },
 			sidebar: [
 				{ label: 'Overview', slug: 'docs' },
+				{ label: 'Getting started', items: [{ autogenerate: { directory: 'docs/getting-started' } }] },
 			],
 		}),
 	],
