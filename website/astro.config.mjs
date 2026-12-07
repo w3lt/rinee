@@ -20,6 +20,7 @@ export default defineConfig({
 			sidebar: [
 				{ label: 'Overview', slug: 'docs' },
 				{ label: 'Getting started', items: [{ autogenerate: { directory: 'docs/getting-started' } }] },
+				{ label: 'Rin manual', items: [{ autogenerate: { directory: 'docs/manual' } }] },
 			],
 		}),
 	],
