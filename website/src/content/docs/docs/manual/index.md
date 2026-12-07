@@ -21,7 +21,7 @@ Two rules shape all of it:
 
 When something is written wrong, rinee doesn't guess what you meant: it
 underlines it in red and says what to write instead. See
-[Errors and warnings](../../errors/).
+[Errors and warnings](../errors/).
 
 ## A first look
 
@@ -67,14 +67,14 @@ report, a proposal or math notes with the usual sections in place.
 
 ## The pages of this manual
 
-- [Text formatting](../text/): emphasis, highlight, color, links.
-- [Structure](../structure/): headings, lists, quotes, rules, page breaks.
-- [Front matter](../front-matter/): the title, author and settings.
-- [Math](../math/) and [the Rin math language](../math-language/).
-- [Tables](../tables/) and [figures](../figures/).
-- [Labels and references](../references/).
-- [Callouts and environments](../callouts/).
-- [Definition lists and footnotes](../definitions-and-footnotes/).
-- [Citations and sources](../citations/).
-- [Code](../code/).
-- [Escaping](../escaping/): writing a character as itself.
+- [Text formatting](text/): emphasis, highlight, color, links.
+- [Structure](structure/): headings, lists, quotes, rules, page breaks.
+- [Front matter](front-matter/): the title, author and settings.
+- [Math](math/) and [the Rin math language](math-language/).
+- [Tables](tables/) and [figures](figures/).
+- [Labels and references](references/).
+- [Callouts and environments](callouts/).
+- [Definition lists and footnotes](definitions-and-footnotes/).
+- [Citations and sources](citations/).
+- [Code](code/).
+- [Escaping](escaping/): writing a character as itself.
