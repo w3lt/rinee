@@ -1,0 +1,23 @@
+/* Starlight in rinee's colors and type. Starlight's dark theme is the
+ * root's; its light theme is data-theme="light". */
+
+:root {
+	--sl-font: var(--rinee-font-ui);
+	--sl-font-mono: var(--rinee-font-mono);
+	--sl-color-accent-low: #1e2f55;
+	--sl-color-accent: #4f7fe0;
+	--sl-color-accent-high: #c7d7fb;
+}
+
+:root[data-theme='light'] {
+	--sl-color-accent-low: #dbe5fb;
+	--sl-color-accent: #1d4ed8;
+	--sl-color-accent-high: #15275a;
+}
+
+/* Titles and headings in the editor's text face, as rinee shows them. */
+h1#_top,
+.sl-markdown-content :is(h1, h2, h3) {
+	font-family: var(--rinee-font-text);
+	font-weight: 600;
+}
