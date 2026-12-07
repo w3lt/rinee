@@ -128,9 +128,9 @@ view @2892..2963: <div class="b code" spellcheck="false"><span class="mk" data-o
 }</span></span><span class="mk" data-o="67">
 ```</span></div>
 view @2964..2964: <div class="b blank"><span data-o="0"></span><br></div>
-view @2965..3085: <div class="b p"><span data-o="0">⇧⌘E exports to PDF, ⌘/ shows all the Rin source at once, and the Insert</span><span data-o="77">
-</span><span data-o="78">menu adds tables, math, callouts and more.</span></div>
-view @3086..3086: <div class="b blank"><span data-o="0"></span><br></div>
+view @2965..3117: <div class="b p"><span data-o="0">⇧⌘E exports to PDF, and the Insert menu adds tables, math, callouts and</span><span data-o="75">
+</span><span data-o="76">more. </span><strong class="i"><span class="mk" data-o="82">**</span><span data-o="84">Help › Documentation</span><span class="mk" data-o="106">**</span></strong><span data-o="108"> opens the full manual and the editor guide.</span></div>
+view @3118..3118: <div class="b blank"><span data-o="0"></span><br></div>
 pdf Document {
     title: Some(
         "Rin guide",
@@ -1420,13 +1420,23 @@ pdf Document {
         Paragraph(
             [
                 Text(
-                    "⇧⌘E exports to PDF, ⌘/ shows all the Rin source at once, and the Insert",
+                    "⇧⌘E exports to PDF, and the Insert menu adds tables, math, callouts and",
                 ),
                 Text(
                     " ",
                 ),
                 Text(
-                    "menu adds tables, math, callouts and more.",
+                    "more. ",
+                ),
+                Strong(
+                    [
+                        Text(
+                            "Help › Documentation",
+                        ),
+                    ],
+                ),
+                Text(
+                    " opens the full manual and the editor guide.",
                 ),
             ],
         ),

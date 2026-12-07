@@ -98,5 +98,5 @@ fn main() {
 }
 ```
 
-⇧⌘E exports to PDF, ⌘/ shows all the Rin source at once, and the Insert
-menu adds tables, math, callouts and more.
+⇧⌘E exports to PDF, and the Insert menu adds tables, math, callouts and
+more. **Help › Documentation** opens the full manual and the editor guide.
