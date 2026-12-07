@@ -22,6 +22,8 @@ export default defineConfig({
 				{ label: 'Getting started', items: [{ autogenerate: { directory: 'docs/getting-started' } }] },
 				{ label: 'Rin manual', items: [{ autogenerate: { directory: 'docs/manual' } }] },
 				{ label: 'Editor guide', items: [{ autogenerate: { directory: 'docs/editor' } }] },
+				{ slug: 'docs/shortcuts' },
+				{ slug: 'docs/errors' },
 			],
 		}),
 	],
