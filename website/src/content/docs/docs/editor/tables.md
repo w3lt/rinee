@@ -25,4 +25,5 @@ describes how tables are written.
 - **Align Column Left**, **Center** or **Right** aligns the caret's column.
   Choosing its alignment again takes it off.
 
-Inserting and deleting keep merged cells spanning.
+Inserting a column and deleting a row or a column keep merged cells
+spanning. A row inserted inside a cell joined from below (`^`) splits it.

@@ -26,8 +26,9 @@ an image or a formula you click on shows the source to edit.
   hold one.
 - **Tab** and **⇧Tab** indent and outdent list items.
 - Typing `(`, `[` or `{` adds its closer, which you can type over. With text
-  selected, it wraps the selection, and so do `*`, `` ` ``, `~`, `=` and `$`
-  (twice for bold, strikethrough or highlight). Backspace in an empty pair
+  selected on one line, it wraps the selection, and so do `*`, `` ` ``, `~`,
+  `=` and `$` (twice for bold, strikethrough or highlight). Over a selection
+  of several lines, it replaces the selection, as other characters do. Backspace in an empty pair
   removes both. **Edit › Pair Brackets** turns this off.
 - Pasting inserts the clipboard's text as it is, without its formatting.
   Pasting a web address over selected text links the text.

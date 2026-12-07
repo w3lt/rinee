@@ -29,13 +29,25 @@ rinee reads it again whenever you come back to a window, so you can edit it
 and switch back to see the change.
 
 The easiest things to change are the variables at the top of rinee's own
-styles:
+styles: `--fg` (text), `--bg` (background), `--accent` (links and the
+interface's highlights) and `--font-text` (the document's font). The dark
+look sets its colors with selectors of its own, so a color for it is written
+under them too:
 
 ```css
+/* Both looks */
 :root {
-	--fg: #24292f;          /* text */
-	--bg: #ffffff;          /* background */
-	--accent: #1d4ed8;      /* links and highlights of the interface */
 	--font-text: Georgia, serif;
+	--bg: #fbfaf7;
+}
+
+/* The dark look, picked in View › Appearance or followed from the system */
+:root[data-theme="dark"] {
+	--bg: #15171a;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) {
+		--bg: #15171a;
+	}
 }
 ```

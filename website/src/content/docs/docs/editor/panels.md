@@ -18,13 +18,15 @@ are in the PDF, and references read as what they point to (“Table 2”).
 
 **⇧⌘F** (**View › Files**), or the sidebar button at the left of the status
 bar, shows the folders and documents in this document's folder, to switch
-between documents. Click a folder to open it.
+between documents. Click a folder to open it. Opening a document in one of
+the panel's folders keeps the panel where it is; a document from elsewhere
+shows its own folder.
 
 - Right-click a document to open it in a new window, rename it or show it in
   Finder (Explorer on Windows).
 - Right-click a folder to make a new document in it.
-- **+ New Document**, at the panel's foot, makes an untitled document there
-  and opens it to be named. Unsaved changes are asked about first, and a
+- **+ New Document**, at the panel's foot, makes an untitled document in the
+  panel's top folder and opens it to be named. Unsaved changes are asked about first, and a
   document open in another window comes forward.
 
 From the keyboard, **⌥⇧Tab** from the document reaches the panel. **↑**,

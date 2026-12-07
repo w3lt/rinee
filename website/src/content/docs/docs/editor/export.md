@@ -32,8 +32,10 @@ The front matter's `title`, `subtitle`, `author`, `date`, `abstract`, `toc`,
 
 ## When a document won't export
 
-A document with errors isn't exported or printed: rinee lists each error with
-its line instead. Warnings are listed too, but the PDF is made. See
+A document with errors isn't exported or printed: exporting selects the
+first error and says what is wrong, with how many more there are, and
+printing lists them. Warnings don't
+stop it: the PDF is made, and rinee says what they are. See
 [Errors and warnings](../../errors/).
 
 A few problems are found only when the PDF is made:

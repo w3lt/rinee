@@ -21,8 +21,9 @@ rinee opens and saves Rin documents, `.rin` files, and no other kind.
 
 ## Unsaved work is kept
 
-Unsaved work is kept aside as you type. If rinee closes without saving, it
-offers to restore that work at the next launch.
+Unsaved work is kept aside as you type. If rinee closes without saving,
+after a crash or a forced quit, it offers to restore that work at the next
+launch. Changes you chose to discard are not kept.
 
 If another program changes the open file, rinee reloads it when there are no
 unsaved changes. Otherwise, saving asks before replacing the other version.
@@ -35,10 +36,16 @@ unsaved changes. Otherwise, saving asks before replacing the other version.
 
 ## Windows
 
-**⇧⌘N** (**File › New Window**) opens another window. A file you open goes
-into the current window only while it holds a blank untitled document;
-otherwise it gets a window of its own. A file that is already open brings its
-window forward.
+**⇧⌘N** (**File › New Window**) opens another window. A file you open with
+**File › Open** or **Open Recent**, from Finder or Explorer, or by dropping it
+on a window goes into the current window only while it holds a blank untitled
+document; otherwise it gets a window of its own. A file that is already open
+brings its window forward.
+
+A document picked in the Files panel, Quick Open or Find in Folder takes the
+place of the current one in its window, after asking about unsaved changes.
+To keep both open, right-click it in the Files panel and choose **Open in New
+Window**.
 
 Each window keeps its own unsaved work, and quitting asks about each. The
 first window reopens at its last size and position.
