@@ -10,8 +10,8 @@ or as a theorem-like environment. The kind may be followed by a title.
 
 ## Callouts
 
-`note`, `tip`, `warning`, `important` and `caution` are boxes, each in its own
-color, with an optional title. `details` is a section a reader can fold away.
+`note`, `tip`, `warning`, `important`, `caution` and `details` are boxes,
+each in its own color, with an optional title.
 
 ```rin
 ::: note

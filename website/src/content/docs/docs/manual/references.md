@@ -38,8 +38,10 @@ The names are yours to choose. Prefixes such as `sec-`, `tbl-`, `fig-` and
 
 ## Numbers
 
-Figures, tables, equations and environments are numbered in order. Headings
-are numbered only with [`numbering: true`](../front-matter/), and a
+Each kind is numbered in order: figures; tables with a caption or a label;
+equations with a label; and theorems, lemmas, definitions and examples. An
+unlabeled formula and a table with neither caption nor label have no number.
+Headings are numbered only with [`numbering: true`](../front-matter/), and a
 reference to an unnumbered heading reads as its title. The editor numbers
 everything as the PDF does.
 

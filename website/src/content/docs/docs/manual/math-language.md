@@ -21,7 +21,8 @@ formulas; the full grammar is in
 - **Parentheses always show.** `(…)` is drawn; `@(…)` groups without being
   drawn.
 - **Spaces only separate.** `@pi r` is π times r; `x^2+y^2` and `x^2 + y^2`
-  are the same formula.
+  are the same formula. Symbols are read longest first, so a space can keep
+  two apart: `n!=1` is n ≠ 1, while `n! = 1` is n factorial equals 1.
 
 ```rin
 The circle's area is $@pi r^2$, its circumference $2@pi r$,
@@ -51,7 +52,8 @@ $$
 
 `/` is a fraction, and takes the items written next to each other on each
 side: `2ab/3c` is 2ab over 3c, and `1/2x` is 1 over 2x. Any operator ends
-them: `a+b/c` is a + b/c.
+them: `a+b/c` is a + b/c. So does a differential: `1/x @dx` is 1/x times dx,
+and `1/@(x @dx)` puts dx under the bar.
 
 To put a sum over or under the bar, group it: `@(a+b)/@(c+d)`, or
 `(a+b)/(c+d)` to draw the parentheses. `a/b/c` is an error; write

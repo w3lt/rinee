@@ -54,9 +54,10 @@ Write to <team@example.org>, or read <https://example.org/news>.
 ### Links to headings
 
 A link to `#` and a heading's words goes to that heading: `[see the plan](#next-steps)`
-goes to `## Next steps`. The words are written in lower case with hyphens
-for spaces, and a heading with the same words as one before it gets `-1`,
-`-2` and so on. A link may also name a heading's [label](../references/):
+goes to `## Next steps`. The words are written in lower case, with hyphens
+for spaces and punctuation left out: `# Rin's guide` is `#rins-guide`. A
+heading whose words make a name already taken gets `-1`, `-2` and so on,
+whichever is free. A link may also name a heading's [label](../references/):
 `[the summary](#sec-summary)`.
 
 ```rin

@@ -12,8 +12,7 @@ it.
 ![Throughput by tool](assets/chart.png)
 ```
 
-The text in brackets is the caption. In the exported PDF, it is also what a
-screen reader says for the image.
+The text in brackets is the caption, set under the image.
 
 ## Size and label
 

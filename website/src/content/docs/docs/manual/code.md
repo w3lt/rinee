@@ -13,8 +13,9 @@ surround it with more backticks: ``` ``a ` b`` ```.
 
 ## Code blocks
 
-A line of three or more backticks opens a block, and the same line closes
-it. The language goes after the opening backticks.
+A line of three or more backticks opens a block, and a line of as many
+backticks, with nothing after them, closes it. The language goes after the
+opening backticks only.
 
 ````rin
 ```python

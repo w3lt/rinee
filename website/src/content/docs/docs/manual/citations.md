@@ -70,7 +70,8 @@ Any other field, or a value of another kind, is an error.
 | `@cite(knuth84, page="96"; lamport94, chapter="3")` | several, each with its place |
 
 A citation reads as the citation style writes it: in the editor (away from the
-caret) and in the PDF, where it links to its entry in the list.
+caret) and in the PDF, where it links to the list of references. A citation of
+several sources links to the first one's entry.
 
 ## The list of references
 

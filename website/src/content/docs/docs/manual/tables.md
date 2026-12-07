@@ -31,7 +31,8 @@ Each may be longer, as in `|-----:|`, to line the source up.
 ## Merged cells
 
 A cell holding only `<` joins the cell on its left; one holding only `^`
-joins the cell above.
+joins the cell above. The editor shows them merged; the PDF doesn't merge
+cells yet, and draws a joined cell empty.
 
 ```rin
 | Quarter | Sales | <     |
