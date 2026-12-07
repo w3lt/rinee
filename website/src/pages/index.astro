@@ -1,0 +1,251 @@
+---
+import { Image } from 'astro:assets';
+import { Code } from 'astro:components';
+import Site from '../layouts/Site.astro';
+import { rin } from '../grammars/rin';
+import editor from '../assets/editor.png';
+import math from '../examples/math.rin?raw';
+import theorem from '../examples/theorem.rin?raw';
+import table from '../examples/table.rin?raw';
+import citation from '../examples/citation.rin?raw';
+import callout from '../examples/callout.rin?raw';
+import { url } from '../lib/site';
+
+// What Rin writes, each with its source (checked by
+// rinee-core/tests/docs_examples.rs) and the manual's page on it.
+const features = [
+	{
+		title: 'Math that reads as it looks',
+		text: 'Formulas are written the way they read on paper, typeset as you type, and numbered when labeled.',
+		source: math,
+		page: 'math/',
+	},
+	{
+		title: 'Theorems and proofs',
+		text: 'Theorems, lemmas, definitions and examples are numbered, and the text can refer to them.',
+		source: theorem,
+		page: 'callouts/#environments',
+	},
+	{
+		title: 'Tables and figures, captioned',
+		text: 'A caption numbers a table or a figure, and a reference reads as “Table 1”, in the editor as in the PDF.',
+		source: table,
+		page: 'tables/',
+	},
+	{
+		title: 'Citations',
+		text: 'Declare a work once, cite it, and rinee writes the citation and the list of references in IEEE style.',
+		source: citation,
+		page: 'citations/',
+	},
+	{
+		title: 'Callouts, color and tasks',
+		text: 'Notes, tips and warnings in boxes, colored text, highlights and task lists.',
+		source: callout,
+		page: 'callouts/',
+	},
+];
+---
+
+<Site title="rinee: an editor for documents meant to be read" description="rinee is a lightweight editor for Rin documents, with live, in-place rendering and PDF export, for macOS and Windows.">
+	<section class="hero">
+		<div class="wrap hero-grid">
+			<div>
+				<h1>Write it once, the way it will read<span class="caret" aria-hidden="true"></span></h1>
+				<p class="lede">
+					rinee is an editor for reports, proposals and math notes. You write in the rendered document, and the
+					syntax shows only around your caret. When it's done, rinee exports it to PDF.
+				</p>
+				<p class="actions">
+					<a class="button" href={url('download/')}>Download rinee</a>
+					<a class="button quiet" href={url('docs/getting-started/first-document/')}>Read the tutorial</a>
+				</p>
+				<p class="platforms">For Macs with Apple silicon and for Windows. Free and open source.</p>
+			</div>
+			<figure>
+				<Image src={editor} alt="The rinee editor showing a report: a heading, a paragraph, a captioned table and a tip box. In the word the caret is in, the bold and color syntax shows; everything else is rendered." widths={[760, 1520]} sizes="(min-width: 60rem) 38rem, 100vw" />
+				<figcaption>With the caret in “fastest”, its syntax shows. The rest is rendered.</figcaption>
+			</figure>
+		</div>
+	</section>
+
+	<section class="wrap language">
+		<h2>Rin: Markdown, for documents meant to be read</h2>
+		<p class="intro">
+			Rin keeps Markdown's plain text and adds what reports and papers need. Each thing has one way to be written,
+			and what isn't markup stays text. A mistake is underlined, with what to write instead.
+		</p>
+		{
+			features.map(({ title, text, source, page }) => (
+				<article class="feature">
+					<div>
+						<h3>{title}</h3>
+						<p>{text}</p>
+						<a href={url(`docs/manual/${page}`)}>In the manual</a>
+					</div>
+					<Code code={source.trimEnd()} lang={rin} theme="css-variables" />
+				</article>
+			))
+		}
+	</section>
+
+	<section class="wrap closing">
+		<h2>Plain text in, a PDF out</h2>
+		<p>
+			A Rin document is a <code>.rin</code> text file: readable anywhere, easy to compare and keep in version control.
+			rinee sets the PDF itself, with its fonts embedded and every number, reference and citation in place.
+		</p>
+		<p class="actions">
+			<a class="button" href={url('download/')}>Download rinee</a>
+			<a class="button quiet" href={url('docs/')}>Browse the docs</a>
+		</p>
+	</section>
+</Site>
+
+<style>
+	.hero {
+		padding: 4.5rem 0 4rem;
+		color: #fff;
+		background: var(--rinee-navy);
+	}
+
+	.hero-grid {
+		display: grid;
+		grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+		gap: 3.5rem;
+		align-items: center;
+	}
+
+	h1 {
+		font-size: clamp(2.4rem, 5vw, 3.6rem);
+		letter-spacing: -0.01em;
+	}
+
+	/* The editor's caret, the icon's yellow bar. */
+	.caret {
+		display: inline-block;
+		width: 0.07em;
+		height: 0.85em;
+		margin-left: 0.08em;
+		vertical-align: -0.05em;
+		background: var(--rinee-caret);
+		animation: blink 1.1s steps(1) infinite;
+	}
+
+	@keyframes blink {
+		50% {
+			opacity: 0;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.caret {
+			animation: none;
+		}
+	}
+
+	.lede {
+		max-width: 32em;
+		font-size: 1.2rem;
+		color: #d9e1f2;
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem;
+		margin: 2rem 0 1rem;
+	}
+
+	.hero .button {
+		color: var(--rinee-navy);
+		background: #fff;
+		border-color: #fff;
+	}
+
+	.hero .button.quiet {
+		color: #fff;
+		background: transparent;
+		border-color: rgb(255 255 255 / 0.55);
+	}
+
+	.hero :focus-visible {
+		outline-color: #fff;
+	}
+
+	.platforms {
+		margin: 0;
+		font-size: 0.9375rem;
+		color: #b4c2e0;
+	}
+
+	figure {
+		margin: 0;
+	}
+
+	figure img {
+		display: block;
+		width: 100%;
+		height: auto;
+		border-radius: 8px;
+		box-shadow: 0 1.5rem 3rem rgb(5 11 31 / 0.45);
+	}
+
+	figcaption {
+		margin-top: 0.9rem;
+		font-size: 0.9375rem;
+		color: #b4c2e0;
+	}
+
+	.language {
+		padding: 5rem 0 2rem;
+	}
+
+	h2 {
+		font-size: clamp(1.75rem, 3.2vw, 2.4rem);
+	}
+
+	.intro {
+		max-width: 38em;
+		margin-bottom: 2.5rem;
+		font-size: 1.125rem;
+		color: var(--rinee-muted);
+	}
+
+	.feature {
+		display: grid;
+		grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+		gap: 2.5rem;
+		padding: 2rem 0;
+		border-top: 1px solid var(--rinee-faint);
+	}
+
+	.feature h3 {
+		font-size: 1.375rem;
+	}
+
+	.feature p {
+		margin: 0 0 0.75rem;
+		max-width: 28em;
+	}
+
+	.closing {
+		padding: 3rem 0 5rem;
+	}
+
+	.closing p {
+		max-width: 38em;
+	}
+
+	@media (max-width: 60rem) {
+		.hero {
+			padding-top: 3rem;
+		}
+
+		.hero-grid,
+		.feature {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 1.5rem;
+		}
+	}
+</style>

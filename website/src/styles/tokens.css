@@ -13,6 +13,10 @@
 	--rinee-code-bg: #f4f4f2;
 	--rinee-accent: #1d4ed8;
 	--rinee-accent-soft: #dbe5fb;
+	--rinee-math: #7c3aed;
+	--rinee-tk-kw: #a626a4;
+	--rinee-tk-str: #2f7d32;
+	--rinee-tk-num: #b45309;
 	--rinee-font-text: 'Iowan Old Style', 'Charter', 'Palatino Linotype', 'Libertinus Serif', Georgia, serif;
 	--rinee-font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
 	--rinee-font-mono: 'SF Mono', ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
@@ -27,6 +31,10 @@
 		--rinee-code-bg: #26292d;
 		--rinee-accent: #79a8ff;
 		--rinee-accent-soft: #1e2f55;
+	--rinee-math: #c4a7ff;
+	--rinee-tk-kw: #d199e6;
+	--rinee-tk-str: #98c379;
+	--rinee-tk-num: #e5a46b;
 	}
 }
 
@@ -38,4 +46,8 @@
 	--rinee-code-bg: #26292d;
 	--rinee-accent: #79a8ff;
 	--rinee-accent-soft: #1e2f55;
+	--rinee-math: #c4a7ff;
+	--rinee-tk-kw: #d199e6;
+	--rinee-tk-str: #98c379;
+	--rinee-tk-num: #e5a46b;
 }

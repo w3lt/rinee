@@ -1,0 +1,6 @@
+@source(knuth84, type=book, title="The TeXbook",
+  authors=[@person(given="Donald", family="Knuth")], year=1984)
+
+TeX sets a paragraph as a whole @cite(knuth84, page="96").
+
+@references()

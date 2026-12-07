@@ -1,7 +1,7 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
-import rin from './src/grammars/rin.tmLanguage.json' with { type: 'json' };
+import { rin } from './src/grammars/rin.ts';
 
 // Served from GitHub Pages at w3lt.github.io/rinee.
 export default defineConfig({

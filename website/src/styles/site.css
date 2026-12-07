@@ -1,0 +1,171 @@
+/* The site's own pages: the homepage and the download page. */
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	font-family: var(--rinee-font-ui);
+	font-size: 1.0625rem;
+	line-height: 1.6;
+	color: var(--rinee-fg);
+	background: var(--rinee-bg);
+	-webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+	font-family: var(--rinee-font-text);
+	font-weight: 600;
+	line-height: 1.15;
+	margin: 0 0 0.5em;
+}
+
+a {
+	color: var(--rinee-accent);
+}
+
+:focus-visible {
+	outline: 3px solid var(--rinee-accent);
+	outline-offset: 2px;
+}
+
+code,
+pre {
+	font-family: var(--rinee-font-mono);
+	font-size: 0.875rem;
+}
+
+:not(pre) > code {
+	padding: 0.1em 0.35em;
+	border-radius: 4px;
+	background: var(--rinee-code-bg);
+}
+
+pre {
+	margin: 0;
+	padding: 1rem 1.25rem;
+	border-radius: 6px;
+	overflow-x: auto;
+	line-height: 1.55;
+	background: var(--rinee-code-bg);
+}
+
+/* Rin samples, highlighted by Shiki's css-variables theme in the app's
+ * syntax colors. */
+.astro-code {
+	--astro-code-foreground: var(--rinee-fg);
+	--astro-code-background: var(--rinee-code-bg);
+	--astro-code-token-keyword: var(--rinee-tk-kw);
+	--astro-code-token-string: var(--rinee-tk-str);
+	--astro-code-token-string-expression: var(--rinee-tk-str);
+	--astro-code-token-constant: var(--rinee-tk-num);
+	--astro-code-token-function: var(--rinee-accent);
+	--astro-code-token-parameter: var(--rinee-math);
+	--astro-code-token-punctuation: var(--rinee-muted);
+	--astro-code-token-link: var(--rinee-accent);
+	--astro-code-token-comment: var(--rinee-muted);
+}
+
+/* The width the pages' content keeps to. */
+.wrap {
+	width: min(72rem, 100% - 2.5rem);
+	margin-inline: auto;
+}
+
+.skip {
+	position: absolute;
+	left: 1rem;
+	top: -3rem;
+	padding: 0.5rem 1rem;
+	background: var(--rinee-bg);
+}
+
+.skip:focus {
+	top: 0.75rem;
+}
+
+.site-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	padding: 0.75rem max(1.25rem, (100% - 72rem) / 2);
+	border-bottom: 1px solid var(--rinee-faint);
+}
+
+.brand {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	font-family: var(--rinee-font-text);
+	font-size: 1.375rem;
+	font-weight: 600;
+	color: var(--rinee-fg);
+	text-decoration: none;
+}
+
+.site-header nav {
+	display: flex;
+	gap: 1.5rem;
+}
+
+.site-header nav a {
+	color: var(--rinee-muted);
+	text-decoration: none;
+}
+
+.site-header nav a:hover,
+.site-header nav a[aria-current='page'] {
+	color: var(--rinee-fg);
+}
+
+.site-footer {
+	padding: 2rem max(1.25rem, (100% - 72rem) / 2) 3rem;
+	border-top: 1px solid var(--rinee-faint);
+	color: var(--rinee-muted);
+	font-size: 0.9375rem;
+}
+
+.site-footer p {
+	margin: 0 0 0.5rem;
+}
+
+.site-footer a {
+	margin-right: 1.25rem;
+	color: inherit;
+}
+
+/* Calls to action. */
+.button {
+	display: inline-block;
+	padding: 0.7rem 1.25rem;
+	border: 1px solid var(--rinee-accent);
+	border-radius: 6px;
+	font-weight: 600;
+	text-decoration: none;
+	color: #fff;
+	background: var(--rinee-accent);
+}
+
+.button:hover {
+	filter: brightness(1.1);
+}
+
+.button.quiet {
+	color: var(--rinee-accent);
+	background: transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+	.button {
+		color: #10172a;
+	}
+	.button.quiet {
+		color: var(--rinee-accent);
+	}
+}

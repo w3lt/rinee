@@ -1,0 +1,6 @@
+::: warning Cold caches
+The {red}first run{/} is slower: discard it.
+:::
+
+- [x] Collect the timings
+- [ ] Draft the summary
