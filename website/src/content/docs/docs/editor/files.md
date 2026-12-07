@@ -21,9 +21,10 @@ rinee opens and saves Rin documents, `.rin` files, and no other kind.
 
 ## Unsaved work is kept
 
-Unsaved work is kept aside as you type. If rinee closes without saving,
-after a crash or a forced quit, it offers to restore that work at the next
-launch. Changes you chose to discard are not kept.
+Unsaved work is kept aside whenever you pause typing for two seconds. If
+rinee closes without saving, after a crash or a forced quit, it offers to
+restore what was last kept at the next launch; what you typed after that
+pause is lost. Changes you chose to discard are not kept.
 
 If another program changes the open file, rinee reloads it when there are no
 unsaved changes. Otherwise, saving asks before replacing the other version.

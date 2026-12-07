@@ -18,10 +18,9 @@ meant: it points at it, says what is wrong, and often what to write instead.
 
 An **error** is something the PDF can't be made with: a reference to a label
 that doesn't exist, a formula that doesn't parse, an image the PDF can't
-draw. A document with errors isn't exported or printed. Exporting selects
-the first error and says what is wrong, with how many more there are;
-printing lists them, each with its line. Click the status bar's count to go
-through them.
+draw. A document with errors isn't exported or printed: rinee selects the
+first error and says what is wrong, with how many more there are. Click the
+status bar's count to go through the rest.
 
 A **warning** is something likely to be a mistake that still leaves a PDF to
 make: a source nothing cites, a group in a formula that changes nothing. The
