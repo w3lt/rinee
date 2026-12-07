@@ -342,7 +342,7 @@ jobs:
             url "$REPO/releases/download/v#{version}/rinee-aarch64-apple-darwin.tar.gz"
             name "rinee"
             desc "Live-preview Rin editor with beautiful PDF export"
-            homepage "$REPO"
+            homepage "https://w3lt.github.io/rinee/"
 
             depends_on arch: :arm64
             depends_on :macos
