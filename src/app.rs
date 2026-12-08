@@ -73,6 +73,9 @@ fn today() -> String {
     format!("{:04}-{:02}-{:02}", d.get_full_year(), d.get_month() + 1, d.get_date())
 }
 
+/// The documentation, which Help › Documentation opens in the browser.
+const DOCS_URL: &str = "https://w3lt.github.io/rinee/docs/";
+
 /// Where the spell checking setting is remembered.
 const SPELL_KEY: &str = "rinee.spellcheck";
 /// Where the bracket pairing setting is remembered.
@@ -1520,6 +1523,7 @@ fn on_menu(ui: Ui, id: &str) {
                 ed.borrow().focus();
             }
         }),
+        "help_docs" => spawn_local(tauri::open_url(DOCS_URL)),
         "open" => spawn_local(async move {
             if let Some(path) = tauri::pick_open(tauri::RIN).await {
                 open_here_or_new_window(path).await;

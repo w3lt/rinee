@@ -1,0 +1,7 @@
+::: theorem Geometric series {#thm-geom}
+For $@abs(r) < 1$, $@sum_@(n=0)^@infinity r^n = 1/@(1 - r)$.
+:::
+
+::: proof
+Its partial sums are $@(1 - r^@(n+1))/@(1 - r)$.
+:::

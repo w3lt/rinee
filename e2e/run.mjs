@@ -997,6 +997,7 @@ try {
       // As the opener's default scope: web, mail and phone links.
       opener: { openUrl: async (url) => {
         __calls.push("open_url");
+        __args.open_url = url;
         if (!/^(https?|mailto|tel):/.test(url)) throw "Not allowed to open url " + url;
       } },
     };` });
@@ -2508,6 +2509,14 @@ try {
       const shot = await send("Page.captureScreenshot", { format: "png" });
       writeFileSync(process.env.GUIDE_SHOT, Buffer.from(shot.data, "base64"));
     }
+  }
+  {
+    await evaluate(`__listeners["menu"][0]({ payload: "help_docs" })`);
+    await sleep(50);
+    const opened = await evaluate("__args.open_url");
+    const ok = opened === "https://w3lt.github.io/rinee/docs/";
+    results.push(ok);
+    console.log(ok ? "  ok  Help > Documentation opens the docs in the browser" : `FAIL  documentation (${opened})`);
   }
 
   {

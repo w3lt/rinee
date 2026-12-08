@@ -1,0 +1,53 @@
+/* rinee's look, shared by the site's own pages and the docs. The colors
+ * are the app's (styles.css) and its icon's. Dark follows the system, or
+ * the docs' theme picker, which sets data-theme on the root. */
+
+:root {
+	--rinee-navy: #15275a;
+	--rinee-navy-light: #2d4f9e;
+	--rinee-caret: #f5b400;
+	--rinee-fg: #24292f;
+	--rinee-muted: #57606a;
+	--rinee-faint: #d0d7de;
+	--rinee-bg: #ffffff;
+	--rinee-code-bg: #f4f4f2;
+	--rinee-accent: #1d4ed8;
+	--rinee-accent-soft: #dbe5fb;
+	--rinee-math: #7c3aed;
+	--rinee-tk-kw: #a626a4;
+	--rinee-tk-str: #2f7d32;
+	--rinee-tk-num: #b45309;
+	--rinee-font-text: 'Iowan Old Style', 'Charter', 'Palatino Linotype', 'Libertinus Serif', Georgia, serif;
+	--rinee-font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+	--rinee-font-mono: 'SF Mono', ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme='light']) {
+		--rinee-fg: #e6e6e6;
+		--rinee-muted: #9ba3ad;
+		--rinee-faint: #3a3f45;
+		--rinee-bg: #1c1e21;
+		--rinee-code-bg: #26292d;
+		--rinee-accent: #79a8ff;
+		--rinee-accent-soft: #1e2f55;
+	--rinee-math: #c4a7ff;
+	--rinee-tk-kw: #d199e6;
+	--rinee-tk-str: #98c379;
+	--rinee-tk-num: #e5a46b;
+	}
+}
+
+:root[data-theme='dark'] {
+	--rinee-fg: #e6e6e6;
+	--rinee-muted: #9ba3ad;
+	--rinee-faint: #3a3f45;
+	--rinee-bg: #1c1e21;
+	--rinee-code-bg: #26292d;
+	--rinee-accent: #79a8ff;
+	--rinee-accent-soft: #1e2f55;
+	--rinee-math: #c4a7ff;
+	--rinee-tk-kw: #d199e6;
+	--rinee-tk-str: #98c379;
+	--rinee-tk-num: #e5a46b;
+}
