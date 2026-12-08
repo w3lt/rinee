@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest a change or capability for rinee.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the task or frustration and who it affects.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like rinee to do?
+      description: Describe the change in practical terms.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or examples
+      description: Mention workarounds, examples from other tools, or related context, if useful.
