@@ -17,6 +17,9 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "webviewWindow"], js_name = getCurrentWebviewWindow)]
     fn current_window() -> WebviewWindow;
 
+    #[wasm_bindgen(method, getter)]
+    fn label(this: &WebviewWindow) -> JsValue;
+
     #[wasm_bindgen(method, js_name = outerSize, catch)]
     async fn outer_size_raw(this: &WebviewWindow) -> Result<JsValue, JsValue>;
 
@@ -38,6 +41,11 @@ extern "C" {
 
     #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "opener"], js_name = openUrl, catch)]
     async fn open_url_raw(url: &str) -> Result<JsValue, JsValue>;
+}
+
+/// The label of the window this page is in; `None` outside the app.
+pub fn window_label() -> Option<String> {
+    available().then(|| current_window().label().as_string()).flatten()
 }
 
 /// Whether the page runs inside the Tauri app.

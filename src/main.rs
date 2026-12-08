@@ -2,6 +2,7 @@ mod app;
 mod dom;
 mod editor;
 mod tauri;
+mod update;
 
 use app::App;
 use leptos::prelude::*;
@@ -9,7 +10,11 @@ use wasm_bindgen::prelude::wasm_bindgen;
 
 fn main() {
     console_error_panic_hook::set_once();
-    mount_to_body(App);
+    if tauri::window_label().as_deref() == Some(update::WINDOW) {
+        mount_to_body(update::UpdatesWindow);
+    } else {
+        mount_to_body(App);
+    }
 }
 
 /// The document source (for end-to-end tests).

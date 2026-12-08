@@ -18,6 +18,8 @@ pub const NEW_IN: &str = "new_in:";
 pub const RENAME: &str = "rename:";
 pub const CLEAR_RECENT: &str = "clear_recent";
 pub const NEW_WINDOW: &str = "new_window";
+/// Opens the Check for Updates window, which the app handles.
+pub const CHECK_FOR_UPDATES: &str = "check_for_updates";
 /// Sent to every window, which each close once their changes are resolved.
 pub const QUIT: &str = "quit";
 
@@ -77,6 +79,7 @@ pub fn build<R: Runtime>(
 
     let app_menu = SubmenuBuilder::new(app, "rinee")
         .about(None)
+        .item(&item(CHECK_FOR_UPDATES, "Check for Updates…", None)?)
         .separator()
         .services()
         .separator()

@@ -7,9 +7,11 @@ pub mod menu;
 mod print;
 mod recent;
 mod recovery;
+mod reopen;
 mod resources;
 mod search;
 mod theme;
+mod update;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -34,6 +36,10 @@ struct AppState {
     /// The images `save_image` and `import_image` copied beside documents
     /// and not yet linked: those `remove_asset` may take back.
     stored: Mutex<std::collections::HashSet<PathBuf>>,
+    /// While Restart to Update quits the app (and no window has kept its
+    /// unsaved changes from the quit), the documents of the windows closed
+    /// so far, by label, to open again after the restart.
+    restart: Mutex<Option<Vec<(String, String)>>>,
 }
 
 #[derive(Serialize)]
@@ -480,11 +486,23 @@ fn rebuild_menu<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
     Ok(())
 }
 
-/// The window menu commands act on: the focused one, or any.
+/// Whether the window labelled `label` shows a document: `main` and those
+/// `new_window` opens (not the Check for Updates window).
+fn is_document(label: &str) -> bool {
+    label == "main" || label.starts_with("doc-")
+}
+
+/// The labels of the document windows.
+fn document_windows<R: Runtime>(app: &tauri::AppHandle<R>) -> Vec<String> {
+    app.webview_windows().into_keys().filter(|l| is_document(l)).collect()
+}
+
+/// The document window menu commands act on: the focused one, or any.
 fn active_window<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<String> {
     let windows = app.webview_windows();
-    let focused = windows.iter().find(|(_, w)| w.is_focused().unwrap_or(false));
-    focused.or_else(|| windows.iter().next()).map(|(label, _)| label.clone())
+    let mut documents = windows.iter().filter(|(label, _)| is_document(label));
+    let focused = documents.clone().find(|(_, w)| w.is_focused().unwrap_or(false));
+    focused.or_else(|| documents.next()).map(|(label, _)| label.clone())
 }
 
 /// Opens another window, with an empty document or the file at `path`;
@@ -566,13 +584,46 @@ fn on_menu<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) {
         let _ = set_recent(app, Vec::new());
     } else if id == menu::NEW_WINDOW {
         let _ = new_window(app, None);
+    } else if id == menu::CHECK_FOR_UPDATES {
+        let _ = update::show_window(app);
     } else if id == menu::QUIT {
-        for label in app.webview_windows().keys() {
-            let _ = app.emit_to(label, "menu", id);
-        }
+        quit(app);
     } else {
         let _ = app.emit_to(&window, "menu", id);
     }
+}
+
+/// Asks every document window to close, each once its unsaved changes
+/// are resolved: the app quits when none is left (see `on_window_event`).
+fn quit<R: Runtime>(app: &tauri::AppHandle<R>) {
+    let documents = document_windows(app);
+    if documents.is_empty() {
+        app.exit(0);
+        return;
+    }
+    for label in documents {
+        let _ = app.emit_to(&label, "menu", menu::QUIT);
+    }
+}
+
+/// Quits, then starts the update: the same quit as the app menu's, which a
+/// window keeping its unsaved changes stops.
+#[tauri::command]
+fn restart_to_update<R: Runtime>(app: tauri::AppHandle<R>, state: State<'_, AppState>) -> Result<(), String> {
+    if !update::is_ready(&app) {
+        return Err("There is no update ready".to_owned());
+    }
+    // Asked again, it keeps what the quit has closed so far.
+    state.restart.lock().unwrap().get_or_insert_with(Vec::new);
+    quit(&app);
+    Ok(())
+}
+
+/// A window kept its unsaved changes from a quit: the app stays, and a
+/// later quit doesn't restart it.
+#[tauri::command]
+fn cancel_quit(state: State<'_, AppState>) {
+    *state.restart.lock().unwrap() = None;
 }
 
 #[tauri::command]
@@ -640,11 +691,20 @@ fn set_title<R: Runtime>(window: tauri::Window<R>, title: String) -> Result<(), 
     window.set_title(&title).map_err(|e| e.to_string())
 }
 
-/// Closes the window, assuming the frontend already resolved unsaved changes.
+/// Closes the window, assuming the frontend already resolved unsaved
+/// changes; `path` is the file it shows, if any.
 #[tauri::command]
-fn close_window<R: Runtime>(state: State<'_, AppState>, window: tauri::Window<R>) -> Result<(), String> {
-    state.dirty.lock().unwrap().remove(window.label());
-    state.paths.lock().unwrap().remove(window.label());
+fn close_window<R: Runtime>(
+    state: State<'_, AppState>,
+    window: tauri::Window<R>,
+    path: Option<String>,
+) -> Result<(), String> {
+    let label = window.label().to_owned();
+    state.dirty.lock().unwrap().remove(&label);
+    state.paths.lock().unwrap().remove(&label);
+    if let (Some(closed), Some(path)) = (state.restart.lock().unwrap().as_mut(), path) {
+        closed.push((label, path));
+    }
     window.close().map_err(|e| e.to_string())
 }
 
@@ -674,6 +734,25 @@ fn open_files<R: Runtime>(app: &tauri::AppHandle<R>, paths: Vec<String>) {
         let _ = app.emit_to(&window, "open-file", first);
     }
     for path in paths {
+        let _ = new_window(app, Some(path));
+    }
+}
+
+/// Opens again the documents Restart to Update closed, each in a window
+/// of its own, but those already coming back: the file the app was
+/// launched with, and those with a recovery copy in `main` or `recovered`.
+fn reopen_documents<R: Runtime>(app: &tauri::AppHandle<R>, dir: &Path, recovered: &[String]) {
+    let state = app.state::<AppState>();
+    let launched = state.pending_open.lock().unwrap().get("main").cloned();
+    let copies = std::iter::once("main").chain(recovered.iter().map(String::as_str));
+    let open: Vec<String> = launched.into_iter().chain(copies.filter_map(|l| recovery::load(dir, l)?.path)).collect();
+    let mut documents = reopen::take(dir, &open).into_iter();
+    if !state.pending_open.lock().unwrap().contains_key("main")
+        && let Some(first) = documents.next()
+    {
+        state.pending_open.lock().unwrap().insert("main".to_owned(), first);
+    }
+    for path in documents {
         let _ = new_window(app, Some(path));
     }
 }
@@ -717,6 +796,14 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         take_pending_open,
         open_in_new_window,
         add_recent,
+        update::update_state,
+        update::check_for_updates,
+        update::download_update,
+        update::set_include_dev,
+        update::dismiss_update_notice,
+        restart_to_update,
+        cancel_quit,
+        update::open_release_notes,
     ]
 }
 
@@ -741,7 +828,9 @@ pub fn run() {
         // Only the first window comes back where it was; the others cascade
         // from whichever window opened them.
         .plugin(tauri_plugin_window_state::Builder::default().with_filter(|label| label == "main").build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
+        .manage(update::Updates::default())
         .setup(|app| {
             let dir = data_dir(app.handle());
             if let Some(look) = dir.as_ref().ok().and_then(|d| theme::load(d)) {
@@ -752,9 +841,14 @@ pub fn run() {
             *app.state::<AppState>().recent.lock().unwrap() = recent;
             // Windows that closed with unsaved work, in a crash or a forced
             // quit, come back to offer it.
-            for label in dir.map(|d| recovery::others(&d)).unwrap_or_default() {
-                let _ = open_window(app.handle(), &label);
+            let recovered = dir.as_ref().map(|d| recovery::others(d)).unwrap_or_default();
+            for label in &recovered {
+                let _ = open_window(app.handle(), label);
             }
+            if let Ok(dir) = &dir {
+                reopen_documents(app.handle(), dir, &recovered);
+            }
+            update::start(app.handle());
             Ok(())
         })
         .on_menu_event(|app, event| on_menu(app, event.id().0.as_str()))
@@ -772,6 +866,14 @@ pub fn run() {
                 state.pending_open.lock().unwrap().remove(window.label());
                 state.dirty.lock().unwrap().remove(window.label());
                 state.paths.lock().unwrap().remove(window.label());
+                // The app quits with its last document window.
+                let app = window.app_handle();
+                if is_document(window.label())
+                    && document_windows(app).iter().all(|l| l == window.label())
+                    && let Some(updates) = app.get_webview_window(update::WINDOW)
+                {
+                    let _ = updates.close();
+                }
             }
             _ => {}
         })
@@ -785,6 +887,16 @@ pub fn run() {
         if let tauri::RunEvent::Opened { urls } = &event {
             let paths = urls.iter().filter_map(|u| u.to_file_path().ok());
             open_files(app, paths.map(|p| p.to_string_lossy().into_owned()).collect());
+        }
+        if let tauri::RunEvent::Exit = &event {
+            let restart = app.state::<AppState>().restart.lock().unwrap().take();
+            if let Some(closed) = &restart
+                && let Ok(dir) = data_dir(app)
+            {
+                // Read at the next launch, however the app comes back.
+                let _ = reopen::save(&dir, closed.clone());
+            }
+            update::on_exit(app, restart.is_some());
         }
         let _ = (app, &event);
     });
