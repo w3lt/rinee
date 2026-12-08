@@ -68,13 +68,13 @@ jobs:
           echo "environment=$ENVIRONMENT" >> "$GITHUB_OUTPUT"
 
       # The app verifies each channel's updates with that channel's public
-      # key, which is built into it: one released without a valid key can
-      # never update itself. Checked as the updater reads it: base64 of a
-      # minisign public key file, whose second line is base64 of an Ed25519
-      # key (42 bytes, from "Ed" or "ED").
-      - name: Check the channel's update key
-        env:
-          CHANNEL: ${{ steps.channel.outputs.channel }}
+      # key, both built into every release (a dev build checks the stable
+      # channel too while Include dev versions is off): one released
+      # without a valid key could never take that channel's updates. Checked
+      # as the updater reads one: base64 of a minisign public key file,
+      # whose second line is base64 of an Ed25519 key (42 bytes, from "Ed"
+      # or "ED").
+      - name: Check the update keys
         run: |
           updater_key() {
             local text key
@@ -84,13 +84,13 @@ jobs:
             [[ ${#key} -eq 84 && ( ${key:0:4} == 4564 || ${key:0:4} == 4544 ) ]]
           }
 
-          if [[ "$CHANNEL" == dev ]]; then
-            FILE=src-tauri/dev.key.pub KEY=$(cat src-tauri/dev.key.pub)
-          else
-            FILE=src-tauri/tauri.conf.json KEY=$(jq -r '.plugins.updater.pubkey' src-tauri/tauri.conf.json)
+          STABLE_KEY=$(jq -r '.plugins.updater.pubkey' src-tauri/tauri.conf.json)
+          if ! updater_key "$STABLE_KEY"; then
+            echo "plugins.updater.pubkey in src-tauri/tauri.conf.json is not a valid public key for stable updates: put the stable .pub file's contents there" >&2
+            exit 1
           fi
-          if ! updater_key "$KEY"; then
-            echo "$FILE has no valid public key for $CHANNEL updates: put the .pub file 'tauri signer generate' wrote there" >&2
+          if ! updater_key "$(cat src-tauri/dev.key.pub)"; then
+            echo "src-tauri/dev.key.pub is not a valid public key for dev updates: put the dev .pub file 'tauri signer generate' wrote there" >&2
             exit 1
           fi
 
