@@ -24,9 +24,10 @@ use release::Release;
 use state::{Notice, Offer, State, Status};
 use version::{Channel, Version};
 
-/// The key dev releases are signed with. Stable releases are verified with
+/// The public key dev releases are verified with: `src-tauri/dev.key.pub`,
+/// as `tauri signer generate` writes it. Stable releases are verified with
 /// the `pubkey` of the updater's configuration, and never with this one.
-const DEV_PUBKEY: &str = "";
+const DEV_PUBKEY: &str = include_str!("../../dev.key.pub").trim_ascii();
 
 /// The label of the Check for Updates window.
 pub const WINDOW: &str = "updates";
