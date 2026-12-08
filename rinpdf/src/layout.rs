@@ -645,6 +645,10 @@ impl Layout {
         }
         self.paragraph(heading, &Style::new(Font::Bold, self.body), Align::Left);
         self.blocks(blocks);
+        if background.is_some() && blocks.is_empty() {
+            // The room below that blocks would leave after them.
+            self.gap(GAP);
+        }
         (self.left, self.right) = (left, right);
         self.decos.truncate(decos);
         self.gap(GAP);
@@ -1377,6 +1381,23 @@ mod tests {
         assert_eq!(tinted.matches(&fill).count(), tinted.matches(&bar).count(), "the bar as tall as the background");
         let plain = drawn(None);
         assert!(plain.contains(&bar) && !plain.contains(&fill));
+    }
+
+    #[test]
+    fn a_callout_without_content_has_room_below_its_heading() {
+        let background = [238, 243, 253];
+        let text = vec![Inline::Text("Note".into())];
+        let callout =
+            Block::Callout { heading: text, blocks: vec![], bar: [37, 99, 235], background: Some(background) };
+        let content = laid_out(&[callout], 0, 40.0).pages.remove(0).content;
+        let fill = format!("{} rg ", rgb(background));
+        // "r g b rg x y w h re f": the height is the eighth.
+        let height: f32 = content
+            .lines()
+            .filter(|l| l.starts_with(&fill))
+            .map(|l| l.split(' ').nth(7).unwrap().parse::<f32>().unwrap())
+            .sum();
+        assert!((height - (GAP + BODY * LEADING + GAP)).abs() < 0.01, "as much room below as above: {height}");
     }
 
     #[test]
