@@ -292,12 +292,11 @@ jobs:
   update-tap:
     name: Update the Homebrew tap
     needs: [channel, build, release]
-    if: needs.channel.outputs.channel == 'stable'
     runs-on: ubuntu-latest
-    environment: release
+    environment: ${{ needs.channel.outputs.environment }}
 
     env:
-      CASK: Casks/rinee.rb
+      CHANNEL: ${{ needs.channel.outputs.channel }}
       SHA256: ${{ needs.build.outputs.sha256 }}
 
     steps:
@@ -310,6 +309,16 @@ jobs:
         run: |
           VERSION="${TAG#v}"
 
+          if [[ "$CHANNEL" == dev ]]; then
+            CASK_NAME="rinee@dev"
+            CONFLICT="rinee"
+          else
+            CASK_NAME="rinee"
+            CONFLICT="rinee@dev"
+          fi
+
+          CASK="Casks/$CASK_NAME.rb"
+
           # Written into the cask, which Homebrew runs as Ruby.
           if [[ ! "$SHA256" =~ ^[0-9a-f]{64}$ ]]; then
             echo "Not a sha256: $SHA256" >&2
@@ -318,7 +327,7 @@ jobs:
 
           # The first release adds the cask; later ones only move it forward.
           if [[ -f "$CASK" ]]; then
-            CURRENT="$(sed -nE 's/^  version "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "$CASK" | head -n1)"
+            CURRENT="$(sed -nE 's/^  version "([0-9]+\.[0-9]+\.[0-9]+(-dev(\.[0-9]+)?)?)"$/\1/p' "$CASK" | head -n1)"
 
             if [[ -z "$CURRENT" ]]; then
               echo "No version found in $CASK, update it by hand" >&2
@@ -335,14 +344,15 @@ jobs:
 
           mkdir -p "$(dirname "$CASK")"
           cat > "$CASK" <<EOF
-          cask "rinee" do
+          cask "$CASK_NAME" do
             version "$VERSION"
             sha256 "$SHA256"
 
             url "$REPO/releases/download/v#{version}/rinee-aarch64-apple-darwin.tar.gz"
             name "rinee"
-            desc "Live-preview Rin editor with beautiful PDF export"
+            desc "Rin onee-sama is the only thing you need"
             homepage "https://w3lt.github.io/rinee/"
+            conflicts_with cask: "$CONFLICT"
 
             depends_on arch: :arm64
             depends_on :macos
