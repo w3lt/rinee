@@ -158,18 +158,28 @@ pdf Document {
         ),
         Callout {
             heading: [
-                Text(
-                    "Tip",
-                ),
-                Text(
-                    " — ",
-                ),
-                Text(
-                    "Title",
-                ),
-                Note(
-                    9,
-                ),
+                Color {
+                    rgb: [
+                        5,
+                        150,
+                        105,
+                    ],
+                    background: false,
+                    children: [
+                        Text(
+                            "Tip",
+                        ),
+                        Text(
+                            " — ",
+                        ),
+                        Text(
+                            "Title",
+                        ),
+                        Note(
+                            9,
+                        ),
+                    ],
+                },
             ],
             blocks: [
                 Paragraph(
@@ -187,11 +197,17 @@ pdf Document {
                 ),
             ],
             bar: [
-                153,
-                153,
-                153,
+                5,
+                150,
+                105,
             ],
-            background: None,
+            background: Some(
+                [
+                    237,
+                    248,
+                    244,
+                ],
+            ),
         },
     ],
     notes: [

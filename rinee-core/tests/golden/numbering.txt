@@ -597,9 +597,19 @@ pdf Document {
         ),
         Callout {
             heading: [
-                Text(
-                    "Note",
-                ),
+                Color {
+                    rgb: [
+                        37,
+                        99,
+                        235,
+                    ],
+                    background: false,
+                    children: [
+                        Text(
+                            "Note",
+                        ),
+                    ],
+                },
             ],
             blocks: [
                 Paragraph(
@@ -611,11 +621,17 @@ pdf Document {
                 ),
             ],
             bar: [
-                153,
-                153,
-                153,
+                37,
+                99,
+                235,
             ],
-            background: None,
+            background: Some(
+                [
+                    240,
+                    244,
+                    254,
+                ],
+            ),
         },
         Anchor(
             "p",

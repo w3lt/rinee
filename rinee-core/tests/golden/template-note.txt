@@ -17,17 +17,33 @@ pdf Document {
     blocks: [
         Callout {
             heading: [
-                Text(
-                    "Note",
-                ),
+                Color {
+                    rgb: [
+                        37,
+                        99,
+                        235,
+                    ],
+                    background: false,
+                    children: [
+                        Text(
+                            "Note",
+                        ),
+                    ],
+                },
             ],
             blocks: [],
             bar: [
-                153,
-                153,
-                153,
+                37,
+                99,
+                235,
             ],
-            background: None,
+            background: Some(
+                [
+                    240,
+                    244,
+                    254,
+                ],
+            ),
         },
     ],
     notes: [],

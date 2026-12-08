@@ -122,15 +122,25 @@ pdf Document {
         ),
         Callout {
             heading: [
-                Text(
-                    "Important",
-                ),
-                Text(
-                    " — ",
-                ),
-                Text(
-                    "Decision needed",
-                ),
+                Color {
+                    rgb: [
+                        124,
+                        58,
+                        237,
+                    ],
+                    background: false,
+                    children: [
+                        Text(
+                            "Important",
+                        ),
+                        Text(
+                            " — ",
+                        ),
+                        Text(
+                            "Decision needed",
+                        ),
+                    ],
+                },
             ],
             blocks: [
                 Paragraph(
@@ -142,11 +152,17 @@ pdf Document {
                 ),
             ],
             bar: [
-                153,
-                153,
-                153,
+                124,
+                58,
+                237,
             ],
-            background: None,
+            background: Some(
+                [
+                    246,
+                    241,
+                    254,
+                ],
+            ),
         },
         Anchor(
             "sec-problem",
@@ -319,9 +335,19 @@ pdf Document {
         },
         Callout {
             heading: [
-                Text(
-                    "Warning",
-                ),
+                Color {
+                    rgb: [
+                        217,
+                        119,
+                        6,
+                    ],
+                    background: false,
+                    children: [
+                        Text(
+                            "Warning",
+                        ),
+                    ],
+                },
             ],
             blocks: [
                 Paragraph(
@@ -333,11 +359,17 @@ pdf Document {
                 ),
             ],
             bar: [
-                153,
-                153,
-                153,
+                217,
+                119,
+                6,
             ],
-            background: None,
+            background: Some(
+                [
+                    252,
+                    244,
+                    235,
+                ],
+            ),
         },
         Anchor(
             "sec-alternatives",

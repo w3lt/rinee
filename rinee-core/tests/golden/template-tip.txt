@@ -17,17 +17,33 @@ pdf Document {
     blocks: [
         Callout {
             heading: [
-                Text(
-                    "Tip",
-                ),
+                Color {
+                    rgb: [
+                        5,
+                        150,
+                        105,
+                    ],
+                    background: false,
+                    children: [
+                        Text(
+                            "Tip",
+                        ),
+                    ],
+                },
             ],
             blocks: [],
             bar: [
-                153,
-                153,
-                153,
+                5,
+                150,
+                105,
             ],
-            background: None,
+            background: Some(
+                [
+                    237,
+                    248,
+                    244,
+                ],
+            ),
         },
     ],
     notes: [],

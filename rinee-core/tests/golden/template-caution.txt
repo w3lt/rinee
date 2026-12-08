@@ -17,17 +17,33 @@ pdf Document {
     blocks: [
         Callout {
             heading: [
-                Text(
-                    "Caution",
-                ),
+                Color {
+                    rgb: [
+                        220,
+                        38,
+                        38,
+                    ],
+                    background: false,
+                    children: [
+                        Text(
+                            "Caution",
+                        ),
+                    ],
+                },
             ],
             blocks: [],
             bar: [
-                153,
-                153,
-                153,
+                220,
+                38,
+                38,
             ],
-            background: None,
+            background: Some(
+                [
+                    253,
+                    240,
+                    240,
+                ],
+            ),
         },
     ],
     notes: [],
