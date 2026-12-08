@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "updates",
+  "description": "Capability for the Check for Updates window",
+  "windows": ["updates"],
+  "permissions": ["core:default"]
+}

@@ -1198,10 +1198,27 @@ async fn restore_recovery() {
     ed.focus();
 }
 
-/// Closes the window once unsaved changes are resolved.
-async fn close_window() {
-    if confirm_discard().await {
-        let _: Result<(), _> = tauri::invoke("close_window", &()).await;
+/// Closes the window once unsaved changes are resolved; false if they
+/// are kept.
+async fn close_window() -> bool {
+    let close = confirm_discard().await;
+    if close {
+        #[derive(Serialize)]
+        struct Args {
+            path: Option<String>,
+        }
+        // Read now: a file just saved as may not have reached the backend.
+        let path = editor().and_then(|ed| ed.borrow().path().map(str::to_owned));
+        let _: Result<(), _> = tauri::invoke("close_window", &Args { path }).await;
+    }
+    close
+}
+
+/// Closes the window for Quit, which keeping its unsaved changes stops
+/// (and a restart to update with it).
+async fn quit() {
+    if !close_window().await {
+        let _: Result<(), _> = tauri::invoke("cancel_quit", &()).await;
     }
 }
 
@@ -1536,7 +1553,7 @@ fn on_menu(ui: Ui, id: &str) {
         }),
         "print" => spawn_local(print(ui)),
         // Closing the only window quits.
-        "quit" => spawn_local(close_window()),
+        "quit" => spawn_local(quit()),
         "undo" => ed.borrow_mut().undo(),
         "redo" => ed.borrow_mut().redo(),
         "bold" => fmt(Format::Bold),
@@ -2101,7 +2118,11 @@ pub fn App() -> impl IntoView {
             }
         });
         tauri::listen("tauri://drag-drop", move |payload| on_drop(ui, payload));
-        tauri::listen("close-requested", move |_| spawn_local(close_window()));
+        tauri::listen("close-requested", move |_| {
+            spawn_local(async {
+                close_window().await;
+            })
+        });
         // Settings are the app's: follow one changed in another window.
         tauri::listen("setting", move |payload| {
             #[derive(serde::Deserialize)]
@@ -2537,6 +2558,7 @@ pub fn App() -> impl IntoView {
                     }
                 })
             }}
+            <crate::update::Notice/>
             <footer class="status">
                 // The Files sidebar, shown or hidden as View › Files does.
                 <button class="status-sidebar" class:on=move || ui.files_open.get()

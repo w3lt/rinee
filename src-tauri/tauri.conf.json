@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Rinee",
-  "version": "0.2.3",
+  "version": "0.3.0-dev",
   "identifier": "com.w3lt.rinee",
   "build": {
     "beforeDevCommand": "trunk serve",
@@ -26,6 +26,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "icon": [
       "icons/32x32.png",
@@ -50,5 +51,13 @@
         }
       }
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM3NDMxMjkyNDkyQjkzQjQKUldTMGt5dEpraEpEeDVOaHRqc1RpOWk4OXR3WWJ2NGlDQkxnYXpNQUF4UjJZYXFlRzQzbjVYR0IK",
+      "requireSignedVersion": true,
+      "allowDowngrades": false,
+      "windows": { "installMode": "passive" }
+    }
   }
 }

@@ -1,0 +1,43 @@
+name: Bug report
+description: Report something in rinee that isn't working as expected.
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Describe what you saw and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce it?
+      description: List the steps. Include a small Rin example if the issue involves a document.
+      placeholder: |
+        1. Open…
+        2. Type or choose…
+        3. See…
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: rinee version
+      description: Find it under rinee › About rinee.
+      placeholder: e.g. 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+      description: Include the version (and device or architecture if relevant).
+      placeholder: e.g. macOS 15.2, Apple silicon
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: More context
+      description: Add screenshots, error messages, or anything else that may help.

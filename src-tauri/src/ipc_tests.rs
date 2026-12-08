@@ -23,6 +23,7 @@ fn app_in(data: std::path::PathBuf) -> (tauri::App<MockRuntime>, WebviewWindow<M
     let app = mock_builder()
         .manage(AppState::default())
         .manage(DataDir(data))
+        .manage(crate::update::Updates::default())
         .invoke_handler(handlers())
         .build(mock_context(noop_assets()))
         .expect("mock app");
@@ -489,4 +490,115 @@ fn renaming_follows_the_document() {
     assert_eq!(app.state::<AppState>().paths.lock().unwrap().get("main"), Some(&to));
     std::fs::remove_dir_all(dir).ok();
     std::fs::remove_dir_all(data).ok();
+}
+
+#[test]
+fn a_window_asks_for_the_update_state() {
+    let (app, w) = app();
+    let info = app.package_info();
+    let state = call(&w, "update_state", json!({})).unwrap();
+    assert_eq!(state["appName"], json!(info.name));
+    assert_eq!(state["version"], json!(info.version.to_string()));
+    assert_eq!(state["status"], json!({ "kind": "upToDate" }));
+    assert_eq!(state["includeDev"], json!(false));
+    assert_eq!(state["lastChecked"], Value::Null);
+    assert_eq!(state.get("notice"), Some(&Value::Null));
+}
+
+#[test]
+fn nothing_downloads_without_an_update() {
+    let (_app, w) = app();
+    assert_eq!(call(&w, "download_update", json!({})), Err(json!("There is no update to download")));
+    assert_eq!(call(&w, "update_state", json!({})).unwrap()["status"], json!({ "kind": "upToDate" }));
+}
+
+#[test]
+fn closing_no_update_notice_changes_nothing() {
+    let (_app, w) = app();
+    assert_eq!(call(&w, "update_state", json!({})).unwrap()["notice"], Value::Null);
+    assert_eq!(call(&w, "dismiss_update_notice", json!({})), Ok(Value::Null));
+    assert_eq!(call(&w, "update_state", json!({})).unwrap()["notice"], Value::Null);
+}
+
+#[test]
+fn restarting_needs_an_update_ready() {
+    let (app, w) = app();
+    let quits = std::sync::Arc::new(std::sync::Mutex::new(0));
+    let counted = quits.clone();
+    app.listen_any("menu", move |e| {
+        if e.payload() == "\"quit\"" {
+            *counted.lock().unwrap() += 1;
+        }
+    });
+    assert_eq!(call(&w, "restart_to_update", json!({})), Err(json!("There is no update ready")));
+    assert_eq!(*app.state::<AppState>().restart.lock().unwrap(), None);
+    assert_eq!(*quits.lock().unwrap(), 0);
+}
+
+#[test]
+fn a_quit_kept_from_closing_stops_the_restart() {
+    let (app, w) = app();
+    *app.state::<AppState>().restart.lock().unwrap() = Some(Vec::new());
+    assert_eq!(call(&w, "cancel_quit", json!({})), Ok(Value::Null));
+    assert_eq!(*app.state::<AppState>().restart.lock().unwrap(), None);
+}
+
+#[test]
+fn a_restart_remembers_the_documents_it_closes() {
+    let (app, w) = app();
+    *app.state::<AppState>().restart.lock().unwrap() = Some(Vec::new());
+    // The window says which file it shows as it closes: one just saved
+    // may not have reached the backend yet.
+    call(&w, "close_window", json!({ "path": "/docs/a.rin" })).unwrap();
+    let closed = app.state::<AppState>().restart.lock().unwrap().clone();
+    assert_eq!(closed, Some(vec![("main".to_owned(), "/docs/a.rin".to_owned())]));
+}
+
+#[test]
+fn release_notes_open_only_for_a_release_offered() {
+    let (_app, w) = app();
+    assert_eq!(call(&w, "open_release_notes", json!({})), Err(json!("There is no release to show")));
+}
+
+/// Counts the events named `event` the app sends.
+fn count(
+    app: &tauri::App<MockRuntime>,
+    event: &str,
+    payload: Option<&'static str>,
+) -> std::sync::Arc<std::sync::Mutex<usize>> {
+    let n = std::sync::Arc::new(std::sync::Mutex::new(0));
+    let counted = n.clone();
+    app.listen_any(event, move |e| {
+        if payload.is_none_or(|p| e.payload() == p) {
+            *counted.lock().unwrap() += 1;
+        }
+    });
+    n
+}
+
+#[test]
+fn restart_to_update_quits_every_document_window() {
+    let (app, w) = app();
+    crate::update::make_ready(app.handle(), "9.0.0");
+    let quits = count(&app, "menu", Some("\"quit\""));
+    assert_eq!(call(&w, "restart_to_update", json!({})), Ok(Value::Null));
+    assert_eq!(*quits.lock().unwrap(), 1);
+    // A second click keeps what the first's quit has closed so far.
+    app.state::<AppState>().restart.lock().unwrap().as_mut().unwrap().push(("doc-2".into(), "/docs/b.rin".into()));
+    assert_eq!(call(&w, "restart_to_update", json!({})), Ok(Value::Null));
+    let closed = app.state::<AppState>().restart.lock().unwrap().clone();
+    assert_eq!(closed, Some(vec![("doc-2".to_owned(), "/docs/b.rin".to_owned())]));
+}
+
+#[test]
+fn a_ready_update_checks_no_more() {
+    let (app, w) = app();
+    crate::update::make_ready(app.handle(), "9.0.0");
+    let before = call(&w, "update_state", json!({})).unwrap();
+    let events = count(&app, "update", None);
+    call(&w, "check_for_updates", json!({})).unwrap();
+    // Time for a check to have started, had it.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(*events.lock().unwrap(), 0);
+    assert_eq!(call(&w, "update_state", json!({})).unwrap(), before);
 }

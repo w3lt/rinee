@@ -134,6 +134,7 @@ By @ref(thm-conv) and @ref(eq-geom), the series converges.
 - **File › Show in Finder** shows the document's file in its folder; **File › Revert to Saved** drops the unsaved changes, after asking.
 - **File › Open Recent** lists the last ten documents. The window reopens at its last size and position.
 - **⌘⇧N** (File › New Window) opens another window. A file you open (File › Open, Open Recent, from Finder, or dropped on the window) goes into the current window only while it holds a blank untitled document; otherwise it gets a window of its own, and a file that is already open brings its window forward. Each window keeps its own unsaved work, and Quit asks about each.
+- rinee updates itself. It checks at launch and every hour, and says when a new version is available; **Download** fetches it in the background, and **Restart to Update** starts the new version and opens again the documents that were open. Otherwise the new version is the one that starts next time. **rinee › Check for Updates…** shows where things stand, and **Include dev versions** offers the newest work from `main` as well as stable releases.
 
 ## Building
 
@@ -147,6 +148,10 @@ cargo install trunk tauri-cli
 cargo tauri dev        # run the app
 cargo tauri build      # build an installable bundle
 ```
+
+A build also makes the signed update the app installs, so `cargo tauri build`
+needs the signing key in `TAURI_SIGNING_PRIVATE_KEY` (and its password in
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), or `--no-sign` to skip it.
 
 Without the Tauri CLI, run `trunk serve` in one terminal and
 `cargo run -p rinee` in another.

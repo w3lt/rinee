@@ -75,6 +75,14 @@ fn main() {
         ]
     );
 
+    // The app menu: About, then Check for Updates….
+    let menu = rinee_lib::menu::build(app.handle(), &[], &HashMap::new()).expect("menu");
+    let first = menu.items().unwrap().into_iter().next().and_then(|i| i.as_submenu().cloned()).expect("app menu");
+    let items = first.items().unwrap();
+    assert!(matches!(items[0], MenuItemKind::Predefined(_)), "About comes first");
+    let check = items[1].as_menuitem().expect("Check for Updates…");
+    assert_eq!((check.id().0.as_str(), check.text().unwrap().as_str()), ("check_for_updates", "Check for Updates…"));
+
     // Insert lists each block template exactly once.
     let menu = rinee_lib::menu::build(app.handle(), &[], &HashMap::new()).expect("menu");
     let mut inserts: Vec<String> = ids(submenu(menu.items().unwrap(), "Insert").items().unwrap())
