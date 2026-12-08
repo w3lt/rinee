@@ -249,7 +249,10 @@ jobs:
       - name: Write the update manifest
         run: |
           URL="https://github.com/$GH_REPO/releases/download/$TAG"
-          platform() { jq -n --arg url "$URL/$1" --rawfile signature "$1.sig" '{url: $url, signature: $signature}'; }
+          platform() {
+            local file=$1
+            jq -n --arg url "$URL/$file" --rawfile signature "$file.sig" '{url: $url, signature: $signature}'
+          }
           jq -n \
             --arg version "${TAG#v}" \
             --arg notes "https://github.com/$GH_REPO/releases/tag/$TAG" \
