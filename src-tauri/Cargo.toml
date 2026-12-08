@@ -1,6 +1,6 @@
 [package]
 name = "rinee"
-version = "0.3.0-dev"
+version = "0.3.0-dev.1"
 description = "A live-preview Markdown editor that exports beautiful PDFs"
 authors = ["you"]
 edition = "2024"

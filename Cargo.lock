@@ -3889,11 +3889,11 @@ dependencies = [
 
 [[package]]
 name = "rinc"
-version = "0.3.0-dev"
+version = "0.3.0-dev.1"
 
 [[package]]
 name = "rinee"
-version = "0.3.0-dev"
+version = "0.3.0-dev.1"
 dependencies = [
  "objc2",
  "objc2-app-kit",
@@ -3914,7 +3914,7 @@ dependencies = [
 
 [[package]]
 name = "rinee-core"
-version = "0.3.0-dev"
+version = "0.3.0-dev.1"
 dependencies = [
  "emojis",
  "regex-lite",
@@ -3924,7 +3924,7 @@ dependencies = [
 
 [[package]]
 name = "rinee-ui"
-version = "0.3.0-dev"
+version = "0.3.0-dev.1"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
@@ -3940,14 +3940,14 @@ dependencies = [
 
 [[package]]
 name = "rinla"
-version = "0.3.0-dev"
+version = "0.3.0-dev.1"
 dependencies = [
  "rinc",
 ]
 
 [[package]]
 name = "rinpdf"
-version = "0.3.0-dev"
+version = "0.3.0-dev.1"
 dependencies = [
  "harfrust",
  "miniz_oxide 0.9.1",

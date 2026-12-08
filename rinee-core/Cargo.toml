@@ -1,6 +1,6 @@
 [package]
 name = "rinee-core"
-version = "0.3.0-dev"
+version = "0.3.0-dev.1"
 edition = "2024"
 description = "Document model, editing engine and Typst export for rinee"
 license = "MIT OR Apache-2.0"
