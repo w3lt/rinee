@@ -758,7 +758,8 @@ impl Layout {
     /// `f32` size overflows.
     fn picture(&mut self, file: ImageFile, width: Option<Length>, height: Option<Length>) {
         let (w, h) = (f64::from(file.width) * 0.75, f64::from(file.height) * 0.75);
-        let column = f64::from(self.right - self.left);
+        // Nesting deep enough leaves no room in the column, not less than none.
+        let column = f64::from(self.right - self.left).max(0.0);
         let length = |l: Option<Length>| {
             let l = match l? {
                 Length::Points(p) => f64::from(p),
@@ -1330,20 +1331,24 @@ mod tests {
         assert_eq!(l.page.content.matches("] TJ").count(), 2, "the space ends the first word's glyphs");
     }
 
+    /// A gray picture 200 pixels wide and 100 high.
+    fn picture_file() -> ImageFile {
+        ImageFile {
+            width: 200,
+            height: 100,
+            color: "/DeviceGray",
+            decode: None,
+            jpeg: false,
+            data: vec![0; 200 * 100],
+            alpha: None,
+        }
+    }
+
     #[test]
     fn a_picture_takes_the_size_it_is_given_within_the_column() {
         let drawn = |width, height| {
             let mut l = Layout::new(A4);
-            let file = ImageFile {
-                width: 200,
-                height: 100,
-                color: "/DeviceGray",
-                decode: None,
-                jpeg: false,
-                data: vec![0; 200 * 100],
-                alpha: None,
-            };
-            l.picture(file, width, height);
+            l.picture(picture_file(), width, height);
             let at = l.page.content.find(" cm /Im1").unwrap();
             let size: Vec<f32> = l.page.content[2..at].split(' ').map(|n| n.parse().unwrap()).collect();
             (size[0], size[3])
@@ -1361,6 +1366,16 @@ mod tests {
         assert_eq!(drawn(inf, nan), (150.0, 75.0), "a size that isn't finite is no size");
         let tall = drawn(None, Some(Length::Points(f32::MAX)));
         assert!(tall.0 > 0.0 && tall.1 > 0.0 && tall.1 < A4.1, "too large to scale in f32: {tall:?}");
+    }
+
+    #[test]
+    fn a_picture_in_a_column_with_no_room_takes_none() {
+        let mut l = Layout::new(A4);
+        // Indented past the column's right edge, as deep nesting can.
+        l.left = l.right + 10.0;
+        let before = l.y;
+        l.picture(picture_file(), None, None);
+        assert!(l.y <= before, "the page goes on down, not back up: {} > {before}", l.y);
     }
 
     #[test]
