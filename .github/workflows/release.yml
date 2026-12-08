@@ -67,6 +67,33 @@ jobs:
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "environment=$ENVIRONMENT" >> "$GITHUB_OUTPUT"
 
+      # The app verifies each channel's updates with that channel's public
+      # key, which is built into it: one released without a valid key can
+      # never update itself. Checked as the updater reads it: base64 of a
+      # minisign public key file, whose second line is base64 of an Ed25519
+      # key (42 bytes, from "Ed" or "ED").
+      - name: Check the channel's update key
+        env:
+          CHANNEL: ${{ steps.channel.outputs.channel }}
+        run: |
+          updater_key() {
+            local text key
+            text=$(printf '%s' "$1" | base64 -d 2>/dev/null) || return 1
+            [[ "$(sed -n 1p <<< "$text")" == "untrusted comment:"* ]] || return 1
+            key=$(sed -n 2p <<< "$text" | base64 -d 2>/dev/null | od -An -tx1 | tr -d ' \n') || return 1
+            [[ ${#key} -eq 84 && ( ${key:0:4} == 4564 || ${key:0:4} == 4544 ) ]]
+          }
+
+          if [[ "$CHANNEL" == dev ]]; then
+            FILE=src-tauri/dev.key.pub KEY=$(cat src-tauri/dev.key.pub)
+          else
+            FILE=src-tauri/tauri.conf.json KEY=$(jq -r '.plugins.updater.pubkey' src-tauri/tauri.conf.json)
+          fi
+          if ! updater_key "$KEY"; then
+            echo "$FILE has no valid public key for $CHANNEL updates: put the .pub file 'tauri signer generate' wrote there" >&2
+            exit 1
+          fi
+
       - name: Check the tag matches the app version
         run: |
           CARGO_VERSION="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "rinee") | .version')"
