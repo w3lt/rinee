@@ -471,6 +471,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Anchor(
             "lem-a",
@@ -490,6 +496,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Anchor(
             "thm-b",
@@ -523,6 +535,12 @@ pdf Document {
                     ),
                 },
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Anchor(
             "def-a",
@@ -542,6 +560,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Anchor(
             "ex-a",
@@ -561,6 +585,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Anchor(
             "n",
@@ -580,6 +610,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Anchor(
             "p",
@@ -599,6 +635,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         List {
             tight: true,

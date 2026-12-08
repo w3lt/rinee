@@ -1090,6 +1090,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Anchor(
             "thm-geom",
@@ -1160,6 +1166,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Callout {
             heading: [
@@ -1247,6 +1259,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Paragraph(
             [

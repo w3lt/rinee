@@ -434,7 +434,7 @@ impl Lower<'_> {
                     heading.push(pdf::Inline::Text(" — ".into()));
                     heading.extend(self.inlines(title));
                 }
-                pdf::Block::Callout { heading, blocks: self.blocks(blocks) }
+                pdf::Block::Callout { heading, blocks: self.blocks(blocks), bar: [153; 3], background: None }
             }
             // Footnotes are set after the text.
             BlockKind::FootnoteDef { .. } => return None,

@@ -23,6 +23,8 @@ const LEADING: f32 = 1.4;
 const GAP: f32 = 7.0;
 /// How far lists, quotes and definitions indent their content.
 const INDENT: f32 = 18.0;
+/// How far a callout's text is from its edges.
+const CALLOUT_PAD: f32 = 12.0;
 const LINK: [u8; 3] = [26, 86, 168];
 const HIGHLIGHT: [u8; 3] = [255, 236, 128];
 
@@ -609,17 +611,7 @@ impl Layout {
                 }
             }
             Block::Table(table) => self.table(table),
-            Block::Callout { heading, blocks } => {
-                self.gap(GAP);
-                let left = self.left;
-                self.decos.push(Deco { x: left, width: 2.0, color: [153; 3] });
-                self.left += 12.0;
-                self.paragraph(heading, &Style::new(Font::Bold, self.body), Align::Left);
-                self.blocks(blocks);
-                self.left = left;
-                self.decos.pop();
-                self.gap(GAP);
-            }
+            Block::Callout { heading, blocks, bar, background } => self.callout(heading, blocks, *bar, *background),
             Block::Rule => {
                 self.gap(GAP);
                 let top = self.advance(GAP);
@@ -633,6 +625,29 @@ impl Layout {
             }
             Block::Anchor(name) => self.pending.push(Dest::Anchor(name.clone())),
         }
+    }
+
+    /// A callout: `heading` and `blocks` beside a `bar`, on `background` if
+    /// it has one, which leaves room around them.
+    fn callout(&mut self, heading: &[Inline], blocks: &[Block], bar: [u8; 3], background: Option<[u8; 3]>) {
+        self.gap(GAP);
+        let (left, right, decos) = (self.left, self.right, self.decos.len());
+        // The room above the heading stays with it, on its page.
+        if background.is_some() && self.y - GAP - self.body * LEADING < self.bottom {
+            self.new_page();
+        }
+        self.decos.extend(background.map(|color| Deco { x: left, width: right - left, color }));
+        self.decos.push(Deco { x: left, width: 2.0, color: bar });
+        self.left += CALLOUT_PAD;
+        if background.is_some() {
+            self.right -= CALLOUT_PAD;
+            self.advance(GAP);
+        }
+        self.paragraph(heading, &Style::new(Font::Bold, self.body), Align::Left);
+        self.blocks(blocks);
+        (self.left, self.right) = (left, right);
+        self.decos.truncate(decos);
+        self.gap(GAP);
     }
 
     /// `blocks` moved `by` points right, with `deco` along their left.
@@ -1339,6 +1354,29 @@ mod tests {
         assert_eq!(drawn(inf, nan), (150.0, 75.0), "a size that isn't finite is no size");
         let tall = drawn(None, Some(Length::Points(f32::MAX)));
         assert!(tall.0 > 0.0 && tall.1 > 0.0 && tall.1 < A4.1, "too large to scale in f32: {tall:?}");
+    }
+
+    #[test]
+    fn a_callout_is_drawn_in_its_colors() {
+        let (bar, background) = ([37, 99, 235], [238, 243, 253]);
+        let drawn = |background| {
+            let text = |s: &str| vec![Inline::Text(s.into())];
+            let callout = Block::Callout {
+                heading: text("Note"),
+                blocks: vec![Block::Paragraph(text("inside"))],
+                bar,
+                background,
+            };
+            laid_out(&[callout], 0, 40.0).pages.remove(0).content
+        };
+        let (bar, fill) = (format!("{} rg", rgb(bar)), format!("{} rg {} ", rgb(background), num(MARGIN_X)));
+        let tinted = drawn(Some(background));
+        let width = num(A4.0 - 2.0 * MARGIN_X);
+        assert!(tinted.lines().any(|l| l.starts_with(&fill) && l.contains(&format!(" {width} "))), "the column wide");
+        assert!(tinted.find(&fill) < tinted.find(&bar), "the bar over the background");
+        assert_eq!(tinted.matches(&fill).count(), tinted.matches(&bar).count(), "the bar as tall as the background");
+        let plain = drawn(None);
+        assert!(plain.contains(&bar) && !plain.contains(&fill));
     }
 
     #[test]

@@ -141,6 +141,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Anchor(
             "sec-problem",
@@ -326,6 +332,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Anchor(
             "sec-alternatives",

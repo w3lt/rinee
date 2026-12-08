@@ -186,6 +186,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
     ],
     notes: [
