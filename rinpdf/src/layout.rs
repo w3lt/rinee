@@ -632,10 +632,12 @@ impl Layout {
     }
 
     /// A callout: `heading` and `blocks` beside a `bar`, on `background` if
-    /// it has one, which leaves room around them.
+    /// it has one, which leaves room around them. Its blocks are spaced as
+    /// their own, not as a tight list around it.
     fn callout(&mut self, heading: &[Inline], blocks: &[Block], bar: [u8; 3], background: Option<[u8; 3]>) {
         self.gap(GAP);
         let (left, right, decos) = (self.left, self.right, self.decos.len());
+        let tight = std::mem::replace(&mut self.tight, false);
         self.decos.extend(background.map(|color| Deco { x: left, width: right - left, color }));
         self.decos.push(Deco { x: left, width: 2.0, color: bar });
         self.left += CALLOUT_PAD;
@@ -649,7 +651,7 @@ impl Layout {
             // The room below that blocks would leave after them.
             self.gap(GAP);
         }
-        (self.left, self.right) = (left, right);
+        (self.left, self.right, self.tight) = (left, right, tight);
         self.decos.truncate(decos);
         self.gap(GAP);
     }
@@ -1406,6 +1408,14 @@ mod tests {
     fn a_callout_without_content_has_room_below_its_heading() {
         let height = tint_height(&laid_out(&[tinted("Note", vec![])], 0, 40.0), 0);
         assert!((height - (GAP + BODY * LEADING + GAP)).abs() < 0.01, "as much room below as above: {height}");
+    }
+
+    #[test]
+    fn a_callout_in_a_tight_list_has_room_below_its_content() {
+        let callout = tinted("Note", vec![Block::Paragraph(vec![Inline::Text("Text.".into())])]);
+        let list = Block::List { tight: true, items: vec![("•".into(), vec![callout])] };
+        let height = tint_height(&laid_out(&[list], 0, 40.0), 0);
+        assert!((height - (GAP + 2.0 * BODY * LEADING + GAP)).abs() < 0.01, "as much room below as above: {height}");
     }
 
     #[test]
