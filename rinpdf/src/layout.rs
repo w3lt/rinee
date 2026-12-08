@@ -346,6 +346,9 @@ struct Layout {
     marker: Option<(Vec<Word>, f32)>,
     /// Whether paragraphs are in a tight list's item: no space after them.
     tight: bool,
+    /// Room the next line set takes above it, kept with it on its page: a
+    /// tinted callout's room above its heading.
+    lead: f32,
     /// The faces text is set in.
     fonts: Fonts,
     /// The glyphs drawn so far, for the fonts to embed.
@@ -389,6 +392,7 @@ impl Layout {
             decos: Vec::new(),
             marker: None,
             tight: false,
+            lead: 0.0,
             fonts: Fonts::default(),
             used: Used::default(),
             marks: Vec::new(),
@@ -632,16 +636,12 @@ impl Layout {
     fn callout(&mut self, heading: &[Inline], blocks: &[Block], bar: [u8; 3], background: Option<[u8; 3]>) {
         self.gap(GAP);
         let (left, right, decos) = (self.left, self.right, self.decos.len());
-        // The room above the heading stays with it, on its page.
-        if background.is_some() && self.y - GAP - self.body * LEADING < self.bottom {
-            self.new_page();
-        }
         self.decos.extend(background.map(|color| Deco { x: left, width: right - left, color }));
         self.decos.push(Deco { x: left, width: 2.0, color: bar });
         self.left += CALLOUT_PAD;
         if background.is_some() {
             self.right -= CALLOUT_PAD;
-            self.advance(GAP);
+            self.lead = GAP;
         }
         self.paragraph(heading, &Style::new(Font::Bold, self.body), Align::Left);
         self.blocks(blocks);
@@ -887,7 +887,8 @@ impl Layout {
         let mut baseline = self.y;
         let lines = if lines.is_empty() { vec![empty] } else { lines };
         // Each line's height, and how far its baseline is above its foot.
-        let heights: Vec<(f32, f32)> = lines.iter().map(|l| line_height(l, size)).collect();
+        let mut heights: Vec<(f32, f32)> = lines.iter().map(|l| line_height(l, size)).collect();
+        heights[0].0 += std::mem::take(&mut self.lead);
         let n = lines.len();
         for (i, &line) in lines.iter().enumerate() {
             let ends_paragraph = lines.get(i + 1).is_none_or(|next| next.first().is_none_or(|w| w.newline));
@@ -1383,21 +1384,36 @@ mod tests {
         assert!(plain.contains(&bar) && !plain.contains(&fill));
     }
 
+    const TINT: [u8; 3] = [238, 243, 253];
+
+    /// A callout on `TINT` headed `heading`, a line for each of its lines.
+    fn tinted(heading: &str, blocks: Vec<Block>) -> Block {
+        let mut lines = heading.lines().map(|l| Inline::Text(l.into()));
+        let mut heading: Vec<Inline> = lines.next().into_iter().collect();
+        lines.for_each(|l| heading.extend([Inline::Break, l]));
+        Block::Callout { heading, blocks, bar: [37, 99, 235], background: Some(TINT) }
+    }
+
+    /// How tall the background is on a page of `l`.
+    fn tint_height(l: &Layout, page: usize) -> f32 {
+        let fill = format!("{} rg ", rgb(TINT));
+        // "r g b rg x y w h re f": the height is the eighth.
+        let heights = l.pages[page].content.lines().filter(|l| l.starts_with(&fill));
+        heights.map(|l| l.split(' ').nth(7).unwrap().parse::<f32>().unwrap()).sum()
+    }
+
     #[test]
     fn a_callout_without_content_has_room_below_its_heading() {
-        let background = [238, 243, 253];
-        let text = vec![Inline::Text("Note".into())];
-        let callout =
-            Block::Callout { heading: text, blocks: vec![], bar: [37, 99, 235], background: Some(background) };
-        let content = laid_out(&[callout], 0, 40.0).pages.remove(0).content;
-        let fill = format!("{} rg ", rgb(background));
-        // "r g b rg x y w h re f": the height is the eighth.
-        let height: f32 = content
-            .lines()
-            .filter(|l| l.starts_with(&fill))
-            .map(|l| l.split(' ').nth(7).unwrap().parse::<f32>().unwrap())
-            .sum();
+        let height = tint_height(&laid_out(&[tinted("Note", vec![])], 0, 40.0), 0);
         assert!((height - (GAP + BODY * LEADING + GAP)).abs() < 0.01, "as much room below as above: {height}");
+    }
+
+    #[test]
+    fn the_room_above_a_callouts_heading_stays_with_it() {
+        // Room for the room above and a line, where the heading takes two.
+        let l = laid_out(&[tinted("Two\nlines", vec![])], 0, 2.5);
+        assert_eq!(tint_height(&l, 0), 0.0, "nothing left on the page before");
+        assert!((tint_height(&l, 1) - (GAP + 2.0 * BODY * LEADING + GAP)).abs() < 0.01);
     }
 
     #[test]
