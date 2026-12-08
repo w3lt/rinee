@@ -300,13 +300,13 @@ fn line_width(words: &[Word]) -> f32 {
     words.iter().enumerate().map(|(i, w)| if i == 0 { w.width } else { w.space + w.width }).sum()
 }
 
-/// A gray rectangle drawn beside or behind every line while a block is
-/// open: a quote's bar, a code block's background.
+/// A rectangle drawn beside or behind every line while a block is open: a
+/// quote's bar, a code block's background.
 #[derive(Clone, Copy, Debug)]
 struct Deco {
     x: f32,
     width: f32,
-    gray: f32,
+    color: [u8; 3],
 }
 
 /// A footnote, set apart to go at a page's foot: drawn with its top at 0,
@@ -513,7 +513,7 @@ impl Layout {
         }
         self.y -= h;
         for d in self.decos.clone() {
-            self.rect(d.x, self.y, d.width, h, [d.gray; 3].map(|g| (g * 255.0) as u8));
+            self.rect(d.x, self.y, d.width, h, d.color);
         }
         top
     }
@@ -591,7 +591,7 @@ impl Layout {
                 self.gap(GAP);
             }
             Block::Quote(inner) => {
-                self.indented(Some(Deco { x: self.left, width: 2.0, gray: 0.75 }), 12.0, inner);
+                self.indented(Some(Deco { x: self.left, width: 2.0, color: [191; 3] }), 12.0, inner);
                 self.gap(GAP);
             }
             Block::List { tight, items } => {
@@ -612,7 +612,7 @@ impl Layout {
             Block::Callout { heading, blocks } => {
                 self.gap(GAP);
                 let left = self.left;
-                self.decos.push(Deco { x: left, width: 2.0, gray: 0.6 });
+                self.decos.push(Deco { x: left, width: 2.0, color: [153; 3] });
                 self.left += 12.0;
                 self.paragraph(heading, &Style::new(Font::Bold, self.body), Align::Left);
                 self.blocks(blocks);
@@ -772,7 +772,7 @@ impl Layout {
         if self.y - pad / 2.0 - self.mono * LEADING < self.bottom {
             self.new_page();
         }
-        self.decos.push(Deco { x: self.left, width: self.right - self.left, gray: 0.95 });
+        self.decos.push(Deco { x: self.left, width: self.right - self.left, color: [242; 3] });
         self.advance(pad / 2.0);
         for line in code.lines() {
             let chars: Vec<char> = line.replace('\t', "    ").chars().collect();
