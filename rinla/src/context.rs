@@ -41,6 +41,8 @@ pub(crate) enum Slot {
     Locator(Vec<String>),
     /// A source's fields, but those `used`.
     Field(Vec<String>),
+    /// An image's keys, but those `used`.
+    FigureKey(Vec<String>),
     /// A source's `type`.
     Type,
     /// An item of a list of names: `@person(…)` or `@org(…)`.
@@ -351,6 +353,11 @@ fn slot(parsed: &Parsed, prefix: &str, command: &Command, call: bool) -> Slot {
                 Some(FieldKind::Text) => Slot::Format,
                 _ => Slot::Nothing,
             },
+            (Syntax::Figure, Some(b',')) => {
+                let args: Vec<Arg> = parsed.groups.iter().flatten().cloned().collect();
+                only(Slot::FigureKey(used(&args)), false)
+            }
+            (Syntax::Figure, Some(b'=')) if key_before() == "caption" => Slot::Format,
             _ => Slot::Nothing,
         },
     }

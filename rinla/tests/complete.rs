@@ -166,6 +166,20 @@ fn citations_offer_sources_then_locators() {
 }
 
 #[test]
+fn images_offer_unused_keys_and_a_formatted_caption() {
+    assert_eq!(offered("@img(\"a.png\", ‸").unwrap(), ["caption", "width", "height"]);
+    assert_eq!(offered("@img(\"a.png\",\n  width=\"50%\",\n  ‸").unwrap(), ["caption", "height"]);
+    assert_eq!(accept("@img(\"a.png\", he‸", "height"), "@img(\"a.png\", height=‸");
+    assert_eq!(offered("@img(\"a.png\", caption=‸").unwrap(), ["@format"]);
+    assert_eq!(accept("@img(\"a.png\",\n  caption=@fo‸", "@format"), "@img(\"a.png\",\n  caption=@format(‸)");
+    // A size is a string: nothing to offer. Nor before the path.
+    assert_eq!(offered("@img(\"a.png\", width=‸").unwrap(), Vec::<String>::new());
+    assert_eq!(offered("@img(‸").unwrap(), Vec::<String>::new());
+    // In text, where it is an error, it is no image: text goes on.
+    assert_eq!(offered("See @img(\"a.png\", ‸"), None);
+}
+
+#[test]
 fn sources_offer_unused_fields_types_and_names() {
     let all: Vec<String> = rinc::sources::FIELDS.iter().map(|f| f.name.to_owned()).collect();
     assert_eq!(offered("@source(k, ‸").unwrap(), all);
