@@ -7,7 +7,7 @@
 //! its first byte, so spans always point into the original text.
 
 use crate::ast::*;
-use crate::commands::{Syntax, line_command};
+use crate::commands::{Command, Syntax, line_command};
 use crate::inline;
 use crate::{Diagnostic, MAX_NESTING};
 
@@ -101,6 +101,21 @@ impl<'a> Line<'a> {
         let end = self.end() - (self.text.len() - self.text.trim_end().len());
         start..end.max(start)
     }
+}
+
+/// A line command's arguments, as [`Parser::line_call`] reads them.
+struct LineCall {
+    /// Every argument, in order, with its source range.
+    args: Vec<Arg>,
+    /// Source range of `@name(`.
+    opening: Span,
+    /// Source range of what follows the closing `)` on its line, without
+    /// the spaces ending it: empty if nothing does, or nothing closes.
+    after: Span,
+    /// Just past the closing `)`, or the end of the last line read.
+    end: usize,
+    /// The line after the call.
+    next: usize,
 }
 
 fn split_lines(src: &str) -> Vec<Line<'_>> {
@@ -262,53 +277,69 @@ impl<'a> Parser<'a> {
     /// `@source(id, key=value, …)` from line `i` to the line its `)` ends,
     /// holding no blank line.
     fn source(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
-        line_command(lines[i].text).filter(|c| c.syntax == Syntax::Declaration)?;
-        let last = (i..lines.len()).find(|&j| lines[j].is_blank()).unwrap_or(lines.len());
-        let segments: Vec<Span> = lines[i..last].iter().map(|l| l.start..l.end()).collect();
-        let text = segments.iter().map(|s| &self.src[s.clone()]).collect::<Vec<_>>().join("\n");
-        let map = inline::Mapper::new(&segments);
-        let parsed = crate::args::parse(&text, "@source".len(), false);
-        let mut report = |d: Diagnostic| self.report(Diagnostic { span: map.span(&d.span), ..d });
-        parsed.diagnostics.into_iter().for_each(&mut report);
-        let opening = 0.."@source(".len();
-        let (next, end) = match parsed.end {
-            Some(end) => {
-                let line_end = text[end..].find('\n').map_or(text.len(), |e| end + e);
-                let rest = text[end..line_end].trim();
-                if !rest.is_empty() {
-                    let at = end + text[end..line_end].find(rest).unwrap_or(0);
-                    report(Diagnostic::error(at..at + rest.len(), "nothing may follow a `@source(…)` on its line"));
-                }
-                (i + text[..end].matches('\n').count() + 1, map.end(end))
-            }
-            None => {
-                let d = Diagnostic::error(opening.clone(), "`@source(` isn't closed");
-                report(d.help("end it with `)`; a source holds no blank line"));
-                (last, lines[last - 1].end())
-            }
-        };
-        let mut args = parsed.groups.into_iter().flatten();
+        let command = line_command(lines[i].text).filter(|c| c.syntax == Syntax::Declaration)?;
+        let call = self.line_call(lines, i, command);
+        let after = &self.src[call.after.clone()];
+        if !after.trim().is_empty() {
+            let at = call.after.end - after.trim_start().len()..call.after.end;
+            self.report(Diagnostic::error(at, "nothing may follow a `@source(…)` on its line"));
+        }
+        let mut args = call.args.into_iter();
         let (id, id_span) = match args.next() {
             Some(Arg { key: None, value: Value { kind: ValueKind::Name(id), span }, .. }) => (id, span),
             first => {
-                let at = first.map_or(opening, |a| a.span);
-                report(Diagnostic::error(at.clone(), "a source starts with its id: `@source(id, …)`"));
+                let at = first.map_or(call.opening, |a| a.span);
+                self.report(Diagnostic::error(at.clone(), "a source starts with its id: `@source(id, …)`"));
                 (String::new(), at.start..at.start)
             }
         };
         let mut fields: Vec<Arg> = Vec::new();
         for arg in args {
             match &arg.key {
-                None => report(Diagnostic::error(arg.span.clone(), "a source's field is `key=value`")),
-                Some(k) if fields.iter().any(|f| f.key.as_ref() == Some(k)) => report(
+                None => self.report(Diagnostic::error(arg.span.clone(), "a source's field is `key=value`")),
+                Some(k) if fields.iter().any(|f| f.key.as_ref() == Some(k)) => self.report(
                     Diagnostic::error(arg.span.clone(), format!("`{k}` is set twice")).help("set each field once"),
                 ),
                 Some(_) => fields.push(arg),
             }
         }
-        fields.iter_mut().for_each(|f| map.arg(f));
-        let source = Source { id, id_span: map.span(&id_span), fields };
-        Some((Block { kind: BlockKind::Source(source), span: lines[i].start..end }, next))
+        let source = Source { id, id_span, fields };
+        Some((Block { kind: BlockKind::Source(source), span: lines[i].start..call.end }, call.next))
+    }
+
+    /// The arguments of `command`, which starts line `i`, to the `)` that
+    /// closes them, on lines up to a blank one.
+    fn line_call(&self, lines: &[Line<'a>], i: usize, command: &Command) -> LineCall {
+        let last = (i..lines.len()).find(|&j| lines[j].is_blank()).unwrap_or(lines.len());
+        let segments: Vec<Span> = lines[i..last].iter().map(|l| l.start..l.end()).collect();
+        let text = segments.iter().map(|s| &self.src[s.clone()]).collect::<Vec<_>>().join("\n");
+        let map = inline::Mapper::new(&segments);
+        let open = 1 + command.name.len();
+        let parsed = crate::args::parse(&text, open, false);
+        let report = |d: Diagnostic| self.report(Diagnostic { span: map.span(&d.span), ..d });
+        parsed.diagnostics.into_iter().for_each(report);
+        let opening = lines[i].start..lines[i].start + open + 1;
+        let mut args: Vec<Arg> = parsed.groups.into_iter().flatten().collect();
+        args.iter_mut().for_each(|a| map.arg(a));
+        match parsed.end {
+            Some(end) => {
+                let line_end = text[end..].find('\n').map_or(text.len(), |e| end + e);
+                let rest = text[end..line_end].trim_end();
+                LineCall {
+                    args,
+                    opening,
+                    after: map.span(&(end..end + rest.len())),
+                    end: map.end(end),
+                    next: i + text[..end].matches('\n').count() + 1,
+                }
+            }
+            None => {
+                let d = Diagnostic::error(opening.clone(), format!("`@{}(` isn't closed", command.name));
+                self.report(d.help("end it with `)`, before any blank line"));
+                let end = lines[last - 1].end();
+                LineCall { args, opening, after: end..end, end, next: last }
+            }
+        }
     }
 
     /// `@references()` alone on `line`.
