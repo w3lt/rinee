@@ -942,12 +942,14 @@ impl Editor {
         // numbers are part of each piece's cache key.)
         let (n, o) = (&is.footnotes, &was.footnotes);
         let renumbered = n.len() != o.len() || n.iter().any(|(k, v)| o.get(k).map(|o| o.0) != Some(v.0));
-        // A heading renamed anywhere changes which links reach one, and
-        // formulas are set in the font the front matter names.
+        // A heading renamed anywhere changes which links reach one,
+        // formulas are set in the font the front matter names, and figures
+        // are sized in its `em`.
         if is.targets != was.targets
             || renumbered
             || outline::anchor_names(new.analysis()) != outline::anchor_names(old.analysis())
             || math_font(new) != math_font(old)
+            || em(new) != em(old)
         {
             self.inputs.text += 1;
         } else if is.footnotes != was.footnotes {
@@ -1346,8 +1348,13 @@ impl Editor {
                 } else {
                     rinee_core::quick_open::link_suggestions
                 };
-                // An image's path taken closes its string, unless closed.
-                let close = images && !text[r.end..].starts_with('"');
+                // An image's path taken replaces the rest of its string, or
+                // closes it.
+                let (range, close) = match images.then(|| edit::string_close(text, r.end)) {
+                    Some(Some(q)) => (r.start..q, false),
+                    Some(None) => (r.clone(), true),
+                    None => (r.clone(), false),
+                };
                 let offer = |item| {
                     let mut o = Offer::plain(item);
                     if close {
@@ -1356,7 +1363,7 @@ impl Editor {
                     }
                     o
                 };
-                Some((r.clone(), suggest(&text[r], &others, dir).into_iter().map(offer).collect()))
+                Some((range, suggest(&text[r], &others, dir).into_iter().map(offer).collect()))
             })
             .or_else(|| {
                 let r = edit::fence_language_prefix(text, caret)?;
@@ -1947,6 +1954,11 @@ impl Editor {
 /// in; `None` for the bundled STIX Two Text.
 fn math_font(snapshot: &Snapshot) -> Option<String> {
     rinee_core::pdf::text_font(snapshot.analysis().document()).map(str::to_owned)
+}
+
+/// The body text's size in points, which figures sized in `em` measure.
+fn em(snapshot: &Snapshot) -> f32 {
+    rinee_core::pdf::em(snapshot.analysis().semantics().settings())
 }
 
 /// A new session's id: each document opened is a new session, so a

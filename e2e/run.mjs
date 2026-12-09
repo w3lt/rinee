@@ -1204,6 +1204,15 @@ try {
     const column = await evaluate("Math.round(document.querySelectorAll('.b.figure')[1].getBoundingClientRect().width)");
     if (!(w === h && w > 96 && w <= column)) throw new Error(`a 1:1 image 40in high: ${w}x${h}, column ${column}`);
   }, "@img(\"shown.png\", height=\"1in\")\n\n@img(\"shown.png\", height=\"40in\")\n\nEnd‸");
+  await test("a figure sized in em is set again when the font size changes", "---\nfontsize: 11pt\n---\n@img(\"shown.png\", width=\"2em\")\n\nEnd‸", async () => {
+    const width = "Math.round(document.querySelector('.w.img img').getBoundingClientRect().width)";
+    await expectEq(width, 29);
+    await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(14, 16)");
+    await type("22");
+    await evaluate("wasmBindings.rinee_select(58, 58)");
+    await sleep(80);
+    await expectEq(width, 59);
+  }, "---\nfontsize: 22pt\n---\n@img(\"shown.png\", width=\"2em\")\n\nEnd‸");
   await test("clicking a figure edits its source", "@img(\"shown.png\", caption=\"Ảnh\")\n\nEnd‸", () => clickIn(".w.img img"), "@img(\"shown.png\", caption=\"Ảnh\"‸)\n\nEnd");
   await test("of adjacent rendered elements, the one clicked is edited", "$drawn$\n@img(\"shown.png\")\n$drawn$‸", async () => {
     await clickIn(".w.img img");

@@ -580,6 +580,9 @@ code.i {
   cursor: default;
 }
 .w.img img {
+  /* As the PDF draws it: a JPEG's orientation tag isn't applied, so its
+     shape is the one its size, from its header, says. */
+  image-orientation: none;
   max-width: 100%;
   vertical-align: bottom;
   border-radius: 3px;

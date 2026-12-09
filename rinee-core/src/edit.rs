@@ -1377,6 +1377,21 @@ pub fn path_prefix(src: &str, doc: &Document, caret: usize) -> Option<(Range<usi
     image.then_some((quote + 1..caret, true))
 }
 
+/// Where the string `caret` is in closes, at its `"`, if it does on its
+/// line: `\"` and `\\` in it write a quote and a backslash.
+pub fn string_close(src: &str, caret: usize) -> Option<usize> {
+    let line = &src[caret..src[caret..].find('\n').map_or(src.len(), |n| caret + n)];
+    let mut b = line.bytes().enumerate();
+    while let Some((i, c)) = b.next() {
+        match c {
+            b'"' => return Some(caret + i),
+            b'\\' => _ = b.next(),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Adds a footnote: a `[^n]` marker after the selection, with `n` the next
 /// unused number, and its `[^n]: ` definition at the end of the document,
 /// where the caret goes. One undo step.
@@ -1946,6 +1961,18 @@ mod tests {
         assert_eq!(at("```ru‸st"), None);
         assert_eq!(at("``ru‸"), None);
         assert_eq!(at("a ```ru‸"), None);
+    }
+
+    #[test]
+    fn an_image_paths_string_closes_on_its_line() {
+        let at = |s: &str| {
+            let caret = s.find('‸').unwrap();
+            let src = s.replace('‸', "");
+            string_close(&src, caret).map(|q| src[caret..q].to_owned())
+        };
+        assert_eq!(at("@img(\"ch‸art.png\")").as_deref(), Some("art.png"));
+        assert_eq!(at("@img(\"a‸ \\\"b\\\\\")").as_deref(), Some(" \\\"b\\\\"));
+        assert_eq!(at("@img(\"ch‸)\nx\""), None, "not on its line");
     }
 
     #[test]
