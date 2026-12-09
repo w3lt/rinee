@@ -1,6 +1,6 @@
 [package]
 name = "rinc"
-version = "0.3.0-dev.1"
+version = "0.3.1-dev"
 edition = "2024"
 description = "The Rin language compiler; parses Rin documents into a syntax tree"
 license = "MIT OR Apache-2.0"
