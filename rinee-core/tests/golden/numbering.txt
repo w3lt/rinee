@@ -81,7 +81,7 @@ view @268..298: <div class="b table"><span class="w table" contenteditable="fals
 view @299..299: <div class="b blank"><span data-o="0"></span><br></div>
 view @300..342: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="42" data-wc="17"><table><tr><th style="text-align:left"><span data-o="2">c</span></th></tr><tr><td style="text-align:left"><span data-o="14">3</span></td></tr></table><span class="caption"><span data-o="20">Uncaptioned label only</span></span></span></div>
 view @343..343: <div class="b blank"><span data-o="0"></span><br></div>
-view @344..381: <div class="b figure"><span class="i imgsrc"><span data-o="0">@img(&quot;x.png&quot;, caption=&quot;Cap&quot;) {#fig-a}</span></span></div>
+view @344..381: <div class="b figure" data-cap="Cap"><span class="i imgsrc"><span data-o="0">@img(&quot;x.png&quot;, caption=&quot;Cap&quot;) {#fig-a}</span></span></div>
 view @382..382: <div class="b blank"><span data-o="0"></span><br></div>
 view @383..398: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">$$
 x
@@ -125,11 +125,11 @@ view @611..631: <div class="b env proof"><span class="chead untitled" data-name=
 </span><span class="nb p"><span data-o="15">y</span></span><span class="mk" data-o="16">
 :::</span></div>
 view @632..632: <div class="b blank"><span data-o="0"></span><br></div>
-view @633..723: <div class="b list ul"><span class="li"><span class="lm bullet" data-o="0">-</span><span data-o="1"> </span><span class="nb figure"><span class="i imgsrc"><span data-o="2">@img(&quot;y.png&quot;, caption=&quot;In a list&quot;) {#fig-b}</span></span></span></span><span data-o="45">
-</span><span class="li"><span class="lm bullet" data-o="46">-</span><span data-o="47"> </span><span class="nb quote"><span class="mk" data-o="48">&gt; </span><span class="nb figure"><span class="i imgsrc"><span data-o="50">@img(&quot;z.png&quot;, caption=&quot;Quoted&quot;) {#fig-c}</span></span></span></span></span></div>
+view @633..723: <div class="b list ul"><span class="li"><span class="lm bullet" data-o="0">-</span><span data-o="1"> </span><span class="nb figure" data-cap="In a list"><span class="i imgsrc"><span data-o="2">@img(&quot;y.png&quot;, caption=&quot;In a list&quot;) {#fig-b}</span></span></span></span><span data-o="45">
+</span><span class="li"><span class="lm bullet" data-o="46">-</span><span data-o="47"> </span><span class="nb quote"><span class="mk" data-o="48">&gt; </span><span class="nb figure" data-cap="Quoted"><span class="i imgsrc"><span data-o="50">@img(&quot;z.png&quot;, caption=&quot;Quoted&quot;) {#fig-c}</span></span></span></span></span></div>
 view @724..724: <div class="b blank"><span data-o="0"></span><br></div>
 view @725..781: <div class="b dl"><span class="nb p"><span data-o="0">Term</span></span><span data-o="4">
-</span><span class="dd"><span class="dm" data-o="5">: </span><span class="nb figure"><span class="i imgsrc"><span data-o="7">@img(&quot;w.png&quot;, caption=&quot;In a definition&quot;) {#fig-d}</span></span></span></span></div>
+</span><span class="dd"><span class="dm" data-o="5">: </span><span class="nb figure" data-cap="In a definition"><span class="i imgsrc"><span data-o="7">@img(&quot;w.png&quot;, caption=&quot;In a definition&quot;) {#fig-d}</span></span></span></span></div>
 view @782..782: <div class="b blank"><span data-o="0"></span><br></div>
 view @783..801: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Next</span><span class="mk" data-o="6"> {#sec-next}</span></div>
 view @802..802: <div class="b blank"><span data-o="0"></span><br></div>

@@ -395,10 +395,15 @@ impl Renderer<'_> {
             (BlockKind::Heading { .. } | BlockKind::MathBlock { .. }, Some(n)) => {
                 format!(" data-num=\"{}\"", escape(n))
             }
-            (BlockKind::Figure(f), Some(n)) => match f.caption.as_ref().map(Caption::plain_text) {
-                Some(caption) => format!(" data-cap=\"{}: {}\"", escape(n), escape(caption.trim())),
-                None => String::new(),
-            },
+            // Its number, then its caption, as the PDF sets them.
+            (BlockKind::Figure(f), _) => {
+                let caption = f.caption.as_ref().map(|c| c.plain_text().trim().to_owned());
+                match (num.as_deref(), caption.as_deref()) {
+                    (Some(n), Some(c)) => format!(" data-cap=\"{}: {}\"", escape(n), escape(c)),
+                    (Some(only), None) | (None, Some(only)) => format!(" data-cap=\"{}\"", escape(only)),
+                    (None, None) => String::new(),
+                }
+            }
             _ => String::new(),
         };
         // Code and math are not prose to spell-check.
@@ -1099,6 +1104,18 @@ mod tests {
         assert!(html.contains("<span class=\"caption\" data-num=\"N35\">"));
         assert!(html.contains("<div class=\"b mathblock\" data-num=\"N58\" spellcheck=\"false\">"));
         assert!(html.contains("<span class=\"chead untitled\" data-name=\"N72\">"));
+    }
+
+    #[test]
+    fn figures_show_their_number_with_or_without_a_caption() {
+        let html = |src: &str, res: &dyn Resources| -> String {
+            render(src, rinc::analyze(src).document(), 0..0, res).into_iter().map(|b| b.html).collect()
+        };
+        let src = "x\n\n@img(\"f.png\")";
+        assert!(html(src, &All).contains("<div class=\"b figure\" data-cap=\"N3\">"), "{}", html(src, &All));
+        // Unnumbered, as the PDF sets it: its caption alone.
+        let src = "x\n\n@img(\"f.png\", caption=\"Cap\")";
+        assert!(html(src, &NoResources).contains("<div class=\"b figure\" data-cap=\"Cap\">"));
     }
 
     #[test]
