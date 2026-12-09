@@ -1,6 +1,6 @@
 [package]
 name = "rinpdf"
-version = "0.3.1-dev"
+version = "0.3.0"
 edition = "2024"
 description = "Writes Rin documents as PDF"
 license = "MIT OR Apache-2.0"

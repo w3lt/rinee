@@ -1,6 +1,6 @@
 [package]
 name = "rinla"
-version = "0.3.1-dev"
+version = "0.3.0"
 edition = "2024"
 description = "Rin language assistance: what may be written at a caret in a Rin document"
 license = "MIT OR Apache-2.0"
