@@ -1,47 +1,73 @@
 ---
 title: Figures and images
-description: Images as numbered figures, their size and their label.
+description: Images as numbered figures, their caption, size and label.
 sidebar:
   order: 7
 ---
 
-An image alone in a paragraph is a figure: numbered, with its caption under
-it.
+An image is a figure: `@img(` at the start of a line, the image's path in
+quotes, and `)`. It stands on its own, numbered, with its caption under it.
 
 ```rin
-![Throughput by tool](assets/chart.png)
+@img("assets/chart.png", caption="Throughput by tool")
 ```
 
-The text in brackets is the caption, set under the image.
+The path is the only argument an image needs. The others are optional, in
+any order, each `key=value`:
+
+| Argument | What it is |
+|---|---|
+| `caption` | the text under the figure: a string, `"…"`, or `@format(…)` for text with markup |
+| `width` | how wide the image is set, as a string: a number and a unit |
+| `height` | how tall the image is set, as a string: a number and a unit |
+
+## Caption
+
+A caption in quotes is taken as written. `@format(…)` keeps its markup:
+emphasis, code, math and the rest.
+
+```rin
+@img("assets/speed.png", caption=@format(Speed of *our* tool for $n = 10$))
+```
+
+A caption holds text: to have none, leave `caption` out. A caption can't
+refer to anything, so it holds no `@ref`, `@cite` or footnote.
 
 ## Size and label
 
-After the image, braces may hold a size and a [label](../references/), both
-optional:
+`width` or `height` is a number and a unit: `%` (of the text's width, up to
+100), `cm`, `mm`, `in`, `pt`, `em` or `px`. With one of them, the image keeps
+its shape; with both, it fills that box. An image is never set wider than
+the text.
+
+A [label](../references/) goes after the closing `)`, a space before it:
 
 ```rin
-![Throughput by tool](assets/chart.png){width=60% #fig-chart}
+@img("assets/chart.png", caption="Throughput by tool", width="60%") {#fig-chart}
 
 As @ref(fig-chart) shows, ours is faster.
 
-![The setup](assets/setup.jpg){height=5cm}
+@img("assets/setup.jpg",
+     caption="The setup",
+     height="5cm")
 ```
 
-`width` or `height` is a number and a unit: `%` (of the text's width, up to
-100), `cm`, `mm`, `in`, `pt`, `em` or `px`.
+An image may run over several lines, as the last one does, but holds no
+blank line.
 
 ## Image files
 
 The PDF can draw PNG and JPEG images. An image is a file in the document's
 folder or a folder under it, written as its path from the document: no `/`
-first, no `..` and no `:`.
+first, no `..` and no `:`. In the string, `\"` writes a quote and `\\` a
+backslash.
 
 These are errors, which keep the document from being exported:
 
 - an image that is missing, or outside the document's folder;
 - an image from the web (`https://…`);
 - an image in another format;
-- an image inside a line of text, rather than alone in its paragraph.
+- `@img(` anywhere but at the start of a line.
 
 [Images in the editor](../../editor/images/) explains how pasting and
 dropping images stores them beside the document.

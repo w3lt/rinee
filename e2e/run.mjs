@@ -1038,7 +1038,7 @@ try {
     await expectEq(calls("write_file", "save_image", "keep_assets"), "write_file,save_image,keep_assets");
     // Linked, the copy is no longer one to take back.
     await expectEq("JSON.stringify(__args.keep_assets.paths)", JSON.stringify(["assets/shot 1.png"]));
-  }, "one two\n\n![](assets/shot%201.png)|\n\nthree");
+  }, "one two\n\n@img(\"assets/shot%201.png\")|\n\nthree");
   await test("a dropped image is linked where it lands", "first\n\nsecond", async () => {
     await evaluate(`(() => {
       const r = document.querySelector(".editor .b").getBoundingClientRect();
@@ -1048,7 +1048,7 @@ try {
       } });
     })()`);
     await sleep(100);
-  }, "first\n\n![](chart.png)|\n\nsecond");
+  }, "first\n\n@img(\"chart.png\")|\n\nsecond");
   await test("a word dragged within the editor moves where it is dropped", "alpha |beta| gamma delta\n\none **two** three", async () => {
     await evaluate(`(() => {
       document.querySelector(".editor").dispatchEvent(new DragEvent("dragstart", { bubbles: true }));
@@ -1104,7 +1104,7 @@ try {
     await evaluate(`window.__openPath = "/pics/plot.png"; __listeners["menu"][0]({ payload: "insert_image" })`);
     await sleep(100);
     await evaluate("window.__openPath = null");
-  }, "first\n\n![](plot.png)|\n\nsecond");
+  }, "first\n\n@img(\"plot.png\")|\n\nsecond");
 
   await test("Format › Superscript wraps the selection", "CO2 and m|2|", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "superscript" })`);
@@ -1190,18 +1190,18 @@ try {
     await clickIn(".w.math.display");
     await type("!");
   }, "Intro\n\n$$\ndrawn +\n  ∑ α!‸\n$$\n\nEnd");
-  await test("clicking an image edits its source, before its closing delimiter", "See ![a](shown.png){width=50%} ✓.‸", async () => {
+  await test("clicking a labeled figure edits its source, before its closing delimiter", "@img(\"shown.png\", width=\"50%\") {#a}\n\nEnd‸", async () => {
     await clickIn(".w.img img");
     await expectEq("document.querySelectorAll('.w.img').length", 0);
-  }, "See ![a](shown.png){width=50%‸} ✓.");
-  await test("clicking a figure edits its source", "![Ảnh](shown.png)\n\nEnd‸", () => clickIn(".w.img img"), "![Ảnh](shown.png‸)\n\nEnd");
-  await test("of adjacent rendered elements, the one clicked is edited", "$drawn$![a](shown.png){width=50%} $drawn$‸", async () => {
+  }, "@img(\"shown.png\", width=\"50%\") {#a‸}\n\nEnd");
+  await test("clicking a figure edits its source", "@img(\"shown.png\", caption=\"Ảnh\")\n\nEnd‸", () => clickIn(".w.img img"), "@img(\"shown.png\", caption=\"Ảnh\"‸)\n\nEnd");
+  await test("of adjacent rendered elements, the one clicked is edited", "$drawn$\n@img(\"shown.png\")\n$drawn$‸", async () => {
     await clickIn(".w.img img");
-    await expectEq(selection, "32,32");
+    await expectEq(selection, "24,24");
     await clickIn(".w.math", { i: 1 });
-    await expectEq(selection, "40,40");
+    await expectEq(selection, "32,32");
     await clickIn(".w.math");
-  }, "$drawn‸$![a](shown.png){width=50%} $drawn$");
+  }, "$drawn‸$\n@img(\"shown.png\")\n$drawn$");
   await test("shift-clicking a formula selects all of it", "a‸bc $drawn$ def", () => clickIn(".w.math", { modifiers: 8 }), "a|bc $drawn$| def");
   // The view follows the selection's moving end, not its other end below.
   const below = "$drawn$ top\n\n" + "p\n\n".repeat(60) + "End";
@@ -1394,7 +1394,7 @@ try {
   {
     // An image still being found beside the old file when the document is
     // saved elsewhere is not shown: it isn't beside the new one.
-    await reloadApp({ disk: "Start\n\n![x](late.png)", savePath: "/new/b.rin" });
+    await reloadApp({ disk: "Start\n\n@img(\"late.png\")", savePath: "/new/b.rin" });
     await evaluate(`window.__asked = []; window.__imageSrc = async (args) => {
       __asked.push(args.docPath);
       if (args.docPath !== "/old/a.rin") throw "unavailable";
@@ -1639,17 +1639,17 @@ try {
     console.log(ok ? "  ok  a link's path suggests the documents nearby" : `FAIL  link paths (${all} | ${some} | ${JSON.stringify(s)})`);
   }
   {
-    await reloadApp({ disk: "A chart: ![chart]" });
+    await reloadApp({ disk: "A chart:\n\n@img" });
     await openFile("/docs/notes/plan.rin");
     await evaluate(`window.__under = ["/docs/notes/ideas.rin"]; window.__images = ["/docs/notes/assets/chart.png", "/docs/notes/logo.svg"]`);
-    await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(17, 17)");
-    await type("(ch");
+    await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(14, 14)");
+    await type("(\"ch");
     await sleep(80);
     const shown = await evaluate("[...document.querySelectorAll('.completion li .completion-label')].map(l => l.textContent).join(' / ')");
     await key("Enter");
     const s = await state();
     await evaluate("window.__under = null; window.__images = null");
-    const ok = shown === "assets/chart.png" && s.text === "A chart: ![chart](assets/chart.png)";
+    const ok = shown === "assets/chart.png" && s.text === "A chart:\n\n@img(\"assets/chart.png)";
     results.push(ok);
     console.log(ok ? "  ok  an image's path suggests the pictures nearby" : `FAIL  image paths (${shown} | ${JSON.stringify(s)})`);
   }

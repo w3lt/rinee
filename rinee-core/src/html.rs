@@ -374,7 +374,7 @@ impl Renderer<'_> {
         let class = match &b.kind {
             BlockKind::Paragraph(_) => "p".to_owned(),
             BlockKind::Heading { level, .. } => format!("h h{level}"),
-            BlockKind::Figure { .. } => "figure".to_owned(),
+            BlockKind::Figure(_) => "figure".to_owned(),
             BlockKind::CodeBlock { .. } => "code".to_owned(),
             BlockKind::MathBlock { .. } => "mathblock".to_owned(),
             BlockKind::Quote(_) => "quote".to_owned(),
@@ -395,11 +395,9 @@ impl Renderer<'_> {
             (BlockKind::Heading { .. } | BlockKind::MathBlock { .. }, Some(n)) => {
                 format!(" data-num=\"{}\"", escape(n))
             }
-            (BlockKind::Figure { image, .. }, Some(n)) => match &image.kind {
-                InlineKind::Image { alt, .. } if !alt.trim().is_empty() => {
-                    format!(" data-cap=\"{}: {}\"", escape(n), escape(alt.trim()))
-                }
-                _ => String::new(),
+            (BlockKind::Figure(f), Some(n)) => match f.caption.as_ref().map(Caption::plain_text) {
+                Some(caption) => format!(" data-cap=\"{}: {}\"", escape(n), escape(caption.trim())),
+                None => String::new(),
             },
             _ => String::new(),
         };
@@ -416,7 +414,7 @@ impl Renderer<'_> {
             BlockKind::Paragraph(inl) | BlockKind::Heading { content: inl, .. } => {
                 self.inlines(inl, b.span.clone(), Gap::Marker);
             }
-            BlockKind::Figure { image, .. } => self.inlines(std::slice::from_ref(image), b.span.clone(), Gap::Marker),
+            BlockKind::Figure(f) => self.figure(f, &b.span),
             BlockKind::CodeBlock { code_span, lang, .. } => {
                 self.gap(b.span.start..code_span.start, Gap::MarkerLines);
                 let class = if lang.is_empty() { "src".to_owned() } else { format!("src lang-{}", attr_token(lang)) };
@@ -569,6 +567,37 @@ impl Renderer<'_> {
         self.blocks(blocks, open_end..body_end, Gap::Plain);
         self.gap(body_end..close_start, Gap::Plain);
         self.gap(close_start..span.end, Gap::MarkerLines);
+    }
+
+    /// A figure: away from the caret, its image; at it, or with no image
+    /// to show, its source.
+    fn figure(&mut self, f: &Figure, span: &Span) {
+        let src = (!self.active(span)).then(|| self.res.image_src(&f.path)).flatten();
+        if let Some(src) = src {
+            // Before the closing `)`, or the `}` of its label.
+            self.widget_open("span", "img", span, span.end - 1);
+            let style = f
+                .width
+                .as_ref()
+                .and_then(|w| css_length(&w.value))
+                .map(|w| format!(" style=\"width:{w}\""))
+                .unwrap_or_default();
+            let alt = f.caption.as_ref().map(Caption::plain_text).unwrap_or_default();
+            let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{style}>", escape(&src), escape(&alt));
+            self.out.push_str("</span>");
+            return;
+        }
+        // Away from the caret, one that failed to load says why.
+        match (!self.active(span)).then(|| self.res.error_at(span)).flatten() {
+            Some(error) => {
+                let _ = write!(self.out, "<span class=\"i imgsrc image-error\" title=\"{}\">", escape(&error));
+            }
+            None => {
+                let _ = write!(self.out, "<span class=\"i imgsrc{}\">", self.on(span));
+            }
+        }
+        self.run(span.clone(), "");
+        self.out.push_str("</span>");
     }
 
     fn table(&mut self, t: &Table, span: &Span, num: Option<&str>) {
@@ -725,35 +754,6 @@ impl Renderer<'_> {
                 };
                 let extra = format!(" data-href=\"{}\"{title}", escape(url));
                 self.element("span", class, i, &extra);
-            }
-            InlineKind::Image { url, alt, title, attrs, .. } => {
-                let src = (!self.active(&span)).then(|| self.res.image_src(url)).flatten();
-                if let Some(src) = src {
-                    // Before the closing `)`, or the `}` of its attributes.
-                    self.widget_open("span", "img", &span, span.end - 1);
-                    let style = attrs
-                        .iter()
-                        .find(|(k, _)| k == "width")
-                        .and_then(|(_, v)| css_length(v))
-                        .map(|w| format!(" style=\"width:{w}\""))
-                        .unwrap_or_default();
-                    let title = title.as_ref().map(|t| format!(" title=\"{}\"", escape(t))).unwrap_or_default();
-                    let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{title}{style}>", escape(&src), escape(alt));
-                    self.out.push_str("</span>");
-                } else {
-                    // Away from the caret, one that failed to load says why.
-                    match (!self.active(&span)).then(|| self.res.error_at(&span)).flatten() {
-                        Some(error) => {
-                            let _ =
-                                write!(self.out, "<span class=\"i imgsrc image-error\" title=\"{}\">", escape(&error));
-                        }
-                        None => {
-                            let _ = write!(self.out, "<span class=\"i imgsrc{}\">", self.on(&span));
-                        }
-                    }
-                    self.run(span, "");
-                    self.out.push_str("</span>");
-                }
             }
             // As written until the sources are set in a style; one with an
             // error is marked.
@@ -954,7 +954,7 @@ mod tests {
         }
     }
 
-    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) ![a](i.png){width=50%} @h [^1] \\* end  \nbreak\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n::: note Title\nInside\n\nTwo\n:::\n\n::: proof\nP\n:::\n\n```rs\ncode\n```\n\n$$\ny\n$$ {#eq}\n\n---\n\n[^1]: Foot\n";
+    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) @h [^1] \\* end  \nbreak\n\n@img(\"i.png\", caption=\"a\", width=\"50%\")\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n::: note Title\nInside\n\nTwo\n:::\n\n::: proof\nP\n:::\n\n```rs\ncode\n```\n\n$$\ny\n$$ {#eq}\n\n---\n\n[^1]: Foot\n";
 
     struct All;
     impl Resources for All {
@@ -1034,15 +1034,14 @@ mod tests {
         assert!(html.contains("<span class=\"math-error\" title=\"bad &lt;23..28&gt;\">"), "the formula's lines");
         assert_tiles(src, 0..0, &Broken);
         // So does an image that failed to load, away from the caret.
-        let src = "A ![x](gone.png) b";
-        let away = render(src, rinc::analyze(src).document(), src.len()..src.len(), &Broken);
-        assert!(
-            away[0].html.contains("<span class=\"i imgsrc image-error\" title=\"bad &lt;2..16&gt;\">"),
-            "{}",
-            away[0].html
-        );
-        let near = render(src, rinc::analyze(src).document(), 4..4, &Broken);
-        assert!(!near[0].html.contains("image-error"), "{}", near[0].html);
+        let src = "A\n\n@img(\"gone.png\")\n\nb";
+        let html = |sel: Range<usize>| -> String {
+            render(src, rinc::analyze(src).document(), sel, &Broken).into_iter().map(|b| b.html).collect()
+        };
+        let away = html(src.len()..src.len());
+        assert!(away.contains("<span class=\"i imgsrc image-error\" title=\"bad &lt;3..19&gt;\">"), "{away}");
+        let near = html(5..5);
+        assert!(!near.contains("image-error"), "{near}");
     }
 
     #[test]
@@ -1092,14 +1091,14 @@ mod tests {
 
     #[test]
     fn numbered_blocks_carry_their_numbers() {
-        let src = "# H\n\n![Cap](f.png)\n\n| a |\n|---|\n| 1 |\n: T\n\n$$\nx\n$$ {#e}\n\n::: lemma\nL.\n:::";
+        let src = "# H\n\n@img(\"f.png\", caption=\"Cap\")\n\n| a |\n|---|\n| 1 |\n: T\n\n$$\nx\n$$ {#e}\n\n::: lemma\nL.\n:::";
         let view = render(src, rinc::analyze(src).document(), 0..0, &All);
         let html: String = view.iter().map(|b| b.html.as_str()).collect();
         assert!(html.contains("<div class=\"b h h1 on\" data-num=\"N0\">"), "{html}");
         assert!(html.contains("<div class=\"b figure\" data-cap=\"N5: Cap\">"));
-        assert!(html.contains("<span class=\"caption\" data-num=\"N20\">"));
-        assert!(html.contains("<div class=\"b mathblock\" data-num=\"N43\" spellcheck=\"false\">"));
-        assert!(html.contains("<span class=\"chead untitled\" data-name=\"N57\">"));
+        assert!(html.contains("<span class=\"caption\" data-num=\"N35\">"));
+        assert!(html.contains("<div class=\"b mathblock\" data-num=\"N58\" spellcheck=\"false\">"));
+        assert!(html.contains("<span class=\"chead untitled\" data-name=\"N72\">"));
     }
 
     #[test]
@@ -1234,7 +1233,8 @@ mod tests {
             "Term\n: Def *one*\n: Two\n  more",
             "[^n]: A note.\n  More.\n\nText[^n] and [^gone].",
             "<https://x.y> and <a@b.co>, {red}c{/} ==m== ~~s~~ H~2~O \\*",
-            "[a](b \"t\") ![i](p.png){width=50%}\n\n---\n\n\\newpage",
+            "[a](b \"t\")\n@img(\"p.png\",\n  width=\"50%\") {#fig}\n\n---\n\n\\newpage",
+            "- @img(\"p.png\", caption=@format(*a*))\n\n> @img(\"q.png\"\n\n@img(\"r.png\") {#x",
             // Text that isn't Rin still tiles, as plain text.
             "Title\n=====\n\n<b>x</b> &amp; [TOC] :tada: ^[n]",
         ] {
@@ -1296,18 +1296,18 @@ mod tests {
 
     #[test]
     fn widgets_replace_inactive_math_and_images() {
-        let src = "x $y$ ![a](p.png)\n\nz";
+        let src = "x $y$\n@img(\"p.png\")\nz";
         let away = render(src, rinc::analyze(src).document(), src.len()..src.len(), &All);
         assert!(away[0].html.contains("class=\"w math\""));
-        assert!(away[0].html.contains("<img src=\"asset://p.png\""));
+        assert!(away[1].html.contains("<img src=\"asset://p.png\""), "{}", away[1].html);
         let near = render(src, rinc::analyze(src).document(), 3..3, &All);
         assert!(near[0].html.contains("mathsrc on"));
     }
 
     #[test]
     fn widgets_are_edited_inside_their_closing_delimiter() {
-        let src = "Inline $α + β$ and ![a](p.png){width=50%}.\n\n$$\nx =\n  ∑ y\n$$ {#eq}\n\n\
-                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$![d](q.png)\n\n$$\n$$ {#e}\n\n> $$\n> $$\n\n$$\n$$ x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
+        let src = "Inline $α + β$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig}\n\n$$\nx =\n  ∑ y\n$$ {#eq}\n\n\
+                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$\n\n@img(\"q.png\")\n\n$$\n$$ {#e}\n\n> $$\n> $$\n\n$$\n$$ x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
         // (start, caret) of each widget, nested ones too.
         let widgets = |sel: Range<usize>| {
             let mut out = Vec::new();
@@ -1329,8 +1329,8 @@ mod tests {
         }
         assert_eq!(
             marked,
-            "Inline $α + β‸$ and ![a](p.png){width=50%‸}.\n\n$$\nx =\n  ∑ y‸\n$$ {#eq}\n\n\
-             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$![d](q.png‸)\n\n$$\n‸$$ {#e}\n\n> $$\n> ‸$$\n\n$$\n‸$$ x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
+            "Inline $α + β‸$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig‸}\n\n$$\nx =\n  ∑ y‸\n$$ {#eq}\n\n\
+             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n$$\n‸$$ {#e}\n\n> $$\n> ‸$$\n\n$$\n‸$$ x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
         );
         // The caret there shows the source in place of the widget.
         for &(start, caret) in &away {

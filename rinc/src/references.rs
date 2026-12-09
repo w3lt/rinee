@@ -44,24 +44,12 @@ fn labels(doc: &Document, semantics: &Semantics, out: &mut Vec<Diagnostic>) {
     }
     // Where a label stands that no `@` can reach.
     let mut unreachable = Vec::new();
-    let mut figures = BTreeSet::new();
     each_block(&doc.blocks, &mut |b| match &b.kind {
         BlockKind::Container { kind, label: Some(_), .. } if kind.is_callout() || *kind == ContainerKind::Proof => {
             let what = format!("a `{}` block isn't numbered, so it can't be referred to", kind.name());
             unreachable.push((b.span.clone(), what));
         }
-        BlockKind::Figure { image, .. } => {
-            figures.insert(image.span.start);
-        }
         _ => {}
-    });
-    each_inline(&doc.blocks, &mut |i| {
-        if let InlineKind::Image { id: Some(_), .. } = &i.kind
-            && !figures.contains(&i.span.start)
-        {
-            let what = "only an image alone in its paragraph is a figure, which a label can name".to_owned();
-            unreachable.push((i.span.clone(), what));
-        }
     });
     for (within, what) in unreachable {
         // The first label written in it is its own.
@@ -133,11 +121,9 @@ mod tests {
 
     #[test]
     fn a_label_must_be_reachable() {
-        let d = found(
-            "::: note N {#n}\nx\n:::\n\nText ![a](a.png){#img} here.\n\n::: theorem T {#t}\ny\n:::\n\nSee @ref(t).",
-        );
+        let d = found("::: note N {#n}\nx\n:::\n\n::: theorem T {#t}\ny\n:::\n\nSee @ref(t).");
         let spans: Vec<&str> = d.iter().map(|(_, s, _)| s.as_str()).collect();
-        assert_eq!(spans, ["{#n}", "#img"], "{d:?}");
+        assert_eq!(spans, ["{#n}"], "{d:?}");
     }
 
     #[test]

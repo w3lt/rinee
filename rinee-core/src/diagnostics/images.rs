@@ -1,42 +1,27 @@
-//! Images: their attributes, and what the PDF can draw.
+//! Images: their sizes, and what the PDF can draw.
 
 use rinc::Diagnostic;
-
-use rinc::ast::{BlockKind, Document, InlineKind, each_block, each_inline};
-
-/// The attributes an image takes, besides its `#label`.
-const ATTRIBUTES: &[&str] = &["width", "height"];
+use rinc::args::quoted;
+use rinc::ast::{BlockKind, Document, each_block};
 
 /// `em` is the body text's size in points, as the PDF measures `em` sizes.
 pub(super) fn check(doc: &Document, em: f32, out: &mut Vec<Diagnostic>) {
-    let mut figures = std::collections::HashSet::new();
     each_block(&doc.blocks, &mut |b| {
-        if let BlockKind::Figure { image, .. } = &b.kind {
-            figures.insert(image.span.start);
-        }
-    });
-    each_inline(&doc.blocks, &mut |i| {
-        let InlineKind::Image { url, attrs, .. } = &i.kind else { return };
-        let at = i.span.clone();
-        for (key, value) in attrs {
-            if !ATTRIBUTES.contains(&key.as_str()) {
+        let BlockKind::Figure(f) = &b.kind else { return };
+        for (key, size) in [("width", &f.width), ("height", &f.height)] {
+            if let Some(size) = size.as_ref().filter(|s| crate::pdf::length(&s.value, em).is_none()) {
                 out.push(
-                    Diagnostic::error(at.clone(), format!("an image has no attribute `{key}`"))
-                        .help("an image takes `width`, `height` and a `#label`"),
-                );
-            } else if crate::pdf::length(value, em).is_none() {
-                out.push(
-                    Diagnostic::error(at.clone(), format!("`{key}={value}` isn't a size"))
+                    Diagnostic::error(size.span.clone(), format!("`{key}={}` isn't a size", quoted(&size.value)))
                         .help("write a number and a unit: `%` (up to 100), `cm`, `mm`, `in`, `pt`, `em` or `px`"),
                 );
             }
         }
-        if !figures.contains(&at.start) {
-            out.push(
-                Diagnostic::error(at, "the PDF draws an image only alone in its paragraph, as a figure")
-                    .help("put the image in a paragraph of its own"),
-            );
-        } else if remote(url) {
+        // A figure without a path is the compiler's to report.
+        let (url, at) = (&f.path, f.path_span.clone());
+        if url.is_empty() {
+            return;
+        }
+        if remote(url) {
             out.push(
                 Diagnostic::error(at, "rinee doesn't fetch images from the web")
                     .help("save the image beside the document and give its path"),
@@ -69,48 +54,51 @@ mod tests {
         super::super::check(&rinc::analyze(src)).into_iter().map(|d| d.message).collect()
     }
 
-    #[test]
-    fn a_figure_with_valid_attributes_is_fine() {
-        assert!(found("![A](a.png){width=60% #fig-a}\n\n![B](b.JPG){height=4.5cm}").is_empty());
+    /// `@img("a.png", …)` with `args` after the path.
+    fn img(args: &str) -> String {
+        format!("@img(\"a.png\", {args})\n")
     }
 
     #[test]
-    fn attributes_are_checked() {
+    fn a_figure_with_valid_sizes_is_fine() {
+        assert!(found("@img(\"a.png\", width=\"60%\") {#fig-a}\n\n@img(\"b.JPG\", height=\"4.5cm\")").is_empty());
+    }
+
+    #[test]
+    fn sizes_are_checked() {
         assert_eq!(
-            found("![A](a.png){widht=50%}\n\n![B](b.png){width=50}"),
-            ["an image has no attribute `widht`", "`width=50` isn't a size"]
+            found(&img("width=\"50\", height=\"101%\"")),
+            ["`width=\"50\"` isn't a size", "`height=\"101%\"` isn't a size"]
         );
     }
 
     #[test]
     fn a_size_too_large_to_measure_isnt_a_size() {
         let huge = format!("2{}cm", "0".repeat(38));
-        assert_eq!(found(&format!("![A](a.png){{width={huge}}}")), [format!("`width={huge}` isn't a size")]);
-        assert!(found(&format!("![A](a.png){{width=2{}pt}}", "0".repeat(37))).is_empty(), "large, but finite");
-        let ems = format!("width=2{}em", "0".repeat(37));
-        assert!(found(&format!("![A](a.png){{{ems}}}")).is_empty(), "finite at 11pt");
-        assert_eq!(
-            found(&format!("---\nfontsize: 24pt\n---\n![A](a.png){{{ems}}}")),
-            [format!("`{ems}` isn't a size")]
-        );
+        assert_eq!(found(&img(&format!("width=\"{huge}\""))), [format!("`width=\"{huge}\"` isn't a size")]);
+        assert!(found(&img(&format!("width=\"2{}pt\"", "0".repeat(37)))).is_empty(), "large, but finite");
+        let ems = format!("width=\"2{}em\"", "0".repeat(37));
+        assert!(found(&img(&ems)).is_empty(), "finite at 11pt");
+        assert_eq!(found(&format!("---\nfontsize: 24pt\n---\n{}", img(&ems))), [format!("`{ems}` isn't a size")]);
     }
 
     #[test]
     fn the_pdf_draws_local_png_and_jpeg_figures() {
         assert_eq!(
-            found("Text ![a](a.png) here.\n\n![W](https://e.x/w.png)\n\n![S](s.svg)"),
-            [
-                "the PDF draws an image only alone in its paragraph, as a figure",
-                "rinee doesn't fetch images from the web",
-                "the PDF draws PNG and JPEG images",
-            ]
+            found("@img(\"https://e.x/w.png\")\n\n@img(\"s.svg\")"),
+            ["rinee doesn't fetch images from the web", "the PDF draws PNG and JPEG images"]
         );
     }
 
     #[test]
     fn a_figure_is_a_file_in_the_documents_folder() {
         let outside = "an image is a file in the document's folder";
-        assert_eq!(found("![A](/Users/me/a.png)\n\n![B](../b.png)\n\n![C](//host/share/c.png)"), [outside; 3]);
-        assert!(found("![A](assets/a.png)").is_empty());
+        assert_eq!(
+            found("@img(\"/Users/me/a.png\")\n\n@img(\"../b.png\")\n\n@img(\"//host/share/c.png\")"),
+            [outside; 3]
+        );
+        assert!(found("@img(\"assets/a.png\")").is_empty());
+        // One without a path is the compiler's to report, once.
+        assert_eq!(found("@img()"), ["an image starts with its path"]);
     }
 }

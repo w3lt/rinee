@@ -23,6 +23,21 @@ use crate::commands::{Place, Syntax};
 use crate::inline::is_label_byte;
 use crate::{Diagnostic, MAX_NESTING};
 
+/// `s` as a string argument reads it: in quotes, with `\"` and `\\` for
+/// its quotes and backslashes.
+pub fn quoted(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        if matches!(c, '"' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
 /// The arguments of a command, from the `(` at `open` of `text`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parsed {

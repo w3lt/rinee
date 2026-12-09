@@ -206,7 +206,7 @@ fn field(key: &str, kind: FieldKind, example: &str, v: &Value, out: &mut Vec<Dia
             let d = Diagnostic::error(v.span.clone(), format!("`{t}` isn't a type of work"));
             out.push(d.help(format!("the types are {}", types.join(", "))));
         }
-        (FieldKind::Text, ValueKind::Format(inlines)) => formatted(inlines, out),
+        (FieldKind::Text, ValueKind::Format(inlines)) => formatted(inlines, "a source's text refers to nothing", out),
         (FieldKind::Names, ValueKind::List(names)) => names.iter().for_each(|n| name(n, out)),
         (FieldKind::Type, ValueKind::Name(_))
         | (FieldKind::Text | FieldKind::String, ValueKind::Str(_))
@@ -248,15 +248,16 @@ fn name(v: &Value, out: &mut Vec<Diagnostic>) {
     }
 }
 
-/// `@format(…)` text: no references or footnotes in it.
-fn formatted(inlines: &[Inline], out: &mut Vec<Diagnostic>) {
+/// `@format(…)` text: no references, citations or footnotes in it, each an
+/// error saying `what`.
+pub(crate) fn formatted(inlines: &[Inline], what: &str, out: &mut Vec<Diagnostic>) {
     for i in inlines {
         match &i.kind {
             InlineKind::Ref(_) | InlineKind::Cite(_) | InlineKind::FootnoteRef(_) => {
-                let d = Diagnostic::error(i.span.clone(), "a source's text refers to nothing");
+                let d = Diagnostic::error(i.span.clone(), what);
                 out.push(d.help("remove the reference, citation or footnote"));
             }
-            _ => formatted(i.children(), out),
+            _ => formatted(i.children(), what, out),
         }
     }
 }

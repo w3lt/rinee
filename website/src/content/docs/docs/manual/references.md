@@ -13,7 +13,7 @@ and reads as what it points to: “Table 1”, “Equation 2”, “Section 3”
 |---|---|
 | A heading | after its title: `# Results {#sec-results}` |
 | A table | after its caption: `: Task time {#tbl-speed}` |
-| A figure | in its braces: `![Chart](chart.png){#fig-chart}` |
+| A figure | after its closing `)`: `@img("chart.png") {#fig-chart}` |
 | A formula | after its closing `$$`: `$$ {#eq-geom}` |
 | A theorem, lemma, definition or example | after its title: `::: theorem Convergence {#thm-conv}` |
 

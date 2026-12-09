@@ -41,12 +41,15 @@ fn commands_where_a_word_starts_in_text() {
     assert_eq!(offered("Just words‸"), None);
 }
 
-/// A link's destination is an address, not text: no command there. Its
-/// text is text.
+/// A link's destination is an address, and an image's path a string, not
+/// text: no command there. A link's text is text.
 #[test]
-fn no_commands_in_a_link_or_image_destination() {
+fn no_commands_in_a_link_destination_or_an_image_path() {
     assert_eq!(offered("[x](https://example.org/@ci‸)"), None);
-    assert_eq!(offered("![x](img/@ci‸.png)"), None);
+    assert_eq!(offered("[x](img/@ci‸.png)"), None);
+    assert_eq!(offered("@img(\"img/@ci‸.png\")"), None, "the editor offers files there");
+    assert_eq!(offered("A chart:\n\n@img(\"ch‸)"), None);
+    assert_eq!(offered("@img(\"a.png\",\n  caption=\"@ci‸"), Some(vec![]));
     assert_eq!(offered("[see @ci‸](u)").unwrap(), ["@cite"]);
 }
 
@@ -71,10 +74,14 @@ fn commands_in_strings_before_the_caret_are_not_open() {
 
 #[test]
 fn block_commands_at_a_line_start_and_sources_only_first() {
-    assert_eq!(offered("@‸").unwrap(), ["@ref", "@cite", "@source", "@references"]);
+    assert_eq!(offered("@‸").unwrap(), ["@ref", "@cite", "@source", "@img", "@references"]);
     assert_eq!(offered("---\ntitle: T\n---\n@s‸").unwrap(), ["@source", "@references"]);
-    assert_eq!(offered("@source(k, type=book, title=\"T\")\n@‸").unwrap(), ["@ref", "@cite", "@source", "@references"]);
-    assert_eq!(offered("Text\n\n@‸").unwrap(), ["@ref", "@cite", "@references"]);
+    assert_eq!(
+        offered("@source(k, type=book, title=\"T\")\n@‸").unwrap(),
+        ["@ref", "@cite", "@source", "@img", "@references"]
+    );
+    assert_eq!(offered("Text\n\n@‸").unwrap(), ["@ref", "@cite", "@img", "@references"]);
+    assert_eq!(accept("@im‸", "@img"), "@img(‸)");
     // On the line after text, in its paragraph, a source isn't first.
     assert_eq!(offered("Text\n@s‸").unwrap(), ["@references"]);
     // Not after other text on the line.

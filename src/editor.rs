@@ -11,7 +11,7 @@ use rinee_core::export::FormulaRequest;
 use rinee_core::find::{self, FindOptions};
 use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
 use rinee_core::rinc::Color;
-use rinee_core::rinc::ast::InlineKind;
+use rinee_core::rinc::ast::BlockKind;
 use rinee_core::rinc::math::{Mode, Standalone};
 use rinee_core::session::{
     Anchor, Change, Edit, EditKind, Rejected, Replace, ResourceContext, Selection, Session, SessionId, Snapshot, State,
@@ -317,7 +317,7 @@ impl Editor {
         if paths.is_empty() {
             return;
         }
-        let link = |p: &String| format!("![]({})", rinee_core::rin::address(p));
+        let link = |p: &String| format!("@img({})", rinee_core::rinc::args::quoted(&rinee_core::rin::address(p)));
         let text = paths.iter().map(link).collect::<Vec<_>>().join("\n\n");
         self.apply(edit::insert_block(&self.state(), &text));
         self.after_edit();
@@ -348,11 +348,11 @@ impl Editor {
     fn all_diagnostics(&self) -> Vec<rinee_core::Diagnostic> {
         let st = self.state();
         let mut out = st.snapshot().diagnostics().to_vec();
-        rinee_core::rinc::ast::each_inline(&st.analysis().document().blocks, &mut |i| {
-            if let InlineKind::Image { url, .. } = &i.kind
-                && let Some(Res::Failed(why)) = self.images.get(&(self.session.resources().id(), url.clone()))
+        rinee_core::rinc::ast::each_block(&st.analysis().document().blocks, &mut |b| {
+            if let BlockKind::Figure(f) = &b.kind
+                && let Some(Res::Failed(why)) = self.images.get(&(self.session.resources().id(), f.path.clone()))
             {
-                out.push(rinee_core::Diagnostic::error(i.span.clone(), why.clone()));
+                out.push(rinee_core::Diagnostic::error(b.span.clone(), why.clone()));
             }
         });
         rinee_core::diagnostics::sort(&mut out);

@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::analysis::Analysis;
 use crate::ast::{
-    Arg, Block, BlockKind, Document, Inline, InlineKind, Span, Value, ValueKind, each_block, each_inline,
+    Arg, Block, BlockKind, Caption, Document, Inline, InlineKind, Span, Value, ValueKind, each_block, each_inline,
 };
 use crate::front_matter::FONT_SIZES;
 use crate::math::ast::{Expr, ExprKind};
@@ -132,7 +132,20 @@ impl Tree<'_> {
                 }
                 self.inlines(content, span)
             }
-            BlockKind::Figure { image, .. } => self.inlines(std::slice::from_ref(image), span),
+            BlockKind::Figure(f) => {
+                self.within(&f.path_span, span)?;
+                for s in f.width.iter().chain(&f.height) {
+                    self.within(&s.span, span)?;
+                }
+                match &f.caption {
+                    Some(Caption::Format { inlines, span: c }) => {
+                        self.within(c, span)?;
+                        self.inlines(inlines, c)
+                    }
+                    Some(Caption::Text { span: c, .. }) => self.within(c, span),
+                    None => Ok(()),
+                }
+            }
             BlockKind::CodeBlock { code_span, .. } => self.within(code_span, span),
             BlockKind::MathBlock { math, lines, formula, .. } => {
                 self.in_order(lines, span)?;
@@ -302,7 +315,7 @@ fn semantics(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
     for n in s.numbered() {
         let of_kind = |b: &Block| match (n.kind, &b.kind) {
             (Kind::Heading, BlockKind::Heading { .. })
-            | (Kind::Figure, BlockKind::Figure { .. })
+            | (Kind::Figure, BlockKind::Figure(_))
             | (Kind::Table, BlockKind::Table(_))
             | (Kind::Equation, BlockKind::MathBlock { .. }) => true,
             (Kind::Environment(k), BlockKind::Container { kind, .. }) => k == *kind,
@@ -400,10 +413,10 @@ fn ascending<'a, T, K: Ord>(
 fn block_label(b: &Block) -> Option<&str> {
     match &b.kind {
         BlockKind::Heading { label, .. }
-        | BlockKind::Figure { label, .. }
         | BlockKind::MathBlock { label, .. }
         | BlockKind::Container { label, .. }
         | BlockKind::Table(crate::ast::Table { label, .. }) => label.as_deref(),
+        BlockKind::Figure(f) => f.label.as_deref(),
         _ => None,
     }
 }

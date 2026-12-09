@@ -44,7 +44,7 @@ const SEMANTIC: &[&str] = &[
     "@source(k, type=book, title=\"K\", year=2000)\n",
     "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n",
     "@references()\n",
-    "![x](a.png){#c}",
+    "\n@img(\"a.png\", caption=\"x\") {#c}\n",
     "\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n",
     "\n\n| a |\n|---|\n| 1 |\n\n",
     "\n\n$$\nx\n$$ {#e}\n\n",

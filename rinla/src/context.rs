@@ -1,6 +1,6 @@
 //! Where a caret is, in Rin's terms: the place to complete and the token
 //! there. The tree says whether the caret is in code or a formula; a scan
-//! back over the caret's line, or the `@source` block it is in, finds the
+//! back over the caret's line, or the `@source` or `@img` block it is in, finds the
 //! token, by rinc's rules, and rinc's argument parser, run on the text up
 //! to the token, says where in a command's arguments it is.
 
@@ -80,6 +80,10 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
         return Some(Found { slot: Slot::Math, range: start - 1..end, typed: start - 1..caret });
     }
     let ls = text[..caret].rfind('\n').map_or(0, |i| i + 1);
+    // An image's path names a file: the editor's to complete.
+    if image_path(text, ls, caret) {
+        return None;
+    }
     // A token of a command's arguments: label characters, or a call's
     // `@name`.
     let word = caret - text[..caret].bytes().rev().take_while(|&c| is_label_byte(c)).count();
@@ -129,7 +133,7 @@ fn block_at(blocks: &[Block], caret: usize) -> Option<&Block> {
 struct Literal {
     code: bool,
     math: bool,
-    /// A link's or image's destination.
+    /// A link's destination.
     destination: bool,
 }
 
@@ -147,14 +151,10 @@ fn literal_at(text: &str, block: Option<&Block>, caret: usize, within: &impl Fn(
     each_inline(blocks, &mut |i| match &i.kind {
         InlineKind::Code { .. } => code |= inside(&i.span),
         InlineKind::Math { .. } => math |= inside(&i.span),
-        // From the `](` after the text (an image's alt holds none) to the
-        // closing `)`.
+        // From the `](` after the text to the closing `)`.
         InlineKind::Link { children, .. } => {
             let from = children.last().map_or(i.span.start, |c| c.span.end);
             destination |= text[from..i.span.end].find("](").is_some_and(|k| inside(&(from + k + 1..i.span.end)));
-        }
-        InlineKind::Image { .. } => {
-            destination |= text[i.span.clone()].find("](").is_some_and(|k| inside(&(i.span.start + k + 1..i.span.end)));
         }
         _ => {}
     });
@@ -181,11 +181,11 @@ fn unclosed_formula(a: &Analysis, caret: usize) -> bool {
 }
 
 /// The place in a command's arguments the token at `start` (a call's
-/// `@name` if `call`) is, if the caret is in the arguments of a source
-/// declared on lines up to here or of a command in text on this line,
-/// outside the inline `code`.
+/// `@name` if `call`) is, if the caret is in the arguments of a command
+/// that is a block of its own, on lines up to here, or of a command in text
+/// on this line, outside the inline `code`.
 fn in_arguments(text: &str, code: &[Range<usize>], ls: usize, start: usize, call: bool) -> Option<Slot> {
-    [source_open(text, ls), text_command(text, code, ls, start)]
+    [line_call_open(text, ls), text_command(text, code, ls, start)]
         .into_iter()
         .flatten()
         .find_map(|(command, open)| arguments_slot(text, command, open, start, call))
@@ -215,29 +215,45 @@ fn arguments_slot(text: &str, command: &Command, open: usize, start: usize, call
     Some(slot(&parsed, prefix, command, call))
 }
 
-/// Whether `start` is inside a string of the arguments from `open`. A
-/// string is on one line, and `\"` and `\\` in it write a quote and a
-/// backslash: the quotes before `start` on its line pair up, or one is
-/// open.
+/// Whether `start` is inside a string of the arguments from `open`.
 fn in_string(text: &str, open: usize, start: usize) -> bool {
+    string_start(text, open, start).is_some()
+}
+
+/// Where the string of the arguments from `open` that `start` is inside
+/// opens, if it is in one. A string is on one line, and `\"` and `\\` in it
+/// write a quote and a backslash: the quotes before `start` on its line
+/// pair up, or one is open.
+fn string_start(text: &str, open: usize, start: usize) -> Option<usize> {
     let from = text[..start].rfind('\n').map_or(0, |i| i + 1).max(open + 1);
-    let mut inside = false;
-    let mut b = text[from..start].bytes();
-    while let Some(c) = b.next() {
+    let mut opened = None;
+    let mut b = text[from..start].bytes().enumerate();
+    while let Some((i, c)) = b.next() {
         match c {
-            b'"' => inside = !inside,
-            b'\\' if inside => {
+            b'"' if opened.is_none() => opened = Some(from + i),
+            b'"' => opened = None,
+            b'\\' if opened.is_some() => {
                 b.next();
             }
             _ => {}
         }
     }
-    inside
+    opened
 }
 
-/// The `@source(` whose block holds the line at `ls`: the source's lines
-/// are those up to here, none blank.
-fn source_open(text: &str, ls: usize) -> Option<(&'static Command, usize)> {
+/// Whether `caret` is in an image's path: the string right after the `(`
+/// of an `@img(` on lines up to here.
+fn image_path(text: &str, ls: usize, caret: usize) -> bool {
+    let Some((_, open)) = line_call_open(text, ls).filter(|(c, _)| c.syntax == Syntax::Figure) else {
+        return false;
+    };
+    string_start(text, open, caret).is_some_and(|q| text[open + 1..q].trim().is_empty())
+}
+
+/// The command that is a block of its own, `@source(` or `@img(`, whose
+/// block holds the line at `ls`, and its `(`: its lines are those up to
+/// here, none blank.
+fn line_call_open(text: &str, ls: usize) -> Option<(&'static Command, usize)> {
     let mut l = ls;
     loop {
         let line = &text[l..text[l..].find('\n').map_or(text.len(), |i| l + i)];
@@ -245,7 +261,9 @@ fn source_open(text: &str, ls: usize) -> Option<(&'static Command, usize)> {
         if l < ls && line.trim().is_empty() {
             return None;
         }
-        if let Some(c) = commands::line_command(line).filter(|c| c.syntax == Syntax::Declaration) {
+        if let Some(c) =
+            commands::line_command(line).filter(|c| matches!(c.syntax, Syntax::Declaration | Syntax::Figure))
+        {
             return Some((c, l + 1 + c.name.len()));
         }
         l = text[..l.checked_sub(1)?].rfind('\n').map_or(0, |i| i + 1);

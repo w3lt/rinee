@@ -300,7 +300,12 @@ fn export_pdf_draws_the_images_beside_the_document() {
     std::fs::write(dir.join("dot.png"), png).unwrap();
     let doc = dir.join("doc.rin").to_string_lossy().into_owned();
     let out = dir.join("out.pdf").to_string_lossy().into_owned();
-    call_bytes(&w, "export_pdf", export_request("![Dot](dot.png)\n", Some(&doc), Target::File(out.clone()))).unwrap();
+    call_bytes(
+        &w,
+        "export_pdf",
+        export_request("@img(\"dot.png\", caption=\"Dot\")\n", Some(&doc), Target::File(out.clone())),
+    )
+    .unwrap();
     let pdf = String::from_utf8_lossy(&std::fs::read(&out).unwrap()).into_owned();
     assert!(pdf.contains("/Subtype /Image /Width 1 /Height 1"), "the image is drawn");
     std::fs::remove_dir_all(dir).ok();

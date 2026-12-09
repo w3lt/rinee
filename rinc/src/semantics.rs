@@ -362,10 +362,10 @@ impl Counters {
                     };
                     self.add(label, b, refers);
                 }
-                BlockKind::Figure { label, .. } => {
+                BlockKind::Figure(f) => {
                     self.figures += 1;
                     let refers = self.number(b, Kind::Figure, vec![self.figures]);
-                    self.add(label, b, refers);
+                    self.add(&f.label, b, refers);
                 }
                 // Only captioned or labeled tables are numbered.
                 BlockKind::Table(t) if t.caption.is_some() || t.label.is_some() => {
@@ -469,7 +469,7 @@ impl<'a> Notes<'a> {
     fn inside_block(b: &'a Block) -> Vec<Part<'a>> {
         match &b.kind {
             BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => vec![Part::Inlines(i.iter())],
-            BlockKind::Figure { image, .. } => vec![Part::Inlines(std::slice::from_ref(image).iter())],
+            BlockKind::Figure(f) => vec![Part::Inlines(f.caption_inlines().iter())],
             BlockKind::Quote(inner) => vec![Part::Blocks(inner.iter())],
             BlockKind::Container { title, blocks, .. } => {
                 vec![Part::Inlines(title.iter()), Part::Blocks(blocks.iter())]
@@ -527,10 +527,10 @@ mod tests {
 
     const DOC: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n## Sub {#sec-sub}\n\n# Next {#sec-next}\n\n\
         | a |\n|---|\n| 1 |\n\n| b |\n|---|\n| 2 |\n: T {#tbl-a}\n\n\
-        ![Cap](x.png){#fig-a}\n\n$$\nx\n$$ {#eq-a}\n\n$$\ny\n$$\n\n$$\nz\n$$ {#eq-b}\n\n\
+        @img(\"x.png\", caption=\"Cap\") {#fig-a}\n\n$$\nx\n$$ {#eq-a}\n\n$$\ny\n$$\n\n$$\nz\n$$ {#eq-b}\n\n\
         ::: theorem {#thm-a}\nT.\n:::\n\n::: lemma {#lem-a}\nL.\n:::\n\n\
         ::: theorem {#thm-b}\n$$\nw\n$$ {#eq-c}\n:::\n\n::: note {#n}\nx\n:::\n\n::: proof {#p}\ny\n:::\n\n\
-        - ![In a list](y.png){#fig-b}\n";
+        - @img(\"y.png\") {#fig-b}\n";
 
     #[test]
     fn labels_refer_to_numbered_blocks() {
@@ -555,7 +555,7 @@ mod tests {
 
     #[test]
     fn numbered_blocks_are_in_source_order() {
-        let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n$$\nx\n$$ {#e}\n\n$$\ny\n$$\n\n::: lemma\nL.\n:::\n\n![](f.png)\n";
+        let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n$$\nx\n$$ {#e}\n\n$$\ny\n$$\n\n::: lemma\nL.\n:::\n\n@img(\"f.png\")\n";
         let s = semantics(src);
         let found: Vec<(Kind, Vec<u32>)> = s.numbered().iter().map(|n| (n.kind, n.number.clone())).collect();
         assert_eq!(

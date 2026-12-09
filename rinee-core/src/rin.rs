@@ -65,11 +65,11 @@ mod tests {
         assert_eq!(local_path("my%20pics/a%20%281%29%3C2%3E%25.png"), "my pics/a (1)<2>%.png");
         assert_eq!(address("日本 語.png"), "日本%20語.png");
         assert_eq!(local_path("%E4%B8%96 100% %zz"), "世 100% %zz");
-        // An address made of a path reads back as an image of that path.
-        let analysis = rinc::analyze(format!("![]({})", address("a (b).png")));
+        // An address made of a path reads back as a link to that path.
+        let analysis = rinc::analyze(format!("[a]({})", address("a (b).rin")));
         let doc = analysis.document();
-        let BlockKind::Figure { image, .. } = &doc.blocks[0].kind else { panic!("{doc:?}") };
-        assert!(matches!(&image.kind, InlineKind::Image { url, .. } if local_path(url) == "a (b).png"));
+        let BlockKind::Paragraph(p) = &doc.blocks[0].kind else { panic!("{doc:?}") };
+        assert!(matches!(&p[0].kind, InlineKind::Link { url, .. } if local_path(url) == "a (b).rin"), "{p:?}");
     }
 
     #[test]

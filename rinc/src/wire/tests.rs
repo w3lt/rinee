@@ -340,6 +340,18 @@ fn analyses_are_framed_for_this_build() {
     );
 }
 
+/// A figure crosses the wire with every argument it may have.
+#[test]
+fn figures_cross_the_wire() {
+    let a = crate::analyze(
+        "@img(\"a.png\")\n\n@img(\"b \\\"c\\\".png\", caption=\"B\", width=\"50%\", height=\"2cm\") {#fig-b}\n\n\
+         > @img(\"d.png\",\n> caption=@format(A *dog* $x$)) {#fig-d}\n\n@img(\"e.png\", caption=\" \")\n",
+    );
+    let decoded = crate::Analysis::decode(&a.encode()).unwrap();
+    assert_eq!(decoded.document(), a.document());
+    assert_eq!(decoded.diagnostics(), a.diagnostics());
+}
+
 /// Every formula of the corpus, on its own, crosses the wire in a frame
 /// whose root text is its source.
 #[test]
