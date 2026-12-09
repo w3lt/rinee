@@ -148,42 +148,13 @@ pub fn unescape(s: &str) -> String {
     out
 }
 
-/// Attributes in braces: the key-value pairs, the id and where they end.
-pub type Attrs = (Vec<(String, String)>, Option<String>, usize);
-
-/// `{#id key=value key="quoted value"}` at `i` of `v`.
-pub fn attrs(v: &str, i: usize) -> Option<Attrs> {
+/// A label in braces, `{#label}`, at `i` of `v`: the label, and where
+/// the braces end.
+pub(crate) fn braced_label(v: &str, i: usize) -> Option<(String, usize)> {
     let rest = v.get(i..)?.strip_prefix('{')?;
     let end = rest.find(['}', '\n']).filter(|&e| rest.as_bytes()[e] == b'}')?;
-    let mut pairs = Vec::new();
-    let mut id = None;
-    let mut s = rest[..end].trim_start();
-    while !s.is_empty() {
-        if let Some(r) = s.strip_prefix('#') {
-            let len = r.bytes().take_while(|&c| is_label_byte(c)).count();
-            if len == 0 {
-                return None;
-            }
-            id = Some(r[..len].to_owned());
-            s = &r[len..];
-        } else {
-            let (key, r) = s.split_once('=')?;
-            if key.is_empty() || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
-                return None;
-            }
-            let (value, after) = match r.strip_prefix('"') {
-                Some(q) => q.split_once('"')?,
-                None => r.split_at(r.find(char::is_whitespace).unwrap_or(r.len())),
-            };
-            pairs.push((key.to_owned(), value.to_owned()));
-            s = after;
-        }
-        if !s.is_empty() && !s.starts_with(char::is_whitespace) {
-            return None;
-        }
-        s = s.trim_start();
-    }
-    Some((pairs, id, i + end + 2))
+    let label = rest[..end].trim().strip_prefix('#')?;
+    (!label.is_empty() && label.bytes().all(is_label_byte)).then(|| (label.to_owned(), i + end + 2))
 }
 
 /// Maps offsets in the joined string back to source offsets.
@@ -1086,14 +1057,12 @@ mod tests {
     }
 
     #[test]
-    fn attributes() {
-        assert_eq!(
-            attrs("{#a k=v q=\"x y\"}", 0),
-            Some((vec![("k".into(), "v".into()), ("q".into(), "x y".into())], Some("a".into()), 16))
-        );
-        assert_eq!(attrs("{#}", 0), None);
-        assert_eq!(attrs("{k=v}x", 0).map(|a| a.2), Some(5));
-        assert_eq!(attrs("{k}", 0), None);
+    fn braced_labels() {
+        assert_eq!(braced_label("x {#a-1}", 2), Some(("a-1".into(), 8)));
+        assert_eq!(braced_label("{ #a }", 0), Some(("a".into(), 6)));
+        for no in ["{#}", "{#a k=v}", "{k=v}", "{#a #b}", "{#a", "{#a\n}"] {
+            assert_eq!(braced_label(no, 0), None, "{no}");
+        }
     }
 
     #[test]

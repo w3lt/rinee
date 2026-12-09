@@ -19,8 +19,6 @@ use std::ops::Range;
 
 use rinc::ast::*;
 
-/// Renderings the view gets from outside the core (the host loads images
-/// from disk).
 /// An image the webview can show.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
@@ -30,6 +28,8 @@ pub struct Image {
     pub size: Option<(u32, u32)>,
 }
 
+/// Renderings the view gets from outside the core (the host loads images
+/// from disk).
 pub trait Resources {
     /// SVG markup for a formula, its source `math` parsed as `parsed`, if
     /// already available.
@@ -593,10 +593,8 @@ impl Renderer<'_> {
         self.gap(close_start..span.end, Gap::MarkerLines);
     }
 
-    /// A figure: away from the caret, its image; at it, or with no image
-    /// to show, its source.
-    /// The figure `f` numbered `num`: its `image` drawn, if there is one,
-    /// else its source.
+    /// The figure `f` numbered `num`: away from the caret, its `image`
+    /// drawn, if there is one; at it, or with no image to show, its source.
     fn figure(&mut self, f: &Figure, span: &Span, num: Option<&str>, image: Option<Image>) {
         if let Some(image) = image {
             // Before the closing `)`, or the `}` of its label.
@@ -864,8 +862,6 @@ impl Renderer<'_> {
     }
 }
 
-/// A CSS length for a user width (`60%`, `300px`, `5cm`, or a bare number of
-/// pixels); `None` if invalid.
 /// The CSS that sizes figure `f`'s image, of `size` pixels if known, as
 /// the PDF does, `em` the PDF's: one length given keeps its shape, both
 /// set its box, `%` is of the column. The style sheet makes it no wider

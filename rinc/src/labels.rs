@@ -18,7 +18,6 @@ pub(crate) fn labels(src: &str, blocks: &[Block]) -> Vec<Label> {
     };
     let braced = |n: &str| format!("{{#{n}}}");
     each_block(blocks, &mut |b| match &b.kind {
-        // Or the caption.
         // On the heading's line, the closing `$$` line, or after the `)`.
         BlockKind::Heading { label, .. } | BlockKind::MathBlock { label, .. } => add(label, &b.span, &braced, true),
         BlockKind::Figure(f) => add(&f.label, &b.span, &braced, true),

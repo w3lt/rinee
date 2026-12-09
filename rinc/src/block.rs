@@ -862,8 +862,7 @@ fn fence(t: &str) -> Option<usize> {
 fn split_label(span: Span, src: &str) -> (Span, Option<String>) {
     let t = &src[span.clone()];
     if let Some(open) = t.rfind("{#")
-        && let Some((pairs, Some(id), end)) = inline::attrs(t, open)
-        && pairs.is_empty()
+        && let Some((id, end)) = inline::braced_label(t, open)
         && end == t.len()
     {
         return (span.start..span.start + t[..open].trim_end().len(), Some(id));
@@ -878,10 +877,8 @@ fn lone_label(after: &str) -> Option<Option<String>> {
         return Some(None);
     }
     let t = after.strip_prefix(' ')?;
-    match inline::attrs(t, 0)? {
-        (pairs, Some(id), end) if pairs.is_empty() && end == t.len() => Some(Some(id)),
-        _ => None,
-    }
+    let (id, end) = inline::braced_label(t, 0)?;
+    (end == t.len()).then_some(Some(id))
 }
 
 #[cfg(test)]

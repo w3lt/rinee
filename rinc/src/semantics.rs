@@ -96,7 +96,7 @@ impl<'a> AnchorIndex<'a> {
 pub enum Kind {
     /// A heading, numbered only when the front matter says `numbering: true`.
     Heading,
-    /// An image alone in a paragraph.
+    /// An image, `@img(…)`.
     Figure,
     /// A table with a caption or a label.
     Table,
