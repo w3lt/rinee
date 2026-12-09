@@ -15,7 +15,7 @@ Refs: @ref(d), @ref(b), @ref(i), @ref(tbl), @ref(fig).
 | 1 |
 : Caption {#tbl}
 
-![F](f.png){#fig}
+@img("f.png", caption="F") {#fig}
 
 ::: theorem
 Unlabeled theorem.

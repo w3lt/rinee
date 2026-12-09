@@ -1,9 +1,8 @@
 //! Where a document's labels are written. The tree keeps each label's
-//! name on what it labels; this finds the `{#name}` (or an image's `#name`)
-//! in that node's source.
+//! name on what it labels; this finds the `{#name}` in that node's source.
 
 use crate::Diagnostic;
-use crate::ast::{Block, BlockKind, Inline, InlineKind, Label, Span, each_block, each_inline};
+use crate::ast::{Block, BlockKind, Label, Span, each_block};
 
 pub(crate) fn labels(src: &str, blocks: &[Block]) -> Vec<Label> {
     let mut out = Vec::new();
@@ -19,18 +18,13 @@ pub(crate) fn labels(src: &str, blocks: &[Block]) -> Vec<Label> {
     };
     let braced = |n: &str| format!("{{#{n}}}");
     each_block(blocks, &mut |b| match &b.kind {
-        // On the heading's line, the closing `$$` line, or the caption.
+        // On the heading's line, the closing `$$` line, or after the `)`.
         BlockKind::Heading { label, .. } | BlockKind::MathBlock { label, .. } => add(label, &b.span, &braced, true),
+        BlockKind::Figure(f) => add(&f.label, &b.span, &braced, true),
         BlockKind::Table(t) => add(&t.label, &b.span, &braced, true),
         // On the opening line, before any the container holds.
         BlockKind::Container { label, .. } => add(label, &b.span, &braced, false),
         _ => {}
-    });
-    // Images' own labels, in figures and elsewhere.
-    each_inline(blocks, &mut |i: &Inline| {
-        if let InlineKind::Image { id, .. } = &i.kind {
-            add(id, &i.span, &|n| format!("#{n}"), true);
-        }
     });
     out.sort_by_key(|l| l.span.start);
     out
@@ -69,12 +63,12 @@ mod tests {
     #[test]
     fn every_kind_of_label_is_found_where_written() {
         let src = "# A {#sec-a}\n\n::: theorem T {#thm}\n$$\nx\n$$ {#eq}\n:::\n\n| h |\n|---|\n| 1 |\n: Cap {#tbl}\n\n\
-                   ![Alt](x.png){width=50% #fig}\n\nText ![i](y.png){#inline} here.";
+                   @img(\"x.png\", caption=\"{#no}\") {#fig}\n\n> @img(\"y.png\",\n> width=\"5cm\") {#quoted}";
         let found = labels(src);
         let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(names, ["sec-a", "thm", "eq", "tbl", "fig", "inline"]);
+        assert_eq!(names, ["sec-a", "thm", "eq", "tbl", "fig", "quoted"]);
         assert_eq!(found[0].1, "{#sec-a}");
-        assert_eq!(found[4].1, "#fig");
+        assert_eq!(found[4].1, "{#fig}");
     }
 
     #[test]

@@ -11,14 +11,14 @@ use rinee_core::export::FormulaRequest;
 use rinee_core::find::{self, FindOptions};
 use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
 use rinee_core::rinc::Color;
-use rinee_core::rinc::ast::InlineKind;
+use rinee_core::rinc::ast::BlockKind;
 use rinee_core::rinc::math::{Mode, Standalone};
 use rinee_core::session::{
     Anchor, Change, Edit, EditKind, Rejected, Replace, ResourceContext, Selection, Session, SessionId, Snapshot, State,
     Version,
 };
 use rinee_core::{outline, refs};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -137,9 +137,9 @@ fn math_bytes(math: &HashMap<MathKey, Res>) -> usize {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Res {
+enum Res<T = String> {
     Pending,
-    Ready(String),
+    Ready(T),
     /// Why it failed.
     Failed(String),
 }
@@ -195,7 +195,7 @@ struct Inputs {
 /// matter names, and the resource context that font is found in.
 type MathKey = (String, bool, Option<String>, u64);
 
-/// An image: the resource context, and its address.
+/// An image: the resource context, and its path.
 type ImageKey = (u64, String);
 
 pub struct Editor {
@@ -210,7 +210,7 @@ pub struct Editor {
     /// once a revision, so the formulas shown, typeset again, can't make
     /// them be let go again.
     math_freed: Option<rinee_core::session::Version>,
-    images: HashMap<ImageKey, Res>,
+    images: HashMap<ImageKey, Res<html::Image>>,
     /// The generations of the data rendered pieces read (its `context` is
     /// set when a piece is keyed).
     inputs: Inputs,
@@ -317,7 +317,7 @@ impl Editor {
         if paths.is_empty() {
             return;
         }
-        let link = |p: &String| format!("![]({})", rinee_core::rin::address(p));
+        let link = |p: &String| format!("@img({})", rinee_core::rinc::args::quoted(p));
         let text = paths.iter().map(link).collect::<Vec<_>>().join("\n\n");
         self.apply(edit::insert_block(&self.state(), &text));
         self.after_edit();
@@ -348,11 +348,11 @@ impl Editor {
     fn all_diagnostics(&self) -> Vec<rinee_core::Diagnostic> {
         let st = self.state();
         let mut out = st.snapshot().diagnostics().to_vec();
-        rinee_core::rinc::ast::each_inline(&st.analysis().document().blocks, &mut |i| {
-            if let InlineKind::Image { url, .. } = &i.kind
-                && let Some(Res::Failed(why)) = self.images.get(&(self.session.resources().id(), url.clone()))
+        rinee_core::rinc::ast::each_block(&st.analysis().document().blocks, &mut |b| {
+            if let BlockKind::Figure(f) = &b.kind
+                && let Some(Res::Failed(why)) = self.images.get(&(self.session.resources().id(), f.path.clone()))
             {
-                out.push(rinee_core::Diagnostic::error(i.span.clone(), why.clone()));
+                out.push(rinee_core::Diagnostic::error(b.span.clone(), why.clone()));
             }
         });
         rinee_core::diagnostics::sort(&mut out);
@@ -942,12 +942,14 @@ impl Editor {
         // numbers are part of each piece's cache key.)
         let (n, o) = (&is.footnotes, &was.footnotes);
         let renumbered = n.len() != o.len() || n.iter().any(|(k, v)| o.get(k).map(|o| o.0) != Some(v.0));
-        // A heading renamed anywhere changes which links reach one, and
-        // formulas are set in the font the front matter names.
+        // A heading renamed anywhere changes which links reach one,
+        // formulas are set in the font the front matter names, and figures
+        // are sized in its `em`.
         if is.targets != was.targets
             || renumbered
             || outline::anchor_names(new.analysis()) != outline::anchor_names(old.analysis())
             || math_font(new) != math_font(old)
+            || em(new) != em(old)
         {
             self.inputs.text += 1;
         } else if is.footnotes != was.footnotes {
@@ -1145,10 +1147,17 @@ impl Editor {
                 #[serde(rename_all = "camelCase")]
                 struct Args<'a> {
                     doc_path: Option<&'a str>,
-                    url: &'a str,
+                    path: &'a str,
                 }
-                let r: Result<String, String> =
-                    tauri::invoke("image_src", &Args { doc_path: doc_path.as_deref(), url: &key.1 }).await;
+                /// What the backend shows of an image.
+                #[derive(Deserialize)]
+                struct Shown {
+                    src: String,
+                    size: Option<(u32, u32)>,
+                }
+                let r: Result<Shown, String> =
+                    tauri::invoke("image_src", &Args { doc_path: doc_path.as_deref(), path: &key.1 }).await;
+                let r = r.map(|Shown { src, size }| html::Image { src, size });
                 if let Some(ed) = me.upgrade() {
                     let mut ed = ed.borrow_mut();
                     if key.0 != ed.session.resources().id() {
@@ -1334,22 +1343,48 @@ impl Editor {
                     return None;
                 }
                 let others: Vec<String> = paths.iter().filter(|p| Some(p.as_str()) != self.path()).cloned().collect();
-                Some((r.clone(), rinee_core::quick_open::link_suggestions(&text[r], &others, dir)))
+                let suggest = if images {
+                    rinee_core::quick_open::image_suggestions
+                } else {
+                    rinee_core::quick_open::link_suggestions
+                };
+                // An image's path taken replaces the rest of its string, or
+                // closes it.
+                let (range, close) = match images.then(|| edit::string_close(text, r.end)) {
+                    Some(Some(q)) => (r.start..q, false),
+                    Some(None) => (r.clone(), true),
+                    None => (r.clone(), false),
+                };
+                let offer = |item| {
+                    let mut o = Offer::plain(item);
+                    if close {
+                        o.insert.push('"');
+                        o.caret += 1;
+                    }
+                    o
+                };
+                Some((range, suggest(&text[r], &others, dir).into_iter().map(offer).collect()))
             })
             .or_else(|| {
                 let r = edit::fence_language_prefix(text, caret)?;
-                Some((r.clone(), rinee_core::highlight::language_suggestions(&text[r])))
+                Some((
+                    r.clone(),
+                    rinee_core::highlight::language_suggestions(&text[r]).into_iter().map(Offer::plain).collect(),
+                ))
             })
             .or_else(|| {
                 // Replaced, colon and all, by the emoji itself.
                 let r = edit::emoji_prefix(text, doc, caret)?;
-                Some((r.clone(), rinee_core::emoji::suggestions(&text[r.start + 1..r.end])))
+                Some((
+                    r.clone(),
+                    rinee_core::emoji::suggestions(&text[r.start + 1..r.end]).into_iter().map(Offer::plain).collect(),
+                ))
             })?;
-        let (range, items) = found;
-        if items.iter().any(|(l, _)| *l == text[range.clone()]) {
+        let (range, items): (_, Vec<Offer>) = found;
+        if items.iter().any(|o| o.label == text[range.clone()]) {
             return None;
         }
-        Some((range, items.into_iter().map(Offer::plain).collect()))
+        Some((range, items))
     }
 
     /// Lists the documents (or pictures) under `dir` for address
@@ -1921,6 +1956,11 @@ fn math_font(snapshot: &Snapshot) -> Option<String> {
     rinee_core::pdf::text_font(snapshot.analysis().document()).map(str::to_owned)
 }
 
+/// The body text's size in points, which figures sized in `em` measure.
+fn em(snapshot: &Snapshot) -> f32 {
+    rinee_core::pdf::em(snapshot.analysis().semantics().settings())
+}
+
 /// A new session's id: each document opened is a new session, so a
 /// revision counted again from 0 is never taken for an older one.
 fn next_session() -> SessionId {
@@ -1937,7 +1977,7 @@ struct Lookup<'a> {
     math_font: Option<String>,
     /// The resource context.
     context: u64,
-    images: &'a HashMap<ImageKey, Res>,
+    images: &'a HashMap<ImageKey, Res<html::Image>>,
     numbering: &'a refs::Numbering,
     bibliography: &'a rinee_core::cite::Bibliography,
     semantics: &'a rinee_core::rinc::semantics::Semantics,
@@ -1959,6 +1999,10 @@ impl Resources for Lookup<'_> {
 
     fn number(&self, start: usize) -> Option<String> {
         self.numbering.blocks.get(&start).cloned()
+    }
+
+    fn em(&self) -> f32 {
+        rinee_core::pdf::em(self.semantics.settings())
     }
 
     fn has_anchor(&self, anchor: &str) -> bool {
@@ -2005,14 +2049,14 @@ impl Resources for Lookup<'_> {
     /// The document's own images, from the backend, and `data:` URLs as
     /// they are. Images from the web aren't fetched, nor files outside the
     /// document's folder: the check reports them.
-    fn image_src(&self, url: &str) -> Option<String> {
-        if url.starts_with("data:") {
-            return Some(url.to_owned());
+    fn image(&self, path: &str) -> Option<html::Image> {
+        if path.starts_with("data:") {
+            return Some(html::Image { src: path.to_owned(), size: None });
         }
-        rinee_core::rin::own_path(url)?;
-        let key = (self.context, url.to_owned());
+        rinee_core::rin::own_image_path(path)?;
+        let key = (self.context, path.to_owned());
         match self.images.get(&key) {
-            Some(Res::Ready(src)) => Some(src.clone()),
+            Some(Res::Ready(image)) => Some(image.clone()),
             Some(_) => None,
             None => {
                 self.missing_images.borrow_mut().push(key);

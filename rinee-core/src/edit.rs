@@ -1358,20 +1358,38 @@ fn in_literal(doc: &Document, caret: usize) -> bool {
         || matches!(context(&doc.blocks, caret), Some(Ctx::Code | Ctx::Math))
 }
 
-/// The path being typed as a link's or image's destination, right after
-/// `](` up to `caret` (empty there), outside code and math; and whether
-/// it is an image's (`![…](`).
+/// The path being typed as a link's destination, right after `](`, or as
+/// an image's, the string right after `@img(` (on its line or the next,
+/// past a quote's `>`), up to `caret` (empty there), outside code and
+/// math; and whether it is an image's.
 pub fn path_prefix(src: &str, doc: &Document, caret: usize) -> Option<(Range<usize>, bool)> {
     if in_literal(doc, caret) {
         return None;
     }
-    let typed = src[..caret].bytes().rev().take_while(|c| !b" \t\n()[]#<>".contains(c)).count();
-    let start = caret - typed;
-    if !src[..start].ends_with("](") {
-        return None;
+    let from = |stops: &[u8]| caret - src[..caret].bytes().rev().take_while(|c| !stops.contains(c)).count();
+    let start = from(b" \t\n()[]#<>");
+    if src[..start].ends_with("](") {
+        return Some((start..caret, false));
     }
-    let image = src[..start - 2].rfind('[').is_some_and(|b| src[..b].ends_with('!'));
-    Some((start..caret, image))
+    let line = src[..caret].rfind('\n').map_or(0, |i| i + 1);
+    let quote = line + rinc::args::open_string(&src[line..caret])?;
+    let image = src[..quote].trim_end_matches([' ', '\t', '\n', '>']).ends_with("@img(");
+    image.then_some((quote + 1..caret, true))
+}
+
+/// Where the string `caret` is in closes, at its `"`, if it does on its
+/// line: `\"` and `\\` in it write a quote and a backslash.
+pub fn string_close(src: &str, caret: usize) -> Option<usize> {
+    let line = &src[caret..src[caret..].find('\n').map_or(src.len(), |n| caret + n)];
+    let mut b = line.bytes().enumerate();
+    while let Some((i, c)) = b.next() {
+        match c {
+            b'"' => return Some(caret + i),
+            b'\\' => _ = b.next(),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Adds a footnote: a `[^n]` marker after the selection, with `n` the next
@@ -1946,7 +1964,19 @@ mod tests {
     }
 
     #[test]
-    fn paths_in_link_destinations() {
+    fn an_image_paths_string_closes_on_its_line() {
+        let at = |s: &str| {
+            let caret = s.find('‸').unwrap();
+            let src = s.replace('‸', "");
+            string_close(&src, caret).map(|q| src[caret..q].to_owned())
+        };
+        assert_eq!(at("@img(\"ch‸art.png\")").as_deref(), Some("art.png"));
+        assert_eq!(at("@img(\"a‸ \\\"b\\\\\")").as_deref(), Some(" \\\"b\\\\"));
+        assert_eq!(at("@img(\"ch‸)\nx\""), None, "not on its line");
+    }
+
+    #[test]
+    fn paths_in_link_destinations_and_images() {
         let at = |s: &str| {
             let caret = s.find('‸').unwrap();
             let src = s.replace('‸', "");
@@ -1955,8 +1985,16 @@ mod tests {
         };
         assert_eq!(at("See [a](‸)").as_deref(), Some(""));
         assert_eq!(at("See [a](notes/id‸)").as_deref(), Some("notes/id"));
-        assert_eq!(at("![b](img‸)").as_deref(), Some("img (image)"));
-        assert_eq!(at("![b](a.png) [c](d‸)").as_deref(), Some("d"));
+        assert_eq!(at("@img(\"img‸").as_deref(), Some("img (image)"));
+        assert_eq!(at("> @img(\"‸\")").as_deref(), Some(" (image)"));
+        assert_eq!(at("@img(\"a.png\", caption=\"b‸").as_deref(), None);
+        // The whole string so far, as a file's name may hold any of it.
+        assert_eq!(at("@img(\"my pics/a (1) #2‸").as_deref(), Some("my pics/a (1) #2 (image)"));
+        assert_eq!(at("@img(\"say \\\"hi‸").as_deref(), Some("say \\\"hi (image)"));
+        assert_eq!(at("@img(\n  \"Shot 10‸").as_deref(), Some("Shot 10 (image)"));
+        assert_eq!(at("> @img(\n> \"a b‸").as_deref(), Some("a b (image)"));
+        assert_eq!(at("@img(\"a.png\",\n  caption=\"b‸").as_deref(), None);
+        assert_eq!(at("@img(\"a.png\") [c](d‸)").as_deref(), Some("d"));
         assert_eq!(at("See [a](#se‸)"), None);
         assert_eq!(at("See (a‸)"), None);
         assert_eq!(at("`[a](b‸)`"), None);

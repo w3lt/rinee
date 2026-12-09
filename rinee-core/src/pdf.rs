@@ -12,8 +12,8 @@ use crate::quotes::{Quoter, Quotes};
 use crate::refs::{self, Numbering};
 use rinc::Analysis;
 use rinc::ast::{
-    Align, Block, BlockKind, Cell, ContainerKind, DefItem, Document, Inline, InlineKind, Merge, Span, Table,
-    each_block, each_inline,
+    Align, Block, BlockKind, Caption, Cell, ContainerKind, DefItem, Document, Figure, Inline, InlineKind, Merge, Size,
+    Span, Table, each_block, each_inline,
 };
 use rinc::math::Parsed;
 
@@ -110,6 +110,9 @@ fn first_place(doc: &Document, c: char) -> Span {
     each_block(&doc.blocks, &mut |b| match &b.kind {
         BlockKind::CodeBlock { code, code_span, .. } => places.extend(within(code, code_span)),
         BlockKind::MathBlock { math, lines, .. } => places.extend(in_math(math, lines)),
+        BlockKind::Figure(Figure { caption: Some(Caption::Text { text, span }), .. }) => {
+            places.extend(text.contains(c).then(|| span.clone()))
+        }
         _ => {}
     });
     each_inline(&doc.blocks, &mut |i| {
@@ -118,9 +121,6 @@ fn first_place(doc: &Document, c: char) -> Span {
             InlineKind::Escape(e) => (*e == c).then(|| i.span.clone()),
             InlineKind::Code { code, content } => within(code, content),
             InlineKind::Math { math, content, .. } => in_math(math, std::slice::from_ref(content)),
-            InlineKind::Image { alt, title, .. } => {
-                (alt.contains(c) || title.as_ref().is_some_and(|t| t.contains(c))).then(|| i.span.clone())
-            }
             _ => None,
         })
     });
@@ -182,7 +182,7 @@ fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document,
     let slugs = analysis.semantics().anchors().iter().map(|a| (a.at, a.slug.clone())).collect();
     let quotes = Quotes::for_lang(fm.and_then(|f| f.get("lang")).unwrap_or(""));
     let quoter = RefCell::new(Quoter::new(quotes));
-    let em = em(analysis);
+    let em = em(analysis.semantics().settings());
     let diagnostics = RefCell::default();
     let bibliography = crate::cite::bibliography(analysis);
     let depth = cell::Cell::new(0);
@@ -268,8 +268,14 @@ fn tinted(color: [u8; 3], percent: u8) -> [u8; 3] {
 }
 
 /// The body text's size in points, which `em` sizes are measured in.
-pub(crate) fn em(analysis: &Analysis) -> f32 {
-    analysis.semantics().settings().font_size.unwrap_or(11.0)
+pub fn em(settings: &rinc::front_matter::Settings) -> f32 {
+    settings.font_size.unwrap_or(11.0)
+}
+
+/// The size in pixels, wide then high, of an image the PDF can draw, from
+/// its header alone.
+pub fn image_size(data: &[u8]) -> Option<(u32, u32)> {
+    rinpdf::image_size(data)
 }
 
 /// An image's `width` or `height`: a number and its unit, `%` of the
@@ -354,10 +360,10 @@ impl Lower<'_> {
         for b in blocks {
             let label = match &b.kind {
                 BlockKind::Heading { label, .. }
-                | BlockKind::Figure { label, .. }
                 | BlockKind::MathBlock { label, .. }
                 | BlockKind::Container { label, .. }
                 | BlockKind::Table(Table { label, .. }) => label.as_ref(),
+                BlockKind::Figure(f) => f.label.as_ref(),
                 _ => None,
             };
             let slug = self.slugs.get(&b.span.start).filter(|s| Some(*s) != label);
@@ -377,21 +383,23 @@ impl Lower<'_> {
                 }
                 pdf::Block::Heading { level: *level, content: text }
             }
-            BlockKind::Figure { image, .. } => {
-                let image_span = image.span.clone();
-                let (path, alt, attrs) = match &image.kind {
-                    InlineKind::Image { url, alt, attrs, .. } => (url.clone(), alt.as_str(), attrs.as_slice()),
-                    _ => (String::new(), "", &[][..]),
-                };
-                let size = |key: &str| attrs.iter().find(|(k, _)| k == key).and_then(|(_, v)| length(v, self.em));
-                let caption = match (self.mark(b), alt.is_empty()) {
-                    (Some(m), false) => format!("{m}: {alt}"),
-                    (Some(m), true) => m.to_owned(),
-                    (None, _) => alt.to_owned(),
-                };
+            BlockKind::Figure(f) => {
+                let path = f.path.clone();
+                let size = |s: &Option<Size>| s.as_ref().and_then(|s| length(&s.value, self.em));
+                // Its number, then its caption, as a table's.
+                let mut caption: Vec<_> = self.mark(b).map(|m| pdf::Inline::Text(m.to_owned())).into_iter().collect();
+                if let Some(c) = &f.caption {
+                    if !caption.is_empty() {
+                        caption.push(pdf::Inline::Text(": ".into()));
+                    }
+                    match c {
+                        Caption::Text { text, .. } => caption.push(pdf::Inline::Text(text.clone())),
+                        Caption::Format { inlines, .. } => caption.extend(self.inlines(inlines)),
+                    }
+                }
                 // Only a figure the document check passes is read: a PNG or
                 // JPEG of the document's own.
-                let wanted = diagnostics::figure_is_drawable(&path) && crate::rin::own_path(&path).is_some();
+                let wanted = diagnostics::figure_is_drawable(&path) && crate::rin::own_image_path(&path).is_some();
                 let image = if wanted { self.res.image(&path) } else { None };
                 let problem = match &image {
                     None => Some(format!("can't read the image `{path}`")),
@@ -401,12 +409,12 @@ impl Lower<'_> {
                     Some(_) => None,
                 };
                 if let Some(problem) = problem.filter(|_| wanted) {
-                    let d = Diagnostic::error(image_span.clone(), problem)
+                    let d = Diagnostic::error(f.path_span.clone(), problem)
                         .help("put the file at that path, relative to the document");
                     self.diagnostics.borrow_mut().push(d);
                 }
-                let (width, height) = (size("width"), size("height"));
-                pdf::Block::Figure { path, image, width, height, caption: vec![pdf::Inline::Text(caption)] }
+                let (width, height) = (size(&f.width), size(&f.height));
+                pdf::Block::Figure { path, image, width, height, caption }
             }
             BlockKind::CodeBlock { code, .. } => pdf::Block::Code(code.clone()),
             BlockKind::MathBlock { math, lines, formula, .. } => pdf::Block::Math {
@@ -515,8 +523,8 @@ impl Lower<'_> {
 
     fn inline(&self, i: &Inline) -> pdf::Inline {
         let text = |t: String| pdf::Inline::Text(t);
-        // Formulas, pictures and notes stand as objects before what follows.
-        if matches!(i.kind, InlineKind::Math { .. } | InlineKind::Image { .. } | InlineKind::FootnoteRef(_)) {
+        // Formulas and notes stand as objects before what follows.
+        if matches!(i.kind, InlineKind::Math { .. } | InlineKind::FootnoteRef(_)) {
             self.skip(Some('\u{FFFC}'));
         }
         match &i.kind {
@@ -558,8 +566,6 @@ impl Lower<'_> {
                 }
                 _ => pdf::Inline::Link { url: url.clone(), children: self.inlines(children) },
             },
-            // Images in text are not drawn yet: their alt text stands in.
-            InlineKind::Image { alt, .. } => pdf::Inline::Emph(vec![text(alt.clone())]),
             InlineKind::Ref(label) => {
                 let target = self.numbering.targets.get(label);
                 let read = target.map_or_else(|| format!("@{label}"), |t| t.text.clone());
@@ -639,17 +645,17 @@ mod tests {
 
     #[test]
     fn figures_take_their_set_size() {
-        let size = |attrs: &str| match lowered(&format!("![A](a.png){{{attrs}}}\n")).blocks.last() {
+        let size = |args: &str| match lowered(&format!("@img(\"a.png\", {args})\n")).blocks.last() {
             Some(B::Figure { width, height, .. }) => (*width, *height),
             b => panic!("{b:?}"),
         };
         use pdf::Length::{Percent, Points};
-        assert_eq!(size("width=60%"), (Some(Percent(60.0)), None));
-        assert_eq!(size("width=1in height=96px"), (Some(Points(72.0)), Some(Points(72.0))));
-        assert_eq!(size("width=2em"), (Some(Points(22.0)), None));
-        assert_eq!(size("width=-3cm height=x"), (None, None), "not a size");
-        assert_eq!(size("width=96 height=150%"), (None, None), "no unit; over the column");
-        let huge = format!("width=2{}cm", "0".repeat(38));
+        assert_eq!(size("width=\"60%\""), (Some(Percent(60.0)), None));
+        assert_eq!(size("width=\"1in\", height=\"96px\""), (Some(Points(72.0)), Some(Points(72.0))));
+        assert_eq!(size("width=\"2em\""), (Some(Points(22.0)), None));
+        assert_eq!(size("width=\"-3cm\", height=\"x\""), (None, None), "not a size");
+        assert_eq!(size("width=\"96\", height=\"150%\""), (None, None), "no unit; over the column");
+        let huge = format!("width=\"2{}cm\"", "0".repeat(38));
         assert_eq!(size(&huge), (None, None), "too large to measure in points");
     }
 
@@ -661,7 +667,7 @@ mod tests {
                 (url == "cat.png").then(|| b"bytes".to_vec())
             }
         }
-        let doc = lower_with(&rinc::analyze("![A](cat.png)\n\n![B](dog.png)\n"), &Cat);
+        let doc = lower_with(&rinc::analyze("@img(\"cat.png\")\n\n@img(\"dog.png\")\n"), &Cat);
         let images: Vec<_> = doc
             .blocks
             .iter()
@@ -681,14 +687,14 @@ mod tests {
                 (url == "cat.png").then(|| b"not an image".to_vec())
             }
         }
-        let src = "![A](cat.png)\n\n![B](dog.png)\n";
+        let src = "@img(\"cat.png\")\n\n@img(\"dog.png\")\n";
         let d = to_pdf_with(&rinc::analyze(src), &Cat).unwrap_err();
         let found: Vec<(&str, &str)> = d.iter().map(|d| (&src[d.span.clone()], d.message.as_str())).collect();
         assert_eq!(
             found,
             [
-                ("![A](cat.png)", "`cat.png` isn't a PNG or JPEG rinee can read"),
-                ("![B](dog.png)", "can't read the image `dog.png`"),
+                ("\"cat.png\"", "`cat.png` isn't a PNG or JPEG rinee can read"),
+                ("\"dog.png\"", "can't read the image `dog.png`"),
             ]
         );
     }
@@ -703,17 +709,34 @@ mod tests {
             }
         }
         let asked = Asked(RefCell::default());
-        let src = "![A](/dev/zero)\n\n![B](../x.png)\n\n![C](c:x.png)\n\n![D](d.gif)\n\n![E](https://e/e.png)\n\n![F](f.png)\n";
+        let src = ["/dev/zero", "../x.png", "c:x.png", "d.gif", "https://e/e.png", "my f%20.png"]
+            .map(|p| format!("@img(\"{p}\")\n\n"))
+            .concat();
+        let src = src.as_str();
         let d = to_pdf_with(&rinc::analyze(src), &asked).unwrap_err();
-        assert_eq!(asked.0.into_inner(), ["f.png"]);
+        assert_eq!(asked.0.into_inner(), ["my f%20.png"], "as written");
         let unread = d.iter().filter(|d| d.message.starts_with("can't read")).map(|d| &src[d.span.clone()]);
-        assert_eq!(unread.collect::<Vec<_>>(), ["![F](f.png)"]);
+        assert_eq!(unread.collect::<Vec<_>>(), ["\"my f%20.png\""]);
+    }
+
+    #[test]
+    fn figure_captions_keep_their_markup() {
+        let caption = |src: &str| match lowered(src).blocks.last() {
+            Some(B::Figure { caption, .. }) => caption.clone(),
+            b => panic!("{b:?}"),
+        };
+        assert_eq!(caption("@img(\"a.png\")"), [t("Figure 1")]);
+        assert_eq!(caption("@img(\"a.png\", caption=\"a *b*\")"), [t("Figure 1"), t(": "), t("a *b*")]);
+        assert_eq!(
+            caption("@img(\"a.png\", caption=@format(a *b*))"),
+            [t("Figure 1"), t(": "), t("a "), I::Emph(vec![t("b")])]
+        );
     }
 
     #[test]
     fn numbers_as_the_editor_does() {
         let src = "---\nnumbering: true\npaper: letter\n---\n# A\n\n## B {#b}\n\nSee @ref(b) and @ref(fig-cat).\n\n\
-                   ![Cat](cat.png){#fig-cat}\n\n$$\nx\n$$ {#eq}\n\n::: theorem Big\nIt holds.\n:::\n";
+                   @img(\"cat.png\", caption=\"Cat\") {#fig-cat}\n\n$$\nx\n$$ {#eq}\n\n::: theorem Big\nIt holds.\n:::\n";
         let doc = lowered(src);
         assert_eq!(doc.paper, pdf::Paper::Letter);
         assert_eq!(doc.font_size, None);
@@ -733,7 +756,7 @@ mod tests {
             image: None,
             width: None,
             height: None,
-            caption: vec![t("Figure 1: Cat")],
+            caption: vec![t("Figure 1"), t(": "), t("Cat")],
         };
         assert_eq!(blocks[3], &figure);
         let x = pdf::Math::Atom { text: "x".into(), class: pdf::Class::Ordinary, variant: pdf::Variant::Italic };

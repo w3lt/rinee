@@ -14,8 +14,8 @@ struct Images(PathBuf);
 impl rinee_core::pdf::PdfResources for Images {
     /// A file in the folder, as the app reads one: no link is followed
     /// out of the folder, and no more than [`MAX_IMAGE_BYTES`] are read.
-    fn image(&self, url: &str) -> Option<Vec<u8>> {
-        let path = self.0.join(rinee_core::rin::own_path(url)?).canonicalize().ok()?;
+    fn image(&self, path: &str) -> Option<Vec<u8>> {
+        let path = self.0.join(rinee_core::rin::own_image_path(path)?).canonicalize().ok()?;
         if !path.starts_with(&self.0) || !path.is_file() {
             return None;
         }

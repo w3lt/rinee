@@ -19,7 +19,7 @@ pub struct Document {
     pub labels: Vec<Label>,
 }
 
-/// A label as written: `{#name}`, or `#name` in an image's braces.
+/// A label as written: `{#name}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Label {
     pub name: String,
@@ -69,11 +69,8 @@ pub enum BlockKind {
         content: Vec<Inline>,
         label: Option<String>,
     },
-    /// A paragraph holding a single image: a numbered figure.
-    Figure {
-        image: Inline,
-        label: Option<String>,
-    },
+    /// `@img("path", …) {#label}`: an image, as a numbered figure.
+    Figure(Figure),
     /// ```` ```lang ```` … ```` ``` ````, or with `~~~`.
     CodeBlock {
         lang: String,
@@ -119,6 +116,66 @@ pub enum BlockKind {
     /// `@references()` on a line of its own: where the cited sources are
     /// listed.
     References,
+}
+
+/// An image, as a numbered figure: `@img("path", caption=…, width="…",
+/// height="…") {#label}`, every argument but the path optional.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Figure {
+    /// The image file's path, as its string holds it.
+    pub path: String,
+    /// Source range of the path's string, its quotes included; empty, after
+    /// the `@img(`, when no path is given.
+    pub path_span: Span,
+    pub caption: Option<Caption>,
+    pub width: Option<Size>,
+    pub height: Option<Size>,
+    pub label: Option<String>,
+}
+
+impl Figure {
+    /// The caption's Rin text: none for a caption in a string.
+    pub fn caption_inlines(&self) -> &[Inline] {
+        match &self.caption {
+            Some(Caption::Format { inlines, .. }) => inlines,
+            _ => &[],
+        }
+    }
+}
+
+/// A figure's caption.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Caption {
+    /// `caption="…"`: text, as the string holds it.
+    Text { text: String, span: Span },
+    /// `caption=@format(…)`: Rin text, its markup kept.
+    Format { inlines: Vec<Inline>, span: Span },
+}
+
+impl Caption {
+    /// Source range of the caption's value.
+    pub fn span(&self) -> &Span {
+        match self {
+            Caption::Text { span, .. } | Caption::Format { span, .. } => span,
+        }
+    }
+
+    /// The caption's text, without markup.
+    pub fn plain_text(&self) -> String {
+        match self {
+            Caption::Text { text, .. } => text.clone(),
+            Caption::Format { inlines, .. } => plain_text(inlines),
+        }
+    }
+}
+
+/// A figure's `width` or `height`, as its string holds it: a number and a
+/// unit, which what sets the figure reads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Size {
+    pub value: String,
+    /// Source range of the string, its quotes included.
+    pub span: Span,
 }
 
 /// A source a citation names, and what it adds (`page="12"`).
@@ -202,7 +259,6 @@ impl DefItem {
     pub fn term_inlines(&self) -> &[Inline] {
         match &self.term.kind {
             BlockKind::Paragraph(i) => i,
-            BlockKind::Figure { image, .. } => std::slice::from_ref(image),
             _ => &[],
         }
     }
@@ -365,14 +421,6 @@ pub enum InlineKind {
         title: Option<String>,
         children: Vec<Inline>,
     },
-    /// `![alt](url "title"){#id key=value}`
-    Image {
-        url: String,
-        alt: String,
-        title: Option<String>,
-        attrs: Vec<(String, String)>,
-        id: Option<String>,
-    },
     /// `@ref(label)`: a cross-reference.
     Ref(String),
     /// `@cite(a)`, `@cite(a; b)`, `@cite(a, page="12"; b)`: the sources
@@ -446,7 +494,7 @@ pub fn each_inline<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Inline)) {
         BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } | BlockKind::Container { title: i, .. } => {
             each(i, f)
         }
-        BlockKind::Figure { image, .. } => each(std::slice::from_ref(image), f),
+        BlockKind::Figure(fig) => each(fig.caption_inlines(), f),
         BlockKind::Table(t) => {
             std::iter::once(&t.header).chain(&t.rows).flatten().for_each(|c| each(&c.content, f));
             if let Some(c) = &t.caption {
@@ -460,8 +508,7 @@ pub fn each_inline<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Inline)) {
 /// The plain text of some inlines, without any markup.
 pub fn plain_text(inlines: &[Inline]) -> String {
     let mut out = String::new();
-    // A level at a time, without recursion: images' text is taken before
-    // styles nested too deep are cut.
+    // A level at a time, without recursion: styles nest deep.
     let mut levels = vec![inlines.iter()];
     while let Some(level) = levels.last_mut() {
         let Some(i) = level.next() else {
@@ -474,7 +521,6 @@ pub fn plain_text(inlines: &[Inline]) -> String {
             InlineKind::SoftBreak | InlineKind::HardBreak => out.push(' '),
             InlineKind::Code { code, .. } => out.push_str(code),
             InlineKind::Math { math, .. } => out.push_str(math),
-            InlineKind::Image { alt, .. } => out.push_str(alt),
             InlineKind::Ref(l) => {
                 out.push('@');
                 out.push_str(l);

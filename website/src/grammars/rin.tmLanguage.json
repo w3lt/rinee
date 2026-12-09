@@ -152,7 +152,7 @@
 			]
 		},
 		"call": {
-			"begin": "(@(?:ref|cite|references|source|person|org|format))(\\()",
+			"begin": "(@(?:ref|cite|references|source|img|person|org|format))(\\()",
 			"end": "\\)",
 			"beginCaptures": {
 				"1": { "name": "entity.name.function.rin" },
@@ -169,7 +169,7 @@
 		"link": {
 			"patterns": [
 				{
-					"match": "(!?\\[)([^\\]]*)(\\]\\()([^)\\s]*)(\\s+\"[^\"]*\")?(\\))",
+					"match": "(\\[)([^\\]]*)(\\]\\()([^)\\s]*)(\\s+\"[^\"]*\")?(\\))",
 					"captures": {
 						"1": { "name": "punctuation.definition.link.rin" },
 						"2": { "name": "string.other.link.title.markdown" },

@@ -77,7 +77,7 @@ wire! {
     enum BlockKind for ast::BlockKind {
         0 Paragraph(inlines: Seq<Inline>),
         1 Heading { level: Nat<u8>, content: Seq<Inline>, label: Opt<Str> },
-        2 Figure { image: Inline, label: Opt<Str> },
+        2 Figure(figure: Figure),
         3 CodeBlock { lang: Str, code: Str, code_span: Span },
         4 MathBlock { math: Str, lines: Seq<Span>, label: Opt<Str>, formula: Parsed },
         5 Quote(blocks: Seq<Block>),
@@ -91,6 +91,16 @@ wire! {
         13 Source(source: Source),
         14 References,
     }
+    struct Figure for ast::Figure {
+        path: Str,
+        path_span: Span,
+        caption: Opt<Caption>,
+        width: Opt<Size>,
+        height: Opt<Size>,
+        label: Opt<Str>,
+    }
+    enum Caption for ast::Caption { 0 Text { text: Str, span: Span }, 1 Format { inlines: Seq<Inline>, span: Span } }
+    struct Size for ast::Size { value: Str, span: Span }
     struct Cited for ast::Cited { source: Str, source_span: Span, args: Seq<Arg>, span: Span }
     struct Source for ast::Source { id: Str, id_span: Span, fields: Seq<Arg> }
     struct Arg for ast::Arg { key: Opt<Str>, value: Value, span: Span }
@@ -146,10 +156,9 @@ wire! {
         11 Sup(children: Seq<Inline>),
         12 Color { color: Color, background: Bool, children: Seq<Inline> },
         13 Link { url: Str, title: Opt<Str>, children: Seq<Inline> },
-        14 Image { url: Str, alt: Str, title: Opt<Str>, attrs: Seq<Pair<Str, Str>>, id: Opt<Str> },
-        15 Ref(label: Str),
-        16 Cite(cited: Seq<Cited>),
-        17 FootnoteRef(id: Str),
+        14 Ref(label: Str),
+        15 Cite(cited: Seq<Cited>),
+        16 FootnoteRef(id: Str),
     }
     struct Color for color::Color { r: Nat<u8>, g: Nat<u8>, b: Nat<u8>, a: Nat<u8> }
 

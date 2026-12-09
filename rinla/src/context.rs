@@ -1,6 +1,6 @@
 //! Where a caret is, in Rin's terms: the place to complete and the token
 //! there. The tree says whether the caret is in code or a formula; a scan
-//! back over the caret's line, or the `@source` block it is in, finds the
+//! back over the caret's line, the `@source` or `@img` block it is in, finds the
 //! token, by rinc's rules, and rinc's argument parser, run on the text up
 //! to the token, says where in a command's arguments it is.
 
@@ -41,6 +41,8 @@ pub(crate) enum Slot {
     Locator(Vec<String>),
     /// A source's fields, but those `used`.
     Field(Vec<String>),
+    /// An image's keys, but those `used`.
+    FigureKey(Vec<String>),
     /// A source's `type`.
     Type,
     /// An item of a list of names: `@person(…)` or `@org(…)`.
@@ -80,13 +82,18 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
         return Some(Found { slot: Slot::Math, range: start - 1..end, typed: start - 1..caret });
     }
     let ls = text[..caret].rfind('\n').map_or(0, |i| i + 1);
+    let figure = figure_open(text, &doc.blocks, caret);
+    // An image's path names a file: the editor's to complete.
+    if figure.is_some_and(|open| image_path(text, open, caret)) {
+        return None;
+    }
     // A token of a command's arguments: label characters, or a call's
     // `@name`.
     let word = caret - text[..caret].bytes().rev().take_while(|&c| is_label_byte(c)).count();
     let call = word > 0 && text.as_bytes()[word - 1] == b'@';
     let start = if call { word - 1 } else { word };
     let end = caret + text[caret..].bytes().take_while(|&c| is_label_byte(c)).count();
-    if let Some(slot) = in_arguments(text, &code_spans(block), ls, start, call).filter(|_| !destination) {
+    if let Some(slot) = in_arguments(text, &code_spans(block), ls, figure, start, call).filter(|_| !destination) {
         return Some(Found { slot, range: start..end, typed: start..caret });
     }
     // A heading's name, after `](#`.
@@ -129,7 +136,7 @@ fn block_at(blocks: &[Block], caret: usize) -> Option<&Block> {
 struct Literal {
     code: bool,
     math: bool,
-    /// A link's or image's destination.
+    /// A link's destination.
     destination: bool,
 }
 
@@ -147,14 +154,10 @@ fn literal_at(text: &str, block: Option<&Block>, caret: usize, within: &impl Fn(
     each_inline(blocks, &mut |i| match &i.kind {
         InlineKind::Code { .. } => code |= inside(&i.span),
         InlineKind::Math { .. } => math |= inside(&i.span),
-        // From the `](` after the text (an image's alt holds none) to the
-        // closing `)`.
+        // From the `](` after the text to the closing `)`.
         InlineKind::Link { children, .. } => {
             let from = children.last().map_or(i.span.start, |c| c.span.end);
             destination |= text[from..i.span.end].find("](").is_some_and(|k| inside(&(from + k + 1..i.span.end)));
-        }
-        InlineKind::Image { .. } => {
-            destination |= text[i.span.clone()].find("](").is_some_and(|k| inside(&(i.span.start + k + 1..i.span.end)));
         }
         _ => {}
     });
@@ -182,10 +185,18 @@ fn unclosed_formula(a: &Analysis, caret: usize) -> bool {
 
 /// The place in a command's arguments the token at `start` (a call's
 /// `@name` if `call`) is, if the caret is in the arguments of a source
-/// declared on lines up to here or of a command in text on this line,
-/// outside the inline `code`.
-fn in_arguments(text: &str, code: &[Range<usize>], ls: usize, start: usize, call: bool) -> Option<Slot> {
-    [source_open(text, ls), text_command(text, code, ls, start)]
+/// declared on lines up to here, of the image whose `(` is at `figure`, or
+/// of a command in text on this line, outside the inline `code`.
+fn in_arguments(
+    text: &str,
+    code: &[Range<usize>],
+    ls: usize,
+    figure: Option<usize>,
+    start: usize,
+    call: bool,
+) -> Option<Slot> {
+    let image = figure.and_then(|open| Some((commands::command("img")?, open)));
+    [source_open(text, ls), image, text_command(text, code, ls, start)]
         .into_iter()
         .flatten()
         .find_map(|(command, open)| arguments_slot(text, command, open, start, call))
@@ -215,28 +226,48 @@ fn arguments_slot(text: &str, command: &Command, open: usize, start: usize, call
     Some(slot(&parsed, prefix, command, call))
 }
 
-/// Whether `start` is inside a string of the arguments from `open`. A
-/// string is on one line, and `\"` and `\\` in it write a quote and a
-/// backslash: the quotes before `start` on its line pair up, or one is
-/// open.
+/// Whether `start` is inside a string of the arguments from `open`.
 fn in_string(text: &str, open: usize, start: usize) -> bool {
-    let from = text[..start].rfind('\n').map_or(0, |i| i + 1).max(open + 1);
-    let mut inside = false;
-    let mut b = text[from..start].bytes();
-    while let Some(c) = b.next() {
-        match c {
-            b'"' => inside = !inside,
-            b'\\' if inside => {
-                b.next();
-            }
-            _ => {}
-        }
-    }
-    inside
+    string_start(text, open, start).is_some()
 }
 
-/// The `@source(` whose block holds the line at `ls`: the source's lines
-/// are those up to here, none blank.
+/// Where the string of the arguments from `open` that `start` is inside
+/// opens, if it is in one. A string is on one line, and `\"` and `\\` in it
+/// write a quote and a backslash: the quotes before `start` on its line
+/// pair up, or one is open.
+fn string_start(text: &str, open: usize, start: usize) -> Option<usize> {
+    let from = text[..start].rfind('\n').map_or(0, |i| i + 1).max(open + 1);
+    args::open_string(&text[from..start]).map(|i| from + i)
+}
+
+/// Whether `caret` is in an image's path: the string right after the `(`
+/// of its `@img(`, at `open`, past spaces and a quote's `>`.
+fn image_path(text: &str, open: usize, caret: usize) -> bool {
+    string_start(text, open, caret).is_some_and(|q| blank(&text[open + 1..q]))
+}
+
+/// Whether `s` holds nothing but spaces, line breaks and a quote's `>`.
+fn blank(s: &str) -> bool {
+    s.chars().all(|c| c.is_whitespace() || c == '>')
+}
+
+/// The `(` of the image whose `@img(…)` holds `caret`, in `blocks`, at
+/// any depth: in a list, a quote or a callout too. The line after its
+/// last, blank so far, is one its arguments may go on to.
+fn figure_open(text: &str, blocks: &[Block], caret: usize) -> Option<usize> {
+    let top = blocks.partition_point(|b| b.span.start < caret).checked_sub(1)?;
+    let mut open = None;
+    each_block(std::slice::from_ref(&blocks[top]), &mut |b| {
+        let after = text.get(b.span.end..caret).filter(|a| a.matches('\n').count() <= 1 && blank(a));
+        if matches!(b.kind, BlockKind::Figure(_)) && b.span.start < caret && (caret <= b.span.end || after.is_some()) {
+            open = Some(b.span.start + "@img".len());
+        }
+    });
+    open
+}
+
+/// The `@source(` whose block holds the line at `ls`, and its `(`: its
+/// lines are those up to here, none blank.
 fn source_open(text: &str, ls: usize) -> Option<(&'static Command, usize)> {
     let mut l = ls;
     loop {
@@ -333,6 +364,11 @@ fn slot(parsed: &Parsed, prefix: &str, command: &Command, call: bool) -> Slot {
                 Some(FieldKind::Text) => Slot::Format,
                 _ => Slot::Nothing,
             },
+            (Syntax::Figure, Some(b',')) => {
+                let args: Vec<Arg> = parsed.groups.iter().flatten().cloned().collect();
+                only(Slot::FigureKey(used(&args)), false)
+            }
+            (Syntax::Figure, Some(b'=')) if key_before() == "caption" => Slot::Format,
             _ => Slot::Nothing,
         },
     }

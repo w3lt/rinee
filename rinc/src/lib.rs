@@ -20,7 +20,7 @@
 //! | Lists | `- ` or `1. `; `[ ]` or `[x]` after the marker for tasks; further lines indented to the item's text |
 //! | Definition lists | a term on its own line, then `: ` and a definition under it (several may follow); further lines indented 4 spaces |
 //! | Tables | `\|`-delimited rows, `\|` at both ends; a `---`, `:-:` or `--:` row under the header; every row as wide; a cell of `<` or `^` merges left or up; `: Caption {#label}` on the line after |
-//! | Figures | an image alone in a paragraph |
+//! | Figures | `@img("path", caption="…", width="…", height="…")` at the start of a line, every argument but the path optional, then optionally ` {#label}`: an image, numbered; the caption is a string or `@format(…)`, the sizes a number and a unit; it may run over several lines, none blank |
 //! | Containers | `::: kind Title {#label}` … `:::`: `note`, `tip`, `warning`, `important`, `caution`, `details`, `theorem`, `lemma`, `definition`, `proof`, `example`; they nest |
 //! | Footnotes | `[^id]: text`, further lines indented 4 spaces |
 //! | Rules | `---` |
@@ -59,7 +59,6 @@
 //! | Math | `$x^2$`, in Rin math (see [`math`] and `spec/math.md`); `\$` for a dollar sign |
 //! | Color | `{red}text{/}` (a CSS color name) or `{#e03e3e}…{/}` (`#rrggbb`, or `#rrggbbaa`); `{bg:yellow}…{/}` for a background |
 //! | Links | `[text](url)` or `[text](url "title")`; `<https://…>` or `<name@domain>` for an address as its own text |
-//! | Images | `![alt](url "title"){width=60% #fig-label}`, the title and braces optional |
 //! | References | `@ref(label)` to a label |
 //! | Citations | `@cite(source)`; several separated by `;`, each with what it adds after a `,`: `@cite(a, page="12"; b)` |
 //! | Footnote references | `[^id]` |
@@ -85,6 +84,7 @@ mod block;
 pub mod color;
 pub mod commands;
 mod diagnostic;
+pub mod figures;
 mod formulas;
 pub mod front_matter;
 pub mod inline;

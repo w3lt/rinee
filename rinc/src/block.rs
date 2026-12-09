@@ -7,7 +7,7 @@
 //! its first byte, so spans always point into the original text.
 
 use crate::ast::*;
-use crate::commands::{Syntax, line_command};
+use crate::commands::{Command, Syntax, line_command};
 use crate::inline;
 use crate::{Diagnostic, MAX_NESTING};
 
@@ -101,6 +101,21 @@ impl<'a> Line<'a> {
         let end = self.end() - (self.text.len() - self.text.trim_end().len());
         start..end.max(start)
     }
+}
+
+/// A line command's arguments, as [`Parser::line_call`] reads them.
+struct LineCall {
+    /// Every argument, in order, with its source range.
+    args: Vec<Arg>,
+    /// Source range of `@name(`.
+    opening: Span,
+    /// Source range of what follows the closing `)` on its line, without
+    /// the spaces ending it: empty if nothing does, or nothing closes.
+    after: Span,
+    /// Just past the closing `)`, or the end of the last line read.
+    end: usize,
+    /// The line after the call.
+    next: usize,
 }
 
 fn split_lines(src: &str) -> Vec<Line<'_>> {
@@ -205,6 +220,7 @@ impl<'a> Parser<'a> {
         let started = || {
             self.code_block(lines, i)
                 .or_else(|| self.source(lines, i))
+                .or_else(|| self.figure(lines, i))
                 .or_else(|| self.math_block(lines, i))
                 .or_else(|| nests.then(|| self.container(lines, i)).flatten())
                 .or_else(|| one_line(self.heading(lines[i])))
@@ -262,53 +278,104 @@ impl<'a> Parser<'a> {
     /// `@source(id, key=value, …)` from line `i` to the line its `)` ends,
     /// holding no blank line.
     fn source(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
-        line_command(lines[i].text).filter(|c| c.syntax == Syntax::Declaration)?;
-        let last = (i..lines.len()).find(|&j| lines[j].is_blank()).unwrap_or(lines.len());
-        let segments: Vec<Span> = lines[i..last].iter().map(|l| l.start..l.end()).collect();
-        let text = segments.iter().map(|s| &self.src[s.clone()]).collect::<Vec<_>>().join("\n");
-        let map = inline::Mapper::new(&segments);
-        let parsed = crate::args::parse(&text, "@source".len(), false);
-        let mut report = |d: Diagnostic| self.report(Diagnostic { span: map.span(&d.span), ..d });
-        parsed.diagnostics.into_iter().for_each(&mut report);
-        let opening = 0.."@source(".len();
-        let (next, end) = match parsed.end {
-            Some(end) => {
-                let line_end = text[end..].find('\n').map_or(text.len(), |e| end + e);
-                let rest = text[end..line_end].trim();
-                if !rest.is_empty() {
-                    let at = end + text[end..line_end].find(rest).unwrap_or(0);
-                    report(Diagnostic::error(at..at + rest.len(), "nothing may follow a `@source(…)` on its line"));
-                }
-                (i + text[..end].matches('\n').count() + 1, map.end(end))
-            }
-            None => {
-                let d = Diagnostic::error(opening.clone(), "`@source(` isn't closed");
-                report(d.help("end it with `)`; a source holds no blank line"));
-                (last, lines[last - 1].end())
-            }
-        };
-        let mut args = parsed.groups.into_iter().flatten();
+        let command = line_command(lines[i].text).filter(|c| c.syntax == Syntax::Declaration)?;
+        let call = self.line_call(lines, i, command);
+        let after = &self.src[call.after.clone()];
+        if !after.trim().is_empty() {
+            let at = call.after.end - after.trim_start().len()..call.after.end;
+            self.report(Diagnostic::error(at, "nothing may follow a `@source(…)` on its line"));
+        }
+        let mut args = call.args.into_iter();
         let (id, id_span) = match args.next() {
             Some(Arg { key: None, value: Value { kind: ValueKind::Name(id), span }, .. }) => (id, span),
             first => {
-                let at = first.map_or(opening, |a| a.span);
-                report(Diagnostic::error(at.clone(), "a source starts with its id: `@source(id, …)`"));
+                let at = first.map_or(call.opening, |a| a.span);
+                self.report(Diagnostic::error(at.clone(), "a source starts with its id: `@source(id, …)`"));
                 (String::new(), at.start..at.start)
             }
         };
         let mut fields: Vec<Arg> = Vec::new();
         for arg in args {
             match &arg.key {
-                None => report(Diagnostic::error(arg.span.clone(), "a source's field is `key=value`")),
-                Some(k) if fields.iter().any(|f| f.key.as_ref() == Some(k)) => report(
+                None => self.report(Diagnostic::error(arg.span.clone(), "a source's field is `key=value`")),
+                Some(k) if fields.iter().any(|f| f.key.as_ref() == Some(k)) => self.report(
                     Diagnostic::error(arg.span.clone(), format!("`{k}` is set twice")).help("set each field once"),
                 ),
                 Some(_) => fields.push(arg),
             }
         }
-        fields.iter_mut().for_each(|f| map.arg(f));
-        let source = Source { id, id_span: map.span(&id_span), fields };
-        Some((Block { kind: BlockKind::Source(source), span: lines[i].start..end }, next))
+        let source = Source { id, id_span, fields };
+        Some((Block { kind: BlockKind::Source(source), span: lines[i].start..call.end }, call.next))
+    }
+
+    /// `@img("path", key=value, …)` from line `i` to the line its `)` ends,
+    /// holding no blank line, then maybe ` {#label}`.
+    fn figure(&self, lines: &[Line<'a>], i: usize) -> Option<(Block, usize)> {
+        let command = line_command(lines[i].text).filter(|c| c.syntax == Syntax::Figure)?;
+        let call = self.line_call(lines, i, command);
+        let after = &self.src[call.after.clone()];
+        let (label, end) = match lone_label(after) {
+            Some(label) => (label, call.after.end),
+            None => {
+                let at = call.after.end - after.trim_start().len()..call.after.end;
+                let d = Diagnostic::error(at, "after an `@img(…)`, only a label may follow");
+                self.report(d.help("write `@img(…)`, or `@img(…) {#label}`"));
+                (None, call.end)
+            }
+        };
+        let mut diagnostics = Vec::new();
+        let figure = crate::figures::figure(call.args, &call.opening, label, &mut diagnostics);
+        diagnostics.into_iter().for_each(|d| self.report(d));
+        Some((Block { kind: BlockKind::Figure(figure), span: lines[i].start..end }, call.next))
+    }
+
+    /// The arguments of `command`, which starts line `i`, to the `)` that
+    /// closes them, on lines up to a blank one.
+    fn line_call(&self, lines: &[Line<'a>], i: usize, command: &Command) -> LineCall {
+        let open = 1 + command.name.len();
+        // Its lines, up to a blank one: read twice as many each time, until
+        // they close the call cleanly or none is left. Reading stops at the
+        // `)`, so lines after it change nothing, and a call is read in time
+        // of its own length. One closed past an error, as something in it
+        // ran out of lines, may close elsewhere with more of them.
+        let held = |j: usize| j < lines.len() && !lines[j].is_blank();
+        let mut last = i + 1;
+        let (text, map, parsed) = loop {
+            let segments: Vec<Span> = lines[i..last].iter().map(|l| l.start..l.end()).collect();
+            let text = segments.iter().map(|s| &self.src[s.clone()]).collect::<Vec<_>>().join("\n");
+            let parsed = crate::args::parse(&text, open, false);
+            if (parsed.end.is_some() && parsed.diagnostics.is_empty()) || !held(last) {
+                break (text, inline::Mapper::new(&segments), parsed);
+            }
+            let more = 2 * (last - i);
+            while last < i + more && held(last) {
+                last += 1;
+            }
+        };
+        let report = |d: Diagnostic| self.report(Diagnostic { span: map.span(&d.span), ..d });
+        parsed.diagnostics.into_iter().for_each(report);
+        let opening = lines[i].start..lines[i].start + open + 1;
+        let mut args: Vec<Arg> = parsed.groups.into_iter().flatten().collect();
+        args.iter_mut().for_each(|a| map.arg(a));
+        match parsed.end {
+            Some(end) => {
+                let line_end = text[end..].find('\n').map_or(text.len(), |e| end + e);
+                let rest = text[end..line_end].trim_end();
+                LineCall {
+                    args,
+                    opening,
+                    after: map.span(&(end..end + rest.len())),
+                    end: map.end(end),
+                    next: i + text[..end].matches('\n').count() + 1,
+                }
+            }
+            None => {
+                let d = Diagnostic::error(opening.clone(), format!("`@{}(` isn't closed", command.name));
+                self.report(d.help("end it with `)`, before any blank line"));
+                let end = lines[last - 1].end();
+                LineCall { args, opening, after: end..end, end, next: last }
+            }
+        }
     }
 
     /// `@references()` alone on `line`.
@@ -451,18 +518,11 @@ impl<'a> Parser<'a> {
         Some(Block { kind, span: line.start..line.end() })
     }
 
-    /// Lines up to a blank one or one starting a block; a figure when they
-    /// hold just an image.
+    /// Lines up to a blank one or one starting a block.
     fn paragraph(&self, lines: &[Line<'a>], i: usize) -> (Block, usize) {
         let j = (i + 1..lines.len()).find(|&j| lines[j].is_blank() || self.interrupts(lines[j])).unwrap_or(lines.len());
         let segments: Vec<Span> = lines[i..j].iter().map(Line::trimmed_span).collect();
-        let inlines = self.inlines(&segments);
-        let kind = match inlines.as_slice() {
-            [image @ Inline { kind: InlineKind::Image { id, .. }, .. }] => {
-                BlockKind::Figure { label: id.clone(), image: image.clone() }
-            }
-            _ => BlockKind::Paragraph(inlines),
-        };
+        let kind = BlockKind::Paragraph(self.inlines(&segments));
         (Block { kind, span: lines[i].start..lines[j - 1].end() }, j)
     }
 
@@ -816,8 +876,7 @@ fn fence(t: &str) -> Option<usize> {
 fn split_label(span: Span, src: &str) -> (Span, Option<String>) {
     let t = &src[span.clone()];
     if let Some(open) = t.rfind("{#")
-        && let Some((pairs, Some(id), end)) = inline::attrs(t, open)
-        && pairs.is_empty()
+        && let Some((id, end)) = inline::braced_label(t, open)
         && end == t.len()
     {
         return (span.start..span.start + t[..open].trim_end().len(), Some(id));
@@ -832,10 +891,8 @@ fn lone_label(after: &str) -> Option<Option<String>> {
         return Some(None);
     }
     let t = after.strip_prefix(' ')?;
-    match inline::attrs(t, 0)? {
-        (pairs, Some(id), end) if pairs.is_empty() && end == t.len() => Some(Some(id)),
-        _ => None,
-    }
+    let (id, end) = inline::braced_label(t, 0)?;
+    (end == t.len()).then_some(Some(id))
 }
 
 #[cfg(test)]
@@ -856,7 +913,7 @@ mod tests {
             .map(|b| match b.kind {
                 BlockKind::Paragraph(_) => "p",
                 BlockKind::Heading { .. } => "h",
-                BlockKind::Figure { .. } => "fig",
+                BlockKind::Figure(_) => "fig",
                 BlockKind::CodeBlock { .. } => "code",
                 BlockKind::MathBlock { .. } => "math",
                 BlockKind::Quote(_) => "quote",
@@ -1044,13 +1101,101 @@ mod tests {
         );
     }
 
+    fn figure(b: &Block) -> &Figure {
+        let BlockKind::Figure(f) = &b.kind else { panic!("{b:?}") };
+        f
+    }
+
     #[test]
     fn figures() {
-        let b = blocks("![A cat](cat.png){width=50% #fig-cat}\n\n![a](b.png) and text");
-        let BlockKind::Figure { image, label } = &b[0].kind else { panic!() };
-        assert_eq!(label.as_deref(), Some("fig-cat"));
-        assert!(matches!(&image.kind, InlineKind::Image { url, .. } if url == "cat.png"));
-        assert!(matches!(b[1].kind, BlockKind::Paragraph(_)));
+        let src = "@img(\"cat.png\")\n\n@img(\"a \\\"b\\\".png\", caption=\"A cat\", width=\"50%\", height=\"4cm\") {#fig-cat}\n\n\
+                   @img(\"d.png\",\n     caption=@format(A *dog*)) {#fig-dog}\nafter";
+        let b = blocks(src);
+        assert_eq!(kinds(src), ["fig", "fig", "fig", "p"]);
+        assert_eq!(errors(src), []);
+        let f = figure(&b[0]);
+        assert_eq!((f.path.as_str(), &src[f.path_span.clone()]), ("cat.png", "\"cat.png\""));
+        assert_eq!((&f.caption, &f.width, &f.height, &f.label), (&None, &None, &None, &None));
+        let f = figure(&b[1]);
+        assert_eq!(f.path, "a \"b\".png");
+        assert!(
+            matches!(&f.caption, Some(Caption::Text { text, span }) if text == "A cat" && src[span.clone()] == *"\"A cat\"")
+        );
+        let sizes = [&f.width, &f.height].map(|s| s.as_ref().map(|s| (s.value.as_str(), &src[s.span.clone()])));
+        assert_eq!(sizes, [Some(("50%", "\"50%\"")), Some(("4cm", "\"4cm\""))]);
+        assert_eq!(f.label.as_deref(), Some("fig-cat"));
+        assert!(src[b[1].span.clone()].ends_with(" {#fig-cat}"));
+        let f = figure(&b[2]);
+        assert_eq!(text(f.caption_inlines()), "A dog");
+        assert_eq!(&src[b[2].span.clone()], "@img(\"d.png\",\n     caption=@format(A *dog*)) {#fig-dog}");
+    }
+
+    #[test]
+    fn figures_one_after_another_are_each_read_alone() {
+        // Each read every line after it, up to a blank one.
+        let n = 30_000;
+        let src = "@img(\"a.png\")\n".repeat(n);
+        let t = std::time::Instant::now();
+        let a = crate::analyze(src.as_str());
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
+        assert_eq!((a.document().blocks.len(), a.diagnostics().len()), (n, 0));
+    }
+
+    #[test]
+    fn a_figure_is_read_to_its_close_past_a_line_closing_nothing() {
+        // Its first line alone seems closed: the `)` in the code, as
+        // `@format(` isn't, closing nothing.
+        let src = "@img(\"a.png\", caption=@format(`))`\ntext))";
+        let a = crate::analyze(src);
+        assert_eq!(a.diagnostics().len(), 0, "{:?}", a.diagnostics());
+        let BlockKind::Figure(f) = &a.document().blocks[0].kind else { panic!() };
+        assert!(f.caption.is_some());
+    }
+
+    #[test]
+    fn figures_stand_wherever_a_block_may() {
+        let src = "- @img(\"a.png\") {#a}\n\n> @img(\"b.png\",\n> caption=\"B\")\n\nText\n@img(\"c.png\")";
+        let (doc, diagnostics) = parse(src);
+        assert_eq!(diagnostics, []);
+        let BlockKind::Quote(inner) = &doc.blocks[1].kind else { panic!() };
+        let f = figure(&inner[0]);
+        assert_eq!(&src[f.path_span.clone()], "\"b.png\"");
+        assert!(matches!(&f.caption, Some(Caption::Text { span, .. }) if src[span.clone()] == *"\"B\""));
+        assert_eq!(figure(&list(&doc.blocks[0]).items[0].blocks[0]).label.as_deref(), Some("a"));
+        // A line starting with it ends a paragraph.
+        assert_eq!(kinds(src), ["list", "quote", "p", "fig"]);
+        // In text, it is no block.
+        assert_eq!(kinds("See @img(\"a.png\")."), ["p"]);
+        assert_eq!(crate::analyze("See @img(\"a.png\").").diagnostics()[0].message, "`@img(…)` is a block of its own");
+    }
+
+    #[test]
+    fn a_figure_is_written_as_its_arguments_say() {
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            ("@img()", &[("@img(", "an image starts with its path")]),
+            ("@img(\"\")", &[("\"\"", "an image's path names its file")]),
+            ("@img(a.png)", &[("a.png", "an image starts with its path")]),
+            ("@img(\"a.png\", \"b\")", &[("\"b\"", "after its path, an image takes `key=value`")]),
+            ("@img(\"a.png\", alt=\"b\")", &[("alt=\"b\"", "an image has no `alt`")]),
+            ("@img(\"a.png\", width=\"1cm\", width=\"2cm\")", &[("width=\"2cm\"", "`width` is set twice")]),
+            ("@img(\"a.png\", width=50)", &[("50", "`width` is a string")]),
+            ("@img(\"a.png\", caption=b)", &[("b", "a caption is a string or `@format(…)`")]),
+            ("@img(\"a.png\", caption=\" \")", &[("\" \"", "a caption holds text")]),
+            ("@img(\"a.png\", caption=@format( ))", &[("@format( )", "a caption holds text")]),
+            ("@img(\"a.png\", caption=@format(See @ref(x)))", &[("@ref(x)", "a caption refers to nothing")]),
+            ("@img(\"a.png\"){#a}", &[("{#a}", "after an `@img(…)`, only a label may follow")]),
+            ("@img(\"a.png\") and more", &[("and more", "after an `@img(…)`, only a label may follow")]),
+            ("@img(\"a.png\") { #a}", &[("{ #a}", "after an `@img(…)`, only a label may follow")]),
+            ("@img(\"a.png\",\n\nnext", &[("@img(", "`@img(` isn't closed")]),
+        ];
+        for (src, expected) in cases {
+            let found: Vec<(&str, String)> =
+                errors(src).into_iter().filter(|(_, m)| !m.starts_with("expected")).collect();
+            let expected: Vec<(&str, String)> = expected.iter().map(|&(at, m)| (at, m.to_owned())).collect();
+            assert_eq!(found, expected, "{src}");
+            // Still a figure, numbered while it is written.
+            assert_eq!(kinds(src)[0], "fig", "{src}");
+        }
     }
 
     fn list(b: &Block) -> &List {

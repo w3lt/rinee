@@ -49,11 +49,11 @@ $$ {#eq-geom}
 the next cell, Enter adds a row and ⌥⌘T lines the columns up. A cell holding
 only `<` joins the cell on its left; one holding only `^` joins the one above.
 
-An image alone in a paragraph is a numbered figure; paste or drop one, or
-use Insert › Image:
+An image is a numbered figure, `@img(` at the start of a line; paste or
+drop one, or use Insert › Image:
 
 ```rin
-![Throughput by tool](assets/chart.png){width=60% #fig-chart}
+@img("assets/chart.png", caption="Throughput by tool", width="60%") {#fig-chart}
 ```
 
 # Structure {#sec-structure}

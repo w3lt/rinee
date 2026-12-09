@@ -1,4 +1,4 @@
-//! Inline parsing: emphasis, code, math, color, links, images, commands
+//! Inline parsing: emphasis, code, math, color, links, commands
 //! (`@ref(label)`, `@cite(source)`), footnote references, escapes and line
 //! breaks.
 //!
@@ -28,7 +28,6 @@ pub(crate) fn parse_in(src: &str, segments: &[Span], formatted: bool) -> (Vec<In
         toks: Vec::new(),
         brackets: Vec::new(),
         closed_over: 0,
-        links_open: 0,
         colors: Vec::new(),
         diagnostics: Vec::new(),
         formatted,
@@ -128,17 +127,6 @@ fn children(i: &mut Inline) -> Option<&mut Vec<Inline>> {
     }
 }
 
-/// Drops `i` a level at a time: dropping styles nested thousands deep
-/// would take as many frames of the stack.
-fn dismantle(i: Inline) {
-    let mut left = vec![i];
-    while let Some(mut i) = left.pop() {
-        if let Some(c) = children(&mut i) {
-            left.append(c);
-        }
-    }
-}
-
 /// Whether `c` may be part of a label, after `{#`, `@` or `[^`.
 pub fn is_label_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || b"_-:.".contains(&c)
@@ -160,42 +148,13 @@ pub fn unescape(s: &str) -> String {
     out
 }
 
-/// Attributes in braces: the key-value pairs, the id and where they end.
-pub type Attrs = (Vec<(String, String)>, Option<String>, usize);
-
-/// `{#id key=value key="quoted value"}` at `i` of `v`.
-pub fn attrs(v: &str, i: usize) -> Option<Attrs> {
+/// A label in braces, `{#label}`, at `i` of `v`: the label, and where
+/// the braces end.
+pub(crate) fn braced_label(v: &str, i: usize) -> Option<(String, usize)> {
     let rest = v.get(i..)?.strip_prefix('{')?;
     let end = rest.find(['}', '\n']).filter(|&e| rest.as_bytes()[e] == b'}')?;
-    let mut pairs = Vec::new();
-    let mut id = None;
-    let mut s = rest[..end].trim_start();
-    while !s.is_empty() {
-        if let Some(r) = s.strip_prefix('#') {
-            let len = r.bytes().take_while(|&c| is_label_byte(c)).count();
-            if len == 0 {
-                return None;
-            }
-            id = Some(r[..len].to_owned());
-            s = &r[len..];
-        } else {
-            let (key, r) = s.split_once('=')?;
-            if key.is_empty() || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
-                return None;
-            }
-            let (value, after) = match r.strip_prefix('"') {
-                Some(q) => q.split_once('"')?,
-                None => r.split_at(r.find(char::is_whitespace).unwrap_or(r.len())),
-            };
-            pairs.push((key.to_owned(), value.to_owned()));
-            s = after;
-        }
-        if !s.is_empty() && !s.starts_with(char::is_whitespace) {
-            return None;
-        }
-        s = s.trim_start();
-    }
-    Some((pairs, id, i + end + 2))
+    let label = rest[..end].strip_prefix('#')?;
+    (!label.is_empty() && label.bytes().all(is_label_byte)).then(|| (label.to_owned(), i + end + 2))
 }
 
 /// Maps offsets in the joined string back to source offsets.
@@ -293,14 +252,12 @@ enum Tok {
 struct Parser<'a> {
     v: &'a str,
     toks: Vec<Tok>,
-    /// Where each `BracketOpen` is in `toks`, innermost last, and whether
-    /// it opens an image: a `]` finds its opener without a search.
-    brackets: Vec<(usize, bool)>,
+    /// Where each `BracketOpen` is in `toks`, innermost last: a `]` finds
+    /// its opener without a search.
+    brackets: Vec<usize>,
     /// How many of `brackets`, from the bottom, a link has closed over:
-    /// links hold no links, so these open none, though an image still can.
+    /// links hold no links, so these open none.
     closed_over: usize,
-    /// How many of `brackets` may still open a link.
-    links_open: usize,
     /// Where each `ColorOpen` is in `toks`, innermost last.
     colors: Vec<usize>,
     /// What is wrong, at places in `v`.
@@ -310,7 +267,7 @@ struct Parser<'a> {
 }
 
 /// Bytes that may start something other than text.
-const SPECIAL: &[u8] = b"\\\n`$*~=^{![]@<";
+const SPECIAL: &[u8] = b"\\\n`$*~=^{[]@<";
 
 impl Parser<'_> {
     fn run(mut self) -> (Vec<Inline>, Vec<Diagnostic>) {
@@ -327,10 +284,6 @@ impl Parser<'_> {
                 b'$' => self.math(i),
                 b'*' | b'~' | b'=' | b'^' => self.delim(i),
                 b'{' => self.brace(i),
-                b'!' if b.get(i + 1) == Some(&b'[') => {
-                    self.open(i..i + 2, true);
-                    i + 2
-                }
                 b'[' => self.open_bracket(i),
                 b']' => self.close_bracket(i),
                 b'@' => self.command(i),
@@ -349,24 +302,22 @@ impl Parser<'_> {
 
     /// Whether a link's text is open here: links hold no links.
     fn in_link(&self) -> bool {
-        self.links_open > 0
+        self.brackets.len() > self.closed_over
     }
 
-    /// Opens a link's text, or an image's if `image`.
-    fn open(&mut self, span: Span, image: bool) {
-        self.brackets.push((self.toks.len(), image));
-        self.links_open += usize::from(!image);
+    /// Opens a link's text.
+    fn open(&mut self, span: Span) {
+        self.brackets.push(self.toks.len());
         self.toks.push(Tok::BracketOpen { span });
     }
 
     /// Forgets the innermost `BracketOpen`, left in `toks`: where it is,
-    /// whether it opens an image, and whether it may still open anything.
-    fn forget_bracket(&mut self) -> Option<(usize, bool, bool)> {
-        let (o, image) = self.brackets.pop()?;
-        let active = image || self.brackets.len() >= self.closed_over;
+    /// and whether it may still open a link.
+    fn forget_bracket(&mut self) -> Option<(usize, bool)> {
+        let o = self.brackets.pop()?;
+        let active = self.brackets.len() >= self.closed_over;
         self.closed_over = self.closed_over.min(self.brackets.len());
-        self.links_open -= usize::from(!image && active);
-        Some((o, image, active))
+        Some((o, active))
     }
 
     fn text(&mut self, span: Span) {
@@ -492,7 +443,7 @@ impl Parser<'_> {
     fn close_color(&mut self, end: usize) -> bool {
         let Some(o) = self.colors.pop() else { return false };
         // The brackets it holds are left as text.
-        while self.brackets.last().is_some_and(|&(b, _)| b > o) {
+        while self.brackets.last().is_some_and(|&b| b > o) {
             self.forget_bracket();
         }
         emphasis(&mut self.toks, o + 1, self.v);
@@ -512,19 +463,24 @@ impl Parser<'_> {
                 return i + 3 + len;
             }
         }
-        self.open(i..i + 1, false);
+        self.open(i..i + 1);
         i + 1
     }
 
-    /// `]` closing a link or an image, if `(url)` follows; else text.
+    /// `]` closing a link, if `(url)` follows; else text.
     fn close_bracket(&mut self, i: usize) -> usize {
-        let Some((o, image, active)) = self.forget_bracket() else {
+        let Some((o, active)) = self.forget_bracket() else {
             self.text(i..i + 1);
             return i + 1;
         };
         let Tok::BracketOpen { span: open, .. } = &self.toks[o] else { unreachable!() };
         let open = open.clone();
-        let Some((url, title, mut end)) = destination(self.v, i + 1).filter(|_| active) else {
+        let dest = destination(self.v, i + 1);
+        let Some((url, title, end)) = dest.clone().filter(|_| active) else {
+            // A link here can't be, as one holds it; Markdown's image is told.
+            if let (Some((url, _, end)), Some(bang)) = (dest, self.markdown_image(o, open.start)) {
+                self.markdown_image_error(bang..end, &url, "");
+            }
             self.toks[o] = Tok::Text(open);
             self.text(i..i + 1);
             return i + 1;
@@ -536,23 +492,35 @@ impl Parser<'_> {
         emphasis(&mut self.toks, o + 1, self.v);
         let children = to_inlines(self.toks.drain(o + 1..).collect(), self.v);
         self.toks.pop();
-        if image {
-            let (attrs, id) = match attrs(self.v, end) {
-                Some((pairs, id, attrs_end)) => {
-                    end = attrs_end;
-                    (pairs, id)
-                }
-                None => (Vec::new(), None),
-            };
-            let alt = plain_text(&children);
-            children.into_iter().for_each(dismantle);
-            self.node(InlineKind::Image { url, alt, title, attrs, id }, open.start..end);
-        } else {
-            self.closed_over = self.brackets.len();
-            self.links_open = 0;
-            self.node(InlineKind::Link { url, title, children }, open.start..end);
+        if let Some(bang) = self.markdown_image(o, open.start) {
+            self.markdown_image_error(bang..end, &url, &plain_text(&children));
         }
+        self.closed_over = self.brackets.len();
+        self.node(InlineKind::Link { url, title, children }, open.start..end);
         end
+    }
+
+    /// The error Markdown's image `at` gets, of `url`, its text `caption`:
+    /// how Rin writes it.
+    fn markdown_image_error(&mut self, at: Span, url: &str, caption: &str) {
+        let call = match caption.trim() {
+            "" => format!("@img({})", crate::args::quoted(url)),
+            c => format!("@img({}, caption={})", crate::args::quoted(url), crate::args::quoted(c)),
+        };
+        self.diagnostics.push(
+            Diagnostic::error(at, "Rin writes an image as `@img(…)`, on a line of its own")
+                .help(format!("write `{call}`; `\\!` writes an exclamation mark before a link")),
+        );
+    }
+
+    /// Where the `!` is that makes the link whose `[` is `toks[o]`, at
+    /// `open`, Markdown's image: one written as text right before it, where
+    /// a word starts.
+    fn markdown_image(&self, o: usize, open: usize) -> Option<usize> {
+        let bang = open.checked_sub(1).filter(|&b| self.v.as_bytes()[b] == b'!')?;
+        let written = o.checked_sub(1).is_some_and(|t| matches!(&self.toks[t], Tok::Text(s) if s.end == open));
+        let starts_word = self.v[..bang].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
+        (written && starts_word).then_some(bang)
     }
 
     /// `@name(…)`, a command, where a word starts: `me@example.org` is
@@ -905,7 +873,6 @@ mod tests {
                         let title = title.as_ref().map_or(String::new(), |t| format!(" \"{t}\""));
                         format!("<a {url}{title} {}>", inner())
                     }
-                    Image { url, alt, attrs, id, .. } => format!("<img {url} {alt} {attrs:?} {id:?}>"),
                     Ref(l) => format!("<ref {l}>"),
                     Cite(cited) => {
                         let one = |c: &Cited| {
@@ -969,16 +936,42 @@ mod tests {
     }
 
     #[test]
-    fn links_and_images() {
+    fn links() {
         assert_eq!(p("[a *b*](x.rin \"T\")"), "<a x.rin \"T\" a <em b>>");
         assert_eq!(p("[b](u(1)) [c](a\\)b)"), "<a u(1) b> <a a)b c>");
         assert_eq!(p("[a] [b](no [c](x 'T') [d](<x>)"), "[a] [b](no [c](x 'T') <a <x> d>");
         assert_eq!(p("[a](x\ny)"), "[a](x<sb>y)");
-        assert_eq!(
-            p("![A *cat*](c.png){width=50% #fig-cat}"),
-            "<img c.png A cat [(\"width\", \"50%\")] Some(\"fig-cat\")>"
-        );
         assert_eq!(p("[[a](x)](y)"), "[<a x a>](y)");
+    }
+
+    #[test]
+    fn markdown_images_are_told_how_rin_writes_them() {
+        fn help(s: &str) -> Vec<(&str, String)> {
+            let (_, d) = parse(s, std::slice::from_ref(&(0..s.len())));
+            d.into_iter().map(|d| (&s[d.span], d.help.unwrap_or_default())).collect()
+        }
+        assert_eq!(
+            help("![A *cat*](c.png){width=50%}"),
+            [(
+                "![A *cat*](c.png)",
+                "write `@img(\"c.png\", caption=\"A cat\")`; `\\!` writes an exclamation mark before a link".to_owned()
+            )]
+        );
+        assert_eq!(help("x ![](a\"b.png \"T\")")[0].1.split(';').next(), Some(r#"write `@img("a\"b.png")`"#));
+        // Read as a link, not an image.
+        assert_eq!(p("![a](b.png)"), "!<a b.png a>");
+        // `!` ending a word, or escaped, is text before a link.
+        assert_eq!(help("Wow![a](b) \\![c](d)"), []);
+        // Nor is a letter of more than a byte.
+        assert_eq!(help("ï[a](b)"), []);
+        // One holding a link, which no link may, is told too.
+        assert_eq!(
+            help("![a [b](c)](d.png)"),
+            [(
+                "![a [b](c)](d.png)",
+                "write `@img(\"d.png\")`; `\\!` writes an exclamation mark before a link".to_owned()
+            )]
+        );
     }
 
     #[test]
@@ -1082,14 +1075,12 @@ mod tests {
     }
 
     #[test]
-    fn attributes() {
-        assert_eq!(
-            attrs("{#a k=v q=\"x y\"}", 0),
-            Some((vec![("k".into(), "v".into()), ("q".into(), "x y".into())], Some("a".into()), 16))
-        );
-        assert_eq!(attrs("{#}", 0), None);
-        assert_eq!(attrs("{k=v}x", 0).map(|a| a.2), Some(5));
-        assert_eq!(attrs("{k}", 0), None);
+    fn braced_labels() {
+        assert_eq!(braced_label("x {#a-1}", 2), Some(("a-1".into(), 8)));
+        // Written one way: no space in the braces.
+        for no in ["{#}", "{ #a}", "{#a }", "{#a k=v}", "{k=v}", "{#a #b}", "{#a", "{#a\n}"] {
+            assert_eq!(braced_label(no, 0), None, "{no}");
+        }
     }
 
     #[test]
@@ -1173,11 +1164,6 @@ mod tests {
             assert_eq!(depth(&inlines), MAX_NESTING);
             assert_eq!(d.len(), 1);
         }
-        // An image's text holds no styles.
-        let src = format!("![{}](a.png)", nested(10_000, true));
-        let (inlines, d) = parse(&src, std::slice::from_ref(&(0..src.len())));
-        assert!(matches!(&inlines[..], [Inline { kind: Image { alt, .. }, .. }] if alt == "x"));
-        assert_eq!(d, []);
     }
 
     #[test]
@@ -1212,14 +1198,13 @@ mod tests {
             parse_one(&src);
             assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}: {:?}", &src[..12], t.elapsed());
         }
-        // A link still holds no link, and an image still can. A link's end
+        // A link still holds no link. A link's end
         // leaves the colors it holds open as text, and a color's end the
         // brackets.
         assert!(matches!(
             &parse_one("[[a](b)](c)")[..],
             [Inline { kind: Text(_), .. }, Inline { kind: Link { .. }, .. }, Inline { kind: Text(_), .. }]
         ));
-        assert!(matches!(&parse_one("![[a](b)](c)")[..], [Inline { kind: Image { .. }, .. }]));
         let i = parse_one("[{red}a](b){/}");
         assert!(matches!(&i[..], [Inline { kind: Link { .. }, .. }, Inline { kind: Text(_), .. }]), "{i:?}");
         let i = parse_one("{red}[a{/}](b)");

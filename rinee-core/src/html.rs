@@ -19,6 +19,15 @@ use std::ops::Range;
 
 use rinc::ast::*;
 
+/// An image the webview can show.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Image {
+    /// A URL it loads.
+    pub src: String,
+    /// Its size in pixels, wide then high, if known.
+    pub size: Option<(u32, u32)>,
+}
+
 /// Renderings the view gets from outside the core (the host loads images
 /// from disk).
 pub trait Resources {
@@ -35,9 +44,14 @@ pub trait Resources {
         None
     }
 
-    /// A URL the webview can load for an image path, if available.
-    fn image_src(&self, _url: &str) -> Option<String> {
+    /// The image at `path`, as an image writes it, if available.
+    fn image(&self, _path: &str) -> Option<Image> {
         None
+    }
+
+    /// The body text's size in points, which `em` sizes are measured in.
+    fn em(&self) -> f32 {
+        crate::pdf::em(&Default::default())
     }
 
     /// How the citation starting at `start` reads in the citation style
@@ -344,6 +358,12 @@ impl Renderer<'_> {
             match &i.kind {
                 InlineKind::Text(t) => out.push_str(&escape(t)),
                 InlineKind::Escape(c) => out.push_str(&escape(&c.to_string())),
+                InlineKind::SoftBreak => out.push(' '),
+                InlineKind::HardBreak => out.push_str("<br>"),
+                InlineKind::Color { color, background, .. } => {
+                    let style = color_style(*color, *background);
+                    let _ = write!(out, "<span style=\"{style}\">{}</span>", self.text_html(i.children()));
+                }
                 InlineKind::Emph(_) => wrap("em", &mut out),
                 InlineKind::Strong(_) => wrap("strong", &mut out),
                 InlineKind::Strike(_) => wrap("s", &mut out),
@@ -374,7 +394,7 @@ impl Renderer<'_> {
         let class = match &b.kind {
             BlockKind::Paragraph(_) => "p".to_owned(),
             BlockKind::Heading { level, .. } => format!("h h{level}"),
-            BlockKind::Figure { .. } => "figure".to_owned(),
+            BlockKind::Figure(_) => "figure".to_owned(),
             BlockKind::CodeBlock { .. } => "code".to_owned(),
             BlockKind::MathBlock { .. } => "mathblock".to_owned(),
             BlockKind::Quote(_) => "quote".to_owned(),
@@ -391,16 +411,24 @@ impl Renderer<'_> {
             BlockKind::References => "references".to_owned(),
         };
         let num = self.res.number(b.span.start);
+        // A figure's image, when drawn, with its caption under it.
+        let image = match &b.kind {
+            BlockKind::Figure(f) if !self.active(&b.span) => self.res.image(&f.path),
+            _ => None,
+        };
         let extra = match (&b.kind, &num) {
             (BlockKind::Heading { .. } | BlockKind::MathBlock { .. }, Some(n)) => {
                 format!(" data-num=\"{}\"", escape(n))
             }
-            (BlockKind::Figure { image, .. }, Some(n)) => match &image.kind {
-                InlineKind::Image { alt, .. } if !alt.trim().is_empty() => {
-                    format!(" data-cap=\"{}: {}\"", escape(n), escape(alt.trim()))
+            // Under its source, its number, then its caption, as plain text.
+            (BlockKind::Figure(f), _) if image.is_none() => {
+                let caption = f.caption.as_ref().map(|c| c.plain_text().trim().to_owned());
+                match (num.as_deref(), caption.as_deref()) {
+                    (Some(n), Some(c)) => format!(" data-cap=\"{}: {}\"", escape(n), escape(c)),
+                    (Some(only), None) | (None, Some(only)) => format!(" data-cap=\"{}\"", escape(only)),
+                    (None, None) => String::new(),
                 }
-                _ => String::new(),
-            },
+            }
             _ => String::new(),
         };
         // Code and math are not prose to spell-check.
@@ -416,7 +444,7 @@ impl Renderer<'_> {
             BlockKind::Paragraph(inl) | BlockKind::Heading { content: inl, .. } => {
                 self.inlines(inl, b.span.clone(), Gap::Marker);
             }
-            BlockKind::Figure { image, .. } => self.inlines(std::slice::from_ref(image), b.span.clone(), Gap::Marker),
+            BlockKind::Figure(f) => self.figure(f, &b.span, num.as_deref(), image),
             BlockKind::CodeBlock { code_span, lang, .. } => {
                 self.gap(b.span.start..code_span.start, Gap::MarkerLines);
                 let class = if lang.is_empty() { "src".to_owned() } else { format!("src lang-{}", attr_token(lang)) };
@@ -571,6 +599,49 @@ impl Renderer<'_> {
         self.gap(close_start..span.end, Gap::MarkerLines);
     }
 
+    /// The figure `f` numbered `num`: away from the caret, its `image`
+    /// drawn, if there is one; at it, or with no image to show, its source.
+    fn figure(&mut self, f: &Figure, span: &Span, num: Option<&str>, image: Option<Image>) {
+        if let Some(image) = image {
+            // Before the closing `)`, or the `}` of its label.
+            self.widget_open("span", "img", span, span.end - 1);
+            let style = figure_style(f, image.size, self.res.em());
+            let style = if style.is_empty() { style } else { format!(" style=\"{style}\"") };
+            let alt = f.caption.as_ref().map(Caption::plain_text).unwrap_or_default();
+            let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{style}>", escape(&image.src), escape(&alt));
+            self.figure_caption(f, num);
+            self.out.push_str("</span>");
+            return;
+        }
+        // Away from the caret, one that failed to load says why.
+        match (!self.active(span)).then(|| self.res.error_at(span)).flatten() {
+            Some(error) => {
+                let _ = write!(self.out, "<span class=\"i imgsrc image-error\" title=\"{}\">", escape(&error));
+            }
+            None => {
+                let _ = write!(self.out, "<span class=\"i imgsrc{}\">", self.on(span));
+            }
+        }
+        self.run(span.clone(), "");
+        self.out.push_str("</span>");
+    }
+
+    /// Under a drawn figure, as the PDF sets it: its number, then its
+    /// caption, markup kept.
+    fn figure_caption(&mut self, f: &Figure, num: Option<&str>) {
+        let caption = f.caption.as_ref().map(|c| match c {
+            Caption::Text { text, .. } => escape(text),
+            Caption::Format { inlines, .. } => self.text_html(inlines),
+        });
+        let html = match (num, caption) {
+            (Some(n), Some(c)) => format!("{}: {c}", escape(n)),
+            (Some(n), None) => escape(n),
+            (None, Some(c)) => c,
+            (None, None) => return,
+        };
+        let _ = write!(self.out, "<span class=\"caption\">{html}</span>");
+    }
+
     fn table(&mut self, t: &Table, span: &Span, num: Option<&str>) {
         // At the end of its last row, before any caption.
         let last = t.rows.last().unwrap_or(&t.header).last().map_or(span.end, |c| c.span.end);
@@ -705,15 +776,7 @@ impl Renderer<'_> {
             InlineKind::Sub(_) => self.element("sub", "", i, ""),
             InlineKind::Sup(_) => self.element("sup", "", i, ""),
             InlineKind::Color { color, background, .. } => {
-                // An opaque background brings its own text color, to read on
-                // it in either theme.
-                let style = if *background {
-                    let text = crate::color::text_on(*color).map_or(String::new(), |c| format!(";color:{c}"));
-                    format!(" style=\"background-color:{}{text}\"", crate::color::to_hex(*color))
-                } else {
-                    format!(" style=\"color:{}\"", crate::color::to_hex(*color))
-                };
-                self.element("span", "color", i, &style);
+                self.element("span", "color", i, &format!(" style=\"{}\"", color_style(*color, *background)));
             }
             InlineKind::Link { url, title, .. } => {
                 let missing = url.strip_prefix('#').is_some_and(|a| !self.res.has_anchor(a));
@@ -725,35 +788,6 @@ impl Renderer<'_> {
                 };
                 let extra = format!(" data-href=\"{}\"{title}", escape(url));
                 self.element("span", class, i, &extra);
-            }
-            InlineKind::Image { url, alt, title, attrs, .. } => {
-                let src = (!self.active(&span)).then(|| self.res.image_src(url)).flatten();
-                if let Some(src) = src {
-                    // Before the closing `)`, or the `}` of its attributes.
-                    self.widget_open("span", "img", &span, span.end - 1);
-                    let style = attrs
-                        .iter()
-                        .find(|(k, _)| k == "width")
-                        .and_then(|(_, v)| css_length(v))
-                        .map(|w| format!(" style=\"width:{w}\""))
-                        .unwrap_or_default();
-                    let title = title.as_ref().map(|t| format!(" title=\"{}\"", escape(t))).unwrap_or_default();
-                    let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{title}{style}>", escape(&src), escape(alt));
-                    self.out.push_str("</span>");
-                } else {
-                    // Away from the caret, one that failed to load says why.
-                    match (!self.active(&span)).then(|| self.res.error_at(&span)).flatten() {
-                        Some(error) => {
-                            let _ =
-                                write!(self.out, "<span class=\"i imgsrc image-error\" title=\"{}\">", escape(&error));
-                        }
-                        None => {
-                            let _ = write!(self.out, "<span class=\"i imgsrc{}\">", self.on(&span));
-                        }
-                    }
-                    self.run(span, "");
-                    self.out.push_str("</span>");
-                }
             }
             // As written until the sources are set in a style; one with an
             // error is marked.
@@ -826,18 +860,50 @@ impl Renderer<'_> {
     }
 }
 
-/// A CSS length for a user width (`60%`, `300px`, `5cm`, or a bare number of
-/// pixels); `None` if invalid.
-pub(crate) fn css_length(v: &str) -> Option<String> {
-    let v = v.trim();
-    for unit in ["%", "px", "cm", "mm", "pt", "in", "em"] {
-        if let Some(n) = v.strip_suffix(unit)
-            && n.trim().parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.0)
-        {
-            return Some(format!("{}{unit}", n.trim()));
-        }
+/// The CSS of text in `color`, or with it behind (`background`): an opaque
+/// background brings its own text color, to read on it in either theme.
+fn color_style(color: rinc::color::Color, background: bool) -> String {
+    if background {
+        let text = crate::color::text_on(color).map_or(String::new(), |c| format!(";color:{c}"));
+        format!("background-color:{}{text}", crate::color::to_hex(color))
+    } else {
+        format!("color:{}", crate::color::to_hex(color))
     }
-    v.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0).map(|n| format!("{n}px"))
+}
+
+/// The CSS that sizes figure `f`'s image, of `size` pixels if known, as
+/// the PDF does, `em` the PDF's: one length given keeps its shape, both
+/// set its box, `%` is of the column. The style sheet makes it no wider
+/// than the column, smaller as a whole, and the figure the container
+/// `cqw` measures.
+fn figure_style(f: &Figure, size: Option<(u32, u32)>, em: f32) -> String {
+    use rinpdf::doc::Length::{self, Percent, Points};
+    let length = |s: &Option<Size>| s.as_ref().and_then(|s| crate::pdf::length(&s.value, em));
+    let css = |l: Length| match l {
+        Points(p) => format!("{p}pt"),
+        Percent(p) => format!("{p}cqw"),
+    };
+    match (length(&f.width), length(&f.height)) {
+        (Some(w), Some(h)) => match (w, h) {
+            // Of one unit, its shape is known, and kept as it is made smaller.
+            (Points(a), Points(b)) | (Percent(a), Percent(b)) => format!("width:{};aspect-ratio:{}", css(w), a / b),
+            _ => format!("width:{};height:{}", css(w), css(h)),
+        },
+        (Some(w), None) => format!("width:{}", css(w)),
+        (None, Some(h)) => match size {
+            // As wide as its shape makes it at that height.
+            Some((pw, ph)) => {
+                let r = pw as f32 / ph as f32;
+                let w = match h {
+                    Points(p) => Points(p * r),
+                    Percent(p) => Percent(p * r),
+                };
+                format!("width:{}", css(w))
+            }
+            None => format!("height:{}", css(h)),
+        },
+        (None, None) => String::new(),
+    }
 }
 
 /// Keeps only characters safe in a class name.
@@ -954,7 +1020,7 @@ mod tests {
         }
     }
 
-    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) ![a](i.png){width=50%} @h [^1] \\* end  \nbreak\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n::: note Title\nInside\n\nTwo\n:::\n\n::: proof\nP\n:::\n\n```rs\ncode\n```\n\n$$\ny\n$$ {#eq}\n\n---\n\n[^1]: Foot\n";
+    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) @h [^1] \\* end  \nbreak\n\n@img(\"i.png\", caption=\"a\", width=\"50%\")\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n::: note Title\nInside\n\nTwo\n:::\n\n::: proof\nP\n:::\n\n```rs\ncode\n```\n\n$$\ny\n$$ {#eq}\n\n---\n\n[^1]: Foot\n";
 
     struct All;
     impl Resources for All {
@@ -967,8 +1033,9 @@ mod tests {
         fn math_svg(&self, _: &str, _: &rinc::math::Parsed, _: bool) -> Option<String> {
             Some("<svg></svg>".into())
         }
-        fn image_src(&self, url: &str) -> Option<String> {
-            Some(format!("asset://{url}"))
+        fn image(&self, path: &str) -> Option<Image> {
+            // A PNG twice as wide as high; the size of others unknown.
+            Some(Image { src: format!("asset://{path}"), size: path.ends_with(".png").then_some((2, 1)) })
         }
         fn number(&self, start: usize) -> Option<String> {
             Some(format!("N{start}"))
@@ -1034,15 +1101,14 @@ mod tests {
         assert!(html.contains("<span class=\"math-error\" title=\"bad &lt;23..28&gt;\">"), "the formula's lines");
         assert_tiles(src, 0..0, &Broken);
         // So does an image that failed to load, away from the caret.
-        let src = "A ![x](gone.png) b";
-        let away = render(src, rinc::analyze(src).document(), src.len()..src.len(), &Broken);
-        assert!(
-            away[0].html.contains("<span class=\"i imgsrc image-error\" title=\"bad &lt;2..16&gt;\">"),
-            "{}",
-            away[0].html
-        );
-        let near = render(src, rinc::analyze(src).document(), 4..4, &Broken);
-        assert!(!near[0].html.contains("image-error"), "{}", near[0].html);
+        let src = "A\n\n@img(\"gone.png\")\n\nb";
+        let html = |sel: Range<usize>| -> String {
+            render(src, rinc::analyze(src).document(), sel, &Broken).into_iter().map(|b| b.html).collect()
+        };
+        let away = html(src.len()..src.len());
+        assert!(away.contains("<span class=\"i imgsrc image-error\" title=\"bad &lt;3..19&gt;\">"), "{away}");
+        let near = html(5..5);
+        assert!(!near.contains("image-error"), "{near}");
     }
 
     #[test]
@@ -1092,14 +1158,76 @@ mod tests {
 
     #[test]
     fn numbered_blocks_carry_their_numbers() {
-        let src = "# H\n\n![Cap](f.png)\n\n| a |\n|---|\n| 1 |\n: T\n\n$$\nx\n$$ {#e}\n\n::: lemma\nL.\n:::";
+        let src = "# H\n\n@img(\"f.png\", caption=\"Cap\")\n\n| a |\n|---|\n| 1 |\n: T\n\n$$\nx\n$$ {#e}\n\n::: lemma\nL.\n:::";
         let view = render(src, rinc::analyze(src).document(), 0..0, &All);
         let html: String = view.iter().map(|b| b.html.as_str()).collect();
         assert!(html.contains("<div class=\"b h h1 on\" data-num=\"N0\">"), "{html}");
-        assert!(html.contains("<div class=\"b figure\" data-cap=\"N5: Cap\">"));
-        assert!(html.contains("<span class=\"caption\" data-num=\"N20\">"));
-        assert!(html.contains("<div class=\"b mathblock\" data-num=\"N43\" spellcheck=\"false\">"));
-        assert!(html.contains("<span class=\"chead untitled\" data-name=\"N57\">"));
+        assert!(html.contains("<span class=\"caption\">N5: Cap</span>"), "{html}");
+        assert!(html.contains("<span class=\"caption\" data-num=\"N35\">"));
+        assert!(html.contains("<div class=\"b mathblock\" data-num=\"N58\" spellcheck=\"false\">"));
+        assert!(html.contains("<span class=\"chead untitled\" data-name=\"N72\">"));
+    }
+
+    #[test]
+    fn figures_are_sized_as_the_pdf_sizes_them() {
+        let style = |path: &str, args: &str| {
+            let src = format!("@img(\"{path}\"{args})\n\nx");
+            let html: String = render(&src, rinc::analyze(src.as_str()).document(), src.len()..src.len(), &All)
+                .into_iter()
+                .map(|b| b.html)
+                .collect();
+            let img = &html[html.find("<img ").unwrap_or_else(|| panic!("{html}"))..];
+            img.find("style=\"").map(|i| img[i + 7..][..img[i + 7..].find('"').unwrap()].to_owned())
+        };
+        let png = |args: &str| style("a.png", args);
+        // At its own size, made smaller to fit the column, as the CSS has it.
+        assert_eq!(png(""), None);
+        // One length keeps its shape; `%` is of the column, `em` the PDF's.
+        assert_eq!(png(", width=\"50%\"").as_deref(), Some("width:50cqw"));
+        assert_eq!(png(", width=\"2em\"").as_deref(), Some("width:22pt"));
+        assert_eq!(png(", height=\"1in\"").as_deref(), Some("width:144pt"));
+        assert_eq!(png(", height=\"50%\"").as_deref(), Some("width:100cqw"));
+        // Both set its box, made smaller as a whole.
+        assert_eq!(png(", width=\"1in\", height=\"2in\"").as_deref(), Some("width:72pt;aspect-ratio:0.5"));
+        assert_eq!(png(", width=\"50%\", height=\"25%\"").as_deref(), Some("width:50cqw;aspect-ratio:2"));
+        assert_eq!(png(", width=\"50%\", height=\"1in\"").as_deref(), Some("width:50cqw;height:72pt"));
+        // Its height alone, of an image of no known size.
+        assert_eq!(style("a.svg", ", height=\"1in\"").as_deref(), Some("height:72pt"));
+        // No size: none the PDF reads.
+        assert_eq!(png(", width=\"96\", height=\"x\""), None);
+    }
+
+    #[test]
+    fn figures_show_their_number_with_or_without_a_caption() {
+        let html = |src: &str, res: &dyn Resources| -> String {
+            render(src, rinc::analyze(src).document(), 0..0, res).into_iter().map(|b| b.html).collect()
+        };
+        // Under the image drawn: its number, then its caption, markup kept.
+        let src = "x\n\n@img(\"f.png\")";
+        assert!(html(src, &All).contains("<div class=\"b figure\"><span class=\"w img\""), "{}", html(src, &All));
+        assert!(html(src, &All).contains("alt=\"\"><span class=\"caption\">N3</span></span>"));
+        let src = "x\n\n@img(\"f.png\", caption=@format(a *b* $x$ <c>))";
+        let away = html(src, &All);
+        assert!(
+            away.contains(
+                "alt=\"a b x &lt;c&gt;\"><span class=\"caption\">N3: a <em>b</em> <svg></svg> &lt;c&gt;</span>"
+            ),
+            "{away}"
+        );
+        let src = "x\n\n@img(\"f.png\", caption=\"a *b*\")";
+        assert!(html(src, &All).contains("<span class=\"caption\">N3: a *b*</span>"), "a string is taken as written");
+        // Its line breaks and colors, as the PDF sets them.
+        let src = "x\n\n@img(\"f.png\", caption=@format(a\nb {red}c{/}))";
+        let away = html(src, &All);
+        assert!(away.contains("<span class=\"caption\">N3: a b <span style=\"color:#"), "{away}");
+        // With no image drawn, under its source, as plain text; unnumbered,
+        // as the PDF sets it, its caption alone.
+        let src = "x\n\n@img(\"f.png\", caption=@format(a *b*))";
+        assert!(
+            html(src, &NoResources).contains("<div class=\"b figure\" data-cap=\"a b\">"),
+            "{}",
+            html(src, &NoResources)
+        );
     }
 
     #[test]
@@ -1234,7 +1362,8 @@ mod tests {
             "Term\n: Def *one*\n: Two\n  more",
             "[^n]: A note.\n  More.\n\nText[^n] and [^gone].",
             "<https://x.y> and <a@b.co>, {red}c{/} ==m== ~~s~~ H~2~O \\*",
-            "[a](b \"t\") ![i](p.png){width=50%}\n\n---\n\n\\newpage",
+            "[a](b \"t\")\n@img(\"p.png\",\n  width=\"50%\") {#fig}\n\n---\n\n\\newpage",
+            "- @img(\"p.png\", caption=@format(*a*))\n\n> @img(\"q.png\"\n\n@img(\"r.png\") {#x",
             // Text that isn't Rin still tiles, as plain text.
             "Title\n=====\n\n<b>x</b> &amp; [TOC] :tada: ^[n]",
         ] {
@@ -1296,18 +1425,18 @@ mod tests {
 
     #[test]
     fn widgets_replace_inactive_math_and_images() {
-        let src = "x $y$ ![a](p.png)\n\nz";
+        let src = "x $y$\n@img(\"p.png\")\nz";
         let away = render(src, rinc::analyze(src).document(), src.len()..src.len(), &All);
         assert!(away[0].html.contains("class=\"w math\""));
-        assert!(away[0].html.contains("<img src=\"asset://p.png\""));
+        assert!(away[1].html.contains("<img src=\"asset://p.png\""), "{}", away[1].html);
         let near = render(src, rinc::analyze(src).document(), 3..3, &All);
         assert!(near[0].html.contains("mathsrc on"));
     }
 
     #[test]
     fn widgets_are_edited_inside_their_closing_delimiter() {
-        let src = "Inline $α + β$ and ![a](p.png){width=50%}.\n\n$$\nx =\n  ∑ y\n$$ {#eq}\n\n\
-                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$![d](q.png)\n\n$$\n$$ {#e}\n\n> $$\n> $$\n\n$$\n$$ x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
+        let src = "Inline $α + β$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig}\n\n$$\nx =\n  ∑ y\n$$ {#eq}\n\n\
+                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$\n\n@img(\"q.png\")\n\n$$\n$$ {#e}\n\n> $$\n> $$\n\n$$\n$$ x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
         // (start, caret) of each widget, nested ones too.
         let widgets = |sel: Range<usize>| {
             let mut out = Vec::new();
@@ -1329,8 +1458,8 @@ mod tests {
         }
         assert_eq!(
             marked,
-            "Inline $α + β‸$ and ![a](p.png){width=50%‸}.\n\n$$\nx =\n  ∑ y‸\n$$ {#eq}\n\n\
-             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$![d](q.png‸)\n\n$$\n‸$$ {#e}\n\n> $$\n> ‸$$\n\n$$\n‸$$ x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
+            "Inline $α + β‸$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig‸}\n\n$$\nx =\n  ∑ y‸\n$$ {#eq}\n\n\
+             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n$$\n‸$$ {#e}\n\n> $$\n> ‸$$\n\n$$\n‸$$ x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
         );
         // The caret there shows the source in place of the widget.
         for &(start, caret) in &away {

@@ -24,6 +24,8 @@ pub enum Syntax {
     Citations,
     /// An id, then `key=value` fields: `(knuth, type=book, …)`.
     Declaration,
+    /// A path, then `key=value`s: `("chart.png", width="60%")`.
+    Figure,
     /// Nothing: `()`.
     Nothing,
     /// `key=value`s: `(given="Ada", family="Lovelace")`.
@@ -73,6 +75,14 @@ pub const COMMANDS: &[Command] = &[
         usage: "@source(id, type=book, title=\"…\")",
         placement: "start a line with it, at the document's start",
         summary: "declares a source citations name",
+    },
+    Command {
+        name: "img",
+        place: Place::Line,
+        syntax: Syntax::Figure,
+        usage: "@img(\"path\")",
+        placement: "start a line with it, where the figure goes",
+        summary: "an image, as a numbered figure",
     },
     Command {
         name: "references",
@@ -158,6 +168,7 @@ mod tests {
             let found = match (c.place, &a.document().blocks[0].kind) {
                 (Place::Text, _) => kinds.first().copied(),
                 (Place::Line, BlockKind::Source(_)) => Some(Syntax::Declaration),
+                (Place::Line, BlockKind::Figure(_)) => Some(Syntax::Figure),
                 (Place::Line, BlockKind::References) => Some(Syntax::Nothing),
                 (Place::Field, BlockKind::Source(s)) => match s.fields.last().map(|f| &f.value.kind) {
                     Some(ValueKind::Format(_)) => Some(Syntax::Text),

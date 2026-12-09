@@ -42,8 +42,11 @@ are.
 | the cited sources are listed nowhere | Add `@references()` where the list should go. |
 | nothing cites the source `x` | Cite it, or remove its declaration. |
 | there is no front matter key `x` | See the [keys](../manual/front-matter/#keys). |
-| the PDF draws an image only alone in its paragraph, as a figure | Put the image on a line of its own, with blank lines around it. |
-| rinee doesn't fetch images from the web | Save the image beside the document and link the file. |
+| Rin writes an image as `@img(…)`, on a line of its own | Write the [figure](../manual/figures/) as `@img("path", caption="text")`, or `\!` for an exclamation mark before a link. |
+| `@img(…)` is a block of its own | Start a line with it, where the figure goes. |
+| a caption holds text | Write the caption, or leave `caption` out for none. |
+| `width=…` isn't a size | Write a number and a unit, as `width="60%"` or `height="5cm"`. |
+| rinee doesn't fetch images from the web | Save the image beside the document and give its path. |
 | write symbols by name | In math, write `@alpha` for α, `<=` for ≤. |
 | chained fractions need grouping | Write `@(a/b)/c`. |
 

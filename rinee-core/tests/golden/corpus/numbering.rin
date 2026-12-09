@@ -28,7 +28,7 @@ See @ref(sec-sub), @ref(tbl-a), @ref(fig-a), @ref(eq-a), @ref(thm-a), @ref(lem-a
 | 3 |
 : Uncaptioned label only
 
-![Cap](x.png){#fig-a}
+@img("x.png", caption="Cap") {#fig-a}
 
 $$
 x
@@ -72,11 +72,11 @@ x
 y
 :::
 
-- ![In a list](y.png){#fig-b}
-- > ![Quoted](z.png){#fig-c}
+- @img("y.png", caption="In a list") {#fig-b}
+- > @img("z.png", caption="Quoted") {#fig-c}
 
 Term
-: ![In a definition](w.png){#fig-d}
+: @img("w.png", caption="In a definition") {#fig-d}
 
 # Next {#sec-next}
 

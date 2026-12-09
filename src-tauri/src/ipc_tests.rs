@@ -114,8 +114,9 @@ fn images() {
     let dir = temp_dir("img");
     std::fs::write(dir.join("a.svg"), "<svg/>").unwrap();
     let doc = dir.join("doc.rin").to_string_lossy().into_owned();
-    let src = call(&w, "image_src", json!({ "docPath": doc, "url": "a.svg" })).unwrap();
-    assert!(src.as_str().unwrap().starts_with("data:image/svg+xml;base64,"));
+    let shown = call(&w, "image_src", json!({ "docPath": doc, "path": "a.svg" })).unwrap();
+    assert!(shown["src"].as_str().unwrap().starts_with("data:image/svg+xml;base64,"), "{shown}");
+    assert_eq!(shown["size"], json!(null));
     std::fs::remove_dir_all(dir).ok();
 }
 
@@ -300,7 +301,12 @@ fn export_pdf_draws_the_images_beside_the_document() {
     std::fs::write(dir.join("dot.png"), png).unwrap();
     let doc = dir.join("doc.rin").to_string_lossy().into_owned();
     let out = dir.join("out.pdf").to_string_lossy().into_owned();
-    call_bytes(&w, "export_pdf", export_request("![Dot](dot.png)\n", Some(&doc), Target::File(out.clone()))).unwrap();
+    call_bytes(
+        &w,
+        "export_pdf",
+        export_request("@img(\"dot.png\", caption=\"Dot\")\n", Some(&doc), Target::File(out.clone())),
+    )
+    .unwrap();
     let pdf = String::from_utf8_lossy(&std::fs::read(&out).unwrap()).into_owned();
     assert!(pdf.contains("/Subtype /Image /Width 1 /Height 1"), "the image is drawn");
     std::fs::remove_dir_all(dir).ok();
