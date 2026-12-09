@@ -1,6 +1,6 @@
 //! Where a caret is, in Rin's terms: the place to complete and the token
 //! there. The tree says whether the caret is in code or a formula; a scan
-//! back over the caret's line, or the `@source` or `@img` block it is in, finds the
+//! back over the caret's line, the `@source` or `@img` block it is in, finds the
 //! token, by rinc's rules, and rinc's argument parser, run on the text up
 //! to the token, says where in a command's arguments it is.
 
@@ -82,8 +82,9 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
         return Some(Found { slot: Slot::Math, range: start - 1..end, typed: start - 1..caret });
     }
     let ls = text[..caret].rfind('\n').map_or(0, |i| i + 1);
+    let figure = figure_open(text, &doc.blocks, caret);
     // An image's path names a file: the editor's to complete.
-    if image_path(text, ls, caret) {
+    if figure.is_some_and(|open| image_path(text, open, caret)) {
         return None;
     }
     // A token of a command's arguments: label characters, or a call's
@@ -92,7 +93,7 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
     let call = word > 0 && text.as_bytes()[word - 1] == b'@';
     let start = if call { word - 1 } else { word };
     let end = caret + text[caret..].bytes().take_while(|&c| is_label_byte(c)).count();
-    if let Some(slot) = in_arguments(text, &code_spans(block), ls, start, call).filter(|_| !destination) {
+    if let Some(slot) = in_arguments(text, &code_spans(block), ls, figure, start, call).filter(|_| !destination) {
         return Some(Found { slot, range: start..end, typed: start..caret });
     }
     // A heading's name, after `](#`.
@@ -183,11 +184,19 @@ fn unclosed_formula(a: &Analysis, caret: usize) -> bool {
 }
 
 /// The place in a command's arguments the token at `start` (a call's
-/// `@name` if `call`) is, if the caret is in the arguments of a command
-/// that is a block of its own, on lines up to here, or of a command in text
-/// on this line, outside the inline `code`.
-fn in_arguments(text: &str, code: &[Range<usize>], ls: usize, start: usize, call: bool) -> Option<Slot> {
-    [line_call_open(text, ls), text_command(text, code, ls, start)]
+/// `@name` if `call`) is, if the caret is in the arguments of a source
+/// declared on lines up to here, of the image whose `(` is at `figure`, or
+/// of a command in text on this line, outside the inline `code`.
+fn in_arguments(
+    text: &str,
+    code: &[Range<usize>],
+    ls: usize,
+    figure: Option<usize>,
+    start: usize,
+    call: bool,
+) -> Option<Slot> {
+    let image = figure.and_then(|open| Some((commands::command("img")?, open)));
+    [source_open(text, ls), image, text_command(text, code, ls, start)]
         .into_iter()
         .flatten()
         .find_map(|(command, open)| arguments_slot(text, command, open, start, call))
@@ -232,18 +241,34 @@ fn string_start(text: &str, open: usize, start: usize) -> Option<usize> {
 }
 
 /// Whether `caret` is in an image's path: the string right after the `(`
-/// of an `@img(` on lines up to here.
-fn image_path(text: &str, ls: usize, caret: usize) -> bool {
-    let Some((_, open)) = line_call_open(text, ls).filter(|(c, _)| c.syntax == Syntax::Figure) else {
-        return false;
-    };
-    string_start(text, open, caret).is_some_and(|q| text[open + 1..q].trim().is_empty())
+/// of its `@img(`, at `open`, past spaces and a quote's `>`.
+fn image_path(text: &str, open: usize, caret: usize) -> bool {
+    string_start(text, open, caret).is_some_and(|q| blank(&text[open + 1..q]))
 }
 
-/// The command that is a block of its own, `@source(` or `@img(`, whose
-/// block holds the line at `ls`, and its `(`: its lines are those up to
-/// here, none blank.
-fn line_call_open(text: &str, ls: usize) -> Option<(&'static Command, usize)> {
+/// Whether `s` holds nothing but spaces, line breaks and a quote's `>`.
+fn blank(s: &str) -> bool {
+    s.chars().all(|c| c.is_whitespace() || c == '>')
+}
+
+/// The `(` of the image whose `@img(…)` holds `caret`, in `blocks`, at
+/// any depth: in a list, a quote or a callout too. The line after its
+/// last, blank so far, is one its arguments may go on to.
+fn figure_open(text: &str, blocks: &[Block], caret: usize) -> Option<usize> {
+    let top = blocks.partition_point(|b| b.span.start < caret).checked_sub(1)?;
+    let mut open = None;
+    each_block(std::slice::from_ref(&blocks[top]), &mut |b| {
+        let after = text.get(b.span.end..caret).filter(|a| a.matches('\n').count() <= 1 && blank(a));
+        if matches!(b.kind, BlockKind::Figure(_)) && b.span.start < caret && (caret <= b.span.end || after.is_some()) {
+            open = Some(b.span.start + "@img".len());
+        }
+    });
+    open
+}
+
+/// The `@source(` whose block holds the line at `ls`, and its `(`: its
+/// lines are those up to here, none blank.
+fn source_open(text: &str, ls: usize) -> Option<(&'static Command, usize)> {
     let mut l = ls;
     loop {
         let line = &text[l..text[l..].find('\n').map_or(text.len(), |i| l + i)];
@@ -251,9 +276,7 @@ fn line_call_open(text: &str, ls: usize) -> Option<(&'static Command, usize)> {
         if l < ls && line.trim().is_empty() {
             return None;
         }
-        if let Some(c) =
-            commands::line_command(line).filter(|c| matches!(c.syntax, Syntax::Declaration | Syntax::Figure))
-        {
+        if let Some(c) = commands::line_command(line).filter(|c| c.syntax == Syntax::Declaration) {
             return Some((c, l + 1 + c.name.len()));
         }
         l = text[..l.checked_sub(1)?].rfind('\n').map_or(0, |i| i + 1);

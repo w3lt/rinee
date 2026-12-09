@@ -175,6 +175,9 @@ fn images_offer_unused_keys_and_a_formatted_caption() {
     assert_eq!(accept("@img(\"a.png\", he‸", "height"), "@img(\"a.png\", height=‸");
     assert_eq!(offered("@img(\"a.png\", caption=‸").unwrap(), ["@format"]);
     assert_eq!(accept("@img(\"a.png\",\n  caption=@fo‸", "@format"), "@img(\"a.png\",\n  caption=@format(‸)");
+    // In a list or a quote too.
+    assert_eq!(offered("- @img(\"a.png\", ‸").unwrap(), ["caption", "width", "height"]);
+    assert_eq!(offered("> @img(\"a.png\", caption=‸").unwrap(), ["@format"]);
     // A size is a string: nothing to offer. Nor before the path.
     assert_eq!(offered("@img(\"a.png\", width=‸").unwrap(), Vec::<String>::new());
     assert_eq!(offered("@img(‸").unwrap(), Vec::<String>::new());
