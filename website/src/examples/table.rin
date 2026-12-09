@@ -1,0 +1,7 @@
+Ours was fastest on every task (@ref(tbl-speed)).
+
+| Tool  | Word | Excel |
+|-------|-----:|------:|
+| Ours  | 1.2s | 0.9s  |
+| Other | 2.8s | 1.4s  |
+: Task time in seconds {#tbl-speed}

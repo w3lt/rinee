@@ -960,6 +960,7 @@ try {
         if (cmd === "import_image") return { path: args.path.split("/").pop(), copied: false };
         if (cmd === "take_recovery") return preset("recovery", null);
         if (cmd === "custom_css") return preset("css", "");
+        if (cmd === "update_state") return preset("update", null);
         if (cmd === "show_document") return preset("shown", false);
         if (cmd === "read_file") return { path: args.path, text: preset("disk", ""), modified: preset("modified", 1) };
         if (cmd === "file_modified") return preset("modified", 1);
@@ -991,11 +992,12 @@ try {
         if (cmd === "image_src") throw "unavailable";
         return null;
       } },
-      webviewWindow: { getCurrentWebviewWindow: () => ({ listen: async (name, cb) => { (__listeners[name] ??= []).push(cb); return () => {}; } }) },
+      webviewWindow: { getCurrentWebviewWindow: () => ({ label: preset("label", "main"), listen: async (name, cb) => { (__listeners[name] ??= []).push(cb); return () => {}; } }) },
       dialog: { save: async (options) => { __calls.push("dialog_save"); __args.dialog_save = options; return preset("savePath", "/docs/report.rin"); }, open: async () => { __calls.push("dialog_open"); return window.__openPath ?? null; }, message: async (message) => { __args.dialog_message = message; document.activeElement?.blur(); return preset("answer", "Ok"); } },
       // As the opener's default scope: web, mail and phone links.
       opener: { openUrl: async (url) => {
         __calls.push("open_url");
+        __args.open_url = url;
         if (!/^(https?|mailto|tel):/.test(url)) throw "Not allowed to open url " + url;
       } },
     };` });
@@ -2055,6 +2057,34 @@ try {
     results.push(ok);
     console.log(ok ? `  ok  New Document in the Files panel, unsaved changes answered ${answer}` : `FAIL  New Document, ${answer} (${made} | ${read} | ${naming})`);
   }
+  for (const [answer, want] of [["Cancel", "cancel_quit"], ["Don't Save", "close_window"]]) {
+    // Quit closes every window once its changes are resolved; one that
+    // keeps them stops the quit, and a restart to update with it.
+    await reloadApp({ disk: "Text", answer });
+    await openFile("/docs/a.rin");
+    await type("!");
+    await evaluate("__calls.length = 0");
+    await evaluate(`__listeners["menu"][0]({ payload: "quit" })`);
+    await sleep(100);
+    const made = await evaluate(calls("cancel_quit", "close_window"));
+    const ok = made === want;
+    results.push(ok);
+    console.log(ok ? `  ok  Quit with unsaved changes, answered ${answer}` : `FAIL  Quit, ${answer} (${made})`);
+  }
+  {
+    // A new document saved as Quit closes it: its window tells the
+    // backend the file it closes, to reopen after a restart to update.
+    await reloadApp({ answer: "Save", savePath: "/docs/new.rin" });
+    await type("!");
+    await evaluate(`__calls.length = 0; window.__order = []; const inv = __TAURI__.core.invoke; __TAURI__.core.invoke = (cmd, args) => { if (cmd === "set_document" || cmd === "close_window") __order.push(cmd + ":" + (args?.path ?? "-")); return inv(cmd, args); }`);
+    await evaluate(`__listeners["menu"][0]({ payload: "quit" })`);
+    await sleep(300);
+    const closed = await evaluate("JSON.stringify(__args.close_window ?? null)");
+    const order = await evaluate("__order.join()");
+    const ok = closed === JSON.stringify({ path: "/docs/new.rin" });
+    results.push(ok);
+    console.log(ok ? "  ok  Quit tells the backend the file a new document was saved as" : `FAIL  Quit after Save of a new document (${closed} | ${order})`);
+  }
   {
     // A folder's New Document, from its right click's menu, makes one there.
     await reloadApp({ disk: "Text" });
@@ -2480,6 +2510,14 @@ try {
       writeFileSync(process.env.GUIDE_SHOT, Buffer.from(shot.data, "base64"));
     }
   }
+  {
+    await evaluate(`__listeners["menu"][0]({ payload: "help_docs" })`);
+    await sleep(50);
+    const opened = await evaluate("__args.open_url");
+    const ok = opened === "https://w3lt.github.io/rinee/docs/";
+    results.push(ok);
+    console.log(ok ? "  ok  Help > Documentation opens the docs in the browser" : `FAIL  documentation (${opened})`);
+  }
 
   {
     // Jumping to the start or end reveals that block's syntax, and the
@@ -2569,6 +2607,93 @@ try {
     const ok = opened === "/docs/a.rin" && saved === "/docs/report.rin";
     results.push(ok);
     console.log(ok ? "  ok  opened and saved documents are remembered" : `FAIL  opened and saved documents are remembered (${opened}, ${saved})`);
+  }
+
+  console.log("updates");
+  {
+    // The Check for Updates window: this page, in the window labelled "updates".
+    const view = (revision, status, extra = {}) => ({ revision, appName: "Rinee", version: "0.3.0", includeDev: false, lastChecked: null, status, notice: null, ...extra });
+    const offer = { version: "0.3.1", notesUrl: "https://github.com/w3lt/rinee/releases/tag/v0.3.1" };
+    await evaluate(`sessionStorage.clear(); sessionStorage.setItem("label", '"updates"'); sessionStorage.setItem("update", ${JSON.stringify(JSON.stringify(view(1, { kind: "upToDate" })))})`);
+    await send("Page.reload");
+    for (let i = 0; i < 100 && !(await evaluate("!!document.querySelector('.updates-actions')").catch(() => false)); i++) await sleep(100);
+    const shown = () => evaluate(`[".updates-running", ".updates-status", ".updates-actions"].map(s => document.querySelector(s)?.textContent).join(" | ")`);
+    const send_ = (v) => evaluate(`__listeners.update.forEach(f => f({ payload: ${JSON.stringify(v)} }))`);
+    const check = async (name, want) => {
+      const got = await shown();
+      results.push(got === want);
+      console.log(got === want ? `  ok  ${name}` : `FAIL  ${name}: ${got}`);
+    };
+    await check("the window shows the running version and the state", "Rinee 0.3.0 | Rinee is up to date. | Refresh");
+    await send_(view(2, { kind: "available", offer }, { lastChecked: new Date(2026, 11, 7, 14, 5).getTime() }));
+    await sleep(50);
+    await check("an available update offers Download and its notes", "Rinee 0.3.0 · checked 14:05 | Rinee 0.3.1 is available. Release notes ↗ | RefreshDownload");
+    await send_(view(1, { kind: "upToDate" }));
+    await sleep(50);
+    await check("an older state arriving late is ignored", "Rinee 0.3.0 · checked 14:05 | Rinee 0.3.1 is available. Release notes ↗ | RefreshDownload");
+    await evaluate(`__calls.length = 0; document.querySelector(".updates-notes").click(); document.querySelector(".updates-actions .default").click(); document.querySelector(".updates-dev input").click()`);
+    await sleep(50);
+    const asked = await evaluate(`${calls("open_release_notes", "download_update", "set_include_dev")} + " " + JSON.stringify(__args.set_include_dev)`);
+    results.push(asked === `open_release_notes,download_update,set_include_dev {"include":true}`);
+    console.log(results.at(-1) ? "  ok  the window's buttons ask the backend" : `FAIL  the window's buttons: ${asked}`);
+    await send_(view(3, { kind: "downloading", offer, percent: 42 }));
+    await sleep(50);
+    const refresh = await evaluate(`document.querySelector(".updates-actions button").disabled`);
+    await check("a download shows its progress", "Rinee 0.3.0 | Downloading Rinee 0.3.1… 42% Release notes ↗ | Refresh");
+    results.push(refresh);
+    console.log(refresh ? "  ok  Refresh waits for the download" : "FAIL  Refresh is enabled during a download");
+    await send_(view(4, { kind: "ready", offer }));
+    await sleep(50);
+    await check("a ready update offers Restart to Update", "Rinee 0.3.0 | Rinee 0.3.1 is ready. Release notes ↗ | RefreshRestart to Update");
+    await send_(view(5, { kind: "failed", error: "Cannot reach GitHub", offer: null }));
+    await sleep(50);
+    await check("a failed check says why", "Rinee 0.3.0 | Cannot reach GitHub | Refresh");
+    await send_(view(6, { kind: "failed", error: "Download failed", offer }));
+    await sleep(50);
+    await check("a failed download offers Download again", "Rinee 0.3.0 | Download failed Release notes ↗ | RefreshDownload");
+    // At the window's own size, a long error leaves the buttons in sight.
+    await send("Emulation.setDeviceMetricsOverride", { width: 440, height: 190, deviceScaleFactor: 1, mobile: false });
+    const long = "error sending request for url (https://github.com/w3lt/rinee/releases/download/v0.3.1/rinee-aarch64-apple-darwin.app.tar.gz): client error (Connect): tcp connect error: Network is unreachable (os error 51)";
+    await send_(view(7, { kind: "failed", error: long, offer }));
+    await sleep(100);
+    const bottom = await evaluate(`Math.max(...[...document.querySelectorAll(".updates-actions button")].map(b => b.getBoundingClientRect().bottom))`);
+    await send("Emulation.clearDeviceMetricsOverride");
+    results.push(bottom <= 190);
+    console.log(bottom <= 190 ? "  ok  a long error leaves the window's buttons in sight" : `FAIL  a long error pushes the buttons out of the window (bottom ${bottom})`);
+    await reloadApp();
+  }
+  {
+    // Every document window shows the same notice; closing it closes it
+    // in all, which the backend does.
+    const view = (revision, notice) => ({ revision, appName: "Rinee", version: "0.3.0", includeDev: false, lastChecked: null, status: { kind: "upToDate" }, notice });
+    await reloadApp({ update: view(1, { kind: "available", version: "0.3.1" }) });
+    const notice = () => evaluate(`document.querySelector(".update-notice")?.textContent ?? "none"`);
+    const check = async (name, want) => {
+      const got = await notice();
+      results.push(got === want);
+      console.log(got === want ? `  ok  ${name}` : `FAIL  ${name}: ${got}`);
+    };
+    await check("a document window says an update is available", "A new version of Rinee is available (0.3.1)Download×");
+    await evaluate(`__calls.length = 0; document.querySelector(".update-notice .default").click(); document.querySelector(".update-notice-close").click()`);
+    await sleep(50);
+    const asked = await evaluate(calls("download_update", "dismiss_update_notice"));
+    results.push(asked === "download_update,dismiss_update_notice");
+    console.log(results.at(-1) ? "  ok  the notice's Download and close ask the backend" : `FAIL  the notice's buttons: ${asked}`);
+    const send_ = (v) => evaluate(`__listeners.update.forEach(f => f({ payload: ${JSON.stringify(v)} }))`);
+    await send_(view(2, { kind: "ready", version: "0.3.1" }));
+    await sleep(50);
+    await check("a ready update offers Restart to Update", "Rinee 0.3.1 is readyRestart to Update×");
+    await evaluate(`__calls.length = 0; document.querySelector(".update-notice .default").click()`);
+    await sleep(50);
+    results.push((await evaluate(calls("restart_to_update"))) === "restart_to_update");
+    console.log(results.at(-1) ? "  ok  Restart to Update asks the backend" : "FAIL  Restart to Update");
+    await send_(view(3, { kind: "downloadFailed", error: "Cannot reach GitHub" }));
+    await sleep(50);
+    await check("a failed download says why", "Cannot reach GitHub×");
+    await send_(view(4, null));
+    await sleep(50);
+    await check("a closed notice goes", "none");
+    await reloadApp();
   }
 
   if (process.env.SCREENSHOT) {

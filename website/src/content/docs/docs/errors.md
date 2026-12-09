@@ -1,0 +1,59 @@
+---
+title: Errors and warnings
+description: What the red underline and the status bar's count mean, and why a document with errors won't export.
+---
+
+rinee checks the document as you write. It doesn't guess what a mistake
+meant: it points at it, says what is wrong, and often what to write instead.
+
+## Seeing them
+
+- What is wrong is **underlined in red**. Hover over it to read why.
+- The **status bar** counts the errors and warnings, such as “2 errors · 1
+  warning”. Click the count to select the next one and see what is wrong.
+- A formula with an error stays as its source, underlined, instead of
+  rendering.
+
+## Errors and warnings
+
+An **error** is something the PDF can't be made with: a reference to a label
+that doesn't exist, a formula that doesn't parse, an image the PDF can't
+draw. A document with errors isn't exported or printed: rinee selects the
+first error and says what is wrong, with how many more there are. Click the
+status bar's count to go through the rest. A few errors are found only as
+the PDF is made, such as an image file that is missing or a font that can't
+be read; rinee lists those together in a message.
+
+A **warning** is something likely to be a mistake that still leaves a PDF to
+make: a source nothing cites, a group in a formula that changes nothing. The
+export makes the PDF, then says how many warnings there were and what they
+are.
+
+## Common ones
+
+| Message | What to do |
+|---|---|
+| nothing is labeled `x` | Check the name in `@ref(x)`, or add `{#x}` to what it should point to. |
+| there is no command `@x` | Write `\@` for an at sign, or `@ref(x)` for a reference. |
+| no heading is labeled or titled `#x` | A `[text](#x)` link names no heading: fix it, or the heading. |
+| `x` labels something else already | Give each label its own name. |
+| there is no footnote `[^x]` | Write the note, `[^x]: …`, or remove the reference. |
+| no source is declared as `x` | Declare it with [`@source`](../manual/citations/), or fix the id. |
+| the cited sources are listed nowhere | Add `@references()` where the list should go. |
+| nothing cites the source `x` | Cite it, or remove its declaration. |
+| there is no front matter key `x` | See the [keys](../manual/front-matter/#keys). |
+| the PDF draws an image only alone in its paragraph, as a figure | Put the image on a line of its own, with blank lines around it. |
+| rinee doesn't fetch images from the web | Save the image beside the document and link the file. |
+| write symbols by name | In math, write `@alpha` for α, `<=` for ≤. |
+| chained fractions need grouping | Write `@(a/b)/c`. |
+
+## Found when exporting
+
+A few problems show only when the PDF is made, since they depend on files
+and fonts rather than on the text:
+
+- an image that is missing or can't be read;
+- a front matter `font` that isn't found, can't be embedded, or lacks a face
+  the document uses;
+- a character no font has, which the PDF shows as a box (a warning);
+- a formula the PDF can't typeset yet.

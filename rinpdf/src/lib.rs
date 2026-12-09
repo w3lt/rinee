@@ -109,7 +109,12 @@ mod tests {
             Block::List { tight: true, items: vec![("1.".into(), vec![Block::Paragraph(text("one"))])] },
             Block::Definitions(vec![(text("Term"), vec![vec![Block::Paragraph(text("meaning"))]])]),
             Block::Table(table),
-            Block::Callout { heading: text("Note"), blocks: vec![Block::Paragraph(text("inside"))] },
+            Block::Callout {
+                heading: text("Note"),
+                blocks: vec![Block::Paragraph(text("inside"))],
+                bar: [37, 99, 235],
+                background: Some([238, 243, 253]),
+            },
             Block::Rule,
             Block::PageBreak,
         ];

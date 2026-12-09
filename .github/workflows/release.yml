@@ -22,26 +22,23 @@ defaults:
     shell: bash
 
 jobs:
-  ci:
-    name: CI
-    uses: ./.github/workflows/ci.yml
-
-  # No Linux build: Homebrew has no webkit2gtk for the app to run on.
-  build:
-    name: Build the app (macOS)
-    needs: ci
-    runs-on: macos-latest
-
-    env:
-      TARGET: aarch64-apple-darwin
+  # The tag says which channel the release is of; anything else isn't one.
+  channel:
+    name: Check the tag
+    runs-on: ubuntu-latest
 
     outputs:
-      sha256: ${{ steps.package.outputs.sha256 }}
+      channel: ${{ steps.channel.outputs.channel }}
+      environment: ${{ steps.channel.outputs.environment }}
 
     steps:
+      # Every branch, to check the tagged commit is on its channel's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
-      - name: Check the tag matches the app version
+      - name: Work out the channel
+        id: channel
         run: |
           # A branch can have a version's name too.
           if [[ "$GITHUB_REF_TYPE" != tag ]]; then
@@ -49,11 +46,56 @@ jobs:
             exit 1
           fi
 
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Tag must look like vMAJOR.MINOR.PATCH, got: $TAG" >&2
+          N='(0|[1-9][0-9]*)'
+          if [[ "$TAG" =~ ^v$N\.$N\.$N$ ]]; then
+            CHANNEL=stable BRANCH=stable ENVIRONMENT=release
+          elif [[ "$TAG" =~ ^v$N\.$N\.$N-dev(\.$N)?$ ]]; then
+            CHANNEL=dev BRANCH=main ENVIRONMENT=dev
+          else
+            echo "Tag must look like vMAJOR.MINOR.PATCH (stable) or vMAJOR.MINOR.PATCH-dev[.N] (dev), got: $TAG" >&2
             exit 1
           fi
 
+          # The environments' branch policies don't ensure this: for a tag,
+          # GitHub checks only its name.
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/$BRANCH"; then
+            echo "$TAG is a $CHANNEL tag, but its commit is not on $BRANCH" >&2
+            exit 1
+          fi
+
+          echo "$TAG: $CHANNEL release, from $BRANCH"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "environment=$ENVIRONMENT" >> "$GITHUB_OUTPUT"
+
+      # The app verifies each channel's updates with that channel's public
+      # key, both built into every release (a dev build checks the stable
+      # channel too while Include dev versions is off): one released
+      # without a valid key could never take that channel's updates. Checked
+      # as the updater reads one: base64 of a minisign public key file,
+      # whose second line is base64 of an Ed25519 key (42 bytes, from "Ed"
+      # or "ED").
+      - name: Check the update keys
+        run: |
+          updater_key() {
+            local text key
+            text=$(printf '%s' "$1" | base64 -d 2>/dev/null) || return 1
+            [[ "$(sed -n 1p <<< "$text")" == "untrusted comment:"* ]] || return 1
+            key=$(sed -n 2p <<< "$text" | base64 -d 2>/dev/null | od -An -tx1 | tr -d ' \n') || return 1
+            [[ ${#key} -eq 84 && ( ${key:0:4} == 4564 || ${key:0:4} == 4544 ) ]]
+          }
+
+          STABLE_KEY=$(jq -r '.plugins.updater.pubkey' src-tauri/tauri.conf.json)
+          if ! updater_key "$STABLE_KEY"; then
+            echo "plugins.updater.pubkey in src-tauri/tauri.conf.json is not a valid public key for stable updates: put the stable .pub file's contents there" >&2
+            exit 1
+          fi
+          if ! updater_key "$(cat src-tauri/dev.key.pub)"; then
+            echo "src-tauri/dev.key.pub is not a valid public key for dev updates: put the dev .pub file 'tauri signer generate' wrote there" >&2
+            exit 1
+          fi
+
+      - name: Check the tag matches the app version
+        run: |
           CARGO_VERSION="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "rinee") | .version')"
           TAURI_VERSION="$(jq -r .version src-tauri/tauri.conf.json)"
 
@@ -63,6 +105,30 @@ jobs:
 
           test "${TAG#v}" = "$CARGO_VERSION"
           test "${TAG#v}" = "$TAURI_VERSION"
+
+  ci:
+    name: CI
+    needs: channel
+    uses: ./.github/workflows/ci.yml
+
+  # No Linux build: Homebrew has no webkit2gtk for the app to run on.
+  # No Linux build: Homebrew has no webkit2gtk for the app to run on.
+  # Each build runs in its channel's environment, to sign the update with
+  # that channel's key.
+  build:
+    name: Build the app (macOS)
+    needs: [channel, ci]
+    runs-on: macos-latest
+    environment: ${{ needs.channel.outputs.environment }}
+
+    env:
+      TARGET: aarch64-apple-darwin
+
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust stable
         run: |
@@ -79,9 +145,12 @@ jobs:
           echo "$RUNNER_TEMP/trunk" >> "$GITHUB_PATH"
 
       # There is no Developer ID to sign with, so the bundle is signed ad hoc.
+      # The update (the app archived) is signed with the channel's key.
       - name: Build
         env:
           APPLE_SIGNING_IDENTITY: "-"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx --yes --ignore-scripts @tauri-apps/cli@2.12.6 build --target "$TARGET" --bundles app -- --locked
 
       - name: Package
@@ -90,16 +159,25 @@ jobs:
           tar -czf "rinee-$TARGET.tar.gz" -C "target/$TARGET/release/bundle/macos" rinee.app -C "$PWD" LICENSE-MIT LICENSE-APACHE
           echo "sha256=$(/usr/bin/shasum -a 256 "rinee-$TARGET.tar.gz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
+          # The update, named after the app as the bundler names it.
+          UPDATE="target/$TARGET/release/bundle/macos/$(jq -r .productName src-tauri/tauri.conf.json).app.tar.gz"
+          cp "$UPDATE" "rinee-$TARGET.app.tar.gz"
+          cp "$UPDATE.sig" "rinee-$TARGET.app.tar.gz.sig"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rinee-${{ env.TARGET }}
-          path: rinee-${{ env.TARGET }}.tar.gz
+          path: |
+            rinee-${{ env.TARGET }}.tar.gz
+            rinee-${{ env.TARGET }}.app.tar.gz
+            rinee-${{ env.TARGET }}.app.tar.gz.sig
 
   build-windows:
     name: Build the app (${{ matrix.target }})
-    needs: ci
+    needs: [channel, ci]
     # ARM64 is cross-compiled, with the MSVC ARM64 tools the image comes with.
     runs-on: windows-latest
+    environment: ${{ needs.channel.outputs.environment }}
 
     strategy:
       matrix:
@@ -128,22 +206,30 @@ jobs:
           echo "$RUNNER_TEMP/trunk" >> "$GITHUB_PATH"
 
       # There is no certificate to sign with, so SmartScreen warns on first run.
+      # The update (the installer itself) is signed with the channel's key.
       - name: Build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx --yes --ignore-scripts @tauri-apps/cli@2.12.6 build --target "$TARGET" --bundles nsis -- --locked
 
       - name: Package
-        run: cp target/"$TARGET"/release/bundle/nsis/*-setup.exe "rinee-$TARGET-setup.exe"
+        run: |
+          cp target/"$TARGET"/release/bundle/nsis/*-setup.exe "rinee-$TARGET-setup.exe"
+          cp target/"$TARGET"/release/bundle/nsis/*-setup.exe.sig "rinee-$TARGET-setup.exe.sig"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rinee-${{ env.TARGET }}
-          path: rinee-${{ env.TARGET }}-setup.exe
+          path: |
+            rinee-${{ env.TARGET }}-setup.exe
+            rinee-${{ env.TARGET }}-setup.exe.sig
 
   release:
     name: Publish the release
-    needs: [build, build-windows]
+    needs: [channel, build, build-windows]
     runs-on: ubuntu-latest
-    environment: release
+    environment: ${{ needs.channel.outputs.environment }}
 
     permissions:
       contents: write
@@ -158,20 +244,59 @@ jobs:
           pattern: rinee-*
           merge-multiple: true
 
+      # What the app's updater reads: for each platform, the update's
+      # address and signature.
+      - name: Write the update manifest
+        run: |
+          URL="https://github.com/$GH_REPO/releases/download/$TAG"
+          platform() {
+            local file=$1
+            jq -n --arg url "$URL/$file" --rawfile signature "$file.sig" '{url: $url, signature: $signature}'
+          }
+          jq -n \
+            --arg version "${TAG#v}" \
+            --arg notes "https://github.com/$GH_REPO/releases/tag/$TAG" \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson mac "$(platform rinee-aarch64-apple-darwin.app.tar.gz)" \
+            --argjson x64 "$(platform rinee-x86_64-pc-windows-msvc-setup.exe)" \
+            --argjson arm "$(platform rinee-aarch64-pc-windows-msvc-setup.exe)" \
+            '{version: $version, notes: $notes, pub_date: $date,
+              platforms: {"darwin-aarch64": $mac, "windows-x86_64": $x64, "windows-aarch64": $arm}}' > latest.json
+          cat latest.json
+
       # A release once published is not replaced: this fails if it exists.
+      # GitHub's latest release is where the app's stable channel looks: a
+      # stable release becomes it unless a newer stable release exists (an
+      # older line's release published later must not hide it). A dev
+      # release is a prerelease, and never the latest.
       - name: Upload to the GitHub release
+        env:
+          CHANNEL: ${{ needs.channel.outputs.channel }}
         run: |
           FILES=(rinee-aarch64-apple-darwin.tar.gz rinee-x86_64-pc-windows-msvc-setup.exe rinee-aarch64-pc-windows-msvc-setup.exe)
-          gh release create "$TAG" "${FILES[@]}" --verify-tag --generate-notes
+          UPDATES=(rinee-aarch64-apple-darwin.app.tar.gz{,.sig} rinee-x86_64-pc-windows-msvc-setup.exe.sig rinee-aarch64-pc-windows-msvc-setup.exe.sig latest.json)
+          if [[ "$CHANNEL" == dev ]]; then
+            MARK=(--prerelease --latest=false)
+          else
+            # The stable releases published so far: none before the first.
+            STABLE=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName')
+            if [[ "$(printf '%s\n' "$STABLE" "$TAG" | sed 's/^v//' | sort -V | tail -n 1)" == "${TAG#v}" ]]; then
+              MARK=(--latest)
+            else
+              MARK=(--latest=false)
+            fi
+          fi
+          gh release create "$TAG" "${FILES[@]}" "${UPDATES[@]}" "${MARK[@]}" --verify-tag --generate-notes
 
+  # Homebrew installs stable releases only.
   update-tap:
     name: Update the Homebrew tap
-    needs: [build, release]
+    needs: [channel, build, release]
     runs-on: ubuntu-latest
-    environment: release
+    environment: ${{ needs.channel.outputs.environment }}
 
     env:
-      CASK: Casks/rinee.rb
+      CHANNEL: ${{ needs.channel.outputs.channel }}
       SHA256: ${{ needs.build.outputs.sha256 }}
 
     steps:
@@ -184,6 +309,16 @@ jobs:
         run: |
           VERSION="${TAG#v}"
 
+          if [[ "$CHANNEL" == dev ]]; then
+            CASK_NAME="rinee@dev"
+            CONFLICT="rinee"
+          else
+            CASK_NAME="rinee"
+            CONFLICT="rinee@dev"
+          fi
+
+          CASK="Casks/$CASK_NAME.rb"
+
           # Written into the cask, which Homebrew runs as Ruby.
           if [[ ! "$SHA256" =~ ^[0-9a-f]{64}$ ]]; then
             echo "Not a sha256: $SHA256" >&2
@@ -192,7 +327,7 @@ jobs:
 
           # The first release adds the cask; later ones only move it forward.
           if [[ -f "$CASK" ]]; then
-            CURRENT="$(sed -nE 's/^  version "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "$CASK" | head -n1)"
+            CURRENT="$(sed -nE 's/^  version "([0-9]+\.[0-9]+\.[0-9]+(-dev(\.[0-9]+)?)?)"$/\1/p' "$CASK" | head -n1)"
 
             if [[ -z "$CURRENT" ]]; then
               echo "No version found in $CASK, update it by hand" >&2
@@ -209,17 +344,21 @@ jobs:
 
           mkdir -p "$(dirname "$CASK")"
           cat > "$CASK" <<EOF
-          cask "rinee" do
+          cask "$CASK_NAME" do
             version "$VERSION"
             sha256 "$SHA256"
 
             url "$REPO/releases/download/v#{version}/rinee-aarch64-apple-darwin.tar.gz"
             name "rinee"
-            desc "Live-preview Rin editor with beautiful PDF export"
-            homepage "$REPO"
+            desc "Rin onee-sama is the only thing you need"
+            homepage "https://w3lt.github.io/rinee/"
+            conflicts_with cask: "$CONFLICT"
 
             depends_on arch: :arm64
             depends_on :macos
+
+            # The app updates itself; Homebrew leaves it to.
+            auto_updates true
 
             app "rinee.app"
 

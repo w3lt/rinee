@@ -1,0 +1,172 @@
+---
+import Site from '../layouts/Site.astro';
+import { downloads, homebrew, repo, url } from '../lib/site';
+---
+
+<Site title="Download rinee" description="Install rinee on a Mac with Apple silicon or on Windows, and get past the warnings the first launch shows.">
+	<div class="wrap page">
+		<h1>Download rinee</h1>
+		<p class="lede">
+			rinee is free, for Macs with Apple silicon and for Windows PCs. Each link below always gets the newest version.
+		</p>
+		<nav class="jump" aria-label="Systems">
+			<a href="#macos">macOS</a>
+			<a href="#windows">Windows</a>
+			<a href="#other-systems">Other systems</a>
+		</nav>
+
+		<section id="macos">
+			<h2>macOS</h2>
+			<p class="system">For Macs with Apple silicon (M1 or later).</p>
+
+			<h3>With Homebrew (recommended)</h3>
+			<p>
+				<a href="https://brew.sh">Homebrew</a> installs rinee in one step, ready to open. In Terminal, run:
+			</p>
+			<pre><code>{homebrew}</code></pre>
+			<p>rinee is then in your Applications folder.</p>
+
+			<h3>Without Homebrew</h3>
+			<p>
+				rinee's Mac app isn't notarized by Apple, so macOS blocks it the first time you open it. These steps let it
+				through once; after that it opens as any app does.
+			</p>
+			<ol class="steps">
+				<li>
+					<a class="button" href={downloads.mac}>Download for macOS</a>
+				</li>
+				<li>Double-click the downloaded file, unless your browser has unpacked it already. You get a folder holding <b>rinee</b>.</li>
+				<li>Drag <b>rinee</b> into your <b>Applications</b> folder.</li>
+				<li>Open rinee. macOS says <b>“rinee” Not Opened</b>, as it couldn't verify the app. Click <b>Done</b>.</li>
+				<li>
+					Open <b>System Settings</b>, then <b>Privacy & Security</b>. Scroll down to <b>Security</b>, where macOS says
+					rinee was blocked, and click <b>Open Anyway</b>.
+				</li>
+				<li>Confirm with your password or Touch ID, then click <b>Open Anyway</b> once more. rinee opens.</li>
+			</ol>
+			<p>
+				If there is no <b>Open Anyway</b>, or macOS says rinee is damaged, run this in Terminal instead. It clears
+				the download mark macOS checks, as the Homebrew install does:
+			</p>
+			<pre><code>xattr -dr com.apple.quarantine /Applications/rinee.app</code></pre>
+		</section>
+
+		<section id="windows">
+			<h2>Windows</h2>
+			<p class="system">For PCs with an x64 or an ARM processor.</p>
+			<p>
+				Most PCs are x64. To be sure, open <b>Settings</b>, then <b>System</b>, then <b>About</b>:
+				<b>System type</b> says “x64-based processor” or “ARM-based processor”.
+			</p>
+			<p class="actions">
+				<a class="button" href={downloads.windowsX64}>Download for Windows (x64)</a>
+				<a class="button quiet" href={downloads.windowsArm}>Download for Windows (ARM)</a>
+			</p>
+			<ol class="steps">
+				<li>Run the downloaded installer.</li>
+				<li>
+					rinee's installer isn't signed, so Windows may say <b>Windows protected your PC</b>. Click <b>More info</b>,
+					then <b>Run anyway</b>.
+				</li>
+				<li>Follow the installer. rinee is then in the Start menu.</li>
+			</ol>
+		</section>
+
+		<section id="updating">
+			<h2>Updating</h2>
+			<p>On a Mac with Homebrew, run:</p>
+			<pre><code>brew upgrade rinee</code></pre>
+			<p>
+				Otherwise, download rinee again and replace the app in Applications, or on Windows run the new installer over
+				the old version. Your documents and settings stay as they are.
+				Each version's changes are in the <a href={`${repo}/releases`}>release notes</a>.
+			</p>
+		</section>
+
+		<section id="other-systems">
+			<h2>Other systems</h2>
+			<p>
+				rinee isn't built for Intel Macs or for Linux. You can build it yourself from its source code:
+				see <a href={`${repo}#building`}>Building</a> in the README.
+			</p>
+		</section>
+
+		<p class="next">
+			Installed? <a href={url('docs/getting-started/first-document/')}>Write your first document</a>.
+		</p>
+	</div>
+</Site>
+
+<style>
+	.page {
+		max-width: 46rem;
+		padding: 3.5rem 0 4rem;
+	}
+
+	h1 {
+		font-size: clamp(2.2rem, 4.5vw, 3rem);
+	}
+
+	.lede {
+		font-size: 1.2rem;
+		color: var(--rinee-muted);
+	}
+
+	.jump {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1.25rem;
+		margin: 1.5rem 0 1rem;
+	}
+
+	section {
+		padding-top: 2.5rem;
+		margin-top: 2.5rem;
+		border-top: 1px solid var(--rinee-faint);
+	}
+
+	h2 {
+		font-size: 2rem;
+		margin-bottom: 0.25rem;
+	}
+
+	h3 {
+		font-size: 1.3rem;
+		margin-top: 2rem;
+	}
+
+	.system {
+		margin-top: 0;
+		color: var(--rinee-muted);
+	}
+
+	pre {
+		margin: 1rem 0;
+	}
+
+	.steps {
+		padding-left: 1.5rem;
+	}
+
+	.steps li {
+		margin-bottom: 0.75rem;
+		padding-left: 0.25rem;
+	}
+
+	.steps li::marker {
+		font-weight: 600;
+		color: var(--rinee-muted);
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem;
+		margin: 1.5rem 0;
+	}
+
+	.next {
+		margin-top: 3rem;
+		font-size: 1.125rem;
+	}
+</style>

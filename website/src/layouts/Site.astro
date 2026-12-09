@@ -1,0 +1,58 @@
+---
+// The frame of the site's own pages (the homepage and the download page):
+// the docs have Starlight's.
+import '../styles/tokens.css';
+import '../styles/site.css';
+import logo from '../assets/logo.svg';
+import { repo, url } from '../lib/site';
+
+interface Props {
+	title: string;
+	description: string;
+}
+
+const { title, description } = Astro.props;
+const here = Astro.url.pathname;
+const nav = [
+	{ href: url('docs/'), label: 'Docs' },
+	{ href: url('download/'), label: 'Download' },
+	{ href: repo, label: 'GitHub' },
+];
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="color-scheme" content="light dark" />
+		<title>{title}</title>
+		<meta name="description" content={description} />
+		<link rel="canonical" href={new URL(here, Astro.site)} />
+		<link rel="icon" type="image/svg+xml" href={url('favicon.svg')} />
+	</head>
+	<body>
+		<a class="skip" href="#main">Skip to content</a>
+		<header class="site-header">
+			<a class="brand" href={url('')}>
+				<img src={logo.src} alt="" width="28" height="28" />
+				rinee
+			</a>
+			<nav aria-label="Site">
+				{nav.map(({ href, label }) => <a href={href} aria-current={here === href ? 'page' : undefined}>{label}</a>)}
+			</nav>
+		</header>
+		<main id="main">
+			<slot />
+		</main>
+		<footer class="site-footer">
+			<p>rinee is free and open source, under the MIT or Apache 2.0 license.</p>
+			<p>
+				<a href={url('docs/')}>Docs</a>
+				<a href={url('download/')}>Download</a>
+				<a href={`${repo}/releases`}>Releases</a>
+				<a href={repo}>Source code</a>
+			</p>
+		</footer>
+	</body>
+</html>
