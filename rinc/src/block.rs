@@ -334,16 +334,17 @@ impl<'a> Parser<'a> {
     fn line_call(&self, lines: &[Line<'a>], i: usize, command: &Command) -> LineCall {
         let open = 1 + command.name.len();
         // Its lines, up to a blank one: read twice as many each time, until
-        // they close the call or none is left. Reading stops at the `)`, so
-        // lines after it change nothing, and a call is read in time of its
-        // own length.
+        // they close the call cleanly or none is left. Reading stops at the
+        // `)`, so lines after it change nothing, and a call is read in time
+        // of its own length. One closed past an error, as something in it
+        // ran out of lines, may close elsewhere with more of them.
         let held = |j: usize| j < lines.len() && !lines[j].is_blank();
         let mut last = i + 1;
         let (text, map, parsed) = loop {
             let segments: Vec<Span> = lines[i..last].iter().map(|l| l.start..l.end()).collect();
             let text = segments.iter().map(|s| &self.src[s.clone()]).collect::<Vec<_>>().join("\n");
             let parsed = crate::args::parse(&text, open, false);
-            if parsed.end.is_some() || !held(last) {
+            if (parsed.end.is_some() && parsed.diagnostics.is_empty()) || !held(last) {
                 break (text, inline::Mapper::new(&segments), parsed);
             }
             let more = 2 * (last - i);
@@ -1138,6 +1139,17 @@ mod tests {
         let a = crate::analyze(src.as_str());
         assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
         assert_eq!((a.document().blocks.len(), a.diagnostics().len()), (n, 0));
+    }
+
+    #[test]
+    fn a_figure_is_read_to_its_close_past_a_line_closing_nothing() {
+        // Its first line alone seems closed: the `)` in the code, as
+        // `@format(` isn't, closing nothing.
+        let src = "@img(\"a.png\", caption=@format(`))`\ntext))";
+        let a = crate::analyze(src);
+        assert_eq!(a.diagnostics().len(), 0, "{:?}", a.diagnostics());
+        let BlockKind::Figure(f) = &a.document().blocks[0].kind else { panic!() };
+        assert!(f.caption.is_some());
     }
 
     #[test]
