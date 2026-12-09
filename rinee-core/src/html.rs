@@ -358,6 +358,12 @@ impl Renderer<'_> {
             match &i.kind {
                 InlineKind::Text(t) => out.push_str(&escape(t)),
                 InlineKind::Escape(c) => out.push_str(&escape(&c.to_string())),
+                InlineKind::SoftBreak => out.push(' '),
+                InlineKind::HardBreak => out.push_str("<br>"),
+                InlineKind::Color { color, background, .. } => {
+                    let style = color_style(*color, *background);
+                    let _ = write!(out, "<span style=\"{style}\">{}</span>", self.text_html(i.children()));
+                }
                 InlineKind::Emph(_) => wrap("em", &mut out),
                 InlineKind::Strong(_) => wrap("strong", &mut out),
                 InlineKind::Strike(_) => wrap("s", &mut out),
@@ -770,15 +776,7 @@ impl Renderer<'_> {
             InlineKind::Sub(_) => self.element("sub", "", i, ""),
             InlineKind::Sup(_) => self.element("sup", "", i, ""),
             InlineKind::Color { color, background, .. } => {
-                // An opaque background brings its own text color, to read on
-                // it in either theme.
-                let style = if *background {
-                    let text = crate::color::text_on(*color).map_or(String::new(), |c| format!(";color:{c}"));
-                    format!(" style=\"background-color:{}{text}\"", crate::color::to_hex(*color))
-                } else {
-                    format!(" style=\"color:{}\"", crate::color::to_hex(*color))
-                };
-                self.element("span", "color", i, &style);
+                self.element("span", "color", i, &format!(" style=\"{}\"", color_style(*color, *background)));
             }
             InlineKind::Link { url, title, .. } => {
                 let missing = url.strip_prefix('#').is_some_and(|a| !self.res.has_anchor(a));
@@ -859,6 +857,17 @@ impl Renderer<'_> {
                 NoteTarget::Unknown => self.run(span, "fnref"),
             },
         }
+    }
+}
+
+/// The CSS of text in `color`, or with it behind (`background`): an opaque
+/// background brings its own text color, to read on it in either theme.
+fn color_style(color: rinc::color::Color, background: bool) -> String {
+    if background {
+        let text = crate::color::text_on(color).map_or(String::new(), |c| format!(";color:{c}"));
+        format!("background-color:{}{text}", crate::color::to_hex(color))
+    } else {
+        format!("color:{}", crate::color::to_hex(color))
     }
 }
 
@@ -1207,6 +1216,10 @@ mod tests {
         );
         let src = "x\n\n@img(\"f.png\", caption=\"a *b*\")";
         assert!(html(src, &All).contains("<span class=\"caption\">N3: a *b*</span>"), "a string is taken as written");
+        // Its line breaks and colors, as the PDF sets them.
+        let src = "x\n\n@img(\"f.png\", caption=@format(a\nb {red}c{/}))";
+        let away = html(src, &All);
+        assert!(away.contains("<span class=\"caption\">N3: a b <span style=\"color:#"), "{away}");
         // With no image drawn, under its source, as plain text; unnumbered,
         // as the PDF sets it, its caption alone.
         let src = "x\n\n@img(\"f.png\", caption=@format(a *b*))";
