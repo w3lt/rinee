@@ -380,12 +380,17 @@ impl Lower<'_> {
             BlockKind::Figure(f) => {
                 let path = f.path.clone();
                 let size = |s: &Option<Size>| s.as_ref().and_then(|s| length(&s.value, self.em));
-                let text = f.caption.as_ref().map(Caption::plain_text).unwrap_or_default();
-                let caption = match (self.mark(b), text.is_empty()) {
-                    (Some(m), false) => format!("{m}: {text}"),
-                    (Some(m), true) => m.to_owned(),
-                    (None, _) => text,
-                };
+                // Its number, then its caption, as a table's.
+                let mut caption: Vec<_> = self.mark(b).map(|m| pdf::Inline::Text(m.to_owned())).into_iter().collect();
+                if let Some(c) = &f.caption {
+                    if !caption.is_empty() {
+                        caption.push(pdf::Inline::Text(": ".into()));
+                    }
+                    match c {
+                        Caption::Text { text, .. } => caption.push(pdf::Inline::Text(text.clone())),
+                        Caption::Format { inlines, .. } => caption.extend(self.inlines(inlines)),
+                    }
+                }
                 // Only a figure the document check passes is read: a PNG or
                 // JPEG of the document's own.
                 let wanted = diagnostics::figure_is_drawable(&path) && crate::rin::own_image_path(&path).is_some();
@@ -403,7 +408,7 @@ impl Lower<'_> {
                     self.diagnostics.borrow_mut().push(d);
                 }
                 let (width, height) = (size(&f.width), size(&f.height));
-                pdf::Block::Figure { path, image, width, height, caption: vec![pdf::Inline::Text(caption)] }
+                pdf::Block::Figure { path, image, width, height, caption }
             }
             BlockKind::CodeBlock { code, .. } => pdf::Block::Code(code.clone()),
             BlockKind::MathBlock { math, lines, formula, .. } => pdf::Block::Math {
@@ -709,6 +714,20 @@ mod tests {
     }
 
     #[test]
+    fn figure_captions_keep_their_markup() {
+        let caption = |src: &str| match lowered(src).blocks.last() {
+            Some(B::Figure { caption, .. }) => caption.clone(),
+            b => panic!("{b:?}"),
+        };
+        assert_eq!(caption("@img(\"a.png\")"), [t("Figure 1")]);
+        assert_eq!(caption("@img(\"a.png\", caption=\"a *b*\")"), [t("Figure 1"), t(": "), t("a *b*")]);
+        assert_eq!(
+            caption("@img(\"a.png\", caption=@format(a *b*))"),
+            [t("Figure 1"), t(": "), t("a "), I::Emph(vec![t("b")])]
+        );
+    }
+
+    #[test]
     fn numbers_as_the_editor_does() {
         let src = "---\nnumbering: true\npaper: letter\n---\n# A\n\n## B {#b}\n\nSee @ref(b) and @ref(fig-cat).\n\n\
                    @img(\"cat.png\", caption=\"Cat\") {#fig-cat}\n\n$$\nx\n$$ {#eq}\n\n::: theorem Big\nIt holds.\n:::\n";
@@ -731,7 +750,7 @@ mod tests {
             image: None,
             width: None,
             height: None,
-            caption: vec![t("Figure 1: Cat")],
+            caption: vec![t("Figure 1"), t(": "), t("Cat")],
         };
         assert_eq!(blocks[3], &figure);
         let x = pdf::Math::Atom { text: "x".into(), class: pdf::Class::Ordinary, variant: pdf::Variant::Italic };

@@ -409,7 +409,13 @@ pdf Document {
             height: None,
             caption: [
                 Text(
-                    "Figure 1: Cap",
+                    "Figure 1",
+                ),
+                Text(
+                    ": ",
+                ),
+                Text(
+                    "Cap",
                 ),
             ],
         },
@@ -674,7 +680,13 @@ pdf Document {
                             height: None,
                             caption: [
                                 Text(
-                                    "Figure 2: In a list",
+                                    "Figure 2",
+                                ),
+                                Text(
+                                    ": ",
+                                ),
+                                Text(
+                                    "In a list",
                                 ),
                             ],
                         },
@@ -695,7 +707,13 @@ pdf Document {
                                     height: None,
                                     caption: [
                                         Text(
-                                            "Figure 3: Quoted",
+                                            "Figure 3",
+                                        ),
+                                        Text(
+                                            ": ",
+                                        ),
+                                        Text(
+                                            "Quoted",
                                         ),
                                     ],
                                 },
@@ -725,7 +743,13 @@ pdf Document {
                                 height: None,
                                 caption: [
                                     Text(
-                                        "Figure 4: In a definition",
+                                        "Figure 4",
+                                    ),
+                                    Text(
+                                        ": ",
+                                    ),
+                                    Text(
+                                        "In a definition",
                                     ),
                                 ],
                             },

@@ -1194,6 +1194,9 @@ try {
     await clickIn(".w.img img");
     await expectEq("document.querySelectorAll('.w.img').length", 0);
   }, "@img(\"shown.png\", width=\"50%\") {#a‸}\n\nEnd");
+  await test("a figure shows its number and caption under its image, markup kept", "@img(\"shown.png\", caption=@format(A *cat*))\n\nEnd‸", async () => {
+    await expectEq("document.querySelector('.w.img .caption').innerHTML", "Figure 1: A <em>cat</em>");
+  }, "@img(\"shown.png\", caption=@format(A *cat*))\n\nEnd‸");
   await test("clicking a figure edits its source", "@img(\"shown.png\", caption=\"Ảnh\")\n\nEnd‸", () => clickIn(".w.img img"), "@img(\"shown.png\", caption=\"Ảnh\"‸)\n\nEnd");
   await test("of adjacent rendered elements, the one clicked is edited", "$drawn$\n@img(\"shown.png\")\n$drawn$‸", async () => {
     await clickIn(".w.img img");

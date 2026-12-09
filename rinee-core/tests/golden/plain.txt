@@ -217,7 +217,13 @@ pdf Document {
             height: None,
             caption: [
                 Text(
-                    "Abbildung 1: F",
+                    "Abbildung 1",
+                ),
+                Text(
+                    ": ",
+                ),
+                Text(
+                    "F",
                 ),
             ],
         },

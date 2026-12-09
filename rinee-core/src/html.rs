@@ -391,12 +391,17 @@ impl Renderer<'_> {
             BlockKind::References => "references".to_owned(),
         };
         let num = self.res.number(b.span.start);
+        // A figure's image, when drawn, with its caption under it.
+        let image = match &b.kind {
+            BlockKind::Figure(f) if !self.active(&b.span) => self.res.image_src(&f.path),
+            _ => None,
+        };
         let extra = match (&b.kind, &num) {
             (BlockKind::Heading { .. } | BlockKind::MathBlock { .. }, Some(n)) => {
                 format!(" data-num=\"{}\"", escape(n))
             }
-            // Its number, then its caption, as the PDF sets them.
-            (BlockKind::Figure(f), _) => {
+            // Under its source, its number, then its caption, as plain text.
+            (BlockKind::Figure(f), _) if image.is_none() => {
                 let caption = f.caption.as_ref().map(|c| c.plain_text().trim().to_owned());
                 match (num.as_deref(), caption.as_deref()) {
                     (Some(n), Some(c)) => format!(" data-cap=\"{}: {}\"", escape(n), escape(c)),
@@ -419,7 +424,7 @@ impl Renderer<'_> {
             BlockKind::Paragraph(inl) | BlockKind::Heading { content: inl, .. } => {
                 self.inlines(inl, b.span.clone(), Gap::Marker);
             }
-            BlockKind::Figure(f) => self.figure(f, &b.span),
+            BlockKind::Figure(f) => self.figure(f, &b.span, num.as_deref(), image),
             BlockKind::CodeBlock { code_span, lang, .. } => {
                 self.gap(b.span.start..code_span.start, Gap::MarkerLines);
                 let class = if lang.is_empty() { "src".to_owned() } else { format!("src lang-{}", attr_token(lang)) };
@@ -576,9 +581,10 @@ impl Renderer<'_> {
 
     /// A figure: away from the caret, its image; at it, or with no image
     /// to show, its source.
-    fn figure(&mut self, f: &Figure, span: &Span) {
-        let src = (!self.active(span)).then(|| self.res.image_src(&f.path)).flatten();
-        if let Some(src) = src {
+    /// The figure `f` numbered `num`: its `image` drawn, if there is one,
+    /// else its source.
+    fn figure(&mut self, f: &Figure, span: &Span, num: Option<&str>, image: Option<String>) {
+        if let Some(src) = image {
             // Before the closing `)`, or the `}` of its label.
             self.widget_open("span", "img", span, span.end - 1);
             let style = f
@@ -589,6 +595,7 @@ impl Renderer<'_> {
                 .unwrap_or_default();
             let alt = f.caption.as_ref().map(Caption::plain_text).unwrap_or_default();
             let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{style}>", escape(&src), escape(&alt));
+            self.figure_caption(f, num);
             self.out.push_str("</span>");
             return;
         }
@@ -603,6 +610,22 @@ impl Renderer<'_> {
         }
         self.run(span.clone(), "");
         self.out.push_str("</span>");
+    }
+
+    /// Under a drawn figure, as the PDF sets it: its number, then its
+    /// caption, markup kept.
+    fn figure_caption(&mut self, f: &Figure, num: Option<&str>) {
+        let caption = f.caption.as_ref().map(|c| match c {
+            Caption::Text { text, .. } => escape(text),
+            Caption::Format { inlines, .. } => self.text_html(inlines),
+        });
+        let html = match (num, caption) {
+            (Some(n), Some(c)) => format!("{}: {c}", escape(n)),
+            (Some(n), None) => escape(n),
+            (None, Some(c)) => c,
+            (None, None) => return,
+        };
+        let _ = write!(self.out, "<span class=\"caption\">{html}</span>");
     }
 
     fn table(&mut self, t: &Table, span: &Span, num: Option<&str>) {
@@ -1100,7 +1123,7 @@ mod tests {
         let view = render(src, rinc::analyze(src).document(), 0..0, &All);
         let html: String = view.iter().map(|b| b.html.as_str()).collect();
         assert!(html.contains("<div class=\"b h h1 on\" data-num=\"N0\">"), "{html}");
-        assert!(html.contains("<div class=\"b figure\" data-cap=\"N5: Cap\">"));
+        assert!(html.contains("<span class=\"caption\">N5: Cap</span>"), "{html}");
         assert!(html.contains("<span class=\"caption\" data-num=\"N35\">"));
         assert!(html.contains("<div class=\"b mathblock\" data-num=\"N58\" spellcheck=\"false\">"));
         assert!(html.contains("<span class=\"chead untitled\" data-name=\"N72\">"));
@@ -1111,11 +1134,28 @@ mod tests {
         let html = |src: &str, res: &dyn Resources| -> String {
             render(src, rinc::analyze(src).document(), 0..0, res).into_iter().map(|b| b.html).collect()
         };
+        // Under the image drawn: its number, then its caption, markup kept.
         let src = "x\n\n@img(\"f.png\")";
-        assert!(html(src, &All).contains("<div class=\"b figure\" data-cap=\"N3\">"), "{}", html(src, &All));
-        // Unnumbered, as the PDF sets it: its caption alone.
-        let src = "x\n\n@img(\"f.png\", caption=\"Cap\")";
-        assert!(html(src, &NoResources).contains("<div class=\"b figure\" data-cap=\"Cap\">"));
+        assert!(html(src, &All).contains("<div class=\"b figure\"><span class=\"w img\""), "{}", html(src, &All));
+        assert!(html(src, &All).contains("alt=\"\"><span class=\"caption\">N3</span></span>"));
+        let src = "x\n\n@img(\"f.png\", caption=@format(a *b* $x$ <c>))";
+        let away = html(src, &All);
+        assert!(
+            away.contains(
+                "alt=\"a b x &lt;c&gt;\"><span class=\"caption\">N3: a <em>b</em> <svg></svg> &lt;c&gt;</span>"
+            ),
+            "{away}"
+        );
+        let src = "x\n\n@img(\"f.png\", caption=\"a *b*\")";
+        assert!(html(src, &All).contains("<span class=\"caption\">N3: a *b*</span>"), "a string is taken as written");
+        // With no image drawn, under its source, as plain text; unnumbered,
+        // as the PDF sets it, its caption alone.
+        let src = "x\n\n@img(\"f.png\", caption=@format(a *b*))";
+        assert!(
+            html(src, &NoResources).contains("<div class=\"b figure\" data-cap=\"a b\">"),
+            "{}",
+            html(src, &NoResources)
+        );
     }
 
     #[test]
