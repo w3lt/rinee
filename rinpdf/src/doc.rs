@@ -110,10 +110,14 @@ pub enum Block {
     /// Terms and their definitions.
     Definitions(Vec<(Vec<Inline>, Vec<Vec<Block>>)>),
     Table(Table),
-    /// A callout or theorem: its heading ("Theorem 1 — Title") and content.
+    /// A callout or theorem: its heading ("Theorem 1 — Title") and content,
+    /// beside a bar in a color, red, green and blue; and on a background
+    /// in one, if it has one.
     Callout {
         heading: Vec<Inline>,
         blocks: Vec<Block>,
+        bar: [u8; 3],
+        background: Option<[u8; 3]>,
     },
     Rule,
     PageBreak,

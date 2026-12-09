@@ -23,6 +23,8 @@ const LEADING: f32 = 1.4;
 const GAP: f32 = 7.0;
 /// How far lists, quotes and definitions indent their content.
 const INDENT: f32 = 18.0;
+/// How far a callout's text is from its edges.
+const CALLOUT_PAD: f32 = 12.0;
 const LINK: [u8; 3] = [26, 86, 168];
 const HIGHLIGHT: [u8; 3] = [255, 236, 128];
 
@@ -300,13 +302,13 @@ fn line_width(words: &[Word]) -> f32 {
     words.iter().enumerate().map(|(i, w)| if i == 0 { w.width } else { w.space + w.width }).sum()
 }
 
-/// A gray rectangle drawn beside or behind every line while a block is
-/// open: a quote's bar, a code block's background.
+/// A rectangle drawn beside or behind every line while a block is open: a
+/// quote's bar, a code block's background.
 #[derive(Clone, Copy, Debug)]
 struct Deco {
     x: f32,
     width: f32,
-    gray: f32,
+    color: [u8; 3],
 }
 
 /// A footnote, set apart to go at a page's foot: drawn with its top at 0,
@@ -344,6 +346,9 @@ struct Layout {
     marker: Option<(Vec<Word>, f32)>,
     /// Whether paragraphs are in a tight list's item: no space after them.
     tight: bool,
+    /// Room the next line set takes above it, kept with it on its page: a
+    /// tinted callout's room above its heading.
+    lead: f32,
     /// The faces text is set in.
     fonts: Fonts,
     /// The glyphs drawn so far, for the fonts to embed.
@@ -387,6 +392,7 @@ impl Layout {
             decos: Vec::new(),
             marker: None,
             tight: false,
+            lead: 0.0,
             fonts: Fonts::default(),
             used: Used::default(),
             marks: Vec::new(),
@@ -513,7 +519,7 @@ impl Layout {
         }
         self.y -= h;
         for d in self.decos.clone() {
-            self.rect(d.x, self.y, d.width, h, [d.gray; 3].map(|g| (g * 255.0) as u8));
+            self.rect(d.x, self.y, d.width, h, d.color);
         }
         top
     }
@@ -591,7 +597,7 @@ impl Layout {
                 self.gap(GAP);
             }
             Block::Quote(inner) => {
-                self.indented(Some(Deco { x: self.left, width: 2.0, gray: 0.75 }), 12.0, inner);
+                self.indented(Some(Deco { x: self.left, width: 2.0, color: [191; 3] }), 12.0, inner);
                 self.gap(GAP);
             }
             Block::List { tight, items } => {
@@ -609,17 +615,7 @@ impl Layout {
                 }
             }
             Block::Table(table) => self.table(table),
-            Block::Callout { heading, blocks } => {
-                self.gap(GAP);
-                let left = self.left;
-                self.decos.push(Deco { x: left, width: 2.0, gray: 0.6 });
-                self.left += 12.0;
-                self.paragraph(heading, &Style::new(Font::Bold, self.body), Align::Left);
-                self.blocks(blocks);
-                self.left = left;
-                self.decos.pop();
-                self.gap(GAP);
-            }
+            Block::Callout { heading, blocks, bar, background } => self.callout(heading, blocks, *bar, *background),
             Block::Rule => {
                 self.gap(GAP);
                 let top = self.advance(GAP);
@@ -633,6 +629,31 @@ impl Layout {
             }
             Block::Anchor(name) => self.pending.push(Dest::Anchor(name.clone())),
         }
+    }
+
+    /// A callout: `heading` and `blocks` beside a `bar`, on `background` if
+    /// it has one, which leaves room around them. Its blocks are spaced as
+    /// their own, not as a tight list around it.
+    fn callout(&mut self, heading: &[Inline], blocks: &[Block], bar: [u8; 3], background: Option<[u8; 3]>) {
+        self.gap(GAP);
+        let (left, right, decos) = (self.left, self.right, self.decos.len());
+        let tight = std::mem::replace(&mut self.tight, false);
+        self.decos.extend(background.map(|color| Deco { x: left, width: right - left, color }));
+        self.decos.push(Deco { x: left, width: 2.0, color: bar });
+        self.left += CALLOUT_PAD;
+        if background.is_some() {
+            self.right -= CALLOUT_PAD;
+            self.lead = GAP;
+        }
+        self.paragraph(heading, &Style::new(Font::Bold, self.body), Align::Left);
+        self.blocks(blocks);
+        if background.is_some() && blocks.is_empty() {
+            // The room below that blocks would leave after them.
+            self.gap(GAP);
+        }
+        (self.left, self.right, self.tight) = (left, right, tight);
+        self.decos.truncate(decos);
+        self.gap(GAP);
     }
 
     /// `blocks` moved `by` points right, with `deco` along their left.
@@ -737,7 +758,8 @@ impl Layout {
     /// `f32` size overflows.
     fn picture(&mut self, file: ImageFile, width: Option<Length>, height: Option<Length>) {
         let (w, h) = (f64::from(file.width) * 0.75, f64::from(file.height) * 0.75);
-        let column = f64::from(self.right - self.left);
+        // Nesting deep enough leaves no room in the column, not less than none.
+        let column = f64::from(self.right - self.left).max(0.0);
         let length = |l: Option<Length>| {
             let l = match l? {
                 Length::Points(p) => f64::from(p),
@@ -772,7 +794,7 @@ impl Layout {
         if self.y - pad / 2.0 - self.mono * LEADING < self.bottom {
             self.new_page();
         }
-        self.decos.push(Deco { x: self.left, width: self.right - self.left, gray: 0.95 });
+        self.decos.push(Deco { x: self.left, width: self.right - self.left, color: [242; 3] });
         self.advance(pad / 2.0);
         for line in code.lines() {
             let chars: Vec<char> = line.replace('\t', "    ").chars().collect();
@@ -868,7 +890,8 @@ impl Layout {
         let mut baseline = self.y;
         let lines = if lines.is_empty() { vec![empty] } else { lines };
         // Each line's height, and how far its baseline is above its foot.
-        let heights: Vec<(f32, f32)> = lines.iter().map(|l| line_height(l, size)).collect();
+        let mut heights: Vec<(f32, f32)> = lines.iter().map(|l| line_height(l, size)).collect();
+        heights[0].0 += std::mem::take(&mut self.lead);
         let n = lines.len();
         for (i, &line) in lines.iter().enumerate() {
             let ends_paragraph = lines.get(i + 1).is_none_or(|next| next.first().is_none_or(|w| w.newline));
@@ -1308,20 +1331,24 @@ mod tests {
         assert_eq!(l.page.content.matches("] TJ").count(), 2, "the space ends the first word's glyphs");
     }
 
+    /// A gray picture 200 pixels wide and 100 high.
+    fn picture_file() -> ImageFile {
+        ImageFile {
+            width: 200,
+            height: 100,
+            color: "/DeviceGray",
+            decode: None,
+            jpeg: false,
+            data: vec![0; 200 * 100],
+            alpha: None,
+        }
+    }
+
     #[test]
     fn a_picture_takes_the_size_it_is_given_within_the_column() {
         let drawn = |width, height| {
             let mut l = Layout::new(A4);
-            let file = ImageFile {
-                width: 200,
-                height: 100,
-                color: "/DeviceGray",
-                decode: None,
-                jpeg: false,
-                data: vec![0; 200 * 100],
-                alpha: None,
-            };
-            l.picture(file, width, height);
+            l.picture(picture_file(), width, height);
             let at = l.page.content.find(" cm /Im1").unwrap();
             let size: Vec<f32> = l.page.content[2..at].split(' ').map(|n| n.parse().unwrap()).collect();
             (size[0], size[3])
@@ -1339,6 +1366,79 @@ mod tests {
         assert_eq!(drawn(inf, nan), (150.0, 75.0), "a size that isn't finite is no size");
         let tall = drawn(None, Some(Length::Points(f32::MAX)));
         assert!(tall.0 > 0.0 && tall.1 > 0.0 && tall.1 < A4.1, "too large to scale in f32: {tall:?}");
+    }
+
+    #[test]
+    fn a_picture_in_a_column_with_no_room_takes_none() {
+        let mut l = Layout::new(A4);
+        // Indented past the column's right edge, as deep nesting can.
+        l.left = l.right + 10.0;
+        let before = l.y;
+        l.picture(picture_file(), None, None);
+        assert!(l.y <= before, "the page goes on down, not back up: {} > {before}", l.y);
+    }
+
+    #[test]
+    fn a_callout_is_drawn_in_its_colors() {
+        let (bar, background) = ([37, 99, 235], [238, 243, 253]);
+        let drawn = |background| {
+            let text = |s: &str| vec![Inline::Text(s.into())];
+            let callout = Block::Callout {
+                heading: text("Note"),
+                blocks: vec![Block::Paragraph(text("inside"))],
+                bar,
+                background,
+            };
+            laid_out(&[callout], 0, 40.0).pages.remove(0).content
+        };
+        let (bar, fill) = (format!("{} rg", rgb(bar)), format!("{} rg {} ", rgb(background), num(MARGIN_X)));
+        let tinted = drawn(Some(background));
+        let width = num(A4.0 - 2.0 * MARGIN_X);
+        assert!(tinted.lines().any(|l| l.starts_with(&fill) && l.contains(&format!(" {width} "))), "the column wide");
+        assert!(tinted.find(&fill) < tinted.find(&bar), "the bar over the background");
+        assert_eq!(tinted.matches(&fill).count(), tinted.matches(&bar).count(), "the bar as tall as the background");
+        let plain = drawn(None);
+        assert!(plain.contains(&bar) && !plain.contains(&fill));
+    }
+
+    const TINT: [u8; 3] = [238, 243, 253];
+
+    /// A callout on `TINT` headed `heading`, a line for each of its lines.
+    fn tinted(heading: &str, blocks: Vec<Block>) -> Block {
+        let mut lines = heading.lines().map(|l| Inline::Text(l.into()));
+        let mut heading: Vec<Inline> = lines.next().into_iter().collect();
+        lines.for_each(|l| heading.extend([Inline::Break, l]));
+        Block::Callout { heading, blocks, bar: [37, 99, 235], background: Some(TINT) }
+    }
+
+    /// How tall the background is on a page of `l`.
+    fn tint_height(l: &Layout, page: usize) -> f32 {
+        let fill = format!("{} rg ", rgb(TINT));
+        // "r g b rg x y w h re f": the height is the eighth.
+        let heights = l.pages[page].content.lines().filter(|l| l.starts_with(&fill));
+        heights.map(|l| l.split(' ').nth(7).unwrap().parse::<f32>().unwrap()).sum()
+    }
+
+    #[test]
+    fn a_callout_without_content_has_room_below_its_heading() {
+        let height = tint_height(&laid_out(&[tinted("Note", vec![])], 0, 40.0), 0);
+        assert!((height - (GAP + BODY * LEADING + GAP)).abs() < 0.01, "as much room below as above: {height}");
+    }
+
+    #[test]
+    fn a_callout_in_a_tight_list_has_room_below_its_content() {
+        let callout = tinted("Note", vec![Block::Paragraph(vec![Inline::Text("Text.".into())])]);
+        let list = Block::List { tight: true, items: vec![("•".into(), vec![callout])] };
+        let height = tint_height(&laid_out(&[list], 0, 40.0), 0);
+        assert!((height - (GAP + 2.0 * BODY * LEADING + GAP)).abs() < 0.01, "as much room below as above: {height}");
+    }
+
+    #[test]
+    fn the_room_above_a_callouts_heading_stays_with_it() {
+        // Room for the room above and a line, where the heading takes two.
+        let l = laid_out(&[tinted("Two\nlines", vec![])], 0, 2.5);
+        assert_eq!(tint_height(&l, 0), 0.0, "nothing left on the page before");
+        assert!((tint_height(&l, 1) - (GAP + 2.0 * BODY * LEADING + GAP)).abs() < 0.01);
     }
 
     #[test]

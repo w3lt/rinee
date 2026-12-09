@@ -1044,15 +1044,25 @@ pdf Document {
         ),
         Callout {
             heading: [
-                Text(
-                    "Tip",
-                ),
-                Text(
-                    " — ",
-                ),
-                Text(
-                    "Callouts",
-                ),
+                Color {
+                    rgb: [
+                        5,
+                        150,
+                        105,
+                    ],
+                    background: false,
+                    children: [
+                        Text(
+                            "Tip",
+                        ),
+                        Text(
+                            " — ",
+                        ),
+                        Text(
+                            "Callouts",
+                        ),
+                    ],
+                },
             ],
             blocks: [
                 Paragraph(
@@ -1090,6 +1100,18 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                5,
+                150,
+                105,
+            ],
+            background: Some(
+                [
+                    237,
+                    248,
+                    244,
+                ],
+            ),
         },
         Anchor(
             "thm-geom",
@@ -1160,6 +1182,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Callout {
             heading: [
@@ -1247,6 +1275,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Paragraph(
             [

@@ -12,7 +12,8 @@ use crate::quotes::{Quoter, Quotes};
 use crate::refs::{self, Numbering};
 use rinc::Analysis;
 use rinc::ast::{
-    Align, Block, BlockKind, Cell, DefItem, Document, Inline, InlineKind, Merge, Span, Table, each_block, each_inline,
+    Align, Block, BlockKind, Cell, ContainerKind, DefItem, Document, Inline, InlineKind, Merge, Span, Table,
+    each_block, each_inline,
 };
 use rinc::math::Parsed;
 
@@ -232,6 +233,40 @@ fn source_anchor(id: &str) -> String {
     format!("@{id}")
 }
 
+/// The colors a container is drawn in: a callout's, as the editor shows it
+/// (styles.css); a math environment's gray bar.
+struct Look {
+    bar: [u8; 3],
+    heading: Option<[u8; 3]>,
+    background: Option<[u8; 3]>,
+}
+
+impl Look {
+    fn of(kind: ContainerKind) -> Self {
+        use ContainerKind as K;
+        const MUTED: [u8; 3] = [139, 148, 158];
+        // The callout's color, and how much of it, in percent, tints its background.
+        let (color, tint) = match kind {
+            K::Note => ([37, 99, 235], 7),
+            K::Tip => ([5, 150, 105], 7),
+            K::Warning => ([217, 119, 6], 8),
+            K::Important => ([124, 58, 237], 7),
+            K::Caution => ([220, 38, 38], 7),
+            // Its heading in the text's color.
+            K::Details => return Self { bar: MUTED, heading: None, background: Some(tinted(MUTED, 8)) },
+            K::Theorem | K::Lemma | K::Definition | K::Proof | K::Example => {
+                return Self { bar: [153; 3], heading: None, background: None };
+            }
+        };
+        Self { bar: color, heading: Some(color), background: Some(tinted(color, tint)) }
+    }
+}
+
+/// `percent` of `color` on white, rounded as CSS's `color-mix` is.
+fn tinted(color: [u8; 3], percent: u8) -> [u8; 3] {
+    color.map(|c| 255 - (((255 - u16::from(c)) * u16::from(percent) + 50) / 100) as u8)
+}
+
 /// The body text's size in points, which `em` sizes are measured in.
 pub(crate) fn em(analysis: &Analysis) -> f32 {
     analysis.semantics().settings().font_size.unwrap_or(11.0)
@@ -434,7 +469,11 @@ impl Lower<'_> {
                     heading.push(pdf::Inline::Text(" — ".into()));
                     heading.extend(self.inlines(title));
                 }
-                pdf::Block::Callout { heading, blocks: self.blocks(blocks) }
+                let look = Look::of(*kind);
+                if let Some(rgb) = look.heading {
+                    heading = vec![pdf::Inline::Color { rgb, background: false, children: heading }];
+                }
+                pdf::Block::Callout { heading, blocks: self.blocks(blocks), bar: look.bar, background: look.background }
             }
             // Footnotes are set after the text.
             BlockKind::FootnoteDef { .. } => return None,
@@ -701,6 +740,29 @@ mod tests {
         assert_eq!(blocks[4], &B::Math { formula: pdf::Formula::Set(x), number: Some("(1)".into()) });
         let B::Callout { heading, .. } = blocks[5] else { panic!("{:?}", blocks[5]) };
         assert_eq!(heading, &[t("Theorem 1"), t(" — "), t("Big")]);
+    }
+
+    #[test]
+    fn callouts_take_the_editors_colors() {
+        let doc = lowered("::: important Read\nText.\n:::\n\n::: details\nMore.\n:::\n\n::: lemma\nTrue.\n:::\n");
+        let callouts: Vec<_> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                B::Callout { heading, bar, background, .. } => Some((heading.clone(), *bar, *background)),
+                _ => None,
+            })
+            .collect();
+        let purple = [124, 58, 237];
+        let heading =
+            vec![I::Color { rgb: purple, background: false, children: vec![t("Important"), t(" — "), t("Read")] }];
+        assert_eq!(callouts[0], (heading, purple, Some([246, 241, 254])), "7% of it on white behind");
+        assert_eq!(
+            callouts[1],
+            (vec![t("Details")], [139, 148, 158], Some([246, 246, 247])),
+            "its heading as the text"
+        );
+        assert_eq!(callouts[2], (vec![t("Lemma 1")], [153; 3], None), "a math environment stays gray");
     }
 
     #[test]

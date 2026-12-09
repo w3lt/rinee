@@ -471,6 +471,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Anchor(
             "lem-a",
@@ -490,6 +496,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Anchor(
             "thm-b",
@@ -523,6 +535,12 @@ pdf Document {
                     ),
                 },
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Anchor(
             "def-a",
@@ -542,6 +560,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Anchor(
             "ex-a",
@@ -561,15 +585,31 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         Anchor(
             "n",
         ),
         Callout {
             heading: [
-                Text(
-                    "Note",
-                ),
+                Color {
+                    rgb: [
+                        37,
+                        99,
+                        235,
+                    ],
+                    background: false,
+                    children: [
+                        Text(
+                            "Note",
+                        ),
+                    ],
+                },
             ],
             blocks: [
                 Paragraph(
@@ -580,6 +620,18 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                37,
+                99,
+                235,
+            ],
+            background: Some(
+                [
+                    240,
+                    244,
+                    254,
+                ],
+            ),
         },
         Anchor(
             "p",
@@ -599,6 +651,12 @@ pdf Document {
                     ],
                 ),
             ],
+            bar: [
+                153,
+                153,
+                153,
+            ],
+            background: None,
         },
         List {
             tight: true,
