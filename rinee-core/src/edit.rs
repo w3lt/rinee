@@ -1359,8 +1359,9 @@ fn in_literal(doc: &Document, caret: usize) -> bool {
 }
 
 /// The path being typed as a link's destination, right after `](`, or as
-/// an image's, in the string right after `@img(`, up to `caret` (empty
-/// there), outside code and math; and whether it is an image's.
+/// an image's, the string right after `@img(` (on its line or the next,
+/// past a quote's `>`), up to `caret` (empty there), outside code and
+/// math; and whether it is an image's.
 pub fn path_prefix(src: &str, doc: &Document, caret: usize) -> Option<(Range<usize>, bool)> {
     if in_literal(doc, caret) {
         return None;
@@ -1370,9 +1371,10 @@ pub fn path_prefix(src: &str, doc: &Document, caret: usize) -> Option<(Range<usi
     if src[..start].ends_with("](") {
         return Some((start..caret, false));
     }
-    let start = from(b" \t\n()[]#<>\"");
-    let image = src[..start].strip_suffix('"').is_some_and(|b| b.trim_end_matches([' ', '\t']).ends_with("@img("));
-    image.then_some((start..caret, true))
+    let line = src[..caret].rfind('\n').map_or(0, |i| i + 1);
+    let quote = line + rinc::args::open_string(&src[line..caret])?;
+    let image = src[..quote].trim_end_matches([' ', '\t', '\n', '>']).ends_with("@img(");
+    image.then_some((quote + 1..caret, true))
 }
 
 /// Adds a footnote: a `[^n]` marker after the selection, with `n` the next
@@ -1959,6 +1961,12 @@ mod tests {
         assert_eq!(at("@img(\"img‸").as_deref(), Some("img (image)"));
         assert_eq!(at("> @img(\"‸\")").as_deref(), Some(" (image)"));
         assert_eq!(at("@img(\"a.png\", caption=\"b‸").as_deref(), None);
+        // The whole string so far, as a file's name may hold any of it.
+        assert_eq!(at("@img(\"my pics/a (1) #2‸").as_deref(), Some("my pics/a (1) #2 (image)"));
+        assert_eq!(at("@img(\"say \\\"hi‸").as_deref(), Some("say \\\"hi (image)"));
+        assert_eq!(at("@img(\n  \"Shot 10‸").as_deref(), Some("Shot 10 (image)"));
+        assert_eq!(at("> @img(\n> \"a b‸").as_deref(), Some("a b (image)"));
+        assert_eq!(at("@img(\"a.png\",\n  caption=\"b‸").as_deref(), None);
         assert_eq!(at("@img(\"a.png\") [c](d‸)").as_deref(), Some("d"));
         assert_eq!(at("See [a](#se‸)"), None);
         assert_eq!(at("See (a‸)"), None);

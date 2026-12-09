@@ -1346,22 +1346,38 @@ impl Editor {
                 } else {
                     rinee_core::quick_open::link_suggestions
                 };
-                Some((r.clone(), suggest(&text[r], &others, dir)))
+                // An image's path taken closes its string, unless closed.
+                let close = images && !text[r.end..].starts_with('"');
+                let offer = |item| {
+                    let mut o = Offer::plain(item);
+                    if close {
+                        o.insert.push('"');
+                        o.caret += 1;
+                    }
+                    o
+                };
+                Some((r.clone(), suggest(&text[r], &others, dir).into_iter().map(offer).collect()))
             })
             .or_else(|| {
                 let r = edit::fence_language_prefix(text, caret)?;
-                Some((r.clone(), rinee_core::highlight::language_suggestions(&text[r])))
+                Some((
+                    r.clone(),
+                    rinee_core::highlight::language_suggestions(&text[r]).into_iter().map(Offer::plain).collect(),
+                ))
             })
             .or_else(|| {
                 // Replaced, colon and all, by the emoji itself.
                 let r = edit::emoji_prefix(text, doc, caret)?;
-                Some((r.clone(), rinee_core::emoji::suggestions(&text[r.start + 1..r.end])))
+                Some((
+                    r.clone(),
+                    rinee_core::emoji::suggestions(&text[r.start + 1..r.end]).into_iter().map(Offer::plain).collect(),
+                ))
             })?;
-        let (range, items) = found;
-        if items.iter().any(|(l, _)| *l == text[range.clone()]) {
+        let (range, items): (_, Vec<Offer>) = found;
+        if items.iter().any(|o| o.label == text[range.clone()]) {
             return None;
         }
-        Some((range, items.into_iter().map(Offer::plain).collect()))
+        Some((range, items))
     }
 
     /// Lists the documents (or pictures) under `dir` for address

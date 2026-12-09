@@ -49,6 +49,9 @@ fn no_commands_in_a_link_destination_or_an_image_path() {
     assert_eq!(offered("[x](img/@ci‸.png)"), None);
     assert_eq!(offered("@img(\"img/@ci‸.png\")"), None, "the editor offers files there");
     assert_eq!(offered("A chart:\n\n@img(\"ch‸)"), None);
+    assert_eq!(offered("@img(\n  \"my pics/a‸"), None);
+    assert_eq!(offered("> @img(\n> \"a b‸"), None);
+    assert_eq!(offered("- @img(\"a b‸"), None);
     assert_eq!(offered("@img(\"a.png\",\n  caption=\"@ci‸"), Some(vec![]));
     assert_eq!(offered("[see @ci‸](u)").unwrap(), ["@cite"]);
 }

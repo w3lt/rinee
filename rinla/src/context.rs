@@ -228,19 +228,7 @@ fn in_string(text: &str, open: usize, start: usize) -> bool {
 /// pair up, or one is open.
 fn string_start(text: &str, open: usize, start: usize) -> Option<usize> {
     let from = text[..start].rfind('\n').map_or(0, |i| i + 1).max(open + 1);
-    let mut opened = None;
-    let mut b = text[from..start].bytes().enumerate();
-    while let Some((i, c)) = b.next() {
-        match c {
-            b'"' if opened.is_none() => opened = Some(from + i),
-            b'"' => opened = None,
-            b'\\' if opened.is_some() => {
-                b.next();
-            }
-            _ => {}
-        }
-    }
-    opened
+    args::open_string(&text[from..start]).map(|i| from + i)
 }
 
 /// Whether `caret` is in an image's path: the string right after the `(`

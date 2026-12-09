@@ -1651,15 +1651,17 @@ try {
   {
     await reloadApp({ disk: "A chart:\n\n@img" });
     await openFile("/docs/notes/plan.rin");
-    await evaluate(`window.__under = ["/docs/notes/ideas.rin"]; window.__images = ["/docs/notes/assets/chart.png", "/docs/notes/logo.svg"]`);
+    await evaluate(`window.__under = ["/docs/notes/ideas.rin"]; window.__images = ["/docs/notes/my shots/chart 1.png", "/docs/notes/logo.svg"]`);
     await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(14, 14)");
-    await type("(\"ch");
+    // A name with a space, which the string holds as it is; taking it
+    // closes the string.
+    await type("(\"my sh");
     await sleep(80);
     const shown = await evaluate("[...document.querySelectorAll('.completion li .completion-label')].map(l => l.textContent).join(' / ')");
     await key("Enter");
     const s = await state();
     await evaluate("window.__under = null; window.__images = null");
-    const ok = shown === "assets/chart.png" && s.text === "A chart:\n\n@img(\"assets/chart.png)";
+    const ok = shown === "my shots/chart 1.png" && s.text === "A chart:\n\n@img(\"my shots/chart 1.png\")" && s.sel[0] === 37;
     results.push(ok);
     console.log(ok ? "  ok  an image's path suggests the pictures nearby" : `FAIL  image paths (${shown} | ${JSON.stringify(s)})`);
   }
