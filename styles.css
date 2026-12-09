@@ -584,8 +584,14 @@ code.i {
   vertical-align: bottom;
   border-radius: 3px;
 }
-.b.figure {
+/* Centered in its column, as in the PDF; `cqw` sizes an image in percent
+   of the column. */
+.figure {
   text-align: center;
+  container-type: inline-size;
+}
+.nb.figure {
+  display: block;
 }
 .i.imgsrc {
   font-family: var(--font-mono);

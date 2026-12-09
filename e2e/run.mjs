@@ -988,7 +988,7 @@ try {
         if (cmd === "list_folder") return window.__folders?.[args.dir] ?? { folders: [], documents: window.__docs ?? [] };
         if (cmd === "drop_info") return window.__dropInfo ?? { text: null, copy: false };
         if (cmd === "image_src" && window.__imageSrc) return window.__imageSrc(args);
-        if (cmd === "image_src" && args.path === "shown.png") return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        if (cmd === "image_src" && args.path === "shown.png") return { src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", size: [1, 1] };
         if (cmd === "image_src") throw "unavailable";
         return null;
       } },
@@ -1197,6 +1197,13 @@ try {
   await test("a figure shows its number and caption under its image, markup kept", "@img(\"shown.png\", caption=@format(A *cat*))\n\nEnd‸", async () => {
     await expectEq("document.querySelector('.w.img .caption').innerHTML", "Figure 1: A <em>cat</em>");
   }, "@img(\"shown.png\", caption=@format(A *cat*))\n\nEnd‸");
+  await test("a figure set by its height is as wide as its shape makes it, and smaller as a whole to fit", "@img(\"shown.png\", height=\"1in\")\n\n@img(\"shown.png\", height=\"40in\")\n\nEnd‸", async () => {
+    const box = (i) => `(() => { const r = document.querySelectorAll('.w.img img')[${i}].getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)].join(); })()`;
+    await expectEq(box(0), "96,96");
+    const [w, h] = (await evaluate(box(1))).split(",").map(Number);
+    const column = await evaluate("Math.round(document.querySelectorAll('.b.figure')[1].getBoundingClientRect().width)");
+    if (!(w === h && w > 96 && w <= column)) throw new Error(`a 1:1 image 40in high: ${w}x${h}, column ${column}`);
+  }, "@img(\"shown.png\", height=\"1in\")\n\n@img(\"shown.png\", height=\"40in\")\n\nEnd‸");
   await test("clicking a figure edits its source", "@img(\"shown.png\", caption=\"Ảnh\")\n\nEnd‸", () => clickIn(".w.img img"), "@img(\"shown.png\", caption=\"Ảnh\"‸)\n\nEnd");
   await test("of adjacent rendered elements, the one clicked is edited", "$drawn$\n@img(\"shown.png\")\n$drawn$‸", async () => {
     await clickIn(".w.img img");
@@ -1402,7 +1409,7 @@ try {
       __asked.push(args.docPath);
       if (args.docPath !== "/old/a.rin") throw "unavailable";
       await new Promise(r => setTimeout(r, 400));
-      return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+      return { src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", size: [1, 1] };
     }`);
     await evaluate(`__listeners["open-file"][0]({ payload: "/old/a.rin" })`);
     await sleep(50);

@@ -41,6 +41,12 @@ pub fn can_draw(data: &[u8]) -> bool {
     image::read(data).is_some()
 }
 
+/// The size in pixels, wide then high, of the image in `data`, from its
+/// header: `None` unless it is a JPEG or PNG, as [`can_draw`] reads.
+pub fn image_size(data: &[u8]) -> Option<(u32, u32)> {
+    image::size(data)
+}
+
 /// `math` as SVG, set and drawn as in a PDF: in display style, or in a
 /// line of text. It is sized in `em`s of the text around it, sits on its
 /// baseline and takes its color. Its text is set in `font`, the document's

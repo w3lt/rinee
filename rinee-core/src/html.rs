@@ -21,6 +21,15 @@ use rinc::ast::*;
 
 /// Renderings the view gets from outside the core (the host loads images
 /// from disk).
+/// An image the webview can show.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Image {
+    /// A URL it loads.
+    pub src: String,
+    /// Its size in pixels, wide then high, if known.
+    pub size: Option<(u32, u32)>,
+}
+
 pub trait Resources {
     /// SVG markup for a formula, its source `math` parsed as `parsed`, if
     /// already available.
@@ -35,9 +44,14 @@ pub trait Resources {
         None
     }
 
-    /// A URL the webview can load for an image path, if available.
-    fn image_src(&self, _path: &str) -> Option<String> {
+    /// The image at `path`, as an image writes it, if available.
+    fn image(&self, _path: &str) -> Option<Image> {
         None
+    }
+
+    /// The body text's size in points, which `em` sizes are measured in.
+    fn em(&self) -> f32 {
+        crate::pdf::em(&Default::default())
     }
 
     /// How the citation starting at `start` reads in the citation style
@@ -393,7 +407,7 @@ impl Renderer<'_> {
         let num = self.res.number(b.span.start);
         // A figure's image, when drawn, with its caption under it.
         let image = match &b.kind {
-            BlockKind::Figure(f) if !self.active(&b.span) => self.res.image_src(&f.path),
+            BlockKind::Figure(f) if !self.active(&b.span) => self.res.image(&f.path),
             _ => None,
         };
         let extra = match (&b.kind, &num) {
@@ -583,18 +597,14 @@ impl Renderer<'_> {
     /// to show, its source.
     /// The figure `f` numbered `num`: its `image` drawn, if there is one,
     /// else its source.
-    fn figure(&mut self, f: &Figure, span: &Span, num: Option<&str>, image: Option<String>) {
-        if let Some(src) = image {
+    fn figure(&mut self, f: &Figure, span: &Span, num: Option<&str>, image: Option<Image>) {
+        if let Some(image) = image {
             // Before the closing `)`, or the `}` of its label.
             self.widget_open("span", "img", span, span.end - 1);
-            let style = f
-                .width
-                .as_ref()
-                .and_then(|w| css_length(&w.value))
-                .map(|w| format!(" style=\"width:{w}\""))
-                .unwrap_or_default();
+            let style = figure_style(f, image.size, self.res.em());
+            let style = if style.is_empty() { style } else { format!(" style=\"{style}\"") };
             let alt = f.caption.as_ref().map(Caption::plain_text).unwrap_or_default();
-            let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{style}>", escape(&src), escape(&alt));
+            let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{style}>", escape(&image.src), escape(&alt));
             self.figure_caption(f, num);
             self.out.push_str("</span>");
             return;
@@ -856,16 +866,39 @@ impl Renderer<'_> {
 
 /// A CSS length for a user width (`60%`, `300px`, `5cm`, or a bare number of
 /// pixels); `None` if invalid.
-pub(crate) fn css_length(v: &str) -> Option<String> {
-    let v = v.trim();
-    for unit in ["%", "px", "cm", "mm", "pt", "in", "em"] {
-        if let Some(n) = v.strip_suffix(unit)
-            && n.trim().parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.0)
-        {
-            return Some(format!("{}{unit}", n.trim()));
-        }
+/// The CSS that sizes figure `f`'s image, of `size` pixels if known, as
+/// the PDF does, `em` the PDF's: one length given keeps its shape, both
+/// set its box, `%` is of the column. The style sheet makes it no wider
+/// than the column, smaller as a whole, and the figure the container
+/// `cqw` measures.
+fn figure_style(f: &Figure, size: Option<(u32, u32)>, em: f32) -> String {
+    use rinpdf::doc::Length::{self, Percent, Points};
+    let length = |s: &Option<Size>| s.as_ref().and_then(|s| crate::pdf::length(&s.value, em));
+    let css = |l: Length| match l {
+        Points(p) => format!("{p}pt"),
+        Percent(p) => format!("{p}cqw"),
+    };
+    match (length(&f.width), length(&f.height)) {
+        (Some(w), Some(h)) => match (w, h) {
+            // Of one unit, its shape is known, and kept as it is made smaller.
+            (Points(a), Points(b)) | (Percent(a), Percent(b)) => format!("width:{};aspect-ratio:{}", css(w), a / b),
+            _ => format!("width:{};height:{}", css(w), css(h)),
+        },
+        (Some(w), None) => format!("width:{}", css(w)),
+        (None, Some(h)) => match size {
+            // As wide as its shape makes it at that height.
+            Some((pw, ph)) => {
+                let r = pw as f32 / ph as f32;
+                let w = match h {
+                    Points(p) => Points(p * r),
+                    Percent(p) => Percent(p * r),
+                };
+                format!("width:{}", css(w))
+            }
+            None => format!("height:{}", css(h)),
+        },
+        (None, None) => String::new(),
     }
-    v.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0).map(|n| format!("{n}px"))
 }
 
 /// Keeps only characters safe in a class name.
@@ -995,8 +1028,9 @@ mod tests {
         fn math_svg(&self, _: &str, _: &rinc::math::Parsed, _: bool) -> Option<String> {
             Some("<svg></svg>".into())
         }
-        fn image_src(&self, url: &str) -> Option<String> {
-            Some(format!("asset://{url}"))
+        fn image(&self, path: &str) -> Option<Image> {
+            // A PNG twice as wide as high; the size of others unknown.
+            Some(Image { src: format!("asset://{path}"), size: path.ends_with(".png").then_some((2, 1)) })
         }
         fn number(&self, start: usize) -> Option<String> {
             Some(format!("N{start}"))
@@ -1127,6 +1161,35 @@ mod tests {
         assert!(html.contains("<span class=\"caption\" data-num=\"N35\">"));
         assert!(html.contains("<div class=\"b mathblock\" data-num=\"N58\" spellcheck=\"false\">"));
         assert!(html.contains("<span class=\"chead untitled\" data-name=\"N72\">"));
+    }
+
+    #[test]
+    fn figures_are_sized_as_the_pdf_sizes_them() {
+        let style = |path: &str, args: &str| {
+            let src = format!("@img(\"{path}\"{args})\n\nx");
+            let html: String = render(&src, rinc::analyze(src.as_str()).document(), src.len()..src.len(), &All)
+                .into_iter()
+                .map(|b| b.html)
+                .collect();
+            let img = &html[html.find("<img ").unwrap_or_else(|| panic!("{html}"))..];
+            img.find("style=\"").map(|i| img[i + 7..][..img[i + 7..].find('"').unwrap()].to_owned())
+        };
+        let png = |args: &str| style("a.png", args);
+        // At its own size, made smaller to fit the column, as the CSS has it.
+        assert_eq!(png(""), None);
+        // One length keeps its shape; `%` is of the column, `em` the PDF's.
+        assert_eq!(png(", width=\"50%\"").as_deref(), Some("width:50cqw"));
+        assert_eq!(png(", width=\"2em\"").as_deref(), Some("width:22pt"));
+        assert_eq!(png(", height=\"1in\"").as_deref(), Some("width:144pt"));
+        assert_eq!(png(", height=\"50%\"").as_deref(), Some("width:100cqw"));
+        // Both set its box, made smaller as a whole.
+        assert_eq!(png(", width=\"1in\", height=\"2in\"").as_deref(), Some("width:72pt;aspect-ratio:0.5"));
+        assert_eq!(png(", width=\"50%\", height=\"25%\"").as_deref(), Some("width:50cqw;aspect-ratio:2"));
+        assert_eq!(png(", width=\"50%\", height=\"1in\"").as_deref(), Some("width:50cqw;height:72pt"));
+        // Its height alone, of an image of no known size.
+        assert_eq!(style("a.svg", ", height=\"1in\"").as_deref(), Some("height:72pt"));
+        // No size: none the PDF reads.
+        assert_eq!(png(", width=\"96\", height=\"x\""), None);
     }
 
     #[test]

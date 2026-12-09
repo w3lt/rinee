@@ -399,15 +399,24 @@ pub fn document_folder(doc_path: Option<&str>) -> Option<&Path> {
     doc_path.map(Path::new).and_then(Path::parent).filter(|p| !p.as_os_str().is_empty())
 }
 
-/// A data URL the webview can display for the image file of the
-/// document's own at `path`, as the image writes it; images from the web
-/// are not fetched. A document not saved yet has no files of its own.
-pub fn image_src(doc_path: Option<&str>, path: &str) -> Result<String, String> {
+/// An image as the webview shows it.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ImageSrc {
+    /// A data URL of its file.
+    pub src: String,
+    /// Its size in pixels, wide then high, for one the PDF draws.
+    pub size: Option<(u32, u32)>,
+}
+
+/// The image file of the document's own at `path`, as the image writes
+/// it, for the webview to display; images from the web are not fetched. A
+/// document not saved yet has no files of its own.
+pub fn image_src(doc_path: Option<&str>, path: &str) -> Result<ImageSrc, String> {
     let root = document_folder(doc_path).ok_or_else(|| format!("{path}: save the document to show its images"))?;
     // Its type by the name the document gives it, which a link keeps.
     let mime = mime_for(Path::new(path)).ok_or_else(|| format!("{path} is not a supported image"))?;
-    let path = own_file(root, path)?;
-    Ok(format!("data:{mime};base64,{}", base64(&read_image(&path)?)))
+    let bytes = read_image(&own_file(root, path)?)?;
+    Ok(ImageSrc { src: format!("data:{mime};base64,{}", base64(&bytes)), size: rinee_core::pdf::image_size(&bytes) })
 }
 
 /// The bytes of the image file `path`, read no further than
@@ -1102,8 +1111,12 @@ mod tests {
         let d = temp_dir("img");
         fs::write(d.join("my pic.svg"), "<svg/>").unwrap();
         let doc = d.join("doc.rin");
-        let src = image_src(doc.to_str(), "my pic.svg").unwrap();
-        assert!(src.starts_with("data:image/svg+xml;base64,"));
+        let shown = image_src(doc.to_str(), "my pic.svg").unwrap();
+        assert!(shown.src.starts_with("data:image/svg+xml;base64,"));
+        assert_eq!(shown.size, None, "not one the PDF draws");
+        // A JPEG's header: SOI, then SOF0 of 8 bits, 3 high and 2 wide.
+        fs::write(d.join("a.jpg"), [0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0, 3, 0, 2, 3]).unwrap();
+        assert_eq!(image_src(doc.to_str(), "a.jpg").unwrap().size, Some((2, 3)));
         let missing = image_src(doc.to_str(), "missing.png").unwrap_err();
         assert!(missing.ends_with("missing.png was not found"), "{missing}");
         // A path is the file's name as written: nothing in it is decoded.
@@ -1168,7 +1181,7 @@ mod tests {
         // A link in the folder shows as the type its name says.
         fs::write(root.join("assets/blob"), "png bytes").unwrap();
         std::os::unix::fs::symlink("assets/blob", root.join("photo.png")).unwrap();
-        let src = image_src(root.join("a.rin").to_str(), "photo.png").unwrap();
+        let src = image_src(root.join("a.rin").to_str(), "photo.png").unwrap().src;
         assert!(src.starts_with("data:image/png;base64,"), "{src}");
         // Refused by what the link says, before anything it names is touched.
         std::os::unix::fs::symlink("//host/share/a.png", root.join("share.png")).unwrap();

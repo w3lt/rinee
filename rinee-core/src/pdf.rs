@@ -182,7 +182,7 @@ fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document,
     let slugs = analysis.semantics().anchors().iter().map(|a| (a.at, a.slug.clone())).collect();
     let quotes = Quotes::for_lang(fm.and_then(|f| f.get("lang")).unwrap_or(""));
     let quoter = RefCell::new(Quoter::new(quotes));
-    let em = em(analysis);
+    let em = em(analysis.semantics().settings());
     let diagnostics = RefCell::default();
     let bibliography = crate::cite::bibliography(analysis);
     let depth = cell::Cell::new(0);
@@ -268,8 +268,14 @@ fn tinted(color: [u8; 3], percent: u8) -> [u8; 3] {
 }
 
 /// The body text's size in points, which `em` sizes are measured in.
-pub(crate) fn em(analysis: &Analysis) -> f32 {
-    analysis.semantics().settings().font_size.unwrap_or(11.0)
+pub fn em(settings: &rinc::front_matter::Settings) -> f32 {
+    settings.font_size.unwrap_or(11.0)
+}
+
+/// The size in pixels, wide then high, of an image the PDF can draw, from
+/// its header alone.
+pub fn image_size(data: &[u8]) -> Option<(u32, u32)> {
+    rinpdf::image_size(data)
 }
 
 /// An image's `width` or `height`: a number and its unit, `%` of the

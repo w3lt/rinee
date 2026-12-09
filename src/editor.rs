@@ -18,7 +18,7 @@ use rinee_core::session::{
     Version,
 };
 use rinee_core::{outline, refs};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -137,9 +137,9 @@ fn math_bytes(math: &HashMap<MathKey, Res>) -> usize {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Res {
+enum Res<T = String> {
     Pending,
-    Ready(String),
+    Ready(T),
     /// Why it failed.
     Failed(String),
 }
@@ -210,7 +210,7 @@ pub struct Editor {
     /// once a revision, so the formulas shown, typeset again, can't make
     /// them be let go again.
     math_freed: Option<rinee_core::session::Version>,
-    images: HashMap<ImageKey, Res>,
+    images: HashMap<ImageKey, Res<html::Image>>,
     /// The generations of the data rendered pieces read (its `context` is
     /// set when a piece is keyed).
     inputs: Inputs,
@@ -1147,8 +1147,15 @@ impl Editor {
                     doc_path: Option<&'a str>,
                     path: &'a str,
                 }
-                let r: Result<String, String> =
+                /// What the backend shows of an image.
+                #[derive(Deserialize)]
+                struct Shown {
+                    src: String,
+                    size: Option<(u32, u32)>,
+                }
+                let r: Result<Shown, String> =
                     tauri::invoke("image_src", &Args { doc_path: doc_path.as_deref(), path: &key.1 }).await;
+                let r = r.map(|Shown { src, size }| html::Image { src, size });
                 if let Some(ed) = me.upgrade() {
                     let mut ed = ed.borrow_mut();
                     if key.0 != ed.session.resources().id() {
@@ -1942,7 +1949,7 @@ struct Lookup<'a> {
     math_font: Option<String>,
     /// The resource context.
     context: u64,
-    images: &'a HashMap<ImageKey, Res>,
+    images: &'a HashMap<ImageKey, Res<html::Image>>,
     numbering: &'a refs::Numbering,
     bibliography: &'a rinee_core::cite::Bibliography,
     semantics: &'a rinee_core::rinc::semantics::Semantics,
@@ -1964,6 +1971,10 @@ impl Resources for Lookup<'_> {
 
     fn number(&self, start: usize) -> Option<String> {
         self.numbering.blocks.get(&start).cloned()
+    }
+
+    fn em(&self) -> f32 {
+        rinee_core::pdf::em(self.semantics.settings())
     }
 
     fn has_anchor(&self, anchor: &str) -> bool {
@@ -2010,14 +2021,14 @@ impl Resources for Lookup<'_> {
     /// The document's own images, from the backend, and `data:` URLs as
     /// they are. Images from the web aren't fetched, nor files outside the
     /// document's folder: the check reports them.
-    fn image_src(&self, path: &str) -> Option<String> {
+    fn image(&self, path: &str) -> Option<html::Image> {
         if path.starts_with("data:") {
-            return Some(path.to_owned());
+            return Some(html::Image { src: path.to_owned(), size: None });
         }
         rinee_core::rin::own_image_path(path)?;
         let key = (self.context, path.to_owned());
         match self.images.get(&key) {
-            Some(Res::Ready(src)) => Some(src.clone()),
+            Some(Res::Ready(image)) => Some(image.clone()),
             Some(_) => None,
             None => {
                 self.missing_images.borrow_mut().push(key);
