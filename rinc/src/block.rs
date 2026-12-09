@@ -332,12 +332,25 @@ impl<'a> Parser<'a> {
     /// The arguments of `command`, which starts line `i`, to the `)` that
     /// closes them, on lines up to a blank one.
     fn line_call(&self, lines: &[Line<'a>], i: usize, command: &Command) -> LineCall {
-        let last = (i..lines.len()).find(|&j| lines[j].is_blank()).unwrap_or(lines.len());
-        let segments: Vec<Span> = lines[i..last].iter().map(|l| l.start..l.end()).collect();
-        let text = segments.iter().map(|s| &self.src[s.clone()]).collect::<Vec<_>>().join("\n");
-        let map = inline::Mapper::new(&segments);
         let open = 1 + command.name.len();
-        let parsed = crate::args::parse(&text, open, false);
+        // Its lines, up to a blank one: read twice as many each time, until
+        // they close the call or none is left. Reading stops at the `)`, so
+        // lines after it change nothing, and a call is read in time of its
+        // own length.
+        let held = |j: usize| j < lines.len() && !lines[j].is_blank();
+        let mut last = i + 1;
+        let (text, map, parsed) = loop {
+            let segments: Vec<Span> = lines[i..last].iter().map(|l| l.start..l.end()).collect();
+            let text = segments.iter().map(|s| &self.src[s.clone()]).collect::<Vec<_>>().join("\n");
+            let parsed = crate::args::parse(&text, open, false);
+            if parsed.end.is_some() || !held(last) {
+                break (text, inline::Mapper::new(&segments), parsed);
+            }
+            let more = 2 * (last - i);
+            while last < i + more && held(last) {
+                last += 1;
+            }
+        };
         let report = |d: Diagnostic| self.report(Diagnostic { span: map.span(&d.span), ..d });
         parsed.diagnostics.into_iter().for_each(report);
         let opening = lines[i].start..lines[i].start + open + 1;
@@ -1117,6 +1130,17 @@ mod tests {
     }
 
     #[test]
+    fn figures_one_after_another_are_each_read_alone() {
+        // Each read every line after it, up to a blank one.
+        let n = 30_000;
+        let src = "@img(\"a.png\")\n".repeat(n);
+        let t = std::time::Instant::now();
+        let a = crate::analyze(src.as_str());
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
+        assert_eq!((a.document().blocks.len(), a.diagnostics().len()), (n, 0));
+    }
+
+    #[test]
     fn figures_stand_wherever_a_block_may() {
         let src = "- @img(\"a.png\") {#a}\n\n> @img(\"b.png\",\n> caption=\"B\")\n\nText\n@img(\"c.png\")";
         let (doc, diagnostics) = parse(src);
@@ -1149,6 +1173,7 @@ mod tests {
             ("@img(\"a.png\", caption=@format(See @ref(x)))", &[("@ref(x)", "a caption refers to nothing")]),
             ("@img(\"a.png\"){#a}", &[("{#a}", "after an `@img(…)`, only a label may follow")]),
             ("@img(\"a.png\") and more", &[("and more", "after an `@img(…)`, only a label may follow")]),
+            ("@img(\"a.png\") { #a}", &[("{ #a}", "after an `@img(…)`, only a label may follow")]),
             ("@img(\"a.png\",\n\nnext", &[("@img(", "`@img(` isn't closed")]),
         ];
         for (src, expected) in cases {

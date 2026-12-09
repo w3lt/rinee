@@ -153,7 +153,7 @@ pub fn unescape(s: &str) -> String {
 pub(crate) fn braced_label(v: &str, i: usize) -> Option<(String, usize)> {
     let rest = v.get(i..)?.strip_prefix('{')?;
     let end = rest.find(['}', '\n']).filter(|&e| rest.as_bytes()[e] == b'}')?;
-    let label = rest[..end].trim().strip_prefix('#')?;
+    let label = rest[..end].strip_prefix('#')?;
     (!label.is_empty() && label.bytes().all(is_label_byte)).then(|| (label.to_owned(), i + end + 2))
 }
 
@@ -475,7 +475,12 @@ impl Parser<'_> {
         };
         let Tok::BracketOpen { span: open, .. } = &self.toks[o] else { unreachable!() };
         let open = open.clone();
-        let Some((url, title, end)) = destination(self.v, i + 1).filter(|_| active) else {
+        let dest = destination(self.v, i + 1);
+        let Some((url, title, end)) = dest.clone().filter(|_| active) else {
+            // A link here can't be, as one holds it; Markdown's image is told.
+            if let (Some((url, _, end)), Some(bang)) = (dest, self.markdown_image(o, open.start)) {
+                self.markdown_image_error(bang..end, &url, "");
+            }
             self.toks[o] = Tok::Text(open);
             self.text(i..i + 1);
             return i + 1;
@@ -488,19 +493,24 @@ impl Parser<'_> {
         let children = to_inlines(self.toks.drain(o + 1..).collect(), self.v);
         self.toks.pop();
         if let Some(bang) = self.markdown_image(o, open.start) {
-            let caption = plain_text(&children);
-            let call = match caption.trim() {
-                "" => format!("@img({})", crate::args::quoted(&url)),
-                c => format!("@img({}, caption={})", crate::args::quoted(&url), crate::args::quoted(c)),
-            };
-            self.diagnostics.push(
-                Diagnostic::error(bang..end, "Rin writes an image as `@img(…)`, on a line of its own")
-                    .help(format!("write `{call}`; `\\!` writes an exclamation mark before a link")),
-            );
+            self.markdown_image_error(bang..end, &url, &plain_text(&children));
         }
         self.closed_over = self.brackets.len();
         self.node(InlineKind::Link { url, title, children }, open.start..end);
         end
+    }
+
+    /// The error Markdown's image `at` gets, of `url`, its text `caption`:
+    /// how Rin writes it.
+    fn markdown_image_error(&mut self, at: Span, url: &str, caption: &str) {
+        let call = match caption.trim() {
+            "" => format!("@img({})", crate::args::quoted(url)),
+            c => format!("@img({}, caption={})", crate::args::quoted(url), crate::args::quoted(c)),
+        };
+        self.diagnostics.push(
+            Diagnostic::error(at, "Rin writes an image as `@img(…)`, on a line of its own")
+                .help(format!("write `{call}`; `\\!` writes an exclamation mark before a link")),
+        );
     }
 
     /// Where the `!` is that makes the link whose `[` is `toks[o]`, at
@@ -954,6 +964,14 @@ mod tests {
         assert_eq!(help("Wow![a](b) \\![c](d)"), []);
         // Nor is a letter of more than a byte.
         assert_eq!(help("ï[a](b)"), []);
+        // One holding a link, which no link may, is told too.
+        assert_eq!(
+            help("![a [b](c)](d.png)"),
+            [(
+                "![a [b](c)](d.png)",
+                "write `@img(\"d.png\")`; `\\!` writes an exclamation mark before a link".to_owned()
+            )]
+        );
     }
 
     #[test]
@@ -1059,8 +1077,8 @@ mod tests {
     #[test]
     fn braced_labels() {
         assert_eq!(braced_label("x {#a-1}", 2), Some(("a-1".into(), 8)));
-        assert_eq!(braced_label("{ #a }", 0), Some(("a".into(), 6)));
-        for no in ["{#}", "{#a k=v}", "{k=v}", "{#a #b}", "{#a", "{#a\n}"] {
+        // Written one way: no space in the braces.
+        for no in ["{#}", "{ #a}", "{#a }", "{#a k=v}", "{k=v}", "{#a #b}", "{#a", "{#a\n}"] {
             assert_eq!(braced_label(no, 0), None, "{no}");
         }
     }
