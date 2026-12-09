@@ -36,7 +36,7 @@ pub trait Resources {
     }
 
     /// A URL the webview can load for an image path, if available.
-    fn image_src(&self, _url: &str) -> Option<String> {
+    fn image_src(&self, _path: &str) -> Option<String> {
         None
     }
 

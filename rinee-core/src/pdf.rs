@@ -388,7 +388,7 @@ impl Lower<'_> {
                 };
                 // Only a figure the document check passes is read: a PNG or
                 // JPEG of the document's own.
-                let wanted = diagnostics::figure_is_drawable(&path) && crate::rin::own_path(&path).is_some();
+                let wanted = diagnostics::figure_is_drawable(&path) && crate::rin::own_image_path(&path).is_some();
                 let image = if wanted { self.res.image(&path) } else { None };
                 let problem = match &image {
                     None => Some(format!("can't read the image `{path}`")),
@@ -698,14 +698,14 @@ mod tests {
             }
         }
         let asked = Asked(RefCell::default());
-        let src = ["/dev/zero", "../x.png", "c:x.png", "d.gif", "https://e/e.png", "f.png"]
+        let src = ["/dev/zero", "../x.png", "c:x.png", "d.gif", "https://e/e.png", "my f%20.png"]
             .map(|p| format!("@img(\"{p}\")\n\n"))
             .concat();
         let src = src.as_str();
         let d = to_pdf_with(&rinc::analyze(src), &asked).unwrap_err();
-        assert_eq!(asked.0.into_inner(), ["f.png"]);
+        assert_eq!(asked.0.into_inner(), ["my f%20.png"], "as written");
         let unread = d.iter().filter(|d| d.message.starts_with("can't read")).map(|d| &src[d.span.clone()]);
-        assert_eq!(unread.collect::<Vec<_>>(), ["\"f.png\""]);
+        assert_eq!(unread.collect::<Vec<_>>(), ["\"my f%20.png\""]);
     }
 
     #[test]

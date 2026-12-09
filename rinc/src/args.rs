@@ -26,15 +26,19 @@ use crate::{Diagnostic, MAX_NESTING};
 /// `s` as a string argument reads it: in quotes, with `\"` and `\\` for
 /// its quotes and backslashes.
 pub fn quoted(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
+    format!("\"{}\"", escaped(s))
+}
+
+/// `s` as it is written in a string argument, between its quotes: its
+/// quotes and backslashes escaped.
+pub fn escaped(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if matches!(c, '"' | '\\') {
             out.push('\\');
         }
         out.push(c);
     }
-    out.push('"');
     out
 }
 

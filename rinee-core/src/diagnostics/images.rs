@@ -26,7 +26,7 @@ pub(super) fn check(doc: &Document, em: f32, out: &mut Vec<Diagnostic>) {
                 Diagnostic::error(at, "rinee doesn't fetch images from the web")
                     .help("save the image beside the document and give its path"),
             );
-        } else if crate::rin::own_path(url).is_none() {
+        } else if crate::rin::own_image_path(url).is_none() {
             out.push(
                 Diagnostic::error(at, "an image is a file in the document's folder")
                     .help("give its path from the document, as `assets/photo.png`: no `/` first, `..` or `:`"),
@@ -98,6 +98,8 @@ mod tests {
             [outside; 3]
         );
         assert!(found("@img(\"assets/a.png\")").is_empty());
+        // Its path is the file's name as written: `%2E` is no dot.
+        assert!(found("@img(\"%2E%2E/a.png\")").is_empty());
         // One without a path is the compiler's to report, once.
         assert_eq!(found("@img()"), ["an image starts with its path"]);
     }

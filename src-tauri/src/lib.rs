@@ -249,8 +249,8 @@ async fn print_pdf<R: Runtime>(
 }
 
 #[tauri::command]
-async fn image_src(doc_path: Option<String>, url: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || files::image_src(doc_path.as_deref(), &url))
+async fn image_src(doc_path: Option<String>, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || files::image_src(doc_path.as_deref(), &path))
         .await
         .map_err(|e| e.to_string())?
 }

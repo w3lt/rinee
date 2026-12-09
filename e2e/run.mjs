@@ -988,7 +988,7 @@ try {
         if (cmd === "list_folder") return window.__folders?.[args.dir] ?? { folders: [], documents: window.__docs ?? [] };
         if (cmd === "drop_info") return window.__dropInfo ?? { text: null, copy: false };
         if (cmd === "image_src" && window.__imageSrc) return window.__imageSrc(args);
-        if (cmd === "image_src" && args.url === "shown.png") return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        if (cmd === "image_src" && args.path === "shown.png") return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
         if (cmd === "image_src") throw "unavailable";
         return null;
       } },
@@ -1038,7 +1038,7 @@ try {
     await expectEq(calls("write_file", "save_image", "keep_assets"), "write_file,save_image,keep_assets");
     // Linked, the copy is no longer one to take back.
     await expectEq("JSON.stringify(__args.keep_assets.paths)", JSON.stringify(["assets/shot 1.png"]));
-  }, "one two\n\n@img(\"assets/shot%201.png\")|\n\nthree");
+  }, "one two\n\n@img(\"assets/shot 1.png\")|\n\nthree");
   await test("a dropped image is linked where it lands", "first\n\nsecond", async () => {
     await evaluate(`(() => {
       const r = document.querySelector(".editor .b").getBoundingClientRect();

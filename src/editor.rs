@@ -195,7 +195,7 @@ struct Inputs {
 /// matter names, and the resource context that font is found in.
 type MathKey = (String, bool, Option<String>, u64);
 
-/// An image: the resource context, and its address.
+/// An image: the resource context, and its path.
 type ImageKey = (u64, String);
 
 pub struct Editor {
@@ -317,7 +317,7 @@ impl Editor {
         if paths.is_empty() {
             return;
         }
-        let link = |p: &String| format!("@img({})", rinee_core::rinc::args::quoted(&rinee_core::rin::address(p)));
+        let link = |p: &String| format!("@img({})", rinee_core::rinc::args::quoted(p));
         let text = paths.iter().map(link).collect::<Vec<_>>().join("\n\n");
         self.apply(edit::insert_block(&self.state(), &text));
         self.after_edit();
@@ -1145,10 +1145,10 @@ impl Editor {
                 #[serde(rename_all = "camelCase")]
                 struct Args<'a> {
                     doc_path: Option<&'a str>,
-                    url: &'a str,
+                    path: &'a str,
                 }
                 let r: Result<String, String> =
-                    tauri::invoke("image_src", &Args { doc_path: doc_path.as_deref(), url: &key.1 }).await;
+                    tauri::invoke("image_src", &Args { doc_path: doc_path.as_deref(), path: &key.1 }).await;
                 if let Some(ed) = me.upgrade() {
                     let mut ed = ed.borrow_mut();
                     if key.0 != ed.session.resources().id() {
@@ -1334,7 +1334,12 @@ impl Editor {
                     return None;
                 }
                 let others: Vec<String> = paths.iter().filter(|p| Some(p.as_str()) != self.path()).cloned().collect();
-                Some((r.clone(), rinee_core::quick_open::link_suggestions(&text[r], &others, dir)))
+                let suggest = if images {
+                    rinee_core::quick_open::image_suggestions
+                } else {
+                    rinee_core::quick_open::link_suggestions
+                };
+                Some((r.clone(), suggest(&text[r], &others, dir)))
             })
             .or_else(|| {
                 let r = edit::fence_language_prefix(text, caret)?;
@@ -2005,12 +2010,12 @@ impl Resources for Lookup<'_> {
     /// The document's own images, from the backend, and `data:` URLs as
     /// they are. Images from the web aren't fetched, nor files outside the
     /// document's folder: the check reports them.
-    fn image_src(&self, url: &str) -> Option<String> {
-        if url.starts_with("data:") {
-            return Some(url.to_owned());
+    fn image_src(&self, path: &str) -> Option<String> {
+        if path.starts_with("data:") {
+            return Some(path.to_owned());
         }
-        rinee_core::rin::own_path(url)?;
-        let key = (self.context, url.to_owned());
+        rinee_core::rin::own_image_path(path)?;
+        let key = (self.context, path.to_owned());
         match self.images.get(&key) {
             Some(Res::Ready(src)) => Some(src.clone()),
             Some(_) => None,

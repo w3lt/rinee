@@ -114,7 +114,7 @@ fn images() {
     let dir = temp_dir("img");
     std::fs::write(dir.join("a.svg"), "<svg/>").unwrap();
     let doc = dir.join("doc.rin").to_string_lossy().into_owned();
-    let src = call(&w, "image_src", json!({ "docPath": doc, "url": "a.svg" })).unwrap();
+    let src = call(&w, "image_src", json!({ "docPath": doc, "path": "a.svg" })).unwrap();
     assert!(src.as_str().unwrap().starts_with("data:image/svg+xml;base64,"));
     std::fs::remove_dir_all(dir).ok();
 }
