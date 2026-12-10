@@ -1,0 +1,804 @@
+//! A data chart, laid out once and drawn twice, as vectors in a PDF page
+//! and as SVG for the editor, from the same paths and text.
+//!
+//! Values are `f64`s, any finite one, from the largest to the smallest
+//! subnormal: the axis is worked out on values scaled to a few units, and
+//! nothing it draws is ever a product of two values, so no length
+//! overflows or is not a number.
+
+use crate::doc::{Chart, Length, Mark, Plot};
+use crate::font::{Font, Fonts};
+
+/// How high a chart is for its width, unless it is given both.
+const ASPECT: f32 = 0.6;
+/// Chart text is this much of the body text's size.
+const TEXT: f32 = 0.8;
+/// How many steps the y axis aims for.
+const STEPS: f64 = 5.0;
+
+/// The colors series and slices take in turn, before generated ones. They
+/// read on a white page and on the editor's dark theme alike: each is far
+/// enough from its neighbors with any color vision, and has 3:1 contrast on
+/// both.
+const PALETTE: [[u8; 3]; 8] = [
+    [0x2a, 0x7f, 0xe0],
+    [0xe8, 0x69, 0x2a],
+    [0x00, 0xa8, 0x88],
+    [0xc4, 0x86, 0x00],
+    [0xe2, 0x63, 0x9b],
+    [0x1e, 0x9a, 0x33],
+    [0x7b, 0x62, 0xe8],
+    [0xe5, 0x48, 0x4d],
+];
+
+/// The `n`th color of the sequence, from 0: the palette's, then colors
+/// a golden angle apart in hue, in turn at three lightnesses.
+pub(crate) fn color(n: usize) -> [u8; 3] {
+    if let Some(c) = PALETTE.get(n) {
+        return *c;
+    }
+    let i = n - PALETTE.len();
+    // Exact in f64 for any count a chart can have.
+    let hue = (15.0 + i as f64 * 137.507_764).rem_euclid(360.0);
+    let light = [0.45, 0.58, 0.36][i % 3];
+    hsl(hue, 0.65, light)
+}
+
+fn hsl(hue: f64, s: f64, l: f64) -> [u8; 3] {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let h = hue / 60.0;
+    let x = c * (1.0 - (h.rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match h as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    [r, g, b].map(|v| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
+/// What a part of the chart is drawn in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Ink {
+    /// The text's color: black on the page, the editor's text color in it.
+    Text,
+    /// Faint lines behind the marks.
+    Grid,
+    Color([u8; 3]),
+}
+
+/// A piece of a path, in points, down from the drawing's top left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Seg {
+    Move(f32, f32),
+    Line(f32, f32),
+    /// A cubic Bézier curve: two control points, then where it ends.
+    Curve([f32; 6]),
+    Close,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Item {
+    Fill(Vec<Seg>, Ink),
+    /// A path's line, so many points wide, with round joins and ends.
+    Stroke(Vec<Seg>, f32, Ink),
+    /// Text in the text's color, starting at `x` on its baseline at `y`,
+    /// in the body font; turned to read upwards if `up`.
+    Text {
+        x: f32,
+        y: f32,
+        size: f32,
+        text: String,
+        up: bool,
+    },
+}
+
+/// A chart laid out: its size, in points, and what it draws, in order.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Drawing {
+    pub width: f32,
+    pub height: f32,
+    pub items: Vec<Item>,
+}
+
+/// The size, in points, `chart` takes in a page `page` points large with
+/// text `body` points high: its own, or the column's width and 3/5 of it,
+/// no wider than the column, no higher than a page's text.
+pub(crate) fn size(chart: &Chart, page: (f32, f32), body: f32) -> (f32, f32) {
+    let column = f64::from(page.0 - 2.0 * crate::layout::MARGIN_X).max(0.0);
+    let length = |l: Option<Length>| {
+        let l = match l? {
+            Length::Points(p) => f64::from(p),
+            Length::Percent(p) => f64::from(p) / 100.0 * column,
+        };
+        (l.is_finite() && l > 0.0).then_some(l)
+    };
+    let ratio = f64::from(ASPECT);
+    let (w, h) = match (length(chart.width), length(chart.height)) {
+        (Some(w), Some(h)) => (w, h),
+        (Some(w), None) => (w, w * ratio),
+        (None, Some(h)) => (h / ratio, h),
+        (None, None) => (column, column * ratio),
+    };
+    let room = f64::from(crate::layout::room(page, body)).max(0.0);
+    let scale = (column / w).min(room / h).min(1.0);
+    ((w * scale) as f32, (h * scale) as f32)
+}
+
+/// `plot` laid out in `width` by `height` points, its text in the body
+/// font of `fonts`, `body` points high.
+pub(crate) fn lay_out(fonts: &Fonts, plot: &Plot, width: f32, height: f32, body: f32) -> Drawing {
+    let mut d = Drawer { fonts, t: body * TEXT, width, height, items: Vec::new() };
+    match plot {
+        Plot::Cartesian { categories, series, xlabel, ylabel } => {
+            d.cartesian(categories, series, xlabel.as_deref(), ylabel.as_deref());
+        }
+        Plot::Pie { categories, values } => d.pie(categories, values),
+    }
+    Drawing { width, height, items: d.items }
+}
+
+/// How wide `text` is in the body font of `fonts`, `size` points high, set
+/// as a PDF sets it: in runs, each in the font that has its characters.
+pub(crate) fn text_width(fonts: &Fonts, text: &str, size: f32) -> f32 {
+    fonts.segments(Font::Regular, text).into_iter().map(|(t, f)| fonts.width(f, t, size)).sum()
+}
+
+struct Drawer<'f> {
+    fonts: &'f Fonts,
+    /// The size of the chart's text.
+    t: f32,
+    width: f32,
+    height: f32,
+    items: Vec<Item>,
+}
+
+/// A legend entry's mark: a bar's square or a line's stroke.
+type Key = (Mark, [u8; 3]);
+
+impl Drawer<'_> {
+    fn pad(&self) -> f32 {
+        0.5 * self.t
+    }
+
+    fn line_height(&self) -> f32 {
+        1.25 * self.t
+    }
+
+    fn cartesian(
+        &mut self,
+        categories: &[String],
+        series: &[crate::doc::Series],
+        xlabel: Option<&str>,
+        ylabel: Option<&str>,
+    ) {
+        let (t, pad, lh) = (self.t, self.pad(), self.line_height());
+        // The nth series without a color of its own takes the nth color.
+        let mut next = 0;
+        let colors: Vec<[u8; 3]> = series
+            .iter()
+            .map(|s| {
+                s.color.unwrap_or_else(|| {
+                    next += 1;
+                    color(next - 1)
+                })
+            })
+            .collect();
+        let legend_height = if series.len() >= 2 {
+            let entries = series.iter().zip(&colors).map(|(s, c)| ((s.mark, *c), s.label.as_str())).collect();
+            self.legend(entries) + 0.5 * t
+        } else {
+            0.0
+        };
+        let axis = Axis::new(series.iter().flat_map(|s| s.values.iter().flatten().copied()));
+        let ticks: Vec<(f64, String)> = axis.ticks().collect();
+        let tick_width = ticks.iter().map(|(_, s)| self.width_of(s)).fold(0.0, f32::max);
+        let left = pad + if ylabel.is_some() { lh } else { 0.0 } + tick_width + 0.4 * t;
+        let right = self.width - pad;
+        let top = pad + 0.5 * t;
+        // Under the plot, a gap, the categories' names and the x axis' title.
+        let gap = 0.3 * t;
+        let bottom = self.height - pad - legend_height - if xlabel.is_some() { lh } else { 0.0 } - lh - gap;
+        let (plot_w, plot_h) = ((right - left).max(0.0), (bottom - top).max(0.0));
+        let y = |fraction: f64| top + plot_h * (1.0 - fraction as f32);
+        for (at, label) in &ticks {
+            let ty = y(*at);
+            self.items.push(Item::Stroke(vec![Seg::Move(left, ty), Seg::Line(left + plot_w, ty)], 0.5, Ink::Grid));
+            let x = left - 0.4 * t - self.width_of(label);
+            self.text(x, ty + 0.35 * t, label, false);
+        }
+        let n = categories.len();
+        let slot = if n == 0 { 0.0 } else { plot_w / n as f32 };
+        let zero = y(axis.at(0.0));
+        // Bars stand side by side in 4/5 of their slot, a little apart.
+        let bars: Vec<usize> = (0..series.len()).filter(|&i| series[i].mark == Mark::Bar).collect();
+        let bar = if bars.is_empty() { 0.0 } else { slot * 0.8 / bars.len() as f32 };
+        let inset = (bar * 0.1).min(0.5);
+        for (j, &i) in bars.iter().enumerate() {
+            for (k, v) in series[i].values.iter().enumerate().take(n) {
+                let Some(v) = v else { continue };
+                let x = left + k as f32 * slot + slot * 0.1 + j as f32 * bar + inset;
+                let vy = y(axis.at(*v));
+                let (y0, y1) = (vy.min(zero), vy.max(zero));
+                self.items.push(Item::Fill(rect(x, y0, bar - 2.0 * inset, y1 - y0), Ink::Color(colors[i])));
+            }
+        }
+        for (i, s) in series.iter().enumerate().filter(|(_, s)| s.mark == Mark::Line) {
+            let points: Vec<Option<(f32, f32)>> = s
+                .values
+                .iter()
+                .take(n)
+                .enumerate()
+                .map(|(k, v)| v.map(|v| (left + (k as f32 + 0.5) * slot, y(axis.at(v)))))
+                .collect();
+            // A line breaks where a value is missing; a point alone is a dot.
+            for run in points.split(Option::is_none).filter(|r| !r.is_empty()) {
+                let run: Vec<(f32, f32)> = run.iter().flatten().copied().collect();
+                if let [(x, y)] = run[..] {
+                    self.items.push(Item::Fill(circle(x, y, 2.0), Ink::Color(colors[i])));
+                } else {
+                    let mut path = vec![Seg::Move(run[0].0, run[0].1)];
+                    path.extend(run[1..].iter().map(|&(x, y)| Seg::Line(x, y)));
+                    self.items.push(Item::Stroke(path, 1.5, Ink::Color(colors[i])));
+                }
+            }
+        }
+        self.items.push(Item::Stroke(vec![Seg::Move(left, zero), Seg::Line(left + plot_w, zero)], 0.75, Ink::Text));
+        self.categories(categories, left, slot, bottom + gap + t);
+        if let Some(label) = xlabel {
+            self.centered(label, left + plot_w / 2.0, bottom + gap + lh + t, plot_w.max(self.width - 2.0 * pad));
+        }
+        if let Some(label) = ylabel {
+            let label = self.fit(label, plot_h);
+            let w = self.width_of(&label);
+            self.text(pad + t, top + plot_h / 2.0 + w / 2.0, &label, true);
+        }
+    }
+
+    /// The categories' names under their slots, `slot` wide from `left`,
+    /// on the baseline at `y`. If the widest doesn't fit its slot, only
+    /// every so many is written, and one too wide for its room is cut short.
+    fn categories(&mut self, categories: &[String], left: f32, slot: f32, y: f32) {
+        if slot <= 0.0 {
+            return;
+        }
+        let gap = 0.6 * self.t;
+        let widest = categories.iter().map(|c| self.width_of(c)).fold(0.0, f32::max);
+        let every = ((widest + gap) / slot).ceil().max(1.0);
+        // As many slots as a float can count; past that, only the first.
+        let every = if every < 1e9 { every as usize } else { usize::MAX };
+        for (k, name) in categories.iter().enumerate().step_by(every) {
+            let room = every.min(categories.len()) as f32 * slot - gap;
+            self.centered(name, left + (k as f32 + 0.5) * slot, y, room);
+        }
+    }
+
+    fn pie(&mut self, categories: &[String], values: &[f64]) {
+        let pad = self.pad();
+        let entries = (0..categories.len()).map(|i| ((Mark::Bar, color(i)), categories[i].as_str())).collect();
+        let legend_height = self.legend(entries) + 0.5 * self.t;
+        let area = (self.height - 2.0 * pad - legend_height).max(0.0);
+        let r = ((self.width - 2.0 * pad).min(area) / 2.0).max(0.0);
+        let (cx, cy) = (self.width / 2.0, pad + area / 2.0);
+        // Shares of the largest value first, so that no sum overflows.
+        let largest = values.iter().copied().fold(0.0, f64::max);
+        if largest <= 0.0 || !largest.is_finite() {
+            return;
+        }
+        let total: f64 = values.iter().map(|v| v / largest).sum();
+        let mut start = 0.0_f64;
+        for (i, v) in values.iter().enumerate() {
+            let share = v / largest / total;
+            if share.is_nan() || share <= 0.0 {
+                continue;
+            }
+            let end = (start + share).min(1.0);
+            let path = if share >= 1.0 { circle(cx, cy, r) } else { slice(cx, cy, r, start, end) };
+            self.items.push(Item::Fill(path, Ink::Color(color(i))));
+            start = end;
+        }
+    }
+
+    /// Lays a legend out along the chart's bottom, its entries in rows,
+    /// each row centered, and returns how high it is.
+    fn legend(&mut self, entries: Vec<(Key, &str)>) -> f32 {
+        let (t, pad, lh) = (self.t, self.pad(), self.line_height());
+        let room = self.width - 2.0 * pad;
+        let key = 0.8 * t;
+        let entries: Vec<(Key, String, f32)> = entries
+            .into_iter()
+            .map(|(k, label)| {
+                let label = self.fit(label, room - key - 0.4 * t);
+                let w = key + 0.4 * t + self.width_of(&label);
+                (k, label, w)
+            })
+            .collect();
+        let apart = 1.2 * t;
+        let mut rows: Vec<Vec<usize>> = Vec::new();
+        let mut used = 0.0;
+        for (i, (_, _, w)) in entries.iter().enumerate() {
+            match rows.last_mut() {
+                Some(row) if used + apart + w <= room => {
+                    row.push(i);
+                    used += apart + w;
+                }
+                _ => {
+                    rows.push(vec![i]);
+                    used = *w;
+                }
+            }
+        }
+        let height = rows.len() as f32 * lh;
+        let top = self.height - pad - height;
+        for (r, row) in rows.iter().enumerate() {
+            let total = row.iter().map(|&i| entries[i].2).sum::<f32>() + apart * (row.len() as f32 - 1.0);
+            let mut x = (self.width - total) / 2.0;
+            let baseline = top + r as f32 * lh + t;
+            for &i in row {
+                let ((mark, c), label, w) = &entries[i];
+                let middle = baseline - 0.35 * t;
+                self.items.push(match mark {
+                    Mark::Bar => Item::Fill(rect(x, middle - key / 2.0, key, key), Ink::Color(*c)),
+                    Mark::Line => {
+                        Item::Stroke(vec![Seg::Move(x, middle), Seg::Line(x + key, middle)], 1.5, Ink::Color(*c))
+                    }
+                });
+                self.text(x + key + 0.4 * t, baseline, label, false);
+                x += w + apart;
+            }
+        }
+        height
+    }
+
+    fn width_of(&self, text: &str) -> f32 {
+        text_width(self.fonts, text, self.t)
+    }
+
+    /// `text`, cut short with an ellipsis to be at most `room` wide.
+    fn fit(&self, text: &str, room: f32) -> String {
+        if self.width_of(text) <= room {
+            return text.to_owned();
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let cut = |k: usize| chars[..k].iter().collect::<String>() + "…";
+        // The most characters that fit, found by halving.
+        let (mut lo, mut hi) = (0, chars.len());
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if self.width_of(&cut(mid)) <= room { lo = mid } else { hi = mid - 1 }
+        }
+        if lo == 0 && self.width_of("…") > room { String::new() } else { cut(lo) }
+    }
+
+    /// `text`, fit to `room`, centered on `x`.
+    fn centered(&mut self, text: &str, x: f32, y: f32, room: f32) {
+        let text = self.fit(text, room);
+        let w = self.width_of(&text);
+        self.text(x - w / 2.0, y, &text, false);
+    }
+
+    fn text(&mut self, x: f32, y: f32, text: &str, up: bool) {
+        if !text.is_empty() {
+            self.items.push(Item::Text { x, y, size: self.t, text: text.to_owned(), up });
+        }
+    }
+}
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Vec<Seg> {
+    vec![Seg::Move(x, y), Seg::Line(x + w, y), Seg::Line(x + w, y + h), Seg::Line(x, y + h), Seg::Close]
+}
+
+fn circle(cx: f32, cy: f32, r: f32) -> Vec<Seg> {
+    let mut path = vec![Seg::Move(cx, cy - r)];
+    for q in 0..4 {
+        arc(&mut path, cx, cy, r, f64::from(q) / 4.0, f64::from(q + 1) / 4.0);
+    }
+    path.push(Seg::Close);
+    path
+}
+
+/// A slice from `start` to `end`, as fractions of a turn clockwise from
+/// twelve o'clock.
+fn slice(cx: f32, cy: f32, r: f32, start: f64, end: f64) -> Vec<Seg> {
+    let (x, y) = turn(cx, cy, r, start);
+    let mut path = vec![Seg::Move(cx, cy), Seg::Line(x, y)];
+    // In arcs of a quarter turn at most, which curves draw closely.
+    let parts = ((end - start) * 4.0).ceil().max(1.0);
+    for k in 0..parts as u32 {
+        let a = start + (end - start) * f64::from(k) / parts;
+        let b = start + (end - start) * f64::from(k + 1) / parts;
+        arc(&mut path, cx, cy, r, a, b);
+    }
+    path.push(Seg::Close);
+    path
+}
+
+/// The point a fraction `f` of a turn clockwise from twelve o'clock.
+fn turn(cx: f32, cy: f32, r: f32, f: f64) -> (f32, f32) {
+    let a = std::f64::consts::TAU * f - std::f64::consts::FRAC_PI_2;
+    (cx + r * a.cos() as f32, cy + r * a.sin() as f32)
+}
+
+/// A curve along the circle from `a` to `b`, fractions of a turn at most a
+/// quarter apart.
+fn arc(path: &mut Vec<Seg>, cx: f32, cy: f32, r: f32, a: f64, b: f64) {
+    let k = (4.0 / 3.0 * (std::f64::consts::TAU * (b - a) / 4.0).tan()) as f32 * r;
+    let (ta, tb) = [a, b]
+        .map(|f| std::f64::consts::TAU * f - std::f64::consts::FRAC_PI_2)
+        .map(|t| (t.cos() as f32, t.sin() as f32))
+        .into();
+    let (p0, p3) = ((cx + r * ta.0, cy + r * ta.1), (cx + r * tb.0, cy + r * tb.1));
+    // Along the tangents, clockwise at the start and back at the end.
+    path.push(Seg::Curve([p0.0 - k * ta.1, p0.1 + k * ta.0, p3.0 + k * tb.1, p3.1 - k * tb.0, p3.0, p3.1]));
+}
+
+/// The y axis: ticks at `k × step` for each whole `k` from `low` to
+/// `high`, where `step` is `m × 10^p`. Values are placed on it scaled by
+/// `10^-e`, `e` the exponent of the largest, so a few units each.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Axis {
+    low: i64,
+    high: i64,
+    m: i64,
+    p: i32,
+    e: i32,
+    /// The step, scaled.
+    step: f64,
+}
+
+impl Axis {
+    /// The axis for `values`, all finite: it includes 0, and runs from 0 to
+    /// 1 if every value is 0.
+    fn new(values: impl Iterator<Item = f64>) -> Self {
+        let (mut lo, mut hi) = (0.0_f64, 0.0_f64);
+        for v in values.filter(|v| v.is_finite()) {
+            (lo, hi) = (lo.min(v), hi.max(v));
+        }
+        if lo == 0.0 && hi == 0.0 {
+            hi = 1.0;
+        }
+        let e = (-lo).max(hi).log10().floor() as i32;
+        let (lo, hi) = (shift(lo, -e), shift(hi, -e));
+        let raw = (hi - lo) / STEPS;
+        let mut q = raw.log10().floor() as i32;
+        let f = raw / 10f64.powi(q);
+        let m = match f {
+            f if f <= 1.0 => 1,
+            f if f <= 2.0 => 2,
+            f if f <= 5.0 => 5,
+            _ => {
+                q += 1;
+                1
+            }
+        };
+        let step = m as f64 * 10f64.powi(q);
+        // Values a rounding error past a tick don't take another.
+        let low = (lo / step + 1e-9).floor() as i64;
+        let high = ((hi / step - 1e-9).ceil() as i64).max(low + 1);
+        Self { low, high, m, p: q + e, e, step }
+    }
+
+    /// Where `v` is on the axis, from 0 at its bottom to 1 at its top.
+    fn at(&self, v: f64) -> f64 {
+        (shift(v, -self.e) / self.step - self.low as f64) / (self.high - self.low) as f64
+    }
+
+    /// Each tick, where it is on the axis and its number as written: all
+    /// plainly, if the largest is below 10⁶ and the step at least 10⁻⁴, and
+    /// all as `m × 10ⁿ` if not.
+    fn ticks(&self) -> impl Iterator<Item = (f64, String)> + '_ {
+        let largest = self.low.abs().max(self.high.abs()) * self.m;
+        let plain = self.p >= -4 && (self.p < 6 && largest < 10_i64.pow((6 - self.p) as u32));
+        let span = (self.high - self.low) as f64;
+        (self.low..=self.high).map(move |k| {
+            let n = k * self.m;
+            let written = if plain { plain_number(n, self.p) } else { scientific(n, self.p) };
+            ((k - self.low) as f64 / span, written)
+        })
+    }
+}
+
+/// `v × 10^n`, in two steps, so that neither power overflows or vanishes
+/// for any `n` a finite `f64`'s exponent gives.
+fn shift(v: f64, n: i32) -> f64 {
+    let a = n / 2;
+    v * 10f64.powi(a) * 10f64.powi(n - a)
+}
+
+/// `n × 10^p` written plainly, with `-p` decimals if `p` is negative.
+fn plain_number(n: i64, p: i32) -> String {
+    let sign = if n < 0 { "-" } else { "" };
+    let digits = n.unsigned_abs().to_string();
+    if p >= 0 {
+        let zeros = if n == 0 { String::new() } else { "0".repeat(p as usize) };
+        return format!("{sign}{digits}{zeros}");
+    }
+    let decimals = p.unsigned_abs() as usize;
+    let digits = format!("{digits:0>width$}", width = decimals + 1);
+    let (whole, fraction) = digits.split_at(digits.len() - decimals);
+    format!("{sign}{whole}.{fraction}")
+}
+
+/// `n × 10^p` written as `m × 10ⁿ`, `m` from 1 to 10 with no zeros after
+/// its last digit, or `0`.
+fn scientific(n: i64, p: i32) -> String {
+    if n == 0 {
+        return "0".to_owned();
+    }
+    let sign = if n < 0 { "-" } else { "" };
+    let digits = n.unsigned_abs().to_string();
+    let significant = digits.trim_end_matches('0');
+    let exponent = p + digits.len() as i32 - 1;
+    let (first, rest) = significant.split_at(1);
+    let mantissa = if rest.is_empty() { first.to_owned() } else { format!("{first}.{rest}") };
+    format!("{sign}{mantissa} × 10{}", superscript(exponent))
+}
+
+fn superscript(n: i32) -> String {
+    let digits = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+    let sign = if n < 0 { "⁻" } else { "" };
+    sign.chars().chain(n.unsigned_abs().to_string().bytes().map(|b| digits[usize::from(b - b'0')])).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::doc::Series;
+
+    const A4: (f32, f32) = (595.28, 841.89);
+
+    fn series(mark: Mark, values: &[Option<f64>]) -> Series {
+        Series { mark, label: "s".into(), color: None, values: values.to_vec() }
+    }
+
+    fn cartesian(series: Vec<Series>) -> Plot {
+        let n = series.iter().map(|s| s.values.len()).max().unwrap_or(0);
+        Plot::Cartesian { categories: (0..n).map(|i| format!("c{i}")).collect(), series, xlabel: None, ylabel: None }
+    }
+
+    fn drawn(plot: &Plot) -> Drawing {
+        lay_out(&Fonts::default(), plot, 400.0, 240.0, 11.0)
+    }
+
+    fn texts(d: &Drawing) -> Vec<&str> {
+        d.items
+            .iter()
+            .filter_map(|i| if let Item::Text { text, .. } = i { Some(text.as_str()) } else { None })
+            .collect()
+    }
+
+    fn fills(d: &Drawing, c: [u8; 3]) -> Vec<&[Seg]> {
+        d.items.iter().filter(|i| matches!(i, Item::Fill(_, Ink::Color(k)) if *k == c)).map(Item::path).collect()
+    }
+
+    /// Every number in the drawing is finite, and every point in it.
+    fn finite(d: &Drawing) -> bool {
+        d.items.iter().all(|i| match i {
+            Item::Text { x, y, size, .. } => [x, y, size].iter().all(|v| v.is_finite()),
+            Item::Fill(p, _) | Item::Stroke(p, ..) => p.iter().all(|s| match s {
+                Seg::Move(x, y) | Seg::Line(x, y) => x.is_finite() && y.is_finite(),
+                Seg::Curve(c) => c.iter().all(|v| v.is_finite()),
+                Seg::Close => true,
+            }),
+        })
+    }
+
+    impl Item {
+        fn path(&self) -> &[Seg] {
+            match self {
+                Item::Fill(p, _) | Item::Stroke(p, ..) => p,
+                Item::Text { .. } => &[],
+            }
+        }
+    }
+
+    /// The box a path's points span: left, top, right, bottom.
+    fn bounds(path: &[Seg]) -> [f32; 4] {
+        let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for s in path {
+            let points: Vec<(f32, f32)> = match s {
+                Seg::Move(x, y) | Seg::Line(x, y) => vec![(*x, *y)],
+                Seg::Curve(c) => vec![(c[4], c[5])],
+                Seg::Close => vec![],
+            };
+            for (x, y) in points {
+                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+            }
+        }
+        b
+    }
+
+    #[test]
+    fn the_axis_ticks_are_round_and_include_zero() {
+        let ticks = |values: &[f64]| Axis::new(values.iter().copied()).ticks().map(|(_, s)| s).collect::<Vec<_>>();
+        assert_eq!(ticks(&[3.0, 7.0, 9.5]), ["0", "2", "4", "6", "8", "10"]);
+        assert_eq!(ticks(&[120.0, 480.0]), ["0", "100", "200", "300", "400", "500"]);
+        assert_eq!(ticks(&[-3.0, 2.0]), ["-3", "-2", "-1", "0", "1", "2"]);
+        assert_eq!(ticks(&[0.03, 0.07]), ["0.00", "0.02", "0.04", "0.06", "0.08"]);
+        assert_eq!(ticks(&[0.0, 0.0]), ["0.0", "0.2", "0.4", "0.6", "0.8", "1.0"], "all zero: 0 to 1");
+        assert_eq!(ticks(&[]), ["0.0", "0.2", "0.4", "0.6", "0.8", "1.0"]);
+        // Past 10⁶, or with a step under 10⁻⁴, every tick is m × 10ⁿ.
+        assert_eq!(ticks(&[2.5e9]), ["0", "5 × 10⁸", "1 × 10⁹", "1.5 × 10⁹", "2 × 10⁹", "2.5 × 10⁹"]);
+        assert_eq!(ticks(&[999_000.0])[5], "1 × 10⁶");
+        assert_eq!(ticks(&[4e-5]), ["0", "1 × 10⁻⁵", "2 × 10⁻⁵", "3 × 10⁻⁵", "4 × 10⁻⁵"]);
+        assert_eq!(ticks(&[4e-4]), ["0.0000", "0.0001", "0.0002", "0.0003", "0.0004"]);
+        // A value a rounding error past a tick takes none more.
+        assert_eq!(ticks(&[0.1 + 0.2]).last().unwrap(), "0.3");
+    }
+
+    #[test]
+    fn the_axis_is_finite_at_the_floats_extremes() {
+        for values in [
+            vec![f64::MAX],
+            vec![-f64::MAX, f64::MAX],
+            vec![f64::MIN_POSITIVE],
+            vec![5e-324],
+            vec![-5e-324, 5e-324],
+            vec![f64::MAX, 5e-324],
+            vec![1e308, 1e-308],
+        ] {
+            let axis = Axis::new(values.iter().copied());
+            assert!(axis.high > axis.low, "{values:?}: {axis:?}");
+            for v in &values {
+                let at = axis.at(*v);
+                assert!(at.is_finite() && (-1e-9..=1.0 + 1e-9).contains(&at), "{values:?}: {v} at {at}");
+            }
+            let ticks: Vec<_> = axis.ticks().collect();
+            assert!(ticks.len() >= 2 && ticks.len() <= 12, "{values:?}: {ticks:?}");
+            assert!(ticks.iter().all(|(at, _)| at.is_finite()), "{values:?}: {ticks:?}");
+            let plot = cartesian(vec![series(Mark::Bar, &values.iter().map(|v| Some(*v)).collect::<Vec<_>>())]);
+            assert!(finite(&drawn(&plot)), "{values:?}");
+        }
+        let top = Axis::new([f64::MAX].into_iter()).ticks().last().unwrap().1;
+        assert_eq!(top, "2 × 10³⁰⁸", "a tick past the float's range is still written");
+        let pie = Plot::Pie { categories: vec!["a".into(), "b".into()], values: vec![f64::MAX, f64::MAX] };
+        // A slice and the legend's key each.
+        assert!(finite(&drawn(&pie)) && fills(&drawn(&pie), color(0)).len() == 2, "a sum past the largest float");
+        let pie = Plot::Pie { categories: vec!["a".into(), "b".into()], values: vec![5e-324, 5e-324] };
+        assert!(finite(&drawn(&pie)) && fills(&drawn(&pie), color(1)).len() == 2);
+    }
+
+    #[test]
+    fn bars_stand_side_by_side_from_zero() {
+        let plot = cartesian(vec![series(Mark::Bar, &[Some(2.0), Some(4.0)]), series(Mark::Bar, &[Some(-1.0), None])]);
+        let d = drawn(&plot);
+        // Not the legend's keys, which are laid out first.
+        let (first, second) = (&fills(&d, color(0))[1..], &fills(&d, color(1))[1..]);
+        assert_eq!((first.len(), second.len()), (2, 1), "a missing value has no bar");
+        let [a, b] = [bounds(first[0]), bounds(first[1])];
+        let c = bounds(second[0]);
+        // The second series' bar is beside the first's, in the same slot.
+        assert!(c[0] >= a[2] && c[0] < b[0], "{a:?} {c:?} {b:?}");
+        // Bars reach down to 0, and the negative one up to it.
+        assert!((a[3] - c[1]).abs() < 0.01, "{a:?} {c:?}");
+        assert!(b[3] - b[1] > 1.9 * (a[3] - a[1]) && b[3] - b[1] < 2.1 * (a[3] - a[1]));
+    }
+
+    #[test]
+    fn lines_break_where_values_are_missing() {
+        let plot = cartesian(vec![
+            series(Mark::Line, &[Some(1.0), Some(2.0), None, Some(3.0), None, Some(1.0), Some(2.0)]),
+            series(Mark::Line, &[Some(1.0)]),
+        ]);
+        let d = drawn(&plot);
+        let strokes: Vec<&[Seg]> = d
+            .items
+            .iter()
+            .filter(|i| matches!(i, Item::Stroke(_, _, Ink::Color(c)) if *c == color(0)))
+            .map(Item::path)
+            .collect();
+        // The legend's key, laid out first, and two runs.
+        assert_eq!(strokes.len(), 3, "{strokes:?}");
+        assert_eq!(strokes.iter().map(|p| p.len()).collect::<Vec<_>>(), [2, 2, 2]);
+        assert_eq!(fills(&d, color(0)).len(), 1, "the point alone is a dot");
+        // Points are a slot apart.
+        let Seg::Move(x0, _) = strokes[1][0] else { panic!() };
+        let Seg::Line(x1, _) = strokes[1][1] else { panic!() };
+        assert!(x0 > 0.0 && ((x1 - x0) - (bounds(strokes[2])[0] - x0) / 5.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn series_take_the_sequences_colors_unless_they_have_their_own() {
+        let mut own = series(Mark::Bar, &[Some(1.0)]);
+        own.color = Some([1, 2, 3]);
+        let plot = cartesian(vec![series(Mark::Bar, &[Some(1.0)]), own, series(Mark::Line, &[Some(1.0)])]);
+        let d = drawn(&plot);
+        assert!(!fills(&d, [1, 2, 3]).is_empty());
+        assert!(!fills(&d, color(0)).is_empty());
+        // The third series is the second without a color: the second color.
+        assert!(d.items.iter().any(|i| matches!(i, Item::Fill(_, Ink::Color(c)) if *c == color(1))));
+    }
+
+    #[test]
+    fn the_color_sequence_goes_on_past_the_palette() {
+        let colors: Vec<[u8; 3]> = (0..200).map(color).collect();
+        assert_eq!(colors[..8], PALETTE);
+        for (i, a) in colors.iter().enumerate() {
+            assert!(colors[..i].iter().all(|b| a != b), "color {i} {a:?} repeats");
+        }
+        assert_eq!(color(57), color(57), "the same each time");
+    }
+
+    #[test]
+    fn a_legend_shows_for_two_series_or_more_and_every_slice() {
+        let one = drawn(&cartesian(vec![series(Mark::Bar, &[Some(1.0)])]));
+        assert!(!texts(&one).contains(&"s"), "{:?}", texts(&one));
+        let two = drawn(&cartesian(vec![series(Mark::Bar, &[Some(1.0)]), series(Mark::Line, &[Some(1.0)])]));
+        assert_eq!(texts(&two).iter().filter(|t| **t == "s").count(), 2);
+        let pie =
+            Plot::Pie { categories: vec!["North".into(), "Zero".into(), "South".into()], values: vec![1.0, 0.0, 3.0] };
+        let d = drawn(&pie);
+        assert!(["North", "Zero", "South"].iter().all(|c| texts(&d).contains(c)), "{:?}", texts(&d));
+        // The zero row has its key but no slice; the others have both.
+        assert_eq!(fills(&d, color(1)).len(), 1);
+        assert_eq!((fills(&d, color(0)).len(), fills(&d, color(2)).len()), (2, 2));
+    }
+
+    #[test]
+    fn slices_go_clockwise_from_twelve() {
+        let pie = Plot::Pie { categories: vec!["a".into(), "b".into()], values: vec![1.0, 3.0] };
+        let d = drawn(&pie);
+        // The first slice, a quarter, is the top right one.
+        let first = fills(&d, color(0)).into_iter().find(|p| p.iter().any(|s| matches!(s, Seg::Curve(_)))).unwrap();
+        let [left, top, right, bottom] = bounds(first);
+        let Seg::Move(cx, cy) = first[0] else { panic!() };
+        assert!((left - cx).abs() < 0.01 && right > cx && top < cy && (bottom - cy).abs() < 0.01);
+        let whole = Plot::Pie { categories: vec!["a".into(), "b".into()], values: vec![0.0, 2.0] };
+        assert_eq!(fills(&drawn(&whole), color(1)).iter().map(|p| p.len()).max(), Some(6), "a whole circle");
+    }
+
+    #[test]
+    fn category_names_that_dont_fit_are_thinned_and_cut() {
+        let categories: Vec<String> = (0..100).map(|i| format!("Category {i}")).collect();
+        let values = vec![Some(1.0); 100];
+        let plot = Plot::Cartesian { categories, series: vec![series(Mark::Bar, &values)], xlabel: None, ylabel: None };
+        let d = drawn(&plot);
+        let names: Vec<&str> = texts(&d).into_iter().filter(|t| t.starts_with("Category")).collect();
+        assert!(names.len() > 1 && names.len() < 20 && names[0] == "Category 0", "{names:?}");
+        let long = "x".repeat(400);
+        let plot = Plot::Cartesian {
+            categories: vec![long.clone()],
+            series: vec![series(Mark::Bar, &[Some(1.0)])],
+            xlabel: Some(long.clone()),
+            ylabel: Some(long),
+        };
+        let d = drawn(&plot);
+        for item in &d.items {
+            if let Item::Text { text, size, .. } = item {
+                assert!(text_width(&Fonts::default(), text, *size) <= 400.0, "{text}");
+            }
+        }
+        assert_eq!(texts(&d).iter().filter(|t| t.ends_with('…')).count(), 3);
+    }
+
+    #[test]
+    fn a_chart_is_the_columns_width_unless_sized() {
+        let chart = |width, height| Chart { plot: cartesian(vec![]), width, height };
+        let close = |(w, h): (f32, f32), (ew, eh): (f32, f32)| (w - ew).abs() < 0.01 && (h - eh).abs() < 0.01;
+        let column = A4.0 - 2.0 * crate::layout::MARGIN_X;
+        assert!(close(size(&chart(None, None), A4, 11.0), (column, column * ASPECT)));
+        assert!(close(size(&chart(Some(Length::Points(100.0)), None), A4, 11.0), (100.0, 60.0)));
+        assert!(close(size(&chart(None, Some(Length::Points(60.0))), A4, 11.0), (100.0, 60.0)));
+        assert!(close(size(&chart(Some(Length::Points(10.0)), Some(Length::Points(20.0))), A4, 11.0), (10.0, 20.0)));
+        let half = size(&chart(Some(Length::Percent(50.0)), None), A4, 11.0).0;
+        assert!((half - column / 2.0).abs() < 0.01);
+        let wide = size(&chart(Some(Length::Points(10_000.0)), Some(Length::Points(10.0))), A4, 11.0);
+        assert!((wide.0 - column).abs() < 0.01, "no wider than the column: {wide:?}");
+        let tall = size(&chart(None, Some(Length::Points(f32::MAX))), A4, 11.0);
+        assert!(tall.0 > 0.0 && tall.1 > 0.0 && tall.1 < A4.1, "no higher than a page: {tall:?}");
+    }
+
+    #[test]
+    fn a_chart_in_no_room_is_still_finite() {
+        let plot = cartesian(vec![series(Mark::Bar, &[Some(1.0)]), series(Mark::Line, &[Some(2.0)])]);
+        for (w, h) in [(0.0, 0.0), (1.0, 1.0), (0.01, 500.0)] {
+            let d = lay_out(&Fonts::default(), &plot, w, h, 11.0);
+            assert!(finite(&d), "{w}×{h}");
+        }
+        let empty = Plot::Cartesian { categories: vec![], series: vec![], xlabel: None, ylabel: None };
+        assert!(finite(&drawn(&empty)));
+    }
+}
