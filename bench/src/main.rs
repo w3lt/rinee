@@ -2,7 +2,9 @@
 //! benchmark suite. See `bench/README.md`.
 
 mod alloc;
+mod harness;
 mod os;
+mod proto;
 mod workload;
 
 #[global_allocator]
