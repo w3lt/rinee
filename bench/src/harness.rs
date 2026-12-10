@@ -325,16 +325,17 @@ mod tests {
         }
     }
 
-    /// Takes a millisecond.
-    struct Sleep;
-    impl Bench for Sleep {
+    /// Takes at least `MS` milliseconds; how much longer depends on the
+    /// scheduler.
+    struct Sleep<const MS: u64>;
+    impl<const MS: u64> Bench for Sleep<MS> {
         type Prepared = ();
         type State = ();
         type Output = ();
         fn prepare(_: &Workload, _: &str) {}
         fn setup(_: &()) {}
         fn run(_: &(), _: &mut ()) {
-            std::thread::sleep(Duration::from_millis(1));
+            std::thread::sleep(Duration::from_millis(MS));
         }
         fn describe(_: &()) -> Outcome {
             Outcome { ok: true, meta: vec![] }
@@ -404,9 +405,18 @@ mod tests {
         assert!(calibrate::<Grow>() <= STATEFUL_K_MAX);
     }
 
+    // Only what sleeping guarantees is checked: a sleep can take longer
+    // than asked, never shorter.
+
     #[test]
-    fn calibration_reaches_the_sample_target() {
-        let k = calibrate::<Sleep>();
-        assert!((8..=16).contains(&k), "{k}");
+    fn calibration_doubles_k_until_a_sample_reaches_the_target() {
+        // Sixteen 1 ms executions take at least 16 ms.
+        let k = calibrate::<Sleep<1>>();
+        assert!(k.is_power_of_two() && k <= 16, "{k}");
+    }
+
+    #[test]
+    fn an_execution_past_the_target_is_timed_alone() {
+        assert_eq!(calibrate::<Sleep<{ SAMPLE_TARGET.as_millis() as u64 }>>(), 1);
     }
 }
