@@ -132,8 +132,8 @@ const MATH_CACHE_LIMIT: usize = 2000;
 const MATH_SVG_BUDGET: usize = 64 * 1024 * 1024;
 
 /// How many charts' drawings the editor keeps; past it, or past
-/// [`CHART_SVG_BUDGET`] bytes of them, they are let go, and those still
-/// shown are drawn again.
+/// [`CHART_SVG_BUDGET`] bytes of them, those of charts no longer in the
+/// document (edited since) are let go.
 const CHART_CACHE_LIMIT: usize = 64;
 const CHART_SVG_BUDGET: usize = 64 * 1024 * 1024;
 
@@ -147,7 +147,8 @@ struct ChartEntry {
     /// The drawing last made: shown until the next comes, so a chart
     /// drawn again keeps its place.
     svg: Option<String>,
-    /// What is wrong with its file, at places in its source.
+    /// What is wrong with its file, at places in its source: said, as its
+    /// drawing is shown, until the next comes.
     wrong: Vec<rinee_core::Diagnostic>,
 }
 
@@ -382,13 +383,11 @@ impl Editor {
                     out.push(rinee_core::Diagnostic::error(b.span.clone(), why.clone()));
                 }
             }
-            // Only what the files are found to hold now: a chart of an
-            // older generation is drawn again.
+            // As its file last read: while it is read again, as its old
+            // drawing is shown.
             BlockKind::Chart(_) => {
                 let request = page.request(&st.text()[b.span.clone()]);
-                if let Some(e) =
-                    self.charts.get(&request).filter(|e| e.generation == self.data_generation && !e.pending)
-                {
+                if let Some(e) = self.charts.get(&request) {
                     out.extend(e.wrong.iter().map(|d| {
                         let span = b.span.start + d.span.start..b.span.start + d.span.end;
                         rinee_core::Diagnostic { span, ..d.clone() }
@@ -507,6 +506,11 @@ impl Editor {
             return;
         }
         self.data_generation += 1;
+        // Those whose files were found wrong show their source, not asking
+        // to be drawn: every chart asked for before is asked for again.
+        let current = self.chart_requests();
+        let known = current.into_iter().filter(|r| self.charts.contains_key(r)).collect();
+        self.fetch_charts(known);
         self.refresh();
     }
 
@@ -1271,7 +1275,8 @@ impl Editor {
                 None => {
                     let bytes: usize = self.charts.values().filter_map(|e| e.svg.as_ref()).map(String::len).sum();
                     if self.charts.len() >= CHART_CACHE_LIMIT || bytes > CHART_SVG_BUDGET {
-                        self.charts.retain(|_, e| e.pending);
+                        let current = self.chart_requests();
+                        self.charts.retain(|k, e| e.pending || current.contains(k));
                     }
                     self.charts.insert(request.clone(), ChartEntry { generation, pending: true, ..Default::default() });
                 }
@@ -1297,6 +1302,7 @@ impl Editor {
                 // Not let go, nor asked again since.
                 let Some(e) = ed.charts.get_mut(&request).filter(|e| e.generation == generation) else { return };
                 e.pending = false;
+                let was_wrong = !e.wrong.is_empty();
                 (e.svg, e.wrong) = match r {
                     Ok(Drawn { svg, errors }) => {
                         let wrong = errors.into_iter().map(|w| {
@@ -1311,14 +1317,27 @@ impl Editor {
                     // Said of the whole chart: its opener.
                     Err(why) => (None, vec![rinee_core::Diagnostic::error(0.."@chart".len(), why)]),
                 };
-                let wrong = !e.wrong.is_empty();
+                let wrong = was_wrong || !e.wrong.is_empty();
                 ed.refresh();
                 if wrong {
-                    // More errors to count.
+                    // Errors to count again.
                     ed.notify();
                 }
             });
         }
+    }
+
+    /// The requests drawing the charts the document holds now.
+    fn chart_requests(&self) -> std::collections::HashSet<Vec<u8>> {
+        let st = self.state();
+        let page = ChartPage::of(st.snapshot(), self.resources());
+        let mut out = std::collections::HashSet::new();
+        rinee_core::rinc::ast::each_block(&st.analysis().document().blocks, &mut |b| {
+            if let BlockKind::Chart(_) = b.kind {
+                out.insert(page.request(&st.text()[b.span.clone()]));
+            }
+        });
+        out
     }
 
     /// Re-renders after a resource arrived, keeping the caret.

@@ -989,6 +989,7 @@ try {
         if (cmd === "render_chart") {
           const text = new TextDecoder().decode(args);
           const source = text.slice(text.indexOf("@chart("));
+          if (window.__chartBroken) return { svg: null, errors: [{ start: 0, end: 6, message: "s.csv has no column v", help: null }] };
           const at = source.indexOf('"missing.csv"');
           if (at >= 0) return { svg: null, errors: [{ start: at, end: at + 13, message: "can't read the file \\u0060missing.csv\\u0060", help: null }] };
           return { svg: '<svg class="chart-drawn" data-n="' + (window.__chartData ?? 1) + '" viewBox="0 0 100 60" width="50%"></svg>', errors: [] };
@@ -1260,6 +1261,18 @@ try {
     await expectEq("document.querySelector('.w.chart svg').dataset.n", "2");
     if ((await asked()) !== before + 1) throw new Error(`asked ${await asked() - before} times`);
     await evaluate("window.__chartData = 1");
+  }, `${chart}\n\nEnd‸`);
+  await test("a chart's file's errors are counted until the file is fixed", `${chart}\n\nEnd‸`, async () => {
+    const problems = "document.querySelector('.status-problems')?.textContent ?? 'none'";
+    await expectEq("document.querySelectorAll('.w.chart svg').length", 1);
+    await evaluate("window.__chartBroken = true; window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await expectEq(problems, "1 error");
+    await expectEq("document.querySelectorAll('.chart-error').length", 1);
+    await evaluate("window.__chartBroken = false; window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await expectEq(problems, "none");
+    await expectEq("document.querySelectorAll('.w.chart svg').length", 1);
   }, `${chart}\n\nEnd‸`);
   await test("of adjacent rendered elements, the one clicked is edited", "$drawn$\n@img(\"shown.png\")\n$drawn$‸", async () => {
     await clickIn(".w.img img");
