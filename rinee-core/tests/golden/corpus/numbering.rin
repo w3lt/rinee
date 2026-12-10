@@ -72,11 +72,17 @@ x
 y
 :::
 
-- @img("y.png", caption="In a list") {#fig-b}
-- > @img("z.png", caption="Quoted") {#fig-c}
+::: note
+@img("y.png", caption="In a callout") {#fig-b}
+:::
 
-Term
-: @img("w.png", caption="In a definition") {#fig-d}
+::: tip
+::: note
+@img("z.png", caption="Two callouts deep") {#fig-c}
+:::
+:::
+
+@img("w.png", caption="After them") {#fig-d}
 
 # Next {#sec-next}
 

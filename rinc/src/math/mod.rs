@@ -12,7 +12,9 @@ mod parser;
 
 pub use ast::Formula;
 
-use crate::{Diagnostic, Severity};
+use crate::scope::{Out, ScopeKind};
+use crate::{Diagnostic, MAX_NESTING, Severity};
+use lexer::Tok;
 
 pub type Span = std::ops::Range<usize>;
 
@@ -58,28 +60,110 @@ impl Parsed {
     }
 }
 
-/// Where offset `at` of a formula is in its document, when the formula's
-/// lines (which it joins with `\n`) stand at `lines` there.
-pub fn in_source(lines: &[Span], at: usize) -> usize {
-    let mut start = 0;
-    for line in lines {
-        let len = line.end - line.start;
-        if at <= start + len {
-            return line.start + (at - start);
-        }
-        start += len + 1;
-    }
-    lines.last().map_or(0, |l| l.end)
-}
-
 /// Parses a formula: the text between `$` and `$`, or between `$$` lines.
 pub fn parse(src: &str, mode: Mode) -> Parsed {
-    let mut parsed = parser::parse(src, mode);
+    let parsed = parser::parse(src, mode);
+    warn(src, mode, parsed)
+}
+
+/// `parsed`, the formula `src` in `mode`, with warnings for the groups
+/// that change nothing, if it has no errors.
+fn warn(src: &str, mode: Mode, mut parsed: Parsed) -> Parsed {
     if parsed.is_ok() {
         let warnings = needless_groups(src, mode, &parsed.formula);
         parsed.diagnostics.extend(warnings);
     }
     parsed
+}
+
+/// Parses the formula at `content` of `doc`, recording its scopes: its
+/// text, and its brackets, groups and structures' arguments that pair.
+/// The formula's spans are offsets into its own source, `doc[content]`.
+pub(crate) fn read(doc: &str, content: Span, mode: Mode, out: &mut Out) -> Parsed {
+    let src = &doc[content.clone()];
+    let mut diags = Vec::new();
+    let mut unclosed = Vec::new();
+    let toks = lexer::lex(src, &mut diags, &mut unclosed);
+    record(&toks, &unclosed, content.start, out);
+    warn(src, mode, parser::parse_tokens(src, &toks, mode, diags))
+}
+
+/// Records the scopes of the formula at `content` of `doc` without parsing
+/// it: what an unclosed formula holds.
+pub(crate) fn read_scopes(doc: &str, content: Span, out: &mut Out) {
+    let mut unclosed = Vec::new();
+    let toks = lexer::lex(&doc[content.clone()], &mut Vec::new(), &mut unclosed);
+    record(&toks, &unclosed, content.start, out);
+}
+
+/// Records the scopes of a formula lexed as `toks`, its text left open at
+/// `unclosed`, the formula at `base` of its document. Any opening bracket
+/// pairs with the next closing one at its depth; one left unpaired is no
+/// scope, and nor is one nested deeper than [`MAX_NESTING`].
+fn record(toks: &[(Tok, Span)], unclosed: &[Span], base: usize, out: &mut Out) {
+    let at = |s: &Span| s.start + base..s.end + base;
+    let mut open: Vec<(ScopeKind, Span)> = Vec::new();
+    for (k, (tok, span)) in toks.iter().enumerate() {
+        match tok {
+            Tok::Text(_) => {
+                let s = at(span);
+                out.scope(ScopeKind::MathText, s.start..s.start + 1, s.start + 1..s.end - 1, Some(s.end - 1..s.end));
+            }
+            Tok::GroupOpen => open.push((ScopeKind::MathGroup, at(span))),
+            Tok::Open(c) => {
+                let structure = match k.checked_sub(1).map(|p| &toks[p]) {
+                    Some((Tok::Name(n), name)) if *c == '(' => library::named(n)
+                        .is_some_and(|e| matches!(e.class, library::Class::Structure(_)))
+                        .then(|| at(&(name.start..span.end))),
+                    _ => None,
+                };
+                open.push(match structure {
+                    Some(s) => (ScopeKind::MathArguments, s),
+                    None => (ScopeKind::MathBrackets, at(span)),
+                });
+            }
+            Tok::Close(_) => {
+                if let Some((kind, o)) = open.pop()
+                    && open.len() < MAX_NESTING
+                {
+                    let close = at(span);
+                    out.scope(kind, o.clone(), o.end..close.start, Some(close));
+                }
+            }
+            _ => {}
+        }
+    }
+    for u in unclosed {
+        let s = at(u);
+        out.scope(ScopeKind::MathText, s.start..s.start + 1, s.start + 1..s.end, None);
+    }
+}
+
+/// Where the inline formula whose content starts at `from` of `b` ends,
+/// up to `end` (the end of its line): the `$` closing it, if one does.
+/// Text in it is read whole, so a `$` there closes nothing, and text left
+/// open takes the rest of the line.
+pub(crate) fn inline_close(b: &[u8], from: usize, end: usize) -> Option<usize> {
+    let mut j = from;
+    while j < end {
+        match b[j] {
+            b'\\' => j += 2,
+            b'$' => return Some(j),
+            b'"' => {
+                j += 1;
+                loop {
+                    match b.get(j).filter(|_| j < end)? {
+                        b'\\' => j += 2,
+                        b'"' => break,
+                        _ => j += 1,
+                    }
+                }
+                j += 1;
+            }
+            _ => j += 1,
+        }
+    }
+    None
 }
 
 /// `src` without the groups `parse` warns about: what a formula written by
@@ -150,7 +234,7 @@ mod tests {
         if !regroup {
             return 1;
         }
-        let toks = lexer::lex(src, &mut Vec::new());
+        let toks = lexer::lex(src, &mut Vec::new(), &mut Vec::new());
         let mut n = 1;
         for (i, a) in toks.iter().enumerate() {
             for b in &toks[i..] {

@@ -81,9 +81,9 @@ pub enum BlockKind {
     /// `$$ … $$ {#label}`, on one line or several.
     MathBlock {
         math: String,
-        /// Source range of each of the formula's lines, which `math` joins
-        /// with `\n`.
-        lines: Vec<Span>,
+        /// Source range of the formula's lines (without the `$$` lines):
+        /// `math` is the source there.
+        content: Span,
         label: Option<String>,
         /// `math` parsed as display math. Its spans are offsets into
         /// `math`.
@@ -96,7 +96,8 @@ pub enum BlockKind {
     Table(Table),
     /// `::: kind Title {#label}` … `:::`.
     Container {
-        kind: ContainerKind,
+        /// `None` when the word after `:::` names no kind, an error.
+        kind: Option<ContainerKind>,
         title: Vec<Inline>,
         label: Option<String>,
         blocks: Vec<Block>,

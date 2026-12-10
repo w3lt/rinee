@@ -57,6 +57,9 @@ pub enum Invalid {
     Anchor(usize),
     /// A `fontsize` that isn't a number from 6 to 24.
     FontSize(f32),
+    /// A scope table that breaks an invariant of [`crate::scope::check`]:
+    /// the index of the first scope that does.
+    Scope(usize),
 }
 
 impl Analysis {
@@ -64,10 +67,12 @@ impl Analysis {
     /// on characters of the text and inside the node holding it, nodes
     /// side by side in order, tables as wide as their alignments, formula
     /// spans inside their formula's source, semantic tables that name what
-    /// the tree holds, and front-matter values in their range. The first
-    /// invariant broken is the error.
+    /// the tree holds, front-matter values in their range, and a scope
+    /// table that [`crate::scope::check`] accepts. The first invariant
+    /// broken is the error.
     pub fn validate(&self) -> Result<(), Invalid> {
         let text = self.text();
+        crate::scope::check(text, self.scopes()).map_err(Invalid::Scope)?;
         let doc = self.document();
         let all = 0..text.len();
         let tree = Tree { text };
@@ -147,10 +152,9 @@ impl Tree<'_> {
                 }
             }
             BlockKind::CodeBlock { code_span, .. } => self.within(code_span, span),
-            BlockKind::MathBlock { math, lines, formula, .. } => {
-                self.in_order(lines, span)?;
-                let written: Vec<&str> = lines.iter().map(|l| &self.text[l.clone()]).collect();
-                if written.join("\n") != *math {
+            BlockKind::MathBlock { math, content, formula, .. } => {
+                self.within(content, span)?;
+                if self.text[content.clone()] != *math {
                     return Err(Invalid::FormulaSource(span.clone()));
                 }
                 formula_spans(math, formula)
@@ -318,7 +322,7 @@ fn semantics(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
             | (Kind::Figure, BlockKind::Figure(_))
             | (Kind::Table, BlockKind::Table(_))
             | (Kind::Equation, BlockKind::MathBlock { .. }) => true,
-            (Kind::Environment(k), BlockKind::Container { kind, .. }) => k == *kind,
+            (Kind::Environment(k), BlockKind::Container { kind, .. }) => Some(k) == *kind,
             _ => false,
         };
         if n.number.is_empty() || !at(n.at, &of_kind) {

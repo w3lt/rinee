@@ -16,6 +16,9 @@ A table is rows of cells between `|`s, with a row of `---` under the header:
 
 Every row has as many cells as the header.
 
+A `|` in code, a formula, a command or a link's address belongs to it and
+ends no cell. Anywhere else in a cell, write `\|` for one.
+
 ## Alignment
 
 The row under the header aligns each column:

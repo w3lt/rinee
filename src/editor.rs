@@ -1290,7 +1290,7 @@ impl Editor {
         let st = self.state();
         let sel = st.selection();
         // A link's path being typed: list the documents nearby, once.
-        let typed = sel.is_empty().then(|| edit::path_prefix(st.text(), st.analysis().document(), sel.head)).flatten();
+        let typed = sel.is_empty().then(|| edit::path_prefix(st.analysis(), sel.head)).flatten();
         let dir = self.path().and_then(|p| p.rsplit_once(['/', '\\'])).map(|(d, _)| d.to_owned());
         match (dir, typed) {
             (Some(dir), Some((_, images))) => self.fetch_nearby(dir, images),
@@ -1335,8 +1335,8 @@ impl Editor {
     /// code fence's language, an emoji's shortcode. Nothing once what is
     /// typed is complete.
     fn own_completion(&self, st: &State) -> Option<(std::ops::Range<usize>, Vec<Offer>)> {
-        let (text, doc, caret) = (st.text(), st.analysis().document(), st.selection().head);
-        let found = edit::path_prefix(text, doc, caret)
+        let (text, caret) = (st.text(), st.selection().head);
+        let found = edit::path_prefix(st.analysis(), caret)
             .and_then(|(r, images)| {
                 let (dir, listed, Some(paths)) = self.nearby.as_ref()? else { return None };
                 if *listed != images {
@@ -1366,7 +1366,7 @@ impl Editor {
                 Some((range, suggest(&text[r], &others, dir).into_iter().map(offer).collect()))
             })
             .or_else(|| {
-                let r = edit::fence_language_prefix(text, caret)?;
+                let r = edit::fence_language_prefix(st.analysis(), caret)?;
                 Some((
                     r.clone(),
                     rinee_core::highlight::language_suggestions(&text[r]).into_iter().map(Offer::plain).collect(),
@@ -1374,7 +1374,7 @@ impl Editor {
             })
             .or_else(|| {
                 // Replaced, colon and all, by the emoji itself.
-                let r = edit::emoji_prefix(text, doc, caret)?;
+                let r = edit::emoji_prefix(st.analysis(), caret)?;
                 Some((
                     r.clone(),
                     rinee_core::emoji::suggestions(&text[r.start + 1..r.end]).into_iter().map(Offer::plain).collect(),

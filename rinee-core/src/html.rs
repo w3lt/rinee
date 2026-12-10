@@ -272,49 +272,21 @@ impl Renderer<'_> {
         }
     }
 
-    /// Code in a `class` wrapper, one run per highlighted token.
-    /// Code at `span`, highlighted as `lang`. In a quote or list, each line
-    /// after the first starts with the container's `> ` or indentation, as
-    /// the first does before `span`: that is syntax, hidden as such, and
-    /// read as spaces when highlighting.
+    /// Code at `span`, highlighted as `lang`, in a `class` wrapper: one run
+    /// per highlighted token.
     fn code(&mut self, span: Span, lang: &str, class: &str) {
         if span.is_empty() {
             return;
         }
-        let line = self.src[..span.start].rfind('\n').map_or(0, |n| n + 1);
-        let inset = &self.src.as_bytes()[line..span.start];
-        let mut text = self.src[span.clone()].to_owned();
-        let mut hidden = Vec::new();
-        if !inset.is_empty() {
-            let bytes = self.src.as_bytes();
-            for (i, _) in self.src[span.clone()].match_indices('\n') {
-                let start = span.start + i + 1;
-                let n = inset.iter().zip(&bytes[start..span.end]).take_while(|(a, b)| a == b && a.is_ascii()).count();
-                if n > 0 {
-                    text.replace_range(start - span.start..start - span.start + n, &" ".repeat(n));
-                    hidden.push(start..start + n);
-                }
-            }
-        }
         let _ = write!(self.out, "<span class=\"{class}\">");
         let mut pos = span.start;
-        let mut runs = Vec::new();
-        for (r, token) in crate::highlight::highlight(lang, &text) {
+        for (r, token) in crate::highlight::highlight(lang, &self.src[span.clone()]) {
             let r = span.start + r.start..span.start + r.end;
-            runs.push((pos..r.start, ""));
+            self.run(pos..r.start, "");
             pos = r.end;
-            runs.push((r, token.class()));
+            self.run(r, token.class());
         }
-        runs.push((pos..span.end, ""));
-        for (r, class) in runs {
-            let mut pos = r.start;
-            for h in hidden.iter().filter(|h| h.start < r.end && h.end > r.start) {
-                self.run(pos..h.start.max(pos), class);
-                pos = h.end.min(r.end);
-                self.run(h.start.max(r.start)..pos, "mk");
-            }
-            self.run(pos..r.end, class);
-        }
+        self.run(pos..span.end, "");
         self.out.push_str("</span>");
     }
 
@@ -402,6 +374,7 @@ impl Renderer<'_> {
             BlockKind::DefList(_) => "dl".to_owned(),
             BlockKind::Table(_) => "table".to_owned(),
             BlockKind::Container { kind, .. } => {
+                let kind = shown_kind(*kind);
                 format!("{} {}", if kind.is_callout() { "callout" } else { "env" }, kind.name())
             }
             BlockKind::FootnoteDef { .. } => "fndef".to_owned(),
@@ -451,17 +424,15 @@ impl Renderer<'_> {
                 self.code(code_span.clone(), lang, &class);
                 self.gap(code_span.end..b.span.end, Gap::MarkerLines);
             }
-            BlockKind::MathBlock { math, lines, formula, .. } => {
+            BlockKind::MathBlock { math, content, formula, .. } => {
                 let svg = (!self.active(&b.span)).then(|| self.res.math_svg(math, formula, true)).flatten();
-                let formula = lines.first().zip(lines.last()).map_or(b.span.clone(), |(f, l)| f.start..l.end);
+                let formula = if content.is_empty() { b.span.clone() } else { content.clone() };
                 match svg {
                     Some(svg) => {
                         // Before the closing `$$`: at the end of the formula's last
                         // line, or, with none, at the `$$` that opens the closing
-                        // line (past a quote's `> `).
-                        let src = &self.src[b.span.clone()];
-                        let closing = src.rfind('\n').and_then(|n| Some(b.span.start + n + src[n..].find("$$")?));
-                        let caret = lines.last().map(|l| l.end).or(closing).unwrap_or(b.span.end);
+                        // line.
+                        let caret = content.end;
                         self.widget_open("span", "math display", &b.span, caret);
                         self.out.push_str(&svg);
                         self.out.push_str("</span>");
@@ -511,7 +482,7 @@ impl Renderer<'_> {
                 }
             }
             BlockKind::Container { kind, title, blocks, .. } => {
-                self.container(*kind, title, blocks, &b.span, num.as_deref())
+                self.container(shown_kind(*kind), title, blocks, &b.span, num.as_deref())
             }
             BlockKind::FootnoteDef { id, blocks } => {
                 let body_start = blocks.first().map_or(b.span.end, |f| f.span.start);
@@ -727,21 +698,10 @@ impl Renderer<'_> {
                 self.run(span.end - 1..span.end, "");
                 self.out.push_str("</span>");
             }
-            InlineKind::Code { content, code } => {
+            InlineKind::Code { content, .. } => {
                 let _ = write!(self.out, "<code class=\"i{}\" spellcheck=\"false\">", self.on(&span));
                 self.run(span.start..content.start, "mk");
-                if *code != self.src[content.clone()] && *code == self.src[content.clone()].replace("\\|", "|") {
-                    // A table's `\|`: its backslash a marker.
-                    let mut at = content.start;
-                    for (i, _) in self.src[content.clone()].match_indices("\\|") {
-                        self.run(at..content.start + i, "");
-                        self.run(content.start + i..content.start + i + 1, "mk");
-                        at = content.start + i + 1;
-                    }
-                    self.run(at..content.end, "");
-                } else {
-                    self.run(content.clone(), "");
-                }
+                self.run(content.clone(), "");
                 self.run(content.end..span.end, "mk");
                 self.out.push_str("</code>");
             }
@@ -924,6 +884,12 @@ pub fn escape(s: &str) -> String {
         }
     }
     out
+}
+
+/// The kind a container is shown as: a note, when the word after its
+/// `:::` names no kind (an error).
+pub(crate) fn shown_kind(kind: Option<ContainerKind>) -> ContainerKind {
+    kind.unwrap_or(ContainerKind::Note)
 }
 
 #[cfg(test)]
@@ -1124,35 +1090,13 @@ mod tests {
     }
 
     #[test]
-    fn code_in_a_quote_or_list_hides_their_insets() {
-        // Each line's `> ` is syntax, as the paragraph's would be.
-        let src = "> ```\n> one\n>\n> two\n> ```";
-        let html: String =
-            render(src, rinc::analyze(src).document(), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
-        assert!(
-            html.contains(
-                "<span class=\"src\"><span data-o=\"8\">one\n</span><span class=\"mk\" data-o=\"12\">&gt;</span>\
-                 <span data-o=\"13\">\n</span><span class=\"mk\" data-o=\"14\">&gt; </span><span data-o=\"16\">two</span>"
-            ),
-            "{html}"
-        );
-        // A list item's indentation too, highlighted as if spaces.
-        let src = "- ```rust\n  let a;\n  let b;\n  ```";
-        let html: String =
-            render(src, rinc::analyze(src).document(), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
-        assert!(
-            html.contains("<span class=\"mk\" data-o=\"19\">  </span><span class=\"tk-kw\" data-o=\"21\">let</span>"),
-            "{html}"
-        );
-        // Top-level code keeps its indentation.
+    fn code_keeps_its_indentation() {
         let src = "```\na\n  b\n```";
         let html: String =
             render(src, rinc::analyze(src).document(), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
         assert!(html.contains("<span data-o=\"4\">a\n  b</span>"), "{html}");
-        for src in ["> ```\n> one\n>\n> two\n> ```", "- ```rust\n  let a;\n  let b;\n  ```"] {
-            for at in [0, 9, 14, src.len()] {
-                assert_tiles(src, at..at, &NoResources);
-            }
+        for at in [0, 4, 9, src.len()] {
+            assert_tiles(src, at..at, &NoResources);
         }
     }
 
@@ -1216,8 +1160,8 @@ mod tests {
         );
         let src = "x\n\n@img(\"f.png\", caption=\"a *b*\")";
         assert!(html(src, &All).contains("<span class=\"caption\">N3: a *b*</span>"), "a string is taken as written");
-        // Its line breaks and colors, as the PDF sets them.
-        let src = "x\n\n@img(\"f.png\", caption=@format(a\nb {red}c{/}))";
+        // Its colors, as the PDF sets them.
+        let src = "x\n\n@img(\"f.png\", caption=@format(a b {red}c{/}))";
         let away = html(src, &All);
         assert!(away.contains("<span class=\"caption\">N3: a b <span style=\"color:#"), "{away}");
         // With no image drawn, under its source, as plain text; unnumbered,
@@ -1436,7 +1380,7 @@ mod tests {
     #[test]
     fn widgets_are_edited_inside_their_closing_delimiter() {
         let src = "Inline $α + β$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig}\n\n$$\nx =\n  ∑ y\n$$ {#eq}\n\n\
-                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$\n\n@img(\"q.png\")\n\n$$\n$$ {#e}\n\n> $$\n> $$\n\n$$\n$$ x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
+                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$\n\n@img(\"q.png\")\n\n$$\n$$ {#e}\n\n::: note\n$$\n$$\n:::\n\n$$\n$$ x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
         // (start, caret) of each widget, nested ones too.
         let widgets = |sel: Range<usize>| {
             let mut out = Vec::new();
@@ -1459,7 +1403,7 @@ mod tests {
         assert_eq!(
             marked,
             "Inline $α + β‸$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig‸}\n\n$$\nx =\n  ∑ y‸\n$$ {#eq}\n\n\
-             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n$$\n‸$$ {#e}\n\n> $$\n> ‸$$\n\n$$\n‸$$ x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
+             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n$$\n‸$$ {#e}\n\n::: note\n$$\n‸$$\n:::\n\n$$\n‸$$ x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
         );
         // The caret there shows the source in place of the widget.
         for &(start, caret) in &away {

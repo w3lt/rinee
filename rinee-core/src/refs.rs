@@ -115,7 +115,7 @@ mod tests {
         @img(\"x.png\", caption=\"Cap\") {#fig-a}\n\n$$\nx\n$$ {#eq-a}\n\n$$\ny\n$$\n\n$$\nz\n$$ {#eq-b}\n\n\
         ::: theorem {#thm-a}\nT.\n:::\n\n::: lemma {#lem-a}\nL.\n:::\n\n\
         ::: theorem {#thm-b}\n$$\nw\n$$ {#eq-c}\n:::\n\n::: note {#n}\nx\n:::\n\n::: proof {#p}\ny\n:::\n\n\
-        - @img(\"y.png\") {#fig-b}\n";
+        ::: tip\n@img(\"y.png\") {#fig-b}\n:::\n";
 
     #[test]
     fn numbers_like_the_pdf() {

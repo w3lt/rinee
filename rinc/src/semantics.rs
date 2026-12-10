@@ -380,11 +380,11 @@ impl Counters {
                     self.add(label, b, refers);
                 }
                 BlockKind::Container { kind, label, blocks, .. } => {
-                    // Callouts and proofs are not numbered.
-                    if !kind.is_callout() && *kind != ContainerKind::Proof {
-                        let i = ContainerKind::ALL.iter().position(|k| k == kind).unwrap_or(0);
+                    // Callouts, proofs and blocks of no kind are not numbered.
+                    if let Some(kind) = kind.filter(|k| !k.is_callout() && *k != ContainerKind::Proof) {
+                        let i = ContainerKind::ALL.iter().position(|&k| k == kind).unwrap_or(0);
                         self.environments[i] += 1;
-                        let refers = self.number(b, Kind::Environment(*kind), vec![self.environments[i]]);
+                        let refers = self.number(b, Kind::Environment(kind), vec![self.environments[i]]);
                         self.add(label, b, refers);
                     }
                     self.walk(blocks);
@@ -530,7 +530,7 @@ mod tests {
         @img(\"x.png\", caption=\"Cap\") {#fig-a}\n\n$$\nx\n$$ {#eq-a}\n\n$$\ny\n$$\n\n$$\nz\n$$ {#eq-b}\n\n\
         ::: theorem {#thm-a}\nT.\n:::\n\n::: lemma {#lem-a}\nL.\n:::\n\n\
         ::: theorem {#thm-b}\n$$\nw\n$$ {#eq-c}\n:::\n\n::: note {#n}\nx\n:::\n\n::: proof {#p}\ny\n:::\n\n\
-        - @img(\"y.png\") {#fig-b}\n";
+        ::: tip\n@img(\"y.png\") {#fig-b}\n:::\n";
 
     #[test]
     fn labels_refer_to_numbered_blocks() {

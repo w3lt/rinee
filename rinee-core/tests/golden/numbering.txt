@@ -30,13 +30,13 @@ number @482: "Theorem 2"
 number @509: "(3)"
 number @530: "Definition 1"
 number @562: "Example 1"
-number @635: "Figure 2"
-number @683: "Figure 3"
-number @732: "Figure 4"
-number @783: "3"
+number @642: "Figure 2"
+number @711: "Figure 3"
+number @772: "Figure 4"
+number @818: "3"
 anchor "intro" -> Some(60)
 anchor "next" -> Some(229)
-anchor "next-1" -> Some(783)
+anchor "next-1" -> Some(818)
 anchor "sec-intro" -> Some(60)
 anchor "sec-next" -> Some(229)
 anchor "sec-skip" -> Some(203)
@@ -47,18 +47,18 @@ heading id @60: "sec-intro"
 heading id @184: "sec-sub"
 heading id @203: "sec-skip"
 heading id @229: "sec-next"
-heading id @783: "sec-next"
+heading id @818: "sec-next"
 outline 1 Some("1") "Intro" @60 @62
 outline 2 Some("1.1") "Sub" @184 @187
 outline 4 Some("1.1.0.1") "Skipped" @203 @208
 outline 1 Some("2") "Next" @229 @231
-outline 1 Some("3") "Next" @783 @785
+outline 1 Some("3") "Next" @818 @820
 settings toc=true numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("Numbering") file Some("Numbering")
 Error @168..181: nothing is labeled `missing` | Some("label what this refers to with `{#missing}`")
 Error @599..603: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @621..625: a `proof` block isn't numbered, so it can't be referred to | Some("remove the label")
-Error @790..801: `sec-next` labels something else already | Some("give each label a name of its own")
+Error @825..836: `sec-next` labels something else already | Some("give each label a name of its own")
 view @0..59: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
 title: Numbering
 numbering: true
@@ -125,16 +125,22 @@ view @611..631: <div class="b env proof"><span class="chead untitled" data-name=
 </span><span class="nb p"><span data-o="15">y</span></span><span class="mk" data-o="16">
 :::</span></div>
 view @632..632: <div class="b blank"><span data-o="0"></span><br></div>
-view @633..723: <div class="b list ul"><span class="li"><span class="lm bullet" data-o="0">-</span><span data-o="1"> </span><span class="nb figure" data-cap="In a list"><span class="i imgsrc"><span data-o="2">@img(&quot;y.png&quot;, caption=&quot;In a list&quot;) {#fig-b}</span></span></span></span><span data-o="45">
-</span><span class="li"><span class="lm bullet" data-o="46">-</span><span data-o="47"> </span><span class="nb quote"><span class="mk" data-o="48">&gt; </span><span class="nb figure" data-cap="Quoted"><span class="i imgsrc"><span data-o="50">@img(&quot;z.png&quot;, caption=&quot;Quoted&quot;) {#fig-c}</span></span></span></span></span></div>
-view @724..724: <div class="b blank"><span data-o="0"></span><br></div>
-view @725..781: <div class="b dl"><span class="nb p"><span data-o="0">Term</span></span><span data-o="4">
-</span><span class="dd"><span class="dm" data-o="5">: </span><span class="nb figure" data-cap="In a definition"><span class="i imgsrc"><span data-o="7">@img(&quot;w.png&quot;, caption=&quot;In a definition&quot;) {#fig-d}</span></span></span></span></div>
-view @782..782: <div class="b blank"><span data-o="0"></span><br></div>
-view @783..801: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Next</span><span class="mk" data-o="6"> {#sec-next}</span></div>
-view @802..802: <div class="b blank"><span data-o="0"></span><br></div>
-view @803..841: <div class="b p"><span data-o="0">Duplicate label above; the first wins.</span></div>
-view @842..842: <div class="b blank"><span data-o="0"></span><br></div>
+view @633..692: <div class="b callout note"><span class="chead untitled" data-name="Note"><span class="mk" data-o="0">::: note</span></span><span data-o="8">
+</span><span class="nb figure" data-cap="In a callout"><span class="i imgsrc"><span data-o="9">@img(&quot;y.png&quot;, caption=&quot;In a callout&quot;) {#fig-b}</span></span></span><span class="mk" data-o="55">
+:::</span></div>
+view @693..693: <div class="b blank"><span data-o="0"></span><br></div>
+view @694..770: <div class="b callout tip"><span class="chead untitled" data-name="Tip"><span class="mk" data-o="0">::: tip</span></span><span data-o="7">
+</span><span class="nb callout note"><span class="chead untitled" data-name="Note"><span class="mk" data-o="8">::: note</span></span><span data-o="16">
+</span><span class="nb figure" data-cap="Two callouts deep"><span class="i imgsrc"><span data-o="17">@img(&quot;z.png&quot;, caption=&quot;Two callouts deep&quot;) {#fig-c}</span></span></span><span class="mk" data-o="68">
+:::</span></span><span class="mk" data-o="72">
+:::</span></div>
+view @771..771: <div class="b blank"><span data-o="0"></span><br></div>
+view @772..816: <div class="b figure" data-cap="After them"><span class="i imgsrc"><span data-o="0">@img(&quot;w.png&quot;, caption=&quot;After them&quot;) {#fig-d}</span></span></div>
+view @817..817: <div class="b blank"><span data-o="0"></span><br></div>
+view @818..836: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Next</span><span class="mk" data-o="6"> {#sec-next}</span></div>
+view @837..837: <div class="b blank"><span data-o="0"></span><br></div>
+view @838..876: <div class="b p"><span data-o="0">Duplicate label above; the first wins.</span></div>
+view @877..877: <div class="b blank"><span data-o="0"></span><br></div>
 pdf Document {
     title: Some(
         "Numbering",
@@ -664,100 +670,159 @@ pdf Document {
             ],
             background: None,
         },
-        List {
-            tight: true,
-            items: [
-                (
-                    "•",
-                    [
+        Callout {
+            heading: [
+                Color {
+                    rgb: [
+                        37,
+                        99,
+                        235,
+                    ],
+                    background: false,
+                    children: [
+                        Text(
+                            "Note",
+                        ),
+                    ],
+                },
+            ],
+            blocks: [
+                Anchor(
+                    "fig-b",
+                ),
+                Figure {
+                    path: "y.png",
+                    image: None,
+                    width: None,
+                    height: None,
+                    caption: [
+                        Text(
+                            "Figure 2",
+                        ),
+                        Text(
+                            ": ",
+                        ),
+                        Text(
+                            "In a callout",
+                        ),
+                    ],
+                },
+            ],
+            bar: [
+                37,
+                99,
+                235,
+            ],
+            background: Some(
+                [
+                    240,
+                    244,
+                    254,
+                ],
+            ),
+        },
+        Callout {
+            heading: [
+                Color {
+                    rgb: [
+                        5,
+                        150,
+                        105,
+                    ],
+                    background: false,
+                    children: [
+                        Text(
+                            "Tip",
+                        ),
+                    ],
+                },
+            ],
+            blocks: [
+                Callout {
+                    heading: [
+                        Color {
+                            rgb: [
+                                37,
+                                99,
+                                235,
+                            ],
+                            background: false,
+                            children: [
+                                Text(
+                                    "Note",
+                                ),
+                            ],
+                        },
+                    ],
+                    blocks: [
                         Anchor(
-                            "fig-b",
+                            "fig-c",
                         ),
                         Figure {
-                            path: "y.png",
+                            path: "z.png",
                             image: None,
                             width: None,
                             height: None,
                             caption: [
                                 Text(
-                                    "Figure 2",
+                                    "Figure 3",
                                 ),
                                 Text(
                                     ": ",
                                 ),
                                 Text(
-                                    "In a list",
+                                    "Two callouts deep",
                                 ),
                             ],
                         },
                     ],
-                ),
-                (
-                    "•",
-                    [
-                        Quote(
-                            [
-                                Anchor(
-                                    "fig-c",
-                                ),
-                                Figure {
-                                    path: "z.png",
-                                    image: None,
-                                    width: None,
-                                    height: None,
-                                    caption: [
-                                        Text(
-                                            "Figure 3",
-                                        ),
-                                        Text(
-                                            ": ",
-                                        ),
-                                        Text(
-                                            "Quoted",
-                                        ),
-                                    ],
-                                },
-                            ],
-                        ),
+                    bar: [
+                        37,
+                        99,
+                        235,
                     ],
+                    background: Some(
+                        [
+                            240,
+                            244,
+                            254,
+                        ],
+                    ),
+                },
+            ],
+            bar: [
+                5,
+                150,
+                105,
+            ],
+            background: Some(
+                [
+                    237,
+                    248,
+                    244,
+                ],
+            ),
+        },
+        Anchor(
+            "fig-d",
+        ),
+        Figure {
+            path: "w.png",
+            image: None,
+            width: None,
+            height: None,
+            caption: [
+                Text(
+                    "Figure 4",
+                ),
+                Text(
+                    ": ",
+                ),
+                Text(
+                    "After them",
                 ),
             ],
         },
-        Definitions(
-            [
-                (
-                    [
-                        Text(
-                            "Term",
-                        ),
-                    ],
-                    [
-                        [
-                            Anchor(
-                                "fig-d",
-                            ),
-                            Figure {
-                                path: "w.png",
-                                image: None,
-                                width: None,
-                                height: None,
-                                caption: [
-                                    Text(
-                                        "Figure 4",
-                                    ),
-                                    Text(
-                                        ": ",
-                                    ),
-                                    Text(
-                                        "In a definition",
-                                    ),
-                                ],
-                            },
-                        ],
-                    ],
-                ),
-            ],
-        ),
         Anchor(
             "sec-next",
         ),

@@ -29,7 +29,10 @@ pub(crate) enum Tok {
     Newline,
 }
 
-pub(crate) fn lex(src: &str, diags: &mut Vec<Diagnostic>) -> Vec<(Tok, Span)> {
+/// The tokens of `src`. Text that isn't closed on its line is an error,
+/// left out of the tokens and noted in `unclosed`: from its `"` to the end
+/// of its line.
+pub(crate) fn lex(src: &str, diags: &mut Vec<Diagnostic>, unclosed: &mut Vec<Span>) -> Vec<(Tok, Span)> {
     let b = src.as_bytes();
     let mut out = Vec::new();
     let mut depth = 0usize;
@@ -93,8 +96,10 @@ pub(crate) fn lex(src: &str, diags: &mut Vec<Diagnostic>) -> Vec<(Tok, Span)> {
                     Tok::Text(t)
                 }
                 None => {
-                    diags.push(Diagnostic::error(i..b.len(), "unclosed text"));
-                    i = b.len();
+                    let end = src[i..].find('\n').map_or(b.len(), |e| i + e);
+                    diags.push(Diagnostic::error(i..end, "unclosed text"));
+                    unclosed.push(i..end);
+                    i = end;
                     continue;
                 }
             },
@@ -104,14 +109,7 @@ pub(crate) fn lex(src: &str, diags: &mut Vec<Diagnostic>) -> Vec<(Tok, Span)> {
                     Tok::Escape(p as char)
                 }
                 _ => {
-                    i += 1;
-                    let mut d = Diagnostic::error(start..i, "`\\` escapes ASCII punctuation only");
-                    // A LaTeX habit: `\alpha` for `@alpha`.
-                    let word: String = src[i..].chars().take_while(char::is_ascii_alphabetic).collect();
-                    if library::named(&word).is_some() {
-                        d = d.help(format!("write `@{word}`"));
-                    }
-                    diags.push(d);
+                    i = bad_escape(src, i, diags);
                     continue;
                 }
             },
@@ -159,21 +157,39 @@ pub(crate) fn lex(src: &str, diags: &mut Vec<Diagnostic>) -> Vec<(Tok, Span)> {
                 }
             },
             _ => {
-                let ch = src[i..].chars().next().unwrap_or('\u{fffd}');
-                i += ch.len_utf8();
-                let mut d = Diagnostic::error(start..i, "write symbols by name");
-                if let Some(s) = library::spelling_of(ch) {
-                    d = d.help(format!("write `{s}`"));
-                } else {
-                    d = d.help("put other characters in text: `\"…\"`");
-                }
-                diags.push(d);
+                i = symbol(src, i, diags);
                 continue;
             }
         };
         out.push((tok, start..i));
     }
     out
+}
+
+/// Reports the `\` at `i`, which escapes no ASCII punctuation, and
+/// returns where the tokens go on.
+fn bad_escape(src: &str, i: usize, diags: &mut Vec<Diagnostic>) -> usize {
+    let mut d = Diagnostic::error(i..i + 1, "`\\` escapes ASCII punctuation only");
+    // A LaTeX habit: `\alpha` for `@alpha`.
+    let word: String = src[i + 1..].chars().take_while(char::is_ascii_alphabetic).collect();
+    if library::named(&word).is_some() {
+        d = d.help(format!("write `@{word}`"));
+    }
+    diags.push(d);
+    i + 1
+}
+
+/// Reports the character at `i`, not ASCII, which math writes by name,
+/// and returns where the tokens go on.
+fn symbol(src: &str, i: usize, diags: &mut Vec<Diagnostic>) -> usize {
+    let ch = src[i..].chars().next().unwrap_or('\u{fffd}');
+    let end = i + ch.len_utf8();
+    let help = match library::spelling_of(ch) {
+        Some(s) => format!("write `{s}`"),
+        None => "put other characters in text: `\"…\"`".to_owned(),
+    };
+    diags.push(Diagnostic::error(i..end, "write symbols by name").help(help));
+    end
 }
 
 fn digits(b: &[u8], mut i: usize) -> usize {
@@ -193,6 +209,8 @@ fn text(src: &str, i: usize) -> Option<(String, usize)> {
             '\n' => return None,
             '\\' => match chars.next() {
                 Some((_, e @ ('"' | '\\'))) => out.push(e),
+                // Text ends on its line.
+                Some((_, '\n')) => return None,
                 Some((_, e)) => {
                     out.push('\\');
                     out.push(e);
