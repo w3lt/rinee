@@ -14,6 +14,10 @@
 //!
 //! What a command makes of its arguments is up to it.
 //!
+//! Each string, list, call and `@format(…)` is a scope, eager: its opener
+//! opens it, and it reads to its own closer. One that nothing closes keeps
+//! all that holds it open, to the end of the text.
+//!
 //! When the text ends inside a list or a call, what it held so far is kept
 //! apart, in [`Parsed::unclosed`], for completion: the arguments a command
 //! reads are the same either way.
@@ -21,7 +25,47 @@
 use crate::ast::{Arg, Value, ValueKind};
 use crate::commands::{Place, Syntax};
 use crate::inline::is_label_byte;
+use crate::scope::{Out, ScopeKind};
 use crate::{Diagnostic, MAX_NESTING};
+
+/// `s` as a string argument reads it: in quotes, with `\"` and `\\` for
+/// its quotes and backslashes.
+pub fn quoted(s: &str) -> String {
+    format!("\"{}\"", escaped(s))
+}
+
+/// Where the string that `line`, a line's text up to a place in it, leaves
+/// open starts: the offset of its `"`, if one is open. A string is on one
+/// line, and `\"` and `\\` in it write a quote and a backslash, so the
+/// quotes before pair up, or one is open.
+pub fn open_string(line: &str) -> Option<usize> {
+    let mut opened = None;
+    let mut b = line.bytes().enumerate();
+    while let Some((i, c)) = b.next() {
+        match c {
+            b'"' if opened.is_none() => opened = Some(i),
+            b'"' => opened = None,
+            b'\\' if opened.is_some() => {
+                b.next();
+            }
+            _ => {}
+        }
+    }
+    opened
+}
+
+/// `s` as it is written in a string argument, between its quotes: its
+/// quotes and backslashes escaped.
+pub fn escaped(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '"' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
 
 /// The arguments of a command, from the `(` at `open` of `text`.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,81 +82,31 @@ pub struct Parsed {
 }
 
 /// The arguments from the `(` at `open`: groups separated by `;` if
-/// `grouped`, else one.
+/// `grouped`, else one. The text ends where the arguments may: at the end
+/// of their line for a command in text.
 pub fn parse(text: &str, open: usize, grouped: bool) -> Parsed {
-    parse_in(text, open, grouped, 0)
+    let mut out = Out::default();
+    let mut parsed = read(text, open, grouped, 0, &mut out);
+    parsed.diagnostics = out.diagnostics;
+    parsed
 }
 
-/// `parse`, for arguments `depth` lists and calls deep.
-pub(crate) fn parse_in(text: &str, open: usize, grouped: bool, depth: usize) -> Parsed {
-    let mut p = P { t: text, pos: open + 1, diagnostics: Vec::new(), depth, ended: None };
-    let mut groups: Vec<Vec<Arg>> = Vec::new();
-    let mut unclosed = None;
-    p.space();
-    if p.peek() == Some(b')') {
-        return Parsed { groups, end: Some(p.pos + 1), unclosed, diagnostics: p.diagnostics };
-    }
-    let mut args = Vec::new();
-    let expected = if grouped {
-        "`,` between arguments, `;` between sources, or `)` after them"
-    } else {
-        "`,` between arguments, or `)` after them"
-    };
-    loop {
-        match p.arg() {
-            Ok(arg) => {
-                args.push(arg);
-                unclosed = None;
-            }
-            Err(d) => {
-                p.diagnostics.push(d);
-                unclosed = match p.ended.take() {
-                    Some(Some(Partial::Arg(arg))) => Some(arg),
-                    _ => None,
-                };
-                p.skip_arg();
-            }
-        }
-        // What separates it from the next, or closes them.
-        loop {
-            p.space();
-            match p.peek() {
-                Some(b',') => {
-                    p.pos += 1;
-                    p.space();
-                    break;
-                }
-                Some(b';') if grouped => {
-                    groups.push(std::mem::take(&mut args));
-                    p.pos += 1;
-                    p.space();
-                    break;
-                }
-                Some(b')') => {
-                    groups.push(args);
-                    return Parsed { groups, end: Some(p.pos + 1), unclosed: None, diagnostics: p.diagnostics };
-                }
-                None => {
-                    groups.push(args);
-                    return Parsed { groups, end: None, unclosed, diagnostics: p.diagnostics };
-                }
-                Some(_) => {
-                    let d = p.unexpected(expected);
-                    p.pos = d.span.end.max(p.pos + 1);
-                    p.diagnostics.push(d);
-                    p.skip_arg();
-                }
-            }
-        }
-    }
+/// [`parse`], for arguments `depth` lists and calls deep, recording their
+/// scopes and diagnostics in `out`: the diagnostics returned are none.
+pub(crate) fn read(text: &str, open: usize, grouped: bool, depth: usize, out: &mut Out) -> Parsed {
+    let mut p = P { t: text, pos: open + 1, out, depth, line: (1, 0), ended: None };
+    let (groups, end, unclosed) = p.args(grouped);
+    Parsed { groups, end, unclosed, diagnostics: Vec::new() }
 }
 
-struct P<'a> {
+struct P<'a, 'o> {
     t: &'a str,
     pos: usize,
-    diagnostics: Vec<Diagnostic>,
+    out: &'o mut Out,
     /// How many lists and calls hold the value here.
     depth: usize,
+    /// A place and the end of its line, last found.
+    line: (usize, usize),
     /// Set when the text ended where more was needed: the argument, or
     /// else the list or call, it ended in, as far as it went (`None` when
     /// it is no list or call).
@@ -125,7 +119,7 @@ enum Partial {
     Arg(Arg),
 }
 
-impl P<'_> {
+impl P<'_, '_> {
     fn peek(&self) -> Option<u8> {
         self.t.as_bytes().get(self.pos).copied()
     }
@@ -133,6 +127,79 @@ impl P<'_> {
     fn space(&mut self) {
         while self.peek().is_some_and(|c| matches!(c, b' ' | b'\t' | b'\n')) {
             self.pos += 1;
+        }
+    }
+
+    /// The end of the line `at` is on. A line is searched once: values on
+    /// one line ask for its end in turn.
+    fn line_end(&mut self, at: usize) -> usize {
+        if !(self.line.0 <= at && at <= self.line.1) {
+            self.line = (at, self.t[at..].find('\n').map_or(self.t.len(), |e| at + e));
+        }
+        self.line.1
+    }
+
+    /// The arguments after a `(`, to the `)` closing them: the groups, just
+    /// past the `)`, and the argument the text ended in.
+    fn args(&mut self, grouped: bool) -> (Vec<Vec<Arg>>, Option<usize>, Option<Arg>) {
+        let mut groups: Vec<Vec<Arg>> = Vec::new();
+        let mut unclosed: Option<Arg>;
+        self.space();
+        if self.peek() == Some(b')') {
+            return (groups, Some(self.pos + 1), None);
+        }
+        let mut args = Vec::new();
+        let expected = if grouped {
+            "`,` between arguments, `;` between sources, or `)` after them"
+        } else {
+            "`,` between arguments, or `)` after them"
+        };
+        loop {
+            match self.arg() {
+                Ok(arg) => {
+                    args.push(arg);
+                    unclosed = None;
+                }
+                Err(d) => {
+                    self.out.report(d);
+                    unclosed = match self.ended.take() {
+                        Some(Some(Partial::Arg(arg))) => Some(arg),
+                        _ => None,
+                    };
+                    self.skip(b')');
+                }
+            }
+            // What separates it from the next, or closes them.
+            loop {
+                self.space();
+                match self.peek() {
+                    Some(b',') => {
+                        self.pos += 1;
+                        self.space();
+                        break;
+                    }
+                    Some(b';') if grouped => {
+                        groups.push(std::mem::take(&mut args));
+                        self.pos += 1;
+                        self.space();
+                        break;
+                    }
+                    Some(b')') => {
+                        groups.push(args);
+                        return (groups, Some(self.pos + 1), None);
+                    }
+                    None => {
+                        groups.push(args);
+                        return (groups, None, unclosed);
+                    }
+                    Some(_) => {
+                        let d = self.unexpected(expected);
+                        self.pos = d.span.end.max(self.pos + 1);
+                        self.out.report(d);
+                        self.skip(b')');
+                    }
+                }
+            }
         }
     }
 
@@ -146,21 +213,27 @@ impl P<'_> {
         }
     }
 
-    /// Moves to the `,` or `)` ending the argument here, past what it holds.
-    fn skip_arg(&mut self) {
+    /// Moves past what is here, a mistake, to the `,` or `;` ending it, or
+    /// the `close` (`)` or `]`) ending what holds it. Strings and brackets
+    /// in it are passed over whole; one left open takes the rest of the
+    /// text.
+    fn skip(&mut self, close: u8) {
         let b = self.t.as_bytes();
         let mut depth = 0usize;
         while let Some(c) = self.peek() {
             match c {
-                b'"' => {
-                    self.pos += 1;
-                    while self.peek().is_some_and(|c| c != b'"' && c != b'\n') {
-                        self.pos += if self.peek() == Some(b'\\') { 2 } else { 1 };
+                b'\\' => self.pos += 1,
+                b'"' => match string_end(b, self.pos) {
+                    Some(e) => self.pos = e - 1,
+                    None => {
+                        self.pos = b.len();
+                        return;
                     }
-                }
+                },
                 b'(' | b'[' => depth += 1,
                 b')' | b']' if depth > 0 => depth -= 1,
-                b')' | b',' | b';' if depth == 0 => return,
+                b',' | b';' if depth == 0 => return,
+                c if c == close && depth == 0 => return,
                 _ => {}
             }
             self.pos = (self.pos + 1).min(b.len());
@@ -197,11 +270,11 @@ impl P<'_> {
             }
         };
         if key.is_none() && matches!(value.kind, ValueKind::Name(_)) {
-            let mut look = P { t: self.t, pos: self.pos, diagnostics: Vec::new(), depth: self.depth, ended: None };
-            look.space();
-            if look.peek() == Some(b'=') {
+            let rest = &self.t[self.pos..];
+            let after = rest.len() - rest.trim_start_matches([' ', '\t', '\n']).len();
+            if rest[after..].starts_with('=') {
                 return Err(Diagnostic::error(
-                    start..look.pos + 1,
+                    start..self.pos + after + 1,
                     "write `key=value`: a lowercase key, then `=`, with no spaces around it",
                 ));
             }
@@ -212,7 +285,7 @@ impl P<'_> {
     fn value(&mut self) -> Result<Value, Diagnostic> {
         let start = self.pos;
         if matches!(self.peek(), Some(b'[' | b'@')) && self.depth == MAX_NESTING {
-            // Left for the caller to skip, a byte at a time.
+            // Left for the caller to skip.
             let message = format!("lists and calls nest at most {MAX_NESTING} deep");
             return Err(Diagnostic::error(start..start + 1, message));
         }
@@ -239,36 +312,64 @@ impl P<'_> {
         Ok(Value { kind, span: start..self.pos })
     }
 
+    /// Notes that what is here is left open: what holds it is too, to the
+    /// end of the text.
+    fn left_open(&mut self) {
+        self.pos = self.t.len();
+        if self.ended.is_none() {
+            self.ended = Some(None);
+        }
+    }
+
     /// `"…"` here, on one line.
     fn string(&mut self) -> Result<String, Diagnostic> {
         let start = self.pos;
-        self.pos += 1;
-        let mut out = String::new();
-        let mut chars = self.t[self.pos..].char_indices();
-        while let Some((i, c)) = chars.next() {
+        let Some(end) = string_end(self.t.as_bytes(), start) else {
+            let line_end = self.line_end(start);
+            self.out.scope(ScopeKind::String, start..start + 1, start + 1..line_end, None);
+            self.left_open();
+            let d = Diagnostic::error(start..start + 1, "this string isn't closed on its line");
+            return Err(d.help("end it with `\"`"));
+        };
+        self.out.scope(ScopeKind::String, start..start + 1, start + 1..end - 1, Some(end - 1..end));
+        self.pos = end;
+        let mut out = String::with_capacity(end - start - 2);
+        let mut chars = self.t[start + 1..end - 1].chars();
+        while let Some(c) = chars.next() {
             match c {
-                '"' => {
-                    self.pos += i + 1;
-                    return Ok(out);
-                }
-                '\n' => break,
-                '\\' if self.t[self.pos + i + 1..].starts_with(['"', '\\']) => {
-                    out.push(chars.next().map_or('\\', |(_, c)| c));
+                '\\' => {
+                    let n = chars.next();
+                    match n {
+                        Some(n @ ('"' | '\\')) => out.push(n),
+                        Some(n) => {
+                            out.push('\\');
+                            out.push(n);
+                        }
+                        None => out.push('\\'),
+                    }
                 }
                 _ => out.push(c),
             }
         }
-        Err(Diagnostic::error(start..start + 1, "this string isn't closed on its line").help("end it with `\"`"))
+        Ok(out)
     }
 
     fn list(&mut self) -> Result<Vec<Value>, Diagnostic> {
         self.depth += 1;
+        let start = self.pos;
         let items = self.items();
         self.depth -= 1;
+        // Only what is left open ends the text.
+        if self.ended.is_none() {
+            self.out.scope(ScopeKind::List, start..start + 1, start + 1..self.pos - 1, Some(self.pos - 1..self.pos));
+        } else {
+            self.out.scope(ScopeKind::List, start..start + 1, start + 1..self.t.len(), None);
+        }
         items
     }
 
-    /// The items of the list whose `[` is here.
+    /// The items of the list whose `[` is here, to its `]`. A mistake in
+    /// it is passed over to that `]`.
     fn items(&mut self) -> Result<Vec<Value>, Diagnostic> {
         let start = self.pos;
         self.pos += 1;
@@ -287,6 +388,8 @@ impl P<'_> {
                             items.push(v);
                         }
                         self.end_in(start, ValueKind::List(items));
+                    } else {
+                        self.past(b']');
                     }
                     return Err(d);
                 }
@@ -306,7 +409,30 @@ impl P<'_> {
                     self.end_in(start, ValueKind::List(items));
                     return Err(d);
                 }
-                _ => return Err(self.unexpected("`,` between items, or `]` after them")),
+                _ => {
+                    let d = self.unexpected("`,` between items, or `]` after them");
+                    self.past(b']');
+                    return Err(d);
+                }
+            }
+        }
+    }
+
+    /// Moves past the `close` ending what holds a mistake here; to the end
+    /// of the text if nothing does.
+    fn past(&mut self, close: u8) {
+        loop {
+            self.skip(close);
+            match self.peek() {
+                Some(c) if c == close => {
+                    self.pos += 1;
+                    return;
+                }
+                Some(_) => self.pos += 1,
+                None => {
+                    self.left_open();
+                    return;
+                }
             }
         }
     }
@@ -314,6 +440,7 @@ impl P<'_> {
     /// Notes that the text ended in the list or call from `start`, which
     /// holds `kind` so far.
     fn end_in(&mut self, start: usize, kind: ValueKind) {
+        self.pos = self.t.len();
         self.ended = Some(Some(Partial::Value(Value { kind, span: start..self.t.len() })));
     }
 
@@ -328,50 +455,46 @@ impl P<'_> {
             return Err(Diagnostic::error(start..open, "a call is written `@name(…)`"));
         }
         if crate::commands::command(name).is_some_and(|c| c.place == Place::Field && c.syntax == Syntax::Text) {
-            let Some(close) = format_close(self.t, open) else {
-                return Err(Diagnostic::error(start..open + 1, "`@format(` isn't closed"));
+            let line_end = self.line_end(open);
+            let mark = self.out.mark();
+            let (inlines, close) = crate::inline::format(self.t, open, line_end, self.out);
+            let Some(close) = close else {
+                self.out.forget_diagnostics(mark);
+                self.out.scope(ScopeKind::Format, start..open + 1, open + 1..line_end, None);
+                self.left_open();
+                return Err(Diagnostic::error(start..open + 1, "`@format(` isn't closed on its line"));
             };
-            let (inlines, diagnostics) =
-                crate::inline::parse_in(self.t, std::slice::from_ref(&(open + 1..close)), true);
-            self.diagnostics.extend(diagnostics);
+            self.out.scope(ScopeKind::Format, start..open + 1, open + 1..close, Some(close..close + 1));
             self.pos = close + 1;
             return Ok(ValueKind::Format(inlines));
         }
-        let inner = parse_in(self.t, open, false, self.depth + 1);
-        self.diagnostics.extend(inner.diagnostics);
-        let Some(end) = inner.end else {
-            let args = inner.groups.into_iter().flatten().chain(inner.unclosed).collect();
+        self.pos = open + 1;
+        self.depth += 1;
+        let (groups, end, unclosed) = self.args(false);
+        self.depth -= 1;
+        let Some(end) = end else {
+            self.out.scope(ScopeKind::Call, start..open + 1, open + 1..self.t.len(), None);
+            let args = groups.into_iter().flatten().chain(unclosed).collect();
             self.end_in(start, ValueKind::Call { name: name.to_owned(), args });
             return Err(Diagnostic::error(start..open + 1, format!("`@{name}(` isn't closed")));
         };
+        self.out.scope(ScopeKind::Call, start..open + 1, open + 1..end - 1, Some(end - 1..end));
         self.pos = end;
-        Ok(ValueKind::Call { name: name.to_owned(), args: inner.groups.into_iter().flatten().collect() })
+        Ok(ValueKind::Call { name: name.to_owned(), args: groups.into_iter().flatten().collect() })
     }
 }
 
-/// The `)` closing the Rin text after the `(` at `open`: parentheses in it
-/// pair up, and those in code, math or after `\` don't count.
-fn format_close(t: &str, open: usize) -> Option<usize> {
-    let b = t.as_bytes();
-    let (mut i, mut depth) = (open + 1, 0usize);
-    while i < b.len() {
-        match b[i] {
-            b'\\' => i += 1,
-            b'`' | b'$' => {
-                let run = b[i..].iter().take_while(|&&c| c == b[i]).count();
-                let marker = &t[i..i + run];
-                if let Some(end) = t[i + run..].find(marker).filter(|&e| !t[i + run..i + run + e].contains('\n')) {
-                    i += run + end + run - 1;
-                } else {
-                    i += run - 1;
-                }
-            }
-            b'(' => depth += 1,
-            b')' if depth == 0 => return Some(i),
-            b')' => depth -= 1,
-            _ => {}
+/// Just past the `"` closing the string whose `"` is at `start` of `b`, on
+/// its line.
+fn string_end(b: &[u8], start: usize) -> Option<usize> {
+    let mut j = start + 1;
+    while j < b.len() {
+        match b[j] {
+            b'\n' => return None,
+            b'\\' if b.get(j + 1) != Some(&b'\n') => j += 2,
+            b'"' => return Some(j + 1),
+            _ => j += 1,
         }
-        i += 1;
     }
     None
 }
@@ -415,6 +538,14 @@ mod tests {
     }
 
     #[test]
+    fn open_strings_are_found_with_their_escapes() {
+        assert_eq!(open_string("@img(\"my pics/a"), Some(5));
+        assert_eq!(open_string("@img(\"a.png\", caption=\"say \\\"hi"), Some(22));
+        assert_eq!(open_string("@img(\"a.png\", "), None);
+        assert_eq!(open_string("@img(\"a\\\\\""), None, "an escaped backslash, then the closing quote");
+    }
+
+    #[test]
     fn values_of_each_kind() {
         let (shown, errors) = args(
             "knuth84, type=book, year=1984, title=\"The \\\"TeX\\\" book\",\n  \
@@ -432,9 +563,14 @@ mod tests {
 
     #[test]
     fn format_holds_rin_text() {
-        let (shown, errors) = args("title=@format(A *study* of (E. `)` coli) and $f(x)$))");
-        assert_eq!(shown, "title=@format(A study of (E. ) coli) and f(x))");
+        // `)` ends it, unless in code, math or a command, or written `\)`.
+        let (shown, errors) = args("title=@format(A *study* of (E. `)` coli\\) and $f(x)$ @ref(a)))");
+        assert_eq!(shown, "title=@format(A study of (E. ) coli) and f(x) @a)");
         assert!(errors.is_empty(), "{errors:?}");
+        // No parentheses pair up: the first `)` ends it.
+        let (shown, errors) = args("title=@format(of (E. coli) here)");
+        assert_eq!(shown, "title=@format(of (E. coli)");
+        assert_eq!(errors, ["h: expected `,` between arguments, or `)` after them, not `h`"]);
         let text = "@x(t=@format(See *it*))";
         let Some(arg) = parse(text, 2, false).groups.concat().pop() else { panic!() };
         let ValueKind::Format(inlines) = arg.value.kind else { panic!() };
@@ -443,8 +579,9 @@ mod tests {
 
     #[test]
     fn mistakes_are_errors_and_the_rest_is_read() {
+        // A string left open keeps all that holds it open.
         let (shown, errors) = args("a, year = 1984, title=\"open\n, e=ok)");
-        assert_eq!(shown, "a | e=ok");
+        assert_eq!(shown, "a …");
         assert_eq!(
             errors,
             [

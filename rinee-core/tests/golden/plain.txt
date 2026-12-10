@@ -5,7 +5,7 @@ target "i": "The Intro" heading=true
 target "tbl": "Tabelle 1" heading=false
 number @153: "Tabelle 1"
 number @189: "Abbildung 1"
-number @208: "Theorem 1"
+number @224: "Theorem 1"
 anchor "b" -> Some(55)
 anchor "bigger-later" -> Some(55)
 anchor "d" -> Some(34)
@@ -20,7 +20,7 @@ outline 2 None "Bigger later" @55 @58
 outline 1 None "The Intro" @77 @79
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Abbildung", table: "Tabelle", equation: "Gleichung", heading: "Abschnitt", outline: "Inhaltsverzeichnis", abstract_: "Zusammenfassung" }
 title Some("Deep first") file Some("Deep first")
-Error @267..282: no heading is labeled or titled `#nowhere` | Some("link to a heading's label, or to its title written as the outline shows it")
+Error @283..298: no heading is labeled or titled `#nowhere` | Some("link to a heading's label, or to its title written as the outline shows it")
 view @0..33: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
 numbering: false
 lang: de
@@ -35,14 +35,14 @@ view @97..151: <div class="b p"><span data-o="0">Refs: </span><span class="ref" 
 view @152..152: <div class="b blank"><span data-o="0"></span><br></div>
 view @153..187: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="34" data-wc="17"><table><tr><th style="text-align:left"><span data-o="2">h</span></th></tr><tr><td style="text-align:left"><span data-o="14">1</span></td></tr></table><span class="caption"><span data-o="20">Caption</span></span></span></div>
 view @188..188: <div class="b blank"><span data-o="0"></span><br></div>
-view @189..206: <div class="b figure"><span class="i imgsrc"><span data-o="0">![F](f.png){#fig}</span></span></div>
-view @207..207: <div class="b blank"><span data-o="0"></span><br></div>
-view @208..242: <div class="b env theorem"><span class="chead untitled" data-name="Theorem"><span class="mk" data-o="0">::: theorem</span></span><span data-o="11">
+view @189..222: <div class="b figure" data-cap="F"><span class="i imgsrc"><span data-o="0">@img(&quot;f.png&quot;, caption=&quot;F&quot;) {#fig}</span></span></div>
+view @223..223: <div class="b blank"><span data-o="0"></span><br></div>
+view @224..258: <div class="b env theorem"><span class="chead untitled" data-name="Theorem"><span class="mk" data-o="0">::: theorem</span></span><span data-o="11">
 </span><span class="nb p"><span data-o="12">Unlabeled theorem.</span></span><span class="mk" data-o="30">
 :::</span></div>
-view @243..243: <div class="b blank"><span data-o="0"></span><br></div>
-view @244..299: <div class="b p"><span class="i link" data-href="#the-intro"><span class="mk" data-o="0">[</span><span data-o="1">Jump</span><span class="mk" data-o="5">](#the-intro)</span></span><span data-o="18"> and </span><span class="i link" data-href="#nowhere"><span class="mk" data-o="23">[</span><span data-o="24">bad</span><span class="mk" data-o="27">](#nowhere)</span></span><span data-o="38"> and </span><span class="i link" data-href="#i"><span class="mk" data-o="43">[</span><span data-o="44">label</span><span class="mk" data-o="49">](#i)</span></span><span data-o="54">.</span></div>
-view @300..300: <div class="b blank"><span data-o="0"></span><br></div>
+view @259..259: <div class="b blank"><span data-o="0"></span><br></div>
+view @260..315: <div class="b p"><span class="i link" data-href="#the-intro"><span class="mk" data-o="0">[</span><span data-o="1">Jump</span><span class="mk" data-o="5">](#the-intro)</span></span><span data-o="18"> and </span><span class="i link" data-href="#nowhere"><span class="mk" data-o="23">[</span><span data-o="24">bad</span><span class="mk" data-o="27">](#nowhere)</span></span><span data-o="38"> and </span><span class="i link" data-href="#i"><span class="mk" data-o="43">[</span><span data-o="44">label</span><span class="mk" data-o="49">](#i)</span></span><span data-o="54">.</span></div>
+view @316..316: <div class="b blank"><span data-o="0"></span><br></div>
 pdf Document {
     title: None,
     subtitle: None,
@@ -217,7 +217,13 @@ pdf Document {
             height: None,
             caption: [
                 Text(
-                    "Abbildung 1: F",
+                    "Abbildung 1",
+                ),
+                Text(
+                    ": ",
+                ),
+                Text(
+                    "F",
                 ),
             ],
         },

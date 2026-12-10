@@ -189,13 +189,11 @@ pub fn newline(st: &State, soft: bool) -> Edit {
             buf.replace_with_selection(ls..ls + line.len(), "", Selection::caret(ls), EditKind::Other);
             return buf.edit(st);
         }
-        let pad = " ".repeat(item.content);
         if soft {
-            format!("\\\n{pad}")
-        } else {
-            let marker = item.next_marker();
-            format!("\n{}{}", &line[..item.indent], marker)
+            // An item is one line: it holds no line break.
+            return buf.edit(st);
         }
+        format!("\n{}", item.next_marker())
     } else if let Some((prefix, marker_len)) = quote_prefix(line) {
         if !soft && line[marker_len..].trim().is_empty() {
             buf.replace_with_selection(ls..ls + line.len(), "", Selection::caret(ls), EditKind::Other);
@@ -260,8 +258,10 @@ fn table_newline(mut buf: Scratch, st: &State, ls: usize, indent: &str, soft: bo
     buf.edit(st)
 }
 
-/// Tab (`outdent == false`) or Shift+Tab. Returns false if Tab has no
-/// meaning here, so the caller can leave the key alone.
+/// Tab (`outdent == false`) or Shift+Tab: in a table, to the next or
+/// previous cell; in a code block, indents or outdents the selected lines.
+/// `None` where Tab has no meaning (blocks don't nest), so the caller can
+/// leave the key alone.
 pub fn indent(st: &State, outdent: bool) -> Option<Edit> {
     let mut buf = Scratch::new(st);
     let doc = st.analysis().document();
@@ -270,8 +270,10 @@ pub fn indent(st: &State, outdent: bool) -> Option<Edit> {
     }
     let sel = buf.selection();
     let range = sel.range();
+    if context(&doc.blocks, range.start) != Some(Ctx::Code) {
+        return None;
+    }
     let src = buf.text().to_owned();
-    let ctx = context(&doc.blocks, range.start);
     let first = line_start(&src, range.start);
     let last_end = line_end(&src, range.end);
     let lines: Vec<(usize, &str)> = {
@@ -284,16 +286,8 @@ pub fn indent(st: &State, outdent: bool) -> Option<Edit> {
         v
     };
 
-    let is_list = lines.iter().any(|(_, l)| list_line(l).is_some());
-    let width = if is_list {
-        lines.iter().find_map(|(_, l)| list_line(l)).map_or(2, |m| m.content - m.indent)
-    } else if ctx == Some(Ctx::Code) {
-        4
-    } else {
-        return None;
-    };
-
-    if !is_list && !outdent && sel.is_empty() {
+    let width = 4;
+    if !outdent && sel.is_empty() {
         buf.insert(&" ".repeat(width));
         return Some(buf.edit(st));
     }
@@ -865,6 +859,70 @@ pub fn delete_pair(st: &State) -> Option<Edit> {
     Some(buf.edit(st))
 }
 
+/// Enter at the end of a line opening a code block, a formula or a
+/// container of a known kind, when the closer missing is one of its kind:
+/// a line for its content, with the caret, and its closer. `None`
+/// elsewhere.
+///
+/// The block left open need not be the one opened there: opened above a
+/// block of its kind, it takes that block's opener for its closer,
+/// holding only blank lines, and that block's closer opens another. A
+/// closed block holding more is left as it is.
+pub fn close_block(st: &State) -> Option<Edit> {
+    use rinc::scope::ScopeKind;
+    let sel = st.selection();
+    if !sel.is_empty() {
+        return None;
+    }
+    let (a, caret) = (st.analysis(), sel.head);
+    let (src, scopes) = (a.text(), a.scopes());
+    let (ls, le) = (line_start(src, caret), line_end(src, caret));
+    if !src[caret..le].trim().is_empty() {
+        return None;
+    }
+    // A line-delimited scope's content starts on the line after its opener,
+    // or at the end of the text.
+    let content_start = (le + 1).min(src.len());
+    let from = scopes.partition_point(|s| s.content.start < content_start);
+    let opened = scopes[from..].iter().take_while(|s| s.content.start == content_start).find(|s| s.open.start == ls)?;
+    let known = match opened.kind {
+        ScopeKind::CodeBlock | ScopeKind::MathBlock => true,
+        ScopeKind::Container => is_known_container(&a.document().blocks, ls),
+        _ => false,
+    };
+    let missing = innermost_open_block(scopes).is_some_and(|s| s.kind == opened.kind);
+    let empty_or_open = opened.is_unclosed() || src[opened.content.clone()].trim().is_empty();
+    if !known || !missing || !empty_or_open {
+        return None;
+    }
+    let mut buf = Scratch::new(st);
+    let closed = format!("\n\n{}", &src[opened.open.clone()]);
+    buf.replace_with_selection(caret..le, &closed, Selection::caret(caret + 1), EditKind::Other);
+    Some(buf.edit(st))
+}
+
+/// Whether the container starting at `at` is of a kind Rin has.
+fn is_known_container(blocks: &[Block], at: usize) -> bool {
+    let mut known = false;
+    each_block(blocks, &mut |b| {
+        if let BlockKind::Container { kind, .. } = &b.kind
+            && b.span.start == at
+        {
+            known = kind.is_some();
+        }
+    });
+    known
+}
+
+/// The innermost block scope left open, whose closer is the one missing.
+/// An open block scope runs to the end of the text, holding every scope
+/// after it: so it is the last scope, or one holding it.
+fn innermost_open_block(scopes: &[rinc::scope::Scope]) -> Option<&rinc::scope::Scope> {
+    std::iter::successors(Some(scopes.len() - 1), |&id| scopes[id].parent)
+        .map(|id| &scopes[id])
+        .find(|s| s.kind.class() == rinc::scope::Class::Block && s.is_unclosed())
+}
+
 pub fn paste(st: &State, text: &str) -> Edit {
     let mut buf = Scratch::new(st);
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -990,8 +1048,6 @@ fn line_end(src: &str, pos: usize) -> usize {
 }
 
 struct ListLine<'a> {
-    /// Byte length of the indentation.
-    indent: usize,
     /// Byte offset of the item content (after marker and task box).
     content: usize,
     marker: &'a str,
@@ -1002,7 +1058,7 @@ impl ListLine<'_> {
     fn next_marker(&self) -> String {
         let task = if self.task { "[ ] " } else { "" };
         let m = self.marker;
-        if let Some(num) = m.strip_suffix(['.', ')']) {
+        if let Some(num) = m.strip_suffix('.') {
             let delim = &m[num.len()..];
             let n: u64 = num.parse().unwrap_or(1);
             format!("{}{delim} {task}", n + 1)
@@ -1013,56 +1069,43 @@ impl ListLine<'_> {
 }
 
 fn list_line(line: &str) -> Option<ListLine<'_>> {
-    let indent = line.len() - line.trim_start_matches(' ').len();
-    let rest = &line[indent..];
-    let marker_len = if rest.starts_with(['-', '*', '+']) {
+    // As rinc reads an item: `- `, or up to 9 digits and `. `, starting
+    // the line; or the marker alone.
+    let marker_len = if line.starts_with('-') {
         1
     } else {
-        let digits = rest.bytes().take_while(|c| c.is_ascii_digit()).count();
-        if digits == 0 || digits > 9 || !rest[digits..].starts_with(['.', ')']) {
+        let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 || digits > 9 || !line[digits..].starts_with('.') {
             return None;
         }
         digits + 1
     };
-    let after = &rest[marker_len..];
-    if !(after.is_empty() || after.starts_with(' ')) {
+    let after = &line[marker_len..];
+    if !(after.trim_end().is_empty() || after.starts_with(' ')) {
         return None;
     }
-    let marker = &rest[..marker_len];
-    // `---` or `***` is a rule, not an item.
-    if marker_len == 1 && after.trim().chars().all(|c| c == marker.chars().next().unwrap()) && after.trim().len() >= 2 {
+    let marker = &line[..marker_len];
+    // `---` is a rule, not an item.
+    if line.trim_end() == "---" {
         return None;
     }
-    let mut content = indent + marker_len + after.len().min(1);
+    let mut content = marker_len + usize::from(after.starts_with(' '));
     let mut task = false;
-    for pat in ["[ ] ", "[x] ", "[X] "] {
+    for pat in ["[ ] ", "[x] "] {
         if line[content..].starts_with(pat) {
             content += pat.len();
             task = true;
             break;
         }
     }
-    Some(ListLine { indent, content, marker, task })
+    Some(ListLine { content, marker, task })
 }
 
-/// The quote markers starting `line`, as the next line repeats them (a
-/// space after the last `>` even when the line has none), and their length
-/// in `line`.
+/// The quote marker starting `line`, as the next line repeats it (`> `,
+/// even after a lone `>`), and its length in `line`.
 fn quote_prefix(line: &str) -> Option<(String, usize)> {
-    let indent = line.len() - line.trim_start_matches(' ').len();
-    if !line[indent..].starts_with('>') {
-        return None;
-    }
-    let mut end = indent;
-    let b = line.as_bytes();
-    while end < b.len() && (b[end] == b'>' || b[end] == b' ') {
-        end += 1;
-    }
-    let mut prefix = line[..end].to_owned();
-    if !prefix.ends_with(' ') {
-        prefix.push(' ');
-    }
-    Some((prefix, end))
+    let rest = line.strip_prefix('>')?;
+    Some(("> ".to_owned(), 1 + usize::from(rest.starts_with(' '))))
 }
 
 /// Tab in a table: selects the next cell's text (the previous one with
@@ -1136,10 +1179,11 @@ pub fn document_info(st: &State, date: &str) -> Edit {
 /// least two characters after the colon: where completing an emoji would
 /// go. Not in code, math or the front matter, nor after a letter or digit
 /// (`10:30`, `a:b`).
-pub fn emoji_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usize>> {
-    if in_literal(doc, caret) {
+pub fn emoji_prefix(a: &rinc::Analysis, caret: usize) -> Option<Range<usize>> {
+    if in_literal(a, caret) {
         return None;
     }
+    let src = a.text();
     let b = src.as_bytes();
     let code =
         b[..caret].iter().rev().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'+' | b'-')).count();
@@ -1322,56 +1366,66 @@ pub fn kill_line(st: &State) -> (Edit, String) {
     (buf.edit(st), killed)
 }
 
-/// The language being named after a code fence (```` ``` ```` or `~~~`)
-/// that ends at `caret`, at the end of its line: letters typed so far.
-pub fn fence_language_prefix(src: &str, caret: usize) -> Option<Range<usize>> {
+/// The language being named after a code fence that ends at `caret`, at
+/// the end of its line: letters typed so far. A fence is three or more
+/// backticks starting a line, outside what is taken as written.
+pub fn fence_language_prefix(a: &rinc::Analysis, caret: usize) -> Option<Range<usize>> {
+    let src = a.text();
     let ls = line_start(src, caret);
-    if !src[caret..line_end(src, caret)].trim().is_empty() {
+    if !src[caret..line_end(src, caret)].trim().is_empty() || in_literal(a, caret) {
         return None;
     }
     let line = &src[ls..caret];
-    let indent = line.len() - line.trim_start_matches(' ').len();
-    let rest = &line[indent..];
-    let fence = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let n = rest.chars().take_while(|&c| c == fence).count();
-    let typed = &rest[n..];
-    (indent <= 3
-        && n >= 3
-        && !typed.is_empty()
-        && typed.chars().all(|c| c.is_ascii_alphanumeric() || "+#-".contains(c)))
-    .then(|| caret - typed.len()..caret)
+    let n = line.bytes().take_while(|&c| c == b'`').count();
+    let typed = &line[n..];
+    (n >= 3 && !typed.is_empty() && typed.chars().all(|c| c.is_ascii_alphanumeric() || "+#-".contains(c)))
+        .then(|| caret - typed.len()..caret)
 }
 
-/// Whether `caret` is in code or math, inline or a block, or the front
-/// matter: text taken as written.
-fn in_literal(doc: &Document, caret: usize) -> bool {
-    fn literal(inl: &[Inline], caret: usize) -> bool {
-        inl.iter().any(|i| match &i.kind {
-            InlineKind::Code { .. } | InlineKind::Math { .. } => i.span.start < caret && caret < i.span.end,
-            _ => literal(i.children(), caret),
-        })
-    }
-    let mut found = false;
-    each_inlines(&doc.blocks, &mut |inl| found |= literal(inl, caret));
-    found
-        || doc.front_matter.as_ref().is_some_and(|f| caret <= f.span.end)
-        || matches!(context(&doc.blocks, caret), Some(Ctx::Code | Ctx::Math))
+/// Whether `caret` is in code, math or the front matter: text taken as
+/// written. Their delimiters' lines are the text around them.
+fn in_literal(a: &rinc::Analysis, caret: usize) -> bool {
+    use rinc::scope::ScopeKind::*;
+    matches!(
+        a.scopes()[a.scope_at(caret)].kind,
+        FrontMatter | CodeBlock | Code | Math | MathBlock | MathText | MathBrackets | MathGroup | MathArguments
+    )
 }
 
-/// The path being typed as a link's or image's destination, right after
-/// `](` up to `caret` (empty there), outside code and math; and whether
-/// it is an image's (`![…](`).
-pub fn path_prefix(src: &str, doc: &Document, caret: usize) -> Option<(Range<usize>, bool)> {
-    if in_literal(doc, caret) {
+/// The path being typed as a link's destination, right after `](`, or as
+/// an image's, in the string first in its `@img(…)`, up to `caret` (empty
+/// there), outside code and math; and whether it is an image's.
+pub fn path_prefix(a: &rinc::Analysis, caret: usize) -> Option<(Range<usize>, bool)> {
+    use rinc::scope::ScopeKind;
+    if in_literal(a, caret) {
         return None;
+    }
+    let (src, scopes) = (a.text(), a.scopes());
+    let s = &scopes[a.scope_at(caret)];
+    if s.kind == ScopeKind::String
+        && let Some(figure) = s.parent.map(|p| &scopes[p]).filter(|p| p.kind == ScopeKind::Figure)
+    {
+        let first = src[figure.content.start..s.open.start].trim().is_empty();
+        return first.then_some((s.content.start..caret, true));
     }
     let typed = src[..caret].bytes().rev().take_while(|c| !b" \t\n()[]#<>".contains(c)).count();
     let start = caret - typed;
-    if !src[..start].ends_with("](") {
-        return None;
+    src[..start].ends_with("](").then_some((start..caret, false))
+}
+
+/// Where the string `caret` is in closes, at its `"`, if it does on its
+/// line: `\"` and `\\` in it write a quote and a backslash.
+pub fn string_close(src: &str, caret: usize) -> Option<usize> {
+    let line = &src[caret..src[caret..].find('\n').map_or(src.len(), |n| caret + n)];
+    let mut b = line.bytes().enumerate();
+    while let Some((i, c)) = b.next() {
+        match c {
+            b'"' => return Some(caret + i),
+            b'\\' => _ = b.next(),
+            _ => {}
+        }
     }
-    let image = src[..start - 2].rfind('[').is_some_and(|b| src[..b].ends_with('!'));
-    Some((start..caret, image))
+    None
 }
 
 /// Adds a footnote: a `[^n]` marker after the selection, with `n` the next
@@ -1935,10 +1989,15 @@ mod tests {
         let at = |s: &str| {
             let caret = s.find('‸').unwrap();
             let src = s.replace('‸', "");
-            fence_language_prefix(&src, caret).map(|r| src[r].to_owned())
+            fence_language_prefix(&rinc::analyze(src.as_str()), caret).map(|r| src[r].to_owned())
         };
         assert_eq!(at("```ru‸").as_deref(), Some("ru"));
-        assert_eq!(at("text\n  ~~~~c+‸\nmore").as_deref(), Some("c+"));
+        assert_eq!(at("text\n````c+‸\nmore").as_deref(), Some("c+"));
+        // Only where rinc reads a fence: not indented, not `~~~`, not in
+        // a code block.
+        assert_eq!(at("text\n  ```c+‸\nmore"), None);
+        assert_eq!(at("~~~c‸"), None);
+        assert_eq!(at("```\n```ru‸\n```"), None);
         assert_eq!(at("```‸"), None);
         assert_eq!(at("```ru‸st"), None);
         assert_eq!(at("``ru‸"), None);
@@ -1946,17 +2005,38 @@ mod tests {
     }
 
     #[test]
-    fn paths_in_link_destinations() {
+    fn an_image_paths_string_closes_on_its_line() {
         let at = |s: &str| {
             let caret = s.find('‸').unwrap();
             let src = s.replace('‸', "");
-            path_prefix(&src, rinc::analyze(src.as_str()).document(), caret)
+            string_close(&src, caret).map(|q| src[caret..q].to_owned())
+        };
+        assert_eq!(at("@img(\"ch‸art.png\")").as_deref(), Some("art.png"));
+        assert_eq!(at("@img(\"a‸ \\\"b\\\\\")").as_deref(), Some(" \\\"b\\\\"));
+        assert_eq!(at("@img(\"ch‸)\nx\""), None, "not on its line");
+    }
+
+    #[test]
+    fn paths_in_link_destinations_and_images() {
+        let at = |s: &str| {
+            let caret = s.find('‸').unwrap();
+            let src = s.replace('‸', "");
+            path_prefix(&rinc::analyze(src.as_str()), caret)
                 .map(|(r, image)| format!("{}{}", src[r].to_owned(), if image { " (image)" } else { "" }))
         };
         assert_eq!(at("See [a](‸)").as_deref(), Some(""));
         assert_eq!(at("See [a](notes/id‸)").as_deref(), Some("notes/id"));
-        assert_eq!(at("![b](img‸)").as_deref(), Some("img (image)"));
-        assert_eq!(at("![b](a.png) [c](d‸)").as_deref(), Some("d"));
+        assert_eq!(at("@img(\"img‸").as_deref(), Some("img (image)"));
+        assert_eq!(at("@img(\"‸\")").as_deref(), Some(" (image)"));
+        assert_eq!(at("@img(\"a.png\", caption=\"b‸").as_deref(), None);
+        // The whole string so far, as a file's name may hold any of it.
+        assert_eq!(at("@img(\"my pics/a (1) #2‸").as_deref(), Some("my pics/a (1) #2 (image)"));
+        assert_eq!(at("@img(\"say \\\"hi‸").as_deref(), Some("say \\\"hi (image)"));
+        assert_eq!(at("@img(\n  \"Shot 10‸").as_deref(), Some("Shot 10 (image)"));
+        // In a quote, as in text, it is no image.
+        assert_eq!(at("> @img(\"a b‸").as_deref(), None);
+        assert_eq!(at("@img(\"a.png\",\n  caption=\"b‸").as_deref(), None);
+        assert_eq!(at("@img(\"a.png\") [c](d‸)").as_deref(), Some("d"));
         assert_eq!(at("See [a](#se‸)"), None);
         assert_eq!(at("See (a‸)"), None);
         assert_eq!(at("`[a](b‸)`"), None);
@@ -1979,6 +2059,62 @@ mod tests {
         buf = Ed::new("a\nb".to_owned());
         buf.set_selection(Selection::new(0, 3));
         assert!(!buf.op(|st| type_bracket(st, "`")));
+    }
+
+    /// Enter as the editor presses it with pairing on: closing a block
+    /// left open, else a new line.
+    fn enter_closing(t: &str) -> String {
+        run(t, |b| b.op(|st| close_block(st).unwrap_or_else(|| newline(st, false))))
+    }
+
+    #[test]
+    fn enter_after_an_opener_left_open_adds_its_closer() {
+        assert_eq!(enter_closing("$$‸"), "$$\n|\n$$");
+        assert_eq!(enter_closing("::: note Title {#nt-a}‸\n\nAfter."), "::: note Title {#nt-a}\n|\n:::\n\nAfter.");
+        assert_eq!(enter_closing("````rust‸"), "````rust\n|\n````");
+        // Spaces ending the line go.
+        assert_eq!(enter_closing("$$‸  "), "$$\n|\n$$");
+        // In a container, a container nests in it, and its formula too.
+        assert_eq!(enter_closing("::: theorem\n::: proof‸\n:::"), "::: theorem\n::: proof\n|\n:::\n:::");
+        assert_eq!(enter_closing("::: tip\n$$‸\n:::"), "::: tip\n$$\n|\n$$\n:::");
+        // Above a block of its kind, it pairs with that block's opener, and
+        // leaves that block's closer open.
+        assert_eq!(enter_closing("$$‸\n$$\nx\n$$"), "$$\n|\n$$\n$$\nx\n$$");
+        // One undo step.
+        let undone = run("$$‸", |b| {
+            b.op(close_block);
+            b.undo();
+        });
+        assert_eq!(undone, "$$|");
+    }
+
+    #[test]
+    fn enter_closes_no_block_already_closed_nor_text() {
+        let closes = |t: &str| {
+            let mut made = false;
+            run(t, |b| made = b.op(close_block));
+            made
+        };
+        // Its own closer, after it.
+        assert!(!closes("$$‸\nx\n$$"));
+        assert!(!closes("::: note‸\nx\n:::"));
+        // Not an opener: an unknown or unnamed container, math in a line,
+        // a marker not at the margin, the caret before the line's end.
+        let not_openers =
+            ["::: nope‸", ":::‸", "$x$‸", "Text $$‸", " $$‸", "> $$‸", "- $$‸", "$‸$", "‸$$", "::: note Ti‸tle"];
+        for t in not_openers {
+            assert!(!closes(t), "{t:?}");
+        }
+        // In code, `$$` is code.
+        assert!(!closes("```\n$$‸"));
+        // A block closed with content stays as it is, when another of its
+        // kind is left open.
+        assert!(!closes("```py‸\nx\n```\n\n```\ny"));
+        assert!(!closes("::: note\n::: tip‸\nx\n:::"));
+        // The closer missing is the fence's, not the container's.
+        assert!(!closes("::: note‸\n```\ncode\n:::"));
+        // A selection is replaced as Enter does.
+        assert!(!closes("[$$]"));
     }
 
     #[test]
@@ -2009,9 +2145,11 @@ mod tests {
     #[test]
     fn enter_continues_lists() {
         assert_eq!(enter("- a|"), "- a\n- |");
-        assert_eq!(enter("  * a|"), "  * a\n  * |");
         assert_eq!(enter("1. a|"), "1. a\n2. |");
-        assert_eq!(enter("9) a|"), "9) a\n10) |");
+        assert_eq!(enter("9. a|"), "9. a\n10. |");
+        // Not items to rinc, so not continued.
+        assert_eq!(enter("* a|"), "* a\n\n|");
+        assert_eq!(enter("1) a|"), "1) a\n\n|");
         assert_eq!(enter("- [x] a|"), "- [x] a\n- [ ] |");
         assert_eq!(enter("- ab|cd"), "- ab\n- |cd");
     }
@@ -2020,6 +2158,8 @@ mod tests {
     fn enter_on_empty_item_ends_list() {
         assert_eq!(enter("- a\n- |"), "- a\n|");
         assert_eq!(enter("- a\n- [ ] |"), "- a\n|");
+        // Spaces of more than a byte after the marker too.
+        assert_eq!(enter("- a\n-\u{a0}|"), "- a\n|");
     }
 
     #[test]
@@ -2116,7 +2256,8 @@ mod tests {
     #[test]
     fn enter_continues_quotes() {
         assert_eq!(enter("> a|"), "> a\n> |");
-        assert_eq!(enter("> > a|"), "> > a\n> > |");
+        // Quotes don't nest: `> a` is the quote's text.
+        assert_eq!(enter("> > a|"), "> > a\n> |");
         assert_eq!(enter("> a\n> |"), "> a\n|");
         // Without a space after `>`: the marker is one byte, not two (once
         // a crash on a bare `>` or on `>é`).
@@ -2176,7 +2317,8 @@ mod tests {
     #[test]
     fn shift_enter_inserts_hard_break() {
         assert_eq!(shift_enter("a|b"), "a\\\n|b");
-        assert_eq!(shift_enter("- a|"), "- a\\\n  |");
+        // An item holds none.
+        assert_eq!(shift_enter("- a|"), "- a|");
         assert_eq!(shift_enter("> a|"), "> a\\\n> |");
     }
 
@@ -2186,11 +2328,9 @@ mod tests {
     }
 
     #[test]
-    fn tab_indents_list_items() {
-        assert_eq!(run("- a\n- b|", |b| assert!(b.op(|st| indent(st, false)))), "- a\n  - b|");
-        assert_eq!(run("- a\n  - b|", |b| assert!(b.op(|st| indent(st, true)))), "- a\n- b|");
-        assert_eq!(run("1. a\n2. b|", |b| assert!(b.op(|st| indent(st, false)))), "1. a\n   2. b|");
-        assert_eq!(run("[- a\n- b]", |b| assert!(b.op(|st| indent(st, false)))), "  [- a\n  - b]");
+    fn tab_nests_no_list_items() {
+        assert_eq!(run("- a\n- b|", |b| assert!(!b.op(|st| indent(st, false)))), "- a\n- b|");
+        assert_eq!(run("1. a\n2. b|", |b| assert!(!b.op(|st| indent(st, true)))), "1. a\n2. b|");
     }
 
     #[test]
@@ -2399,7 +2539,7 @@ mod tests {
         let at = |t: &str| {
             let c = t.find('|').unwrap();
             let src = t.replacen('|', "", 1);
-            emoji_prefix(&src, rinc::analyze(src.as_str()).document(), c).map(|r| src[r].to_owned())
+            emoji_prefix(&rinc::analyze(src.as_str()), c).map(|r| src[r].to_owned())
         };
         assert_eq!(at("Done :ta|").as_deref(), Some(":ta"));
         assert_eq!(at(":+1|").as_deref(), Some(":+1"));
@@ -2414,6 +2554,7 @@ mod tests {
         assert_eq!(at("Done :tada: |"), None);
         assert_eq!(at("`x :ta|`"), None);
         assert_eq!(at("$x :ta|$"), None);
+        assert_eq!(at("$x :ta|"), None, "in a formula left open");
         assert_eq!(at("---\ntitle: x :ta|\n---\nText"), None);
     }
 

@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 use super::codec::{Bits32, Bool, Boxed, Char, Local, Nat, Opt, Pair, Seq, Span, Str, Sym, Table as SymbolTable};
 use super::schema::wire;
 use crate::math::library::{self, Entry as MathEntry};
-use crate::{analysis, ast, color, diagnostic, front_matter, math, semantics, sources};
+use crate::{analysis, ast, color, diagnostic, front_matter, math, scope, semantics, sources};
 
 /// The math library's entries, as a symbol table: the ASCII operators,
 /// `,`, then the named entries, each by its name.
@@ -60,11 +60,46 @@ wire! {
         document: Document,
         semantics: Semantics,
         diagnostics: Seq<Diagnostic>,
+        scopes: Seq<Scope>,
     }
     limits { nodes: 1 << 26, depth: 4096, alloc: 1 << 31 }
 
     root FormulaRoot for math::Standalone { source: Text, mode: Mode, parsed: Parsed }
     limits { nodes: 1 << 26, depth: 4096, alloc: 1 << 31 }
+
+    struct Scope for scope::Scope { kind: ScopeKind, parent: Opt<Nat<usize>>, open: Span, content: Span, close: Opt<Span> }
+    enum ScopeKind for scope::ScopeKind {
+        0 Root,
+        1 FrontMatter,
+        2 CodeBlock,
+        3 MathBlock,
+        4 Container,
+        5 Source,
+        6 Figure,
+        7 References,
+        8 Citation,
+        9 Reference,
+        10 String,
+        11 List,
+        12 Call,
+        13 Format,
+        14 Code,
+        15 Math,
+        16 Emphasis,
+        17 Strong,
+        18 Strike,
+        19 Highlight,
+        20 Subscript,
+        21 Superscript,
+        22 Color,
+        23 LinkText,
+        24 Destination,
+        25 Autolink,
+        26 MathText,
+        27 MathBrackets,
+        28 MathGroup,
+        29 MathArguments,
+    }
 
     struct Diagnostic for diagnostic::Diagnostic { severity: Severity, span: Span, message: Str, help: Opt<Str> }
     enum Severity for diagnostic::Severity { 0 Error, 1 Warning }
@@ -77,20 +112,30 @@ wire! {
     enum BlockKind for ast::BlockKind {
         0 Paragraph(inlines: Seq<Inline>),
         1 Heading { level: Nat<u8>, content: Seq<Inline>, label: Opt<Str> },
-        2 Figure { image: Inline, label: Opt<Str> },
+        2 Figure(figure: Figure),
         3 CodeBlock { lang: Str, code: Str, code_span: Span },
-        4 MathBlock { math: Str, lines: Seq<Span>, label: Opt<Str>, formula: Parsed },
+        4 MathBlock { math: Str, content: Span, label: Opt<Str>, formula: Parsed },
         5 Quote(blocks: Seq<Block>),
         6 List(list: List),
         7 DefList(items: Seq<DefItem>),
         8 Table(table: Table),
-        9 Container { kind: ContainerKind, title: Seq<Inline>, label: Opt<Str>, blocks: Seq<Block> },
+        9 Container { kind: Opt<ContainerKind>, title: Seq<Inline>, label: Opt<Str>, blocks: Seq<Block> },
         10 FootnoteDef { id: Str, blocks: Seq<Block> },
         11 ThematicBreak,
         12 PageBreak,
         13 Source(source: Source),
         14 References,
     }
+    struct Figure for ast::Figure {
+        path: Str,
+        path_span: Span,
+        caption: Opt<Caption>,
+        width: Opt<Size>,
+        height: Opt<Size>,
+        label: Opt<Str>,
+    }
+    enum Caption for ast::Caption { 0 Text { text: Str, span: Span }, 1 Format { inlines: Seq<Inline>, span: Span } }
+    struct Size for ast::Size { value: Str, span: Span }
     struct Cited for ast::Cited { source: Str, source_span: Span, args: Seq<Arg>, span: Span }
     struct Source for ast::Source { id: Str, id_span: Span, fields: Seq<Arg> }
     struct Arg for ast::Arg { key: Opt<Str>, value: Value, span: Span }
@@ -146,10 +191,9 @@ wire! {
         11 Sup(children: Seq<Inline>),
         12 Color { color: Color, background: Bool, children: Seq<Inline> },
         13 Link { url: Str, title: Opt<Str>, children: Seq<Inline> },
-        14 Image { url: Str, alt: Str, title: Opt<Str>, attrs: Seq<Pair<Str, Str>>, id: Opt<Str> },
-        15 Ref(label: Str),
-        16 Cite(cited: Seq<Cited>),
-        17 FootnoteRef(id: Str),
+        14 Ref(label: Str),
+        15 Cite(cited: Seq<Cited>),
+        16 FootnoteRef(id: Str),
     }
     struct Color for color::Color { r: Nat<u8>, g: Nat<u8>, b: Nat<u8>, a: Nat<u8> }
 

@@ -399,16 +399,24 @@ pub fn document_folder(doc_path: Option<&str>) -> Option<&Path> {
     doc_path.map(Path::new).and_then(Path::parent).filter(|p| !p.as_os_str().is_empty())
 }
 
-/// A data URL the webview can display for an image file of the document's
-/// own; images from the web are not fetched. A document not saved yet has
-/// no files of its own.
-pub fn image_src(doc_path: Option<&str>, url: &str) -> Result<String, String> {
-    let root = document_folder(doc_path).ok_or_else(|| format!("{url}: save the document to show its images"))?;
+/// An image as the webview shows it.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ImageSrc {
+    /// A data URL of its file.
+    pub src: String,
+    /// Its size in pixels, wide then high, for one the PDF draws.
+    pub size: Option<(u32, u32)>,
+}
+
+/// The image file of the document's own at `path`, as the image writes
+/// it, for the webview to display; images from the web are not fetched. A
+/// document not saved yet has no files of its own.
+pub fn image_src(doc_path: Option<&str>, path: &str) -> Result<ImageSrc, String> {
+    let root = document_folder(doc_path).ok_or_else(|| format!("{path}: save the document to show its images"))?;
     // Its type by the name the document gives it, which a link keeps.
-    let mime = mime_for(Path::new(&rinee_core::rin::local_path(url)))
-        .ok_or_else(|| format!("{url} is not a supported image"))?;
-    let path = own_file(root, url)?;
-    Ok(format!("data:{mime};base64,{}", base64(&read_image(&path)?)))
+    let mime = mime_for(Path::new(path)).ok_or_else(|| format!("{path} is not a supported image"))?;
+    let bytes = read_image(&own_file(root, path)?)?;
+    Ok(ImageSrc { src: format!("data:{mime};base64,{}", base64(&bytes)), size: rinee_core::pdf::image_size(&bytes) })
 }
 
 /// The bytes of the image file `path`, read no further than
@@ -424,20 +432,20 @@ pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// The file of its own that a document in `root` names by the local
-/// address `url` (see [`rinee_core::rin::own_path`]). Its links are read
-/// one at a time and none is followed out of the folder: one that leads
-/// out of it, or names an absolute path, a drive or a share, is refused
-/// before anything there is touched, as is anything but a file.
-pub fn own_file(root: &Path, url: &str) -> Result<PathBuf, String> {
+/// The image file of its own that a document in `root` names by `image`
+/// (see [`rinee_core::rin::own_image_path`]). Its links are read one at a
+/// time and none is followed out of the folder: one that leads out of it,
+/// or names an absolute path, a drive or a share, is refused before
+/// anything there is touched, as is anything but a file.
+pub fn own_file(root: &Path, image: &str) -> Result<PathBuf, String> {
     use std::path::Component;
-    let outside = || format!("{url} is not a file in the document's folder");
-    let rel = rinee_core::rin::own_path(url).ok_or_else(outside)?;
-    let shown = root.join(&rel);
+    let outside = || format!("{image} is not a file in the document's folder");
+    let rel = rinee_core::rin::own_image_path(image).ok_or_else(outside)?;
+    let shown = root.join(rel);
     let root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let parts = |p: &Path| p.components().rev().map(|c| PathBuf::from(c.as_os_str())).collect::<Vec<_>>();
     // What is left to walk, its next part last.
-    let mut left = parts(Path::new(&rel));
+    let mut left = parts(Path::new(rel));
     let mut path = root.clone();
     let mut links = 0;
     while let Some(part) = left.pop() {
@@ -511,7 +519,7 @@ pub fn import_image(doc_path: &str, src: &Path) -> Result<Imported, String> {
     // One already in the folder is linked in place, if Rin can name it
     // there: a name with `:` (a `/` in the Finder) is copied.
     if let Some(rel) = inside
-        && rinee_core::rin::own_path(&rinee_core::rin::address(&relative_url(rel))).is_some()
+        && rinee_core::rin::own_image_path(&relative_url(rel)).is_some()
     {
         return Ok(Imported { path: relative_url(rel), copied: false });
     }
@@ -880,7 +888,10 @@ mod tests {
         let doc = dir.join("doc.rin").to_string_lossy().into_owned();
         let imported = import_image(&doc, &dir.join("2026:12:05.png")).unwrap();
         assert_eq!(imported, Imported { path: "assets/2026-12-05.png".to_owned(), copied: true });
-        assert!(image_src(Some(&doc), &rinee_core::rin::address(&imported.path)).is_ok());
+        assert!(image_src(Some(&doc), &imported.path).is_ok());
+        // Nor can a string hold a line break.
+        fs::write(dir.join("line\nbreak.png"), b"b").unwrap();
+        assert!(import_image(&doc, &dir.join("line\nbreak.png")).unwrap().copied);
         fs::remove_dir_all(dir).ok();
     }
 
@@ -1100,15 +1111,22 @@ mod tests {
         let d = temp_dir("img");
         fs::write(d.join("my pic.svg"), "<svg/>").unwrap();
         let doc = d.join("doc.rin");
-        let src = image_src(doc.to_str(), "my%20pic.svg").unwrap();
-        assert!(src.starts_with("data:image/svg+xml;base64,"));
+        let shown = image_src(doc.to_str(), "my pic.svg").unwrap();
+        assert!(shown.src.starts_with("data:image/svg+xml;base64,"));
+        assert_eq!(shown.size, None, "not one the PDF draws");
+        // A JPEG's header: SOI, then SOF0 of 8 bits, 3 high and 2 wide.
+        fs::write(d.join("a.jpg"), [0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0, 3, 0, 2, 3]).unwrap();
+        assert_eq!(image_src(doc.to_str(), "a.jpg").unwrap().size, Some((2, 3)));
         let missing = image_src(doc.to_str(), "missing.png").unwrap_err();
         assert!(missing.ends_with("missing.png was not found"), "{missing}");
+        // A path is the file's name as written: nothing in it is decoded.
+        let encoded = image_src(doc.to_str(), "my%20pic.svg").unwrap_err();
+        assert!(encoded.ends_with("my%20pic.svg was not found"), "{encoded}");
         for url in ["https://x.y/a.png", "http://192.168.1.1/a.png"] {
             assert!(image_src(doc.to_str(), url).is_err(), "{url}");
         }
         // Not saved, it has no folder of its own, not even the app's.
-        let unsaved = image_src(None, "my%20pic.svg").unwrap_err();
+        let unsaved = image_src(None, "my pic.svg").unwrap_err();
         assert!(unsaved.ends_with("save the document to show its images"), "{unsaved}");
         fs::remove_dir_all(d).ok();
     }
@@ -1127,6 +1145,9 @@ mod tests {
             assert!(err.ends_with("is not a file in the document's folder"), "{url}: {err}");
             assert!(image_src(root.join("a.rin").to_str(), url).is_err(), "{url}");
         }
+        // `%2E%2E` names a folder of that name, here none.
+        let err = own_file(&root, "%2E%2E/secret.png").unwrap_err();
+        assert!(err.ends_with("was not found"), "{err}");
         fs::remove_dir_all(d).ok();
     }
 
@@ -1160,7 +1181,7 @@ mod tests {
         // A link in the folder shows as the type its name says.
         fs::write(root.join("assets/blob"), "png bytes").unwrap();
         std::os::unix::fs::symlink("assets/blob", root.join("photo.png")).unwrap();
-        let src = image_src(root.join("a.rin").to_str(), "photo.png").unwrap();
+        let src = image_src(root.join("a.rin").to_str(), "photo.png").unwrap().src;
         assert!(src.starts_with("data:image/png;base64,"), "{src}");
         // Refused by what the link says, before anything it names is touched.
         std::os::unix::fs::symlink("//host/share/a.png", root.join("share.png")).unwrap();

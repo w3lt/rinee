@@ -16,6 +16,6 @@ the [figure](../../manual/figures/) for it. An image already in the
 document's folder, or a folder under it, is linked where it is.
 
 Images from the web aren't loaded: the PDF can only use files beside the
-document. Typing `![alt](` suggests the pictures in the document's folder.
+document. Typing `@img("` suggests the pictures in the document's folder.
 
 Dropping a `.rin` document on the window opens it instead.

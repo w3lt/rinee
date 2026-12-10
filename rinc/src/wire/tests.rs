@@ -271,8 +271,8 @@ fn citations_in_formatted_text_fit_the_depth_limit_twice() {
         cited = format!("@cite(a, page=@format({}))", styles(&format!("{cited} {formula}")));
     }
     let text = format!("@source(a, type=book, title=\"A\")\n\n{}{}\n", "> ".repeat(n), styles(&cited));
-    let nests = |d: &crate::Diagnostic| d.is_error() && d.message.contains(&format!("at most {n} deep"));
-    assert!(crate::analyze(text.as_str()).diagnostics().iter().any(nests));
+    let cited = |d: &crate::Diagnostic| d.is_error() && d.message == "a citation can't be in `@format(…)`";
+    assert!(crate::analyze(text.as_str()).diagnostics().iter().any(cited));
     let limit = super::listing::AnalysisRoot::LIMITS.depth;
     assert!(2 * depth_needed(&text) <= limit, "{}", depth_needed(&text));
 }
@@ -338,6 +338,18 @@ fn analyses_are_framed_for_this_build() {
         crate::Analysis::decode(&super::frame(&other, body)),
         Err(super::Rejected::Wire(super::Error::Compiler))
     );
+}
+
+/// A figure crosses the wire with every argument it may have.
+#[test]
+fn figures_cross_the_wire() {
+    let a = crate::analyze(
+        "@img(\"a.png\")\n\n@img(\"b \\\"c\\\".png\", caption=\"B\", width=\"50%\", height=\"2cm\") {#fig-b}\n\n\
+         > @img(\"d.png\",\n> caption=@format(A *dog* $x$)) {#fig-d}\n\n@img(\"e.png\", caption=\" \")\n",
+    );
+    let decoded = crate::Analysis::decode(&a.encode()).unwrap();
+    assert_eq!(decoded.document(), a.document());
+    assert_eq!(decoded.diagnostics(), a.diagnostics());
 }
 
 /// Every formula of the corpus, on its own, crosses the wire in a frame

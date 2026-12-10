@@ -464,12 +464,17 @@ body {
   content: attr(data-num);
   margin-right: 0.55em;
 }
-.b.figure[data-cap]:not(.on)::after {
-  content: attr(data-cap);
+/* A figure's number and caption: under its image, or as plain text under
+   its source when the image isn't drawn. */
+.w.img .caption,
+.figure[data-cap]:not(.on)::after {
   display: block;
   font-size: 0.9em;
   color: var(--muted);
   margin-top: 4px;
+}
+.figure[data-cap]:not(.on)::after {
+  content: attr(data-cap);
 }
 .w.table .caption[data-num]::before {
   content: attr(data-num) ": ";
@@ -575,12 +580,21 @@ code.i {
   cursor: default;
 }
 .w.img img {
+  /* As the PDF draws it: a JPEG's orientation tag isn't applied, so its
+     shape is the one its size, from its header, says. */
+  image-orientation: none;
   max-width: 100%;
   vertical-align: bottom;
   border-radius: 3px;
 }
-.b.figure {
+/* Centered in its column, as in the PDF; `cqw` sizes an image in percent
+   of the column. */
+.figure {
   text-align: center;
+  container-type: inline-size;
+}
+.nb.figure {
+  display: block;
 }
 .i.imgsrc {
   font-family: var(--font-mono);
@@ -588,7 +602,7 @@ code.i {
   color: var(--muted);
 }
 
-/* Code blocks, in a list or quote too */
+/* Code blocks, in a callout too */
 .b.code,
 .nb.code {
   display: block;
@@ -599,13 +613,6 @@ code.i {
   border-radius: 6px;
   padding: 12px 16px;
   margin: 2px 0;
-}
-/* Beside its bullet or number, not under it. */
-.li > .nb.code {
-  display: inline-block;
-  vertical-align: top;
-  box-sizing: border-box;
-  width: calc(100% - 2.5em);
 }
 .b.code.on > .mk,
 .nb.code.on > .mk,

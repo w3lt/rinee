@@ -136,6 +136,11 @@ async function evaluate(expression) {
   return r.result.value;
 }
 
+// `value` as a JavaScript literal to put into code for `evaluate`, with the
+// characters that could end a surrounding script or string escaped.
+const literal = (value) =>
+  JSON.stringify(value).replace(/[<>/\u2028\u2029]/g, (c) => String.raw`\u${c.codePointAt(0).toString(16).padStart(4, "0")}`);
+
 const KEYS = {
   Enter: { code: "Enter", keyCode: 13, text: "\r" },
   Backspace: { code: "Backspace", keyCode: 8 },
@@ -351,10 +356,18 @@ try {
   await test("shift+enter breaks a line", "a|", () => key("Enter", { shift: true }), "a\\\n|");
   await test("shift+enter in a table cell does nothing", "| a |\n|---|\n| x‸ |", () => key("Enter", { shift: true }), "| a |\n|---|\n| x‸ |");
   await test("enter in code", "```\nx|\n```", async () => { await key("Enter"); await type("y"); }, "```\nx\ny|\n```");
+  await test("enter closes a formula typed", "|", async () => { await type("$$\nx"); }, "$$\nx|\n$$");
+  await test("enter closes a callout typed", "|", async () => { await type("::: note\nx"); }, "::: note\nx|\n:::");
+  await test("shift+enter after an opener closes nothing", "$$|", () => key("Enter", { shift: true }), "$$\n|");
+  {
+    const input = (inputType) => evaluate(`document.querySelector(".editor").dispatchEvent(new InputEvent("beforeinput", { inputType: "${inputType}", bubbles: true, cancelable: true }))`);
+    await test("a new paragraph after an opener closes it", "$$|", () => input("insertParagraph"), "$$\n|\n$$");
+    await test("a line break after an opener closes nothing", "$$|", () => input("insertLineBreak"), "$$\n|");
+  }
 
   console.log("lists");
-  await test("tab indents an item", "- a\n- b|", () => key("Tab"), "- a\n  - b|");
-  await test("shift+tab outdents", "- a\n  - b|", () => key("Tab", { shift: true }), "- a\n- b|");
+  await test("tab doesn't nest an item", "- a\n- b|", () => key("Tab"), "- a\n- b|");
+  await test("shift+enter in an item does nothing", "- a|", () => key("Enter", { shift: true }), "- a|");
 
   console.log("caret movement");
   await test("left over hidden markers", "**ab**|", async () => { await key("ArrowLeft"); await type("X"); }, "**ab*X|*");
@@ -616,7 +629,7 @@ try {
     await type("```py");
     await sleep(30);
     await expectEq("document.querySelectorAll('.completion').length", 0);
-  }, "Code:\n\n```mermaid\n```py‸");
+  }, "Code:\n\n```mermaid\n```py‸\n```");
 
   await test("typing :shortcode suggests emoji, Enter takes one", "Done ‸", async () => {
     await type(":tad");
@@ -766,7 +779,8 @@ try {
       Array.from({ length: n }, (_, k) => kinds[k % kinds.length][0]).join(""),
       Array.from({ length: n }, (_, k) => kinds[(n - 1 - k) % kinds.length][1]).join(""),
     ];
-    const blocks = (n, c) => Array.from({ length: n }, (_, k) => ["> ", "- ", "1. "][k % 3]).join("") + c;
+    // Callouts: the only blocks that nest.
+    const blocks = (n, c) => "::: note\n".repeat(n) + c + "\n" + ":::\n".repeat(n);
     const styles = (n, c) => {
       const [open, close] = turn(n, [["{red}", "{/}"], ["*", "*"], ["~~", "~~"], ["==", "=="]]);
       return open + c + close;
@@ -813,7 +827,6 @@ try {
     for (const n of [MAX + 1, 10000]) {
       const docs = {
         blocks: blocks(n, "x"),
-        containers: "::: note\n".repeat(n) + "x\n" + ":::\n".repeat(n),
         styles: styles(n, "x"),
         "inline formulas": `$${formula(n)}$`,
         "display formulas": `$$\n${formula(n)}\n$$`,
@@ -988,7 +1001,7 @@ try {
         if (cmd === "list_folder") return window.__folders?.[args.dir] ?? { folders: [], documents: window.__docs ?? [] };
         if (cmd === "drop_info") return window.__dropInfo ?? { text: null, copy: false };
         if (cmd === "image_src" && window.__imageSrc) return window.__imageSrc(args);
-        if (cmd === "image_src" && args.url === "shown.png") return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        if (cmd === "image_src" && args.path === "shown.png") return { src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", size: [1, 1] };
         if (cmd === "image_src") throw "unavailable";
         return null;
       } },
@@ -1038,7 +1051,7 @@ try {
     await expectEq(calls("write_file", "save_image", "keep_assets"), "write_file,save_image,keep_assets");
     // Linked, the copy is no longer one to take back.
     await expectEq("JSON.stringify(__args.keep_assets.paths)", JSON.stringify(["assets/shot 1.png"]));
-  }, "one two\n\n![](assets/shot%201.png)|\n\nthree");
+  }, "one two\n\n@img(\"assets/shot 1.png\")|\n\nthree");
   await test("a dropped image is linked where it lands", "first\n\nsecond", async () => {
     await evaluate(`(() => {
       const r = document.querySelector(".editor .b").getBoundingClientRect();
@@ -1048,7 +1061,7 @@ try {
       } });
     })()`);
     await sleep(100);
-  }, "first\n\n![](chart.png)|\n\nsecond");
+  }, "first\n\n@img(\"chart.png\")|\n\nsecond");
   await test("a word dragged within the editor moves where it is dropped", "alpha |beta| gamma delta\n\none **two** three", async () => {
     await evaluate(`(() => {
       document.querySelector(".editor").dispatchEvent(new DragEvent("dragstart", { bubbles: true }));
@@ -1104,7 +1117,7 @@ try {
     await evaluate(`window.__openPath = "/pics/plot.png"; __listeners["menu"][0]({ payload: "insert_image" })`);
     await sleep(100);
     await evaluate("window.__openPath = null");
-  }, "first\n\n![](plot.png)|\n\nsecond");
+  }, "first\n\n@img(\"plot.png\")|\n\nsecond");
 
   await test("Format › Superscript wraps the selection", "CO2 and m|2|", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "superscript" })`);
@@ -1145,7 +1158,7 @@ try {
   // Waits up to a second for the `i`th element matching `sel` (a formula is
   // drawn once typeset); returns an expression for it.
   const shown = async (sel, i = 0) => {
-    const find = `document.querySelectorAll(${JSON.stringify(sel)})[${i}]`;
+    const find = `document.querySelectorAll(${literal(sel)})[${i}]`;
     await waitFor(`!!${find}`);
     if (!(await evaluate(`!!${find}`))) throw new Error(`never shown: ${sel}`);
     return find;
@@ -1190,18 +1203,37 @@ try {
     await clickIn(".w.math.display");
     await type("!");
   }, "Intro\n\n$$\ndrawn +\n  ∑ α!‸\n$$\n\nEnd");
-  await test("clicking an image edits its source, before its closing delimiter", "See ![a](shown.png){width=50%} ✓.‸", async () => {
+  await test("clicking a labeled figure edits its source, before its closing delimiter", "@img(\"shown.png\", width=\"50%\") {#a}\n\nEnd‸", async () => {
     await clickIn(".w.img img");
     await expectEq("document.querySelectorAll('.w.img').length", 0);
-  }, "See ![a](shown.png){width=50%‸} ✓.");
-  await test("clicking a figure edits its source", "![Ảnh](shown.png)\n\nEnd‸", () => clickIn(".w.img img"), "![Ảnh](shown.png‸)\n\nEnd");
-  await test("of adjacent rendered elements, the one clicked is edited", "$drawn$![a](shown.png){width=50%} $drawn$‸", async () => {
+  }, "@img(\"shown.png\", width=\"50%\") {#a‸}\n\nEnd");
+  await test("a figure shows its number and caption under its image, markup kept", "@img(\"shown.png\", caption=@format(A *cat*))\n\nEnd‸", async () => {
+    await expectEq("document.querySelector('.w.img .caption').innerHTML", "Figure 1: A <em>cat</em>");
+  }, "@img(\"shown.png\", caption=@format(A *cat*))\n\nEnd‸");
+  await test("a figure set by its height is as wide as its shape makes it, and smaller as a whole to fit", "@img(\"shown.png\", height=\"1in\")\n\n@img(\"shown.png\", height=\"40in\")\n\nEnd‸", async () => {
+    const box = (i) => `(() => { const r = document.querySelectorAll('.w.img img')[${i}].getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)].join(); })()`;
+    await expectEq(box(0), "96,96");
+    const [w, h] = (await evaluate(box(1))).split(",").map(Number);
+    const column = await evaluate("Math.round(document.querySelectorAll('.b.figure')[1].getBoundingClientRect().width)");
+    if (!(w === h && w > 96 && w <= column)) throw new Error(`a 1:1 image 40in high: ${w}x${h}, column ${column}`);
+  }, "@img(\"shown.png\", height=\"1in\")\n\n@img(\"shown.png\", height=\"40in\")\n\nEnd‸");
+  await test("a figure sized in em is set again when the font size changes", "---\nfontsize: 11pt\n---\n@img(\"shown.png\", width=\"2em\")\n\nEnd‸", async () => {
+    const width = "Math.round(document.querySelector('.w.img img').getBoundingClientRect().width)";
+    await expectEq(width, 29);
+    await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(14, 16)");
+    await type("22");
+    await evaluate("wasmBindings.rinee_select(58, 58)");
+    await sleep(80);
+    await expectEq(width, 59);
+  }, "---\nfontsize: 22pt\n---\n@img(\"shown.png\", width=\"2em\")\n\nEnd‸");
+  await test("clicking a figure edits its source", "@img(\"shown.png\", caption=\"Ảnh\")\n\nEnd‸", () => clickIn(".w.img img"), "@img(\"shown.png\", caption=\"Ảnh\"‸)\n\nEnd");
+  await test("of adjacent rendered elements, the one clicked is edited", "$drawn$\n@img(\"shown.png\")\n$drawn$‸", async () => {
     await clickIn(".w.img img");
-    await expectEq(selection, "32,32");
+    await expectEq(selection, "24,24");
     await clickIn(".w.math", { i: 1 });
-    await expectEq(selection, "40,40");
+    await expectEq(selection, "32,32");
     await clickIn(".w.math");
-  }, "$drawn‸$![a](shown.png){width=50%} $drawn$");
+  }, "$drawn‸$\n@img(\"shown.png\")\n$drawn$");
   await test("shift-clicking a formula selects all of it", "a‸bc $drawn$ def", () => clickIn(".w.math", { modifiers: 8 }), "a|bc $drawn$| def");
   // The view follows the selection's moving end, not its other end below.
   const below = "$drawn$ top\n\n" + "p\n\n".repeat(60) + "End";
@@ -1394,12 +1426,12 @@ try {
   {
     // An image still being found beside the old file when the document is
     // saved elsewhere is not shown: it isn't beside the new one.
-    await reloadApp({ disk: "Start\n\n![x](late.png)", savePath: "/new/b.rin" });
+    await reloadApp({ disk: "Start\n\n@img(\"late.png\")", savePath: "/new/b.rin" });
     await evaluate(`window.__asked = []; window.__imageSrc = async (args) => {
       __asked.push(args.docPath);
       if (args.docPath !== "/old/a.rin") throw "unavailable";
       await new Promise(r => setTimeout(r, 400));
-      return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+      return { src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", size: [1, 1] };
     }`);
     await evaluate(`__listeners["open-file"][0]({ payload: "/old/a.rin" })`);
     await sleep(50);
@@ -1588,6 +1620,11 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
     await type(" [");
   }, "See (x [|]");
+  await test("with bracket pairing off, Enter adds no closer", "$$|", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
+    await key("Enter");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
+  }, "$$\n|");
 
   await test("Increase and Decrease Heading Level step a line along the heading ladder", "Plan|", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "heading_up" })`);
@@ -1639,17 +1676,19 @@ try {
     console.log(ok ? "  ok  a link's path suggests the documents nearby" : `FAIL  link paths (${all} | ${some} | ${JSON.stringify(s)})`);
   }
   {
-    await reloadApp({ disk: "A chart: ![chart]" });
+    await reloadApp({ disk: "A chart:\n\n@img" });
     await openFile("/docs/notes/plan.rin");
-    await evaluate(`window.__under = ["/docs/notes/ideas.rin"]; window.__images = ["/docs/notes/assets/chart.png", "/docs/notes/logo.svg"]`);
-    await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(17, 17)");
-    await type("(ch");
+    await evaluate(`window.__under = ["/docs/notes/ideas.rin"]; window.__images = ["/docs/notes/my shots/chart 1.png", "/docs/notes/logo.svg"]`);
+    await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(14, 14)");
+    // A name with a space, which the string holds as it is; taking it
+    // closes the string.
+    await type("(\"my sh");
     await sleep(80);
     const shown = await evaluate("[...document.querySelectorAll('.completion li .completion-label')].map(l => l.textContent).join(' / ')");
     await key("Enter");
     const s = await state();
     await evaluate("window.__under = null; window.__images = null");
-    const ok = shown === "assets/chart.png" && s.text === "A chart: ![chart](assets/chart.png)";
+    const ok = shown === "my shots/chart 1.png" && s.text === "A chart:\n\n@img(\"my shots/chart 1.png\")" && s.sel[0] === 37;
     results.push(ok);
     console.log(ok ? "  ok  an image's path suggests the pictures nearby" : `FAIL  image paths (${shown} | ${JSON.stringify(s)})`);
   }
@@ -1699,37 +1738,14 @@ try {
   }
 
   {
-    // Code in a list item or a quote is drawn as a code block, without
-    // the quote's `> ` on each line.
-    const nested = "- ```\n  a\n  b\n  ```\n\n> ```\n> one\n> two\n> ```\n\nend";
-    await load(nested, nested.length);
-    await sleep(50);
-    const [listBg, quoteBg, topBg, quoted, below] = await evaluate(`(() => {
-      const bg = (el) => getComputedStyle(el).backgroundColor;
-      const probe = document.createElement("div");
-      probe.className = "b code";
-      document.querySelector(".editor").append(probe);
-      const top = bg(probe);
-      probe.remove();
-      const [list, quote] = document.querySelectorAll(".editor .nb.code");
-      // Beside its bullet, not on a line of its own under it.
-      const below = list.getBoundingClientRect().top - list.closest(".li").getBoundingClientRect().top;
-      return [bg(list), bg(quote), top, quote.innerText, below];
-    })()`);
-    const ok = listBg === topBg && quoteBg === topBg && topBg !== "rgba(0, 0, 0, 0)" && quoted === "one\ntwo" && below < 5;
-    results.push(ok);
-    console.log(ok ? "  ok  code in a list or quote is a code block" : `FAIL  nested code (${listBg} ${quoteBg} ${topBg} ${JSON.stringify(quoted)} ${below})`);
-  }
-
-  {
-    // A table's `\|` in code reads as `|` away from the caret.
-    const piped = "| a | b |\n|---|---|\n| `x \\| y` | z |\n\nend";
+    // A `|` in a table's code is the code's: it ends no cell.
+    const piped = "| a | b |\n|---|---|\n| `x | y` | z |\n\nend";
     await load(piped, piped.length);
     await sleep(50);
     const shown = await evaluate("document.querySelector('.editor .table code').innerText");
     const ok = shown === "x | y";
     results.push(ok);
-    console.log(ok ? "  ok  a table's escaped pipe in code reads as a pipe" : `FAIL  table pipe (${shown})`);
+    console.log(ok ? "  ok  a pipe in a table's code is the code's" : `FAIL  table pipe (${shown})`);
   }
 
   {
@@ -2546,6 +2562,26 @@ try {
     const ok = top && bottom && atStart;
     results.push(ok);
     console.log(ok ? "  ok  the view follows the caret to the start and end" : `FAIL  view follows caret (start ${atStart}: ${top}, end: ${bottom})`);
+  }
+
+  {
+    // Typing in a callout at the end keeps the view where it is, though
+    // the callout is drawn again with its figures. (WebKit, laying out a
+    // figure's container, scrolled the view up: #130.)
+    await reloadApp();
+    const paras = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
+    const doc = `${paras}\n\n::: note Problem\nOne.\n\n@img("shown.png", width="60%")\n\nTwo.\n:::`;
+    const scroller = "document.querySelector('.editor').parentElement";
+    await load(doc, Buffer.byteLength(doc) - "\n:::".length);
+    await sleep(100);
+    await evaluate(`${scroller}.scrollTop = ${scroller}.scrollHeight`);
+    const before = await evaluate(`${scroller}.scrollTop`);
+    await type("x");
+    const after = await evaluate(`${scroller}.scrollTop`);
+    const typed = (await state()).text.endsWith("Two.x\n:::");
+    const ok = typed && before > 0 && after === before;
+    results.push(ok);
+    console.log(ok ? "  ok  typing at the end keeps the view where it is" : `FAIL  view kept at the end (typed ${typed}, scrollTop ${before} -> ${after})`);
   }
 
   await test("Format > Table inserts a column to type in", "| Tool | Time |\n|---|---|\n| Ours‸ | 1.2s |", async () => {

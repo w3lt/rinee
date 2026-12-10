@@ -1,66 +1,154 @@
-//! Inline parsing: emphasis, code, math, color, links, images, commands
+//! Inline parsing: emphasis, code, math, color, links, commands
 //! (`@ref(label)`, `@cite(source)`), footnote references, escapes and line
 //! breaks.
 //!
 //! Every inline has exactly one way to be written, and nothing becomes markup
 //! by guesswork: what isn't written as markup is text.
 //!
-//! A paragraph's text comes as source ranges, one per line, with whatever
-//! prefixes its block takes (`> `, a list item's indentation) left out. They
-//! are joined with `\n` into one string to parse, and the spans found are
-//! mapped back onto the source at the end.
+//! Text is read a line at a time, on the source itself, so spans need no
+//! mapping: every inline scope ends on its line. Code, math and commands
+//! are eager: their opener opens them, and when nothing closes them on the
+//! line they take the rest of it, read as their source. Styles, colors and
+//! brackets are paired once the line is read; those left unpaired are text.
 
-use crate::ast::{Arg, Cited, Inline, InlineKind, Span, Value, ValueKind, plain_text};
+use crate::ast::{Arg, Cited, Inline, InlineKind, Label, Span, Value, ValueKind, plain_text};
 use crate::color::Color;
 use crate::commands::{Place, Syntax};
+use crate::scope::{Out, ScopeKind};
 use crate::{Diagnostic, MAX_NESTING};
 
-/// The inlines made of `segments` of `src`, and what is wrong in them.
-pub(crate) fn parse(src: &str, segments: &[Span]) -> (Vec<Inline>, Vec<Diagnostic>) {
-    parse_in(src, segments, false)
+/// A line of text, read.
+pub(crate) struct Read {
+    pub inlines: Vec<Inline>,
+    /// The label ending it, where one may: its name and its `{#name}`.
+    pub label: Option<(String, Span)>,
+    /// Where the `\` ending it is, when it breaks the line.
+    pub hard_break: Option<usize>,
 }
 
-/// `parse`, for the text of a `@format(…)` if `formatted`.
-pub(crate) fn parse_in(src: &str, segments: &[Span], formatted: bool) -> (Vec<Inline>, Vec<Diagnostic>) {
-    let text = segments.iter().map(|s| &src[s.clone()]).collect::<Vec<_>>().join("\n");
-    let parser = Parser {
-        v: &text,
-        toks: Vec::new(),
-        brackets: Vec::new(),
-        closed_over: 0,
-        links_open: 0,
-        colors: Vec::new(),
-        diagnostics: Vec::new(),
-        formatted,
-    };
-    let (mut inlines, mut diagnostics) = parser.run();
-    too_deep_as_text(&mut inlines, &text, &mut diagnostics);
-    let map = Mapper::new(segments);
-    inlines.iter_mut().for_each(|i| map.inline(i));
-    diagnostics.iter_mut().for_each(|d| d.span = map.span(&d.span));
-    (inlines, diagnostics)
+/// How a line of text is read.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Opts {
+    /// A `{#label}` may end it.
+    pub label: bool,
+    /// Another line of its paragraph follows, so a `\` ending it breaks
+    /// the line.
+    pub breaks: bool,
+}
+
+/// The text `span` of `src`: one line's, without the spaces ending it.
+pub(crate) fn line(src: &str, span: Span, opts: Opts, out: &mut Out) -> Read {
+    let mut p = Parser::new(src, span, false, out);
+    p.breaks = opts.breaks;
+    if opts.label {
+        p.label_at = src[p.lo..p.end].rfind("{#").map(|k| p.lo + k);
+    }
+    p.run();
+    let inlines = p.finish();
+    Read { inlines, label: p.label, hard_break: p.hard_break }
+}
+
+/// The text of a paragraph's lines, each given as its text's span (without
+/// the spaces ending it) and the end of its line, where its `\n` is.
+pub(crate) fn lines(src: &str, lines: &[(Span, usize)], out: &mut Out) -> Vec<Inline> {
+    let mut inlines = Vec::new();
+    for (k, (text, line_end)) in lines.iter().enumerate() {
+        let last = k + 1 == lines.len();
+        let read = line(src, text.clone(), Opts { label: false, breaks: !last }, out);
+        inlines.extend(read.inlines);
+        if !last {
+            let (kind, start) = match read.hard_break {
+                Some(at) => (InlineKind::HardBreak, at),
+                None => (InlineKind::SoftBreak, text.end),
+            };
+            inlines.push(Inline { kind, span: start..line_end + 1 });
+        }
+    }
+    inlines
+}
+
+/// The Rin text of a `@format(…)` whose `(` is at `open` of `src`, to the
+/// `)` closing it, or `end`, the end of its line: its inlines, and where
+/// the `)` is.
+pub(crate) fn format(src: &str, open: usize, end: usize, out: &mut Out) -> (Vec<Inline>, Option<usize>) {
+    let mut p = Parser::new(src, open + 1..end, true, out);
+    p.close_paren = true;
+    let close = p.run();
+    let inlines = p.finish();
+    (inlines, close)
+}
+
+/// The cells of the table row `span` of `src` (a line without the spaces
+/// ending it), each trimmed, with its inlines: between the `|` starting the
+/// line and the one ending it, split at each `|` outside code, math and
+/// commands. `None` if the line isn't a row: it doesn't start with `|`, or
+/// a scope left open takes its last `|`.
+pub(crate) fn row(src: &str, span: Span, out: &mut Out) -> Option<Vec<(Span, Vec<Inline>)>> {
+    if !src[span.clone()].starts_with('|') || span.len() < 2 {
+        return None;
+    }
+    let mut p = Parser::new(src, span.start + 1..span.end, false, out);
+    p.cells = Some(Vec::new());
+    p.cell_start = p.lo;
+    p.run();
+    // The text after the last `|`: nothing, in a row.
+    let trailing = p.finish();
+    let cells = p.cells.take()?;
+    (p.last_separator == Some(span.end - 1) && trailing.is_empty()).then_some(cells)
+}
+
+/// Whether `c` may be part of a label, after `{#`, `@` or `[^`.
+pub fn is_label_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || b"_-:.".contains(&c)
+}
+
+/// An address or title as written, its backslash escapes read.
+pub fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match chars.peek() {
+            Some(&n) if c == '\\' && n.is_ascii_punctuation() => {
+                out.push(n);
+                chars.next();
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// A label in braces, `{#label}`, at `i` of `v`: the label, and where
+/// the braces end.
+pub(crate) fn braced_label(v: &str, i: usize) -> Option<(String, usize)> {
+    let rest = v.get(i..)?.strip_prefix('{')?;
+    let end = rest.find(['}', '\n']).filter(|&e| rest.as_bytes()[e] == b'}')?;
+    let label = rest[..end].strip_prefix('#')?;
+    (!label.is_empty() && label.bytes().all(is_label_byte)).then(|| (label.to_owned(), i + end + 2))
 }
 
 /// Reads each style nested more than [`MAX_NESTING`] deep as text: its
 /// markers become text, and what it holds is kept, a level up. The styles
 /// are built from the inside out, so how deep each sits is only known once
-/// all are built.
-fn too_deep_as_text(inlines: &mut Vec<Inline>, v: &str, diagnostics: &mut Vec<Diagnostic>) {
+/// all are built. Returns the spans of the styles read as text.
+fn too_deep_as_text(inlines: &mut Vec<Inline>, v: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<Span> {
+    let mut flat = Vec::new();
     let mut levels = vec![(inlines, 1)];
     while let Some((level, depth)) = levels.pop() {
         if depth > MAX_NESTING && level.iter_mut().any(|i| children(i).is_some()) {
-            let flat = std::mem::take(level).into_iter().flat_map(|i| unstyled(i, v, diagnostics)).collect();
-            *level = joined(flat);
+            let all = std::mem::take(level).into_iter().flat_map(|i| unstyled(i, v, diagnostics, &mut flat));
+            *level = joined(all.collect());
             continue;
         }
         levels.extend(level.iter_mut().filter_map(children).map(|c| (c, depth + 1)));
     }
+    flat
 }
 
 /// `i` without the styles it is and holds, their markers as text; an
 /// error if it is a style. A level at a time, as they may nest thousands
-/// deep.
-fn unstyled(i: Inline, v: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<Inline> {
+/// deep. Each style's span goes to `flat`.
+fn unstyled(i: Inline, v: &str, diagnostics: &mut Vec<Diagnostic>, flat: &mut Vec<Span>) -> Vec<Inline> {
     enum Left {
         Inline(Inline),
         Marker(Span),
@@ -89,6 +177,7 @@ fn unstyled(i: Inline, v: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<Inline
             let d = Diagnostic::error(span.clone(), message).help("what nests deeper is read as text");
             diagnostics.push(d);
         }
+        flat.push(span.clone());
         let open = held.first().map_or(span.end, |h| h.span.start);
         let close = held.last().map_or(span.end, |h| h.span.end);
         left.push(Left::Marker(close..span.end));
@@ -128,146 +217,6 @@ fn children(i: &mut Inline) -> Option<&mut Vec<Inline>> {
     }
 }
 
-/// Drops `i` a level at a time: dropping styles nested thousands deep
-/// would take as many frames of the stack.
-fn dismantle(i: Inline) {
-    let mut left = vec![i];
-    while let Some(mut i) = left.pop() {
-        if let Some(c) = children(&mut i) {
-            left.append(c);
-        }
-    }
-}
-
-/// Whether `c` may be part of a label, after `{#`, `@` or `[^`.
-pub fn is_label_byte(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || b"_-:.".contains(&c)
-}
-
-/// An address or title as written, its backslash escapes read.
-pub fn unescape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        match chars.peek() {
-            Some(&n) if c == '\\' && n.is_ascii_punctuation() => {
-                out.push(n);
-                chars.next();
-            }
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-/// Attributes in braces: the key-value pairs, the id and where they end.
-pub type Attrs = (Vec<(String, String)>, Option<String>, usize);
-
-/// `{#id key=value key="quoted value"}` at `i` of `v`.
-pub fn attrs(v: &str, i: usize) -> Option<Attrs> {
-    let rest = v.get(i..)?.strip_prefix('{')?;
-    let end = rest.find(['}', '\n']).filter(|&e| rest.as_bytes()[e] == b'}')?;
-    let mut pairs = Vec::new();
-    let mut id = None;
-    let mut s = rest[..end].trim_start();
-    while !s.is_empty() {
-        if let Some(r) = s.strip_prefix('#') {
-            let len = r.bytes().take_while(|&c| is_label_byte(c)).count();
-            if len == 0 {
-                return None;
-            }
-            id = Some(r[..len].to_owned());
-            s = &r[len..];
-        } else {
-            let (key, r) = s.split_once('=')?;
-            if key.is_empty() || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
-                return None;
-            }
-            let (value, after) = match r.strip_prefix('"') {
-                Some(q) => q.split_once('"')?,
-                None => r.split_at(r.find(char::is_whitespace).unwrap_or(r.len())),
-            };
-            pairs.push((key.to_owned(), value.to_owned()));
-            s = after;
-        }
-        if !s.is_empty() && !s.starts_with(char::is_whitespace) {
-            return None;
-        }
-        s = s.trim_start();
-    }
-    Some((pairs, id, i + end + 2))
-}
-
-/// Maps offsets in the joined string back to source offsets.
-pub(crate) struct Mapper {
-    /// Per segment: where it starts in the joined string, where in the
-    /// source, and its length.
-    segs: Vec<(usize, usize, usize)>,
-}
-
-impl Mapper {
-    pub(crate) fn new(segments: &[Span]) -> Self {
-        let mut at = 0;
-        let segs = segments
-            .iter()
-            .map(|s| {
-                let seg = (at, s.start, s.len());
-                at += s.len() + 1;
-                seg
-            })
-            .collect();
-        Self { segs }
-    }
-
-    fn start(&self, v: usize) -> usize {
-        let i = self.segs.partition_point(|&(vs, _, _)| vs <= v).saturating_sub(1);
-        self.segs.get(i).map_or(v, |&(vs, ss, len)| ss + (v - vs).min(len))
-    }
-
-    /// An end falling on a joining newline maps to the end of the line before
-    /// it, and one just past it to just past the line's newline.
-    pub(crate) fn end(&self, v: usize) -> usize {
-        let i = self.segs.partition_point(|&(vs, _, _)| vs < v).saturating_sub(1);
-        match self.segs.get(i) {
-            Some(&(vs, ss, len)) if v > vs => ss + (v - vs).min(len + 1),
-            _ => self.start(v),
-        }
-    }
-
-    pub(crate) fn span(&self, s: &Span) -> Span {
-        self.start(s.start)..self.end(s.end)
-    }
-
-    pub(crate) fn arg(&self, a: &mut Arg) {
-        a.span = self.span(&a.span);
-        self.value(&mut a.value);
-    }
-
-    fn value(&self, v: &mut Value) {
-        v.span = self.span(&v.span);
-        match &mut v.kind {
-            ValueKind::List(items) => items.iter_mut().for_each(|v| self.value(v)),
-            ValueKind::Call { args, .. } => args.iter_mut().for_each(|a| self.arg(a)),
-            ValueKind::Format(inlines) => inlines.iter_mut().for_each(|i| self.inline(i)),
-            ValueKind::Name(_) | ValueKind::Str(_) | ValueKind::Number(_) => {}
-        }
-    }
-
-    fn inline(&self, i: &mut Inline) {
-        i.span = self.span(&i.span);
-        match &mut i.kind {
-            InlineKind::Code { content, .. } | InlineKind::Math { content, .. } => *content = self.span(content),
-            InlineKind::Cite(cited) => {
-                for c in cited {
-                    (c.span, c.source_span) = (self.span(&c.span), self.span(&c.source_span));
-                    c.args.iter_mut().for_each(|a| self.arg(a));
-                }
-            }
-            _ => i.children_mut().iter_mut().for_each(|c| self.inline(c)),
-        }
-    }
-}
-
 /// A run of `*`, `~`, `=` or `^` that may open or close a style.
 #[derive(Debug)]
 struct Delim {
@@ -290,83 +239,171 @@ enum Tok {
     BracketOpen { span: Span },
 }
 
-struct Parser<'a> {
+struct Parser<'a, 'o> {
+    /// The source up to the end of the text read: nothing past it is seen.
     v: &'a str,
+    /// The whole source, and the end of the text's line, where the spaces
+    /// ending it end: a scope left open runs there.
+    src: &'a str,
+    line_end: usize,
+    /// Where the text read starts and ends in `v`.
+    lo: usize,
+    end: usize,
     toks: Vec<Tok>,
-    /// Where each `BracketOpen` is in `toks`, innermost last, and whether
-    /// it opens an image: a `]` finds its opener without a search.
-    brackets: Vec<(usize, bool)>,
+    /// Where each `BracketOpen` is in `toks`, innermost last: a `]` finds
+    /// its opener without a search.
+    brackets: Vec<usize>,
     /// How many of `brackets`, from the bottom, a link has closed over:
-    /// links hold no links, so these open none, though an image still can.
+    /// links hold no links, so these open none.
     closed_over: usize,
-    /// How many of `brackets` may still open a link.
-    links_open: usize,
     /// Where each `ColorOpen` is in `toks`, innermost last.
     colors: Vec<usize>,
-    /// What is wrong, at places in `v`.
-    diagnostics: Vec<Diagnostic>,
-    /// Whether `v` is the text of a `@format(…)`.
+    out: &'o mut Out,
+    /// How many scopes `out` held when the inlines being read began.
+    scopes_from: usize,
+    /// Whether the text is a `@format(…)`'s.
     formatted: bool,
+    /// Whether a `)` ends the text: a `@format(…)`'s.
+    close_paren: bool,
+    /// Whether a `\` ending the text breaks the line.
+    breaks: bool,
+    hard_break: Option<usize>,
+    /// The last `{#` of the text, when a label may end it.
+    label_at: Option<usize>,
+    label: Option<(String, Span)>,
+    /// A table row's cells so far, when the text is a row.
+    cells: Option<Vec<(Span, Vec<Inline>)>>,
+    cell_start: usize,
+    last_separator: Option<usize>,
+    /// The `(` of the last destination that failed, and where its scan
+    /// stopped.
+    failed_destination: Option<(usize, usize)>,
 }
 
 /// Bytes that may start something other than text.
-const SPECIAL: &[u8] = b"\\\n`$*~=^{![]@<";
+const SPECIAL: &[u8] = b"\\`$*~=^{[]@<|)";
 
-impl Parser<'_> {
-    fn run(mut self) -> (Vec<Inline>, Vec<Diagnostic>) {
+impl<'a, 'o> Parser<'a, 'o> {
+    fn new(src: &'a str, span: Span, formatted: bool, out: &'o mut Out) -> Self {
+        let scopes_from = out.scopes.len();
+        let line_end = src[span.end..].find('\n').map_or(src.len(), |e| span.end + e);
+        Parser {
+            v: &src[..span.end],
+            src,
+            line_end,
+            lo: span.start,
+            end: span.end,
+            toks: Vec::new(),
+            brackets: Vec::new(),
+            closed_over: 0,
+            colors: Vec::new(),
+            out,
+            scopes_from,
+            formatted,
+            close_paren: false,
+            breaks: false,
+            hard_break: None,
+            label_at: None,
+            label: None,
+            cells: None,
+            cell_start: 0,
+            last_separator: None,
+            failed_destination: None,
+        }
+    }
+
+    /// Reads the text, to its end or the `)` that ends it, and returns
+    /// where that `)` is.
+    fn run(&mut self) -> Option<usize> {
         let b = self.v.as_bytes();
-        let mut i = 0;
-        while i < b.len() {
+        let mut i = self.lo;
+        while i < self.end {
             i = match b[i] {
                 b'\\' => self.backslash(i),
-                b'\n' => {
-                    self.node(InlineKind::SoftBreak, i..i + 1);
-                    i + 1
-                }
                 b'`' => self.code(i),
                 b'$' => self.math(i),
                 b'*' | b'~' | b'=' | b'^' => self.delim(i),
                 b'{' => self.brace(i),
-                b'!' if b.get(i + 1) == Some(&b'[') => {
-                    self.open(i..i + 2, true);
-                    i + 2
-                }
                 b'[' => self.open_bracket(i),
                 b']' => self.close_bracket(i),
                 b'@' => self.command(i),
                 b'<' => self.autolink(i),
+                b'|' if self.cells.is_some() => self.separator(i),
+                b')' if self.close_paren => return Some(i),
                 _ => {
-                    let end = b[i + 1..].iter().position(|c| SPECIAL.contains(c)).map_or(b.len(), |p| i + 1 + p);
+                    let end =
+                        b[i + 1..self.end].iter().position(|c| SPECIAL.contains(c)).map_or(self.end, |p| i + 1 + p);
                     self.text(i..end);
                     end
                 }
             };
         }
-        let mut toks = self.toks;
-        emphasis(&mut toks, 0, self.v);
-        (to_inlines(toks, self.v), self.diagnostics)
+        None
+    }
+
+    /// The inlines read since the last cell, styles paired.
+    fn finish(&mut self) -> Vec<Inline> {
+        let mut toks = std::mem::take(&mut self.toks);
+        emphasis(&mut toks, 0, self.v, self.out);
+        let mut inlines = to_inlines(toks, self.v);
+        let flat = too_deep_as_text(&mut inlines, self.v, &mut self.out.diagnostics);
+        if !flat.is_empty() {
+            self.forget_scopes_of(&flat);
+        }
+        self.brackets.clear();
+        self.colors.clear();
+        self.closed_over = 0;
+        self.scopes_from = self.out.scopes.len();
+        inlines
+    }
+
+    /// Forgets the scopes of the styles, colors and links at `flat`, read
+    /// as text: their own, not what they hold. Only this read's scopes are
+    /// looked at.
+    fn forget_scopes_of(&mut self, flat: &[Span]) {
+        let starts: std::collections::HashSet<usize> = flat.iter().map(|s| s.start).collect();
+        let ends: std::collections::HashSet<usize> = flat.iter().map(|s| s.end).collect();
+        let styled = |k: ScopeKind| {
+            use ScopeKind::*;
+            matches!(k, Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color | LinkText | Autolink)
+        };
+        let recorded = &mut self.out.scopes;
+        // A link's destination ends where the link does, and holds its title.
+        // Destinations don't overlap: ordered, the one that may hold a scope
+        // is the last starting at or before it.
+        let mut destinations: Vec<Span> = recorded[self.scopes_from..]
+            .iter()
+            .filter(|s| s.kind == ScopeKind::Destination && ends.contains(&s.end()))
+            .map(|s| s.open.start..s.end())
+            .collect();
+        destinations.sort_by_key(|d| d.start);
+        let in_destination = |s: &crate::scope::Scope| {
+            let k = destinations.partition_point(|d| d.start <= s.open.start);
+            k > 0 && s.end() <= destinations[k - 1].end
+        };
+        let mut read = recorded.split_off(self.scopes_from);
+        read.retain(|s| !((styled(s.kind) && starts.contains(&s.open.start)) || in_destination(s)));
+        recorded.append(&mut read);
     }
 
     /// Whether a link's text is open here: links hold no links.
     fn in_link(&self) -> bool {
-        self.links_open > 0
+        self.brackets.len() > self.closed_over
     }
 
-    /// Opens a link's text, or an image's if `image`.
-    fn open(&mut self, span: Span, image: bool) {
-        self.brackets.push((self.toks.len(), image));
-        self.links_open += usize::from(!image);
+    /// Opens a link's text.
+    fn open(&mut self, span: Span) {
+        self.brackets.push(self.toks.len());
         self.toks.push(Tok::BracketOpen { span });
     }
 
     /// Forgets the innermost `BracketOpen`, left in `toks`: where it is,
-    /// whether it opens an image, and whether it may still open anything.
-    fn forget_bracket(&mut self) -> Option<(usize, bool, bool)> {
-        let (o, image) = self.brackets.pop()?;
-        let active = image || self.brackets.len() >= self.closed_over;
+    /// and whether it may still open a link.
+    fn forget_bracket(&mut self) -> Option<(usize, bool)> {
+        let o = self.brackets.pop()?;
+        let active = self.brackets.len() >= self.closed_over;
         self.closed_over = self.closed_over.min(self.brackets.len());
-        self.links_open -= usize::from(!image && active);
-        Some((o, image, active))
+        Some((o, active))
     }
 
     fn text(&mut self, span: Span) {
@@ -380,10 +417,24 @@ impl Parser<'_> {
         self.toks.push(Tok::Node(Inline { kind, span }));
     }
 
-    /// `\` ending a line, a hard break; before punctuation, that character.
+    /// An inline scope opened at `open` that nothing closes on its line:
+    /// what it holds isn't checked; it is an error, read as its source.
+    fn unclosed(&mut self, kind: ScopeKind, open: Span, mark: crate::scope::Mark, error: Diagnostic) -> usize {
+        self.out.forget_diagnostics(mark);
+        self.out.scope(kind, open.clone(), open.end..self.line_end, None);
+        self.out.report(error);
+        self.text(open.start..self.end);
+        self.end
+    }
+
+    /// `\` ending a line that goes on, a hard break; before punctuation,
+    /// that character.
     fn backslash(&mut self, i: usize) -> usize {
         match self.v[i + 1..].chars().next() {
-            Some('\n') => self.node(InlineKind::HardBreak, i..i + 2),
+            None if self.breaks => {
+                self.hard_break = Some(i);
+                return i + 1;
+            }
             Some(c) if c.is_ascii_punctuation() => self.node(InlineKind::Escape(c), i..i + 2),
             _ => {
                 self.text(i..i + 1);
@@ -393,13 +444,13 @@ impl Parser<'_> {
         i + 2
     }
 
-    /// `` `code` ``, between runs of as many backticks on one line; what is
-    /// between them is the code, as it is.
+    /// `` `code` ``, between runs of as many backticks; what is between
+    /// them is the code, as it is.
     fn code(&mut self, i: usize) -> usize {
         let b = self.v.as_bytes();
         let n = run_len(b, i, b'`');
         let mut j = i + n;
-        while j < b.len() && b[j] != b'\n' {
+        while j < self.end {
             if b[j] != b'`' {
                 j += 1;
                 continue;
@@ -407,40 +458,48 @@ impl Parser<'_> {
             let m = run_len(b, j, b'`');
             if m == n {
                 let content = i + n..j;
+                self.out.scope(ScopeKind::Code, i..i + n, content.clone(), Some(j..j + n));
                 let code = self.v[content.clone()].to_owned();
                 self.node(InlineKind::Code { code, content }, i..j + n);
                 return j + n;
             }
             j += m;
         }
-        self.text(i..i + n);
-        i + n
+        let ticks = "`".repeat(n);
+        let d = Diagnostic::error(i..i + n, "this code isn't closed on its line")
+            .help(format!("close it with `{ticks}`, or write `\\`` for each backtick"));
+        let mark = self.out.mark();
+        self.unclosed(ScopeKind::Code, i..i + n, mark, d)
     }
 
-    /// `$math$` on one line, to the next `$` not escaped; `\$` is a dollar,
-    /// and `$$`, which only display math starts, is text.
+    /// `$math$` on one line, to the next `$` outside its text; `\$` is a
+    /// dollar, and `$$`, which only display math starts, is text.
     fn math(&mut self, i: usize) -> usize {
         let b = self.v.as_bytes();
         if b.get(i + 1) == Some(&b'$') {
+            let d = Diagnostic::error(i..i + 2, "display math is `$$` on a line of its own")
+                .help("write `\\$` for each dollar sign");
+            self.out.report(d);
             self.text(i..i + 2);
             return i + 2;
         }
-        let mut j = i + 1;
-        while j < b.len() && b[j] != b'\n' {
-            match b[j] {
-                b'\\' => j += 2,
-                b'$' => {
-                    let content = i + 1..j;
-                    let math = self.v[content.clone()].to_owned();
-                    let formula = Box::new(crate::math::parse(&math, crate::math::Mode::Inline));
-                    self.node(InlineKind::Math { math, content, formula }, i..j + 1);
-                    return j + 1;
-                }
-                _ => j += 1,
-            }
+        let Some(j) = crate::math::inline_close(b, i + 1, self.end) else {
+            let mark = self.out.mark();
+            crate::math::read_scopes(self.src, i + 1..self.line_end, self.out);
+            let d = Diagnostic::error(i..i + 1, "this `$` opens a formula that isn't closed on its line")
+                .help("close it with `$`, or write `\\$` for a dollar sign");
+            return self.unclosed(ScopeKind::Math, i..i + 1, mark, d);
+        };
+        let content = i + 1..j;
+        self.out.scope(ScopeKind::Math, i..i + 1, content.clone(), Some(j..j + 1));
+        let formula = crate::math::read(self.v, content.clone(), crate::math::Mode::Inline, self.out);
+        for d in &formula.diagnostics {
+            let span = d.span.start + content.start..d.span.end + content.start;
+            self.out.report(Diagnostic { span, ..d.clone() });
         }
-        self.text(i..i + 1);
-        i + 1
+        let math = self.v[content.clone()].to_owned();
+        self.node(InlineKind::Math { math, content, formula: Box::new(formula) }, i..j + 1);
+        j + 1
     }
 
     /// `*`, `**` or `***`; `~~` or `~`; `==`; `^`. It opens before text and
@@ -460,15 +519,19 @@ impl Parser<'_> {
             return i + n;
         }
         let can_open = self.v[i + n..].chars().next().is_some_and(|c| !c.is_whitespace());
-        let can_close = self.v[..i].chars().next_back().is_some_and(|c| !c.is_whitespace());
+        let can_close = self.v[self.lo..i].chars().next_back().is_some_and(|c| !c.is_whitespace());
         self.toks.push(Tok::Delim(Delim { ch, start: i, len: n, can_open, can_close }));
         i + n
     }
 
-    /// `{color}`, `{bg:color}` and `{/}`; text when it is none of them.
+    /// The label ending the text, `{#label}`; `{color}`, `{bg:color}` and
+    /// `{/}`; text when it is none of them.
     fn brace(&mut self, i: usize) -> usize {
         let rest = &self.v[i + 1..];
-        if let Some(p) = rest.find(['}', '\n', '{']).filter(|&p| rest.as_bytes()[p] == b'}' && p <= 64) {
+        if self.label_at == Some(i) && rest.find('}') == Some(rest.len() - 1) {
+            return self.label(i);
+        }
+        if let Some(p) = rest.find(['}', '{']).filter(|&p| rest.as_bytes()[p] == b'}' && p <= 64) {
             let inner = &rest[..p];
             let end = i + p + 2;
             if inner == "/" {
@@ -488,16 +551,42 @@ impl Parser<'_> {
         i + 1
     }
 
+    /// The `{#…}` at `i`, ending the text where a label may: the label, or
+    /// an error and text if it isn't one.
+    fn label(&mut self, i: usize) -> usize {
+        match braced_label(self.v, i) {
+            Some((id, end)) if end == self.end => {
+                self.out.labels.push(Label { name: id.clone(), span: i..end });
+                self.label = Some((id, i..end));
+                // The text before it ends where its words do.
+                if let Some(Tok::Text(span)) = self.toks.last_mut() {
+                    span.end = span.start + self.v[span.clone()].trim_end().len();
+                    if span.start == span.end {
+                        self.toks.pop();
+                    }
+                }
+            }
+            _ => {
+                let d = Diagnostic::error(i..self.end, format!("`{}` isn't a label", &self.v[i..self.end]))
+                    .help("a label is `{#name}`, the name letters, digits, `-`, `_`, `:` and `.`");
+                self.out.report(d);
+                self.text(i..self.end);
+            }
+        }
+        self.end
+    }
+
     /// Closes the innermost open color at `end`, if there is one.
     fn close_color(&mut self, end: usize) -> bool {
         let Some(o) = self.colors.pop() else { return false };
         // The brackets it holds are left as text.
-        while self.brackets.last().is_some_and(|&(b, _)| b > o) {
+        while self.brackets.last().is_some_and(|&b| b > o) {
             self.forget_bracket();
         }
-        emphasis(&mut self.toks, o + 1, self.v);
+        emphasis(&mut self.toks, o + 1, self.v, self.out);
         let children = to_inlines(self.toks.drain(o + 1..).collect(), self.v);
         let Some(Tok::ColorOpen { span, color, background }) = self.toks.pop() else { unreachable!() };
+        self.out.scope(ScopeKind::Color, span.clone(), span.end..end - 3, Some(end - 3..end));
         self.node(InlineKind::Color { color, background, children }, span.start..end);
         true
     }
@@ -512,54 +601,107 @@ impl Parser<'_> {
                 return i + 3 + len;
             }
         }
-        self.open(i..i + 1, false);
+        self.open(i..i + 1);
         i + 1
     }
 
-    /// `]` closing a link or an image, if `(url)` follows; else text.
+    /// `]` closing a link, if `(url)` follows; else text.
     fn close_bracket(&mut self, i: usize) -> usize {
-        let Some((o, image, active)) = self.forget_bracket() else {
+        let Some((o, active)) = self.forget_bracket() else {
             self.text(i..i + 1);
             return i + 1;
         };
         let Tok::BracketOpen { span: open, .. } = &self.toks[o] else { unreachable!() };
         let open = open.clone();
-        let Some((url, title, mut end)) = destination(self.v, i + 1).filter(|_| active) else {
-            self.toks[o] = Tok::Text(open);
-            self.text(i..i + 1);
-            return i + 1;
+        let Some(dest) = self.destination(i + 1) else {
+            return self.unpaired(o, open, i);
         };
+        if !active {
+            // A link here can't be, as one holds it; Markdown's image is told.
+            if let Some(bang) = self.markdown_image(o, open.start) {
+                self.markdown_image_error(bang..dest.end, &dest.url, "");
+            }
+            return self.unpaired(o, open, i);
+        }
+        let end = dest.end;
+        self.out.scope(ScopeKind::LinkText, open.clone(), open.end..i, Some(i..i + 1));
+        self.out.scope(ScopeKind::Destination, i + 1..i + 2, i + 2..end - 1, Some(end - 1..end));
+        if let Some(t) = dest.title_span {
+            self.out.scope(ScopeKind::String, t.start..t.start + 1, t.start + 1..t.end - 1, Some(t.end - 1..t.end));
+        }
         // Colors left open in its text are text.
         while self.colors.last().is_some_and(|&c| c > o) {
             self.colors.pop();
         }
-        emphasis(&mut self.toks, o + 1, self.v);
+        emphasis(&mut self.toks, o + 1, self.v, self.out);
         let children = to_inlines(self.toks.drain(o + 1..).collect(), self.v);
         self.toks.pop();
-        if image {
-            let (attrs, id) = match attrs(self.v, end) {
-                Some((pairs, id, attrs_end)) => {
-                    end = attrs_end;
-                    (pairs, id)
-                }
-                None => (Vec::new(), None),
-            };
-            let alt = plain_text(&children);
-            children.into_iter().for_each(dismantle);
-            self.node(InlineKind::Image { url, alt, title, attrs, id }, open.start..end);
-        } else {
-            self.closed_over = self.brackets.len();
-            self.links_open = 0;
-            self.node(InlineKind::Link { url, title, children }, open.start..end);
+        if let Some(bang) = self.markdown_image(o, open.start) {
+            self.markdown_image_error(bang..end, &dest.url, &plain_text(&children));
         }
+        self.closed_over = self.brackets.len();
+        self.node(InlineKind::Link { url: dest.url, title: dest.title, children }, open.start..end);
         end
+    }
+
+    /// The `[` at `open`, `toks[o]`, and the `]` at `i` that close no
+    /// link: text.
+    fn unpaired(&mut self, o: usize, open: Span, i: usize) -> usize {
+        self.toks[o] = Tok::Text(open);
+        self.text(i..i + 1);
+        i + 1
+    }
+
+    /// The error Markdown's image `at` gets, of `url`, its text `caption`:
+    /// how Rin writes it.
+    fn markdown_image_error(&mut self, at: Span, url: &str, caption: &str) {
+        let call = match caption.trim() {
+            "" => format!("@img({})", crate::args::quoted(url)),
+            c => format!("@img({}, caption={})", crate::args::quoted(url), crate::args::quoted(c)),
+        };
+        self.out.report(
+            Diagnostic::error(at, "Rin writes an image as `@img(…)`, on a line of its own")
+                .help(format!("write `{call}`; `\\!` writes an exclamation mark before a link")),
+        );
+    }
+
+    /// Where the `!` is that makes the link whose `[` is `toks[o]`, at
+    /// `open`, Markdown's image: one written as text right before it, where
+    /// a word starts.
+    fn markdown_image(&self, o: usize, open: usize) -> Option<usize> {
+        let bang = open.checked_sub(1).filter(|&b| b >= self.lo && self.v.as_bytes()[b] == b'!')?;
+        let written = o.checked_sub(1).is_some_and(|t| matches!(&self.toks[t], Tok::Text(s) if s.end == open));
+        let starts_word = self.v[self.lo..bang].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
+        (written && starts_word).then_some(bang)
+    }
+
+    /// The destination at `i`, if one is: [`destination`], but a scan
+    /// that failed isn't made again from inside it. Each such scan stops
+    /// where the one before it did, and fails the same way, so `](`
+    /// repeated over a line takes as long as the line. No `(` at `i` is no
+    /// scan: it says nothing of a `(` after it.
+    fn destination(&mut self, i: usize) -> Option<Destination> {
+        if self.v.as_bytes().get(i) != Some(&b'(') {
+            return None;
+        }
+        if let Some((from, to)) = self.failed_destination
+            && from < i
+            && i < to
+        {
+            return None;
+        }
+        let found = destination(self.v, i);
+        if found.is_none() {
+            self.failed_destination = Some((i, destination_stop(self.v.as_bytes(), i + 1)));
+        }
+        found
     }
 
     /// `@name(…)`, a command, where a word starts: `me@example.org` is
     /// text, and so is an `@` before anything but a letter.
     fn command(&mut self, i: usize) -> usize {
         let b = self.v.as_bytes();
-        let starts_word = self.v[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
+        let starts_word = self.v[self.lo..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
         if !starts_word || !b.get(i + 1).is_some_and(u8::is_ascii_alphabetic) {
             self.text(i..i + 1);
             return i + 1;
@@ -591,7 +733,7 @@ impl Parser<'_> {
                     len -= 1;
                 }
                 let label = &self.v[i + 1..i + 1 + len];
-                self.diagnostics.push(
+                self.out.report(
                     Diagnostic::error(i..i + 1 + len, format!("`@{label}` isn't a command"))
                         .help(format!("refer to a label with `@ref({label})`; write `\\@` for an at sign")),
                 );
@@ -599,7 +741,7 @@ impl Parser<'_> {
                 return i + 1 + len;
             }
         };
-        self.diagnostics.push(error);
+        self.out.report(error);
         self.text(i..open);
         open
     }
@@ -607,17 +749,29 @@ impl Parser<'_> {
     /// `@cite(…)`, from `i`, its `(` at `open`: sources separated by `;`,
     /// each with its `key=value`s after a `,`.
     fn citation(&mut self, i: usize, open: usize) -> usize {
-        // A citation in a `@format(…)`'s text is an error wherever it is:
-        // what it adds is read as already nested as deep as allowed, so it
-        // holds no `@format(…)` and text and arguments don't nest in turn.
-        let depth = if self.formatted { MAX_NESTING } else { 0 };
-        let parsed = crate::args::parse_in(self.v, open, true, depth);
-        self.diagnostics.extend(parsed.diagnostics);
+        let mark = self.out.mark();
+        if self.formatted {
+            // A citation in a `@format(…)`'s text is an error, read as
+            // text: to its `)`, so that it ends where a citation would. What
+            // it adds is read as already nested as deep as allowed, so it
+            // holds no `@format(…)`, and text and arguments don't nest in
+            // turn.
+            let line = &self.src[..self.line_end];
+            let end =
+                crate::args::read(line, open, true, MAX_NESTING, self.out).end.map_or(self.end, |e| e.min(self.end));
+            self.out.rollback(mark);
+            let d = Diagnostic::error(i..open, "a citation can't be in `@format(…)`")
+                .help("cite the source in the text instead");
+            self.out.report(d);
+            self.text(i..end);
+            return end;
+        }
+        let parsed = crate::args::read(&self.src[..self.line_end], open, true, 0, self.out);
         let Some(end) = parsed.end else {
-            self.diagnostics.push(Diagnostic::error(i..open + 1, "`@cite(` isn't closed").help("end it with `)`"));
-            self.text(i..open + 1);
-            return open + 1;
+            let d = Diagnostic::error(i..open + 1, "`@cite(` isn't closed").help("end it with `)`");
+            return self.unclosed(ScopeKind::Citation, i..open + 1, mark, d);
         };
+        self.out.scope(ScopeKind::Citation, i..open + 1, open + 1..end - 1, Some(end - 1..end));
         let mut cited = Vec::new();
         for group in parsed.groups {
             let span = group.first().map_or(open, |a| a.span.start)..group.last().map_or(open, |a| a.span.end);
@@ -627,25 +781,28 @@ impl Parser<'_> {
                 first => {
                     let at = first.map_or(i..end, |a| a.span);
                     let d = Diagnostic::error(at, "a citation names a source first: `@cite(source, …)`");
-                    self.diagnostics.push(d);
+                    self.out.report(d);
                     continue;
                 }
             };
             let mut keyed: Vec<Arg> = Vec::new();
+            let mut set = std::collections::HashSet::new();
             for arg in args {
-                match &arg.key {
-                    None => self.diagnostics.push(Diagnostic::error(arg.span.clone(), "write `key=value`")),
-                    Some(k) if keyed.iter().any(|a| a.key.as_ref() == Some(k)) => {
-                        self.diagnostics.push(Diagnostic::error(arg.span.clone(), format!("`{k}` is set twice")));
-                    }
-                    Some(_) => keyed.push(arg),
+                let Some(key) = &arg.key else {
+                    self.out.report(Diagnostic::error(arg.span.clone(), "write `key=value`"));
+                    continue;
+                };
+                if !set.insert(key.clone()) {
+                    self.out.report(Diagnostic::error(arg.span.clone(), format!("`{key}` is set twice")));
+                    continue;
                 }
+                keyed.push(arg);
             }
             cited.push(Cited { source, source_span, args: keyed, span });
         }
         if cited.is_empty() {
-            if !self.diagnostics.iter().any(|d| d.span.start >= i && d.span.end <= end) {
-                self.diagnostics.push(Diagnostic::error(i..end, "a citation names a source: `@cite(source)`"));
+            if self.out.diagnostics_since(mark).is_empty() {
+                self.out.report(Diagnostic::error(i..end, "a citation names a source: `@cite(source)`"));
             }
             self.text(i..end);
         } else {
@@ -656,17 +813,17 @@ impl Parser<'_> {
 
     /// `@ref(label)`, from `i`, its `(` at `open`: a cross-reference.
     fn reference(&mut self, i: usize, open: usize) -> usize {
-        let rest = &self.v[open + 1..];
-        let Some(close) = rest.find([')', '\n']).filter(|&c| rest.as_bytes()[c] == b')') else {
-            self.diagnostics.push(Diagnostic::error(i..open + 1, "`@ref(` isn't closed").help("write `@ref(label)`"));
-            self.text(i..open + 1);
-            return open + 1;
+        let Some(close) = self.v[open + 1..].find(')').map(|c| open + 1 + c) else {
+            let d = Diagnostic::error(i..open + 1, "`@ref(` isn't closed").help("write `@ref(label)`");
+            let mark = self.out.mark();
+            return self.unclosed(ScopeKind::Reference, i..open + 1, mark, d);
         };
-        let (label, end) = (&rest[..close], open + close + 2);
+        let (label, end) = (&self.v[open + 1..close], close + 1);
+        self.out.scope(ScopeKind::Reference, i..open + 1, open + 1..close, Some(close..end));
         if label.is_empty() || !label.bytes().all(is_label_byte) {
             let d = Diagnostic::error(i..end, format!("`{label}` isn't a label"))
                 .help("a label is letters, digits, `-`, `_`, `:` and `.`");
-            self.diagnostics.push(d);
+            self.out.report(d);
             self.text(i..end);
         } else {
             self.node(InlineKind::Ref(label.to_owned()), i..end);
@@ -678,7 +835,7 @@ impl Parser<'_> {
     /// holds, which has no spaces.
     fn autolink(&mut self, i: usize) -> usize {
         let rest = &self.v[i + 1..];
-        let inner = rest.find(['>', '<', ' ', '\t', '\n']).filter(|&p| rest.as_bytes()[p] == b'>').map(|p| &rest[..p]);
+        let inner = rest.find(['>', '<', ' ', '\t']).filter(|&p| rest.as_bytes()[p] == b'>').map(|p| &rest[..p]);
         if let Some(inner) = inner.filter(|_| !self.in_link()) {
             let is_uri = inner.split_once(':').is_some_and(|(scheme, _)| {
                 (2..=32).contains(&scheme.len())
@@ -691,6 +848,7 @@ impl Parser<'_> {
                 });
             if is_uri || is_email {
                 let end = i + inner.len() + 2;
+                self.out.scope(ScopeKind::Autolink, i..i + 1, i + 1..end - 1, Some(end - 1..end));
                 let url = if is_email { format!("mailto:{inner}") } else { inner.to_owned() };
                 let text = Inline { kind: InlineKind::Text(inner.to_owned()), span: i + 1..end - 1 };
                 self.node(InlineKind::Link { url, title: None, children: vec![text] }, i..end);
@@ -700,35 +858,59 @@ impl Parser<'_> {
         self.text(i..i + 1);
         i + 1
     }
+
+    /// A table row's `|` at `i`: the cell before it ends.
+    fn separator(&mut self, i: usize) -> usize {
+        let mut inlines = self.finish();
+        // The spaces around its text are no part of it.
+        if let Some(Inline { kind: InlineKind::Text(t), span }) = inlines.first_mut() {
+            let n = t.len() - t.trim_start().len();
+            t.drain(..n);
+            span.start += n;
+        }
+        if let Some(Inline { kind: InlineKind::Text(t), span }) = inlines.last_mut() {
+            let n = t.len() - t.trim_end().len();
+            t.truncate(t.len() - n);
+            span.end -= n;
+        }
+        inlines.retain(|i| !matches!(&i.kind, InlineKind::Text(t) if t.is_empty()));
+        let raw = &self.v[self.cell_start..i];
+        let start = self.cell_start + (raw.len() - raw.trim_start().len());
+        let end = (self.cell_start + raw.trim_end().len()).max(start);
+        if let Some(cells) = &mut self.cells {
+            cells.push((start..end, inlines));
+        }
+        self.cell_start = i + 1;
+        self.last_separator = Some(i);
+        i + 1
+    }
 }
 
 fn run_len(b: &[u8], i: usize, ch: u8) -> usize {
     b[i..].iter().take_while(|&&c| c == ch).count()
 }
 
-/// `(url)` or `(url "title")` at `i`, on one line: the address (no spaces,
-/// its parentheses balanced), the title and where it ends.
-fn destination(v: &str, i: usize) -> Option<(String, Option<String>, usize)> {
+/// A link's or image's destination, read.
+struct Destination {
+    url: String,
+    title: Option<String>,
+    /// The title's `"…"`.
+    title_span: Option<Span>,
+    /// Just past its `)`.
+    end: usize,
+}
+
+/// `(url)` or `(url "title")` at `i`, whole on its line: the address has no
+/// spaces, and `)` ends it (`\)` writes one); the title is a string.
+fn destination(v: &str, i: usize) -> Option<Destination> {
     let b = v.as_bytes();
     if b.get(i) != Some(&b'(') {
         return None;
     }
     let start = i + 1;
-    let mut j = start;
-    let mut depth = 0usize;
-    while j < b.len() {
-        match b[j] {
-            b'\\' if b.get(j + 1).is_some_and(u8::is_ascii_punctuation) => j += 1,
-            b'(' => depth += 1,
-            b')' if depth == 0 => break,
-            b')' => depth -= 1,
-            c if c.is_ascii_whitespace() => break,
-            _ => {}
-        }
-        j += 1;
-    }
-    let url = unescape(&v[start..j]);
-    let mut title = None;
+    let mut j = destination_stop(b, start);
+    let url_end = j;
+    let (mut title, mut title_span) = (None, None);
     if b.get(j) == Some(&b' ') {
         let q = j + 1 + b[j + 1..].iter().take_while(|&&c| c == b' ').count();
         if b.get(q) != Some(&b'"') {
@@ -736,15 +918,29 @@ fn destination(v: &str, i: usize) -> Option<(String, Option<String>, usize)> {
         }
         let mut k = q + 1;
         while *b.get(k)? != b'"' {
-            if b[k] == b'\n' {
-                return None;
-            }
             k += if b[k] == b'\\' { 2 } else { 1 };
         }
         title = Some(unescape(&v[q + 1..k]));
+        title_span = Some(q..k + 1);
         j = k + 1;
     }
-    (b.get(j) == Some(&b')')).then(|| (url, title, j + 1))
+    (b.get(j) == Some(&b')')).then(|| Destination { url: unescape(&v[start..url_end]), title, title_span, end: j + 1 })
+}
+
+/// Where an address from `start` of `b` stops: at `)` or a space, `\x`
+/// passed over.
+fn destination_stop(b: &[u8], start: usize) -> usize {
+    let mut j = start;
+    while j < b.len() {
+        match b[j] {
+            b'\\' if b.get(j + 1).is_some_and(u8::is_ascii_punctuation) => j += 1,
+            b')' => break,
+            c if c.is_ascii_whitespace() => break,
+            _ => {}
+        }
+        j += 1;
+    }
+    j.min(b.len())
 }
 
 /// Pairs the delimiters after `bottom` into styles: each closer with the
@@ -755,7 +951,7 @@ fn destination(v: &str, i: usize) -> Option<(String, Option<String>, usize)> {
 /// later closer of the kind can pair with anything below it, as openers
 /// only shrink and what lies between only grows. So each token is passed
 /// over a bounded number of times, however many markers go unmatched.
-fn emphasis(toks: &mut Vec<Tok>, bottom: usize, v: &str) {
+fn emphasis(toks: &mut Vec<Tok>, bottom: usize, v: &str, out: &mut Out) {
     let rest = toks.split_off(bottom);
     // Per kind (the character, and the length when it must match exactly):
     // the index of `toks` below which no opener pairs with it.
@@ -802,7 +998,9 @@ fn emphasis(toks: &mut Vec<Tok>, bottom: usize, v: &str) {
             let end = closer.start + k;
             closer.start += k;
             closer.len -= k;
-            toks.push(Tok::Node(Inline { kind: style(ch, k, children), span: start..end }));
+            let (kind, scope) = style(ch, k, children);
+            out.scope(scope, start..start + k, start + k..end - k, Some(end - k..end));
+            toks.push(Tok::Node(Inline { kind, span: start..end }));
             // What comes next goes where what the style took was.
             for f in &mut floors {
                 f.1 = f.1.min(toks.len());
@@ -824,15 +1022,15 @@ fn opens(d: &Delim, closer: &Delim, v: &str) -> bool {
             || (d.len == closer.len && (d.len == 2 || !v[d.start + d.len..closer.start].contains(char::is_whitespace))))
 }
 
-/// The style a pair of `ch` markers `k` long makes.
-fn style(ch: u8, k: usize, children: Vec<Inline>) -> InlineKind {
+/// The style a pair of `ch` markers `k` long makes, and its scope.
+fn style(ch: u8, k: usize, children: Vec<Inline>) -> (InlineKind, ScopeKind) {
     match (ch, k) {
-        (b'~', 1) => InlineKind::Sub(children),
-        (b'~', _) => InlineKind::Strike(children),
-        (b'=', _) => InlineKind::Highlight(children),
-        (b'^', _) => InlineKind::Sup(children),
-        (_, 1) => InlineKind::Emph(children),
-        _ => InlineKind::Strong(children),
+        (b'~', 1) => (InlineKind::Sub(children), ScopeKind::Subscript),
+        (b'~', _) => (InlineKind::Strike(children), ScopeKind::Strike),
+        (b'=', _) => (InlineKind::Highlight(children), ScopeKind::Highlight),
+        (b'^', _) => (InlineKind::Sup(children), ScopeKind::Superscript),
+        (_, 1) => (InlineKind::Emph(children), ScopeKind::Emphasis),
+        _ => (InlineKind::Strong(children), ScopeKind::Strong),
     }
 }
 
@@ -867,14 +1065,26 @@ mod tests {
     use super::*;
     use InlineKind::*;
 
+    /// `s` read as a paragraph's lines: its inlines, and what is wrong.
+    fn parse(s: &str) -> (Vec<Inline>, Vec<Diagnostic>) {
+        let mut lines = Vec::new();
+        let mut start = 0;
+        for l in s.split('\n') {
+            lines.push((start..start + l.trim_end().len(), start + l.len()));
+            start += l.len() + 1;
+        }
+        let mut out = Out::default();
+        let inlines = super::lines(s, &lines, &mut out);
+        (inlines, out.diagnostics)
+    }
+
     fn parse_one(s: &str) -> Vec<Inline> {
-        parse(s, std::slice::from_ref(&(0..s.len()))).0
+        parse(s).0
     }
 
     /// What is wrong in `s`: the source of each error, and its message.
     fn errors(s: &str) -> Vec<(&str, String)> {
-        let (_, d) = parse(s, std::slice::from_ref(&(0..s.len())));
-        d.into_iter().map(|d| (&s[d.span.clone()], d.to_string())).collect()
+        parse(s).1.into_iter().map(|d| (&s[d.span.clone()], d.to_string())).collect()
     }
 
     /// A compact rendering: styles as their markers' names around their
@@ -905,7 +1115,6 @@ mod tests {
                         let title = title.as_ref().map_or(String::new(), |t| format!(" \"{t}\""));
                         format!("<a {url}{title} {}>", inner())
                     }
-                    Image { url, alt, attrs, id, .. } => format!("<img {url} {alt} {attrs:?} {id:?}>"),
                     Ref(l) => format!("<ref {l}>"),
                     Cite(cited) => {
                         let one = |c: &Cited| {
@@ -969,16 +1178,44 @@ mod tests {
     }
 
     #[test]
-    fn links_and_images() {
+    fn links() {
         assert_eq!(p("[a *b*](x.rin \"T\")"), "<a x.rin \"T\" a <em b>>");
-        assert_eq!(p("[b](u(1)) [c](a\\)b)"), "<a u(1) b> <a a)b c>");
+        // `)` ends an address: write `\)` for one in it.
+        assert_eq!(p("[b](u(1\\)) [c](a\\)b) [d](u(1))"), "<a u(1) b> <a a)b c> <a u(1 d>)");
         assert_eq!(p("[a] [b](no [c](x 'T') [d](<x>)"), "[a] [b](no [c](x 'T') <a <x> d>");
         assert_eq!(p("[a](x\ny)"), "[a](x<sb>y)");
-        assert_eq!(
-            p("![A *cat*](c.png){width=50% #fig-cat}"),
-            "<img c.png A cat [(\"width\", \"50%\")] Some(\"fig-cat\")>"
-        );
         assert_eq!(p("[[a](x)](y)"), "[<a x a>](y)");
+        // A `]` with no `(` after it leaves the next link be.
+        assert_eq!(p("[a]x[b](u) [c] [d](v)"), "[a]x<a u b> [c] <a v d>");
+    }
+
+    #[test]
+    fn markdown_images_are_told_how_rin_writes_them() {
+        fn help(s: &str) -> Vec<(&str, String)> {
+            parse(s).1.into_iter().map(|d| (&s[d.span], d.help.unwrap_or_default())).collect()
+        }
+        assert_eq!(
+            help("![A *cat*](c.png){width=50%}"),
+            [(
+                "![A *cat*](c.png)",
+                "write `@img(\"c.png\", caption=\"A cat\")`; `\\!` writes an exclamation mark before a link".to_owned()
+            )]
+        );
+        assert_eq!(help("x ![](a\"b.png \"T\")")[0].1.split(';').next(), Some(r#"write `@img("a\"b.png")`"#));
+        // Read as a link, not an image.
+        assert_eq!(p("![a](b.png)"), "!<a b.png a>");
+        // `!` ending a word, or escaped, is text before a link.
+        assert_eq!(help("Wow![a](b) \\![c](d)"), []);
+        // Nor is a letter of more than a byte.
+        assert_eq!(help("ï[a](b)"), []);
+        // One holding a link, which no link may, is told too.
+        assert_eq!(
+            help("![a [b](c)](d.png)"),
+            [(
+                "![a [b](c)](d.png)",
+                "write `@img(\"d.png\")`; `\\!` writes an exclamation mark before a link".to_owned()
+            )]
+        );
     }
 
     #[test]
@@ -1004,9 +1241,12 @@ mod tests {
     #[test]
     fn citations_name_sources_and_what_they_add() {
         assert_eq!(
-            p("As @cite(knuth84) and @cite(a, page=\"12\"; b;\nc, chapter=\"3\") show."),
+            p("As @cite(knuth84) and @cite(a, page=\"12\"; b; c, chapter=\"3\") show."),
             "As <cite knuth84> and <cite a page; b; c chapter> show."
         );
+        // A citation is on one line.
+        assert_eq!(p("@cite(a;\nb)"), "@cite(a;<sb>b)");
+        assert_eq!(errors("@cite(a;\nb)"), [("@cite(", "`@cite(` isn't closed; end it with `)`".into())]);
         let s = "See @cite(a, page=\"2\"; b).";
         let inlines = parse_one(s);
         let Inline { kind: InlineKind::Cite(cited), span } = &inlines[1] else { panic!("{inlines:?}") };
@@ -1058,7 +1298,7 @@ mod tests {
     #[test]
     fn escapes_and_breaks() {
         assert_eq!(p("\\*a\\* \\q"), "\\*a\\* \\q");
-        assert_eq!(p("a  \nb\\\nc"), "a  <sb>b<hb>c");
+        assert_eq!(p("a  \nb\\\nc"), "a<sb>b<hb>c");
     }
 
     #[test]
@@ -1072,24 +1312,24 @@ mod tests {
     }
 
     #[test]
-    fn spans_map_across_segments() {
-        // Two lines of a quote, `> ` left out of each.
-        let src = "> one *two\n> three* four";
-        let (inl, _) = parse(src, &[2..10, 13..src.len()]);
-        let em = inl.iter().find(|i| matches!(i.kind, Emph(_))).unwrap();
-        assert_eq!(&src[em.span.clone()], "*two\n> three*");
-        assert_eq!(&src[em.children()[1].span.clone()], "\n");
+    fn spans_are_the_sources_across_lines() {
+        let src = "one *two\n  three* `four`";
+        let (inl, _) = parse(src);
+        // Styles end on their line.
+        assert!(!inl.iter().any(|i| matches!(i.kind, Emph(_))));
+        let code = inl.iter().find(|i| matches!(i.kind, Code { .. })).unwrap();
+        assert_eq!(&src[code.span.clone()], "`four`");
+        let sb = inl.iter().find(|i| matches!(i.kind, SoftBreak)).unwrap();
+        assert_eq!(&src[sb.span.clone()], "\n");
     }
 
     #[test]
-    fn attributes() {
-        assert_eq!(
-            attrs("{#a k=v q=\"x y\"}", 0),
-            Some((vec![("k".into(), "v".into()), ("q".into(), "x y".into())], Some("a".into()), 16))
-        );
-        assert_eq!(attrs("{#}", 0), None);
-        assert_eq!(attrs("{k=v}x", 0).map(|a| a.2), Some(5));
-        assert_eq!(attrs("{k}", 0), None);
+    fn braced_labels() {
+        assert_eq!(braced_label("x {#a-1}", 2), Some(("a-1".into(), 8)));
+        // Written one way: no space in the braces.
+        for no in ["{#}", "{ #a}", "{#a }", "{#a k=v}", "{k=v}", "{#a #b}", "{#a", "{#a\n}"] {
+            assert_eq!(braced_label(no, 0), None, "{no}");
+        }
     }
 
     #[test]
@@ -1130,7 +1370,7 @@ mod tests {
             }
             // The style too deep is read as its source.
             let src = nested(MAX_NESTING + 1, mixed);
-            let (inlines, d) = parse(&src, std::slice::from_ref(&(0..src.len())));
+            let (inlines, d) = parse(&src);
             assert_eq!(depth(&inlines), MAX_NESTING, "{src}");
             assert_eq!(d.len(), 1, "{src}");
             assert_eq!(d[0].message, too_deep);
@@ -1150,7 +1390,7 @@ mod tests {
         // one. Only the style's markers are text.
         let n = MAX_NESTING + 1;
         let src = format!("{}$x$ y{}", "{red}".repeat(n), "{/}".repeat(n));
-        let (inlines, d) = parse(&src, std::slice::from_ref(&(0..src.len())));
+        let (inlines, d) = parse(&src);
         assert_eq!(d.len(), 1);
         let mut innermost = &inlines;
         for _ in 0..MAX_NESTING {
@@ -1163,21 +1403,35 @@ mod tests {
         let src = format!("[{}](u)", nested(MAX_NESTING, false));
         assert_eq!(depth(&parse_one(&src)), MAX_NESTING);
         assert_eq!(errors(&src).len(), 1);
+        // One too deep, read as text, leaves no scope; an autolink's too.
+        for (n, scoped) in [(MAX_NESTING - 1, true), (MAX_NESTING, false)] {
+            for link in ["<https://e.x/a>", "[a](https://e.x/a)"] {
+                let src = format!("{}{link}{}", "{red}".repeat(n), "{/}".repeat(n));
+                let a = crate::analyze(src.as_str());
+                let kind = a.scopes()[a.scope_at(src.find("e.x").unwrap())].kind;
+                assert_eq!(kind != ScopeKind::Color, scoped, "{n} {link}: {kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn paragraphs_nested_too_deep_are_each_read_alone() {
+        // Each looked over the scopes of every one before it.
+        let n = MAX_NESTING + 1;
+        let src = format!("{}x{}\n\n", "{red}".repeat(n), "{/}".repeat(n)).repeat(10_000);
+        let t = std::time::Instant::now();
+        assert_eq!(crate::analyze(src.as_str()).diagnostics().len(), 10_000);
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
     }
 
     #[test]
     fn styles_nested_thousands_deep_are_an_error_not_a_crash() {
         for mixed in [false, true] {
             let src = nested(10_000, mixed);
-            let (inlines, d) = parse(&src, std::slice::from_ref(&(0..src.len())));
+            let (inlines, d) = parse(&src);
             assert_eq!(depth(&inlines), MAX_NESTING);
             assert_eq!(d.len(), 1);
         }
-        // An image's text holds no styles.
-        let src = format!("![{}](a.png)", nested(10_000, true));
-        let (inlines, d) = parse(&src, std::slice::from_ref(&(0..src.len())));
-        assert!(matches!(&inlines[..], [Inline { kind: Image { alt, .. }, .. }] if alt == "x"));
-        assert_eq!(d, []);
     }
 
     #[test]
@@ -1206,20 +1460,28 @@ mod tests {
             "<https://a> ".repeat(n),
             format!("{}{}", "[".repeat(n), "[a](b)".repeat(n)),
             format!("{}{}", "[".repeat(n), "<https://a>".repeat(n)),
+            format!("{}{}", "[".repeat(n), "](x".repeat(n)),
+            // Links in a color nested too deep, read as text: the scopes of
+            // each one's destination are forgotten.
+            format!(
+                "{}{}{}",
+                "{red}".repeat(MAX_NESTING + 1),
+                "[a](b \"t\") ".repeat(n),
+                "{/}".repeat(MAX_NESTING + 1)
+            ),
         ];
         for src in cases {
             let t = std::time::Instant::now();
             parse_one(&src);
             assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}: {:?}", &src[..12], t.elapsed());
         }
-        // A link still holds no link, and an image still can. A link's end
+        // A link still holds no link. A link's end
         // leaves the colors it holds open as text, and a color's end the
         // brackets.
         assert!(matches!(
             &parse_one("[[a](b)](c)")[..],
             [Inline { kind: Text(_), .. }, Inline { kind: Link { .. }, .. }, Inline { kind: Text(_), .. }]
         ));
-        assert!(matches!(&parse_one("![[a](b)](c)")[..], [Inline { kind: Image { .. }, .. }]));
         let i = parse_one("[{red}a](b){/}");
         assert!(matches!(&i[..], [Inline { kind: Link { .. }, .. }, Inline { kind: Text(_), .. }]), "{i:?}");
         let i = parse_one("{red}[a{/}](b)");

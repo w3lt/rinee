@@ -54,6 +54,22 @@ pub fn link_suggestions(typed: &str, paths: &[String], dir: &str) -> Vec<(String
         .collect()
 }
 
+/// Images under folder `dir` an image's path being given `typed`, in its
+/// string, could name: each as the string writes it (relative, `/` between
+/// folders, its quotes and backslashes escaped) and its name.
+pub fn image_suggestions(typed: &str, paths: &[String], dir: &str) -> Vec<(String, String)> {
+    let query = typed.replace("\\\"", "\"").replace("\\\\", "\\");
+    rank(&query, paths, dir)
+        .into_iter()
+        .take(12)
+        .map(|i| {
+            let rel = relative(&paths[i], dir).replace('\\', "/");
+            let name = rel.rsplit('/').next().unwrap_or(&rel).to_owned();
+            (rinc::args::escaped(&rel), name)
+        })
+        .collect()
+}
+
 /// `path` as seen from folder `root`.
 pub fn relative<'a>(path: &'a str, root: &str) -> &'a str {
     path.strip_prefix(root).map_or(path, |rest| rest.trim_start_matches(['/', '\\']))
@@ -101,5 +117,14 @@ mod tests {
         assert_eq!(s(""), ["x%29%0A%0A#%20Gotcha.rin", "a%2541%3Cb%3E.rin"]);
         assert_eq!(s("a%25"), ["a%2541%3Cb%3E.rin"]);
         assert_eq!(s("x%29"), ["x%29%0A%0A#%20Gotcha.rin"]);
+    }
+
+    #[test]
+    fn image_suggestions_are_written_in_their_string() {
+        let paths = ["/d/my pics/a (1)%.png", "/d/say \"hi\".png", "/d/b\\c.png"].map(str::to_owned);
+        let s = |t: &str| image_suggestions(t, &paths, "/d").into_iter().map(|(l, _)| l).collect::<Vec<_>>();
+        assert_eq!(s("my pics/a (1)%"), ["my pics/a (1)%.png"]);
+        assert_eq!(s("say \\\"h"), ["say \\\"hi\\\".png"]);
+        assert_eq!(s("b"), ["b/c.png"]);
     }
 }

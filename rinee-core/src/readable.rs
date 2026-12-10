@@ -1,7 +1,7 @@
 //! The text a reader sees, without markup, and its words: what the
 //! status bar counts.
 
-use rinc::ast::{Block, BlockKind, DefItem, Document, Merge, plain_text};
+use rinc::ast::{Block, BlockKind, Caption, DefItem, Document, Merge, plain_text};
 
 /// The text a reader sees, one block a line: no markup, front matter or
 /// formulas set apart. Words and characters are counted in it.
@@ -15,7 +15,7 @@ pub fn of_blocks(bs: &[Block]) -> String {
         for b in bs {
             match &b.kind {
                 BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => out.push(plain_text(i)),
-                BlockKind::Figure { image, .. } => out.push(plain_text(std::slice::from_ref(image))),
+                BlockKind::Figure(f) => out.extend(f.caption.as_ref().map(Caption::plain_text)),
                 BlockKind::CodeBlock { code, .. } => out.push(code.trim_end().to_owned()),
                 BlockKind::Quote(inner) | BlockKind::FootnoteDef { blocks: inner, .. } => blocks(inner, out),
                 BlockKind::List(l) => l.items.iter().for_each(|it| blocks(&it.blocks, out)),

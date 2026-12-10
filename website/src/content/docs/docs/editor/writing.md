@@ -22,14 +22,15 @@ an image or a formula you click on shows the source to edit.
 
 - **Enter** continues lists, quotes, definitions and table rows. On an empty
   list item, it ends the list.
-- **⇧Enter** inserts a line break: a `\` ends the line. A table cell can't
-  hold one.
-- **Tab** and **⇧Tab** indent and outdent list items.
+- **⇧Enter** inserts a line break: a `\` ends the line. A table cell or a
+  list item can't hold one.
 - Typing `(`, `[` or `{` adds its closer, which you can type over. With text
   selected on one line, it wraps the selection, and so do `*`, `` ` ``, `~`,
   `=` and `$` (twice for bold, strikethrough or highlight). Over a selection
   of several lines, it replaces the selection, as other characters do. Backspace in an empty pair
-  removes both. **Edit › Pair Brackets** turns this off.
+  removes both. **Enter** at the end of a line opening a code block, a formula
+  (`$$`) or a `::: kind` block that isn't closed adds its closing line,
+  with the caret on a line between. **Edit › Pair Brackets** turns this off.
 - Pasting inserts the clipboard's text as it is, without its formatting.
   Pasting a web address over selected text links the text.
 - Spelling is checked as you type, but not in code, math or front matter.
@@ -46,7 +47,8 @@ As you type, rinee suggests what can come next. **↑** and **↓** pick one, an
 | `@cite(`, or `;` in one | the declared sources |
 | `](#` | the document's headings |
 | `[text](` | the documents in this one's folder and below |
-| `![alt](` | the pictures in this one's folder and below |
+| `@img("` | the pictures in this one's folder and below |
+| `,` in an `@img(…)` | the image's `caption`, `width` and `height` not yet given |
 | ```` ``` ```` and a few letters | the languages rinee highlights |
 | `:` and a few letters, as in `:tada` | emoji, by their GitHub shortcode; Enter puts the emoji itself in the text |
 

@@ -70,6 +70,7 @@ pub(crate) fn candidates(a: &Analysis, slot: &Slot) -> Vec<Candidate> {
         Slot::Source => sources(a),
         Slot::Locator(used) => keys(LOCATORS.iter().map(|l| (l.0, "where in the source")), used),
         Slot::Field(used) => keys(FIELDS.iter().map(|f| (f.name, f.example)), used),
+        Slot::FigureKey(used) => keys(rinc::figures::KEYS.iter().copied(), used),
         Slot::PersonKey(used) => keys(PERSON_NAMES.iter().map(|&n| (n, "a name, as a string")), used),
         Slot::Type => TYPES
             .iter()

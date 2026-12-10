@@ -34,8 +34,7 @@ Both books cover macros @cite(knuth84; lamport94).
 
 `@source(id, …)` declares a work, under an id of your choosing. Sources go at
 the start of the document, right after the front matter; a source anywhere
-else is an error. A declaration may run over several lines, none of them
-blank.
+else is an error. A declaration may run over several lines.
 
 Every source has a `type` and a `title`:
 
