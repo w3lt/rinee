@@ -61,8 +61,9 @@ impl Fnv {
 
 use WorkloadType::*;
 
-/// Every workload, for listing and checks.
-pub static ALL: &[&Workload] = &[&MIXED, &MIXED_SCALING, &LARGE, &SCOPES, &UNMATCHED, &PARAGRAPH, &NESTING, &FIGURES];
+/// Every workload, for the checks below.
+#[cfg(test)]
+static ALL: &[&Workload] = &[&MIXED, &MIXED_SCALING, &LARGE, &SCOPES, &UNMATCHED, &PARAGRAPH, &NESTING, &FIGURES];
 
 /// Prose with the usual inline markup, a list and a table per section.
 pub const MIXED: Workload = Workload { name: "mixed", types: &[Typical], scales: &[40], generate: mixed, images: &[] };
