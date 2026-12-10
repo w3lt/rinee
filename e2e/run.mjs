@@ -992,7 +992,9 @@ try {
           if (window.__chartBroken) return { svg: null, errors: [{ start: 0, end: 6, message: "s.csv has no column v", help: null }] };
           const at = source.indexOf('"missing.csv"');
           if (at >= 0) return { svg: null, errors: [{ start: at, end: at + 13, message: "can't read the file \\u0060missing.csv\\u0060", help: null }] };
-          return { svg: '<svg class="chart-drawn" data-n="' + (window.__chartData ?? 1) + '" viewBox="0 0 100 60" width="50%"></svg>', errors: [] };
+          // A test can ask for drawings of 40 MiB, two past the budget.
+          const filler = window.__chartHuge ? "<!--" + "x".repeat(40 * 1024 * 1024) + "-->" : "";
+          return { svg: '<svg class="chart-drawn" data-n="' + (window.__chartData ?? 1) + '" viewBox="0 0 100 60" width="50%">' + filler + '</svg>', errors: [] };
         }
         if (cmd === "print_pdf") {
           // A test can hold the answer, as a slow print would.
@@ -1286,6 +1288,19 @@ try {
     await expectEq(problems, "none");
     await expectEq("document.querySelectorAll('.w.chart svg').length", 1);
   }, `${chart}\n\nEnd‸`);
+  const two = `${chart}\n\n@chart("s.csv", x="m", caption="Costs")\n@bar("v")\n@end(chart)\n\nEnd‸`;
+  await test("a chart past the drawings' budget shows as written, until drawn smaller", two, async () => {
+    const drawn = "document.querySelectorAll('.w.chart svg.chart-drawn').length";
+    await expectEq(drawn, 2);
+    await evaluate("window.__chartHuge = true; window.dispatchEvent(new Event('focus'))");
+    await sleep(300);
+    await evaluate("window.__chartHuge = false");
+    await expectEq(drawn, 1);
+    await expectEq("document.querySelectorAll('.w.chart').length", 1);
+    await evaluate("window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await expectEq(drawn, 2);
+  }, two);
   await test("of adjacent rendered elements, the one clicked is edited", "$drawn$\n@img(\"shown.png\")\n$drawn$‸", async () => {
     await clickIn(".w.img img");
     await expectEq(selection, "24,24");

@@ -131,10 +131,11 @@ const MATH_CACHE_LIMIT: usize = 2000;
 /// document of long formulas would otherwise take gigabytes.
 const MATH_SVG_BUDGET: usize = 64 * 1024 * 1024;
 
-/// How many charts' drawings the editor keeps; past it, or past
-/// [`CHART_SVG_BUDGET`] bytes of them, those of charts no longer in the
-/// document (edited since) are let go.
+/// How many charts' drawings the editor keeps before it lets go those of
+/// charts no longer in the document (edited since).
 const CHART_CACHE_LIMIT: usize = 64;
+/// How many bytes of charts' drawings the editor keeps at most: a chart
+/// past it shows as written, as a formula past [`MATH_SVG_BUDGET`] does.
 const CHART_SVG_BUDGET: usize = 64 * 1024 * 1024;
 
 /// A chart, as last asked of the backend by its request's bytes: at
@@ -1274,10 +1275,8 @@ impl Editor {
                     e.pending = true;
                 }
                 None => {
-                    let bytes: usize = self.charts.values().filter_map(|e| e.svg.as_ref()).map(String::len).sum();
-                    if self.charts.len() >= CHART_CACHE_LIMIT || bytes > CHART_SVG_BUDGET {
-                        let current = self.chart_requests();
-                        self.charts.retain(|k, e| e.pending || current.contains(k));
+                    if self.charts.len() >= CHART_CACHE_LIMIT {
+                        self.let_go_old_charts();
                     }
                     self.charts.insert(request.clone(), ChartEntry { generation, pending: true, ..Default::default() });
                 }
@@ -1301,10 +1300,10 @@ impl Editor {
                 let Some(ed) = me.upgrade() else { return };
                 let mut ed = ed.borrow_mut();
                 // Not let go, nor asked again since.
-                let Some(e) = ed.charts.get_mut(&request).filter(|e| e.generation == generation) else { return };
-                e.pending = false;
-                let was_wrong = !e.wrong.is_empty();
-                (e.svg, e.wrong) = match r {
+                if !ed.charts.get(&request).is_some_and(|e| e.generation == generation) {
+                    return;
+                }
+                let (mut svg, wrong) = match r {
                     Ok(Drawn { svg, errors }) => {
                         let wrong = errors.into_iter().map(|w| {
                             let d = rinee_core::Diagnostic::error(w.start..w.end, w.message);
@@ -1318,6 +1317,16 @@ impl Editor {
                     // Said of the whole chart: its opener.
                     Err(why) => (None, vec![rinee_core::Diagnostic::error(0.."@chart".len(), why)]),
                 };
+                // Past the budget, once old drawings are let go, it shows
+                // as written until its files are read again.
+                if svg.as_ref().is_some_and(|svg| svg.len() > ed.chart_room(&request)) {
+                    ed.let_go_old_charts();
+                    svg = svg.filter(|svg| svg.len() <= ed.chart_room(&request));
+                }
+                let Some(e) = ed.charts.get_mut(&request) else { return };
+                e.pending = false;
+                let was_wrong = !e.wrong.is_empty();
+                (e.svg, e.wrong) = (svg, wrong);
                 let wrong = was_wrong || !e.wrong.is_empty();
                 ed.refresh();
                 if wrong {
@@ -1326,6 +1335,20 @@ impl Editor {
                 }
             });
         }
+    }
+
+    /// Lets go the drawings of charts no longer in the document, but for
+    /// those on their way.
+    fn let_go_old_charts(&mut self) {
+        let current = self.chart_requests();
+        self.charts.retain(|k, e| e.pending || current.contains(k));
+    }
+
+    /// How many bytes the drawing of the chart `request` may take, with
+    /// the other charts' drawings kept.
+    fn chart_room(&self, request: &[u8]) -> usize {
+        let others = self.charts.iter().filter(|(k, _)| k.as_slice() != request);
+        CHART_SVG_BUDGET.saturating_sub(others.filter_map(|(_, e)| e.svg.as_ref()).map(String::len).sum())
     }
 
     /// The requests drawing the charts the document holds now.
