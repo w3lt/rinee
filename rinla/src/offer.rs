@@ -34,6 +34,8 @@ pub(crate) enum Form {
     Empty,
     /// `=`, the caret after: `page=`.
     Key,
+    /// `(…)` holding these arguments, the caret after: `@end(chart)`.
+    With(&'static str),
 }
 
 impl Form {
@@ -51,6 +53,9 @@ impl Form {
             Form::Empty => (format!("{name}()"), n + 2),
             Form::Key if after.starts_with('=') => (name.to_owned(), n + 1),
             Form::Key => (format!("{name}="), n + 1),
+            // Arguments written already are kept, the caret in them.
+            Form::With(_) if after.starts_with('(') => (name.to_owned(), n + 1),
+            Form::With(args) => (format!("{name}({args})"), n + args.len() + 2),
         }
     }
 }
@@ -76,16 +81,13 @@ pub(crate) fn candidates(a: &Analysis, slot: &Slot) -> Vec<Candidate> {
         Slot::Body(block) => {
             let mut out = commands(|c| c.place == Place::Body(block));
             // Its closer, written in full: only `@end(chart)` closes a chart.
-            out.extend(COMMANDS.iter().filter(|c| c.name == "end").map(|c| {
-                let end = format!("@end({block})");
-                Candidate {
-                    name: c.name.to_owned(),
-                    label: end.clone(),
-                    detail: c.summary.to_owned(),
-                    kind: Kind::Command,
-                    insert: end,
-                    form: Form::Plain,
-                }
+            out.extend(COMMANDS.iter().filter(|c| c.name == "end").map(|c| Candidate {
+                name: c.name.to_owned(),
+                label: format!("@end({block})"),
+                detail: c.summary.to_owned(),
+                kind: Kind::Command,
+                insert: "@end".to_owned(),
+                form: Form::With(block),
             }));
             out
         }

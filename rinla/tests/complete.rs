@@ -332,6 +332,8 @@ fn a_charts_keys_series_and_closer() {
     assert_eq!(offered(&format!("{chart}@‸")).unwrap(), ["@bar", "@line", "@pie", "@end(chart)"]);
     assert_eq!(accept(&format!("{chart}@bar(\"v\")\n@e‸"), "@end(chart)"), format!("{chart}@bar(\"v\")\n@end(chart)‸"));
     assert_eq!(accept(&format!("{chart}@l‸"), "@line"), format!("{chart}@line(‸)"));
+    // What it closes, written already, is kept.
+    assert_eq!(accept(&format!("{chart}@en‸(chart)"), "@end(chart)"), format!("{chart}@end(‸chart)"));
     // Not within a line, nor in text after the chart.
     assert_eq!(offered(&format!("{chart}@bar(\"v\") @‸")).unwrap_or_default(), Vec::<String>::new());
     assert_eq!(
