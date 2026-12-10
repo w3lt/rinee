@@ -5,6 +5,7 @@ mod alloc;
 mod harness;
 mod os;
 mod proto;
+mod runner;
 mod suite;
 mod workload;
 
