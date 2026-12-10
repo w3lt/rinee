@@ -114,7 +114,9 @@ fn command_of(a: &Analysis, mut id: ScopeId) -> Option<(&'static Command, usize)
         let s = &scopes[id];
         match s.kind {
             ScopeKind::Citation | ScopeKind::Source | ScopeKind::Figure => {
-                let name = &a.text()[s.open.start + 1..s.open.end - 1];
+                // `@name(`, as the parser writes it; a decoded table may
+                // say otherwise.
+                let name = a.text().get(s.open.clone())?.strip_prefix('@')?.strip_suffix('(')?;
                 return Some((commands::command(name)?, s.open.end - 1));
             }
             ScopeKind::String | ScopeKind::List | ScopeKind::Call => id = s.parent?,
