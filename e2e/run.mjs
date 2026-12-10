@@ -353,6 +353,12 @@ try {
   await test("enter in code", "```\nx|\n```", async () => { await key("Enter"); await type("y"); }, "```\nx\ny|\n```");
   await test("enter closes a formula typed", "|", async () => { await type("$$\nx"); }, "$$\nx|\n$$");
   await test("enter closes a callout typed", "|", async () => { await type("::: note\nx"); }, "::: note\nx|\n:::");
+  await test("shift+enter after an opener closes nothing", "$$|", () => key("Enter", { shift: true }), "$$\n|");
+  {
+    const input = (inputType) => evaluate(`document.querySelector(".editor").dispatchEvent(new InputEvent("beforeinput", { inputType: "${inputType}", bubbles: true, cancelable: true }))`);
+    await test("a new paragraph after an opener closes it", "$$|", () => input("insertParagraph"), "$$\n|\n$$");
+    await test("a line break after an opener closes nothing", "$$|", () => input("insertLineBreak"), "$$\n|");
+  }
 
   console.log("lists");
   await test("tab doesn't nest an item", "- a\n- b|", () => key("Tab"), "- a\n- b|");
@@ -1609,6 +1615,11 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
     await type(" [");
   }, "See (x [|]");
+  await test("with bracket pairing off, Enter adds no closer", "$$|", async () => {
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
+    await key("Enter");
+    await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
+  }, "$$\n|");
 
   await test("Increase and Decrease Heading Level step a line along the heading ladder", "Plan|", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "heading_up" })`);
