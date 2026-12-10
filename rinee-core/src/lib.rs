@@ -1,8 +1,10 @@
 //! rinee-core: the document model, editing engine and PDF export. Documents
 //! are written in Rin, which rinc parses.
 
+pub mod charts;
 pub mod cite;
 pub mod color;
+pub mod csv;
 pub mod diagnostics;
 pub mod edit;
 pub mod emoji;

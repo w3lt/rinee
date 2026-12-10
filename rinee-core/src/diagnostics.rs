@@ -3,9 +3,10 @@
 //!
 //! [`check`] gives what can be known from the document alone: what parsing
 //! found, and the checks of its meaning. Stages that need more (the PDF's
-//! images and fonts) add theirs where they run. The editor and the PDF
+//! images and fonts, charts' data) add theirs where they run. The editor and the PDF
 //! export both start from `check`, so they agree on what is wrong.
 
+mod charts;
 mod front_matter;
 mod images;
 
@@ -19,11 +20,14 @@ pub fn check(analysis: &Analysis) -> Vec<Diagnostic> {
     let doc = analysis.document();
     let mut out = analysis.diagnostics().to_vec();
     front_matter::check(doc, &mut out);
-    images::check(doc, crate::pdf::em(analysis.semantics().settings()), &mut out);
+    let em = crate::pdf::em(analysis.semantics().settings());
+    images::check(doc, em, &mut out);
+    charts::check(doc, em, &mut out);
     sort(&mut out);
     out
 }
 
+pub use charts::readable as chart_is_readable;
 pub use images::drawable as figure_is_drawable;
 
 /// Puts diagnostics in source order.

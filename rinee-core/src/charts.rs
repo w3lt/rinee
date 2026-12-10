@@ -1,0 +1,374 @@
+//! Charts and their data: a chart's CSV file read and checked against the
+//! chart, and the chart lowered to rinpdf's, which lays it out and draws
+//! it for the PDF and, as SVG, for the editor.
+//!
+//! What a chart's source alone shows is checked with the rest of the
+//! document (`diagnostics`); what its file shows is checked here, when it
+//! is read. A problem with the file is reported at the path's string, and
+//! one with a column at the string naming it.
+
+use rinc::Diagnostic;
+use rinc::ast::{Axis, Chart, Quoted, SeriesKind};
+use rinpdf::doc as pdf;
+
+use crate::csv::{self, NotANumber, Table, thousands};
+
+/// The most series a chart draws.
+pub const MAX_SERIES: usize = 16;
+/// The most marks a chart draws: a bar or a point for each row of each
+/// series, or a pie's slices.
+pub const MAX_MARKS: usize = 20_000;
+/// The most entries a legend lists: a pie's categories.
+pub const MAX_LEGEND: usize = 64;
+
+/// Why a chart's file wasn't read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unread {
+    /// It isn't there, or isn't a file rinee may read.
+    Missing,
+    /// It is larger than [`csv::MAX_BYTES`].
+    TooLarge,
+}
+
+/// The error of `chart`'s file, not read.
+pub fn unread(chart: &Chart, why: Unread) -> Diagnostic {
+    let (span, path) = (chart.path_span.clone(), &chart.path);
+    match why {
+        Unread::Missing => Diagnostic::error(span, format!("can't read the file `{path}`"))
+            .help("put the file at that path, relative to the document"),
+        Unread::TooLarge => Diagnostic::error(span, format!("`{path}` is larger than 4 MiB, the most a chart reads"))
+            .help("chart a smaller file"),
+    }
+}
+
+/// `chart` drawn from `data`, its file's bytes, for rinpdf, its sizes'
+/// `em` that many points; or what is wrong with the file for the chart. A
+/// chart whose source has errors, which the document's check reports, is
+/// not lowered, and nothing more is said of it.
+pub fn lower(chart: &Chart, data: &[u8], em: f32) -> Result<pdf::Chart, Vec<Diagnostic>> {
+    let Some(axis) = &chart.axis else { return Err(Vec::new()) };
+    let pie = matches!(axis, Axis::Category(_));
+    let written = !chart.series.is_empty()
+        && !axis.column().value.is_empty()
+        && chart.series.iter().all(|s| (s.kind == SeriesKind::Pie) == pie && !s.column.value.is_empty())
+        && (!pie || chart.series.len() == 1);
+    if !written {
+        return Err(Vec::new());
+    }
+    let table = csv::parse(data)
+        .map_err(|e| vec![Diagnostic::error(chart.path_span.clone(), format!("in `{}`, {e}", chart.path))])?;
+    let file = File { chart, table: &table };
+    let rows = table.rows.len();
+    let marks = if pie { rows } else { rows.saturating_mul(chart.series.len()) };
+    if pie && rows > MAX_LEGEND {
+        return Err(vec![file.error(format!(
+            "`{}` has {} rows, and a pie lists at most {MAX_LEGEND} categories",
+            chart.path,
+            thousands(rows)
+        ))]);
+    }
+    if marks > MAX_MARKS {
+        return Err(vec![file.error(format!(
+            "`{}` has {} rows: the chart would draw {} marks, and it draws at most {}",
+            chart.path,
+            thousands(rows),
+            thousands(marks),
+            thousands(MAX_MARKS)
+        ))]);
+    }
+    let mut errors = Vec::new();
+    let mut column = |q: &Quoted| file.column(q).map_err(|d| errors.push(d)).ok();
+    let x = column(axis.column());
+    let columns: Vec<Option<usize>> = chart.series.iter().map(|s| column(&s.column)).collect();
+    let categories = x.and_then(|x| file.categories(axis.column(), x).map_err(|d| errors.push(d)).ok());
+    let plot = if pie {
+        let values = columns[0].and_then(|c| file.slices(&chart.series[0].column, c).map_err(|d| errors.push(d)).ok());
+        categories.zip(values).map(|(categories, values)| pdf::Plot::Pie { categories, values })
+    } else {
+        let mut series = Vec::new();
+        for (s, c) in chart.series.iter().zip(&columns) {
+            let Some(values) = c.and_then(|c| file.values(&s.column, c).map_err(|d| errors.push(d)).ok()) else {
+                continue;
+            };
+            series.push(pdf::Series {
+                mark: if s.kind == SeriesKind::Bar { pdf::Mark::Bar } else { pdf::Mark::Line },
+                label: s.label.as_ref().unwrap_or(&s.column).value.clone(),
+                color: s.color.as_ref().map(|(c, _)| [c.r, c.g, c.b]),
+                values,
+            });
+        }
+        let text = |q: &Option<Quoted>| q.as_ref().map(|q| q.value.clone());
+        categories.map(|categories| pdf::Plot::Cartesian {
+            categories,
+            series,
+            xlabel: text(&chart.xlabel),
+            ylabel: text(&chart.ylabel),
+        })
+    };
+    match plot {
+        Some(plot) if errors.is_empty() => {
+            let size = |s: &Option<rinc::ast::Size>| s.as_ref().and_then(|s| crate::pdf::length(&s.value, em));
+            Ok(pdf::Chart { plot, width: size(&chart.width), height: size(&chart.height) })
+        }
+        _ => Err(errors),
+    }
+}
+
+/// A chart's file, read.
+struct File<'a> {
+    chart: &'a Chart,
+    table: &'a Table,
+}
+
+impl File<'_> {
+    fn path(&self) -> &str {
+        &self.chart.path
+    }
+
+    /// An error with the file, at its path.
+    fn error(&self, message: String) -> Diagnostic {
+        Diagnostic::error(self.chart.path_span.clone(), message)
+    }
+
+    /// The index of the column `name` names: the one header field that is
+    /// its name.
+    fn column(&self, name: &Quoted) -> Result<usize, Diagnostic> {
+        let header = &self.table.header;
+        let mut found = header.iter().enumerate().filter(|(_, h)| **h == name.value).map(|(i, _)| i);
+        let (first, second) = (found.next(), found.next());
+        let (path, column) = (self.path(), &name.value);
+        match (first, second) {
+            (Some(i), None) => Ok(i),
+            (Some(_), Some(_)) => {
+                Err(Diagnostic::error(name.span.clone(), format!("`{path}` has two columns `{column}`"))
+                    .help("name each column once in the file's header"))
+            }
+            (None, _) => {
+                let mut names: Vec<String> = header.iter().take(8).map(|h| format!("`{h}`")).collect();
+                if header.len() > 8 {
+                    names.push("…".to_owned());
+                }
+                Err(Diagnostic::error(name.span.clone(), format!("`{path}` has no column `{column}`"))
+                    .help(format!("its header names {}", names.join(", "))))
+            }
+        }
+    }
+
+    /// The categories, in column `c` of each row.
+    fn categories(&self, name: &Quoted, c: usize) -> Result<Vec<String>, Diagnostic> {
+        let categories: Vec<String> = self.table.rows.iter().map(|r| r[c].clone()).collect();
+        match categories.iter().position(String::is_empty) {
+            Some(i) => Err(self.at_row(name, i, format!("has no `{}`", name.value)).help("name each row's category")),
+            None => Ok(categories),
+        }
+    }
+
+    /// A Cartesian series' values, in column `c`: a number, or none.
+    fn values(&self, name: &Quoted, c: usize) -> Result<Vec<Option<f64>>, Diagnostic> {
+        let mut values = Vec::with_capacity(self.table.rows.len());
+        for (i, row) in self.table.rows.iter().enumerate() {
+            values.push(csv::number(&row[c]).map_err(|e| self.not_a_number(name, i, &row[c], e))?);
+        }
+        if values.iter().all(Option::is_none) {
+            let message = format!("`{}` has no values in `{}`", name.value, self.path());
+            return Err(Diagnostic::error(name.span.clone(), message).help("a series draws at least one value"));
+        }
+        Ok(values)
+    }
+
+    /// A pie's values, in column `c`: each a number, 0 or more, and not all 0.
+    fn slices(&self, name: &Quoted, c: usize) -> Result<Vec<f64>, Diagnostic> {
+        let slice = "each slice of a pie has a value of 0 or more";
+        let mut values = Vec::with_capacity(self.table.rows.len());
+        for (i, row) in self.table.rows.iter().enumerate() {
+            let value = match csv::number(&row[c]).map_err(|e| self.not_a_number(name, i, &row[c], e))? {
+                None => return Err(self.at_row(name, i, format!("has no `{}`", name.value)).help(slice)),
+                Some(v) if v < 0.0 => {
+                    let message = format!("has `{}` in `{}`, below 0", cell(&row[c]), name.value);
+                    return Err(self.at_row(name, i, message).help(slice));
+                }
+                Some(v) => v,
+            };
+            values.push(value);
+        }
+        if values.iter().all(|v| *v == 0.0) {
+            let message = format!("`{}` adds up to 0 in `{}`", name.value, self.path());
+            return Err(Diagnostic::error(name.span.clone(), message).help("a pie divides a total above 0"));
+        }
+        Ok(values)
+    }
+
+    fn not_a_number(&self, name: &Quoted, i: usize, text: &str, why: NotANumber) -> Diagnostic {
+        let column = &name.value;
+        match why {
+            NotANumber::Text => self
+                .at_row(name, i, format!("has `{}` in `{column}`, which isn't a number", cell(text)))
+                .help("write a number as `12`, `-3.5` or `2.5e6`: no spaces, separators or `,` for the point"),
+            NotANumber::TooLarge => {
+                self.at_row(name, i, format!("has `{}` in `{column}`, too large a number", cell(text)))
+            }
+        }
+    }
+
+    /// An error with row `i` (of the rows after the header), at the string
+    /// naming the column.
+    fn at_row(&self, name: &Quoted, i: usize, says: String) -> Diagnostic {
+        Diagnostic::error(name.span.clone(), format!("row {} of `{}` {says}", i + 2, self.path()))
+    }
+}
+
+/// A cell as an error quotes it: cut short if long.
+fn cell(text: &str) -> String {
+    const MOST: usize = 24;
+    match text.char_indices().nth(MOST) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The chart `src` holds, lowered with `csv`; or its errors' messages.
+    fn lowered(src: &str, csv: &str) -> Result<pdf::Chart, Vec<String>> {
+        let analysis = rinc::analyze(src);
+        let rinc::ast::BlockKind::Chart(chart) = &analysis.document().blocks[0].kind else { panic!("{src}") };
+        lower(chart, csv.as_bytes(), 11.0).map_err(|ds| ds.into_iter().map(|d| d.message).collect())
+    }
+
+    /// The same, with the source of each error.
+    fn located(src: &str, csv: &str) -> Vec<(String, String)> {
+        let analysis = rinc::analyze(src);
+        let rinc::ast::BlockKind::Chart(chart) = &analysis.document().blocks[0].kind else { panic!("{src}") };
+        lower(chart, csv.as_bytes(), 11.0)
+            .unwrap_err()
+            .into_iter()
+            .map(|d| (src[d.span].to_owned(), d.message))
+            .collect()
+    }
+
+    const SALES: &str = "month,revenue,costs\nJan,10,4\nFeb,,6\nMar,12.5,\n";
+
+    #[test]
+    fn a_cartesian_chart_takes_its_columns() {
+        let src = "@chart(\"s.csv\", x=\"month\", xlabel=\"Month\", width=\"50%\")\n\
+                   @bar(\"revenue\")\n@line(\"costs\", label=\"Costs\", color=\"red\")\n@end(chart)\n";
+        let chart = lowered(src, SALES).unwrap();
+        let pdf::Plot::Cartesian { categories, series, xlabel, ylabel } = chart.plot else { panic!() };
+        assert_eq!(categories, ["Jan", "Feb", "Mar"]);
+        assert_eq!((xlabel.as_deref(), ylabel), (Some("Month"), None));
+        assert_eq!(series[0].label, "revenue", "a series is named after its column");
+        assert_eq!((series[0].mark, series[0].color), (pdf::Mark::Bar, None));
+        assert_eq!(series[0].values, [Some(10.0), None, Some(12.5)], "an empty cell is a missing value");
+        assert_eq!((series[1].label.as_str(), series[1].mark), ("Costs", pdf::Mark::Line));
+        assert_eq!(series[1].color, Some([255, 0, 0]));
+        assert_eq!((chart.width, chart.height), (Some(pdf::Length::Percent(50.0)), None));
+    }
+
+    #[test]
+    fn a_pie_takes_its_categories_and_values() {
+        let src = "@chart(\"b.csv\", category=\"team\")\n@pie(\"amount\")\n@end(chart)\n";
+        let chart = lowered(src, "team,amount\nA,3\nB,0\nC,1e2\n").unwrap();
+        let pdf::Plot::Pie { categories, values } = chart.plot else { panic!() };
+        assert_eq!((categories, values), (vec!["A".to_owned(), "B".into(), "C".into()], vec![3.0, 0.0, 100.0]));
+    }
+
+    #[test]
+    fn columns_are_found_by_their_exact_name_once() {
+        let src = "@chart(\"s.csv\", x=\"Month\")\n@bar(\"revenue\")\n@bar(\"profit\")\n@end(chart)\n";
+        assert_eq!(
+            located(src, SALES),
+            [
+                ("\"Month\"".into(), "`s.csv` has no column `Month`".into()),
+                ("\"profit\"".into(), "`s.csv` has no column `profit`".into()),
+            ]
+        );
+        let src = "@chart(\"s.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n";
+        assert_eq!(lowered(src, "m,v,v\na,1,2\n").unwrap_err(), ["`s.csv` has two columns `v`"]);
+        // A column named twice but not charted is no matter.
+        assert!(lowered(src, "m,v,w,w\na,1,2,3\n").is_ok());
+    }
+
+    #[test]
+    fn a_malformed_file_is_an_error_at_its_path() {
+        let src = "@chart(\"s.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n";
+        assert_eq!(
+            located(src, "m,v\na\n"),
+            [("\"s.csv\"".into(), "in `s.csv`, row 2 has 1 field; the header has 2".into())]
+        );
+    }
+
+    #[test]
+    fn cells_are_categories_and_numbers() {
+        let src = "@chart(\"s.csv\", x=\"m\")\n@bar(\"v\")\n@line(\"w\")\n@end(chart)\n";
+        assert_eq!(
+            located(src, "m,v,w\na,1,x\n,2,1e400\n"),
+            [
+                ("\"m\"".into(), "row 3 of `s.csv` has no `m`".into()),
+                ("\"w\"".into(), "row 2 of `s.csv` has `x` in `w`, which isn't a number".into()),
+            ]
+        );
+        assert_eq!(
+            lowered(src, "m,v,w\na,1,2\nb,2,-1e400\n").unwrap_err(),
+            ["row 3 of `s.csv` has `-1e400` in `w`, too large a number"]
+        );
+        let long = "1".repeat(30) + " ";
+        assert_eq!(
+            lowered(src, &format!("m,v,w\na,1,{long}\n")).unwrap_err(),
+            [format!("row 2 of `s.csv` has `{}…` in `w`, which isn't a number", "1".repeat(24))]
+        );
+    }
+
+    #[test]
+    fn a_series_with_no_values_is_an_error() {
+        let src = "@chart(\"s.csv\", x=\"m\")\n@bar(\"v\")\n@line(\"w\")\n@end(chart)\n";
+        assert_eq!(
+            located(src, "m,v,w\na,,\nb,,\n"),
+            [
+                ("\"v\"".into(), "`v` has no values in `s.csv`".into()),
+                ("\"w\"".into(), "`w` has no values in `s.csv`".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pies_values_are_zero_or_more_and_add_up_to_more() {
+        let src = "@chart(\"b.csv\", category=\"t\")\n@pie(\"v\")\n@end(chart)\n";
+        assert_eq!(lowered(src, "t,v\na,1\nb,\n").unwrap_err(), ["row 3 of `b.csv` has no `v`"]);
+        assert_eq!(lowered(src, "t,v\na,1\nb,-2\n").unwrap_err(), ["row 3 of `b.csv` has `-2` in `v`, below 0"]);
+        assert_eq!(lowered(src, "t,v\na,0\nb,0e5\n").unwrap_err(), ["`v` adds up to 0 in `b.csv`"]);
+        assert!(lowered(src, "t,v\na,0\nb,1e-400\nc,5e-324\n").is_ok(), "a subnormal is above 0");
+    }
+
+    #[test]
+    fn limits_name_themselves() {
+        let pie = "@chart(\"b.csv\", category=\"t\")\n@pie(\"v\")\n@end(chart)\n";
+        let rows = |n: usize| format!("t,v\n{}", (0..n).map(|i| format!("r{i},1\n")).collect::<String>());
+        assert!(lowered(pie, &rows(MAX_LEGEND)).is_ok());
+        assert_eq!(
+            lowered(pie, &rows(MAX_LEGEND + 1)).unwrap_err(),
+            ["`b.csv` has 65 rows, and a pie lists at most 64 categories"]
+        );
+        let bars = "@chart(\"s.csv\", x=\"t\")\n@bar(\"v\")\n@line(\"v\")\n@bar(\"w\")\n@end(chart)\n";
+        let rows = |n: usize| format!("t,v,w\n{}", (0..n).map(|i| format!("r{i},1,2\n")).collect::<String>());
+        assert!(lowered(bars, &rows(MAX_MARKS / 3)).is_ok());
+        assert_eq!(
+            lowered(bars, &rows(MAX_MARKS / 3 + 1)).unwrap_err(),
+            ["`s.csv` has 6,667 rows: the chart would draw 20,001 marks, and it draws at most 20,000"]
+        );
+    }
+
+    #[test]
+    fn a_chart_with_errors_in_its_source_isnt_lowered() {
+        for src in [
+            "@chart(\"s.csv\")\n@bar(\"v\")\n@end(chart)\n",
+            "@chart(\"s.csv\", x=\"m\")\n@end(chart)\n",
+            "@chart(\"s.csv\", x=\"m\")\n@pie(\"v\")\n@end(chart)\n",
+            "@chart(\"s.csv\", category=\"m\")\n@pie(\"v\")\n@pie(\"w\")\n@end(chart)\n",
+            "@chart(\"s.csv\", x=\"m\")\n@bar()\n@end(chart)\n",
+        ] {
+            assert_eq!(lowered(src, "garbage\""), Err(Vec::new()), "{src}");
+        }
+    }
+}

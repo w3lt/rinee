@@ -2,20 +2,13 @@
 
 use rinc::Diagnostic;
 use rinc::args::quoted;
-use rinc::ast::{BlockKind, Document, each_block};
+use rinc::ast::{BlockKind, Document, Size, each_block};
 
 /// `em` is the body text's size in points, as the PDF measures `em` sizes.
 pub(super) fn check(doc: &Document, em: f32, out: &mut Vec<Diagnostic>) {
     each_block(&doc.blocks, &mut |b| {
         let BlockKind::Figure(f) = &b.kind else { return };
-        for (key, size) in [("width", &f.width), ("height", &f.height)] {
-            if let Some(size) = size.as_ref().filter(|s| crate::pdf::length(&s.value, em).is_none()) {
-                out.push(
-                    Diagnostic::error(size.span.clone(), format!("`{key}={}` isn't a size", quoted(&size.value)))
-                        .help("write a number and a unit: `%` (up to 100), `cm`, `mm`, `in`, `pt`, `em` or `px`"),
-                );
-            }
-        }
+        sizes(&f.width, &f.height, em, out);
         // A figure without a path is the compiler's to report.
         let (url, at) = (&f.path, f.path_span.clone());
         if url.is_empty() {
@@ -37,7 +30,20 @@ pub(super) fn check(doc: &Document, em: f32, out: &mut Vec<Diagnostic>) {
     });
 }
 
-fn remote(url: &str) -> bool {
+/// Checks a figure's `width` and `height` are sizes, `em` the body text's
+/// size in points.
+pub(super) fn sizes(width: &Option<Size>, height: &Option<Size>, em: f32, out: &mut Vec<Diagnostic>) {
+    for (key, size) in [("width", width), ("height", height)] {
+        if let Some(size) = size.as_ref().filter(|s| crate::pdf::length(&s.value, em).is_none()) {
+            out.push(
+                Diagnostic::error(size.span.clone(), format!("`{key}={}` isn't a size", quoted(&size.value)))
+                    .help("write a number and a unit: `%` (up to 100), `cm`, `mm`, `in`, `pt`, `em` or `px`"),
+            );
+        }
+    }
+}
+
+pub(super) fn remote(url: &str) -> bool {
     url.contains("://") || url.starts_with("data:")
 }
 
