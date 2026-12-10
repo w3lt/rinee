@@ -301,13 +301,15 @@ fn percent(r: Rel) -> String {
     }
 }
 
+/// `magnitude` with the sign of `d`, unless it shows as zero.
 fn signed(d: f64, magnitude: String) -> String {
-    if d > 0.0 {
-        format!("+{magnitude}")
-    } else if d < 0.0 {
-        format!("−{magnitude}")
-    } else {
+    let shows_zero = magnitude.chars().filter(char::is_ascii_digit).all(|c| c == '0');
+    if shows_zero || d == 0.0 {
         magnitude
+    } else if d > 0.0 {
+        format!("+{magnitude}")
+    } else {
+        format!("−{magnitude}")
     }
 }
 
@@ -455,5 +457,13 @@ mod tests {
         assert_eq!(value(Unit::Count, 12.0), "12");
         assert_eq!(value(Unit::Percent, 99.04), "99.0%");
         assert_eq!(delta(Unit::Nanos, -1_500.0), "−1.50 µs");
+    }
+
+    #[test]
+    fn differences_that_round_to_zero_have_no_sign() {
+        assert_eq!(percent(Rel::Pct(-0.01)), "0.0%");
+        assert_eq!(percent(Rel::Pct(0.04)), "0.0%");
+        assert_eq!(delta(Unit::Nanos, 0.3), "0 ns");
+        assert_eq!(percent(Rel::Pct(0.06)), "+0.1%");
     }
 }
