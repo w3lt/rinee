@@ -78,6 +78,10 @@ impl Options {
         let small = |key: &str, default: u64| {
             u32::try_from(number(key, default)?).map_err(|_| Error::Usage(format!("--{key} is too large")))
         };
+        let at_least_one = |key: &str, default: u64| match small(key, default)? {
+            0 => Err(Error::Usage(format!("--{key} must be at least 1"))),
+            n => Ok(n),
+        };
         Ok(Options {
             base_dir: required("base-dir")?.into(),
             pr_dir: required("pr-dir")?.into(),
@@ -87,8 +91,8 @@ impl Options {
             event_base_sha: required("event-base-sha")?,
             toolchain: required("toolchain")?,
             pr_build_log: get("pr-build-log").map(PathBuf::from),
-            rounds: small("rounds", 6)?,
-            samples: small("samples", 10)?,
+            rounds: at_least_one("rounds", 6)?,
+            samples: at_least_one("samples", 10)?,
             deadline: Duration::from_secs(number("deadline-secs", 360)?),
             timeout: Duration::from_secs(number("timeout-secs", 30)?),
             mem_cap_mib: number("mem-cap-mib", 4096)?,
@@ -131,6 +135,8 @@ pub fn run(o: &Options) -> Result<(), Error> {
         cores: std::thread::available_parallelism().map_or(0, usize::from),
         rounds_planned: o.rounds,
         samples: o.samples,
+        timeout_secs: o.timeout.as_secs(),
+        mem_cap_mib: o.mem_cap_mib,
         added_packages: base.added,
     };
     fs::create_dir_all(&o.out).map_err(|e| Error::Failed(format!("{}: {e}", o.out.display())))?;
@@ -140,8 +146,12 @@ pub fn run(o: &Options) -> Result<(), Error> {
             ("results.json", report::json(&header, &infos, run, blocker.as_ref())),
         ];
         for (name, text) in files {
-            let path = o.out.join(name);
-            fs::write(&path, text).map_err(|e| Error::Failed(format!("{}: {e}", path.display())))?;
+            // Written whole, then moved in place: a job stopped while
+            // writing leaves the previous file, not half of the new one.
+            let (path, partial) = (o.out.join(name), o.out.join(format!("{name}.partial")));
+            fs::write(&partial, text)
+                .and_then(|()| fs::rename(&partial, &path))
+                .map_err(|e| Error::Failed(format!("{}: {e}", path.display())))?;
         }
         Ok(())
     };
@@ -175,7 +185,9 @@ fn pr_blocker(o: &Options, base: &LockCheck) -> Option<Blocker> {
     match lock_check(&o.pr_dir) {
         Err(e) => Some(Blocker::PrLockChanged(vec![e])),
         Ok(pr) if !pr.changed.is_empty() => Some(Blocker::PrLockChanged(pr.changed)),
-        Ok(pr) if pr.added != base.added => Some(Blocker::AddedPackagesDiffer),
+        Ok(pr) if pr.added != base.added => {
+            Some(Blocker::AddedPackagesDiffer { base: base.added.clone(), pr: pr.added })
+        }
         Ok(_) => None,
     }
 }
@@ -185,8 +197,30 @@ fn build_errors(log: Option<&Path>) -> String {
     let Some(text) = log.and_then(|p| fs::read_to_string(p).ok()) else {
         return "the PR build failed, and its log couldn't be read".into();
     };
+    let text = without_escapes(&text);
     let lines: Vec<&str> = text.lines().skip_while(|l| !l.starts_with("error")).take(40).collect();
     if lines.is_empty() { "the PR build failed without reporting an error".into() } else { lines.join("\n") }
+}
+
+/// `text` without terminal escape sequences (`ESC [ … letter`), such as
+/// the colors cargo writes when told to.
+fn without_escapes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.next() == Some('[') {
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Every case, or those `RINEE_BENCH_ONLY` names.

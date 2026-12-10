@@ -11,8 +11,8 @@ revisions with the same suite and reports both in the job summary:
 The report is information for reviewers. It gives measurements and
 differences, never a score or a verdict, and the job doesn't fail because
 of what it measured. Open it from the PR's Checks tab: **Benchmarks → Base
-vs PR → Summary**. The raw results are attached to the run as
-`bench-results`.
+vs PR → Summary**. The raw results and both build logs are attached to
+the run as `bench-results`.
 
 ## One suite, from the base
 
@@ -77,7 +77,9 @@ The orchestrator runs **rounds** over all cases. In each round, each case
 runs once on each build, base and PR taking turns to go first. A value in
 the report is the median over rounds of each round's median sample; the
 spread is the range across rounds. Rounds stop early if the next one
-wouldn't fit the time budget; the report says how many ran.
+wouldn't fit the time budget; the report says how many ran. The report is
+rewritten after every case, so a job stopped in the middle of a round
+still leaves one, which says which round was running.
 
 A case is **compared** only if every round succeeded on both revisions,
 with the same outcome and the same input hash. Otherwise it is **not
@@ -89,8 +91,8 @@ reviewers to interpret: benchmarks aren't correctness tests.
 
 ### Failures
 
-A process that didn't finish is reported per revision and round, as
-whatever the evidence shows: `timeout` (the runner killed it), `stack
+A process that didn't finish is reported per revision, with the rounds it
+failed in, as whatever the evidence shows: `timeout` (the runner killed it), `stack
 overflow` or `allocation failure` (Rust said so before aborting), `panic`,
 `killed by signal N`, `exit code N`, or `incomplete output`. No cause is
 guessed: an unexplained `SIGKILL` stays a signal. Each process has a 30 s
@@ -99,8 +101,9 @@ revision that timed out on a case isn't run again on it.
 
 ### Dependencies
 
-Each tree's bench build uses that revision's own `Cargo.lock`. After
-building, the versions cargo used are checked against it. If the PR build
+Each tree's bench build uses that revision's own `Cargo.lock`: cargo adds
+the bench crate to it, then builds with `--locked`. The versions and
+sources cargo used are then checked against that revision's lockfile. If the PR build
 used versions the PR doesn't pin, nothing is compared. If the base build
 did, the benchmark system is broken and the job fails.
 

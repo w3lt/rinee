@@ -83,6 +83,20 @@ fn pr_build_failure_reports_every_case() {
 }
 
 #[test]
+fn colored_compiler_errors_are_shown() {
+    let root = scratch("pr-build-colored");
+    revision(&root, "base", &used("0.2.1"), true);
+    revision(&root, "pr", &used("0.2.1"), false);
+    let log = root.join("pr-build.log");
+    let colored = "\x1b[1m\x1b[32m   Compiling\x1b[0m rinc\n\x1b[1m\x1b[91merror[E0599]\x1b[0m\x1b[1m: no method named `analyze`\x1b[0m\n";
+    fs::write(&log, colored).unwrap();
+    assert!(orchestrate(&root, &["--pr-build-log", log.to_str().unwrap()]).status.success());
+    let md = read(&root, "summary.md");
+    assert!(md.contains("error[E0599]: no method named `analyze`"), "{md}");
+    assert!(!md.contains('\x1b'), "{md}");
+}
+
+#[test]
 fn a_pr_lock_change_is_reported_not_measured() {
     let root = scratch("pr-lock");
     revision(&root, "base", &used("0.2.1"), true);
@@ -107,8 +121,9 @@ fn a_base_lock_change_fails() {
 #[test]
 fn bad_options_are_a_usage_error() {
     let root = scratch("usage");
-    let out = orchestrate(&root, &["--rounds", "many"]);
-    assert_eq!(out.status.code(), Some(2));
+    for bad in [["--rounds", "many"], ["--rounds", "0"], ["--samples", "0"]] {
+        assert_eq!(orchestrate(&root, &bad).status.code(), Some(2), "{bad:?}");
+    }
     let out = Command::new(env!("CARGO_BIN_EXE_rinee-bench")).args(["orchestrate", "--out", "x"]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
 }

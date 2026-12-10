@@ -4,10 +4,11 @@ use std::fmt::Write;
 
 use super::{
     Blocker, CaseInfo, Comparability, Header, METHODOLOGY, METRICS, Rel, Stat, Unit, calibration_note, comparability,
-    rel, reports, stat,
+    failed_rounds, rel, reports, rounds_text, stat,
 };
 use crate::proto::ChildReport;
-use crate::runner::{CaseRun, ChildResult, Rev, Run};
+use crate::runner::FailureKind;
+use crate::runner::{CaseRun, Rev, Run};
 
 const README: &str = "https://github.com/w3lt/rinee/blob/main/bench/README.md";
 
@@ -38,7 +39,7 @@ pub fn markdown(h: &Header, infos: &[CaseInfo], run: Option<&Run>, blocker: Opti
         Comparability::Compared => None,
     });
     list(&mut md, "Not comparable", not_comparable);
-    failures(&mut md, run);
+    failures(&mut md, run, h.mem_cap_mib);
     let too_few = run.cases.iter().filter_map(|c| {
         let (b, p) = (reports(c, Rev::Base).len(), reports(c, Rev::Pr).len());
         (b < 2 || p < 2).then(|| (c.id.as_str(), format!("{b} on base, {p} on PR; spread needs at least 2")))
@@ -55,6 +56,8 @@ fn header(md: &mut String, h: &Header, run: Option<&Run>) {
         md,
         "Measurements only: what a difference means is for reviewers to judge. \
          Values are medians across rounds; spread is the range across rounds. \
+         Peak memory includes what the process held before the execution; \
+         allocations are counted on the benchmark's own thread. \
          [Method and limitations]({README})\n"
     );
     let _ = writeln!(md, "| | |\n|---|---|");
@@ -68,9 +71,13 @@ fn header(md: &mut String, h: &Header, run: Option<&Run>) {
     let _ = writeln!(md, "| Runner | {cpu}, {} logical cores |", h.cores);
     if let Some(run) = run {
         let stopped = if run.stopped_for_budget { ", stopped early to stay within the time budget" } else { "" };
-        let _ = writeln!(md, "| Rounds run | {} of {}{stopped} |", run.rounds_run, h.rounds_planned);
+        let running = run
+            .in_progress
+            .map_or(String::new(), |r| format!("; round {r} was still running when this report was written"));
+        let _ = writeln!(md, "| Rounds run | {} of {}{stopped}{running} |", run.rounds_run, h.rounds_planned);
     }
     let _ = writeln!(md, "| Samples per round | {} |", h.samples);
+    let _ = writeln!(md, "| Limits per process | {} s, {} MiB of address space |", h.timeout_secs, h.mem_cap_mib);
     let _ = writeln!(md, "| Methodology | version {METHODOLOGY} |");
     if !h.added_packages.is_empty() {
         let added: Vec<String> = h.added_packages.iter().map(|(n, v)| format!("{n} {v}")).collect();
@@ -81,11 +88,7 @@ fn header(md: &mut String, h: &Header, run: Option<&Run>) {
 
 fn blocked(md: &mut String, b: &Blocker) {
     let _ = writeln!(md, "### Not measured\n\n{}.\n", capitalized(&b.reason()));
-    match b {
-        Blocker::PrBuildFailed(errors) => fenced(md, errors),
-        Blocker::PrLockChanged(changed) => fenced(md, &changed.join("\n")),
-        Blocker::AddedPackagesDiffer => {}
-    }
+    fenced(md, &b.details());
 }
 
 fn table(md: &mut String, bench: &str, kind: &str, rows: &[(&CaseInfo, &CaseRun)], blocker: Option<&Blocker>) {
@@ -180,9 +183,11 @@ fn note(info: &CaseInfo, c: &CaseRun, base: &[&ChildReport], pr: &[&ChildReport]
         }
     }
     let values = |m: &[(String, Vec<u64>)], f: &str| {
-        m.iter()
-            .find(|(g, _)| g == f)
-            .map_or("—".into(), |(_, v)| v.iter().map(u64::to_string).collect::<Vec<_>>().join("/"))
+        m.iter().find(|(g, _)| g == f).map_or("—".into(), |(_, v)| {
+            let mut v = v.clone();
+            v.sort_unstable();
+            v.iter().map(u64::to_string).collect::<Vec<_>>().join("/")
+        })
     };
     let output: Vec<String> = fields
         .iter()
@@ -217,20 +222,26 @@ fn meta(reports: &[&ChildReport]) -> Vec<(String, Vec<u64>)> {
     all
 }
 
-fn failures(md: &mut String, run: &Run) {
+/// Each distinct failure of each case and revision, once, with its rounds
+/// and the last stderr it left.
+fn failures(md: &mut String, run: &Run, mem_cap_mib: u64) {
     let mut any = false;
     for c in &run.cases {
         for rev in [Rev::Base, Rev::Pr] {
-            for (round, r) in c.results(rev).iter().enumerate() {
-                if let ChildResult::Failed(f) = r {
-                    if !any {
-                        let _ = writeln!(md, "### Failures\n");
-                        any = true;
-                    }
-                    let _ = writeln!(md, "- `{}`, {}, round {}: {}", c.id, rev.label(), round + 1, f.kind.label());
-                    if !f.stderr_tail.is_empty() {
-                        fenced(md, &f.stderr_tail);
-                    }
+            for (f, rounds) in failed_rounds(c, rev) {
+                if !any {
+                    let _ = writeln!(md, "### Failures\n");
+                    any = true;
+                }
+                let cap = if matches!(f.kind, FailureKind::AllocFailure { .. }) {
+                    format!(", under the {mem_cap_mib} MiB address-space cap")
+                } else {
+                    String::new()
+                };
+                let _ =
+                    writeln!(md, "- `{}`, {}, {}: {}{cap}", c.id, rev.label(), rounds_text(&rounds), f.kind.label());
+                if !f.stderr_tail.is_empty() {
+                    fenced(md, &f.stderr_tail);
                 }
             }
         }
@@ -289,8 +300,13 @@ fn scaled(v: f64, step: f64, units: &[&str]) -> String {
     if i == 0 { format!("{v:.0} {}", units[0]) } else { format!("{v:.2} {}", units[i]) }
 }
 
+/// The PR's value minus the base's. A difference of percentages is in
+/// percentage points, not to be confused with the relative Δ%.
 pub fn delta(unit: Unit, d: f64) -> String {
-    signed(d, value(unit, d.abs()))
+    match unit {
+        Unit::Percent => signed(d, format!("{:.1} pp", d.abs())),
+        _ => signed(d, value(unit, d.abs())),
+    }
 }
 
 fn percent(r: Rel) -> String {
@@ -317,7 +333,7 @@ fn signed(d: f64, magnitude: String) -> String {
 mod tests {
     use super::super::fixtures::*;
     use super::*;
-    use crate::runner::{Calibration, Failure, FailureKind};
+    use crate::runner::{Calibration, ChildResult, Failure, FailureKind};
 
     fn header() -> Header {
         Header {
@@ -329,6 +345,8 @@ mod tests {
             cores: 4,
             rounds_planned: 6,
             samples: 10,
+            timeout_secs: 30,
+            mem_cap_mib: 4096,
             added_packages: vec![],
         }
     }
@@ -345,7 +363,7 @@ mod tests {
     }
 
     fn md_of(c: CaseRun, rounds_run: u32) -> String {
-        let run = Run { cases: vec![c], rounds_run, stopped_for_budget: false };
+        let run = Run { cases: vec![c], rounds_run, in_progress: None, stopped_for_budget: false };
         markdown(&header(), &infos(), Some(&run), None)
     }
 
@@ -404,13 +422,18 @@ mod tests {
         let md = md_of(case(base, oks(&[10, 10, 10])), 3);
         assert!(md.contains("| 10 ns | 10 ns | — | — |"), "{md}");
         assert!(md.contains("2/3"));
-        assert!(md.contains("base: killed by signal 11 (1 of 3 rounds)"));
+        assert!(md.contains("base: killed by signal 11 in round 2"));
         assert!(md.contains("it went wrong"));
     }
 
     #[test]
     fn budget_and_too_few_observations_are_stated() {
-        let run = Run { cases: vec![case(oks(&[10]), oks(&[10]))], rounds_run: 1, stopped_for_budget: true };
+        let run = Run {
+            cases: vec![case(oks(&[10]), oks(&[10]))],
+            rounds_run: 1,
+            in_progress: None,
+            stopped_for_budget: true,
+        };
         let md = markdown(&header(), &infos(), Some(&run), None);
         assert!(md.contains("1 of 6, stopped early to stay within the time budget"), "{md}");
         assert!(md.contains("Too few observations"));
@@ -449,6 +472,54 @@ mod tests {
     }
 
     #[test]
+    fn a_round_in_progress_is_stated() {
+        let run = Run {
+            cases: vec![case(oks(&[10]), oks(&[10]))],
+            rounds_run: 0,
+            in_progress: Some(1),
+            stopped_for_budget: false,
+        };
+        let md = markdown(&header(), &infos(), Some(&run), None);
+        assert!(md.contains("| Rounds run | 0 of 6; round 1 was still running when this report was written |"), "{md}");
+    }
+
+    #[test]
+    fn the_limits_in_force_are_stated() {
+        let md = md_of(case(oks(&[10]), vec![failed(FailureKind::AllocFailure { bytes: 1024 })]), 1);
+        assert!(md.contains("| Limits per process | 30 s, 4096 MiB of address space |"), "{md}");
+        assert!(md.contains("allocation failure (1024 bytes), under the 4096 MiB address-space cap"), "{md}");
+    }
+
+    #[test]
+    fn identical_failures_are_listed_once_with_their_rounds() {
+        let md = md_of(case(oks(&[10, 10]), vec![failed(FailureKind::Exit(3)), failed(FailureKind::Exit(3))]), 2);
+        assert!(md.contains("- `parse/analyze/mixed@40`, PR, rounds 1, 2: exit code 3"), "{md}");
+        assert_eq!(md.matches("it went wrong").count(), 1, "{md}");
+    }
+
+    #[test]
+    fn the_same_values_in_another_order_are_not_a_difference() {
+        let (mut b, mut p) = (report(10), report(10));
+        b.meta = vec![("pages".into(), vec![12, 13])];
+        p.meta = vec![("pages".into(), vec![13, 12])];
+        let md = md_of(case(vec![ChildResult::Ok(b)], vec![ChildResult::Ok(p)]), 1);
+        assert!(md.contains("pages 12/13"), "{md}");
+        assert!(!md.contains('→'), "{md}");
+    }
+
+    #[test]
+    fn differing_bench_only_packages_are_named() {
+        let b = Blocker::AddedPackagesDiffer { base: vec![("libc".into(), "0.2.170".into())], pr: vec![] };
+        let md = markdown(&header(), &infos(), None, Some(&b));
+        assert!(md.contains("base: libc 0.2.170; PR: none"), "{md}");
+    }
+
+    #[test]
+    fn allocations_are_said_to_be_counted_on_the_benchmark_thread() {
+        assert!(markdown(&header(), &infos(), None, None).contains("on the benchmark's own thread"));
+    }
+
+    #[test]
     fn units_are_readable() {
         assert_eq!(value(Unit::Nanos, 1_500.0), "1.50 µs");
         assert_eq!(value(Unit::Nanos, 2_345_678.0), "2.35 ms");
@@ -457,6 +528,7 @@ mod tests {
         assert_eq!(value(Unit::Count, 12.0), "12");
         assert_eq!(value(Unit::Percent, 99.04), "99.0%");
         assert_eq!(delta(Unit::Nanos, -1_500.0), "−1.50 µs");
+        assert_eq!(delta(Unit::Percent, 0.5), "+0.5 pp");
     }
 
     #[test]

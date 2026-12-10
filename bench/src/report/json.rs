@@ -19,6 +19,8 @@ pub fn json(h: &Header, infos: &[CaseInfo], run: Option<&Run>, blocker: Option<&
     let _ = writeln!(j, "\"rounds_run\":{},", run.map_or("null".into(), |r| r.rounds_run.to_string()));
     let _ = writeln!(j, "\"stopped_for_budget\":{},", run.is_some_and(|r| r.stopped_for_budget));
     let _ = writeln!(j, "\"samples\":{},", h.samples);
+    let _ = writeln!(j, "\"timeout_secs\":{},", h.timeout_secs);
+    let _ = writeln!(j, "\"mem_cap_mib\":{},", h.mem_cap_mib);
     let added: Vec<String> =
         h.added_packages.iter().map(|(n, v)| format!("{{\"name\":{},\"version\":{}}}", string(n), string(v))).collect();
     let _ = writeln!(j, "\"added_packages\":[{}],", added.join(","));
@@ -29,12 +31,7 @@ pub fn json(h: &Header, infos: &[CaseInfo], run: Option<&Run>, blocker: Option<&
 }
 
 fn blocker_json(b: &Blocker) -> String {
-    let details = match b {
-        Blocker::PrBuildFailed(errors) => string(errors),
-        Blocker::PrLockChanged(changed) => string(&changed.join("\n")),
-        Blocker::AddedPackagesDiffer => "null".into(),
-    };
-    format!("{{\"reason\":{},\"details\":{details}}}", string(&b.reason()))
+    format!("{{\"reason\":{},\"details\":{}}}", string(&b.reason()), string(&b.details()))
 }
 
 fn case_json(info: &CaseInfo, run: Option<&Run>, blocker: Option<&Blocker>) -> String {
@@ -131,6 +128,8 @@ mod tests {
             cores: 4,
             rounds_planned: 6,
             samples: 3,
+            timeout_secs: 30,
+            mem_cap_mib: 4096,
             added_packages: vec![("libc".into(), "0.2.170".into())],
         }
     }
@@ -156,6 +155,7 @@ mod tests {
         let run = Run {
             cases: vec![case(oks(&[10]), vec![failed(FailureKind::Signal(11))])],
             rounds_run: 1,
+            in_progress: None,
             stopped_for_budget: false,
         };
         let j = json(&header(), &infos(), Some(&run), None);

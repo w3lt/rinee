@@ -9,7 +9,7 @@ pub use json::json;
 pub use markdown::markdown;
 
 use crate::proto::{ChildReport, OutcomeKind};
-use crate::runner::{Calibration, CaseRun, ChildResult, Rev};
+use crate::runner::{Calibration, CaseRun, ChildResult, Failure, FailureKind, Rev};
 
 /// The version of the measurement method, in every report: a change to
 /// what is measured, or how, changes it.
@@ -26,6 +26,10 @@ pub struct Header {
     pub cores: usize,
     pub rounds_planned: u32,
     pub samples: u32,
+    /// Each child's timeout.
+    pub timeout_secs: u64,
+    /// Each child's address-space cap.
+    pub mem_cap_mib: u64,
     /// Packages the bench build uses that the revisions don't pin.
     pub added_packages: Vec<(String, String)>,
 }
@@ -48,7 +52,7 @@ pub enum Blocker {
     /// The PR build resolved dependencies other than the ones it pins.
     PrLockChanged(Vec<String>),
     /// Packages only the bench crate uses resolved differently.
-    AddedPackagesDiffer,
+    AddedPackagesDiffer { base: Vec<(String, String)>, pr: Vec<(String, String)> },
 }
 
 impl Blocker {
@@ -56,7 +60,23 @@ impl Blocker {
         match self {
             Blocker::PrBuildFailed(_) => "the suite doesn't build against the PR revision".into(),
             Blocker::PrLockChanged(_) => "the PR build used dependency versions the PR doesn't pin".into(),
-            Blocker::AddedPackagesDiffer => "the bench crate's own dependencies resolved differently".into(),
+            Blocker::AddedPackagesDiffer { .. } => "the bench crate's own dependencies resolved differently".into(),
+        }
+    }
+
+    /// What the reason is about: compiler errors, or packages.
+    pub fn details(&self) -> String {
+        let packages = |p: &[(String, String)]| {
+            if p.is_empty() {
+                "none".to_string()
+            } else {
+                p.iter().map(|(n, v)| format!("{n} {v}")).collect::<Vec<_>>().join(", ")
+            }
+        };
+        match self {
+            Blocker::PrBuildFailed(errors) => errors.clone(),
+            Blocker::PrLockChanged(changed) => changed.join("\n"),
+            Blocker::AddedPackagesDiffer { base, pr } => format!("base: {}; PR: {}", packages(base), packages(pr)),
         }
     }
 }
@@ -193,22 +213,41 @@ pub fn comparability(c: &CaseRun, blocker: Option<&Blocker>) -> Comparability {
     Comparability::Compared
 }
 
-/// "PR: timeout (1 of 3 rounds)", for each kind of failure a revision had.
+/// "PR: exit code 3 in rounds 1, 3", for each kind of failure a revision had.
 fn failures(c: &CaseRun, rev: Rev) -> Option<String> {
-    let results = c.results(rev);
-    let mut kinds: Vec<(String, usize)> = Vec::new();
-    for r in results {
+    let listed: Vec<String> = failed_rounds(c, rev)
+        .into_iter()
+        .map(|(f, rounds)| {
+            let again = if f.kind == FailureKind::Timeout { ", not run again after it" } else { "" };
+            format!("{} in {}{again}", f.kind.label(), rounds_text(&rounds))
+        })
+        .collect();
+    (!listed.is_empty()).then(|| format!("{}: {}", rev.label(), listed.join("; ")))
+}
+
+/// Each distinct failure of a revision, the last occurrence of it kept,
+/// with the rounds (from 1) it happened in.
+pub fn failed_rounds(c: &CaseRun, rev: Rev) -> Vec<(&Failure, Vec<usize>)> {
+    let mut all: Vec<(&Failure, Vec<usize>)> = Vec::new();
+    for (i, r) in c.results(rev).iter().enumerate() {
         if let ChildResult::Failed(f) = r {
-            let label = f.kind.label();
-            match kinds.iter_mut().find(|(l, _)| *l == label) {
-                Some((_, n)) => *n += 1,
-                None => kinds.push((label, 1)),
+            match all.iter_mut().find(|(g, _)| g.kind == f.kind) {
+                Some((g, rounds)) => {
+                    *g = f;
+                    rounds.push(i + 1);
+                }
+                None => all.push((f, vec![i + 1])),
             }
         }
     }
-    let total = results.len();
-    let listed: Vec<String> = kinds.into_iter().map(|(l, n)| format!("{l} ({n} of {total} rounds)")).collect();
-    (!listed.is_empty()).then(|| format!("{}: {}", rev.label(), listed.join(", ")))
+    all
+}
+
+/// "round 2", or "rounds 1, 3".
+pub fn rounds_text(rounds: &[usize]) -> String {
+    let list: Vec<String> = rounds.iter().map(usize::to_string).collect();
+    let plural = if rounds.len() == 1 { "" } else { "s" };
+    format!("round{plural} {}", list.join(", "))
 }
 
 /// Where a case's `k` came from, when not from the base build.
@@ -230,7 +269,6 @@ pub fn calibration_note(c: &Calibration) -> Option<String> {
 pub(crate) mod fixtures {
     use super::*;
     use crate::alloc::Counts;
-    use crate::runner::{CaseRun, Failure, FailureKind};
 
     pub fn report(wall: u64) -> ChildReport {
         ChildReport {
@@ -265,7 +303,6 @@ pub(crate) mod fixtures {
 mod tests {
     use super::fixtures::*;
     use super::*;
-    use crate::runner::FailureKind;
 
     fn reason(c: &CaseRun) -> String {
         match comparability(c, None) {
@@ -296,14 +333,20 @@ mod tests {
     #[test]
     fn a_one_sided_failure_is_not_comparable() {
         let c = case(oks(&[10]), vec![failed(FailureKind::Timeout)]);
-        assert_eq!(reason(&c), "PR: timeout (1 of 1 rounds)");
+        assert_eq!(reason(&c), "PR: timeout in round 1, not run again after it");
     }
 
     #[test]
     fn an_intermittent_failure_is_not_comparable() {
         let mut base = oks(&[10, 10]);
         base.insert(1, failed(FailureKind::Signal(11)));
-        assert_eq!(reason(&case(base, oks(&[10, 10, 10]))), "base: killed by signal 11 (1 of 3 rounds)");
+        assert_eq!(reason(&case(base, oks(&[10, 10, 10]))), "base: killed by signal 11 in round 2");
+    }
+
+    #[test]
+    fn failures_in_several_rounds_name_them_all() {
+        let base = vec![failed(FailureKind::Exit(3)), ChildResult::Ok(report(10)), failed(FailureKind::Exit(3))];
+        assert_eq!(reason(&case(base, oks(&[10, 10, 10]))), "base: exit code 3 in rounds 1, 3");
     }
 
     #[test]

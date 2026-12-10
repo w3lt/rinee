@@ -13,9 +13,6 @@ concurrency:
   group: bench-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
   bench:
     name: Base vs PR
@@ -54,16 +51,25 @@ jobs:
 
       # Both trees get the base's suite and their own lockfile. A base
       # that doesn't build fails the job; a PR that doesn't is reported.
+      # The logs are kept uncolored: the report quotes the PR's errors.
+      # `cargo fetch` adds the bench crate to the copied lockfile, keeping
+      # every pinned version; the build then uses exactly that resolution,
+      # which the harness checks against the revision's own lockfile.
       - name: Build both revisions with the base's suite
         if: steps.suite.outputs.present == 'true'
         run: |
+          set -o pipefail
           mkdir -p out
           rm -rf pr/bench
           cp -R base/bench pr/bench
           cp base/Cargo.lock base/bench/Cargo.lock
           cp pr/Cargo.lock pr/bench/Cargo.lock
-          cargo build --release --manifest-path base/bench/Cargo.toml
-          if ! cargo build --release --manifest-path pr/bench/Cargo.toml > out/pr-build.log 2>&1; then
+          build() {
+            cargo fetch --manifest-path "$1/bench/Cargo.toml" &&
+              cargo build --locked --release --manifest-path "$1/bench/Cargo.toml"
+          }
+          build base 2>&1 | tee out/base-build.log
+          if ! build pr > out/pr-build.log 2>&1; then
             tail -n 40 out/pr-build.log
             echo "::notice::The base's suite doesn't build against the PR revision; the report says why."
           fi

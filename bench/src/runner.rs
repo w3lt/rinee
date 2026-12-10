@@ -89,7 +89,11 @@ pub enum ChildResult {
     Failed(Failure),
 }
 
+// What a failure keeps of what the child wrote: enough to see why, little
+// enough that a report of many failures stays small.
 const STDERR_TAIL_LINES: usize = 20;
+const STDERR_LINE_CHARS: usize = 300;
+const MESSAGE_CHARS: usize = 200;
 
 /// The child's stdout if it exited normally, or why it didn't. How it
 /// ended is decided before anything it printed is believed.
@@ -118,16 +122,27 @@ fn failed_allocation(stderr: &str) -> Option<u64> {
 }
 
 /// The lines after Rust's "panicked at …:" line, up to its notes.
+/// The first line after Rust's "panicked at …:" line, cut short: the
+/// whole message is in the stderr excerpt.
 fn panic_message(stderr: &str) -> String {
     let mut lines = stderr.lines().skip_while(|l| !l.contains(" panicked at "));
     let at = lines.next().unwrap_or_default();
-    let message: Vec<&str> = lines.take_while(|l| !l.starts_with("note: ")).collect();
-    if message.is_empty() { at.trim().to_string() } else { message.join("\n") }
+    let first = lines.next().filter(|l| !l.starts_with("note: ")).unwrap_or(at);
+    cut(first.trim(), MESSAGE_CHARS)
 }
 
+/// The last lines of stderr, each cut short.
 fn tail(stderr: &str) -> String {
-    let lines: Vec<&str> = stderr.lines().collect();
+    let lines: Vec<String> = stderr.lines().map(|l| cut(l, STDERR_LINE_CHARS)).collect();
     lines[lines.len().saturating_sub(STDERR_TAIL_LINES)..].join("\n")
+}
+
+/// `s`, or its first `max` characters and an ellipsis.
+fn cut(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((end, _)) => format!("{}…", &s[..end]),
+        None => s.to_string(),
+    }
 }
 
 /// Runs `cmd` to its end, or kills it at `timeout`.
@@ -265,7 +280,10 @@ impl CaseRun {
 
 pub struct Run {
     pub cases: Vec<CaseRun>,
+    /// Rounds finished.
     pub rounds_run: u32,
+    /// The round being run, counted from 1, while one is.
+    pub in_progress: Option<u32>,
     /// Rounds were left out to stay within the deadline.
     pub stopped_for_budget: bool,
 }
@@ -276,11 +294,13 @@ fn base_first(round: u32) -> bool {
 }
 
 /// Calibrates every case, then runs rounds over all of them until
-/// `plan.rounds` or the deadline. `after_round` sees every finished round,
-/// so results survive a run cut short.
-pub fn run(ids: &[String], plan: &Plan, exec: &mut dyn Exec, after_round: &mut dyn FnMut(&Run)) -> Run {
+/// `plan.rounds` or the deadline. `progress` sees the run after
+/// calibration, after every case of every round, and after every round,
+/// so that a run cut short, even in its first round, leaves its results.
+pub fn run(ids: &[String], plan: &Plan, exec: &mut dyn Exec, progress: &mut dyn FnMut(&Run)) -> Run {
     let cases = ids.iter().map(|id| CaseRun::new(id.clone(), calibrate(exec, id))).collect();
-    let mut run = Run { cases, rounds_run: 0, stopped_for_budget: false };
+    let mut run = Run { cases, rounds_run: 0, in_progress: None, stopped_for_budget: false };
+    progress(&run);
     let mut longest = Duration::ZERO;
     for round in 0..plan.rounds {
         let started = exec.elapsed();
@@ -288,18 +308,22 @@ pub fn run(ids: &[String], plan: &Plan, exec: &mut dyn Exec, after_round: &mut d
             run.stopped_for_budget = true;
             break;
         }
+        run.in_progress = Some(round + 1);
         let order = if base_first(round) { [Rev::Base, Rev::Pr] } else { [Rev::Pr, Rev::Base] };
-        for case in &mut run.cases {
+        for i in 0..run.cases.len() {
+            let case = &mut run.cases[i];
             for rev in order {
                 if !case.timed_out(rev) {
                     let result = exec.measure(rev, &case.id, case.calibration.k(), plan.samples);
                     case.push(rev, result);
                 }
             }
+            progress(&run);
         }
         run.rounds_run += 1;
+        run.in_progress = None;
         longest = longest.max(exec.elapsed().saturating_sub(started));
-        after_round(&run);
+        progress(&run);
     }
     run
 }
@@ -377,6 +401,21 @@ mod tests {
         assert_eq!(kind(&exit(None, Some(6), "", "")), FailureKind::Signal(6));
         assert_eq!(kind(&exit(Some(3), None, "", "")), FailureKind::Exit(3));
         assert_eq!(classify(&exit(Some(0), None, "k 1\nend\n", "")).unwrap(), "k 1\nend\n");
+    }
+
+    #[test]
+    fn a_long_panic_message_is_cut_to_its_first_line() {
+        let long = "x".repeat(500);
+        let stderr = format!("thread 'main' panicked at src/x.rs:1:1:\n{long}\nsecond line\n");
+        let FailureKind::Panic { message } = kind(&exit(Some(101), None, "", &stderr)) else { panic!() };
+        assert_eq!(message.chars().count(), 201);
+        assert!(message.ends_with('…') && !message.contains('\n'));
+    }
+
+    #[test]
+    fn long_stderr_lines_are_cut() {
+        let f = classify(&exit(Some(1), None, "", &"y".repeat(5000))).unwrap_err();
+        assert!(f.stderr_tail.chars().count() <= 301);
     }
 
     #[test]
@@ -530,6 +569,28 @@ mod tests {
     }
 
     #[test]
+    fn progress_is_reported_after_calibration_and_every_case() {
+        let mut fake = Fake::new();
+        let mut seen = Vec::new();
+        let run = run(&ids(2), &plan(2, 1000), &mut fake, &mut |r| {
+            seen.push((r.rounds_run, r.in_progress, r.cases.iter().map(|c| c.results(Rev::Pr).len()).sum::<usize>()))
+        });
+        assert_eq!(
+            seen,
+            [
+                (0, None, 0),
+                (0, Some(1), 1),
+                (0, Some(1), 2),
+                (1, None, 2),
+                (1, Some(2), 3),
+                (1, Some(2), 4),
+                (2, None, 4)
+            ]
+        );
+        assert_eq!(run.in_progress, None);
+    }
+
+    #[test]
     fn deadline_stops_between_rounds_and_keeps_results() {
         // Each round: 2 cases × 2 revisions × 1 s = 4 s.
         let mut fake = Fake::new();
@@ -537,7 +598,7 @@ mod tests {
         let run = run(&ids(2), &plan(6, 10), &mut fake, &mut |r| written.push(r.rounds_run));
         assert_eq!(run.rounds_run, 2);
         assert!(run.stopped_for_budget);
-        assert_eq!(written, [1, 2]);
+        assert_eq!(written.last(), Some(&2));
         assert!(run.cases.iter().all(|c| c.results(Rev::Base).len() == 2 && c.results(Rev::Pr).len() == 2));
     }
 
