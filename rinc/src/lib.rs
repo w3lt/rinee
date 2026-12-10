@@ -86,9 +86,9 @@
 //! one on its line, it takes the rest of the line, an error read as its
 //! source. Styles, colors and a link's brackets pair up on their line, and
 //! those left unpaired are text. A `|` splits a table row only outside
-//! code, math and commands; `\|` writes one anywhere else. Nothing becomes
-//! markup unless written as markup: `_`, bare URLs and braces that hold no
-//! color (`{hello}`) are text.
+//! code, math, commands and a link's destination; `\|` writes one
+//! anywhere else. Nothing becomes markup unless written as markup: `_`,
+//! bare URLs and braces that hold no color (`{hello}`) are text.
 //! Styles, colors and links nest at most [`MAX_NESTING`] deep; one nested
 //! deeper is an error, read as text.
 

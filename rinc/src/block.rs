@@ -1334,7 +1334,7 @@ mod tests {
     #[test]
     fn tables() {
         // A `|` in code, math or a command, or written `\|`, splits no
-        // cells.
+        // cell.
         let src =
             "| Tool | Time |\n|------|-----:|\n| `a|b` $c|d$ e\\|f | 1.2s |\n| < | ^ |\n: Speeds {#tbl-speed}\nafter";
         let b = blocks(src);
@@ -1349,6 +1349,9 @@ mod tests {
         assert_eq!(t.label.as_deref(), Some("tbl-speed"));
         assert_eq!(&src[b[0].span.clone()], &src[..src.len() - 6]);
         assert!(matches!(b[1].kind, BlockKind::Paragraph(_)));
+        // Nor does one in a link's address.
+        let t = blocks("| [x](a|b) | c |\n|---|---|");
+        assert!(matches!(&table(&t[0]).header[0].content[0].kind, InlineKind::Link { url, .. } if url == "a|b"));
     }
 
     #[test]
