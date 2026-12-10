@@ -859,6 +859,65 @@ pub fn delete_pair(st: &State) -> Option<Edit> {
     Some(buf.edit(st))
 }
 
+/// Enter at the end of a line opening a code block, a formula or a
+/// container of a known kind, while a block of its kind is left open: a
+/// line for its content, with the caret, and its closer. `None` elsewhere.
+///
+/// The block left open need not be the one opened there: opened above a
+/// block of its kind, it closes at that block's opener, and that block's
+/// closer opens another.
+pub fn close_block(st: &State) -> Option<Edit> {
+    use rinc::scope::ScopeKind;
+    let sel = st.selection();
+    if !sel.is_empty() {
+        return None;
+    }
+    let (a, caret) = (st.analysis(), sel.head);
+    let (src, scopes) = (a.text(), a.scopes());
+    let (ls, le) = (line_start(src, caret), line_end(src, caret));
+    if !src[caret..le].trim().is_empty() {
+        return None;
+    }
+    // A line-delimited scope's content starts on the line after its opener,
+    // or at the end of the text.
+    let content_start = (le + 1).min(src.len());
+    let from = scopes.partition_point(|s| s.content.start < content_start);
+    let opened = scopes[from..].iter().take_while(|s| s.content.start == content_start).find(|s| s.open.start == ls)?;
+    let known = match opened.kind {
+        ScopeKind::CodeBlock | ScopeKind::MathBlock => true,
+        ScopeKind::Container => is_known_container(&a.document().blocks, ls),
+        _ => false,
+    };
+    if !known || !left_open(scopes, opened.kind) {
+        return None;
+    }
+    let mut buf = Scratch::new(st);
+    let closed = format!("\n\n{}", &src[opened.open.clone()]);
+    buf.replace_with_selection(caret..le, &closed, Selection::caret(caret + 1), EditKind::Other);
+    Some(buf.edit(st))
+}
+
+/// Whether the container starting at `at` is of a kind Rin has.
+fn is_known_container(blocks: &[Block], at: usize) -> bool {
+    let mut known = false;
+    each_block(blocks, &mut |b| {
+        if let BlockKind::Container { kind, .. } = &b.kind
+            && b.span.start == at
+        {
+            known = kind.is_some();
+        }
+    });
+    known
+}
+
+/// Whether a scope of `kind` is left open. An open block scope runs to the
+/// end of the text, holding every scope after it: so it is the last scope,
+/// or one holding it.
+fn left_open(scopes: &[rinc::scope::Scope], kind: rinc::scope::ScopeKind) -> bool {
+    std::iter::successors(Some(scopes.len() - 1), |&id| scopes[id].parent)
+        .any(|id| scopes[id].kind == kind && scopes[id].is_unclosed())
+}
+
 pub fn paste(st: &State, text: &str) -> Edit {
     let mut buf = Scratch::new(st);
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -1995,6 +2054,56 @@ mod tests {
         buf = Ed::new("a\nb".to_owned());
         buf.set_selection(Selection::new(0, 3));
         assert!(!buf.op(|st| type_bracket(st, "`")));
+    }
+
+    /// Enter as the editor presses it with pairing on: closing a block
+    /// left open, else a new line.
+    fn enter_closing(t: &str) -> String {
+        run(t, |b| b.op(|st| close_block(st).unwrap_or_else(|| newline(st, false))))
+    }
+
+    #[test]
+    fn enter_after_an_opener_left_open_adds_its_closer() {
+        assert_eq!(enter_closing("$$‸"), "$$\n|\n$$");
+        assert_eq!(enter_closing("::: note Title {#nt-a}‸\n\nAfter."), "::: note Title {#nt-a}\n|\n:::\n\nAfter.");
+        assert_eq!(enter_closing("````rust‸"), "````rust\n|\n````");
+        // Spaces ending the line go.
+        assert_eq!(enter_closing("$$‸  "), "$$\n|\n$$");
+        // In a container, a container nests in it, and its formula too.
+        assert_eq!(enter_closing("::: theorem\n::: proof‸\n:::"), "::: theorem\n::: proof\n|\n:::\n:::");
+        assert_eq!(enter_closing("::: tip\n$$‸\n:::"), "::: tip\n$$\n|\n$$\n:::");
+        // Above a block of its kind, it pairs with that block's opener, and
+        // leaves that block's closer open.
+        assert_eq!(enter_closing("$$‸\n$$\nx\n$$"), "$$\n|\n$$\n$$\nx\n$$");
+        // One undo step.
+        let undone = run("$$‸", |b| {
+            b.op(close_block);
+            b.undo();
+        });
+        assert_eq!(undone, "$$|");
+    }
+
+    #[test]
+    fn enter_closes_no_block_already_closed_nor_text() {
+        let closes = |t: &str| {
+            let mut made = false;
+            run(t, |b| made = b.op(close_block));
+            made
+        };
+        // Its own closer, after it.
+        assert!(!closes("$$‸\nx\n$$"));
+        assert!(!closes("::: note‸\nx\n:::"));
+        // Not an opener: an unknown or unnamed container, math in a line,
+        // a marker not at the margin, the caret before the line's end.
+        let not_openers =
+            ["::: nope‸", ":::‸", "$x$‸", "Text $$‸", " $$‸", "> $$‸", "- $$‸", "$‸$", "‸$$", "::: note Ti‸tle"];
+        for t in not_openers {
+            assert!(!closes(t), "{t:?}");
+        }
+        // In code, `$$` is code.
+        assert!(!closes("```\n$$‸"));
+        // A selection is replaced as Enter does.
+        assert!(!closes("[$$]"));
     }
 
     #[test]
