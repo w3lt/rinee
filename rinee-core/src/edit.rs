@@ -860,12 +860,14 @@ pub fn delete_pair(st: &State) -> Option<Edit> {
 }
 
 /// Enter at the end of a line opening a code block, a formula or a
-/// container of a known kind, while a block of its kind is left open: a
-/// line for its content, with the caret, and its closer. `None` elsewhere.
+/// container of a known kind, when the closer missing is one of its kind:
+/// a line for its content, with the caret, and its closer. `None`
+/// elsewhere.
 ///
 /// The block left open need not be the one opened there: opened above a
-/// block of its kind, it closes at that block's opener, and that block's
-/// closer opens another.
+/// block of its kind, it takes that block's opener for its closer,
+/// holding only blank lines, and that block's closer opens another. A
+/// closed block holding more is left as it is.
 pub fn close_block(st: &State) -> Option<Edit> {
     use rinc::scope::ScopeKind;
     let sel = st.selection();
@@ -888,7 +890,9 @@ pub fn close_block(st: &State) -> Option<Edit> {
         ScopeKind::Container => is_known_container(&a.document().blocks, ls),
         _ => false,
     };
-    if !known || !left_open(scopes, opened.kind) {
+    let missing = innermost_open_block(scopes).is_some_and(|s| s.kind == opened.kind);
+    let empty_or_open = opened.is_unclosed() || src[opened.content.clone()].trim().is_empty();
+    if !known || !missing || !empty_or_open {
         return None;
     }
     let mut buf = Scratch::new(st);
@@ -910,12 +914,13 @@ fn is_known_container(blocks: &[Block], at: usize) -> bool {
     known
 }
 
-/// Whether a scope of `kind` is left open. An open block scope runs to the
-/// end of the text, holding every scope after it: so it is the last scope,
-/// or one holding it.
-fn left_open(scopes: &[rinc::scope::Scope], kind: rinc::scope::ScopeKind) -> bool {
+/// The innermost block scope left open, whose closer is the one missing.
+/// An open block scope runs to the end of the text, holding every scope
+/// after it: so it is the last scope, or one holding it.
+fn innermost_open_block(scopes: &[rinc::scope::Scope]) -> Option<&rinc::scope::Scope> {
     std::iter::successors(Some(scopes.len() - 1), |&id| scopes[id].parent)
-        .any(|id| scopes[id].kind == kind && scopes[id].is_unclosed())
+        .map(|id| &scopes[id])
+        .find(|s| s.kind.class() == rinc::scope::Class::Block && s.is_unclosed())
 }
 
 pub fn paste(st: &State, text: &str) -> Edit {
@@ -2102,6 +2107,12 @@ mod tests {
         }
         // In code, `$$` is code.
         assert!(!closes("```\n$$‸"));
+        // A block closed with content stays as it is, when another of its
+        // kind is left open.
+        assert!(!closes("```py‸\nx\n```\n\n```\ny"));
+        assert!(!closes("::: note\n::: tip‸\nx\n:::"));
+        // The closer missing is the fence's, not the container's.
+        assert!(!closes("::: note‸\n```\ncode\n:::"));
         // A selection is replaced as Enter does.
         assert!(!closes("[$$]"));
     }
