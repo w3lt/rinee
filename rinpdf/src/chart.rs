@@ -107,7 +107,7 @@ pub(crate) struct Drawing {
 /// The size, in points, `chart` takes in a page `page` points large with
 /// text `body` points high: its own, or the column's width and 3/5 of it,
 /// no wider than the column, no higher than a page's text.
-pub(crate) fn size(chart: &Chart, page: (f32, f32), body: f32) -> (f32, f32) {
+fn size(chart: &Chart, page: (f32, f32), body: f32) -> (f32, f32) {
     let column = f64::from(page.0 - 2.0 * crate::layout::MARGIN_X).max(0.0);
     let length = |l: Option<Length>| {
         let l = match l? {
@@ -128,15 +128,57 @@ pub(crate) fn size(chart: &Chart, page: (f32, f32), body: f32) -> (f32, f32) {
     ((w * scale) as f32, (h * scale) as f32)
 }
 
+/// `chart` laid out for a page `page` points large, its text in the body
+/// font of `fonts`, `body` points high: at its [`size`], and taller where
+/// its legend needs more than half of that, the plot keeping the half;
+/// then smaller, text and all, if that is taller than a page holds.
+pub(crate) fn draw(fonts: &Fonts, chart: &Chart, page: (f32, f32), body: f32) -> Drawing {
+    let (w, h) = size(chart, page, body);
+    let measure = Drawer { fonts, t: body * TEXT, width: w, height: h, items: Vec::new() };
+    let tall = h.max(h / 2.0 + measure.legend_height(legend_entries(&chart.plot)));
+    let scale = (crate::layout::room(page, body).max(0.0) / tall).min(1.0);
+    lay_out(fonts, &chart.plot, w * scale, tall * scale, body * scale)
+}
+
+/// The colors of `series`: the nth without a color of its own takes the
+/// nth color.
+fn series_colors(series: &[crate::doc::Series]) -> Vec<[u8; 3]> {
+    let mut next = 0;
+    series
+        .iter()
+        .map(|s| {
+            s.color.unwrap_or_else(|| {
+                next += 1;
+                color(next - 1)
+            })
+        })
+        .collect()
+}
+
+/// What the legend of `plot` lists: every series of two or more, or a
+/// pie's every category.
+fn legend_entries(plot: &Plot) -> Vec<(Key, &str)> {
+    match plot {
+        Plot::Cartesian { series, .. } if series.len() >= 2 => {
+            series.iter().zip(series_colors(series)).map(|(s, c)| ((s.mark, c), s.label.as_str())).collect()
+        }
+        Plot::Cartesian { .. } => Vec::new(),
+        Plot::Pie { categories, .. } => {
+            categories.iter().enumerate().map(|(i, name)| ((Mark::Bar, color(i)), name.as_str())).collect()
+        }
+    }
+}
+
 /// `plot` laid out in `width` by `height` points, its text in the body
 /// font of `fonts`, `body` points high.
-pub(crate) fn lay_out(fonts: &Fonts, plot: &Plot, width: f32, height: f32, body: f32) -> Drawing {
+fn lay_out(fonts: &Fonts, plot: &Plot, width: f32, height: f32, body: f32) -> Drawing {
     let mut d = Drawer { fonts, t: body * TEXT, width, height, items: Vec::new() };
+    let legend = legend_entries(plot);
     match plot {
         Plot::Cartesian { categories, series, xlabel, ylabel } => {
-            d.cartesian(categories, series, xlabel.as_deref(), ylabel.as_deref());
+            d.cartesian(categories, series, xlabel.as_deref(), ylabel.as_deref(), legend);
         }
-        Plot::Pie { categories, values } => d.pie(categories, values),
+        Plot::Pie { values, .. } => d.pie(values, legend),
     }
     Drawing { width, height, items: d.items }
 }
@@ -146,6 +188,9 @@ pub(crate) fn lay_out(fonts: &Fonts, plot: &Plot, width: f32, height: f32, body:
 pub(crate) fn text_width(fonts: &Fonts, text: &str, size: f32) -> f32 {
     fonts.segments(Font::Regular, text).into_iter().map(|(t, f)| fonts.width(f, t, size)).sum()
 }
+
+/// The space between a legend's entries in a row, in text heights.
+const LEGEND_APART: f32 = 1.2;
 
 struct Drawer<'f> {
     fonts: &'f Fonts,
@@ -158,6 +203,9 @@ struct Drawer<'f> {
 
 /// A legend entry's mark: a bar's square or a line's stroke.
 type Key = (Mark, [u8; 3]);
+
+/// A legend entry as set: its key, its label cut to fit, and its width.
+type Entry = (Key, String, f32);
 
 impl Drawer<'_> {
     fn pad(&self) -> f32 {
@@ -174,25 +222,11 @@ impl Drawer<'_> {
         series: &[crate::doc::Series],
         xlabel: Option<&str>,
         ylabel: Option<&str>,
+        legend: Vec<(Key, &str)>,
     ) {
         let (t, pad, lh) = (self.t, self.pad(), self.line_height());
-        // The nth series without a color of its own takes the nth color.
-        let mut next = 0;
-        let colors: Vec<[u8; 3]> = series
-            .iter()
-            .map(|s| {
-                s.color.unwrap_or_else(|| {
-                    next += 1;
-                    color(next - 1)
-                })
-            })
-            .collect();
-        let legend_height = if series.len() >= 2 {
-            let entries = series.iter().zip(&colors).map(|(s, c)| ((s.mark, *c), s.label.as_str())).collect();
-            self.legend(entries) + 0.5 * t
-        } else {
-            0.0
-        };
+        let colors = series_colors(series);
+        let legend_height = self.legend(legend);
         let axis = Axis::new(series.iter().flat_map(|s| s.values.iter().flatten().copied()));
         let ticks: Vec<(f64, String)> = axis.ticks().collect();
         let tick_width = ticks.iter().map(|(_, s)| self.width_of(s)).fold(0.0, f32::max);
@@ -276,10 +310,9 @@ impl Drawer<'_> {
         }
     }
 
-    fn pie(&mut self, categories: &[String], values: &[f64]) {
+    fn pie(&mut self, values: &[f64], legend: Vec<(Key, &str)>) {
         let pad = self.pad();
-        let entries = (0..categories.len()).map(|i| ((Mark::Bar, color(i)), categories[i].as_str())).collect();
-        let legend_height = self.legend(entries) + 0.5 * self.t;
+        let legend_height = self.legend(legend);
         let area = (self.height - 2.0 * pad - legend_height).max(0.0);
         let r = ((self.width - 2.0 * pad).min(area) / 2.0).max(0.0);
         let (cx, cy) = (self.width / 2.0, pad + area / 2.0);
@@ -302,13 +335,13 @@ impl Drawer<'_> {
         }
     }
 
-    /// Lays a legend out along the chart's bottom, its entries in rows,
-    /// each row centered, and returns how high it is.
-    fn legend(&mut self, entries: Vec<(Key, &str)>) -> f32 {
-        let (t, pad, lh) = (self.t, self.pad(), self.line_height());
-        let room = self.width - 2.0 * pad;
+    /// A legend's entries, each with its label cut to fit and its width,
+    /// in rows as wide as the chart has room for.
+    fn legend_rows(&self, entries: Vec<(Key, &str)>) -> (Vec<Entry>, Vec<Vec<usize>>) {
+        let t = self.t;
+        let room = self.width - 2.0 * self.pad();
         let key = 0.8 * t;
-        let entries: Vec<(Key, String, f32)> = entries
+        let entries: Vec<Entry> = entries
             .into_iter()
             .map(|(k, label)| {
                 let label = self.fit(label, room - key - 0.4 * t);
@@ -316,20 +349,40 @@ impl Drawer<'_> {
                 (k, label, w)
             })
             .collect();
-        let apart = 1.2 * t;
         let mut rows: Vec<Vec<usize>> = Vec::new();
         let mut used = 0.0;
         for (i, (_, _, w)) in entries.iter().enumerate() {
             match rows.last_mut() {
-                Some(row) if used + apart + w <= room => {
+                Some(row) if used + LEGEND_APART * t + w <= room => {
                     row.push(i);
-                    used += apart + w;
+                    used += LEGEND_APART * t + w;
                 }
                 _ => {
                     rows.push(vec![i]);
                     used = *w;
                 }
             }
+        }
+        (entries, rows)
+    }
+
+    /// How high a legend of `entries` is, with the gap above it; 0 for
+    /// none.
+    fn legend_height(&self, entries: Vec<(Key, &str)>) -> f32 {
+        let (_, rows) = self.legend_rows(entries);
+        if rows.is_empty() { 0.0 } else { rows.len() as f32 * self.line_height() + 0.5 * self.t }
+    }
+
+    /// Lays a legend out along the chart's bottom, its entries in rows,
+    /// each row centered, and returns how high it is with the gap above
+    /// it; 0 for none.
+    fn legend(&mut self, entries: Vec<(Key, &str)>) -> f32 {
+        let (t, pad, lh) = (self.t, self.pad(), self.line_height());
+        let key = 0.8 * t;
+        let apart = LEGEND_APART * t;
+        let (entries, rows) = self.legend_rows(entries);
+        if rows.is_empty() {
+            return 0.0;
         }
         let height = rows.len() as f32 * lh;
         let top = self.height - pad - height;
@@ -350,7 +403,7 @@ impl Drawer<'_> {
                 x += w + apart;
             }
         }
-        height
+        height + 0.5 * t
     }
 
     fn width_of(&self, text: &str) -> f32 {
@@ -609,6 +662,54 @@ mod tests {
             }
         }
         b
+    }
+
+    /// Whether everything in `d` is inside it: no point, nor any text's
+    /// baseline, out of its box.
+    fn inside(d: &Drawing) -> bool {
+        let within = |x: f32, y: f32| (-0.01..=d.width + 0.01).contains(&x) && (-0.01..=d.height + 0.01).contains(&y);
+        d.items.iter().all(|i| match i {
+            Item::Text { x, y, .. } => within(*x, *y),
+            _ => {
+                let [l, t, r, b] = bounds(i.path());
+                within(l, t) && within(r, b)
+            }
+        })
+    }
+
+    #[test]
+    fn a_legend_too_tall_for_its_chart_makes_the_chart_taller() {
+        let fonts = Fonts::default();
+        let long = |i: usize| format!("A category with a rather long name, number {i}");
+        // 64 categories, a row each, in a pie 4cm wide: far taller than
+        // the chart.
+        let pie = Chart {
+            plot: Plot::Pie { categories: (0..64).map(long).collect(), values: vec![1.0; 64] },
+            width: Some(Length::Points(113.0)),
+            height: None,
+        };
+        let (_, h) = size(&pie, A4, 11.0);
+        let d = draw(&fonts, &pie, A4, 11.0);
+        assert!(inside(&d), "drawn outside its box");
+        assert!(d.height > 2.0 * h && d.height <= crate::layout::room(A4, 11.0) + 0.01, "{} of {h}", d.height);
+        // The pie keeps about half of what it was given.
+        let slice =
+            d.items.iter().find(|i| matches!(i, Item::Fill(p, _) if p.iter().any(|s| matches!(s, Seg::Curve(_)))));
+        let [l, t, r, b] = bounds(slice.expect("a slice").path());
+        assert!(r - l > 0.0 && b - t > 0.0);
+        // 16 series in a chart 3cm high.
+        let mut series: Vec<Series> = (0..16).map(|i| series(Mark::Bar, &[Some(i as f64)])).collect();
+        series.iter_mut().enumerate().for_each(|(i, s)| s.label = long(i));
+        let bars = Chart { plot: cartesian(series), width: None, height: Some(Length::Points(85.0)) };
+        let d = draw(&fonts, &bars, A4, 11.0);
+        assert!(inside(&d) && d.height > 85.0, "{}", d.height);
+        // A legend that fits leaves the chart as it is.
+        let fits = Chart {
+            plot: Plot::Pie { categories: vec!["a".into(), "b".into()], values: vec![1.0, 2.0] },
+            width: None,
+            height: None,
+        };
+        assert!((draw(&fonts, &fits, A4, 11.0).height - size(&fits, A4, 11.0).1).abs() < 0.01);
     }
 
     #[test]

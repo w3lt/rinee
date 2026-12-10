@@ -196,8 +196,7 @@ mod tests {
         assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100%\""), "{svg}");
         // A path for each of the layout's, and each glyph of its text.
         let fonts = font::Fonts::default();
-        let (w, h) = chart::size(&sales(None), (595.28, 841.89), 11.0);
-        let drawing = chart::lay_out(&fonts, &sales(None).plot, w, h, 11.0);
+        let drawing = chart::draw(&fonts, &sales(None), (595.28, 841.89), 11.0);
         let glyphs: usize = drawing
             .items
             .iter()

@@ -810,10 +810,10 @@ impl Layout {
     /// narrower than the page's, as a whole, text and all.
     fn chart(&mut self, chart: &crate::doc::Chart) {
         use crate::chart::{Ink, Item, Seg};
-        let (w, h) = crate::chart::size(chart, self.size, self.body);
+        let drawing = crate::chart::draw(&self.fonts, chart, self.size, self.body);
+        let (w, h) = (drawing.width, drawing.height);
         let column = (self.right - self.left).max(0.0);
         let s = if w > 0.0 { (column / w).min(1.0) } else { 0.0 };
-        let drawing = crate::chart::lay_out(&self.fonts, &chart.plot, w, h, self.body);
         let top = self.advance(h * s);
         let left = (self.left + self.right - w * s) / 2.0;
         // The drawing's points are down from its top left.

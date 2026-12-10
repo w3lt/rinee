@@ -48,7 +48,9 @@ slices with `category`. One of them is required, never both. The x axis
 lists the categories as they are, in the file's order.
 
 `width` and `height` are written as an [image's](../figures/#size-and-label).
-By default a chart is as wide as the text, and 0.6 times as tall.
+By default a chart is as wide as the text, and 0.6 times as tall. A legend
+that needs more than half the chart's height makes the chart taller, and a
+chart too tall for a page is made smaller, text and all.
 
 A [label](../references/) goes after the closing `)` of `@chart(…)`.
 

@@ -66,8 +66,8 @@ pub fn chart(chart: &Chart, paper: Paper, font_size: Option<f32>, font: Option<&
     let fonts = fonts(font)?;
     let page = layout::page_size(paper);
     let body = layout::body_size(font_size);
-    let (w, h) = chart::size(chart, page, body);
-    let drawing = chart::lay_out(&fonts, &chart.plot, w, h, body);
+    let drawing = chart::draw(&fonts, chart, page, body);
+    let (w, h) = (drawing.width, drawing.height);
     let column = page.0 - 2.0 * layout::MARGIN_X;
     let mut out = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}%\" viewBox=\"0 0 {} {}\" fill=\"currentColor\" \
