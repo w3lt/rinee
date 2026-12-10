@@ -318,8 +318,8 @@ impl<'a> Parser<'a> {
 
     /// `@img("path", key=value, …) {#label}` from line `i` to the `)`
     /// closing it, or the end of the document: its arguments may take
-    /// lines, blank ones too. An unclosed one is still a figure, numbered
-    /// while it is written.
+    /// lines, blank ones too. An unclosed one is still a figure of its
+    /// path, numbered while it is written; what follows isn't checked.
     fn figure(&mut self, i: usize) -> Option<(Block, usize)> {
         let line = self.lines[i];
         line_command(line.text).filter(|c| c.syntax == Syntax::Figure)?;
@@ -334,7 +334,7 @@ impl<'a> Parser<'a> {
             self.out.scope(ScopeKind::Figure, opening.clone(), open + 1..self.src.len(), None);
             let d = Diagnostic::error(opening.clone(), "`@img(` isn't closed").help("end it with `)`");
             self.report(d);
-            let figure = crate::figures::figure(args.collect(), &opening, None, &mut Vec::new());
+            let figure = crate::figures::figure(args.take(1).collect(), &opening, None, &mut Vec::new());
             let block = Block { kind: BlockKind::Figure(figure), span: line.start..self.src.len() };
             return Some((block, self.lines.len()));
         };
@@ -1229,7 +1229,8 @@ mod tests {
             ("@img(\"a.png\"){#a}", &[("{#a}", "after an `@img(…)`, only a label may follow")]),
             ("@img(\"a.png\") and more", &[("and more", "after an `@img(…)`, only a label may follow")]),
             ("@img(\"a.png\") { #a}", &[("{ #a}", "after an `@img(…)`, only a label may follow")]),
-            // Left open, it runs to the end, blank lines and all.
+            // Left open, it runs to the end, blank lines and all, and what
+            // follows its path isn't checked.
             ("@img(\"a.png\",\n\nnext", &[("@img(", "`@img(` isn't closed")]),
         ];
         for (src, expected) in cases {
@@ -1238,6 +1239,10 @@ mod tests {
             // Still a figure, numbered while it is written.
             assert_eq!(kinds(src)[0], "fig", "{src}");
         }
+        // A caption, of one left open, refers to nothing yet.
+        let src = "@img(\"a.png\", caption=@format(See @ref(nothing)),\n";
+        let found: Vec<String> = crate::analyze(src).diagnostics().iter().map(|d| d.message.clone()).collect();
+        assert_eq!(found, ["`@img(` isn't closed"]);
     }
 
     fn list(b: &Block) -> &List {
