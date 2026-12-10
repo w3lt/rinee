@@ -35,7 +35,7 @@ fn random_edits_keep_the_selection_on_characters() {
             s.set_selection(Selection::new(a, if r.below(2) == 0 { a } else { b }));
             let st = s.state();
             let before = (st.text().to_owned(), st.selection());
-            let op = r.below(23);
+            let op = r.below(24);
             let edit: Option<Edit> = match op {
                 0 => Some(e::newline(&st, false)),
                 1 => Some(e::newline(&st, true)),
@@ -59,6 +59,7 @@ fn random_edits_keep_the_selection_on_characters() {
                 19 => e::delete_backward(&st),
                 20 => Some(e::insert(&st, PIECES[r.below(PIECES.len())])),
                 21 => Some(e::insert_footnote(&st)),
+                22 => e::close_block(&st),
                 _ => {
                     let to = r.at(st.text());
                     let from = e::widen_deletion(st.analysis().document(), a.min(b)..a.max(b));

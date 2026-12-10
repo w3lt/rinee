@@ -926,6 +926,15 @@ impl Editor {
         }
     }
 
+    /// Enter, or Shift+Enter with `soft`; with pairing on, Enter after a
+    /// block's opener left open adds its closer.
+    fn newline(&mut self, soft: bool) {
+        let closed = !soft && self.pair_brackets && self.apply_some(edit::close_block(&self.state()));
+        if !closed {
+            self.apply(edit::newline(&self.state(), soft));
+        }
+    }
+
     /// [`apply`](Self::apply)s `e`, if there is one; whether there was.
     fn apply_some(&mut self, e: Option<Edit>) -> bool {
         e.map(|e| self.apply(e)).is_some()
@@ -1536,7 +1545,7 @@ impl Editor {
                 }
             }
             "insertParagraph" | "insertLineBreak" => {
-                self.apply(edit::newline(&self.state(), kind == "insertLineBreak"));
+                self.newline(kind == "insertLineBreak");
             }
             "deleteContentBackward" | "deleteContentForward" if !self.state().selection().is_empty() => {
                 let r = edit::widen_deletion(self.state().analysis().document(), self.state().selection().range());
@@ -1661,7 +1670,7 @@ impl Editor {
         if key == "Enter" && !cmd {
             e.prevent_default();
             self.sync_selection();
-            self.apply(edit::newline(&self.state(), e.shift_key()));
+            self.newline(e.shift_key());
             self.after_edit();
             return;
         }
