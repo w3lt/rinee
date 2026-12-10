@@ -294,7 +294,9 @@ impl Drawer<'_> {
 
     /// The categories' names under their slots, `slot` wide from `left`,
     /// on the baseline at `y`. If the widest doesn't fit its slot, only
-    /// every so many is written, and one too wide for its room is cut short.
+    /// every so many is written, each in its share of the slots around its
+    /// own, within the chart: centered under its slot where that leaves it
+    /// in the chart, and cut short if too wide for it.
     fn categories(&mut self, categories: &[String], left: f32, slot: f32, y: f32) {
         if slot <= 0.0 {
             return;
@@ -304,9 +306,14 @@ impl Drawer<'_> {
         let every = ((widest + gap) / slot).ceil().max(1.0);
         // As many slots as a float can count; past that, only the first.
         let every = if every < 1e9 { every as usize } else { usize::MAX };
+        let pad = self.pad();
+        let share = every.min(categories.len()) as f32 * slot - gap;
         for (k, name) in categories.iter().enumerate().step_by(every) {
-            let room = every.min(categories.len()) as f32 * slot - gap;
-            self.centered(name, left + (k as f32 + 0.5) * slot, y, room);
+            let x = left + (k as f32 + 0.5) * slot;
+            let (from, to) = ((x - share / 2.0).max(pad), (x + share / 2.0).min(self.width - pad));
+            let name = self.fit(name, (to - from).max(0.0));
+            let w = self.width_of(&name);
+            self.text((x - w / 2.0).min(to - w).max(from), y, &name, false);
         }
     }
 
@@ -675,6 +682,28 @@ mod tests {
                 within(l, t) && within(r, b)
             }
         })
+    }
+
+    #[test]
+    fn a_long_category_name_given_its_neighbors_room_stays_in_the_chart() {
+        let fonts = Fonts::default();
+        let plot = Plot::Cartesian {
+            categories: vec![
+                "A very long name for the first category of all, far wider than its slot".into(),
+                "b".into(),
+            ],
+            series: vec![series(Mark::Bar, &[Some(1.0), Some(2.0)])],
+            xlabel: None,
+            ylabel: None,
+        };
+        let d = lay_out(&fonts, &plot, 200.0, 120.0, 11.0);
+        for item in &d.items {
+            if let Item::Text { x, text, size, .. } = item {
+                let w = text_width(&fonts, text, *size);
+                assert!(*x >= 0.0 && x + w <= d.width, "{text:?} from {x} to {}", x + w);
+            }
+        }
+        assert!(texts(&d).iter().any(|t| t.starts_with("A very") && t.ends_with('…')), "{:?}", texts(&d));
     }
 
     #[test]
