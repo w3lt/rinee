@@ -139,7 +139,7 @@ async function evaluate(expression) {
 // `value` as a JavaScript literal to put into code for `evaluate`, with the
 // characters that could end a surrounding script or string escaped.
 const literal = (value) =>
-  JSON.stringify(value).replace(/[<>/\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  JSON.stringify(value).replace(/[<>/\u2028\u2029]/g, (c) => String.raw`\u${c.codePointAt(0).toString(16).padStart(4, "0")}`);
 
 const KEYS = {
   Enter: { code: "Enter", keyCode: 13, text: "\r" },
