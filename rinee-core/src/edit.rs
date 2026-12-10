@@ -1010,7 +1010,7 @@ fn list_line(line: &str) -> Option<ListLine<'_>> {
     let marker_len = if line.starts_with('-') {
         1
     } else {
-        let digits = line.bytes().take_while(|c| c.is_ascii_digit()).count();
+        let digits = line.bytes().take_while(u8::is_ascii_digit).count();
         if digits == 0 || digits > 9 || !line[digits..].starts_with('.') {
             return None;
         }

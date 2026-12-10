@@ -611,113 +611,128 @@ mod tests {
         assert_eq!(at_carets("@references(‸)‸"), [References, Root]);
     }
 
-    /// The nodes of the tree of `a` that are scopes: each node's kind of
-    /// scope, its span, and its content where the node keeps it.
-    fn scoped_nodes(a: &crate::Analysis) -> Vec<(ScopeKind, Span, Option<Span>)> {
-        use crate::ast::{Block, BlockKind, Caption, Inline, InlineKind, Value, ValueKind};
-        fn inlines(is: &[Inline], out: &mut Vec<(ScopeKind, Span, Option<Span>)>) {
-            for i in is {
-                let s = i.span.clone();
-                let kind = match &i.kind {
-                    InlineKind::Code { content, .. } => {
-                        out.push((Code, s, Some(content.clone())));
-                        continue;
+    /// Nodes that are scopes: each node's kind of scope, its span, and its
+    /// content where the node keeps it.
+    type Nodes = Vec<(ScopeKind, Span, Option<Span>)>;
+
+    /// The nodes of the tree of `a` that are scopes.
+    fn scoped_nodes(a: &crate::Analysis) -> Nodes {
+        let mut out = Vec::new();
+        block_nodes(&a.document().blocks, &mut out);
+        out
+    }
+
+    fn block_nodes(bs: &[crate::ast::Block], out: &mut Nodes) {
+        use crate::ast::BlockKind;
+        for b in bs {
+            let s = b.span.clone();
+            match &b.kind {
+                BlockKind::Paragraph(is) | BlockKind::Heading { content: is, .. } => inline_nodes(is, out),
+                BlockKind::Figure(f) => {
+                    out.push((Figure, s, None));
+                    figure_nodes(f, out);
+                }
+                BlockKind::CodeBlock { code_span, .. } => out.push((CodeBlock, s, Some(code_span.clone()))),
+                BlockKind::MathBlock { content, .. } => out.push((MathBlock, s, Some(content.clone()))),
+                BlockKind::Container { title, blocks: inner, .. } => {
+                    out.push((Container, s, None));
+                    inline_nodes(title, out);
+                    block_nodes(inner, out);
+                }
+                BlockKind::Quote(inner) | BlockKind::FootnoteDef { blocks: inner, .. } => block_nodes(inner, out),
+                BlockKind::List(l) => l.items.iter().for_each(|it| block_nodes(&it.blocks, out)),
+                BlockKind::DefList(items) => {
+                    for it in items {
+                        block_nodes(std::slice::from_ref(&it.term), out);
+                        it.defs.iter().for_each(|d| block_nodes(&d.blocks, out));
                     }
-                    InlineKind::Math { content, .. } => {
-                        out.push((Math, s, Some(content.clone())));
-                        continue;
-                    }
-                    InlineKind::Emph(_) => Some(Emphasis),
-                    InlineKind::Strong(_) => Some(Strong),
-                    InlineKind::Strike(_) => Some(Strike),
-                    InlineKind::Highlight(_) => Some(Highlight),
-                    InlineKind::Sub(_) => Some(Subscript),
-                    InlineKind::Sup(_) => Some(Superscript),
-                    InlineKind::Color { .. } => Some(Color),
-                    InlineKind::Ref(_) => Some(Reference),
-                    InlineKind::Cite(cited) => {
-                        out.push((Citation, s, None));
-                        cited.iter().flat_map(|c| &c.args).for_each(|a| value(&a.value, out));
-                        continue;
-                    }
-                    _ => None,
-                };
-                if let Some(k) = kind {
-                    out.push((k, s, None));
                 }
-                inlines(i.children(), out);
-            }
-        }
-        fn value(v: &Value, out: &mut Vec<(ScopeKind, Span, Option<Span>)>) {
-            match &v.kind {
-                ValueKind::Format(is) => {
-                    out.push((Format, v.span.clone(), None));
-                    inlines(is, out);
+                BlockKind::Table(t) => {
+                    t.header.iter().chain(t.rows.iter().flatten()).for_each(|c| inline_nodes(&c.content, out));
+                    inline_nodes(t.caption.as_deref().unwrap_or_default(), out);
                 }
-                ValueKind::List(vs) => {
-                    out.push((List, v.span.clone(), None));
-                    vs.iter().for_each(|v| value(v, out));
+                BlockKind::Source(source) => {
+                    out.push((Source, s, None));
+                    source.fields.iter().for_each(|f| value_nodes(&f.value, out));
                 }
-                ValueKind::Call { args, .. } => {
-                    out.push((Call, v.span.clone(), None));
-                    args.iter().for_each(|a| value(&a.value, out));
-                }
-                ValueKind::Str(_) => out.push((String, v.span.clone(), None)),
                 _ => {}
             }
         }
-        fn blocks(bs: &[Block], out: &mut Vec<(ScopeKind, Span, Option<Span>)>) {
-            for b in bs {
-                let s = b.span.clone();
-                match &b.kind {
-                    BlockKind::Paragraph(is) | BlockKind::Heading { content: is, .. } => inlines(is, out),
-                    BlockKind::Figure(f) => {
-                        out.push((Figure, s, None));
-                        if !f.path_span.is_empty() {
-                            out.push((String, f.path_span.clone(), None));
-                        }
-                        match &f.caption {
-                            Some(Caption::Text { span, .. }) => out.push((String, span.clone(), None)),
-                            Some(Caption::Format { inlines: is, span }) => {
-                                out.push((Format, span.clone(), None));
-                                inlines(is, out);
-                            }
-                            None => {}
-                        }
-                        for size in [&f.width, &f.height].into_iter().flatten() {
-                            out.push((String, size.span.clone(), None));
-                        }
-                    }
-                    BlockKind::CodeBlock { code_span, .. } => out.push((CodeBlock, s, Some(code_span.clone()))),
-                    BlockKind::MathBlock { content, .. } => out.push((MathBlock, s, Some(content.clone()))),
-                    BlockKind::Container { title, blocks: inner, .. } => {
-                        out.push((Container, s, None));
-                        inlines(title, out);
-                        blocks(inner, out);
-                    }
-                    BlockKind::Quote(inner) | BlockKind::FootnoteDef { blocks: inner, .. } => blocks(inner, out),
-                    BlockKind::List(l) => l.items.iter().for_each(|it| blocks(&it.blocks, out)),
-                    BlockKind::DefList(items) => {
-                        for it in items {
-                            blocks(std::slice::from_ref(&it.term), out);
-                            it.defs.iter().for_each(|d| blocks(&d.blocks, out));
-                        }
-                    }
-                    BlockKind::Table(t) => {
-                        t.header.iter().chain(t.rows.iter().flatten()).for_each(|c| inlines(&c.content, out));
-                        inlines(t.caption.as_deref().unwrap_or_default(), out);
-                    }
-                    BlockKind::Source(source) => {
-                        out.push((Source, s, None));
-                        source.fields.iter().for_each(|f| value(&f.value, out));
-                    }
-                    _ => {}
-                }
-            }
+    }
+
+    /// A figure's arguments that it keeps.
+    fn figure_nodes(f: &crate::ast::Figure, out: &mut Nodes) {
+        use crate::ast::Caption;
+        if !f.path_span.is_empty() {
+            out.push((String, f.path_span.clone(), None));
         }
-        let mut out = Vec::new();
-        blocks(&a.document().blocks, &mut out);
-        out
+        match &f.caption {
+            Some(Caption::Text { span, .. }) => out.push((String, span.clone(), None)),
+            Some(Caption::Format { inlines, span }) => {
+                out.push((Format, span.clone(), None));
+                inline_nodes(inlines, out);
+            }
+            None => {}
+        }
+        for size in [&f.width, &f.height].into_iter().flatten() {
+            out.push((String, size.span.clone(), None));
+        }
+    }
+
+    fn inline_nodes(is: &[crate::ast::Inline], out: &mut Nodes) {
+        use crate::ast::InlineKind;
+        for i in is {
+            let s = i.span.clone();
+            let kind = match &i.kind {
+                InlineKind::Code { content, .. } => {
+                    out.push((Code, s, Some(content.clone())));
+                    continue;
+                }
+                InlineKind::Math { content, .. } => {
+                    out.push((Math, s, Some(content.clone())));
+                    continue;
+                }
+                InlineKind::Cite(cited) => {
+                    out.push((Citation, s, None));
+                    cited.iter().flat_map(|c| &c.args).for_each(|a| value_nodes(&a.value, out));
+                    continue;
+                }
+                InlineKind::Emph(_) => Emphasis,
+                InlineKind::Strong(_) => Strong,
+                InlineKind::Strike(_) => Strike,
+                InlineKind::Highlight(_) => Highlight,
+                InlineKind::Sub(_) => Subscript,
+                InlineKind::Sup(_) => Superscript,
+                InlineKind::Color { .. } => Color,
+                InlineKind::Ref(_) => Reference,
+                _ => {
+                    inline_nodes(i.children(), out);
+                    continue;
+                }
+            };
+            out.push((kind, s, None));
+            inline_nodes(i.children(), out);
+        }
+    }
+
+    fn value_nodes(v: &crate::ast::Value, out: &mut Nodes) {
+        use crate::ast::ValueKind;
+        match &v.kind {
+            ValueKind::Format(is) => {
+                out.push((Format, v.span.clone(), None));
+                inline_nodes(is, out);
+            }
+            ValueKind::List(vs) => {
+                out.push((List, v.span.clone(), None));
+                vs.iter().for_each(|v| value_nodes(v, out));
+            }
+            ValueKind::Call { args, .. } => {
+                out.push((Call, v.span.clone(), None));
+                args.iter().for_each(|a| value_nodes(&a.value, out));
+            }
+            ValueKind::Str(_) => out.push((String, v.span.clone(), None)),
+            _ => {}
+        }
     }
 
     /// Checks that the tree and the scope table of `src` agree: each node
