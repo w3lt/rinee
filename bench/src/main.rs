@@ -3,6 +3,7 @@
 
 mod alloc;
 mod harness;
+mod lockcheck;
 mod os;
 mod proto;
 mod runner;
