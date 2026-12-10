@@ -10,7 +10,7 @@ use crate::harness::{Bench, Outcome};
 use crate::workload::Workload;
 
 /// Typing one character in the middle of the document, then drawing the
-/// new text: each execution on a session freshly opened on the workload.
+/// new text around the moved caret: each execution on a session freshly opened on the workload.
 pub struct Keystroke;
 
 impl Bench for Keystroke {
@@ -33,7 +33,8 @@ impl Bench for Keystroke {
         let e = edit::insert(&s.state(), "x");
         let c = s.commit(e.change, e.kind)?;
         let a = c.new.analysis();
-        let blocks = html::render(a.text(), a.document(), 0..0, &NoResources);
+        // Drawn as the editor draws it, with the caret where typing left it.
+        let blocks = html::render(a.text(), a.document(), s.state().selection().range(), &NoResources);
         Ok((c, blocks))
     }
 
@@ -46,5 +47,26 @@ impl Bench for Keystroke {
             }
             Err(_) => Outcome { ok: false, meta: vec![] },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workload::MIXED;
+
+    fn html(blocks: &[ViewBlock]) -> String {
+        blocks.iter().map(|b| b.html.as_str()).collect()
+    }
+
+    #[test]
+    fn the_new_text_is_drawn_with_the_caret_where_typing_left_it() {
+        let text = Keystroke::prepare(&MIXED, &(MIXED.generate)(40));
+        let (c, blocks) = Keystroke::run(&text, &mut Keystroke::setup(&text)).unwrap();
+        let a = c.new.analysis();
+        let caret = mid(&text) + 1;
+        assert_eq!(html(&blocks), html(&html::render(a.text(), a.document(), caret..caret, &NoResources)));
+        // The caret changes what is drawn, so the check above can fail.
+        assert_ne!(html(&blocks), html(&html::render(a.text(), a.document(), 0..0, &NoResources)));
     }
 }
