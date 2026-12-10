@@ -65,8 +65,9 @@ jobs:
           cp base/Cargo.lock base/bench/Cargo.lock
           cp pr/Cargo.lock pr/bench/Cargo.lock
           build() {
-            cargo fetch --manifest-path "$1/bench/Cargo.toml" &&
-              cargo build --locked --release --manifest-path "$1/bench/Cargo.toml"
+            local manifest="$1/bench/Cargo.toml"
+            cargo fetch --manifest-path "$manifest" &&
+              cargo build --locked --release --manifest-path "$manifest"
           }
           build base 2>&1 | tee out/base-build.log
           if ! build pr > out/pr-build.log 2>&1; then
