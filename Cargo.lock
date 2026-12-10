@@ -3886,6 +3886,7 @@ version = "0.5.0-dev"
 name = "rinee"
 version = "0.5.0-dev"
 dependencies = [
+ "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
