@@ -92,9 +92,18 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
             token(arguments_slot(text, command, open, start, call))
         }
         // Text: the document's, a container's, a style's, a link's, or a
-        // `@format(…)`'s.
-        _ => text_slot(a, caret),
+        // `@format(…)`'s, which refers to nothing: no `@ref` or `@cite`.
+        _ => text_slot(a, caret).map(|found| match found.slot {
+            Slot::Commands { .. } if in_format(a, id) => Found { slot: Slot::Nothing, ..found },
+            _ => found,
+        }),
     }
+}
+
+/// Whether scope `id` is a `@format(…)`'s text, at any depth of styles.
+fn in_format(a: &Analysis, id: ScopeId) -> bool {
+    let scopes = a.scopes();
+    std::iter::successors(Some(id), |&id| scopes[id].parent).any(|id| scopes[id].kind == ScopeKind::Format)
 }
 
 /// The command whose arguments hold scope `id`, and its `(`: a citation's,

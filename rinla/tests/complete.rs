@@ -175,6 +175,11 @@ fn images_offer_unused_keys_and_a_formatted_caption() {
     assert_eq!(accept("@img(\"a.png\", he‸", "height"), "@img(\"a.png\", height=‸");
     assert_eq!(offered("@img(\"a.png\", caption=‸").unwrap(), ["@format"]);
     assert_eq!(accept("@img(\"a.png\",\n  caption=@fo‸", "@format"), "@img(\"a.png\",\n  caption=@format(‸)");
+    // A formatted text refers to nothing: no `@ref` or `@cite` in it.
+    for src in ["@img(\"a.png\", caption=@format(@c‸))", "@source(s, title=@format(A *@r‸*))"] {
+        assert_eq!(offered(src).unwrap(), Vec::<String>::new(), "{src}");
+    }
+    assert_eq!(offered("See *@c‸*").unwrap(), ["@cite"]);
     // A size is a string: nothing to offer. Nor before the path.
     assert_eq!(offered("@img(\"a.png\", width=‸").unwrap(), Vec::<String>::new());
     assert_eq!(offered("@img(‸").unwrap(), Vec::<String>::new());
