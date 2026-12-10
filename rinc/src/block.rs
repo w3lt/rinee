@@ -401,14 +401,18 @@ impl<'a> Parser<'a> {
             }
         };
         let mut fields: Vec<Arg> = Vec::new();
+        let mut set = std::collections::HashSet::new();
         for arg in args {
-            match &arg.key {
-                None => self.report(Diagnostic::error(arg.span.clone(), "a source's field is `key=value`")),
-                Some(k) if fields.iter().any(|f| f.key.as_ref() == Some(k)) => self.report(
-                    Diagnostic::error(arg.span.clone(), format!("`{k}` is set twice")).help("set each field once"),
-                ),
-                Some(_) => fields.push(arg),
+            let Some(key) = &arg.key else {
+                self.report(Diagnostic::error(arg.span.clone(), "a source's field is `key=value`"));
+                continue;
+            };
+            if !set.insert(key.clone()) {
+                let d = Diagnostic::error(arg.span.clone(), format!("`{key}` is set twice"));
+                self.report(d.help("set each field once"));
+                continue;
             }
+            fields.push(arg);
         }
         let source = Source { id, id_span, fields };
         Some((Block { kind: BlockKind::Source(source), span: line.start..end }, last + 1))
@@ -1156,6 +1160,17 @@ mod tests {
     fn figure(b: &Block) -> &Figure {
         let BlockKind::Figure(f) = &b.kind else { panic!("{b:?}") };
         f
+    }
+
+    #[test]
+    fn keys_are_checked_once_each() {
+        // Each was looked for among every key before it.
+        let keys: Vec<String> = (0..50_000).map(|i| format!("k{i}=\"x\"")).collect();
+        for src in [format!("@source(s,\n{})", keys.join(",\n")), format!("See @cite(s, {}).", keys.join(", "))] {
+            let t = std::time::Instant::now();
+            crate::analyze(src.as_str());
+            assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}: {:?}", &src[..12], t.elapsed());
+        }
     }
 
     #[test]

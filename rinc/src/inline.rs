@@ -786,14 +786,17 @@ impl<'a, 'o> Parser<'a, 'o> {
                 }
             };
             let mut keyed: Vec<Arg> = Vec::new();
+            let mut set = std::collections::HashSet::new();
             for arg in args {
-                match &arg.key {
-                    None => self.out.report(Diagnostic::error(arg.span.clone(), "write `key=value`")),
-                    Some(k) if keyed.iter().any(|a| a.key.as_ref() == Some(k)) => {
-                        self.out.report(Diagnostic::error(arg.span.clone(), format!("`{k}` is set twice")));
-                    }
-                    Some(_) => keyed.push(arg),
+                let Some(key) = &arg.key else {
+                    self.out.report(Diagnostic::error(arg.span.clone(), "write `key=value`"));
+                    continue;
+                };
+                if !set.insert(key.clone()) {
+                    self.out.report(Diagnostic::error(arg.span.clone(), format!("`{key}` is set twice")));
+                    continue;
                 }
+                keyed.push(arg);
             }
             cited.push(Cited { source, source_span, args: keyed, span });
         }
