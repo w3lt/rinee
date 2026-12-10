@@ -429,6 +429,11 @@ pub fn check(text: &str, scopes: &[Scope]) -> Result<(), ScopeId> {
     };
     // Where the last child seen of each scope starts and ends.
     let mut last_child = vec![(0usize, 0usize); scopes.len()];
+    // Where each line break is: whether a span holds one is a search, not
+    // a scan, however the spans nest.
+    let breaks: Vec<usize> = text.bytes().enumerate().filter(|&(_, b)| b == b'\n').map(|(i, _)| i).collect();
+    let holds_break =
+        |span: Span| breaks.get(breaks.partition_point(|&b| b < span.start)).is_some_and(|&b| b < span.end);
     for (i, s) in scopes.iter().enumerate().skip(1) {
         let Some(p) = s.parent.filter(|&p| p < i) else { return Err(i) };
         let parent = &scopes[p];
@@ -451,7 +456,7 @@ pub fn check(text: &str, scopes: &[Scope]) -> Result<(), ScopeId> {
             return Err(i);
         }
         last_child[p] = (s.open.start, close.end);
-        if s.kind.class() == Class::Inline && text[s.open.start..close.end].contains('\n') {
+        if s.kind.class() == Class::Inline && holds_break(s.open.start..close.end) {
             return Err(i);
         }
         if s.kind.is_line_delimited() {
@@ -491,6 +496,31 @@ mod tests {
     }
 
     use ScopeKind::*;
+
+    #[test]
+    fn a_table_is_checked_without_rescanning_its_text() {
+        // Inline scopes nested as deep as a table may say, each over most
+        // of one long line: each was scanned for a line break.
+        let (n, len) = (200_000, 2_000_000);
+        let text = "a".repeat(len);
+        let mut table = vec![Scope { kind: Root, parent: None, open: 0..0, content: 0..len, close: None }];
+        for k in 0..n {
+            let (open, close) = (k..k + 1, len - k - 1..len - k);
+            table.push(Scope {
+                kind: Emphasis,
+                parent: Some(k),
+                open: open.clone(),
+                content: open.end..close.start,
+                close: Some(close),
+            });
+        }
+        let t = std::time::Instant::now();
+        assert_eq!(check(&text, &table), Ok(()));
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
+        // A line break in any of them is still found.
+        let text = format!("{}\n{}", "a".repeat(len / 2), "a".repeat(len / 2 - 1));
+        assert_eq!(check(&text, &table), Err(1));
+    }
 
     #[test]
     fn every_kind_has_its_facts() {
