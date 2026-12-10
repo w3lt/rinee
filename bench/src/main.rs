@@ -6,6 +6,7 @@ mod harness;
 mod lockcheck;
 mod os;
 mod proto;
+mod report;
 mod runner;
 mod suite;
 mod workload;
