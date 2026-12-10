@@ -358,13 +358,14 @@ impl<'a, 'o> Parser<'a, 'o> {
     }
 
     /// Forgets the scopes of the styles, colors and links at `flat`, read
-    /// as text: their own, not what they hold.
+    /// as text: their own, not what they hold. Only this read's scopes are
+    /// looked at.
     fn forget_scopes_of(&mut self, flat: &[Span]) {
         let starts: std::collections::HashSet<usize> = flat.iter().map(|s| s.start).collect();
         let ends: std::collections::HashSet<usize> = flat.iter().map(|s| s.end).collect();
         let styled = |k: ScopeKind| {
             use ScopeKind::*;
-            matches!(k, Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color | LinkText)
+            matches!(k, Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color | LinkText | Autolink)
         };
         let recorded = &mut self.out.scopes;
         // A link's destination ends where the link does, and holds its title.
@@ -380,11 +381,9 @@ impl<'a, 'o> Parser<'a, 'o> {
             let k = destinations.partition_point(|d| d.start <= s.open.start);
             k > 0 && s.end() <= destinations[k - 1].end
         };
-        let (from, mut k) = (self.scopes_from, 0);
-        recorded.retain(|s| {
-            k += 1;
-            k <= from || !((styled(s.kind) && starts.contains(&s.open.start)) || in_destination(s))
-        });
+        let mut read = recorded.split_off(self.scopes_from);
+        read.retain(|s| !((styled(s.kind) && starts.contains(&s.open.start)) || in_destination(s)));
+        recorded.append(&mut read);
     }
 
     /// Whether a link's text is open here: links hold no links.
@@ -1401,6 +1400,25 @@ mod tests {
         let src = format!("[{}](u)", nested(MAX_NESTING, false));
         assert_eq!(depth(&parse_one(&src)), MAX_NESTING);
         assert_eq!(errors(&src).len(), 1);
+        // One too deep, read as text, leaves no scope; an autolink's too.
+        for (n, scoped) in [(MAX_NESTING - 1, true), (MAX_NESTING, false)] {
+            for link in ["<https://e.x/a>", "[a](https://e.x/a)"] {
+                let src = format!("{}{link}{}", "{red}".repeat(n), "{/}".repeat(n));
+                let a = crate::analyze(src.as_str());
+                let kind = a.scopes()[a.scope_at(src.find("e.x").unwrap())].kind;
+                assert_eq!(kind != ScopeKind::Color, scoped, "{n} {link}: {kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn paragraphs_nested_too_deep_are_each_read_alone() {
+        // Each looked over the scopes of every one before it.
+        let n = MAX_NESTING + 1;
+        let src = format!("{}x{}\n\n", "{red}".repeat(n), "{/}".repeat(n)).repeat(10_000);
+        let t = std::time::Instant::now();
+        assert_eq!(crate::analyze(src.as_str()).diagnostics().len(), 10_000);
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
     }
 
     #[test]
