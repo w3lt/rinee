@@ -1047,6 +1047,11 @@ impl Editor {
     /// blocks the two share at their start and end; returns whether DOM
     /// nodes were replaced.
     fn patch_view(&mut self, new_view: Vec<ViewBlock>) -> bool {
+        // WebKit lays out a new block holding a size container (a figure)
+        // in steps, and clamps the scroll to the part laid out so far: the
+        // view is put back where it was (#130).
+        let scroller = self.root.parent_element();
+        let top = scroller.as_ref().map(Element::scroll_top);
         let old = &self.view;
         let mut prefix = 0;
         while prefix < old.len() && prefix < new_view.len() && old[prefix].html == new_view[prefix].html {
@@ -1095,6 +1100,9 @@ impl Editor {
             replaced = true;
         }
         self.view = new_view;
+        if let (Some(scroller), Some(top)) = (scroller, top) {
+            scroller.set_scroll_top(top);
+        }
         replaced
     }
 
