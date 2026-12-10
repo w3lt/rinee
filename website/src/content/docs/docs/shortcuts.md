@@ -30,7 +30,6 @@ description: Every keyboard shortcut in rinee, for macOS and Windows.
 | Move line or selected lines up / down | ⌥↑ / ⌥↓ | Alt+↑ / Alt+↓ |
 | Move section up / down | ⌥⌘↑ / ⌥⌘↓ | Ctrl+Alt+↑ / Ctrl+Alt+↓ |
 | Line break | ⇧Enter | Shift+Enter |
-| Indent / outdent list item | Tab / ⇧Tab | Tab / Shift+Tab |
 | Delete to end of line / put it back | Ctrl+K / Ctrl+Y | — |
 | Open link, or go to heading | ⌘-click | Ctrl+click |
 

@@ -22,9 +22,8 @@ an image or a formula you click on shows the source to edit.
 
 - **Enter** continues lists, quotes, definitions and table rows. On an empty
   list item, it ends the list.
-- **⇧Enter** inserts a line break: a `\` ends the line. A table cell can't
-  hold one.
-- **Tab** and **⇧Tab** indent and outdent list items.
+- **⇧Enter** inserts a line break: a `\` ends the line. A table cell or a
+  list item can't hold one.
 - Typing `(`, `[` or `{` adds its closer, which you can type over. With text
   selected on one line, it wraps the selection, and so do `*`, `` ` ``, `~`,
   `=` and `$` (twice for bold, strikethrough or highlight). Over a selection

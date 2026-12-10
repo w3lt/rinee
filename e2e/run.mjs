@@ -353,8 +353,8 @@ try {
   await test("enter in code", "```\nx|\n```", async () => { await key("Enter"); await type("y"); }, "```\nx\ny|\n```");
 
   console.log("lists");
-  await test("tab indents an item", "- a\n- b|", () => key("Tab"), "- a\n  - b|");
-  await test("shift+tab outdents", "- a\n  - b|", () => key("Tab", { shift: true }), "- a\n- b|");
+  await test("tab doesn't nest an item", "- a\n- b|", () => key("Tab"), "- a\n- b|");
+  await test("shift+enter in an item does nothing", "- a|", () => key("Enter", { shift: true }), "- a|");
 
   console.log("caret movement");
   await test("left over hidden markers", "**ab**|", async () => { await key("ArrowLeft"); await type("X"); }, "**ab*X|*");
