@@ -16,7 +16,8 @@ impl PdfResources for Beside<'_> {
     /// document's folder, or of a document not saved, are not read.
     fn image(&self, url: &str) -> Option<Vec<u8>> {
         let root = files::document_folder(self.doc_path)?;
-        files::read_image(&files::own_file(root, url).ok()?).ok()
+        let (found, file) = files::own_file(root, url).ok()?;
+        files::read_image(&found, file).ok()
     }
 
     /// The document's own file a chart's path names, read no further than
