@@ -283,7 +283,7 @@ impl Drawer<'_> {
         self.items.push(Item::Stroke(vec![Seg::Move(left, zero), Seg::Line(left + plot_w, zero)], 0.75, Ink::Text));
         self.categories(categories, left, slot, bottom + gap + t);
         if let Some(label) = xlabel {
-            self.centered(label, left + plot_w / 2.0, bottom + gap + lh + t, plot_w.max(self.width - 2.0 * pad));
+            self.centered(label, left + plot_w / 2.0, bottom + gap + lh + t);
         }
         if let Some(label) = ylabel {
             let label = self.fit(label, plot_h);
@@ -433,11 +433,14 @@ impl Drawer<'_> {
         if lo == 0 && self.width_of("…") > room { String::new() } else { cut(lo) }
     }
 
-    /// `text`, fit to `room`, centered on `x`.
-    fn centered(&mut self, text: &str, x: f32, y: f32, room: f32) {
-        let text = self.fit(text, room);
+    /// `text` on the baseline at `y`, centered on `x` where that leaves it
+    /// in the chart, moved in from its edge where not, and cut short only
+    /// if wider than the chart.
+    fn centered(&mut self, text: &str, x: f32, y: f32) {
+        let pad = self.pad();
+        let text = self.fit(text, (self.width - 2.0 * pad).max(0.0));
         let w = self.width_of(&text);
-        self.text(x - w / 2.0, y, &text, false);
+        self.text((x - w / 2.0).min(self.width - pad - w).max(pad), y, &text, false);
     }
 
     fn text(&mut self, x: f32, y: f32, text: &str, up: bool) {
@@ -704,6 +707,30 @@ mod tests {
             }
         }
         assert!(texts(&d).iter().any(|t| t.starts_with("A very") && t.ends_with('…')), "{:?}", texts(&d));
+    }
+
+    #[test]
+    fn a_long_axis_title_stays_in_the_chart_beside_wide_value_labels() {
+        let fonts = Fonts::default();
+        let title = "A very long title for the categories, far wider than the chart is";
+        let plot = Plot::Cartesian {
+            categories: vec!["a".into(), "b".into()],
+            series: vec![series(Mark::Bar, &[Some(1_000_000.0), Some(2_000_000.0)])],
+            xlabel: Some(title.into()),
+            ylabel: Some("Value".into()),
+        };
+        let d = lay_out(&fonts, &plot, 200.0, 120.0, 11.0);
+        let (x, w) = d
+            .items
+            .iter()
+            .find_map(|i| match i {
+                Item::Text { x, text, size, .. } if text.starts_with("A very") => {
+                    Some((*x, text_width(&fonts, text, *size)))
+                }
+                _ => None,
+            })
+            .expect("the title is written");
+        assert!(x >= 0.0 && x + w <= d.width, "from {x} to {} in {}", x + w, d.width);
     }
 
     #[test]
