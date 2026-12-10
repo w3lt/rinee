@@ -54,8 +54,10 @@ fn labels(doc: &Document, semantics: &Semantics, out: &mut Vec<Diagnostic>) {
         _ => {}
     });
     for (within, what) in unreachable {
-        // The first label written in it is its own.
-        if let Some(l) = doc.labels.iter().find(|l| within.contains(&l.span.start))
+        // The first label written in it is its own. Labels are in source
+        // order.
+        let first = doc.labels.partition_point(|l| l.span.start < within.start);
+        if let Some(l) = doc.labels.get(first).filter(|l| within.contains(&l.span.start))
             && semantics.target(&l.name).is_none()
         {
             out.push(Diagnostic::error(l.span.clone(), what).help("remove the label"));
