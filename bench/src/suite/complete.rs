@@ -7,8 +7,8 @@ use super::{count, mid};
 use crate::harness::{Bench, Outcome};
 use crate::workload::Workload;
 
-/// `rinla::complete` just after the text's last `@`, or in its middle if
-/// it has none.
+/// `rinla::complete` just after the text's last `@`, where a command is
+/// being typed; in the middle of the text if it has none.
 pub struct AtCaret;
 
 impl Bench for AtCaret {

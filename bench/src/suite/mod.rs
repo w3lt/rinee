@@ -51,7 +51,7 @@ pub static ENTRIES: &[Entry] = &[
         &[&MIXED, &MIXED_SCALING, &LARGE, &SCOPES, &UNMATCHED, &PARAGRAPH, &NESTING],
     ),
     entry::<render::Render>("render/html", Kind::Micro, &[&MIXED, &SCOPES]),
-    entry::<complete::AtCaret>("complete/at-caret", Kind::Micro, &[&MIXED, &SCOPES]),
+    entry::<complete::AtCaret>("complete/at-caret", Kind::Micro, &[&SCOPES, &FIGURES]),
     entry::<render::Open>("open", Kind::Operation, &[&MIXED, &LARGE, &MIXED_SCALING]),
     entry::<edit::Keystroke>("keystroke", Kind::Operation, &[&MIXED, &LARGE]),
     entry::<pdf::Export>("export/pdf", Kind::Operation, &[&MIXED, &SCOPES, &FIGURES]),
@@ -141,10 +141,12 @@ mod tests {
     }
 
     #[test]
-    fn completion_finds_a_place_in_rin() {
-        let r = run_case("complete/at-caret/scopes@1");
-        assert_eq!(r.outcome, OutcomeKind::Ok);
-        assert!(meta(&r, "items")[0] > 0);
+    fn every_completion_case_is_at_a_place_in_rin() {
+        for c in cases().into_iter().filter(|c| c.entry.name == "complete/at-caret") {
+            let r = run_case(&c.id);
+            assert_eq!(r.outcome, OutcomeKind::Ok, "{}", c.id);
+            assert!(meta(&r, "items")[0] > 0, "{}", c.id);
+        }
     }
 
     #[test]
