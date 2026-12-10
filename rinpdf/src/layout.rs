@@ -806,14 +806,16 @@ impl Layout {
         self.gap(GAP / 2.0);
     }
 
-    /// A chart, at its size, made smaller to fit the column if it is
-    /// narrower than the page's, as a whole, text and all.
+    /// A chart, laid out as on the page, and made smaller as a whole, text
+    /// and all, in a column narrower than the page's (a callout's): by as
+    /// much as the column is, so that it is the same part of its column,
+    /// as the editor shows it.
     fn chart(&mut self, chart: &crate::doc::Chart) {
         use crate::chart::{Ink, Item, Seg};
         let drawing = crate::chart::draw(&self.fonts, chart, self.size, self.body);
         let (w, h) = (drawing.width, drawing.height);
-        let column = (self.right - self.left).max(0.0);
-        let s = if w > 0.0 { (column / w).min(1.0) } else { 0.0 };
+        let (column, page_column) = ((self.right - self.left).max(0.0), self.size.0 - 2.0 * MARGIN_X);
+        let s = if page_column > 0.0 { (column / page_column).min(1.0) } else { 0.0 };
         let top = self.advance(h * s);
         let left = (self.left + self.right - w * s) / 2.0;
         // The drawing's points are down from its top left.
@@ -1478,6 +1480,41 @@ mod tests {
         assert_eq!(tinted.matches(&fill).count(), tinted.matches(&bar).count(), "the bar as tall as the background");
         let plain = drawn(None);
         assert!(plain.contains(&bar) && !plain.contains(&fill));
+    }
+
+    #[test]
+    fn a_chart_in_a_callout_is_the_same_part_of_its_column_as_on_the_page() {
+        let half = Block::Chart {
+            chart: crate::doc::Chart {
+                plot: crate::doc::Plot::Cartesian {
+                    categories: vec!["a".into(), "b".into()],
+                    series: vec![crate::doc::Series {
+                        mark: crate::doc::Mark::Bar,
+                        label: "v".into(),
+                        color: None,
+                        values: vec![Some(1.0), Some(2.0)],
+                    }],
+                    xlabel: None,
+                    ylabel: None,
+                },
+                width: Some(Length::Percent(50.0)),
+                height: None,
+            },
+            caption: Vec::new(),
+        };
+        // How wide its grid's first line is: "… RG w x1 y1 m x2 y2 l S".
+        let grid = |blocks: &[Block]| {
+            let content = laid_out(blocks, 0, 40.0).pages.remove(0).content;
+            let line = content.lines().find(|l| l.starts_with("0.85 0.85 0.85 RG")).expect("a grid line").to_owned();
+            let n: Vec<f32> = line.split(' ').filter_map(|t| t.parse().ok()).collect();
+            n[6] - n[4]
+        };
+        let on_page = grid(std::slice::from_ref(&half));
+        let in_callout = grid(&[tinted("Note", vec![half])]);
+        // A tinted callout's column is padded on both sides.
+        let page_column = A4.0 - 2.0 * MARGIN_X;
+        let column = page_column - 2.0 * CALLOUT_PAD;
+        assert!((in_callout / on_page - column / page_column).abs() < 1e-3, "{in_callout} of {on_page}");
     }
 
     const TINT: [u8; 3] = [238, 243, 253];

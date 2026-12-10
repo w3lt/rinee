@@ -50,7 +50,9 @@ lists the categories as they are, in the file's order.
 `width` and `height` are written as an [image's](../figures/#size-and-label).
 By default a chart is as wide as the text, and 0.6 times as tall. A legend
 that needs more than half the chart's height makes the chart taller, and a
-chart too tall for a page is made smaller, text and all.
+chart too tall for a page is made smaller, text and all. In a callout, a
+chart is drawn as on the page and made narrower as a whole, to keep its
+share of the callout's width.
 
 A [label](../references/) goes after the closing `)` of `@chart(…)`.
 
