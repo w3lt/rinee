@@ -18,7 +18,6 @@ Color text with {red}a name{/} or {#2563eb}a hex code{/}, and shade it
 with {bg:yellow}bg:{/}.
 
 - Lists continue when you press Enter
-  - Tab indents, Shift+Tab outdents
 - [x] Tasks toggle with a click
 - [ ] ⌥↑ and ⌥↓ move lines; ⌥⌘↑ and ⌥⌘↓ move sections
 

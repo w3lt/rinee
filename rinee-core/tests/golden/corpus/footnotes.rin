@@ -4,8 +4,7 @@ Later[^b] and first?[^a] Again[^b].
 [^b]: B.
 [^c]: Inside, citing back[^a] and on[^e].
 [^d]: Unused.
-[^e]: Deepest $x^2$ with `code`.
-    More of e.
+[^e]: Deepest $x^2$ with `code`. More of e.
 
 Missing[^x].
 

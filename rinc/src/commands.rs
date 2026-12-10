@@ -181,7 +181,7 @@ mod tests {
                 _ => None,
             };
             assert_eq!(found, Some(c.syntax), "{}", c.name);
-            let syntax_errors = crate::block::parse(&src).1;
+            let syntax_errors = crate::block::parse(&src).2;
             assert!(syntax_errors.is_empty(), "{}: {syntax_errors:?}", c.name);
         }
     }

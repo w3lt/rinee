@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::Diagnostic;
 use crate::ast::Document;
+use crate::scope::{Scope, ScopeId};
 use crate::semantics::Semantics;
 
 /// A Rin text and everything rinc reads from it. Only [`analyze`] makes
@@ -15,12 +16,15 @@ pub struct Analysis {
     pub(crate) document: Document,
     pub(crate) semantics: Semantics,
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// Its scopes, the root first, in order of their content's start.
+    pub(crate) scopes: Vec<Scope>,
 }
 
 /// Reads `text`, a Rin document whose line endings are `\n`.
 pub fn analyze(text: impl Into<Arc<str>>) -> Analysis {
     let text = text.into();
-    let (document, mut diagnostics) = crate::block::parse(&text);
+    let (document, mut scopes, mut diagnostics) = crate::block::parse(&text);
+    crate::scope::link(&mut scopes);
     let semantics = crate::semantics::read(&document);
     crate::front_matter::check(&document, &mut diagnostics);
     crate::sources::check(&document, &mut diagnostics);
@@ -28,7 +32,7 @@ pub fn analyze(text: impl Into<Arc<str>>) -> Analysis {
     // In source order; a stable sort, so of two on one span the syntax's
     // comes first.
     diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
-    Analysis { text, document, semantics, diagnostics }
+    Analysis { text, document, semantics, diagnostics, scopes }
 }
 
 impl Analysis {
@@ -51,6 +55,22 @@ impl Analysis {
     /// meaning.
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
+    }
+
+    /// Its scopes, in one table: the root first (holding the whole text),
+    /// then each scope after the one holding it, in order of where their
+    /// content starts. See [`crate::scope`].
+    pub fn scopes(&self) -> &[Scope] {
+        &self.scopes
+    }
+
+    /// The innermost scope holding `pos`, a place between characters of
+    /// the text: the root ([`crate::scope::ROOT`]) when no other does. A
+    /// scope holds the places in its content, from its start to its end,
+    /// but not those on the lines of its delimiters, when they are lines of
+    /// their own.
+    pub fn scope_at(&self, pos: usize) -> ScopeId {
+        crate::scope::at(&self.scopes, &self.text, pos)
     }
 }
 

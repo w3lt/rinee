@@ -34,9 +34,9 @@ fn on_stack(bytes: usize, f: impl FnOnce() + Send + 'static) {
 
 const MIB: usize = 1 << 20;
 
-/// Blocks `n` deep: quotes, bullets and numbers in turn, on one line.
+/// Blocks `n` deep: callouts, the only blocks that nest.
 fn blocks(n: usize, content: &str) -> String {
-    (0..n).map(|k| ["> ", "- ", "1. "][k % 3]).collect::<String>() + content
+    format!("{}{content}\n{}", "::: note\n".repeat(n), ":::\n".repeat(n))
 }
 
 /// `content` in `n` styles: colors, emphasis, strike and highlight in turn.
@@ -58,11 +58,6 @@ fn formula(n: usize) -> String {
 /// Lists and calls `n` deep.
 fn values(n: usize) -> String {
     format!("{}x{}", "[".repeat(n), "]".repeat(n))
-}
-
-/// Citations `n` deep, each in the text of the one around it.
-fn citations(n: usize) -> String {
-    format!("{}x{}", "@cite(a, note=@format(".repeat(n), "))".repeat(n))
 }
 
 /// What the editor does with `src`: parse it, check it, draw it.
@@ -109,13 +104,11 @@ fn a_document_nested_as_deep_as_allowed_is_edited_and_exported() {
 fn too_deep(n: usize) -> Vec<String> {
     vec![
         blocks(n, "x"),
-        format!("{}x\n{}", "::: note\n".repeat(n), ":::\n".repeat(n)),
         styles(n, "x"),
         format!("${}$", formula(n)),
         format!("$$\n{}\n$$", formula(n)),
         format!("@source(a, type=book, title=\"A\", note={})\n\nx", values(n)),
         format!("@source(a, type=book, title=\"A\")\n\nx @cite(a, page={})", values(n)),
-        format!("@source(a, type=book, title=\"A\")\n\nx {}", citations(n)),
         blocks(n, &styles(n, &format!("${}$", formula(n)))),
     ]
 }

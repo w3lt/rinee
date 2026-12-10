@@ -45,7 +45,9 @@ fn labels(doc: &Document, semantics: &Semantics, out: &mut Vec<Diagnostic>) {
     // Where a label stands that no `@` can reach.
     let mut unreachable = Vec::new();
     each_block(&doc.blocks, &mut |b| match &b.kind {
-        BlockKind::Container { kind, label: Some(_), .. } if kind.is_callout() || *kind == ContainerKind::Proof => {
+        BlockKind::Container { kind: Some(kind), label: Some(_), .. }
+            if kind.is_callout() || *kind == ContainerKind::Proof =>
+        {
             let what = format!("a `{}` block isn't numbered, so it can't be referred to", kind.name());
             unreachable.push((b.span.clone(), what));
         }

@@ -17,6 +17,7 @@ Error @68..74: `@fig-x` isn't a command | Some("refer to a label with `@ref(fig-
 === 3 "`-->| a | b |\n|---|---|\n[TOC][x]==]<tr><td colspan=2></pre>\n)<dd>{🎉...---</b>[^1]: [TOC]</div>\n<a href=\"u\"><br>\""
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @0..1: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
 Error @80..84: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
 
 === 4 "</kbd>[^1]: \n\n](#top)|{</pre>\n> [!TIP] t\n```rust\n<kbd><img src=<td rowspan=3><<dl>[^1]: ]_</p>)-->- "
@@ -34,7 +35,7 @@ Warning @158..163: nothing refers to the footnote `[^1]` | Some("refer to it wit
 === 6 "\n\n:::日本---</span>[x]<table>\n==**<pre># ## **\n"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-Error @2..31: there is no `::: 日本---</span>[x]<table>` block | Some("the blocks are note, tip, warning, important, caution, details, theorem, lemma, definition, proof, example")
+Error @2..31: `:::日本---</span>[x]<table>` opens no block | Some("write `::: 日本---</span>[x]<table>`")
 
 === 7 "<h1 align=\"center\">é&amp;> [!NOTE]\n"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -48,6 +49,7 @@ Error @16..20: `@img(…)` is a block of its own | Some("start a line with it, w
 === 9 "<dt><span style=\"color:red\">&nbsp;|<https://a.b><span style=\"color:red\">Term\n: 日本::: note\n ></td><th>)日本]{#fig-x}🎉> \t&amp<small></b>[x][!WARNING]<dd>**</tr>\n🎉# <a href=\"u\">"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @94..167: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 
 === 10 "_<dt><kbd>{#fig-x}</small></h1>\n(:  <summary></small><small></div>\n> [!TIP] t\n<details>\n"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -58,6 +60,7 @@ settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None w
 title None file None
 Error @11..15: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
 Error @23..27: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
+Error @74..77: this code isn't closed on its line | Some("close it with `````, or write `\\`` for each backtick")
 
 === 12 "==<dd>&amp;[^1]](#top)  a:::\\](</div>\n<h1 align=\"center\">[^1]]<code>\n\n🎉> [!NOTE]\n[!WARNING]|</ol>\nTerm\n: {#fig-x}"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -104,6 +107,7 @@ title None file None
 === 20 "` 日本|"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @0..1: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
 
 === 21 "}{width=50%}[^1]: <dl> \u{200b}<small>:tada:  <ul>\n<tr><td colspan=2></h1>\n\\frac{a}{b}Term\n: &nbsp;</kbd>| a | b |\n|---|---|\n[^1]</h1>\n<@img(\"~~~<dd><https://a.b>$"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -117,8 +121,7 @@ Error @157..158: this `$` opens a formula that isn't closed on its line | Some("
 number @57: "Figure 1"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-Error @57..62: `@img(` isn't closed | Some("end it with `)`, before any blank line")
-Error @62..63: this string isn't closed on its line | Some("end it with `\"`")
+Error @57..62: `@img(` isn't closed | Some("end it with `)`")
 
 === 23 "<pre>\u{200b}<p align=\"center\">    ](::: note\n*\n](#top)"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -141,6 +144,7 @@ Error @49..53: there is no footnote `[^1]` | Some("write it on a line of its own
 === 26 "{width=50%}<span>(---]Term\n: ](#top)&amp;<a name=\"top\"></a></small><img src=&#x1F600;</code><div align=\"right\">\n> "
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @112..113: a quote line is `> ` and text | Some("remove the line: a quote is one paragraph")
 
 === 27 "# ## <li><kbd>\"[!WARNING]<div align=\"right\">\n](#top)1. "
 anchor "-likbdwarningdiv-alignright" -> Some(0)
@@ -172,6 +176,7 @@ title None file None
 === 32 "|```rust\n&nbsp;<a href=\"u\">*</small></td><th>\r\n"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @1..4: this code isn't closed on its line | Some("close it with `````, or write `\\`` for each backtick")
 
 === 33 "<small><kbd>...---\ntitle: x\n---\n- [ ] </p></h1>\n"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -182,11 +187,9 @@ settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None w
 title None file None
 
 === 35 "> @img(\"[TOC]Term\n: <p align=\"center\">::::_$<table>\n</div>\n<font color=blue><table>\n<pre>- <https://a.b>&#x1F600;"
-number @2: "Figure 1"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-Error @2..7: `@img(` isn't closed | Some("end it with `)`, before any blank line")
-Error @7..8: this string isn't closed on its line | Some("end it with `\"`")
+Error @2..6: `@img(…)` is a block of its own | Some("start a line with it, where the figure goes")
 Error @43..44: this `$` opens a formula that isn't closed on its line | Some("close it with `$`, or write `\\$` for a dollar sign")
 
 === 36 "<dd>---[    é[^1]: <small>\\frac{a}{b}</ol>\n</pre>\n</b><img src=<b></details>\n[^1]](1. </tr>\n[^1]> [!TIP] t\n<td rowspan=3>é</font>[!WARNING]"
@@ -204,18 +207,18 @@ Error @167..169: display math is `$$` on a line of its own | Some("write `\\$` f
 === 38 "`<a name=\"top\"></a>🎉é<pre></dl>\n&#x1F600;{width=50%}</h1>\n日本> *</tr>\n  &nbsp;&amp;- ---{width=50%}"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @0..1: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
 
 === 39 "&amp;</p><div align=\"right\">\n::: note\n    </dl>\n\r\n</h1>\n"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @29..37: this `::: note` isn't closed | Some("end it with `:::` on a line of its own")
+Error @38..47: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 
 === 40 "$[^1]: </font>@img(\"<li><a href=\"u\">:}</td><th>-->$<a name=\"top\"></a>]| a | b |\n|---|---|\n<code>$"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-Error @2..3: expected an operand | None
-Error @4..5: unmatched `]` | None
-Error @34..50: unclosed text | None
+Error @0..1: this `$` opens a formula that isn't closed on its line | Some("close it with `$`, or write `\\$` for a dollar sign")
 Error @96..97: this `$` opens a formula that isn't closed on its line | Some("close it with `$`, or write `\\$` for a dollar sign")
 
 === 41 "[x]: http://a<br>_&amp;<dl>&#x1F600;日本<span style=\"color:red\"><<h1 align=\"center\">[TOC] <br></ol>\n&amp;:@img(\"\na<b>&amp;)<code>#\\frac{a}{b}\t</kbd></div>\n[x]"
@@ -226,6 +229,7 @@ Error @108..112: `@img(…)` is a block of its own | Some("start a line with it,
 === 42 " </ol>\n<a href=\"u\"><h1 align=\"center\"><dd>🎉</small></tr>\n<https://a.b>]\\frac{a}{b}<td rowspan=3></code>:::{/}::: note\n$$a</details>\n[^1]*<h1 align=\"center\">\\</summary>\n[x][x]{#fig-x}&amp"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @0..6: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @121..123: display math is `$$` on a line of its own | Some("write `\\$` for each dollar sign")
 Error @135..139: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
 
@@ -242,7 +246,7 @@ Error @14..15: this `$` opens a formula that isn't closed on its line | Some("cl
 === 45 "*<img src=</span>*  &amp;<span style=\"color:red\"><li>[x]\":::<span><a name=\"top\"></a></a></details>\n~~~<a name=\"top\"></a>    &#x1F600;</h1>\n:::<span></p>{</h1>\n```a</ol>\n</ol>\n---"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-Error @139..158: there is no `::: <span></p>{</h1>` block | Some("the blocks are note, tip, warning, important, caution, details, theorem, lemma, definition, proof, example")
+Error @139..158: `:::<span></p>{</h1>` opens no block | Some("write `::: <span></p>{</h1>`")
 Error @159..168: this code block isn't closed | Some("end it with ````` on a line of its own")
 
 === 46 "<pre>\\<td rowspan=3>@fig-x"
@@ -338,6 +342,8 @@ Error @236..243: `@source(…)` is a block of its own | Some("start a line with 
 Error @281..288: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @384..388: `n` labels something else already | Some("give each label a name of its own")
 Error @384..388: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
+Error @396..397: a quote line is `> ` and text | Some("remove the line: a quote is one paragraph")
+Error @400..414: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @407..414: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 Error @417..418: unclosed `(` | None
 listed "l" @100..177 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
@@ -437,15 +443,17 @@ number @87: "(1)"
 number @107: "(2)"
 number @123: "Theorem 1"
 number @227: "Figure 1"
-footnote "2": 1 ""
+footnote "2": 1 "@references()"
 citation @33: "[1, p. 3], [?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @10..14: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
+Warning @33..54: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @39..40: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @54..58: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
 Error @59..60: unclosed `(` | None
+Error @71..82: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @102..103: unclosed `(` | None
 Error @115..119: `e` labels something else already | Some("give each label a name of its own")
 Error @148..155: a source is declared at the document's start | Some("move it before every other block, after the front matter")
@@ -455,7 +463,7 @@ listed "l" @148..225 cited=true "@source(l, type=article, title=\"L\", authors=[
 
 === 66 "---\nnumbering: true\n---\n## \n@cite(k; l, page=\"3\")\n\n[^1]: - @ref(b)@cite(k; l, page=\"3\")\n[^2]## #### $(x$#### @source(k, type=book, title=\"K\", year=2000)\n"
 number @24: "1"
-footnote "1": 0 "@b"
+footnote "1": 0 "- @b"
 citation @28: "[?], [?]"
 citation @66: "[?], [?]"
 anchor "" -> Some(24)
@@ -510,12 +518,11 @@ listed "l" @300..377 cited=true "@source(l, type=article, title=\"L\", authors=[
 === 68 "> @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n[link](#text)[link](#text)### text\n\n\n\n::: proof\nP\n:::\n\n@ref(b)# > Ünï@cite(k)"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-Error @2..9: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Warning @10..11: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
+Error @2..9: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @47..54: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @80..93: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @93..106: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @135..142: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
-listed "l" @2..79 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
 
 === 69 "---\nnumbering: true\n---\n\n\n[^2]{#b}$(x$\n@ref(b)\n@img(\"a.png\", caption=\"x\") {#c}\n$(x$\n\n[^1]: \n\n::: theorem {#th}\nT\n:::\n\n\n\n::: proof\nP\n:::\n\n@ref(c)\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n## @source(k, type=book, title=\"K\", year=2000)\n@source(k, type=book, title=\"K\", year=2000)\n\n\n[^1]: @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n@ref(a)Ünï## {#b}@cite(k; l, page=\"3\"){#b}[^2]\n\n[^1]: ## \n\n@references()\nÜnï\n\n[^1]: @references()\n"
 target "c": "Figure 1" heading=false
@@ -526,9 +533,8 @@ number @93: "Theorem 1"
 number @146: "Table 1"
 number @176: "1"
 footnote "1": 0 ""
-citation @372: "[1], [2, p. 3]"
+citation @372: "[1], [?]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-entry "l" "[2]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
 anchor "sourcek-typebook-titlek-year2000" -> Some(176)
 heading id @176: "sourcek-typebook-titlek-year2000"
 outline 2 Some("1") "@source(k, type=book, title=\"K\", year=2000)" @176 @179
@@ -542,14 +548,15 @@ Warning @85..90: nothing refers to the footnote `[^1]` | Some("refer to it with 
 Error @179..186: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @223..230: a source is declared at the document's start | Some("move it before every other block, after the front matter")
 Error @269..274: the footnote `[^1]` is written twice | Some("give each footnote an id of its own")
-Error @275..282: a source is declared at the document's start | Some("move it before every other block, after the front matter")
+Error @275..282: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @320..327: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @353..360: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
+Error @381..382: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @397..401: there is no footnote `[^2]` | Some("write it on a line of its own: `[^2]: …`")
 Error @403..408: the footnote `[^1]` is written twice | Some("give each footnote an id of its own")
 Error @435..440: the footnote `[^1]` is written twice | Some("give each footnote an id of its own")
-Error @441..454: the sources are listed already | Some("keep one `@references()`")
+Error @441..452: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 listed "k" @223..266 cited=true "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start"]
-listed "l" @275..352 cited=true "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
 
 === 70 "@ref(b)\n\n$$\ny\n$$\n\n\n@img(\"a.png\", caption=\"x\") {#c}\n@ref(c)@cite(k; l, page=\"3\"){#a b}Term\n: Ünï[^1]Term\n: #### \n\n$$\nx\n$$ {#e}\n\n\n\n::: proof\nP\n:::\n\n\n\nTerm\n: \n\n@ref(b)\n\n::: theorem {#th}\nT\n:::\n\n \n\n[^1]: \n@img(\"a.png\", caption=\"x\") {#c}\n$x$\n\n::: note {#n}\nN\n:::\n\n@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n\n$$\nx\n$$ {#e}\n\n\n\n[^1]: > \n\n[^1]: #### \n\n\n::: note {#n}\nN\n:::\n\n\n\n::: proof\nP\n:::\n\n[^2]\n\n$$\nx\n$$ {#e}\n\n\n\n| a |\n|---|\n| 1 |\n\n[^1]\n\n::: proof\nP\n:::\n\n#### \n\n::: theorem {#th}\nT\n:::\n\n"
 target "c": "Figure 1" heading=false
@@ -605,6 +612,7 @@ Error @115..128: no heading is labeled or titled `#text` | Some("link to a headi
 citation @30: "[?]"
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @24..48: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Warning @30..38: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @36..37: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @38..48: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
@@ -640,7 +648,7 @@ Error @185..195: no heading is labeled or titled `#a` | Some("link to a heading'
 Error @211..216: the footnote `[^1]` is written twice | Some("give each footnote an id of its own")
 
 === 74 "# {#a b}\n\n[^2]: @cite(k)Ünï@ref(a)@ref(b)[link](#text)## Ünï\n\n| a |\n|---|\n| 1 |\n\n@cite(k)@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n### {#b}@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n\n\n::: note {#n}\nN\n:::\n\n- [link](#text)@cite(k)\n\n| a |\n|---|\n| 1 |\n\nÜnï@cite(k)$x$@cite(z)# @ref(b)@references()\n\n\n[^1]: @references()\n@references()\n\n\n::: proof\nP\n:::\n\n### Term\n: \n\n$$\ny\n$$\n\n"
-footnote "1": 0 ""
+footnote "1": 0 "@references()"
 footnote "2": 0 "Ünï@ref(a)@blink## Ünï"
 citation @16: "[?]"
 citation @85: "[?]"
@@ -674,7 +682,7 @@ Error @347..348: no source is declared as `z` | Some("declare it at the document
 Error @351..358: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 Error @358..369: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Warning @374..379: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
-Error @394..407: the sources are listed already | Some("keep one `@references()`")
+Error @380..391: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 
 === 75 "---\nnumbering: true\n---\n## @ref(c)\n\n::: theorem {#th}\nT\n:::\n\n## @cite(k; l, page=\"3\")$x$##  Term\n: $x${#a}Ünï@cite(k)\n\n::: theorem {#th}\nT\n:::\n\n\n\n$$\nx\n$$ {#e}\n\n\n\n::: theorem {#th}\nT\n:::\n\n{#a b}@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n\n::: theorem {#th}\nT\n:::\n\n$(x$Ünï{#a b}\n@img(\"a.png\", caption=\"x\") {#c}\n@references()\n@cite(k)[^2]text\n\n[^2]: \n\n[^1]:  "
 target "c": "Figure 1" heading=false
@@ -765,9 +773,8 @@ number @193: "Theorem 1"
 number @360: "(2)"
 number @508: "Figure 1"
 footnote "2": 0 ""
-citation @218: "[1]"
+citation @218: "[?]"
 citation @226: "[?]"
-entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
 anchor "references" -> Some(174)
 heading id @174: "references"
 outline 2 Some("1") "@references()" @174 @177
@@ -779,9 +786,10 @@ Error @69..73: there is no footnote `[^1]` | Some("write it on a line of its own
 Error @73..80: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @177..188: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Warning @218..226: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
+Error @224..225: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @232..233: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @234..241: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
-Error @280..287: a source is declared at the document's start | Some("move it before every other block, after the front matter")
+Error @280..287: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @330..334: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
 Error @351..358: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 Error @368..372: `e` labels something else already | Some("give each label a name of its own")
@@ -792,7 +800,6 @@ Error @499..504: the footnote `[^2]` is written twice | Some("give each footnote
 Error @541..548: a source is declared at the document's start | Some("move it before every other block, after the front matter")
 Error @549..550: the source `l` is declared already | Some("give each source its own id")
 Warning @549..550: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
-listed "k" @280..323 cited=true "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start"]
 listed "l" @374..451 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
 listed "l" @541..618 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start", "the source `l` is declared already"]
 
@@ -834,7 +841,7 @@ Error @404..411: nothing is labeled `b` | Some("label what this refers to with `
 listed "k" @147..190 cited=true "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start"]
 
 === 80 "[link](#a)\n\n[^2]: - {#a}## @cite(z)\n\n#### $x$\n\n\n\n$$\ny\n$$\n\n@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n@ref(c)- [^2]$(x$@source(k, type=book, title=\"K\", year=2000)\n$(x$@source(k, type=book, title=\"K\", year=2000)\n[link](#text)\n\n::: note {#n}\nN\n:::\n\n{#b}{#b}\n\n[^2]: [link](#text)@ref(a)Term\n: # # ####  "
-footnote "2": 1 "{#a}## "
+footnote "2": 1 "- {#a}## "
 citation @27: "[?]"
 anchor "x" -> Some(37)
 heading id @37: "x"
@@ -951,6 +958,7 @@ outline 1 None "" @198 @200
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("{#a b}####") file Some("{#a b}####")
 Error @0..7: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
+Error @14..25: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @74..78: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @97..107: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @108..109: unclosed `(` | None
@@ -958,7 +966,7 @@ Error @164..171: nothing is labeled `c` | Some("label what this refers to with `
 Error @237..241: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
 
 === 86 "@ref(c)\n\n@cite(k; l, page=\"3\"){#a}@ref(b)$(x$@references()\n\n\n$$\ny\n$$\n\n{#a b}[^1]@cite(z)[link](#text)@ref(a)$x$\n\n[^2]: @ref(c)\n\n$$\ny\n$$\n\n\n\n[^1]: # {#b} @cite(z)"
-footnote "1": 1 "{#b} "
+footnote "1": 1 "# {#b} "
 footnote "2": 0 "@c"
 citation @9: "[?], [?]"
 citation @80: "[?]"
@@ -1014,6 +1022,7 @@ heading id @38: "xb"
 outline 3 None "x{#b}" @38 @42
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("x{#b}") file Some("x{#b}")
+Error @0..9: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Warning @11..16: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
 Error @42..46: there is no footnote `[^2]` | Some("write it on a line of its own: `[^2]: …`")
 Warning @49..57: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
@@ -1089,14 +1098,13 @@ number @149: "Table 1"
 number @183: "Theorem 1"
 number @232: "Figure 1"
 number @298: "(1)"
-footnote "1": 2 "## {#a b}{#a b}"
+footnote "1": 2 "#### ## {#a b}{#a b}"
 footnote "2": 1 "@a{#a}# {#a}@a"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @21..28: a source is declared at the document's start | Some("move it before every other block, after the front matter")
 Warning @29..30: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
 Error @109..110: unclosed `(` | None
-Error @141..147: `{#a b}` isn't a label | Some("a label is `{#name}`, the name letters, digits, `-`, `_`, `:` and `.`")
 Error @208..221: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @221..231: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @264..271: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
@@ -1304,6 +1312,7 @@ heading id @147: "---"
 outline 1 Some("1") "-  ##" @147 @149
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("-  ##") file Some("- ##")
+Error @24..38: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @25..36: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @50..54: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Warning @66..74: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
@@ -1336,6 +1345,7 @@ Error @186..187: no source is declared as `k` | Some("declare it at the document
 Error @189..190: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @209..213: there is no footnote `[^2]` | Some("write it on a line of its own: `[^2]: …`")
 Error @253..257: `e` labels something else already | Some("give each label a name of its own")
+Error @259..272: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @260..264: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
 Error @264..271: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 
@@ -1436,7 +1446,7 @@ target "th": "Theorem 1" heading=false
 number @177: "(1)"
 number @208: "Theorem 1"
 number @243: "Table 1"
-footnote "1": 0 "####"
+footnote "1": 0 "#### ####"
 footnote "2": 1 ""
 citation @24: "[?]"
 citation @44: "[?]"
@@ -1521,6 +1531,7 @@ citation @78: "[?]"
 citation @86: "[?]"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @2..10: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @3..10: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 Error @37..44: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
 Error @71..78: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
@@ -1544,7 +1555,7 @@ number @2: "(1)"
 number @132: "(2)"
 number @174: "Figure 1"
 number @207: "Figure 2"
-footnote "2": 1 ""
+footnote "2": 1 "@references()"
 citation @19: "[?], [?]"
 citation @70: "[?]"
 citation @105: "[?], [?]"
@@ -1555,6 +1566,7 @@ anchor "" -> Some(16)
 outline 2 None "" @16 @19
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Warning @19..40: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @25..26: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @28..29: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @76..77: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
@@ -1573,6 +1585,7 @@ Error @269..282: no heading is labeled or titled `#text` | Some("link to a headi
 Error @318..325: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 Error @341..342: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @348..361: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
+Error @373..384: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 
 === 111 "---\nnumbering: true\n---\n[^2]\n\n[^1]: \n\n{#b}\n\n[^1]: Ünï@source(k, type=book, title=\"K\", year=2000)\n$x$\n\n#### [^2] - \n\n$$\ny\n$$\n\n# \n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n$x$#### [^2]\n\n[^2]: @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n\n::: theorem {#th}\nT\n:::\n\n\n\n::: proof\nP\n:::\n\n\n\n\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n[link](#text)#### #  text### \n\n| a |\n|---|\n| 1 |\n\n@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n\n\n\n$$\ny\n$$\n\n\n\n$$\ny\n$$\n\n\n\n::: proof\nP\n:::\n\n\n\n| a |\n|---|\n| 1 |\n\n@ref(c)"
 target "t": "Table 1" heading=false
@@ -1583,7 +1596,7 @@ number @131: "Table 1"
 number @261: "Theorem 1"
 number @309: "Table 2"
 footnote "1": 0 ""
-footnote "2": 1 ""
+footnote "2": 1 "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])"
 anchor "" -> Some(127)
 anchor "-" -> Some(104)
 heading id @104: "-"
@@ -1593,24 +1606,22 @@ settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None wo
 title Some("-") file Some("-")
 Warning @30..35: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
 Error @44..49: the footnote `[^1]` is written twice | Some("give each footnote an id of its own")
-Error @181..188: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Warning @189..190: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
+Error @181..188: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @226..233: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @333..337: `t` labels something else already | Some("give each label a name of its own")
 Error @339..352: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @389..396: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Error @397..398: the source `l` is declared already | Some("give each source its own id")
 Warning @397..398: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
 Error @531..538: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
-listed "l" @181..258 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
-listed "l" @389..466 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start", "the source `l` is declared already"]
+listed "l" @389..466 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
 
 === 112 "\n\n| a |\n|---|\n| 1 |\n\n\n\n[^1]: #### @references()\n@source(k, type=book, title=\"K\", year=2000)\n\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n@references()\n\n\n[^2]: > \n\n::: proof\nP\n:::\n\n\n\n[^1]: \n\n::: theorem {#th}\nT\n:::\n\n### \n\n@ref(b)text@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n"
 target "t": "Table 1" heading=false
 target "th": "Theorem 1" heading=false
 number @94: "Table 1"
 number @177: "Theorem 1"
-footnote "1": 0 "@references()"
-footnote "2": 0 ""
+footnote "1": 0 "#### @references()"
+footnote "2": 0 ">"
 anchor "" -> Some(202)
 outline 3 None "" @202 @206
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -1770,6 +1781,7 @@ Error @221..225: there is no footnote `[^1]` | Some("write it on a line of its o
 Error @235..239: `e` labels something else already | Some("give each label a name of its own")
 Error @252..259: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 Error @313..314: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
+Error @343..359: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @346..357: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 listed "l" @0..77 cited=true "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" []
 
@@ -1825,6 +1837,7 @@ outline 1 Some("1") "@references()" @24 @26
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("@references()") file Some("@references()")
 Error @26..37: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
+Error @40..84: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @41..48: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @85..92: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
 Error @96..100: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
@@ -1883,6 +1896,7 @@ Error @58..62: a `note` block isn't numbered, so it can't be referred to | Some(
 Warning @84..92: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @90..91: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Warning @114..119: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
+Error @153..166: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @163..164: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @207..208: unclosed `(` | None
 Error @227..228: unclosed `(` | None
@@ -1951,16 +1965,19 @@ settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None wo
 title Some("> Term") file Some("Term")
 Error @35..39: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @49..53: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
+Warning @55..63: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @61..62: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Warning @72..77: nothing refers to the footnote `[^2]` | Some("refer to it with `[^2]`, or remove it")
 Error @79..89: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @95..96: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @116..123: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
+Error @194..205: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @215..226: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 
 === 130 "> "
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @0..1: a quote line is `> ` and text | Some("remove the line: a quote is one paragraph")
 
 === 131 "@ref(c)\n\n::: note {#n}\nN\n:::\n\n{#a}@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n@cite(k; l, page=\"3\")\n\n[^1]: \n\n$$\ny\n$$\n\n\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n$x$Ünï@ref(b)@references()\n{#a b}> Ünï@source(k, type=book, title=\"K\", year=2000)\n\n\n[^2]: \n$x$## @ref(b)\n\n[^2]: \n\n::: theorem {#th}\nT\n:::\n\n\n\n[^1]: ### #### \n\n$$\nx\n$$ {#e}\n\n"
 target "e": "Equation 1" heading=false
@@ -2044,6 +2061,7 @@ Warning @271..276: nothing refers to the footnote `[^1]` | Some("refer to it wit
 Error @283..284: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @286..287: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @298..305: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
+Error @325..327: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @361..362: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @379..386: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
 
@@ -2251,6 +2269,7 @@ Warning @33..54: the cited sources are listed nowhere | Some("write `@references
 Error @39..40: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @42..43: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @67..74: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @127..175: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @178..183: the footnote `[^1]` is written twice | Some("give each footnote an id of its own")
 Error @190..191: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @192..199: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
@@ -2286,6 +2305,7 @@ Error @34..41: a source is declared at the document's start | Some("move it befo
 Warning @81..89: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @87..88: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @119..120: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
+Error @178..222: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @179..186: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @230..241: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @326..330: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
@@ -2423,9 +2443,8 @@ settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None wo
 title Some("@b") file Some("@b")
 Warning @32..33: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
 Warning @110..111: nothing cites the source `k` | Some("cite it with `@cite(k)`, or remove it")
-Error @148..155: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Error @156..157: the source `l` is declared already | Some("give each source its own id")
-Warning @156..157: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
+Error @148..155: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @193..200: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @226..239: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @239..246: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @284..291: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
@@ -2436,7 +2455,6 @@ Error @381..387: `{#a b}` isn't a label | Some("a label is `{#name}`, the name l
 Warning @389..394: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
 listed "l" @24..101 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" []
 listed "k" @102..145 cited=false "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." []
-listed "l" @148..225 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start", "the source `l` is declared already"]
 
 === 151 "Ünï# {#a}[^1]@cite(z)\n\n[^1]: \n\n::: theorem {#th}\nT\n:::\n\n[link](#text)\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n@source(k, type=book, title=\"K\", year=2000)\n@ref(a)$(x$"
 target "t": "Table 1" heading=false
@@ -2461,7 +2479,7 @@ target "e": "Equation 1" heading=false
 target "th": "Theorem 1" heading=false
 number @21: "(1)"
 number @312: "Theorem 1"
-footnote "2": 0 ""
+footnote "2": 0 "###"
 citation @7: "[?]"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -2482,20 +2500,17 @@ listed "l" @69..146 cited=false "@source(l, type=article, title=\"L\", authors=[
 target "c": "Figure 1" heading=false
 number @182: "1"
 number @193: "Figure 1"
-number @232: "1.0.1"
 anchor "a" -> Some(182)
 heading id @182: "a"
 outline 2 Some("1") "@a" @182 @185
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("@a") file Some("@a")
-Error @26..33: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Warning @34..35: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
+Error @26..33: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @71..78: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @104..111: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Error @112..113: the source `l` is declared already | Some("give each source its own id")
 Warning @112..113: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
 Error @185..192: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
-listed "l" @26..103 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
-listed "l" @104..181 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start", "the source `l` is declared already"]
+listed "l" @104..181 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
 
 === 154 "$x$$(x$text@ref(a)\n\n::: proof\nP\n:::\n\n\n\n::: proof\nP\n:::\n\n@source(k, type=book, title=\"K\", year=2000)\n[link](#a)### $(x$\n\n[^2]: #### \n\n$$\ny\n$$\n\n@source(k, type=book, title=\"K\", year=2000)\n Term\n: @cite(z)Ünï#### \n\n| a |\n|---|\n| 1 |\n\n[^2]Term\n: {#b}[link](#a)Ünï{#b}\n\n[^1]: $(x$# @ref(a)$x${#b}Term\n: \n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n[^1]\n@img(\"a.png\", caption=\"x\") {#c}\n"
 target "c": "Figure 1" heading=false
@@ -2503,7 +2518,7 @@ target "t": "Table 1" heading=false
 number @304: "Table 1"
 number @339: "Figure 1"
 footnote "1": 2 "(x# @ax{#b}Term"
-footnote "2": 1 ""
+footnote "2": 1 "####"
 citation @194: "[?]"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -2515,6 +2530,7 @@ Error @115..116: unclosed `(` | None
 Error @142..149: a source is declared at the document's start | Some("move it before every other block, after the front matter")
 Error @150..151: the source `k` is declared already | Some("give each source its own id")
 Warning @150..151: nothing cites the source `k` | Some("cite it with `@cite(k)`, or remove it")
+Error @186..191: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Warning @194..202: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @200..201: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @248..258: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
@@ -2527,7 +2543,7 @@ listed "k" @142..185 cited=false "@source(k, type=book, title=\"K\", year=2000)"
 target "e": "Equation 1" heading=false
 number @23: "(1)"
 footnote "1": 0 ""
-footnote "2": 0 "{#b}@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])"
+footnote "2": 0 "# {#b}@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])"
 citation @13: "[?]"
 citation @242: "[?]"
 citation @250: "[?], [?]"
@@ -2551,7 +2567,7 @@ Error @256..257: no source is declared as `k` | Some("declare it at the document
 Error @259..260: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 
 === 156 "---\nnumbering: true\n---\n@cite(k; l, page=\"3\")@cite(k; l, page=\"3\")$x$[^2]$x$\n\n[^1]: ## @ref(b)\n\n[^1]: @ref(c)Term\n: Ünï{#a}@ref(c)"
-footnote "1": 0 "@b"
+footnote "1": 0 "## @b"
 citation @24: "[?], [?]"
 citation @45: "[?], [?]"
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -2574,8 +2590,8 @@ target "th": "Theorem 1" heading=false
 number @9: "Theorem 1"
 number @36: "(1)"
 number @84: "(2)"
-footnote "1": 0 ""
-footnote "2": 0 "{#b}"
+footnote "1": 0 "- "
+footnote "2": 0 "- {#b}"
 citation @60: "[?], [?]"
 citation @241: "[?], [?]"
 anchor "--a" -> Some(98)
@@ -2635,7 +2651,7 @@ number @150: "Theorem 1"
 number @175: "1.0.1"
 number @194: "1.1"
 number @201: "Theorem 2"
-footnote "2": 1 ""
+footnote "2": 1 "-"
 citation @31: "[?]"
 citation @63: "[1]"
 citation @117: "[1]"
@@ -2732,7 +2748,7 @@ target "t": "Table 1" heading=false
 target "th": "Theorem 1" heading=false
 number @69: "Theorem 1"
 number @184: "Table 1"
-footnote "2": 0 ""
+footnote "2": 0 "-"
 citation @117: "[?]"
 citation @216: "[?]"
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -2757,13 +2773,14 @@ number @110: "Figure 1"
 number @247: "Figure 2"
 number @336: "Table 1"
 footnote "1": 2 ""
-footnote "2": 1 "@b"
+footnote "2": 1 "- @b"
 citation @25: "[?]"
 citation @54: "[1, p. 3], [?]"
 citation @75: "[?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @0..1: a quote line is `> ` and text | Some("remove the line: a quote is one paragraph")
 Error @13..17: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Warning @25..33: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @31..32: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
@@ -2804,7 +2821,7 @@ Error @241..242: unclosed `(` | None
 === 165 "---\nnumbering: true\n---\n\n\n$$\ny\n$$\n\n#### # \n\n::: proof\nP\n:::\n\n# \n\n[^1]: > "
 number @35: "0.0.0.1"
 number @61: "1"
-footnote "1": 0 ""
+footnote "1": 0 ">"
 anchor "" -> Some(35)
 anchor "-1" -> Some(61)
 heading id @61: "-1"
@@ -2844,7 +2861,7 @@ Error @26..30: `e` labels something else already | Some("give each label a name 
 === 168 "---\nnumbering: true\n---\nÜnï[^1]$x$#### \n\n[^2]: @ref(a)Ünï\n\n[^1]: - @ref(b)\n\n{#b}@cite(k){#a}{#a b}\n\n[^1]: [link](#a)- @references()\n@cite(k; l, page=\"3\")\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n@cite(k; l, page=\"3\")"
 target "t": "Table 1" heading=false
 number @159: "Table 1"
-footnote "1": 1 "@b"
+footnote "1": 1 "- @b"
 footnote "2": 0 "@aÜnï"
 citation @84: "[?]"
 citation @136: "[?], [?]"
@@ -2875,7 +2892,7 @@ number @138: "Table 1"
 number @169: "Figure 1"
 number @202: "Figure 2"
 footnote "1": 0 "link@b"
-footnote "2": 1 ""
+footnote "2": 1 "#"
 citation @128: "[?]"
 citation @246: "[?]"
 anchor "a---" -> Some(234)
@@ -2887,6 +2904,7 @@ Error @28..29: unclosed `(` | None
 Warning @37..42: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
 Error @43..56: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @56..63: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
+Error @93..110: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @94..101: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 Error @134..135: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @229..233: `c` labels something else already | Some("give each label a name of its own")
@@ -2924,8 +2942,7 @@ footnote "1": 0 "@c"
 citation @24: "[?]"
 citation @57: "[?]"
 citation @80: "[?]"
-citation @182: "[1, p. 3], [?]"
-entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
+citation @182: "[?], [?]"
 anchor "" -> Some(148)
 anchor "--creferences" -> Some(178)
 heading id @178: "--creferences"
@@ -2943,13 +2960,14 @@ Error @73..80: nothing is labeled `c` | Some("label what this refers to with `{#
 Error @86..87: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @104..117: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @188..189: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
+Error @191..192: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @209..216: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
 Error @216..227: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
-Error @239..246: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-listed "l" @239..316 cited=true "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
+Error @239..246: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @284..291: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 
 === 172 "### \n\n| a |\n|---|\n| 1 |\n\n#### $(x$### [^1]$x$[^1]\n\n[^1]: @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n\n$$\ny\n$$\n\n\n\n$$\ny\n$$\n\n[link](#a)@ref(a)@source(k, type=book, title=\"K\", year=2000)\nÜnï@ref(c)$x$Term\n: \n\n[^2]:  text[link](#text) @references()\n## \n@references()\n### "
-footnote "1": 1 ""
+footnote "1": 1 "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])"
 footnote "2": 0 "textlink @references()"
 anchor "" -> Some(0)
 anchor "-1" -> Some(281)
@@ -2965,15 +2983,14 @@ outline 3 None "" @299 @303
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @31..32: unclosed `(` | None
-Error @57..64: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Warning @65..66: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
+Error @57..64: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @102..109: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @157..167: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @167..174: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 Error @174..181: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Warning @242..247: nothing refers to the footnote `[^2]` | Some("refer to it with `[^2]`, or remove it")
 Error @253..266: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @267..278: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
-listed "l" @57..134 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
 
 === 173 "\n\n[^1]: @references()\nÜnï\n\n$$\ny\n$$\n\n@ref(b)[^2]@cite(k; l, page=\"3\")@cite(k) {#a}@cite(k)-  @source(k, type=book, title=\"K\", year=2000)\n$x$\n\n$$\ny\n$$\n\n\n\n$$\nx\n$$ {#e}\n\ntext### @references()\n\n\n::: theorem {#th}\nT\n:::\n\ntext@cite(k)## Term\n: @ref(b)$x$@ref(a)@ref(c)\n\n[^2]: @references()\n\n@img(\"a.png\", caption=\"x\") {#c}\n[^1]\n\n$$\ny\n$$\n\n\n\n::: proof\nP\n:::\n\n\n\n$$\ny\n$$\n\n"
 target "c": "Figure 1" heading=false
@@ -2982,14 +2999,16 @@ target "th": "Theorem 1" heading=false
 number @154: "(1)"
 number @192: "Theorem 1"
 number @286: "Figure 1"
-footnote "1": 2 ""
-footnote "2": 1 ""
+footnote "1": 2 "@references()"
+footnote "2": 1 "@references()"
 citation @49: "[?], [?]"
 citation @70: "[?]"
 citation @83: "[?]"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @8..19: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @38..45: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
+Warning @49..70: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @55..56: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @58..59: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @76..77: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
@@ -2998,7 +3017,7 @@ Error @94..101: `@source(…)` is a block of its own | Some("start a line with i
 Error @176..187: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @239..246: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 Error @249..256: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
-Error @271..284: the sources are listed already | Some("keep one `@references()`")
+Error @271..282: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 
 === 174 "---\nnumbering: true\n---\n@cite(k; l, page=\"3\")- Ünï@ref(b)@cite(k; l, page=\"3\")text\n\n[^1]: $(x$ \n\n| a |\n|---|\n| 1 |\n\n# [link](#text)@references()\n#### @cite(z)- ## Term\n: # ### @ref(b)\n\n::: theorem {#th}\nT\n:::\n\n\n@img(\"a.png\", caption=\"x\") {#c}\n[^2]{#a}@source(k, type=book, title=\"K\", year=2000)\n@cite(k; l, page=\"3\"){#b}"
 target "c": "Figure 1" heading=false
@@ -3063,7 +3082,7 @@ Error @136..140: `e` labels something else already | Some("give each label a nam
 Error @151..152: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Warning @166..171: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
 Error @182..186: `e` labels something else already | Some("give each label a name of its own")
-Error @204..217: the sources are listed already | Some("keep one `@references()`")
+Error @190..201: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @251..258: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
 Error @268..272: `e` labels something else already | Some("give each label a name of its own")
 Error @274..284: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
@@ -3114,8 +3133,10 @@ citation @27: "[?]"
 citation @116: "[?]"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Warning @27..35: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @33..34: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @38..45: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
+Error @102..113: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @122..123: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @126..133: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @171..178: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
@@ -3228,9 +3249,8 @@ number @210: "Table 1"
 number @294: "(1)"
 number @385: "(2)"
 footnote "1": 1 ""
-citation @316: "[1, p. 3], [?]"
-citation @362: "[1, p. 3], [?]"
-entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
+citation @316: "[?], [?]"
+citation @362: "[?], [?]"
 anchor "x" -> Some(175)
 heading id @175: "x"
 outline 2 None "x###" @175 @178
@@ -3238,19 +3258,23 @@ settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None w
 title Some("x###") file Some("x###")
 Error @18..22: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @41..54: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
-Error @97..104: a source is declared at the document's start | Some("move it before every other block, after the front matter")
+Error @97..104: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @142..149: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @196..200: `n` labels something else already | Some("give each label a name of its own")
 Error @196..200: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @240..247: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
+Error @308..347: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @309..316: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
 Warning @316..337: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @322..323: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
+Error @325..326: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @337..347: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @349..354: the footnote `[^1]` is written twice | Some("give each footnote an id of its own")
 Error @355..362: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 Error @368..369: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
+Error @371..372: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @393..397: `e` labels something else already | Some("give each label a name of its own")
-listed "l" @97..174 cited=true "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
+Error @399..404: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 
 === 183 "---\nnumbering: true\n---\nTerm\n: $x$\n\n[^1]: \n\n::: note {#n}\nN\n:::\n\n- $x$@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n@references()\n{#a b}"
 footnote "1": 0 ""
@@ -3406,11 +3430,10 @@ target "c": "Figure 1" heading=false
 target "th": "Theorem 1" heading=false
 number @66: "Figure 1"
 number @100: "Theorem 1"
-footnote "1": 0 "{#a}link{#a b}"
-citation @170: "[1, p. 3], [?]"
-citation @224: "[1, p. 3], [?]"
+footnote "1": 0 "## {#a}link{#a b}"
+citation @170: "[?], [?]"
+citation @224: "[?], [?]"
 citation @419: "[?]"
-entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
 anchor "" -> Some(125)
 anchor "-1" -> Some(207)
 anchor "b--xünï" -> Some(407)
@@ -3423,20 +3446,22 @@ settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None w
 title None file None
 Warning @2..7: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
 Error @15..25: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
-Error @25..31: `{#a b}` isn't a label | Some("a label is `{#name}`, the name letters, digits, `-`, `_`, `:` and `.`")
 Error @139..143: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
+Error @151..206: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @166..170: there is no footnote `[^2]` | Some("write it on a line of its own: `[^2]: …`")
 Warning @170..191: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @176..177: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
+Error @179..180: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @193..204: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @230..231: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
+Error @233..234: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @245..252: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
-Error @291..298: a source is declared at the document's start | Some("move it before every other block, after the front matter")
+Error @291..298: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @336..343: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @381..382: unclosed `(` | None
 Error @395..399: `n` labels something else already | Some("give each label a name of its own")
 Error @395..399: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @425..426: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
-listed "l" @291..368 cited=true "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
 
 === 191 "\n@img(\"a.png\", caption=\"x\") {#c}\n$(x$\n@img(\"a.png\", caption=\"x\") {#c}\n### @cite(k)Ünï\n\n::: theorem {#th}\nT\n:::\n\n \n\n[^1]: @cite(k)\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n@img(\"a.png\", caption=\"x\") {#c}\n\n\n[^2]: #### @references()\n\n\n[^1]: @ref(b)@ref(a)### {#a}# \n\n[^1]: \n@source(k, type=book, title=\"K\", year=2000)\n> \n\n::: proof\nP\n:::\n\n@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n\n| a |\n|---|\n| 1 |\n\n- \n{#b}@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\ntext@ref(c)\n\n::: proof\nP\n:::\n\n# #### "
 target "c": "Figure 1" heading=false
@@ -3448,7 +3473,7 @@ number @89: "Theorem 1"
 number @133: "Table 1"
 number @242: "Figure 3"
 footnote "1": 0 ""
-footnote "2": 0 "@references()"
+footnote "2": 0 "#### @references()"
 citation @74: "[1]"
 citation @123: "[1]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
@@ -3473,6 +3498,7 @@ Error @309..316: nothing is labeled `b` | Some("label what this refers to with `
 Error @316..323: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 Error @335..340: the footnote `[^1]` is written twice | Some("give each footnote an id of its own")
 Error @342..349: a source is declared at the document's start | Some("move it before every other block, after the front matter")
+Error @386..387: a quote line is `> ` and text | Some("remove the line: a quote is one paragraph")
 Error @407..414: a source is declared at the document's start | Some("move it before every other block, after the front matter")
 Error @415..416: the source `l` is declared already | Some("give each source its own id")
 Warning @415..416: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
@@ -3552,7 +3578,7 @@ target "e": "Equation 1" heading=false
 target "th": "Theorem 1" heading=false
 number @23: "(1)"
 number @39: "Theorem 1"
-footnote "1": 0 "@source(k, type=book, title=\"K\", year=2000)"
+footnote "1": 0 "#### @source(k, type=book, title=\"K\", year=2000)"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @66..73: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
@@ -3670,6 +3696,7 @@ Error @223..236: no heading is labeled or titled `#text` | Some("link to a headi
 Error @241..242: unclosed `(` | None
 Error @250..251: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @253..254: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
+Error @266..267: a quote line is `> ` and text | Some("remove the line: a quote is one paragraph")
 Error @307..308: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 
 === 203 "{#b} # > {#a}{#a b}\n\n\n\n$$\nx\n$$ {#e}\n\n\n$x$@cite(z)@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n$(x$$(x$# @ref(b)$(x$\n\n::: note {#n}\nN\n:::\n\n@ref(a)\n@img(\"a.png\", caption=\"x\") {#c}\ntext"
@@ -3734,6 +3761,7 @@ Error @39..46: `@source(…)` is a block of its own | Some("start a line with it
 Error @84..91: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @175..182: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 Error @182..189: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
+Error @194..195: a quote line is `> ` and text | Some("remove the line: a quote is one paragraph")
 
 === 206 "[^1]@cite(k)- @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n## @references()\n"
 citation @4: "[?]"
@@ -3764,6 +3792,7 @@ outline 3 Some("1") "" @292 @296
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @24..34: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
+Error @69..70: a quote line is `> ` and text | Some("remove the line: a quote is one paragraph")
 Error @114..115: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @116..123: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 Error @131..136: the footnote `[^2]` is written twice | Some("give each footnote an id of its own")
@@ -3785,16 +3814,19 @@ target "c": "Figure 1" heading=false
 number @91: "Figure 1"
 number @124: "Figure 2"
 number @159: "Figure 3"
-footnote "1": 0 ""
+footnote "1": 0 "@references()"
 citation @78: "[?]"
 citation @220: "[1, p. 3], [?]"
 entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Warning @78..86: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @84..85: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @151..155: `c` labels something else already | Some("give each label a name of its own")
+Error @156..157: a quote line is `> ` and text | Some("remove the line: a quote is one paragraph")
 Error @186..190: `c` labels something else already | Some("give each label a name of its own")
 Warning @193..198: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
+Error @199..210: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @213..220: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 Error @226..227: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @241..252: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
@@ -3893,7 +3925,7 @@ target "c": "Figure 1" heading=false
 target "t": "Table 1" heading=false
 number @274: "Table 1"
 number @336: "Figure 1"
-footnote "1": 1 "x#"
+footnote "1": 1 "# x#"
 citation @193: "[1], [?]"
 citation @214: "[1], [?]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
@@ -3941,6 +3973,7 @@ settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None w
 title None file None
 Error @16..26: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @26..33: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @81..82: a quote line is `> ` and text | Some("remove the line: a quote is one paragraph")
 Warning @119..127: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @125..126: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @127..131: there is no footnote `[^2]` | Some("write it on a line of its own: `[^2]: …`")
@@ -3981,7 +4014,6 @@ number @115: "1"
 number @122: "Table 3"
 number @154: "Table 4"
 number @202: "Figure 1"
-number @382: "2"
 footnote "2": 0 ""
 anchor "" -> Some(115)
 outline 4 Some("1") "" @115 @120
@@ -4081,8 +4113,7 @@ target "th": "Theorem 1" heading=false
 number @45: "1"
 number @199: "Theorem 1"
 footnote "2": 1 "Term"
-citation @54: "[1]"
-entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
+citation @54: "[?]"
 anchor "" -> Some(45)
 anchor "b" -> Some(45)
 heading id @45: "b"
@@ -4090,12 +4121,12 @@ outline 3 Some("1") "" @45 @53
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Warning @54..62: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
+Error @60..61: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @77..84: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @123..128: the footnote `[^2]` is written twice | Some("give each footnote an id of its own")
-Error @129..136: a source is declared at the document's start | Some("move it before every other block, after the front matter")
+Error @129..136: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @182..183: unclosed `(` | None
 Error @189..196: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
-listed "k" @129..172 cited=true "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start"]
 
 === 220 "@ref(a){#a}@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n@references()\n$(x$\n\n| a |\n|---|\n| 1 |\n\n\n@img(\"a.png\", caption=\"x\") {#c}\n#### \n\n::: note {#n}\nN\n:::\n\n@references()\n#### @ref(c)$x$\n@img(\"a.png\", caption=\"x\") {#c}\n@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n@img(\"a.png\", caption=\"x\") {#c}\n[link](#a)\n\nTerm\n: \n\n| a |\n|---|\n| 1 |\n\n@cite(z)@ref(a)text[^1]@cite(k; l, page=\"3\")[^1]$(x$@references()\n\n\n::: note {#n}\nN\n:::\n\n@cite(k; l, page=\"3\")"
 target "c": "Figure 1" heading=false
@@ -4145,7 +4176,7 @@ number @103: "Figure 1"
 number @138: "Figure 2"
 number @262: "Figure 3"
 footnote "1": 0 "{#a b}"
-footnote "2": 1 "{#a}{#a b}x"
+footnote "2": 1 "### {#a}{#a b}x"
 anchor "link-" -> Some(346)
 heading id @346: "link-"
 outline 3 None "link### ####" @346 @350
@@ -4157,6 +4188,7 @@ Error @165..169: `c` labels something else already | Some("give each label a nam
 Error @209..216: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 Error @249..253: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @289..293: `c` labels something else already | Some("give each label a name of its own")
+Error @294..338: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @295..302: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @350..360: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @375..380: the footnote `[^1]` is written twice | Some("give each footnote an id of its own")
@@ -4203,6 +4235,7 @@ heading id @123: "--"
 outline 4 None "## -" @123 @128
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("## -") file Some("## -")
+Error @0..82: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @5..12: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @50..57: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @142..146: there is no footnote `[^2]` | Some("write it on a line of its own: `[^2]: …`")
@@ -4279,22 +4312,24 @@ listed "l" @84..161 cited=false "@source(l, type=article, title=\"L\", authors=[
 === 227 "@cite(z)[link](#a)\n\n| a |\n|---|\n| 1 |\n\n> @references()\n@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n@source(k, type=book, title=\"K\", year=2000)\n#### ### \n\n| a |\n|---|\n| 1 |\n\n@cite(z)[link](#text){#b}\n\n[^2]: @references()\n\n\n::: note {#n}\nN\n:::\n\n[^2]\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n@ref(a)"
 target "t": "Table 1" heading=false
 number @283: "Table 1"
-footnote "2": 1 ""
+footnote "2": 1 "@references()"
 citation @0: "[?]"
 citation @207: "[?]"
 anchor "" -> Some(177)
 outline 4 None "###" @177 @182
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("###") file Some("###")
+Warning @0..8: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @6..7: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @8..18: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
+Error @41..52: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @55..62: a source is declared at the document's start | Some("move it before every other block, after the front matter")
 Warning @63..64: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
 Error @133..140: a source is declared at the document's start | Some("move it before every other block, after the front matter")
 Warning @141..142: nothing cites the source `k` | Some("cite it with `@cite(k)`, or remove it")
 Error @213..214: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @215..228: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
-Error @240..253: the sources are listed already | Some("keep one `@references()`")
+Error @240..251: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @265..269: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @313..320: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 listed "l" @55..132 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
@@ -4375,7 +4410,7 @@ target "t": "Table 1" heading=false
 number @263: "Figure 1"
 number @316: "Table 1"
 number @410: "Table 2"
-footnote "2": 1 ""
+footnote "2": 1 "@source(k, type=book, title=\"K\", year=2000)"
 citation @0: "[?]"
 citation @49: "[1]"
 citation @82: "[1], [?]"
@@ -4398,27 +4433,24 @@ Error @70..77: nothing is labeled `a` | Some("label what this refers to with `{#
 Error @91..92: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @117..121: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @152..162: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
-Error @170..177: a source is declared at the document's start | Some("move it before every other block, after the front matter")
+Error @170..177: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @214..221: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Error @222..223: the source `k` is declared already | Some("give each source its own id")
 Error @395..408: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @434..438: `t` labels something else already | Some("give each label a name of its own")
 Error @476..483: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @521..528: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @555..556: unclosed `(` | None
-listed "k" @170..213 cited=true "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start"]
-listed "k" @214..257 cited=true "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start", "the source `k` is declared already"]
+listed "k" @214..257 cited=true "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start"]
 
 === 231 "---\nnumbering: true\n---\n[link](#text)@references()\n\n\n::: note {#n}\nN\n:::\n\n\n\n::: theorem {#th}\nT\n:::\n\n\n\n[^2]: @source(k, type=book, title=\"K\", year=2000)\n$(x$\n\n[^2]: $(x$@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n$x$@ref(b)@ref(a)Term\n: \n\n::: note {#n}\nN\n:::\n\n\n\n$$\ny\n$$\n\n@ref(b)\n### {#a b} @cite(k; l, page=\"3\")## @cite(k; l, page=\"3\")# @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n@cite(z)@ref(c)## text\n\n[^2]: [^1]\n\n::: proof\nP\n:::\n\n{#b}\n\n::: proof\nP\n:::\n\n[^1][^1][^1]$(x$\n\n::: theorem {#th}\nT\n:::\n\n"
 target "th": "Theorem 1" heading=false
 number @76: "Theorem 1"
 number @313: "1"
 number @543: "Theorem 2"
-footnote "2": 0 ""
-citation @324: "[1], [?]"
-citation @348: "[1], [?]"
+footnote "2": 0 "@source(k, type=book, title=\"K\", year=2000)"
+citation @324: "[?], [?]"
+citation @348: "[?], [?]"
 citation @449: "[?]"
-entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
 anchor "a-b---sourcel-typearticle-titlel-authorspersongivena-familyb" -> Some(313)
 heading id @313: "a-b---sourcel-typearticle-titlel-authorspersongivena-familyb"
 outline 3 Some("1") "{#a b} ## # @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" @313 @317
@@ -4428,7 +4460,7 @@ Error @24..37: no heading is labeled or titled `#text` | Some("link to a heading
 Error @37..48: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @62..66: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Warning @103..108: nothing refers to the footnote `[^2]` | Some("refer to it with `[^2]`, or remove it")
-Error @109..116: a source is declared at the document's start | Some("move it before every other block, after the front matter")
+Error @109..116: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @154..155: unclosed `(` | None
 Error @159..164: the footnote `[^2]` is written twice | Some("give each footnote an id of its own")
 Error @166..167: unclosed `(` | None
@@ -4440,7 +4472,9 @@ Error @282..286: `n` labels something else already | Some("give each label a nam
 Error @282..286: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @305..312: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 Warning @324..345: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
+Error @330..331: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @333..334: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
+Error @354..355: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @357..358: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @371..378: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @416..423: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
@@ -4453,7 +4487,6 @@ Error @529..533: there is no footnote `[^1]` | Some("write it on a line of its o
 Error @533..537: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
 Error @538..539: unclosed `(` | None
 Error @555..560: `th` labels something else already | Some("give each label a name of its own")
-listed "k" @109..152 cited=true "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start"]
 
 === 232 "@ref(b)## ### > @cite(k)[^2][^2]@ref(c)### \n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\ntext#### {#b}@source(k, type=book, title=\"K\", year=2000)\n\n\n| a |\n|---|\n| 1 |\n\nÜnï@source(k, type=book, title=\"K\", year=2000)\n> @ref(b)[^2]#### ## text\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n\n\n$$\ny\n$$\n\n{#b}{#b}@cite(k; l, page=\"3\")[^1]### [^2]### #### - ## \n{#a b}@cite(z)\n\n$$\nx\n$$ {#e}\n\n"
 target "e": "Equation 1" heading=false
@@ -4501,7 +4534,7 @@ number @371: "0.1"
 number @425: "Table 1"
 number @455: "1"
 footnote "1": 0 "{#b}"
-footnote "2": 1 "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])"
+footnote "2": 1 "### @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])"
 citation @133: "[?]"
 citation @301: "[?]"
 citation @310: "[1], [2, p. 3]"
@@ -4611,6 +4644,7 @@ Error @9..16: nothing is labeled `a` | Some("label what this refers to with `{#a
 Error @29..33: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
 Error @34..35: unclosed `(` | None
 Error @48..52: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
+Error @93..100: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @132..139: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @177..184: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @221..225: `n` labels something else already | Some("give each label a name of its own")
@@ -4659,7 +4693,8 @@ title Some("Term") file Some("Term")
 Error @53..60: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 Error @60..70: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @70..77: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
-Error @111..124: the sources are listed already | Some("keep one `@references()`")
+Error @95..106: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
+Error @111..122: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @127..137: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @137..141: there is no footnote `[^2]` | Some("write it on a line of its own: `[^2]: …`")
 Error @179..183: there is no footnote `[^2]` | Some("write it on a line of its own: `[^2]: …`")
@@ -4713,6 +4748,7 @@ Error @117..121: a `note` block isn't numbered, so it can't be referred to | Som
 Error @130..131: unclosed `(` | None
 Error @156..160: `n` labels something else already | Some("give each label a name of its own")
 Error @156..160: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
+Error @204..231: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @215..216: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @217..224: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
 Error @227..228: unclosed `(` | None
@@ -4756,22 +4792,24 @@ number @54: "1"
 number @104: "(1)"
 number @279: "Figure 1"
 footnote "2": 1 "@c# "
-citation @31: "[1], [2, p. 3]"
-citation @79: "[1], [2, p. 3]"
-citation @118: "[1], [2, p. 3]"
+citation @31: "[1], [?]"
+citation @79: "[1], [?]"
+citation @118: "[1], [?]"
 entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
-entry "l" "[2]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
 anchor "" -> Some(54)
 outline 3 Some("1") "" @54 @58
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @24..31: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
-Error @155..162: a source is declared at the document's start | Some("move it before every other block, after the front matter")
+Error @40..41: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
+Error @88..89: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
+Error @127..128: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
+Error @155..162: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @200..207: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @233..240: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 Error @251..255: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @325..332: a source is declared at the document's start | Some("move it before every other block, after the front matter")
 Error @373..380: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
-listed "l" @155..232 cited=true "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
 listed "k" @325..368 cited=true "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start"]
 
 === 247 "\n\n$$\ny\n$$\n\n\n\n::: note {#n}\nN\n:::\n\n\n\n$$\ny\n$$\n\ntext\n\n| a |\n|---|\n| 1 |\n\n@ref(a)"
@@ -4822,6 +4860,7 @@ Error @0..7: nothing is labeled `c` | Some("label what this refers to with `{#c}
 Error @13..14: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @15..22: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
 Warning @24..29: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
+Error @93..94: a quote line is `> ` and text | Some("remove the line: a quote is one paragraph")
 Error @97..102: the footnote `[^1]` is written twice | Some("give each footnote an id of its own")
 Error @131..138: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 Error @138..145: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
@@ -4829,6 +4868,7 @@ Error @151..152: no source is declared as `k` | Some("declare it at the document
 Error @178..191: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Warning @198..203: nothing refers to the footnote `[^2]` | Some("refer to it with `[^2]`, or remove it")
 Error @225..226: unclosed `(` | None
+Error @229..230: a quote line is `> ` and text | Some("remove the line: a quote is one paragraph")
 
 === 251 "\n### @cite(k; l, page=\"3\")$(x$@ref(b)\n\n::: theorem {#th}\nT\n:::\n\n@ref(b)\n\n| a |\n|---|\n| 1 |\n\n @references()\n@cite(k)\n\n[^1]: [^1]@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n> [link](#a)@ref(c)Term\n: [link](#a)\n\n$$\ny\n$$\n\n@ref(b)@source(k, type=book, title=\"K\", year=2000)\n@ref(b)@cite(k)\n@img(\"a.png\", caption=\"x\") {#c}\n\n\n::: theorem {#th}\nT\n:::\n\n[^1]"
 target "c": "Figure 1" heading=false
@@ -4851,6 +4891,7 @@ Error @14..15: no source is declared as `l` | Some("declare it at the document's
 Error @27..28: unclosed `(` | None
 Error @30..37: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 Error @64..71: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
+Error @92..106: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @93..104: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @113..114: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @127..134: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
@@ -4881,7 +4922,7 @@ number @23: "Table 1"
 number @55: "(1)"
 number @127: "Table 2"
 number @211: "Theorem 1"
-footnote "1": 0 ""
+footnote "1": 0 "- @references()"
 footnote "2": 1 ""
 citation @160: "[?]"
 anchor "" -> Some(157)
@@ -4893,7 +4934,9 @@ settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None w
 title None file None
 Error @7..17: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Warning @99..104: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
+Error @107..118: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @151..155: `t` labels something else already | Some("give each label a name of its own")
+Warning @160..168: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @166..167: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @237..238: unclosed `(` | None
 Error @240..251: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
@@ -4916,7 +4959,6 @@ Error @14..15: no source is declared as `z` | Some("declare it at the document's
 === 255 "---\nnumbering: true\n---\n@cite(z){#b}@ref(b)Term\n: {#b}\n\nTerm\n: ### @cite(k)$x$\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n\n$$\nx\n$$ {#e}\n\n$(x$@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n\n[^1]: \n\n::: note {#n}\nN\n:::\n\n"
 target "e": "Equation 1" heading=false
 target "t": "Table 1" heading=false
-number @63: "0.0.1"
 number @80: "Table 1"
 number @190: "(1)"
 footnote "1": 0 ""
@@ -4964,13 +5006,14 @@ target "th": "Theorem 1" heading=false
 number @37: "Theorem 1"
 number @214: "1"
 footnote "1": 2 ""
-footnote "2": 1 "x{#b}### #  Ünï@ref(b)###"
+footnote "2": 1 "- x{#b}### #  Ünï@ref(b)###"
 citation @149: "[?], [?]"
 anchor "ba-bünïünï" -> Some(214)
 heading id @214: "ba-bünïünï"
 outline 1 Some("1") "{#b}{#a b}ÜnïÜnï" @214 @216
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("{#b}{#a b}ÜnïÜnï") file Some("{#b}{#a b}ÜnïÜnï")
+Error @24..25: a quote line is `> ` and text | Some("remove the line: a quote is one paragraph")
 Error @63..64: unclosed `(` | None
 Error @74..75: unclosed `(` | None
 Error @97..104: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
@@ -4992,6 +5035,7 @@ settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None w
 title None file None
 Error @46..50: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
 Error @78..82: `c` labels something else already | Some("give each label a name of its own")
+Error @83..106: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @84..91: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 Error @94..95: unclosed `(` | None
 Warning @110..115: nothing refers to the footnote `[^2]` | Some("refer to it with `[^2]`, or remove it")
@@ -5128,13 +5172,14 @@ Error @202..203: no source is declared as `z` | Some("declare it at the document
 Error @244..248: `t` labels something else already | Some("give each label a name of its own")
 Error @256..257: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @269..273: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
+Error @283..297: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @284..295: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @344..349: `th` labels something else already | Some("give each label a name of its own")
 
 === 265 "Term\n: ## > \n\n[^2]: {#a b}@cite(z)### [^1]{#a} # @source(k, type=book, title=\"K\", year=2000)\n$x$# \n$(x${#a}Ünï@source(k, type=book, title=\"K\", year=2000)\n\n\n[^1]: ### $x$[^1]\n\n[^1]: [^2]text\n\n::: note {#n}\nN\n:::\n\n@cite(k; l, page=\"3\") @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n\n| a |\n|---|\n| 1 |\n\n\n@img(\"a.png\", caption=\"x\") {#c}\n- @ref(a)\n#### "
 target "c": "Figure 1" heading=false
 number @336: "Figure 1"
-footnote "1": 0 "x"
+footnote "1": 0 "### x"
 footnote "2": 0 "{#a b}### {#a} # @source(k, type=book, title=\"K\", year=2000)"
 citation @26: "[?]"
 citation @214: "[?], [?]"
@@ -5173,6 +5218,7 @@ Error @6..7: no source is declared as `z` | Some("declare it at the document's s
 Error @43..53: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @64..65: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @110..114: `c` labels something else already | Some("give each label a name of its own")
+Error @175..183: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @176..183: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 
 === 267 "---\nnumbering: true\n---\n{#b}@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n\n\n\n[^1]: \n\n$$\nx\n$$ {#e}\n\n@ref(a)\n\n\n\n::: note {#n}\nN\n:::\n\n"
@@ -5191,6 +5237,7 @@ Error @151..155: a `note` block isn't numbered, so it can't be referred to | Som
 footnote "1": 0 "(x{#b}"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @0..16: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @3..14: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Warning @19..24: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
 Error @26..27: unclosed `(` | None
@@ -5221,6 +5268,7 @@ Error @255..262: there is no command `@person` | Some("text holds `@ref(label)` 
 Error @291..292: unclosed `(` | None
 Error @294..305: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @308..312: there is no footnote `[^2]` | Some("write it on a line of its own: `[^2]: …`")
+Error @348..353: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @396..400: `c` labels something else already | Some("give each label a name of its own")
 Error @401..408: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 Error @419..423: `n` labels something else already | Some("give each label a name of its own")
@@ -5242,7 +5290,7 @@ number @76: "Figure 1"
 number @196: "Theorem 1"
 number @430: "1"
 footnote "1": 1 ""
-footnote "2": 0 ""
+footnote "2": 0 "###"
 citation @67: "[?]"
 citation @266: "[1], [2, p. 3]"
 citation @287: "[1]"
@@ -5516,6 +5564,7 @@ Error @99..106: nothing is labeled `c` | Some("label what this refers to with `{
 Error @106..113: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @151..158: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
 Error @173..183: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
+Error @189..221: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Warning @203..211: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @209..210: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @219..220: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
@@ -5538,7 +5587,7 @@ Error @26..27: no source is declared as `l` | Some("declare it at the document's
 Error @44..45: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 
 === 287 "$x$[link](#a)# @ref(c)\n\n[^2]: - @cite(k; l, page=\"3\")\n\n[^2]: [^1]$x$@cite(z)text{#a}### \n{#a b}\n\n| a |\n|---|\n| 1 |\n\n"
-footnote "2": 0 ""
+footnote "2": 0 "- "
 citation @32: "[?], [?]"
 citation @68: "[?]"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -5730,7 +5779,7 @@ target "th": "Theorem 1" heading=false
 number @33: "(1)"
 number @88: "Table 1"
 number @138: "Theorem 1"
-footnote "2": 1 "x> @b"
+footnote "2": 1 "## x> @b"
 citation @23: "[?]"
 citation @128: "[?]"
 citation @283: "[?]"
@@ -5778,6 +5827,7 @@ Error @60..61: no source is declared as `k` | Some("declare it at the document's
 Error @75..85: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @106..119: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @146..153: a source is declared at the document's start | Some("move it before every other block, after the front matter")
+Error @224..225: a quote line is `> ` and text | Some("remove the line: a quote is one paragraph")
 Warning @233..238: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
 Error @250..254: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @268..269: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
@@ -5856,6 +5906,7 @@ heading id @222: "link"
 outline 1 None "link" @222 @224
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("link") file Some("link")
+Error @0..27: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @7..14: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 Error @14..27: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @72..79: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
@@ -5920,22 +5971,21 @@ Error @14..15: no source is declared as `l` | Some("declare it at the document's
 === 302 "@cite(k)\n\n::: proof\nP\n:::\n\n\n\n::: proof\nP\n:::\n\n[^2]Term\n: \n\n$$\nx\n$$ {#e}\n\n> {#a}####  [link](#a){#a b}\n\n::: note {#n}\nN\n:::\n\n\n\n### \n\n@ref(c)\n\n[^2]: @source(k, type=book, title=\"K\", year=2000)\n- @cite(z){#a}> - @ref(c)text{#a}\n"
 target "e": "Equation 1" heading=false
 number @59: "(1)"
-footnote "2": 1 ""
-citation @0: "[1]"
+footnote "2": 1 "@source(k, type=book, title=\"K\", year=2000)"
+citation @0: "[?]"
 citation @193: "[?]"
-entry "k" "[1]": [Inline { kind: Emph([Inline { kind: Text("K"), span: 0..0 }]), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("2000"), span: 0..0 }, Inline { kind: Text("."), span: 0..0 }]
 anchor "" -> Some(126)
 outline 3 None "" @126 @130
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Warning @0..8: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
+Error @6..7: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @85..95: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @112..116: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @132..139: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
-Error @147..154: a source is declared at the document's start | Some("move it before every other block, after the front matter")
+Error @147..154: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @199..200: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @209..216: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
-listed "k" @147..190 cited=true "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start"]
 
 === 303 "---\nnumbering: true\n---\n\n\n$$\ny\n$$\n\n\n\n$$\ny\n$$\n\n\n@img(\"a.png\", caption=\"x\") {#c}\n[link](#text)> \n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n@cite(k; l, page=\"3\") @cite(k){#b}@ref(c)\n\n::: proof\nP\n:::\n\n## ## text\n\n$$\nx\n$$ {#e}\n\n\n\n::: proof\nP\n:::\n\n@ref(c)@cite(k)> "
 target "c": "Figure 1" heading=false
@@ -6140,13 +6190,14 @@ number @101: "Table 1"
 number @135: "1"
 number @139: "Figure 1"
 number @204: "Table 2"
-footnote "1": 1 "(xx@source(k, type=book, title=\"K\", year=2000)"
+footnote "1": 1 "### (xx@source(k, type=book, title=\"K\", year=2000)"
 anchor "" -> Some(135)
 outline 2 Some("1") "" @135 @138
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @42..43: unclosed `(` | None
 Error @48..55: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @92..98: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @171..178: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 Error @189..202: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @228..232: `t` labels something else already | Some("give each label a name of its own")
@@ -6205,6 +6256,7 @@ Error @33..34: no source is declared as `l` | Some("declare it at the document's
 Error @56..63: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
 Error @77..81: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @92..103: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
+Error @115..193: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @116..123: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @161..168: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @200..213: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
@@ -6299,7 +6351,7 @@ number @185: "(1)"
 number @302: "Theorem 3"
 number @327: "1"
 number @336: "Figure 1"
-footnote "1": 1 ""
+footnote "1": 1 "# {#a}"
 footnote "2": 0 ""
 citation @230: "[?]"
 citation @242: "[?]"
@@ -6343,7 +6395,7 @@ Error @111..121: no heading is labeled or titled `#a` | Some("link to a heading'
 target "e": "Equation 1" heading=false
 number @79: "(1)"
 footnote "1": 0 ""
-footnote "2": 0 ""
+footnote "2": 0 "### {#a}"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @22..23: unclosed `(` | None
@@ -6414,7 +6466,7 @@ listed "l" @365..442 cited=true "@source(l, type=article, title=\"L\", authors=[
 === 326 " \n\n[^2]: \n\n[^2]: \n\n$$\ny\n$$\n\n@ref(c){#b}\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n\n\n[^1]: @source(k, type=book, title=\"K\", year=2000)\n"
 target "t": "Table 1" heading=false
 number @41: "Table 1"
-footnote "1": 0 ""
+footnote "1": 0 "@source(k, type=book, title=\"K\", year=2000)"
 footnote "2": 0 ""
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
@@ -6422,9 +6474,7 @@ Warning @3..8: nothing refers to the footnote `[^2]` | Some("refer to it with `[
 Error @11..16: the footnote `[^2]` is written twice | Some("give each footnote an id of its own")
 Error @28..35: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
 Warning @73..78: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
-Error @79..86: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Warning @87..88: nothing cites the source `k` | Some("cite it with `@cite(k)`, or remove it")
-listed "k" @79..122 cited=false "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start"]
+Error @79..86: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 
 === 327 "---\nnumbering: true\n---\n{#a b}@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n{#a}$x$"
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -6436,23 +6486,21 @@ Error @75..82: there is no command `@person` | Some("text holds `@ref(label)` an
 target "c": "Figure 1" heading=false
 number @141: "Figure 1"
 number @185: "Figure 2"
-footnote "1": 1 ""
+footnote "1": 1 "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])"
 citation @5: "[?]"
 citation @106: "[?]"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Warning @5..13: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @11..12: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
-Error @28..35: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Warning @36..37: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
+Error @28..35: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @73..80: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @112..113: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @118..128: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @130..140: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @212..216: `c` labels something else already | Some("give each label a name of its own")
-listed "l" @28..105 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
 
 === 329 "$(x$Ünï## @source(k, type=book, title=\"K\", year=2000)\n@ref(b)\n\n$$\nx\n$$ {#e}\n\n[^2]\n\n::: proof\nP\n:::\n\n#### \n\n$$\ny\n$$\n\n\n\n::: proof\nP\n:::\n\n\n\n[^2]: [link](#a)@references()\n@cite(k)[^1]$(x$@ref(c)\n\n### \n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n[link](#text)[^2]> -  ### ### \n\n| a |\n|---|\n| 1 |\n\n@ref(a)@cite(z){#b}\n\n::: theorem {#th}\nT\n:::\n\n- ## {#b}\n "
-target "b": "" heading=true
 target "e": "Equation 1" heading=false
 target "t": "Table 1" heading=false
 target "th": "Theorem 1" heading=false
@@ -6471,6 +6519,7 @@ settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None w
 title None file None
 Error @1..2: unclosed `(` | None
 Error @12..19: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @56..63: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
 Error @145..155: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @155..166: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Warning @169..177: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
@@ -6488,7 +6537,7 @@ target "th": "Theorem 1" heading=false
 number @166: "Table 1"
 number @244: "Theorem 1"
 number @305: "Theorem 2"
-footnote "1": 0 ""
+footnote "1": 0 "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])"
 footnote "2": 0 "text@ref(a)"
 citation @45: "[?]"
 citation @275: "[?]"
@@ -6505,11 +6554,9 @@ Error @293..303: no heading is labeled or titled `#a` | Some("link to a heading'
 Error @317..322: `th` labels something else already | Some("give each label a name of its own")
 Error @338..339: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Warning @362..367: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
-Error @368..375: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Error @376..377: the source `l` is declared already | Some("give each source its own id")
-Warning @376..377: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
+Error @368..375: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @413..420: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 listed "l" @86..163 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
-listed "l" @368..445 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start", "the source `l` is declared already"]
 
 === 331 "\n\n> [^2]\n@img(\"a.png\", caption=\"x\") {#c}\n[^1]# @references()\n$x${#a b}[^2]@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n@ref(a)[^1]@source(k, type=book, title=\"K\", year=2000)\n@cite(k)\n\n::: proof\nP\n:::\n\n\n\n\n\n::: note {#n}\nN\n:::\n\n"
 target "c": "Figure 1" heading=false
@@ -6593,33 +6640,36 @@ title None file None
 target "e": "Equation 1" heading=false
 number @47: "(1)"
 number @148: "(2)"
-footnote "2": 0 ""
-citation @61: "[1, p. 3], [?]"
-citation @82: "[1, p. 3], [?]"
+footnote "2": 0 "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])"
+citation @61: "[?], [?]"
+citation @82: "[?], [?]"
 citation @133: "[?]"
-citation @258: "[1, p. 3], [?]"
-citation @306: "[1, p. 3], [?]"
+citation @258: "[?], [?]"
+citation @306: "[?], [?]"
 citation @327: "[?]"
-entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @10..21: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @25..38: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Warning @61..82: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @67..68: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
+Error @70..71: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @88..89: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
+Error @91..92: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @123..124: unclosed `(` | None
 Error @126..133: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
 Error @139..140: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @156..160: `e` labels something else already | Some("give each label a name of its own")
 Warning @164..169: nothing refers to the footnote `[^2]` | Some("refer to it with `[^2]`, or remove it")
-Error @170..177: a source is declared at the document's start | Some("move it before every other block, after the front matter")
+Error @170..177: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @215..222: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @248..258: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @264..265: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
+Error @267..268: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @300..305: the footnote `[^2]` is written twice | Some("give each footnote an id of its own")
 Error @312..313: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
+Error @315..316: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Error @333..334: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
-listed "l" @170..247 cited=true "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
 
 === 336 "---\nnumbering: true\n---\n#### \n@img(\"a.png\", caption=\"x\") {#c}\n\n\n\n::: theorem {#th}\nT\n:::\n\n\n\n::: theorem {#th}\nT\n:::\n\n{#b}\nÜnï{#b}> Term\n: ## "
 target "c": "Figure 1" heading=false
@@ -6637,7 +6687,7 @@ Error @104..109: `th` labels something else already | Some("give each label a na
 === 337 "### \n\n$$\ny\n$$\n\n@ref(b)### Term\n: [link](#a)[link](#text)\n\n$$\ny\n$$\n\n{#a b}@source(k, type=book, title=\"K\", year=2000)\nÜnï[^1]{#b}[link](#text)## $x$@cite(z)@references()\n[^1]\n\n$$\nx\n$$ {#e}\n\n@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n@cite(z)\n\n[^1]: @references()\nÜnï@ref(c)@ref(a)"
 target "e": "Equation 1" heading=false
 number @177: "(1)"
-footnote "1": 1 ""
+footnote "1": 1 "@references()"
 citation @149: "[?]"
 citation @269: "[?]"
 anchor "" -> Some(0)
@@ -6649,11 +6699,13 @@ Error @33..43: no heading is labeled or titled `#a` | Some("link to a heading's 
 Error @43..56: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @73..80: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @130..143: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
+Warning @149..157: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @155..156: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @157..168: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @191..198: a source is declared at the document's start | Some("move it before every other block, after the front matter")
 Warning @199..200: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
 Error @275..276: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
+Error @285..296: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @311..318: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 listed "l" @191..268 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
 
@@ -6684,14 +6736,12 @@ settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None wo
 title Some("link") file Some("link")
 Error @24..28: there is no footnote `[^2]` | Some("write it on a line of its own: `[^2]: …`")
 Error @49..59: no heading is labeled or titled `#a` | Some("link to a heading's label, or to its title written as the outline shows it")
-Error @88..95: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Warning @96..97: nothing cites the source `k` | Some("cite it with `@cite(k)`, or remove it")
+Error @88..95: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @146..159: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
 Error @169..173: `e` labels something else already | Some("give each label a name of its own")
 Error @175..182: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 Error @231..236: `th` labels something else already | Some("give each label a name of its own")
 Error @258..263: `th` labels something else already | Some("give each label a name of its own")
-listed "k" @88..131 cited=false "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start"]
 
 === 340 "\n\n$$\nx\n$$ {#e}\n\n\n@img(\"a.png\", caption=\"x\") {#c}\n@cite(k; l, page=\"3\")\n\n::: theorem {#th}\nT\n:::\n\n$x$> [^1]@source(k, type=book, title=\"K\", year=2000)\n{#a}# [link](#a)@references()\n####   text@cite(z)@source(k, type=book, title=\"K\", year=2000)\n\n\n$$\nx\n$$ {#e}\n\n\n\n[^2]: "
 target "c": "Figure 1" heading=false
@@ -6744,11 +6794,10 @@ number @215: "Table 1"
 citation @136: "[?]"
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-Error @58..65: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Warning @66..67: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
+Error @58..65: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @103..110: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @142..143: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @167..180: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
-listed "l" @58..135 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
 
 === 343 "\n\n$$\nx\n$$ {#e}\n\n[^2]# \n\n[^2]: $(x$\n\n::: theorem {#th}\nT\n:::\n\n\n\n\n::: proof\nP\n:::\n\n\n\n| a |\n|---|\n| 1 |\n\n[^1][^2]{#a}\n\n::: proof\nP\n:::\n\n[link](#a)text\n\n| a |\n|---|\n| 1 |\n\n@ref(b)Term\n: \n\n[^1]: $x$@cite(k; l, page=\"3\")"
 target "e": "Equation 1" heading=false
@@ -6785,12 +6834,12 @@ outline 4 None "textÜnï{#a}@source(l, type=article, title=\"L\", authors=[@per
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some(">") file None
 Error @4..8: there is no footnote `[^2]` | Some("write it on a line of its own: `[^2]: …`")
-Error @33..40: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Warning @41..42: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
+Error @33..40: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @78..85: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
+Error @111..189: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @112..119: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @157..164: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @223..230: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Error @231..232: the source `l` is declared already | Some("give each source its own id")
 Warning @231..232: nothing cites the source `l` | Some("cite it with `@cite(l)`, or remove it")
 Error @371..375: `c` labels something else already | Some("give each label a name of its own")
 Error @385..389: there is no footnote `[^2]` | Some("write it on a line of its own: `[^2]: …`")
@@ -6803,8 +6852,7 @@ Error @517..518: no source is declared as `z` | Some("declare it at the document
 Error @547..551: `c` labels something else already | Some("give each label a name of its own")
 Error @552..559: a source is declared at the document's start | Some("move it before every other block, after the front matter")
 Warning @560..561: nothing cites the source `k` | Some("cite it with `@cite(k)`, or remove it")
-listed "l" @33..110 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
-listed "l" @223..300 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start", "the source `l` is declared already"]
+listed "l" @223..300 cited=false "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
 listed "k" @552..595 cited=false "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start"]
 
 === 345 "---\nnumbering: true\n---\n{#a}@ref(a)### "
@@ -6814,21 +6862,22 @@ Error @28..35: nothing is labeled `a` | Some("label what this refers to with `{#
 
 === 346 "\n\n[^1]: {#a}\n\n\n$$\ny\n$$\n\n{#a b}@ref(c)[^1]@cite(z)## @source(k, type=book, title=\"K\", year=2000)\n\n\n[^2]: @references()\n\n@cite(z)@references()\n@ref(a)# $x$"
 footnote "1": 1 "{#a}"
-footnote "2": 0 ""
+footnote "2": 0 "@references()"
 citation @41: "[?]"
 citation @119: "[?]"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @30..37: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
+Warning @41..49: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @47..48: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @52..59: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Warning @98..103: nothing refers to the footnote `[^2]` | Some("refer to it with `[^2]`, or remove it")
+Error @104..115: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @125..126: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @127..138: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
 Error @141..148: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 
 === 347 "@cite(z)## @cite(k)\n\n$$\nx\n$$ {#e}\n\nÜnï\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n {#a b}@cite(k)\n\n[^1]: \n\n\n$$\ny\n$$\n\n\n\n::: note {#n}\nN\n:::\n\n\n\n| a |\n|---|\n| 1 |\n\n@references()\n> ## {#a}\n\n$$\nx\n$$ {#e}\n\n$x$@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n#### \n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n## ### \n\n[^1]: \n@img(\"a.png\", caption=\"x\") {#c}\n\n\n::: proof\nP\n:::\n\n# \n\n::: theorem {#th}\nT\n:::\n\n\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n\n@img(\"a.png\", caption=\"x\") {#c}\n$x${#a b}"
-target "a": "" heading=true
 target "c": "Figure 1" heading=false
 target "e": "Equation 1" heading=false
 target "t": "Table 1" heading=false
@@ -6857,6 +6906,7 @@ settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None w
 title None file None
 Error @6..7: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @17..18: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
+Error @72..87: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @85..86: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Warning @89..94: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
 Error @118..122: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
@@ -7065,6 +7115,7 @@ Error @77..84: `@source(…)` is a block of its own | Some("start a line with it
 Error @132..136: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
 Error @150..157: nothing is labeled `c` | Some("label what this refers to with `{#c}`")
 Error @162..173: `@references()` is a block of its own | Some("write `@references()` on a line of its own, where the list goes")
+Error @224..268: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @225..232: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @310..314: `e` labels something else already | Some("give each label a name of its own")
 Error @316..323: nothing is labeled `b` | Some("label what this refers to with `{#b}`")
@@ -7086,14 +7137,12 @@ title None file None
 Warning @10..15: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
 
 === 357 "---\nnumbering: true\n---\n$x${#b}## \n\n[^2]: \n\n[^1]: @source(k, type=book, title=\"K\", year=2000)\n[^2]"
-footnote "1": 0 ""
+footnote "1": 0 "@source(k, type=book, title=\"K\", year=2000)"
 footnote "2": 1 ""
 settings toc=false numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Warning @44..49: nothing refers to the footnote `[^1]` | Some("refer to it with `[^1]`, or remove it")
-Error @50..57: a source is declared at the document's start | Some("move it before every other block, after the front matter")
-Warning @58..59: nothing cites the source `k` | Some("cite it with `@cite(k)`, or remove it")
-listed "k" @50..93 cited=false "@source(k, type=book, title=\"K\", year=2000)" "K, 2000." ["a source is declared at the document's start"]
+Error @50..57: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 
 === 358 "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n@references()\n\n@img(\"a.png\", caption=\"x\") {#c}\n\n\n| a |\n|---|\n| 1 |\n: Cap {#t}\n\n\n\n::: theorem {#th}\nT\n:::\n\n $x$@cite(k; l, page=\"3\")@cite(z){#a b}{#a} [link](#text)\n@img(\"a.png\", caption=\"x\") {#c}\n\n\n::: proof\nP\n:::\n\nÜnï## [link](#text)\n\n::: theorem {#th}\nT\n:::\n\n[^1]@references()\n#### [link](#text)"
 target "c": "Figure 1" heading=false
@@ -7112,6 +7161,7 @@ heading id @359: "link"
 outline 4 None "link" @359 @364
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("link") file Some("link")
+Error @184..241: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @194..195: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
 Error @215..216: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @228..241: no heading is labeled or titled `#text` | Some("link to a heading's label, or to its title written as the outline shows it")
@@ -7126,24 +7176,24 @@ listed "l" @0..77 cited=true "@source(l, type=article, title=\"L\", authors=[@pe
 === 359 "{#b}[^1]### @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n@cite(k; l, page=\"3\"){#a}\n\n[^2]: [^1]\n@img(\"a.png\", caption=\"x\") {#c}\n@ref(a){#a}\n\n$$\ny\n$$\n\n@cite(z) Term\n: #### $(x$\n\n[^1]: @source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])\n{#b}\n\n[^1]: {#a b}\n\n$$\ny\n$$\n\n$x${#a b}{#b}{#b} > "
 target "c": "Figure 1" heading=false
 number @128: "Figure 1"
-footnote "1": 1 ""
+footnote "1": 1 "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])"
 footnote "2": 0 ""
-citation @90: "[1, p. 3], [?]"
+citation @90: "[?], [?]"
 citation @182: "[?]"
-entry "l" "[1]": [Inline { kind: Text("A. B"), span: 0..0 }, Inline { kind: Text(", "), span: 0..0 }, Inline { kind: Text("“"), span: 0..0 }, Inline { kind: Text("L"), span: 0..0 }, Inline { kind: Text(".”"), span: 0..0 }]
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @12..19: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
 Error @57..64: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Warning @90..111: the cited sources are listed nowhere | Some("write `@references()` on a line of its own, where the list goes")
 Error @96..97: no source is declared as `k` | Some("declare it at the document's start: `@source(k, type=book, title=\"…\")`")
+Error @99..100: no source is declared as `l` | Some("declare it at the document's start: `@source(l, type=book, title=\"…\")`")
 Warning @117..122: nothing refers to the footnote `[^2]` | Some("refer to it with `[^2]`, or remove it")
 Error @160..167: nothing is labeled `a` | Some("label what this refers to with `{#a}`")
 Error @188..189: no source is declared as `z` | Some("declare it at the document's start: `@source(z, type=book, title=\"…\")`")
 Error @204..205: unclosed `(` | None
-Error @215..222: a source is declared at the document's start | Some("move it before every other block, after the front matter")
+Error @215..222: `@source(…)` is a block of its own | Some("start a line with it, at the document's start")
+Error @260..267: there is no command `@person` | Some("text holds `@ref(label)` and `@cite(source)`; write `\\@` for an at sign")
 Error @299..304: the footnote `[^1]` is written twice | Some("give each footnote an id of its own")
-listed "l" @215..292 cited=true "@source(l, type=article, title=\"L\", authors=[@person(given=\"A\", family=\"B\")])" "A. B, “L.”" ["a source is declared at the document's start"]
 
 === 360 "{red}[^1]: :<ul>\n{/}::: note\n_<a href=\"u\">*\t{#fig-x}:<table>\n:tada:[## é\\frac{a}{b}é:tada:"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -7184,12 +7234,12 @@ Error @39..43: there is no footnote `[^1]` | Some("write it on a line of its own
 === 367 "</summary>\n{width=50%}</a>^<https://a.b></b><<b><!-- >[</div>\n\\<details>\n\"<td rowspan=3></pre>\n`a"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @95..96: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
 
 === 368 "{#fig-x}🎉&#x1F600;<dd>](#top)>`1. [^1]&#x1F600;@fig-x{/}^> [!NOTE]\n    </pre>\n<br><!--</small>1. "
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-Error @37..41: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
-Error @50..56: `@fig-x` isn't a command | Some("refer to a label with `@ref(fig-x)`; write `\\@` for an at sign")
+Error @33..34: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
 
 === 369 "<span><tr><td colspan=2></p>*\\frac{a}{b}\\[<table>\n</div>\n| a | b |\n|---|---|\n^\\frac{a}{b}<p align=\"center\"></b><ul>\n</h1>\n</div>\n_\n</font>"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -7204,6 +7254,8 @@ Error @75..79: `@img(…)` is a block of its own | Some("start a line with it, w
 === 371 "]```rust\n{red}`[~~<details>\n==&#x1F600;</kbd>:{width=50%}<kbd>    \u{200b}| a | b |\n|---|---|\n@fig-x## {/}]("
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @1..4: this code isn't closed on its line | Some("close it with `````, or write `\\`` for each backtick")
+Error @14..15: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
 Error @89..95: `@fig-x` isn't a command | Some("refer to a label with `@ref(fig-x)`; write `\\@` for an at sign")
 
 === 372 "~~<dt>#<tr><td colspan=2></a>:tada:&amp&#x1F600;<code>*<a name=\"top\"></a><br></summary>\n~~\u{200b}***:é("
@@ -7213,7 +7265,7 @@ title None file None
 === 373 ":::</b><small>](&amp;<a href=\"u\">:tada:</h1>\n\t ---\ntitle: x\n---\n---\ntitle: x\n---\n|](#top)<b><pre>(</a><td rowspan=3></b>"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-Error @0..44: there is no `::: </b><small>](&amp;<a` block | Some("the blocks are note, tip, warning, important, caution, details, theorem, lemma, definition, proof, example")
+Error @0..44: `:::</b><small>](&amp;<a href="u">:tada:</h1>` opens no block | Some("write `::: </b><small>](&amp;<a`")
 
 === 374 ")</b>wordTerm\n: <kbd><!--[^1]- _**|- word{width=50%}_<a href=\"u\"></font><li><pre><!--"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -7248,6 +7300,7 @@ Error @32..38: `@fig-x` isn't a command | Some("refer to a label with `@ref(fig-
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @41..43: display math is `$$` on a line of its own | Some("write `\\$` for each dollar sign")
+Error @43..44: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
 Error @69..71: display math is `$$` on a line of its own | Some("write `\\$` for each dollar sign")
 Error @81..83: display math is `$$` on a line of its own | Some("write `\\$` for each dollar sign")
 Error @85..86: this `$` opens a formula that isn't closed on its line | Some("close it with `$`, or write `\\$` for a dollar sign")
@@ -7255,6 +7308,8 @@ Error @85..86: this `$` opens a formula that isn't closed on its line | Some("cl
 === 381 "    <span style=\"color:red\"><ul>\n--->> [!NOTE]\n}# <code>   <div align=\"right\">\n<div align=\"right\">\n`:::&nbsp;{/}&nbsp;<tr><td colspan=2>[!WARNING]"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @0..32: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
+Error @99..100: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
 
 === 382 "é> [!NOTE]\n> [!TIP] t\n$$ </small>&nbsp;@img(\"</dl>\n\n<code>:a</td><th>}<ul>\n---\ntitle: x\n---\n[TOC]><span style=\"color:red\">"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -7271,10 +7326,12 @@ Error @63..69: `@fig-x` isn't a command | Some("refer to a label with `@ref(fig-
 === 384 "<b>--><table>\n<b>)`</dl>\n\u{200b}</details>\n<code></a>- [ ] ]([  <dt><\r\n<div align=\"right\">\n<font color=blue>"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @18..19: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
 
 === 385 " [TOC]{width=50%}word{/}日本<font color=blue>@img(\"</b></ol>\n    ~~}<span>==</a>&amp;**<a href=\"u\"><img src="
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @0..62: a line starting with a space continues a paragraph | Some("remove the spaces starting it: blocks don't nest")
 Error @47..51: `@img(…)` is a block of its own | Some("start a line with it, where the figure goes")
 
 === 386 "</dl>\n🎉|<a name=\"top\"></a></div>\n==&#x1F600;<dl><table>\n-->- - ::: note\n&amp&#x1F600;</kbd><summary>~~> <"
@@ -7289,6 +7346,10 @@ Error @13..14: this `$` opens a formula that isn't closed on its line | Some("cl
 === 388 "{/}--></dl>\n<dd>word```{red}\n}-->[!WARNING]<ul>\n#`| a | b |\n|---|---|\n```{#fig-x}<span style=\"color:red\">Term\n: ^"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @20..23: this code isn't closed on its line | Some("close it with `````, or write `\\`` for each backtick")
+Error @49..50: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
+Error @70..109: this code block isn't closed | Some("end it with ````` on a line of its own")
+Error @73..109: a code block's language is one word, right after the backticks | Some("write ```` ```lang ````")
 
 === 389 "---&#x1F600;<table>\n:tada:<a href=\"u\">\r\n:tada:</td><th>(#</summary>\n🎉^)</b>~~</details>\n<dd>&amp[TOC]"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -7297,6 +7358,9 @@ title None file None
 === 390 "{#fig-x}</font>```rust\n</kbd>_</tr>\n```<td rowspan=3><a href=\"u\">日本</small>> [!TIP] t\n</code><dd></summary>\n\\frac{a}{b}<summary>é</details>\n<!--"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @15..18: this code isn't closed on its line | Some("close it with `````, or write `\\`` for each backtick")
+Error @36..89: this code block isn't closed | Some("end it with ````` on a line of its own")
+Error @39..89: a code block's language is one word, right after the backticks | Some("write ```` ```lang ````")
 
 === 391 "<h1 align=\"center\">[x]: http://a</span>{width=50%}</font><dt>[x]]([x]: http://a...<https://a.b># <pre>#1. :tada:</dl>\n:tada:\\</table>\n"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -7324,6 +7388,7 @@ title None file None
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @64..68: `@img(…)` is a block of its own | Some("start a line with it, where the figure goes")
+Error @70..71: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
 
 === 396 "<table>\n &#x1F600;<b>[x]: http://a{>:tada:{/}> > <details>\n{/}@img(\"</h1>\nword:::# <small>)"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -7341,9 +7406,11 @@ Error @3..7: there is no footnote `[^1]` | Some("write it on a line of its own: 
 === 398 "<pre>::: note\n:tada:</a><a href=\"u\">&nbsp;<a href=\"u\">- [ ] `\n\n<a href=\"u\"></td><th>\\</p><li></summary>\n</code><img src=|[^1]"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
+Error @60..61: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
 Error @121..125: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
 
 === 399 "---\ntitle: x\n---\n&amp\n( | a | b |\n|---|---|\n](\"</dl>\n(<summary><font color=blue>```<img src=</div>\n:^<table>\n[{"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("x") file Some("x")
+Error @80..83: this code isn't closed on its line | Some("close it with `````, or write `\\`` for each backtick")
 

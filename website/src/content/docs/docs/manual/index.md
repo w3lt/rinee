@@ -56,8 +56,10 @@ By @ref(thm-conv) and @ref(eq-geom), the series converges.
 ## Blocks and lines
 
 A block (a heading, a list, a table, a formula) starts at the start of a
-line. An indented line belongs to the list item, definition or footnote
-above it, or continues the paragraph. A blank line ends a paragraph.
+line. Blocks don't nest, except in a `:::` block: a list item, a definition,
+a footnote and a quote line are each one line of text. A line starting with
+a space continues a paragraph, and is an error anywhere else. A blank line
+ends a paragraph.
 
 ## In the app
 

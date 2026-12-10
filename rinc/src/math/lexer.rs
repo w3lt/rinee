@@ -29,7 +29,10 @@ pub(crate) enum Tok {
     Newline,
 }
 
-pub(crate) fn lex(src: &str, diags: &mut Vec<Diagnostic>) -> Vec<(Tok, Span)> {
+/// The tokens of `src`. Text that isn't closed on its line is an error,
+/// left out of the tokens and noted in `unclosed`: from its `"` to the end
+/// of its line.
+pub(crate) fn lex(src: &str, diags: &mut Vec<Diagnostic>, unclosed: &mut Vec<Span>) -> Vec<(Tok, Span)> {
     let b = src.as_bytes();
     let mut out = Vec::new();
     let mut depth = 0usize;
@@ -93,8 +96,10 @@ pub(crate) fn lex(src: &str, diags: &mut Vec<Diagnostic>) -> Vec<(Tok, Span)> {
                     Tok::Text(t)
                 }
                 None => {
-                    diags.push(Diagnostic::error(i..b.len(), "unclosed text"));
-                    i = b.len();
+                    let end = src[i..].find('\n').map_or(b.len(), |e| i + e);
+                    diags.push(Diagnostic::error(i..end, "unclosed text"));
+                    unclosed.push(i..end);
+                    i = end;
                     continue;
                 }
             },
@@ -193,6 +198,8 @@ fn text(src: &str, i: usize) -> Option<(String, usize)> {
             '\n' => return None,
             '\\' => match chars.next() {
                 Some((_, e @ ('"' | '\\'))) => out.push(e),
+                // Text ends on its line.
+                Some((_, '\n')) => return None,
                 Some((_, e)) => {
                     out.push('\\');
                     out.push(e);

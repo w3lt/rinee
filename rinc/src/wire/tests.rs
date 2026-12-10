@@ -271,8 +271,8 @@ fn citations_in_formatted_text_fit_the_depth_limit_twice() {
         cited = format!("@cite(a, page=@format({}))", styles(&format!("{cited} {formula}")));
     }
     let text = format!("@source(a, type=book, title=\"A\")\n\n{}{}\n", "> ".repeat(n), styles(&cited));
-    let nests = |d: &crate::Diagnostic| d.is_error() && d.message.contains(&format!("at most {n} deep"));
-    assert!(crate::analyze(text.as_str()).diagnostics().iter().any(nests));
+    let cited = |d: &crate::Diagnostic| d.is_error() && d.message == "a citation can't be in `@format(…)`";
+    assert!(crate::analyze(text.as_str()).diagnostics().iter().any(cited));
     let limit = super::listing::AnalysisRoot::LIMITS.depth;
     assert!(2 * depth_needed(&text) <= limit, "{}", depth_needed(&text));
 }

@@ -10,7 +10,12 @@ use crate::{Diagnostic, MAX_NESTING};
 
 pub(crate) fn parse(src: &str, mode: Mode) -> Parsed {
     let mut diags = Vec::new();
-    let toks = lex(src, &mut diags);
+    let toks = lex(src, &mut diags, &mut Vec::new());
+    parse_tokens(src, &toks, mode, diags)
+}
+
+/// Parses `src`, lexed as `toks`, with the diagnostics lexing made.
+pub(crate) fn parse_tokens(src: &str, toks: &[(Tok, Span)], mode: Mode, mut diags: Vec<Diagnostic>) -> Parsed {
     let mut lines = Vec::new();
     for seg in toks.split(|(t, _)| *t == Tok::Newline) {
         if seg.is_empty() {
@@ -712,7 +717,7 @@ type Path<'e> = [(&'e Expr, Slot)];
 /// parsed the same tokens as before. Leaving out a group changes nothing
 /// before it; after the region, each level goes on as it did.
 pub(crate) fn needless_groups(src: &str, mode: Mode, formula: &Formula) -> Vec<Span> {
-    let toks = lex(src, &mut Vec::new());
+    let toks = lex(src, &mut Vec::new(), &mut Vec::new());
     let segs = toks.split(|(t, _)| *t == Tok::Newline).filter(|s| !s.is_empty());
     let mut diags = Vec::new();
     let mut out = Vec::new();

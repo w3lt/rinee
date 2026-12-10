@@ -24,7 +24,7 @@ any order, each `key=value`:
 ## Caption
 
 A caption in quotes is taken as written. `@format(…)` keeps its markup:
-emphasis, code, math and the rest.
+emphasis, code, math and the rest, on one line.
 
 ```rin
 @img("assets/speed.png", caption=@format(Speed of *our* tool for $n = 10$))
@@ -52,8 +52,8 @@ As @ref(fig-chart) shows, ours is faster.
      height="5cm")
 ```
 
-An image may run over several lines, as the last one does, but holds no
-blank line.
+An image may run over several lines, as the last one does: it ends at the
+`)` closing it. One left open runs to the end of the document.
 
 ## Image files
 
@@ -67,7 +67,9 @@ These are errors, which keep the document from being exported:
 - an image that is missing, or outside the document's folder;
 - an image from the web (`https://…`);
 - an image in another format;
-- `@img(` anywhere but at the start of a line.
+- `@img(` anywhere but at the start of a line: in text, a list item or a
+  quote;
+- an `@img(` left open.
 
 [Images in the editor](../../editor/images/) explains how pasting and
 dropping images stores them beside the document.

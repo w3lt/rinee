@@ -99,9 +99,9 @@ fn first_place(doc: &Document, c: char) -> Span {
             false => span.clone(),
         })
     };
-    let in_math = |math: &str, lines: &[Span]| {
-        let at = math.find(c)?;
-        Some(rinc::math::in_source(lines, at)..rinc::math::in_source(lines, at + c.len_utf8()))
+    let in_math = |math: &str, content: &Span| {
+        let at = content.start + math.find(c)?;
+        Some(at..at + c.len_utf8())
     };
     let mut places: Vec<Span> = Vec::new();
     for e in doc.front_matter.iter().flat_map(|f| &f.entries) {
@@ -109,7 +109,7 @@ fn first_place(doc: &Document, c: char) -> Span {
     }
     each_block(&doc.blocks, &mut |b| match &b.kind {
         BlockKind::CodeBlock { code, code_span, .. } => places.extend(within(code, code_span)),
-        BlockKind::MathBlock { math, lines, .. } => places.extend(in_math(math, lines)),
+        BlockKind::MathBlock { math, content, .. } => places.extend(in_math(math, content)),
         BlockKind::Figure(Figure { caption: Some(Caption::Text { text, span }), .. }) => {
             places.extend(text.contains(c).then(|| span.clone()))
         }
@@ -120,7 +120,7 @@ fn first_place(doc: &Document, c: char) -> Span {
             InlineKind::Text(t) => within(t, &i.span),
             InlineKind::Escape(e) => (*e == c).then(|| i.span.clone()),
             InlineKind::Code { code, content } => within(code, content),
-            InlineKind::Math { math, content, .. } => in_math(math, std::slice::from_ref(content)),
+            InlineKind::Math { math, content, .. } => in_math(math, content),
             _ => None,
         })
     });
@@ -333,14 +333,14 @@ struct Lower<'a> {
 }
 
 impl Lower<'_> {
-    /// The formula `math`, written on `lines` of the source, for rinpdf; set
+    /// The formula `math`, written at `content` of the source, for rinpdf; set
     /// as written, with an error, if the PDF can't typeset it yet. (Every
     /// formula that parses is typeset today: this keeps a gap, should one
     /// open, from passing quietly.)
-    fn formula(&self, math: &str, parsed: &Parsed, lines: &[rinc::ast::Span]) -> pdf::Formula {
+    fn formula(&self, math: &str, parsed: &Parsed, content: &rinc::ast::Span) -> pdf::Formula {
         let (formula, untypeset) = crate::math::typeset(math, parsed);
         if let Some(part) = untypeset {
-            let at = rinc::math::in_source(lines, part.start)..rinc::math::in_source(lines, part.end);
+            let at = content.start + part.start..content.start + part.end;
             let d = Diagnostic::error(at, format!("the PDF can't typeset `{}` yet", &math[part]))
                 .help("write the formula with what the PDF typesets");
             self.diagnostics.borrow_mut().push(d);
@@ -417,8 +417,8 @@ impl Lower<'_> {
                 pdf::Block::Figure { path, image, width, height, caption }
             }
             BlockKind::CodeBlock { code, .. } => pdf::Block::Code(code.clone()),
-            BlockKind::MathBlock { math, lines, formula, .. } => pdf::Block::Math {
-                formula: self.formula(math, formula, lines),
+            BlockKind::MathBlock { math, content, formula, .. } => pdf::Block::Math {
+                formula: self.formula(math, formula, content),
                 number: self.mark(b).map(str::to_owned),
             },
             BlockKind::Quote(inner) => pdf::Block::Quote(self.blocks(inner)),
@@ -471,6 +471,7 @@ impl Lower<'_> {
                 })
             }
             BlockKind::Container { kind, title, blocks, .. } => {
+                let kind = &crate::html::shown_kind(*kind);
                 let name = self.mark(b).unwrap_or(crate::locale::container_name(*kind));
                 let mut heading = vec![pdf::Inline::Text(name.to_owned())];
                 if !title.is_empty() {
@@ -546,9 +547,7 @@ impl Lower<'_> {
                 self.skip(code.chars().last());
                 pdf::Inline::Code(code.clone())
             }
-            InlineKind::Math { math, content, formula } => {
-                pdf::Inline::Math(self.formula(math, formula, std::slice::from_ref(content)))
-            }
+            InlineKind::Math { math, content, formula } => pdf::Inline::Math(self.formula(math, formula, content)),
             InlineKind::Emph(c) => pdf::Inline::Emph(self.inlines(c)),
             InlineKind::Strong(c) => pdf::Inline::Strong(self.inlines(c)),
             InlineKind::Strike(c) => pdf::Inline::Strike(self.inlines(c)),

@@ -24,14 +24,11 @@ Headings are unnumbered unless the front matter sets
 
 ## Lists
 
-`- ` starts a bulleted item and `1. ` a numbered one. An item's further lines
-are indented to its text, and so is a list nested in it.
+`- ` starts a bulleted item and `1. ` a numbered one. An item is one line of
+text; lists don't nest.
 
 ```rin
-- Measure the add-in
-  on both machines
-  - Word
-  - Excel
+- Measure the add-in on both machines
 - Write the report
 
 1. Install
@@ -51,7 +48,8 @@ box toggles it.
 
 ## Quotes
 
-`> ` starts every line of a quote.
+`> ` starts every line of a quote. Its lines are one paragraph of text: a
+quote holds no other blocks.
 
 ```rin
 > Simple things should be simple,

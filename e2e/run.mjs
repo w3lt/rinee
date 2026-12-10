@@ -766,7 +766,8 @@ try {
       Array.from({ length: n }, (_, k) => kinds[k % kinds.length][0]).join(""),
       Array.from({ length: n }, (_, k) => kinds[(n - 1 - k) % kinds.length][1]).join(""),
     ];
-    const blocks = (n, c) => Array.from({ length: n }, (_, k) => ["> ", "- ", "1. "][k % 3]).join("") + c;
+    // Callouts: the only blocks that nest.
+    const blocks = (n, c) => "::: note\n".repeat(n) + c + "\n" + ":::\n".repeat(n);
     const styles = (n, c) => {
       const [open, close] = turn(n, [["{red}", "{/}"], ["*", "*"], ["~~", "~~"], ["==", "=="]]);
       return open + c + close;
@@ -813,7 +814,6 @@ try {
     for (const n of [MAX + 1, 10000]) {
       const docs = {
         blocks: blocks(n, "x"),
-        containers: "::: note\n".repeat(n) + "x\n" + ":::\n".repeat(n),
         styles: styles(n, "x"),
         "inline formulas": `$${formula(n)}$`,
         "display formulas": `$$\n${formula(n)}\n$$`,
@@ -1720,37 +1720,14 @@ try {
   }
 
   {
-    // Code in a list item or a quote is drawn as a code block, without
-    // the quote's `> ` on each line.
-    const nested = "- ```\n  a\n  b\n  ```\n\n> ```\n> one\n> two\n> ```\n\nend";
-    await load(nested, nested.length);
-    await sleep(50);
-    const [listBg, quoteBg, topBg, quoted, below] = await evaluate(`(() => {
-      const bg = (el) => getComputedStyle(el).backgroundColor;
-      const probe = document.createElement("div");
-      probe.className = "b code";
-      document.querySelector(".editor").append(probe);
-      const top = bg(probe);
-      probe.remove();
-      const [list, quote] = document.querySelectorAll(".editor .nb.code");
-      // Beside its bullet, not on a line of its own under it.
-      const below = list.getBoundingClientRect().top - list.closest(".li").getBoundingClientRect().top;
-      return [bg(list), bg(quote), top, quote.innerText, below];
-    })()`);
-    const ok = listBg === topBg && quoteBg === topBg && topBg !== "rgba(0, 0, 0, 0)" && quoted === "one\ntwo" && below < 5;
-    results.push(ok);
-    console.log(ok ? "  ok  code in a list or quote is a code block" : `FAIL  nested code (${listBg} ${quoteBg} ${topBg} ${JSON.stringify(quoted)} ${below})`);
-  }
-
-  {
-    // A table's `\|` in code reads as `|` away from the caret.
-    const piped = "| a | b |\n|---|---|\n| `x \\| y` | z |\n\nend";
+    // A `|` in a table's code is the code's: it ends no cell.
+    const piped = "| a | b |\n|---|---|\n| `x | y` | z |\n\nend";
     await load(piped, piped.length);
     await sleep(50);
     const shown = await evaluate("document.querySelector('.editor .table code').innerText");
     const ok = shown === "x | y";
     results.push(ok);
-    console.log(ok ? "  ok  a table's escaped pipe in code reads as a pipe" : `FAIL  table pipe (${shown})`);
+    console.log(ok ? "  ok  a pipe in a table's code is the code's" : `FAIL  table pipe (${shown})`);
   }
 
   {

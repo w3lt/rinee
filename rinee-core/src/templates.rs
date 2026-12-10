@@ -57,7 +57,7 @@ mod tests {
                 (BlockKind::Table(t), "table") => t.header.len() == 2 && t.rows.len() == 1,
                 (BlockKind::MathBlock { .. }, "math") | (BlockKind::CodeBlock { .. }, "code") => true,
                 (BlockKind::ThematicBreak, "rule") => true,
-                (BlockKind::Container { kind, .. }, _) => ContainerKind::from_name(name) == Some(*kind),
+                (BlockKind::Container { kind, .. }, _) => ContainerKind::from_name(name) == *kind,
                 _ => false,
             };
             assert!(ok, "{name} parsed as {:?}", doc.blocks[0].kind);

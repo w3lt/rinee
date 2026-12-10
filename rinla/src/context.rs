@@ -147,7 +147,7 @@ fn literal_at(text: &str, block: Option<&Block>, caret: usize, within: &impl Fn(
     let (mut code, mut math, mut destination) = (false, false, false);
     each_block(blocks, &mut |b| match &b.kind {
         BlockKind::CodeBlock { .. } => code |= within(&b.span),
-        BlockKind::MathBlock { lines, .. } => math |= lines.iter().any(|l| l.start <= caret && caret <= l.end),
+        BlockKind::MathBlock { content, .. } => math |= content.start <= caret && caret <= content.end,
         _ => {}
     });
     let inside = |span: &Range<usize>| span.start < caret && caret < span.end;
