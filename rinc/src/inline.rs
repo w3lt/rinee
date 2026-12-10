@@ -679,8 +679,12 @@ impl<'a, 'o> Parser<'a, 'o> {
     /// The destination at `i`, if one is: [`destination`], but a scan
     /// that failed isn't made again from inside it. Each such scan stops
     /// where the one before it did, and fails the same way, so `](`
-    /// repeated over a line takes as long as the line.
+    /// repeated over a line takes as long as the line. No `(` at `i` is no
+    /// scan: it says nothing of a `(` after it.
     fn destination(&mut self, i: usize) -> Option<Destination> {
+        if self.v.as_bytes().get(i) != Some(&b'(') {
+            return None;
+        }
         if let Some((from, to)) = self.failed_destination
             && from < i
             && i < to
@@ -1179,6 +1183,8 @@ mod tests {
         assert_eq!(p("[a] [b](no [c](x 'T') [d](<x>)"), "[a] [b](no [c](x 'T') <a <x> d>");
         assert_eq!(p("[a](x\ny)"), "[a](x<sb>y)");
         assert_eq!(p("[[a](x)](y)"), "[<a x a>](y)");
+        // A `]` with no `(` after it leaves the next link be.
+        assert_eq!(p("[a]x[b](u) [c] [d](v)"), "[a]x<a u b> [c] <a v d>");
     }
 
     #[test]
