@@ -448,6 +448,10 @@ mod tests {
         assert!(chart.series.is_empty());
         crate::scope::check(src, a.scopes()).unwrap();
         assert_eq!(a.scopes()[a.scope_at(src.len())].kind, ScopeKind::BlockArguments);
+        // Without its path, nothing is kept.
+        let src = "@chart(caption=@format(See @ref(nothing)),\n";
+        let messages: Vec<_> = crate::analyze(src).diagnostics().iter().map(|d| d.message.clone()).collect();
+        assert_eq!(messages, ["`@chart(` isn't closed"]);
     }
 
     #[test]

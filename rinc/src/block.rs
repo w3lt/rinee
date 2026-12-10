@@ -358,7 +358,8 @@ impl<'a> Parser<'a> {
             self.out.scope(ScopeKind::Figure, opening.clone(), open + 1..self.src.len(), None);
             let d = Diagnostic::error(opening.clone(), "`@img(` isn't closed").help("end it with `)`");
             self.report(d);
-            let figure = crate::figures::figure(args.take(1).collect(), &opening, None, &mut Vec::new());
+            let path = args.take(1).filter(|a| a.key.is_none());
+            let figure = crate::figures::figure(path.collect(), &opening, None, &mut Vec::new());
             let block = Block { kind: BlockKind::Figure(figure), span: line.start..self.src.len() };
             return Some((block, self.lines.len()));
         };
@@ -437,9 +438,10 @@ impl<'a> Parser<'a> {
             self.out.scope(ScopeKind::BlockArguments, open..open + 1, open + 1..self.src.len(), None);
             let d = Diagnostic::error(opening.clone(), format!("`@{name}(` isn't closed")).help("end it with `)`");
             self.report(d);
-            // Its first argument only, as an image keeps its path: what
-            // follows it isn't checked, nor referred to.
-            let args = parsed.groups.into_iter().flatten().chain(parsed.unclosed).take(1).collect();
+            // Its path only, as an image's: what follows it isn't checked,
+            // nor referred to.
+            let args = parsed.groups.into_iter().flatten().chain(parsed.unclosed).take(1).filter(|a| a.key.is_none());
+            let args = args.collect();
             let kind = block(Opener { opening, args, label: None }, None, false, &mut Vec::new());
             return (Block { kind, span: line.start..self.src.len() }, self.lines.len());
         };
@@ -1422,10 +1424,13 @@ mod tests {
             // Still a figure, numbered while it is written.
             assert_eq!(kinds(src)[0], "fig", "{src}");
         }
-        // A caption, of one left open, refers to nothing yet.
-        let src = "@img(\"a.png\", caption=@format(See @ref(nothing)),\n";
-        let found: Vec<String> = crate::analyze(src).diagnostics().iter().map(|d| d.message.clone()).collect();
-        assert_eq!(found, ["`@img(` isn't closed"]);
+        // A caption, of one left open, refers to nothing yet, first or not.
+        for src in
+            ["@img(\"a.png\", caption=@format(See @ref(nothing)),\n", "@img(caption=@format(See @ref(nothing)),\n"]
+        {
+            let found: Vec<String> = crate::analyze(src).diagnostics().iter().map(|d| d.message.clone()).collect();
+            assert_eq!(found, ["`@img(` isn't closed"], "{src}");
+        }
     }
 
     fn list(b: &Block) -> &List {
