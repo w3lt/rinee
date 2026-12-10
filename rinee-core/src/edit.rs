@@ -1392,10 +1392,22 @@ fn in_literal(a: &rinc::Analysis, caret: usize) -> bool {
     )
 }
 
+/// What a path being typed names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathKind {
+    /// A link's destination: a document.
+    Document,
+    /// An image's.
+    Image,
+    /// A chart's data file.
+    Data,
+}
+
 /// The path being typed as a link's destination, right after `](`, or as
-/// an image's, in the string first in its `@img(…)`, up to `caret` (empty
-/// there), outside code and math; and whether it is an image's.
-pub fn path_prefix(a: &rinc::Analysis, caret: usize) -> Option<(Range<usize>, bool)> {
+/// an image's or a chart's, in the string first in its `@img(…)` or
+/// `@chart(…)`, up to `caret` (empty there), outside code and math; and
+/// what it names.
+pub fn path_prefix(a: &rinc::Analysis, caret: usize) -> Option<(Range<usize>, PathKind)> {
     use rinc::scope::ScopeKind;
     if in_literal(a, caret) {
         return None;
@@ -1403,14 +1415,25 @@ pub fn path_prefix(a: &rinc::Analysis, caret: usize) -> Option<(Range<usize>, bo
     let (src, scopes) = (a.text(), a.scopes());
     let s = &scopes[a.scope_at(caret)];
     if s.kind == ScopeKind::String
-        && let Some(figure) = s.parent.map(|p| &scopes[p]).filter(|p| p.kind == ScopeKind::Figure)
+        && let Some(command) = s.parent.map(|p| &scopes[p])
     {
-        let first = src[figure.content.start..s.open.start].trim().is_empty();
-        return first.then_some((s.content.start..caret, true));
+        let kind = match command.kind {
+            ScopeKind::Figure => PathKind::Image,
+            // A command block's arguments, from its `(`.
+            ScopeKind::BlockArguments
+                if src[..command.open.start].rsplit('@').next().and_then(rinc::commands::command).map(|c| c.syntax)
+                    == Some(rinc::commands::Syntax::Chart) =>
+            {
+                PathKind::Data
+            }
+            _ => return None,
+        };
+        let first = src[command.content.start..s.open.start].trim().is_empty();
+        return first.then_some((s.content.start..caret, kind));
     }
     let typed = src[..caret].bytes().rev().take_while(|c| !b" \t\n()[]#<>".contains(c)).count();
     let start = caret - typed;
-    src[..start].ends_with("](").then_some((start..caret, false))
+    src[..start].ends_with("](").then_some((start..caret, PathKind::Document))
 }
 
 /// Where the string `caret` is in closes, at its `"`, if it does on its
@@ -2017,13 +2040,22 @@ mod tests {
     }
 
     #[test]
-    fn paths_in_link_destinations_and_images() {
+    fn paths_in_link_destinations_images_and_charts() {
         let at = |s: &str| {
             let caret = s.find('‸').unwrap();
             let src = s.replace('‸', "");
-            path_prefix(&rinc::analyze(src.as_str()), caret)
-                .map(|(r, image)| format!("{}{}", src[r].to_owned(), if image { " (image)" } else { "" }))
+            path_prefix(&rinc::analyze(src.as_str()), caret).map(|(r, kind)| {
+                let kind = match kind {
+                    PathKind::Document => "",
+                    PathKind::Image => " (image)",
+                    PathKind::Data => " (data)",
+                };
+                format!("{}{kind}", &src[r])
+            })
         };
+        assert_eq!(at("@chart(\"da‸").as_deref(), Some("da (data)"));
+        assert_eq!(at("@chart(\"s.csv\", x=\"m‸").as_deref(), None);
+        assert_eq!(at("@chart(\"s.csv\", x=\"m\")\n@bar(\"v‸").as_deref(), None);
         assert_eq!(at("See [a](‸)").as_deref(), Some(""));
         assert_eq!(at("See [a](notes/id‸)").as_deref(), Some("notes/id"));
         assert_eq!(at("@img(\"img‸").as_deref(), Some("img (image)"));

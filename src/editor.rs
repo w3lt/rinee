@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-use rinee_core::edit;
+use rinee_core::edit::{self, PathKind};
 use rinee_core::export::{ChartRequest, FormulaRequest};
 use rinee_core::find::{self, FindOptions};
 use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
@@ -249,7 +249,7 @@ pub struct Editor {
     /// The documents (or, for an image, the pictures) under this one's
     /// folder, for an address being typed: the folder, whether pictures,
     /// and the files once listed. Dropped when no address is.
-    nearby: Option<(String, bool, Option<Vec<String>>)>,
+    nearby: Option<(String, PathKind, Option<Vec<String>>)>,
     saved_text: String,
     /// The state when an IME composition started: its text is committed,
     /// once, as a change of that state.
@@ -1439,7 +1439,7 @@ impl Editor {
         let typed = sel.is_empty().then(|| edit::path_prefix(st.analysis(), sel.head)).flatten();
         let dir = self.path().and_then(|p| p.rsplit_once(['/', '\\'])).map(|(d, _)| d.to_owned());
         match (dir, typed) {
-            (Some(dir), Some((_, images))) => self.fetch_nearby(dir, images),
+            (Some(dir), Some((_, kind))) => self.fetch_nearby(dir, kind),
             _ => self.nearby = None,
         }
         if !sel.is_empty() {
@@ -1483,20 +1483,21 @@ impl Editor {
     fn own_completion(&self, st: &State) -> Option<(std::ops::Range<usize>, Vec<Offer>)> {
         let (text, caret) = (st.text(), st.selection().head);
         let found = edit::path_prefix(st.analysis(), caret)
-            .and_then(|(r, images)| {
+            .and_then(|(r, kind)| {
                 let (dir, listed, Some(paths)) = self.nearby.as_ref()? else { return None };
-                if *listed != images {
+                if *listed != kind {
                     return None;
                 }
                 let others: Vec<String> = paths.iter().filter(|p| Some(p.as_str()) != self.path()).cloned().collect();
-                let suggest = if images {
-                    rinee_core::quick_open::image_suggestions
+                let quoted = kind != PathKind::Document;
+                let suggest = if quoted {
+                    rinee_core::quick_open::quoted_suggestions
                 } else {
                     rinee_core::quick_open::link_suggestions
                 };
-                // An image's path taken replaces the rest of its string, or
+                // A path taken in its string replaces the rest of it, or
                 // closes it.
-                let (range, close) = match images.then(|| edit::string_close(text, r.end)) {
+                let (range, close) = match quoted.then(|| edit::string_close(text, r.end)) {
                     Some(Some(q)) => (r.start..q, false),
                     Some(None) => (r.clone(), true),
                     None => (r.clone(), false),
@@ -1533,26 +1534,30 @@ impl Editor {
         Some((range, items))
     }
 
-    /// Lists the documents (or pictures) under `dir` for address
-    /// completion, unless listed (or being listed) already.
-    fn fetch_nearby(&mut self, dir: String, images: bool) {
-        if !tauri::available() || self.nearby.as_ref().is_some_and(|(d, i, _)| *d == dir && *i == images) {
+    /// Lists the files of `kind` under `dir` for path completion, unless
+    /// listed (or being listed) already.
+    fn fetch_nearby(&mut self, dir: String, kind: PathKind) {
+        if !tauri::available() || self.nearby.as_ref().is_some_and(|(d, k, _)| *d == dir && *k == kind) {
             return;
         }
-        self.nearby = Some((dir.clone(), images, None));
+        self.nearby = Some((dir.clone(), kind, None));
         let me = self.me.clone();
         wasm_bindgen_futures::spawn_local(async move {
             #[derive(Serialize)]
             struct Args<'a> {
                 dir: &'a str,
             }
-            let command = if images { "images_under" } else { "documents_under" };
+            let command = match kind {
+                PathKind::Document => "documents_under",
+                PathKind::Image => "images_under",
+                PathKind::Data => "data_under",
+            };
             let paths: Vec<String> = tauri::invoke(command, &Args { dir: &dir }).await.unwrap_or_default();
             if let Some(ed) = me.upgrade() {
                 let mut ed = ed.borrow_mut();
                 // Still wanted: the address is still being typed.
-                if ed.nearby.as_ref().is_some_and(|(d, i, _)| *d == dir && *i == images) {
-                    ed.nearby = Some((dir, images, Some(paths)));
+                if ed.nearby.as_ref().is_some_and(|(d, k, _)| *d == dir && *k == kind) {
+                    ed.nearby = Some((dir, kind, Some(paths)));
                     ed.update_completion();
                     ed.notify();
                 }

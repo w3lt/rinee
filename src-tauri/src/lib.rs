@@ -105,6 +105,13 @@ async fn images_under(dir: String) -> Vec<String> {
     found.await.unwrap_or_default().into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
 }
 
+/// The CSV files under `dir`, nearer ones first, for a chart's data file.
+#[tauri::command]
+async fn data_under(dir: String) -> Vec<String> {
+    let found = tauri::async_runtime::spawn_blocking(move || files::data_under(Path::new(&dir), 5000));
+    found.await.unwrap_or_default().into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
+}
+
 /// The folders and documents in `dir`, for the Files panel.
 #[tauri::command]
 async fn list_folder(dir: String) -> Folder {
@@ -820,6 +827,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         render_math,
         render_chart,
         images_under,
+        data_under,
         image_src,
         save_image,
         import_image,

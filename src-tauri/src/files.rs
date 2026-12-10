@@ -135,6 +135,12 @@ pub fn images_under(dir: &Path, limit: usize) -> Vec<PathBuf> {
     files_under(dir, limit, &|ext| matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp"))
 }
 
+/// The CSV files in `dir` and the folders under it, as `documents_under`
+/// finds documents, for a chart's data file.
+pub fn data_under(dir: &Path, limit: usize) -> Vec<PathBuf> {
+    files_under(dir, limit, &|ext| ext == "csv")
+}
+
 fn files_under(dir: &Path, limit: usize, keep: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut level = vec![dir.to_path_buf()];
@@ -761,7 +767,8 @@ mod tests {
     #[test]
     fn finds_documents_in_folders_below() {
         let d = temp_dir("under");
-        for f in ["a.rin", "x/b.rin", "x/y/c.rin", ".hidden/d.rin", "x/notes.md", "x/Shot.PNG", "img/a.svg"] {
+        for f in ["a.rin", "x/b.rin", "x/y/c.rin", ".hidden/d.rin", "x/notes.md", "x/Shot.PNG", "img/a.svg", "x/S.CSV"]
+        {
             let p = d.join(f);
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, "x").unwrap();
@@ -772,6 +779,7 @@ mod tests {
         assert_eq!(rel(documents_under(&d, 10)), ["a.rin", "x/b.rin", "x/y/c.rin"]);
         assert_eq!(rel(documents_under(&d, 2)), ["a.rin", "x/b.rin"]);
         assert_eq!(rel(images_under(&d, 10)), ["img/a.svg", "x/Shot.PNG"]);
+        assert_eq!(rel(data_under(&d, 10)), ["x/S.CSV"]);
         fs::remove_dir_all(d).ok();
     }
 

@@ -1000,6 +1000,7 @@ try {
         }
         if (cmd === "documents_under") return window.__under ?? [];
         if (cmd === "images_under") return window.__images ?? [];
+        if (cmd === "data_under") return window.__data ?? [];
         if (cmd === "search_folder") return window.__hits ?? [];
         if (cmd === "create_document") return args.dir + "/Untitled.rin";
         if (cmd === "rename_document" || cmd === "rename_file") {
@@ -1724,6 +1725,22 @@ try {
     const ok = shown === "my shots/chart 1.png" && s.text === "A chart:\n\n@img(\"my shots/chart 1.png\")" && s.sel[0] === 37;
     results.push(ok);
     console.log(ok ? "  ok  an image's path suggests the pictures nearby" : `FAIL  image paths (${shown} | ${JSON.stringify(s)})`);
+  }
+
+  {
+    await reloadApp({ disk: "Sales:\n\n@chart" });
+    await openFile("/docs/notes/plan.rin");
+    await evaluate(`window.__images = ["/docs/notes/sales.png"]; window.__data = ["/docs/notes/data/sales 2026.csv"]`);
+    await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(15, 15)");
+    await type("(\"sal");
+    await sleep(80);
+    const shown = await evaluate("[...document.querySelectorAll('.completion li .completion-label')].map(l => l.textContent).join(' / ')");
+    await key("Enter");
+    const s = await state();
+    await evaluate("window.__images = null; window.__data = null");
+    const ok = shown === "data/sales 2026.csv" && s.text === "Sales:\n\n@chart(\"data/sales 2026.csv\")" && s.sel[0] === 36;
+    results.push(ok);
+    console.log(ok ? "  ok  a chart's path suggests the CSV files nearby" : `FAIL  chart paths (${shown} | ${JSON.stringify(s)})`);
   }
 
   {
