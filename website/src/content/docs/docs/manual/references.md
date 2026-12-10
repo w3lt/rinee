@@ -2,7 +2,7 @@
 title: Labels and references
 description: Labeling headings, tables, figures, equations and environments, and referring to them.
 sidebar:
-  order: 8
+  order: 9
 ---
 
 A label names something so the text can refer to it. It is `{#` and a name,

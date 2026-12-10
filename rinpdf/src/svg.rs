@@ -1,13 +1,16 @@
-//! A formula as SVG, to show it outside a PDF: laid out and drawn with the
-//! same fonts and glyphs as in the PDF, each glyph traced from its outline.
+//! Formulas and charts as SVG, to show them outside a PDF: laid out and
+//! drawn with the same fonts and glyphs as in the PDF, each glyph traced
+//! from its outline.
 
 use std::fmt::Write;
 
 use read_fonts::model::glyph::outline::{DrawMemory, DrawOptions, OutlineGlyphs, SvgSink};
 use read_fonts::types::GlyphId;
 
-use crate::doc::{Family, Math};
+use crate::chart::{self, Ink, Seg};
+use crate::doc::{Chart, Family, Math, Paper};
 use crate::font::{Font, FontError, Fonts};
+use crate::layout;
 use crate::math::{self, Item};
 use crate::pdf::num;
 
@@ -21,10 +24,7 @@ const EM: f32 = 1000.0;
 /// Its text is set in `font`, as the document's, or else in STIX Two Text;
 /// it fails only on that font.
 pub fn formula(math: &Math, display: bool, font: Option<&Family>) -> Result<String, FontError> {
-    let fonts = match font {
-        Some(family) => Fonts::with_text(family)?,
-        None => Fonts::default(),
-    };
+    let fonts = fonts(font)?;
     let laid = math::lay_out(&fonts, math, EM, display);
     let (width, height) = (laid.width, laid.ascent + laid.descent);
     let mut out = format!(
@@ -37,24 +37,10 @@ pub fn formula(math: &Math, display: bool, font: Option<&Family>) -> Result<Stri
         num(height),
         em(-laid.descent)
     );
-    let mut outlines: Vec<(Font, OutlineGlyphs)> = Vec::new();
+    let mut outlines = Outlines::new(&fonts);
     for item in &laid.items {
         match item {
-            Item::Glyph { x, y, size, font, glyph } => {
-                if !outlines.iter().any(|(f, _)| f == font) {
-                    outlines.push((*font, fonts.face(*font).outline_glyphs()));
-                }
-                let Some((_, glyphs)) = outlines.iter().find(|(f, _)| f == font) else { continue };
-                let Some(outline) = glyphs.get(GlyphId::new(glyph.id.into())) else { continue };
-                let mut path = SvgSink::with_precision(1);
-                if outline.draw(&DrawOptions::new(), DrawMemory::Scratch, &mut path).is_err() || path.is_empty() {
-                    continue;
-                }
-                // Font units, up from the baseline, to the image's, down.
-                let k = num(size / f32::from(fonts.face(*font).units_per_em()));
-                let _ =
-                    write!(out, "<path transform=\"matrix({k} 0 0 -{k} {} {})\" d=\"{}\"/>", num(*x), num(-y), &*path);
-            }
+            Item::Glyph { x, y, size, font, glyph } => outlines.draw(&mut out, *font, glyph.id, (*x, -y), *size),
             Item::Rule { x, y, width, height } => {
                 let _ = write!(
                     out,
@@ -69,6 +55,130 @@ pub fn formula(math: &Math, display: bool, font: Option<&Family>) -> Result<Stri
     }
     out.push_str("</svg>");
     Ok(out)
+}
+
+/// `chart` as an SVG image, laid out and drawn as in a PDF on `paper`,
+/// with body text `font_size` points high (11 if none) in `font`, or else
+/// in STIX Two Text; it fails only on that font, as a PDF would. It is as
+/// wide, in percent of what holds it, as it is of the page's column. Its
+/// text and axes take the color of the text around it.
+pub fn chart(chart: &Chart, paper: Paper, font_size: Option<f32>, font: Option<&Family>) -> Result<String, FontError> {
+    let fonts = fonts(font)?;
+    let page = layout::page_size(paper);
+    let body = layout::body_size(font_size);
+    let drawing = chart::draw(&fonts, chart, page, body);
+    let (w, h) = (drawing.width, drawing.height);
+    let column = page.0 - 2.0 * layout::MARGIN_X;
+    let mut out = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}%\" viewBox=\"0 0 {} {}\" fill=\"currentColor\" \
+         stroke-linejoin=\"round\" stroke-linecap=\"round\">",
+        num(w / column * 100.0),
+        num(w),
+        num(h)
+    );
+    let mut outlines = Outlines::new(&fonts);
+    for item in &drawing.items {
+        match item {
+            chart::Item::Fill(segs, ink) => {
+                let fill = match ink {
+                    Ink::Text => String::new(),
+                    ink => format!(" fill=\"{}\"", color(*ink)),
+                };
+                let _ = write!(out, "<path d=\"{}\"{fill}/>", path(segs));
+            }
+            chart::Item::Stroke(segs, width, ink) => {
+                let faint = if *ink == Ink::Grid { " stroke-opacity=\"0.15\"" } else { "" };
+                let _ = write!(
+                    out,
+                    "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\"{faint}/>",
+                    path(segs),
+                    color(*ink),
+                    num(*width)
+                );
+            }
+            chart::Item::Text { x, y, size, text, up } => {
+                if *up {
+                    let _ = write!(out, "<g transform=\"rotate(-90 {} {})\">", num(*x), num(*y));
+                }
+                // Set as a PDF sets it: in runs, each in the font that has
+                // its characters, glyph by glyph where shaping puts them.
+                let mut pen = *x;
+                for (text, font) in fonts.segments(Font::Regular, text) {
+                    for g in &fonts.shape(font, text).glyphs {
+                        let (dx, dy) = (g.offset.0 * size / 1000.0, g.offset.1 * size / 1000.0);
+                        outlines.draw(&mut out, font, g.id, (pen + dx, y - dy), *size);
+                        pen += g.advance * size / 1000.0;
+                    }
+                }
+                if *up {
+                    out.push_str("</g>");
+                }
+            }
+        }
+    }
+    out.push_str("</svg>");
+    Ok(out)
+}
+
+fn fonts(font: Option<&Family>) -> Result<Fonts, FontError> {
+    match font {
+        Some(family) => Fonts::with_text(family),
+        None => Ok(Fonts::default()),
+    }
+}
+
+/// The glyphs' outlines of the fonts a drawing uses, as SVG paths.
+struct Outlines<'f> {
+    fonts: &'f Fonts,
+    faces: Vec<(Font, OutlineGlyphs<'f>)>,
+}
+
+impl<'f> Outlines<'f> {
+    fn new(fonts: &'f Fonts) -> Self {
+        Self { fonts, faces: Vec::new() }
+    }
+
+    /// Writes glyph `id` of `font` to `out`, `size` high, its baseline's
+    /// start at `at`, down from the image's top; nothing if it has no
+    /// outline.
+    fn draw(&mut self, out: &mut String, font: Font, id: u16, at: (f32, f32), size: f32) {
+        if !self.faces.iter().any(|(f, _)| *f == font) {
+            self.faces.push((font, self.fonts.face(font).outline_glyphs()));
+        }
+        let Some((_, glyphs)) = self.faces.iter().find(|(f, _)| *f == font) else { return };
+        let Some(outline) = glyphs.get(GlyphId::new(id.into())) else { return };
+        let mut path = SvgSink::with_precision(1);
+        if outline.draw(&DrawOptions::new(), DrawMemory::Scratch, &mut path).is_err() || path.is_empty() {
+            return;
+        }
+        // Font units, up from the baseline, to the image's, down; a scale
+        // as small as a point's text in a font's units needs its digits.
+        let k = format!("{:.6}", size / f32::from(self.fonts.face(font).units_per_em()));
+        let k = k.trim_end_matches('0').trim_end_matches('.');
+        let _ = write!(out, "<path transform=\"matrix({k} 0 0 -{k} {} {})\" d=\"{}\"/>", num(at.0), num(at.1), &*path);
+    }
+}
+
+/// A chart's path as SVG path data.
+fn path(segs: &[Seg]) -> String {
+    let mut out = String::new();
+    for seg in segs {
+        let _ = match *seg {
+            Seg::Move(x, y) => write!(out, "M{} {}", num(x), num(y)),
+            Seg::Line(x, y) => write!(out, "L{} {}", num(x), num(y)),
+            Seg::Curve(c) => write!(out, "C{}", c.map(num).join(" ")),
+            Seg::Close => write!(out, "Z"),
+        };
+    }
+    out
+}
+
+/// The color `ink` is drawn in: the text's, or its own.
+fn color(ink: Ink) -> String {
+    match ink {
+        Ink::Text | Ink::Grid => "currentColor".to_owned(),
+        Ink::Color([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}"),
+    }
 }
 
 /// A length in ems, to the thousandth.

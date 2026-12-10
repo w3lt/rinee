@@ -2,7 +2,7 @@
 title: Definition lists and footnotes
 description: Terms with their definitions, and notes at the foot of the page.
 sidebar:
-  order: 10
+  order: 11
 ---
 
 ## Definition lists

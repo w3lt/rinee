@@ -100,6 +100,14 @@ pub enum ScopeKind {
     Figure,
     /// `@references()`.
     References,
+    /// A command block's arguments: `@chart(…)`'s, from its `(`. They are
+    /// written with the block's opener, so they belong to the scope
+    /// around the block.
+    BlockArguments,
+    /// `@chart(…)` … `@end(chart)`: a chart's series, a line each.
+    Chart,
+    /// `@bar(…)`, `@line(…)`, `@pie(…)` in a chart: a series' arguments.
+    Series,
     /// `@cite(…)`.
     Citation,
     /// `@ref(…)`.
@@ -189,12 +197,14 @@ pub enum Grammar {
     Arguments,
     /// A label.
     Label,
+    /// A chart's series, a line each.
+    Series,
     /// An address, and a title.
     Address,
 }
 
 impl ScopeKind {
-    pub const ALL: [ScopeKind; 30] = {
+    pub const ALL: [ScopeKind; 33] = {
         use ScopeKind::*;
         [
             Root,
@@ -205,6 +215,9 @@ impl ScopeKind {
             Source,
             Figure,
             References,
+            BlockArguments,
+            Chart,
+            Series,
             Citation,
             Reference,
             String,
@@ -234,8 +247,8 @@ impl ScopeKind {
         use ScopeKind::*;
         match self {
             Root => Class::Root,
-            FrontMatter | CodeBlock | MathBlock | Container | Source | Figure | List | Call | MathBrackets
-            | MathGroup | MathArguments => Class::Block,
+            FrontMatter | CodeBlock | MathBlock | Container | Source | Figure | BlockArguments | Chart | Series
+            | List | Call | MathBrackets | MathGroup | MathArguments => Class::Block,
             References | Citation | Reference | String | Format | Code | Math | Emphasis | Strong | Strike
             | Highlight | Subscript | Superscript | Color | LinkText | Destination | Autolink | MathText => {
                 Class::Inline
@@ -248,8 +261,8 @@ impl ScopeKind {
         use ScopeKind::*;
         Some(match self {
             Root => return None,
-            CodeBlock | MathBlock | Container | Source | Figure | References | Citation | Reference | String | List
-            | Call | Format | Code | Math | MathText => Recognition::Eager,
+            CodeBlock | MathBlock | Container | Source | Figure | References | BlockArguments | Chart | Series
+            | Citation | Reference | String | List | Call | Format | Code | Math | MathText => Recognition::Eager,
             FrontMatter | Destination | Autolink => Recognition::Lookahead,
             Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color | LinkText | MathBrackets
             | MathGroup | MathArguments => Recognition::Paired,
@@ -266,7 +279,8 @@ impl ScopeKind {
             CodeBlock | Code | String | MathText => Grammar::Literal,
             FrontMatter => Grammar::FrontMatter,
             MathBlock | Math | MathBrackets | MathGroup | MathArguments => Grammar::Math,
-            Source | Figure | References | Citation | List | Call => Grammar::Arguments,
+            Source | Figure | References | BlockArguments | Series | Citation | List | Call => Grammar::Arguments,
+            Chart => Grammar::Series,
             Reference => Grammar::Label,
             Destination | Autolink => Grammar::Address,
         }
@@ -275,7 +289,7 @@ impl ScopeKind {
     /// Whether its opener and closer are lines of their own, at the
     /// margin; the rest of those lines is metadata.
     pub const fn is_line_delimited(self) -> bool {
-        matches!(self, Self::FrontMatter | Self::CodeBlock | Self::MathBlock | Self::Container)
+        matches!(self, Self::FrontMatter | Self::CodeBlock | Self::MathBlock | Self::Container | Self::Chart)
     }
 
     /// Whether a scope of this kind may hold one of `child`'s.
@@ -299,19 +313,19 @@ impl ScopeKind {
         );
         let in_math = matches!(child, MathText | MathBrackets | MathGroup | MathArguments);
         let in_arguments = matches!(child, String | List | Call | Format);
+        let blocks = matches!(child, CodeBlock | MathBlock | Container | Source | Figure | References);
+        let command_block = matches!(child, BlockArguments | Chart);
         match self {
-            Root => {
-                in_text
-                    || matches!(child, FrontMatter | CodeBlock | MathBlock | Container | Source | Figure | References)
-            }
-            Container => in_text || matches!(child, CodeBlock | MathBlock | Container | Source | Figure | References),
+            Root => in_text || blocks || command_block || matches!(child, FrontMatter),
+            Container => in_text || blocks || command_block,
+            Chart => matches!(child, Series),
             Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color => in_text,
             // Links hold no links.
             LinkText => in_text && !matches!(child, LinkText | Autolink),
             // A citation in a `@format(…)`'s text is an error, read as text.
             Format => in_text && !matches!(child, Citation),
             MathBlock | Math | MathBrackets | MathGroup | MathArguments => in_math,
-            Source | Figure | Citation | List | Call => in_arguments,
+            Source | Figure | BlockArguments | Series | Citation | List | Call => in_arguments,
             Destination => matches!(child, String),
             FrontMatter | CodeBlock | References | Reference | String | Code | Autolink | MathText => false,
         }

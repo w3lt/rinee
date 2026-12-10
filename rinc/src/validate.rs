@@ -122,6 +122,18 @@ impl Tree<'_> {
         Ok(())
     }
 
+    /// A figure's or a chart's caption, inside its block's `span`.
+    fn caption(&self, caption: Option<&Caption>, span: &Span) -> Result<(), Invalid> {
+        match caption {
+            Some(Caption::Format { inlines, span: c }) => {
+                self.within(c, span)?;
+                self.inlines(inlines, c)
+            }
+            Some(Caption::Text { span: c, .. }) => self.within(c, span),
+            None => Ok(()),
+        }
+    }
+
     fn blocks(&self, blocks: &[Block], parent: &Span) -> Result<(), Invalid> {
         self.in_order(blocks.iter().map(|b| &b.span), parent)?;
         blocks.iter().try_for_each(|b| self.block(b))
@@ -142,14 +154,24 @@ impl Tree<'_> {
                 for s in f.width.iter().chain(&f.height) {
                     self.within(&s.span, span)?;
                 }
-                match &f.caption {
-                    Some(Caption::Format { inlines, span: c }) => {
-                        self.within(c, span)?;
-                        self.inlines(inlines, c)
-                    }
-                    Some(Caption::Text { span: c, .. }) => self.within(c, span),
-                    None => Ok(()),
+                self.caption(f.caption.as_ref(), span)
+            }
+            BlockKind::Chart(c) => {
+                let quoted =
+                    c.axis.iter().map(|a| &a.column().span).chain(c.xlabel.iter().chain(&c.ylabel).map(|q| &q.span));
+                let sizes = c.width.iter().chain(&c.height).map(|s| &s.span);
+                for s in std::iter::once(&c.path_span).chain(quoted).chain(sizes) {
+                    self.within(s, span)?;
                 }
+                self.caption(c.caption.as_ref(), span)?;
+                self.in_order(c.series.iter().map(|s| &s.span), span)?;
+                for s in &c.series {
+                    let color = s.color.iter().map(|(_, c)| c);
+                    for part in std::iter::once(&s.column.span).chain(s.label.iter().map(|q| &q.span)).chain(color) {
+                        self.within(part, &s.span)?;
+                    }
+                }
+                Ok(())
             }
             BlockKind::CodeBlock { code_span, .. } => self.within(code_span, span),
             BlockKind::MathBlock { math, content, formula, .. } => {
@@ -319,7 +341,7 @@ fn semantics(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
     for n in s.numbered() {
         let of_kind = |b: &Block| match (n.kind, &b.kind) {
             (Kind::Heading, BlockKind::Heading { .. })
-            | (Kind::Figure, BlockKind::Figure(_))
+            | (Kind::Figure, BlockKind::Figure(_) | BlockKind::Chart(_))
             | (Kind::Table, BlockKind::Table(_))
             | (Kind::Equation, BlockKind::MathBlock { .. }) => true,
             (Kind::Environment(k), BlockKind::Container { kind, .. }) => Some(k) == *kind,
@@ -421,6 +443,7 @@ fn block_label(b: &Block) -> Option<&str> {
         | BlockKind::Container { label, .. }
         | BlockKind::Table(crate::ast::Table { label, .. }) => label.as_deref(),
         BlockKind::Figure(f) => f.label.as_deref(),
+        BlockKind::Chart(c) => c.label.as_deref(),
         _ => None,
     }
 }

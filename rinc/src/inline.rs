@@ -13,7 +13,7 @@
 
 use crate::ast::{Arg, Cited, Inline, InlineKind, Label, Span, Value, ValueKind, plain_text};
 use crate::color::Color;
-use crate::commands::{Place, Syntax};
+use crate::commands::{Command, Place, Syntax};
 use crate::scope::{Out, ScopeKind};
 use crate::{Diagnostic, MAX_NESTING};
 
@@ -719,6 +719,9 @@ impl<'a, 'o> Parser<'a, 'o> {
             }
             (Some(c), _) if c.place == Place::Text => {
                 Diagnostic::error(i..open, format!("`@{name}` is written `{}`", c.usage))
+            }
+            (Some(c @ Command { place: Place::Body(block), .. }), _) => {
+                Diagnostic::error(i..open, format!("`@{name}(…)` goes in a {block}")).help(c.placement)
             }
             (Some(c), _) => {
                 let written = if c.syntax == Syntax::Nothing { "()" } else { "(…)" };

@@ -6,7 +6,8 @@
 //! the language the document is shown in, and are the presenter's.
 
 use crate::ast::{
-    Block, BlockKind, ContainerKind, DefItem, Document, Inline, InlineKind, Span, each_block, each_inline, plain_text,
+    Block, BlockKind, Chart, ContainerKind, DefItem, Document, Figure, Inline, InlineKind, Span, each_block,
+    each_inline, plain_text,
 };
 use crate::front_matter::Settings;
 use crate::sources::{CitationStyle, Locator};
@@ -362,10 +363,11 @@ impl Counters {
                     };
                     self.add(label, b, refers);
                 }
-                BlockKind::Figure(f) => {
+                // Images and charts are figures, numbered together.
+                BlockKind::Figure(Figure { label, .. }) | BlockKind::Chart(Chart { label, .. }) => {
                     self.figures += 1;
                     let refers = self.number(b, Kind::Figure, vec![self.figures]);
-                    self.add(&f.label, b, refers);
+                    self.add(label, b, refers);
                 }
                 // Only captioned or labeled tables are numbered.
                 BlockKind::Table(t) if t.caption.is_some() || t.label.is_some() => {
@@ -470,6 +472,7 @@ impl<'a> Notes<'a> {
         match &b.kind {
             BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => vec![Part::Inlines(i.iter())],
             BlockKind::Figure(f) => vec![Part::Inlines(f.caption_inlines().iter())],
+            BlockKind::Chart(c) => vec![Part::Inlines(c.caption_inlines().iter())],
             BlockKind::Quote(inner) => vec![Part::Blocks(inner.iter())],
             BlockKind::Container { title, blocks, .. } => {
                 vec![Part::Inlines(title.iter()), Part::Blocks(blocks.iter())]
@@ -551,6 +554,17 @@ mod tests {
         // Callouts and proofs are not numbered, so not targets.
         assert_eq!((refers(&s, "n"), refers(&s, "p"), refers(&s, "nope")), (None, None, None));
         assert!(s.targets().windows(2).all(|w| w[0].label < w[1].label));
+    }
+
+    #[test]
+    fn charts_are_figures_numbered_with_images() {
+        let src = "@img(\"a.png\") {#fig-a}\n\n@chart(\"s.csv\", x=\"m\") {#fig-s}\n@bar(\"v\")\n@end(chart)\n\n\
+                   @img(\"b.png\") {#fig-b}\n";
+        let s = semantics(src);
+        assert_eq!(refers(&s, "fig-a"), number(Kind::Figure, &[1]));
+        assert_eq!(refers(&s, "fig-s"), number(Kind::Figure, &[2]));
+        assert_eq!(refers(&s, "fig-b"), number(Kind::Figure, &[3]));
+        assert_eq!(s.number_at(src.find("@chart").unwrap()).map(|n| n.kind), Some(Kind::Figure));
     }
 
     #[test]

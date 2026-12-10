@@ -47,6 +47,8 @@ are.
 | a caption holds text | Write the caption, or leave `caption` out for none. |
 | `width=…` isn't a size | Write a number and a unit, as `width="60%"` or `height="5cm"`. |
 | rinee doesn't fetch images from the web | Save the image beside the document and give its path. |
+| a chart holds its series, one a line | Write `@bar("column")`, `@line("column")` or `@pie("column")` on lines of their own, and end the [chart](../manual/charts/) with `@end(chart)`. |
+| `s.csv` has no column `x` | Name a column as the file's first line does. |
 | write symbols by name | In math, write `@alpha` for α, `<=` for ≤. |
 | chained fractions need grouping | Write `@(a/b)/c`. |
 
@@ -56,6 +58,8 @@ A few problems show only when the PDF is made, since they depend on files
 and fonts rather than on the text:
 
 - an image that is missing or can't be read;
+- a chart's data file that is missing or can't be read (the editor shows
+  this too, and what is wrong with the data in it);
 - a front matter `font` that isn't found, can't be embedded, or lacks a face
   the document uses;
 - a character no font has, which the PDF shows as a box (a warning);

@@ -73,7 +73,7 @@ report, a proposal or math notes with the usual sections in place.
 - [Structure](structure/): headings, lists, quotes, rules, page breaks.
 - [Front matter](front-matter/): the title, author and settings.
 - [Math](math/) and [the Rin math language](math-language/).
-- [Tables](tables/) and [figures](figures/).
+- [Tables](tables/), [figures](figures/) and [charts](charts/).
 - [Labels and references](references/).
 - [Callouts and environments](callouts/).
 - [Definition lists and footnotes](definitions-and-footnotes/).

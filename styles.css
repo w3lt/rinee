@@ -122,10 +122,11 @@ body {
   max-width: calc(50vw - 140px);
 }
 
-/* A formula that does not parse, or an image that could not be loaded;
-   the reason is its tooltip. */
+/* A formula that does not parse, an image that could not be loaded, or a
+   chart that could not be drawn; the reason is its tooltip. */
 .math-error,
-.image-error {
+.image-error,
+.chart-error {
   text-decoration: underline wavy #d1242f;
   text-decoration-skip-ink: none;
   text-underline-offset: 3px;
@@ -464,16 +465,19 @@ body {
   content: attr(data-num);
   margin-right: 0.55em;
 }
-/* A figure's number and caption: under its image, or as plain text under
-   its source when the image isn't drawn. */
+/* A figure's number and caption: under its image or chart, or as plain
+   text under its source when it isn't drawn. */
 .w.img .caption,
-.figure[data-cap]:not(.on)::after {
+.w.chart .caption,
+.figure[data-cap]:not(.on)::after,
+.chart[data-cap]:not(.on)::after {
   display: block;
   font-size: 0.9em;
   color: var(--muted);
   margin-top: 4px;
 }
-.figure[data-cap]:not(.on)::after {
+.figure[data-cap]:not(.on)::after,
+.chart[data-cap]:not(.on)::after {
   content: attr(data-cap);
 }
 .w.table .caption[data-num]::before {
@@ -600,6 +604,26 @@ code.i {
   font-family: var(--font-mono);
   font-size: 0.85em;
   color: var(--muted);
+}
+/* A chart, centered as in the PDF: its drawing is as wide, in percent of
+   the column, as in the PDF's, its text and axes in the text's color. */
+.b.chart {
+  text-align: center;
+}
+.w.chart {
+  display: block;
+}
+.w.chart svg {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+}
+.b.chart .src {
+  display: block;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 0.85em;
 }
 
 /* Code blocks, in a callout too */

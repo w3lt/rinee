@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use rinc::Analysis;
 use rinc::args::{self, Parsed};
-use rinc::ast::{Arg, BlockKind, Value, ValueKind};
+use rinc::ast::{Arg, BlockKind, SeriesKind, Value, ValueKind};
 use rinc::commands::{self, Command, Syntax};
 use rinc::inline::is_label_byte;
 use rinc::scope::{ScopeId, ScopeKind};
@@ -49,8 +49,12 @@ pub(crate) enum Slot {
     Format,
     /// A person's names, but those `used`.
     PersonKey(Vec<String>),
-    /// An image's keys, but those `used`.
-    FigureKey(Vec<String>),
+    /// A command's keys, of `keys`, but those `used`: an image's, a
+    /// chart's, a series'.
+    Keys(&'static [(&'static str, &'static str)], Vec<String>),
+    /// A line of the body of the command block named: what it holds, and
+    /// its `@end(…)`.
+    Body(&'static str),
     /// A heading, after `](#`.
     Anchor,
     /// A place in Rin where nothing may be completed.
@@ -83,13 +87,28 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
             token(if start == open && !call { Slot::Label } else { Slot::Nothing })
         }
         ScopeKind::References => token(Slot::Nothing),
-        // An image's path: a path, which the editor completes.
-        ScopeKind::String if image_path(a, id) => None,
+        // An image's or a chart's path: a path, which the editor
+        // completes.
+        ScopeKind::String if file_path(a, id) => None,
         // A string of a command's arguments; a link's title.
         ScopeKind::String => command_of(a, id).and_then(|_| token(Slot::Nothing)),
-        ScopeKind::Source | ScopeKind::Figure | ScopeKind::Citation | ScopeKind::List | ScopeKind::Call => {
+        ScopeKind::Source
+        | ScopeKind::Figure
+        | ScopeKind::BlockArguments
+        | ScopeKind::Series
+        | ScopeKind::Citation
+        | ScopeKind::List
+        | ScopeKind::Call => {
             let (command, open) = command_of(a, id)?;
             token(arguments_slot(text, command, open, start, call))
+        }
+        // A command block's body: a command at a line's start.
+        ScopeKind::Chart => {
+            let block = commands::command(text.get(scopes[id].open.clone())?.strip_prefix('@')?)?.name;
+            text_slot(a, caret).map(|found| match found.slot {
+                Slot::Commands { line: true, .. } => Found { slot: Slot::Body(block), ..found },
+                _ => Found { slot: Slot::Nothing, ..found },
+            })
         }
         // Text: the document's, a container's, a style's, a link's, or a
         // `@format(…)`'s, which refers to nothing: no `@ref` or `@cite`.
@@ -107,17 +126,24 @@ fn in_format(a: &Analysis, id: ScopeId) -> bool {
 }
 
 /// The command whose arguments hold scope `id`, and its `(`: a citation's,
-/// a source's or an image's.
+/// a source's, an image's, a chart's or a series'.
 fn command_of(a: &Analysis, mut id: ScopeId) -> Option<(&'static Command, usize)> {
     let scopes = a.scopes();
     loop {
         let s = &scopes[id];
         match s.kind {
-            ScopeKind::Citation | ScopeKind::Source | ScopeKind::Figure => {
-                // `@name(`, as the parser writes it; a decoded table may
-                // say otherwise.
-                let name = a.text().get(s.open.clone())?.strip_prefix('@')?.strip_suffix('(')?;
-                return Some((commands::command(name)?, s.open.end - 1));
+            ScopeKind::Citation
+            | ScopeKind::Source
+            | ScopeKind::Figure
+            | ScopeKind::BlockArguments
+            | ScopeKind::Series => {
+                // `@name(`, as the parser writes it, the scope opening at
+                // its `@` or, a command block's, at its `(`; a decoded
+                // table may say otherwise.
+                let open = s.open.end.checked_sub(1)?;
+                let before = a.text().get(..open).filter(|_| a.text().get(open..s.open.end) == Some("("))?;
+                let name = &before[before.rfind('@')? + 1..];
+                return Some((commands::command(name)?, open));
             }
             ScopeKind::String | ScopeKind::List | ScopeKind::Call => id = s.parent?,
             _ => return None,
@@ -125,13 +151,16 @@ fn command_of(a: &Analysis, mut id: ScopeId) -> Option<(&'static Command, usize)
     }
 }
 
-/// Whether string `id` is an image's path: the first of its arguments.
-fn image_path(a: &Analysis, id: ScopeId) -> bool {
+/// Whether string `id` is an image's or a chart's path: the first of its
+/// arguments.
+fn file_path(a: &Analysis, id: ScopeId) -> bool {
     let s = &a.scopes()[id];
-    let Some(figure) = s.parent.map(|p| &a.scopes()[p]).filter(|p| p.kind == ScopeKind::Figure) else {
+    let Some(command) =
+        s.parent.map(|p| &a.scopes()[p]).filter(|p| matches!(p.kind, ScopeKind::Figure | ScopeKind::BlockArguments))
+    else {
         return false;
     };
-    a.text()[figure.content.start..s.open.start].trim().is_empty()
+    a.text()[command.content.start..s.open.start].trim().is_empty()
 }
 
 /// A name in a formula: `@` and letters.
@@ -232,13 +261,23 @@ fn slot(parsed: &Parsed, prefix: &str, command: &Command, call: bool) -> Slot {
                 Some(FieldKind::Text) => Slot::Format,
                 _ => Slot::Nothing,
             },
-            (Syntax::Figure, Some(b',')) => {
+            (Syntax::Figure | Syntax::Chart | Syntax::Series, Some(b',')) => {
                 let args: Vec<Arg> = parsed.groups.iter().flatten().cloned().collect();
-                only(Slot::FigureKey(used(&args)), false)
+                only(Slot::Keys(keys(command), used(&args)), false)
             }
-            (Syntax::Figure, Some(b'=')) if key_before() == "caption" => Slot::Format,
+            (Syntax::Figure | Syntax::Chart, Some(b'=')) if key_before() == "caption" => Slot::Format,
             _ => Slot::Nothing,
         },
+    }
+}
+
+/// The keys `command` takes after its first argument.
+fn keys(command: &Command) -> &'static [(&'static str, &'static str)] {
+    match command.syntax {
+        Syntax::Figure => rinc::figures::KEYS,
+        Syntax::Chart => rinc::charts::KEYS,
+        Syntax::Series => SeriesKind::from_name(command.name).map_or(&[], rinc::charts::series_keys),
+        _ => &[],
     }
 }
 

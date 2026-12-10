@@ -5,7 +5,7 @@ use std::cell::{self, RefCell};
 use std::collections::HashMap;
 
 use rinpdf::doc as pdf;
-pub use rinpdf::doc::{FaceFile, Family};
+pub use rinpdf::doc::{FaceFile, Family, Paper};
 
 use crate::diagnostics::{self, Diagnostic};
 use crate::quotes::{Quoter, Quotes};
@@ -29,6 +29,12 @@ pub trait PdfResources {
     /// the document's `fonts` folder or the fonts installed.
     fn font(&self, _family: &str) -> Option<pdf::Family> {
         None
+    }
+
+    /// The bytes of the data file a chart's path names, beside the
+    /// document: no more than [`crate::csv::MAX_BYTES`].
+    fn data(&self, _path: &str) -> Result<Vec<u8>, crate::charts::Unread> {
+        Err(crate::charts::Unread::Missing)
     }
 }
 
@@ -113,6 +119,21 @@ fn first_place(doc: &Document, c: char) -> Span {
         BlockKind::Figure(Figure { caption: Some(Caption::Text { text, span }), .. }) => {
             places.extend(text.contains(c).then(|| span.clone()))
         }
+        // A chart's own words; what its file holds has no place in the source.
+        BlockKind::Chart(chart) => {
+            let caption = match &chart.caption {
+                Some(Caption::Text { text, span }) => Some((text, span)),
+                _ => None,
+            };
+            let quoted = [&chart.xlabel, &chart.ylabel]
+                .into_iter()
+                .flatten()
+                // A series' label, its column by default.
+                .chain(chart.series.iter().map(|s| s.label.as_ref().unwrap_or(&s.column)));
+            for (text, span) in caption.into_iter().chain(quoted.map(|q| (&q.value, &q.span))) {
+                places.extend(text.contains(c).then(|| span.clone()));
+            }
+        }
         _ => {}
     });
     each_inline(&doc.blocks, &mut |i| {
@@ -196,6 +217,7 @@ fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document,
         quoter,
         depth,
         em,
+        data: RefCell::default(),
         diagnostics,
     };
     // The footnotes in the order the text refers to them.
@@ -313,6 +335,9 @@ fn footnote_defs<'a>(blocks: &'a [Block], out: &mut HashMap<&'a str, &'a [Block]
     }
 }
 
+/// A chart's data file, read or not.
+type DataFile = Result<std::rc::Rc<Vec<u8>>, crate::charts::Unread>;
+
 struct Lower<'a> {
     /// The language's quotes, curled in each paragraph's text as the other
     /// exports curl them; `depth` is how deep in a paragraph's inlines.
@@ -328,6 +353,8 @@ struct Lower<'a> {
     /// The text's size, in points: an `em` of an image's size.
     em: f32,
     res: &'a dyn PdfResources,
+    /// The data files charts name, each read once, by path.
+    data: RefCell<HashMap<String, DataFile>>,
     /// What the resources couldn't provide, and what the PDF can't set.
     diagnostics: RefCell<Vec<Diagnostic>>,
 }
@@ -364,6 +391,7 @@ impl Lower<'_> {
                 | BlockKind::Container { label, .. }
                 | BlockKind::Table(Table { label, .. }) => label.as_ref(),
                 BlockKind::Figure(f) => f.label.as_ref(),
+                BlockKind::Chart(c) => c.label.as_ref(),
                 _ => None,
             };
             let slug = self.slugs.get(&b.span.start).filter(|s| Some(*s) != label);
@@ -371,6 +399,21 @@ impl Lower<'_> {
             out.extend(self.block(b));
         }
         out
+    }
+
+    /// A figure's caption: its number, then its caption, as a table's.
+    fn figure_caption(&self, b: &Block, written: Option<&Caption>) -> Vec<pdf::Inline> {
+        let mut caption: Vec<_> = self.mark(b).map(|m| pdf::Inline::Text(m.to_owned())).into_iter().collect();
+        if let Some(c) = written {
+            if !caption.is_empty() {
+                caption.push(pdf::Inline::Text(": ".into()));
+            }
+            match c {
+                Caption::Text { text, .. } => caption.push(pdf::Inline::Text(text.clone())),
+                Caption::Format { inlines, .. } => caption.extend(self.inlines(inlines)),
+            }
+        }
+        caption
     }
 
     fn block(&self, b: &Block) -> Option<pdf::Block> {
@@ -386,17 +429,7 @@ impl Lower<'_> {
             BlockKind::Figure(f) => {
                 let path = f.path.clone();
                 let size = |s: &Option<Size>| s.as_ref().and_then(|s| length(&s.value, self.em));
-                // Its number, then its caption, as a table's.
-                let mut caption: Vec<_> = self.mark(b).map(|m| pdf::Inline::Text(m.to_owned())).into_iter().collect();
-                if let Some(c) = &f.caption {
-                    if !caption.is_empty() {
-                        caption.push(pdf::Inline::Text(": ".into()));
-                    }
-                    match c {
-                        Caption::Text { text, .. } => caption.push(pdf::Inline::Text(text.clone())),
-                        Caption::Format { inlines, .. } => caption.extend(self.inlines(inlines)),
-                    }
-                }
+                let caption = self.figure_caption(b, f.caption.as_ref());
                 // Only a figure the document check passes is read: a PNG or
                 // JPEG of the document's own.
                 let wanted = diagnostics::figure_is_drawable(&path) && crate::rin::own_image_path(&path).is_some();
@@ -489,6 +522,30 @@ impl Lower<'_> {
             BlockKind::ThematicBreak => pdf::Block::Rule,
             BlockKind::PageBreak => pdf::Block::PageBreak,
             // A declaration: what cites it shows it.
+            BlockKind::Chart(c) => {
+                // Only a chart the document check passes is read: a CSV file
+                // of the document's own.
+                if !diagnostics::chart_is_readable(&c.path) {
+                    return None;
+                }
+                let data = self
+                    .data
+                    .borrow_mut()
+                    .entry(c.path.clone())
+                    .or_insert_with(|| self.res.data(&c.path).map(Into::into))
+                    .clone();
+                let chart = data
+                    .map_err(|why| vec![crate::charts::unread(c, why)])
+                    .and_then(|data| crate::charts::lower(c, &data, self.em));
+                match chart {
+                    Ok(chart) => pdf::Block::Chart { chart, caption: self.figure_caption(b, c.caption.as_ref()) },
+                    // No PDF is made of a document with errors.
+                    Err(errors) => {
+                        self.diagnostics.borrow_mut().extend(errors);
+                        return None;
+                    }
+                }
+            }
             BlockKind::Source(_) => return None,
             // Each entry after an anchor its citations link to.
             BlockKind::References => pdf::Block::List {
@@ -676,6 +733,66 @@ mod tests {
             })
             .collect();
         assert_eq!(images, [Some(b"bytes".to_vec()), None]);
+    }
+
+    /// Data files: `sales.csv` and `big.csv`, counting each read.
+    struct Data(cell::Cell<usize>);
+    impl PdfResources for Data {
+        fn data(&self, path: &str) -> Result<Vec<u8>, crate::charts::Unread> {
+            self.0.set(self.0.get() + 1);
+            match path {
+                "sales.csv" => Ok(b"month,revenue\nJan,3\nFeb,5\n".to_vec()),
+                "big.csv" => Err(crate::charts::Unread::TooLarge),
+                "crab.csv" => Ok("m,🦀,v\nJan,1,2\n".as_bytes().to_vec()),
+                _ => Err(crate::charts::Unread::Missing),
+            }
+        }
+    }
+
+    #[test]
+    fn charts_take_their_data_from_the_resources_once_a_file() {
+        let src = "@chart(\"sales.csv\", x=\"month\", caption=\"Sales\") {#fig-s}\n@bar(\"revenue\")\n@end(chart)\n\n\
+                   @chart(\"sales.csv\", x=\"month\")\n@line(\"revenue\")\n@end(chart)\n\nSee @ref(fig-s).\n";
+        let data = Data(cell::Cell::new(0));
+        let doc = lower_with(&rinc::analyze(src), &data);
+        assert_eq!(data.0.get(), 1, "read once for both charts");
+        let charts: Vec<_> = doc.blocks.iter().filter(|b| matches!(b, B::Chart { .. })).collect();
+        assert_eq!(charts.len(), 2);
+        let B::Chart { chart, caption } = charts[0] else { unreachable!() };
+        assert_eq!(caption, &[I::Text("Figure 1".into()), I::Text(": ".into()), I::Text("Sales".into())]);
+        let pdf::Plot::Cartesian { categories, .. } = &chart.plot else { panic!("{chart:?}") };
+        assert_eq!(categories, &["Jan", "Feb"]);
+        assert!(doc.blocks.contains(&B::Anchor("fig-s".into())), "its label is a place to go");
+        assert!(to_pdf_with(&rinc::analyze(src), &data).is_ok());
+    }
+
+    #[test]
+    fn a_character_no_font_has_in_a_series_column_named_in_the_legend_is_warned_of_there() {
+        let src = "@chart(\"crab.csv\", x=\"m\")\n@bar(\"🦀\")\n@bar(\"v\")\n@end(chart)\n";
+        let ok = to_pdf_with(&rinc::analyze(src), &Data(cell::Cell::new(0))).unwrap();
+        let places: Vec<&str> = ok.warnings.iter().map(|d| &src[d.span.clone()]).collect();
+        assert_eq!(places, ["\"🦀\""]);
+    }
+
+    #[test]
+    fn charts_whose_data_cant_be_read_stop_the_export() {
+        let src = "@chart(\"big.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n\n\
+                   @chart(\"gone.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n\n\
+                   @chart(\"sales.csv\", x=\"m\")\n@bar(\"revenue\")\n@end(chart)\n\n\
+                   @chart(\"../out.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n";
+        let data = Data(cell::Cell::new(0));
+        let d = to_pdf_with(&rinc::analyze(src), &data).unwrap_err();
+        let found: Vec<(&str, &str)> = d.iter().map(|d| (&src[d.span.clone()], d.message.as_str())).collect();
+        assert_eq!(
+            found,
+            [
+                ("\"big.csv\"", "`big.csv` is larger than 4 MiB, the most a chart reads"),
+                ("\"gone.csv\"", "can't read the file `gone.csv`"),
+                ("\"m\"", "`sales.csv` has no column `m`"),
+                ("\"../out.csv\"", "a chart's data is a file in the document's folder"),
+            ]
+        );
+        assert_eq!(data.0.get(), 3, "a file outside the document's folder isn't asked for");
     }
 
     #[test]

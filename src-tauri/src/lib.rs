@@ -105,6 +105,13 @@ async fn images_under(dir: String) -> Vec<String> {
     found.await.unwrap_or_default().into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
 }
 
+/// The CSV files under `dir`, nearer ones first, for a chart's data file.
+#[tauri::command]
+async fn data_under(dir: String) -> Vec<String> {
+    let found = tauri::async_runtime::spawn_blocking(move || files::data_under(Path::new(&dir), 5000));
+    found.await.unwrap_or_default().into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
+}
+
 /// The folders and documents in `dir`, for the Files panel.
 #[tauri::command]
 async fn list_folder(dir: String) -> Folder {
@@ -151,6 +158,46 @@ async fn render_math(request: tauri::ipc::Request<'_>) -> Result<Option<String>,
         Ok(rinee_core::math::to_svg(&formula, family.as_ref()))
     })
     .await?
+}
+
+/// A chart drawn for the editor, or what is wrong with its file.
+#[derive(Serialize)]
+struct ChartDrawn {
+    svg: Option<String>,
+    /// Each at a byte range of the request's source.
+    errors: Vec<ChartError>,
+}
+
+#[derive(Serialize)]
+struct ChartError {
+    start: usize,
+    end: usize,
+    message: String,
+    help: Option<String>,
+}
+
+/// The chart a request holds, drawn as SVG from its file beside the
+/// document as the PDF draws it; or what is wrong with the file. The file
+/// is read for each request, so the drawing shows it as it is now.
+#[tauri::command]
+async fn render_chart(request: tauri::ipc::Request<'_>) -> Result<ChartDrawn, String> {
+    let request = rinee_core::export::ChartRequest::decode(raw(&request)?).map_err(|e| e.to_string())?;
+    on_request_stack(move || {
+        let root = files::document_root(request.context.path());
+        let family = request.font.as_deref().and_then(|name| fonts::remembered(&root, name));
+        let res = resources::Beside { doc_path: request.context.path() };
+        match rinee_core::charts::svg(&request, &res, family.as_ref()) {
+            Ok(svg) => ChartDrawn { svg: Some(svg), errors: Vec::new() },
+            Err(errors) => ChartDrawn {
+                svg: None,
+                errors: errors
+                    .into_iter()
+                    .map(|d| ChartError { start: d.span.start, end: d.span.end, message: d.message, help: d.help })
+                    .collect(),
+            },
+        }
+    })
+    .await
 }
 
 /// The bytes of a raw request: what the frontend sends as a `Uint8Array`.
@@ -778,7 +825,9 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         print_pdf,
         export_pdf,
         render_math,
+        render_chart,
         images_under,
+        data_under,
         image_src,
         save_image,
         import_image,

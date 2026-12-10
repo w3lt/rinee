@@ -71,6 +71,9 @@ pub enum BlockKind {
     },
     /// `@img("path", …) {#label}`: an image, as a numbered figure.
     Figure(Figure),
+    /// `@chart("data.csv", …) {#label}`, its series, `@end(chart)`: a
+    /// chart of a CSV file's data, as a numbered figure.
+    Chart(Chart),
     /// ```` ```lang ```` … ```` ``` ````, or with `~~~`.
     CodeBlock {
         lang: String,
@@ -137,10 +140,14 @@ pub struct Figure {
 impl Figure {
     /// The caption's Rin text: none for a caption in a string.
     pub fn caption_inlines(&self) -> &[Inline] {
-        match &self.caption {
-            Some(Caption::Format { inlines, .. }) => inlines,
-            _ => &[],
-        }
+        self.caption.as_ref().map_or(&[], Caption::inlines)
+    }
+}
+
+impl Chart {
+    /// The caption's Rin text: none for a caption in a string.
+    pub fn caption_inlines(&self) -> &[Inline] {
+        self.caption.as_ref().map_or(&[], Caption::inlines)
     }
 }
 
@@ -161,6 +168,14 @@ impl Caption {
         }
     }
 
+    /// Its Rin text: none for a caption in a string.
+    pub fn inlines(&self) -> &[Inline] {
+        match self {
+            Caption::Format { inlines, .. } => inlines,
+            Caption::Text { .. } => &[],
+        }
+    }
+
     /// The caption's text, without markup.
     pub fn plain_text(&self) -> String {
         match self {
@@ -174,6 +189,94 @@ impl Caption {
 /// unit, which what sets the figure reads.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Size {
+    pub value: String,
+    /// Source range of the string, its quotes included.
+    pub span: Span,
+}
+
+/// A chart of a CSV file's data, as a numbered figure:
+/// `@chart("data.csv", x="month", …) {#label}`, a series a line, then
+/// `@end(chart)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chart {
+    /// The CSV file's path, as its string holds it.
+    pub path: String,
+    /// Source range of the path's string, its quotes included; empty, after
+    /// the `@chart(`, when no path is given.
+    pub path_span: Span,
+    /// The column of its categories; `None` when it names none, or both
+    /// kinds, an error.
+    pub axis: Option<Axis>,
+    pub caption: Option<Caption>,
+    pub xlabel: Option<Quoted>,
+    pub ylabel: Option<Quoted>,
+    pub width: Option<Size>,
+    pub height: Option<Size>,
+    pub label: Option<String>,
+    pub series: Vec<Series>,
+}
+
+/// Where a chart's categories are: along its x axis, for bars and lines;
+/// or the slices of a pie.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Axis {
+    /// `x="column"`.
+    X(Quoted),
+    /// `category="column"`.
+    Category(Quoted),
+}
+
+impl Axis {
+    /// The column it names.
+    pub fn column(&self) -> &Quoted {
+        match self {
+            Axis::X(c) | Axis::Category(c) => c,
+        }
+    }
+}
+
+/// A series of a chart: `@bar("column", label="…", color="…")`, or a
+/// `@line(…)` or `@pie(…)`, on its own line in the chart's body.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Series {
+    pub kind: SeriesKind,
+    /// The column of its values.
+    pub column: Quoted,
+    pub label: Option<Quoted>,
+    /// Its color, and the source range of its string.
+    pub color: Option<(Color, Span)>,
+    /// Source range of the whole command.
+    pub span: Span,
+}
+
+/// How a series is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SeriesKind {
+    Bar,
+    Line,
+    Pie,
+}
+
+impl SeriesKind {
+    pub const ALL: [SeriesKind; 3] = [SeriesKind::Bar, SeriesKind::Line, SeriesKind::Pie];
+
+    /// Its command's name.
+    pub fn name(self) -> &'static str {
+        match self {
+            SeriesKind::Bar => "bar",
+            SeriesKind::Line => "line",
+            SeriesKind::Pie => "pie",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name() == name)
+    }
+}
+
+/// A string argument, as it holds it, and where it is written.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quoted {
     pub value: String,
     /// Source range of the string, its quotes included.
     pub span: Span,
@@ -496,6 +599,7 @@ pub fn each_inline<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Inline)) {
             each(i, f)
         }
         BlockKind::Figure(fig) => each(fig.caption_inlines(), f),
+        BlockKind::Chart(chart) => each(chart.caption_inlines(), f),
         BlockKind::Table(t) => {
             std::iter::once(&t.header).chain(&t.rows).flatten().for_each(|c| each(&c.content, f));
             if let Some(c) = &t.caption {

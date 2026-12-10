@@ -135,6 +135,12 @@ pub fn images_under(dir: &Path, limit: usize) -> Vec<PathBuf> {
     files_under(dir, limit, &|ext| matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp"))
 }
 
+/// The CSV files in `dir` and the folders under it, as `documents_under`
+/// finds documents, for a chart's data file.
+pub fn data_under(dir: &Path, limit: usize) -> Vec<PathBuf> {
+    files_under(dir, limit, &|ext| ext == "csv")
+}
+
 fn files_under(dir: &Path, limit: usize, keep: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut level = vec![dir.to_path_buf()];
@@ -336,24 +342,31 @@ fn replace(new: &Path, path: &Path) -> std::io::Result<()> {
 /// an error if something else is there now, such as a symbolic link put
 /// in its place since, so that nothing is written through one.
 fn open_in_place(path: &Path, old: &fs::Metadata) -> std::io::Result<fs::File> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true);
+    open_as_found(fs::OpenOptions::new().write(true), path, old)?
+        .ok_or_else(|| std::io::Error::other("the file was replaced while being saved"))
+}
+
+/// Opens the file at `path`, which `found` describes, with `options`:
+/// `None` if something else is there now, such as a symbolic link put in
+/// its place since, so that nothing is read or written through one.
+fn open_as_found(
+    options: &mut fs::OpenOptions,
+    path: &Path,
+    found: &fs::Metadata,
+) -> std::io::Result<Option<fs::File>> {
     // FILE_FLAG_OPEN_REPARSE_POINT: a link is opened itself, not followed.
     #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000);
+    std::os::windows::fs::OpenOptionsExt::custom_flags(options, 0x0020_0000);
     let f = options.open(path)?;
     let now = f.metadata()?;
     #[cfg(unix)]
     let same = {
         use std::os::unix::fs::MetadataExt;
-        (now.dev(), now.ino()) == (old.dev(), old.ino())
+        (now.dev(), now.ino()) == (found.dev(), found.ino())
     };
     #[cfg(not(unix))]
-    let same = old.is_file() && now.is_file();
-    if !same {
-        return Err(std::io::Error::other("the file was replaced while being saved"));
-    }
-    Ok(f)
+    let same = found.is_file() && now.is_file();
+    Ok(same.then_some(f))
 }
 
 /// A new, hidden file beside `path`, whose name is `name`, for its next
@@ -415,29 +428,50 @@ pub fn image_src(doc_path: Option<&str>, path: &str) -> Result<ImageSrc, String>
     let root = document_folder(doc_path).ok_or_else(|| format!("{path}: save the document to show its images"))?;
     // Its type by the name the document gives it, which a link keeps.
     let mime = mime_for(Path::new(path)).ok_or_else(|| format!("{path} is not a supported image"))?;
-    let bytes = read_image(&own_file(root, path)?)?;
+    let (found, file) = own_file(root, path)?;
+    let bytes = read_image(&found, file)?;
     Ok(ImageSrc { src: format!("data:{mime};base64,{}", base64(&bytes)), size: rinee_core::pdf::image_size(&bytes) })
 }
 
-/// The bytes of the image file `path`, read no further than
+/// The bytes of the image `file`, opened at `path`, read no further than
 /// [`MAX_IMAGE_BYTES`]: an error if it holds more.
-pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .and_then(|f| f.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err(format!("{} is too large", path.display()));
+pub fn read_image(path: &Path, file: fs::File) -> Result<Vec<u8>, String> {
+    read_at_most(file, MAX_IMAGE_BYTES)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .ok_or_else(|| format!("{} is too large", path.display()))
+}
+
+/// The bytes of the data file of its own that the document at `doc_path`
+/// names by `path`, found as an image is ([`own_file`]), and read no
+/// further than a chart reads.
+pub fn read_data(doc_path: Option<&str>, path: &str) -> Result<Vec<u8>, rinee_core::charts::Unread> {
+    use rinee_core::charts::Unread;
+    let root = document_folder(doc_path).ok_or(Unread::Missing)?;
+    let (_, file) = own_file(root, path).map_err(|_| Unread::Missing)?;
+    let limit = rinee_core::csv::MAX_BYTES as u64;
+    read_at_most(file, limit).map_err(|_| Unread::Missing)?.ok_or(Unread::TooLarge)
+}
+
+/// The bytes of `file`, which must be a regular file, or `None` if it
+/// holds more than `limit`: the read stops past it, so a file larger, or
+/// one growing since it was found, is never read whole.
+pub fn read_at_most(file: fs::File, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file"));
     }
-    Ok(bytes)
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= limit).then_some(bytes))
 }
 
 /// The image file of its own that a document in `root` names by `image`
 /// (see [`rinee_core::rin::own_image_path`]). Its links are read one at a
 /// time and none is followed out of the folder: one that leads out of it,
 /// or names an absolute path, a drive or a share, is refused before
-/// anything there is touched, as is anything but a file.
-pub fn own_file(root: &Path, image: &str) -> Result<PathBuf, String> {
+/// anything there is touched, as is anything but a file. Where it was
+/// found, and the file opened there: what is opened is the file found, not
+/// one, or a link, put in its place since.
+pub fn own_file(root: &Path, image: &str) -> Result<(PathBuf, fs::File), String> {
     use std::path::Component;
     let outside = || format!("{image} is not a file in the document's folder");
     let rel = rinee_core::rin::own_image_path(image).ok_or_else(outside)?;
@@ -472,10 +506,11 @@ pub fn own_file(root: &Path, image: &str) -> Result<PathBuf, String> {
             left.extend(parts(&target));
         }
     }
-    if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
-        return Err(outside());
-    }
-    Ok(path)
+    let found = fs::symlink_metadata(&path).ok().filter(fs::Metadata::is_file).ok_or_else(outside)?;
+    let file = open_as_found(fs::OpenOptions::new().read(true), &path, &found)
+        .map_err(|e| format!("{}: {e}", shown.display()))?
+        .ok_or_else(outside)?;
+    Ok((path, file))
 }
 
 /// Where pasted and dropped images are stored, next to the document.
@@ -534,7 +569,8 @@ pub fn import_image(doc_path: &str, src: &Path) -> Result<Imported, String> {
     if !fs::metadata(&real).is_ok_and(|m| m.is_file()) {
         return Err(format!("{} is not a file", src.display()));
     }
-    let bytes = read_image(&real)?;
+    let file = fs::File::open(&real).map_err(|e| format!("{}: {e}", real.display()))?;
+    let bytes = read_image(&real, file)?;
     let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(Imported { path: save_asset(doc_path, &name, &bytes)?, copied: true })
 }
@@ -741,7 +777,8 @@ mod tests {
     #[test]
     fn finds_documents_in_folders_below() {
         let d = temp_dir("under");
-        for f in ["a.rin", "x/b.rin", "x/y/c.rin", ".hidden/d.rin", "x/notes.md", "x/Shot.PNG", "img/a.svg"] {
+        for f in ["a.rin", "x/b.rin", "x/y/c.rin", ".hidden/d.rin", "x/notes.md", "x/Shot.PNG", "img/a.svg", "x/S.CSV"]
+        {
             let p = d.join(f);
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, "x").unwrap();
@@ -752,6 +789,7 @@ mod tests {
         assert_eq!(rel(documents_under(&d, 10)), ["a.rin", "x/b.rin", "x/y/c.rin"]);
         assert_eq!(rel(documents_under(&d, 2)), ["a.rin", "x/b.rin"]);
         assert_eq!(rel(images_under(&d, 10)), ["img/a.svg", "x/Shot.PNG"]);
+        assert_eq!(rel(data_under(&d, 10)), ["x/S.CSV"]);
         fs::remove_dir_all(d).ok();
     }
 
@@ -1138,7 +1176,7 @@ mod tests {
         fs::write(d.join("secret.png"), "outside").unwrap();
         fs::write(d.join("doc/assets/a.png"), "inside").unwrap();
         let root = d.join("doc");
-        assert!(own_file(&root, "assets/a.png").unwrap().ends_with("doc/assets/a.png"));
+        assert!(own_file(&root, "assets/a.png").unwrap().0.ends_with("doc/assets/a.png"));
         let abs = d.join("secret.png");
         for url in ["../secret.png", "assets/../../secret.png", abs.to_str().unwrap(), "//host/share/a.png"] {
             let err = own_file(&root, url).unwrap_err();
@@ -1157,12 +1195,75 @@ mod tests {
         let p = d.join("a.png");
         let f = fs::File::create(&p).unwrap();
         f.set_len(MAX_IMAGE_BYTES).unwrap();
-        assert_eq!(read_image(&p).unwrap().len() as u64, MAX_IMAGE_BYTES);
+        let read = || read_image(&p, fs::File::open(&p).unwrap());
+        assert_eq!(read().unwrap().len() as u64, MAX_IMAGE_BYTES);
         f.set_len(MAX_IMAGE_BYTES + 1).unwrap();
-        let err = read_image(&p).unwrap_err();
+        let err = read().unwrap_err();
         assert!(err.ends_with("a.png is too large"), "{err}");
         assert!(image_src(d.join("doc.rin").to_str(), "a.png").unwrap_err().ends_with("a.png is too large"));
         fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn data_is_read_up_to_a_charts_limit() {
+        use rinee_core::charts::Unread;
+        let d = temp_dir("data-files");
+        let doc = d.join("doc.rin");
+        let doc = doc.to_str();
+        fs::write(d.join("s.csv"), "a,b\n1,2\n").unwrap();
+        assert_eq!(read_data(doc, "s.csv").unwrap(), b"a,b\n1,2\n");
+        let f = fs::File::create(d.join("big.csv")).unwrap();
+        let limit = rinee_core::csv::MAX_BYTES as u64;
+        f.set_len(limit).unwrap();
+        assert_eq!(read_data(doc, "big.csv").unwrap().len() as u64, limit);
+        f.set_len(limit + 1).unwrap();
+        assert_eq!(read_data(doc, "big.csv"), Err(Unread::TooLarge));
+        // Not there, not a file, outside the folder, or a document not saved.
+        fs::create_dir_all(d.join("folder.csv")).unwrap();
+        for path in ["gone.csv", "folder.csv", "../s.csv"] {
+            assert_eq!(read_data(doc, path), Err(Unread::Missing), "{path}");
+        }
+        assert_eq!(read_data(None, "s.csv"), Err(Unread::Missing));
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn data_files_are_regular_files_in_the_documents_folder() {
+        use rinee_core::charts::Unread;
+        let d = temp_dir("data-links");
+        let outside = temp_dir("data-outside");
+        fs::write(outside.join("secret.csv"), "a\n1\n").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.csv"), d.join("peek.csv")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", d.join("zero.csv")).unwrap();
+        let fifo = d.join("pipe.csv");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let doc = d.join("doc.rin");
+        for path in ["peek.csv", "zero.csv", "pipe.csv"] {
+            assert_eq!(read_data(doc.to_str(), path), Err(Unread::Missing), "{path}");
+        }
+        // A device opened where a file was found is not read.
+        assert!(read_at_most(fs::File::open("/dev/zero").unwrap(), 16).is_err());
+        fs::remove_dir_all(d).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_swapped_for_a_link_once_found_is_not_read_through_it() {
+        let d = temp_dir("read-swapped");
+        let outside = temp_dir("read-swapped-outside");
+        fs::write(outside.join("secret.csv"), "a\n1\n").unwrap();
+        let p = d.join("s.csv");
+        fs::write(&p, "a\n2\n").unwrap();
+        let found = fs::symlink_metadata(&p).unwrap();
+        assert!(open_as_found(fs::OpenOptions::new().read(true), &p, &found).unwrap().is_some());
+        // Swapped for a link out of the folder once it was found.
+        fs::remove_file(&p).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.csv"), &p).unwrap();
+        assert!(open_as_found(fs::OpenOptions::new().read(true), &p, &found).unwrap().is_none());
+        fs::remove_dir_all(d).ok();
+        fs::remove_dir_all(outside).ok();
     }
 
     #[cfg(unix)]
@@ -1177,7 +1278,7 @@ mod tests {
         std::os::unix::fs::symlink("../secret.png", root.join("out.png")).unwrap();
         std::os::unix::fs::symlink("/dev/zero", root.join("zero.png")).unwrap();
         std::os::unix::fs::symlink("..", root.join("up")).unwrap();
-        assert!(own_file(&root, "in.png").unwrap().ends_with("doc/assets/a.png"));
+        assert!(own_file(&root, "in.png").unwrap().0.ends_with("doc/assets/a.png"));
         // A link in the folder shows as the type its name says.
         fs::write(root.join("assets/blob"), "png bytes").unwrap();
         std::os::unix::fs::symlink("assets/blob", root.join("photo.png")).unwrap();

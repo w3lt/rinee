@@ -49,6 +49,20 @@ pub struct FormulaRequest {
     pub formula: Vec<u8>,
 }
 
+/// A chart to draw for the editor, as the PDF would: in which resource
+/// context, on what page (the front matter's paper, text size and font),
+/// and its source, the chart's block from `@chart(` to `@end(chart)`. A
+/// command block reads alone as it does in its document.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChartRequest {
+    pub context: ResourceContext,
+    pub font: Option<String>,
+    pub paper: rinpdf::doc::Paper,
+    /// The body text's size, in points.
+    pub em: f32,
+    pub source: String,
+}
+
 /// Bytes that aren't a request's envelope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Malformed;
@@ -106,6 +120,35 @@ impl FormulaRequest {
         let context = r.context()?;
         let font = r.opt()?;
         Ok(FormulaRequest { context, font, formula: r.0.to_vec() })
+    }
+}
+
+impl ChartRequest {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.source.len() + 64);
+        put_context(&self.context, &mut out);
+        put_opt(self.font.as_deref(), &mut out);
+        out.push(match self.paper {
+            rinpdf::doc::Paper::A4 => 0,
+            rinpdf::doc::Paper::Letter => 1,
+        });
+        out.extend_from_slice(&self.em.to_bits().to_le_bytes());
+        out.extend_from_slice(self.source.as_bytes());
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<ChartRequest, Malformed> {
+        let mut r = Reader(bytes);
+        let context = r.context()?;
+        let font = r.opt()?;
+        let paper = match r.byte()? {
+            0 => rinpdf::doc::Paper::A4,
+            1 => rinpdf::doc::Paper::Letter,
+            _ => return Err(Malformed),
+        };
+        let em = f32::from_bits(u32::from_le_bytes(r.take(4)?.try_into().map_err(|_| Malformed)?));
+        let source = String::from_utf8(r.0.to_vec()).map_err(|_| Malformed)?;
+        Ok(ChartRequest { context, font, paper, em, source })
     }
 }
 
@@ -202,6 +245,38 @@ mod tests {
             let r = FormulaRequest { context: ResourceContext::new(Some("/d/a.rin".to_owned())), font, formula };
             assert_eq!(FormulaRequest::decode(&r.encode()), Ok(r));
         }
+    }
+
+    fn chart() -> ChartRequest {
+        ChartRequest {
+            context: ResourceContext::new(Some("/d/a.rin".to_owned())),
+            font: Some("Noto Sans Mono".to_owned()),
+            paper: rinpdf::doc::Paper::Letter,
+            em: 10.5,
+            source: "@chart(\"é.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n".to_owned(),
+        }
+    }
+
+    #[test]
+    fn chart_requests_round_trip() {
+        let r = chart();
+        assert_eq!(ChartRequest::decode(&r.encode()), Ok(r));
+        let plain =
+            ChartRequest { context: ResourceContext::new(None), font: None, paper: rinpdf::doc::Paper::A4, ..chart() };
+        assert_eq!(ChartRequest::decode(&plain.encode()), Ok(plain));
+        // Cut short before its source, or with a bad paper or source, it is malformed.
+        let bytes = ChartRequest { source: String::new(), ..chart() }.encode();
+        for n in 0..bytes.len() {
+            assert_eq!(ChartRequest::decode(&bytes[..n]), Err(Malformed), "{n}");
+        }
+        let mut paper = bytes.clone();
+        let at = bytes.len() - 5;
+        assert_eq!(paper[at], 1);
+        paper[at] = 2;
+        assert_eq!(ChartRequest::decode(&paper), Err(Malformed));
+        let mut text = chart().encode();
+        text.push(0xFF);
+        assert_eq!(ChartRequest::decode(&text), Err(Malformed), "not UTF-8");
     }
 
     /// Every field is read exactly: cut short anywhere before the frame,

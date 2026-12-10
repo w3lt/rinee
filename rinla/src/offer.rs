@@ -34,6 +34,8 @@ pub(crate) enum Form {
     Empty,
     /// `=`, the caret after: `page=`.
     Key,
+    /// `(…)` holding these arguments, the caret after: `@end(chart)`.
+    With(&'static str),
 }
 
 impl Form {
@@ -51,6 +53,9 @@ impl Form {
             Form::Empty => (format!("{name}()"), n + 2),
             Form::Key if after.starts_with('=') => (name.to_owned(), n + 1),
             Form::Key => (format!("{name}="), n + 1),
+            // Arguments written already are kept, the caret in them.
+            Form::With(_) if after.starts_with('(') => (name.to_owned(), n + 1),
+            Form::With(args) => (format!("{name}({args})"), n + args.len() + 2),
         }
     }
 }
@@ -60,8 +65,10 @@ pub(crate) fn candidates(a: &Analysis, slot: &Slot) -> Vec<Candidate> {
     match slot {
         Slot::Commands { line, sources } => commands(|c| match c.place {
             Place::Text => true,
-            Place::Line => *line && (c.syntax != Syntax::Declaration || *sources),
-            Place::Field => false,
+            // `@end(…)` closes a command block: it is offered in one's body.
+            Place::Line => *line && c.name != "end" && (c.syntax != Syntax::Declaration || *sources),
+            Place::Block => *line,
+            Place::Body(_) | Place::Field => false,
         }),
         Slot::NameCall => commands(|c| c.place == Place::Field && matches!(c.syntax, Syntax::Keyed | Syntax::Name)),
         Slot::Format => commands(|c| c.place == Place::Field && c.syntax == Syntax::Text),
@@ -70,7 +77,20 @@ pub(crate) fn candidates(a: &Analysis, slot: &Slot) -> Vec<Candidate> {
         Slot::Source => sources(a),
         Slot::Locator(used) => keys(LOCATORS.iter().map(|l| (l.0, "where in the source")), used),
         Slot::Field(used) => keys(FIELDS.iter().map(|f| (f.name, f.example)), used),
-        Slot::FigureKey(used) => keys(rinc::figures::KEYS.iter().copied(), used),
+        Slot::Keys(table, used) => keys(table.iter().copied(), used),
+        Slot::Body(block) => {
+            let mut out = commands(|c| c.place == Place::Body(block));
+            // Its closer, written in full: only `@end(chart)` closes a chart.
+            out.extend(COMMANDS.iter().filter(|c| c.name == "end").map(|c| Candidate {
+                name: c.name.to_owned(),
+                label: format!("@end({block})"),
+                detail: c.summary.to_owned(),
+                kind: Kind::Command,
+                insert: "@end".to_owned(),
+                form: Form::With(block),
+            }));
+            out
+        }
         Slot::PersonKey(used) => keys(PERSON_NAMES.iter().map(|&n| (n, "a name, as a string")), used),
         Slot::Type => TYPES
             .iter()

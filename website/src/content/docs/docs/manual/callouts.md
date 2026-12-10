@@ -2,7 +2,7 @@
 title: Callouts and environments
 description: Note, tip and warning boxes, folding sections, and numbered theorems.
 sidebar:
-  order: 9
+  order: 10
 ---
 
 A block between `::: kind` and `:::` sets its content apart: as a callout,
