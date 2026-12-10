@@ -422,14 +422,34 @@ pub fn image_src(doc_path: Option<&str>, path: &str) -> Result<ImageSrc, String>
 /// The bytes of the image file `path`, read no further than
 /// [`MAX_IMAGE_BYTES`]: an error if it holds more.
 pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .and_then(|f| f.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err(format!("{} is too large", path.display()));
+    read_at_most(path, MAX_IMAGE_BYTES)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .ok_or_else(|| format!("{} is too large", path.display()))
+}
+
+/// The bytes of the data file of its own that the document at `doc_path`
+/// names by `path`, found as an image is ([`own_file`]), and read no
+/// further than a chart reads.
+pub fn read_data(doc_path: Option<&str>, path: &str) -> Result<Vec<u8>, rinee_core::charts::Unread> {
+    use rinee_core::charts::Unread;
+    let root = document_folder(doc_path).ok_or(Unread::Missing)?;
+    let file = own_file(root, path).map_err(|_| Unread::Missing)?;
+    let limit = rinee_core::csv::MAX_BYTES as u64;
+    read_at_most(&file, limit).map_err(|_| Unread::Missing)?.ok_or(Unread::TooLarge)
+}
+
+/// The bytes of the regular file at `path`, or `None` if it holds more
+/// than `limit`: the read stops past it, so a file larger, or one growing
+/// or swapped for a larger one since it was found, is never read whole.
+pub fn read_at_most(path: &Path, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
+    let file = fs::File::open(path)?;
+    // What was opened, which may not be what was found.
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file"));
     }
-    Ok(bytes)
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= limit).then_some(bytes))
 }
 
 /// The image file of its own that a document in `root` names by `image`
@@ -1163,6 +1183,50 @@ mod tests {
         assert!(err.ends_with("a.png is too large"), "{err}");
         assert!(image_src(d.join("doc.rin").to_str(), "a.png").unwrap_err().ends_with("a.png is too large"));
         fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn data_is_read_up_to_a_charts_limit() {
+        use rinee_core::charts::Unread;
+        let d = temp_dir("data-files");
+        let doc = d.join("doc.rin");
+        let doc = doc.to_str();
+        fs::write(d.join("s.csv"), "a,b\n1,2\n").unwrap();
+        assert_eq!(read_data(doc, "s.csv").unwrap(), b"a,b\n1,2\n");
+        let f = fs::File::create(d.join("big.csv")).unwrap();
+        let limit = rinee_core::csv::MAX_BYTES as u64;
+        f.set_len(limit).unwrap();
+        assert_eq!(read_data(doc, "big.csv").unwrap().len() as u64, limit);
+        f.set_len(limit + 1).unwrap();
+        assert_eq!(read_data(doc, "big.csv"), Err(Unread::TooLarge));
+        // Not there, not a file, outside the folder, or a document not saved.
+        fs::create_dir_all(d.join("folder.csv")).unwrap();
+        for path in ["gone.csv", "folder.csv", "../s.csv"] {
+            assert_eq!(read_data(doc, path), Err(Unread::Missing), "{path}");
+        }
+        assert_eq!(read_data(None, "s.csv"), Err(Unread::Missing));
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn data_files_are_regular_files_in_the_documents_folder() {
+        use rinee_core::charts::Unread;
+        let d = temp_dir("data-links");
+        let outside = temp_dir("data-outside");
+        fs::write(outside.join("secret.csv"), "a\n1\n").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.csv"), d.join("peek.csv")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", d.join("zero.csv")).unwrap();
+        let fifo = d.join("pipe.csv");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let doc = d.join("doc.rin");
+        for path in ["peek.csv", "zero.csv", "pipe.csv"] {
+            assert_eq!(read_data(doc.to_str(), path), Err(Unread::Missing), "{path}");
+        }
+        // A device opened where a file was found is not read.
+        assert!(read_at_most(Path::new("/dev/zero"), 16).is_err());
+        fs::remove_dir_all(d).ok();
+        fs::remove_dir_all(outside).ok();
     }
 
     #[cfg(unix)]

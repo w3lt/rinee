@@ -153,6 +153,46 @@ async fn render_math(request: tauri::ipc::Request<'_>) -> Result<Option<String>,
     .await?
 }
 
+/// A chart drawn for the editor, or what is wrong with its file.
+#[derive(Serialize)]
+struct ChartDrawn {
+    svg: Option<String>,
+    /// Each at a byte range of the request's source.
+    errors: Vec<ChartError>,
+}
+
+#[derive(Serialize)]
+struct ChartError {
+    start: usize,
+    end: usize,
+    message: String,
+    help: Option<String>,
+}
+
+/// The chart a request holds, drawn as SVG from its file beside the
+/// document as the PDF draws it; or what is wrong with the file. The file
+/// is read for each request, so the drawing shows it as it is now.
+#[tauri::command]
+async fn render_chart(request: tauri::ipc::Request<'_>) -> Result<ChartDrawn, String> {
+    let request = rinee_core::export::ChartRequest::decode(raw(&request)?).map_err(|e| e.to_string())?;
+    on_request_stack(move || {
+        let root = files::document_root(request.context.path());
+        let family = request.font.as_deref().and_then(|name| fonts::remembered(&root, name));
+        let res = resources::Beside { doc_path: request.context.path() };
+        match rinee_core::charts::svg(&request, &res, family.as_ref()) {
+            Ok(svg) => ChartDrawn { svg: Some(svg), errors: Vec::new() },
+            Err(errors) => ChartDrawn {
+                svg: None,
+                errors: errors
+                    .into_iter()
+                    .map(|d| ChartError { start: d.span.start, end: d.span.end, message: d.message, help: d.help })
+                    .collect(),
+            },
+        }
+    })
+    .await
+}
+
 /// The bytes of a raw request: what the frontend sends as a `Uint8Array`.
 fn raw<'a>(request: &'a tauri::ipc::Request<'_>) -> Result<&'a [u8], String> {
     match request.body() {
@@ -778,6 +818,7 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         print_pdf,
         export_pdf,
         render_math,
+        render_chart,
         images_under,
         image_src,
         save_image,

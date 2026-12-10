@@ -114,6 +114,29 @@ pub fn lower(chart: &Chart, data: &[u8], em: f32) -> Result<pdf::Chart, Vec<Diag
     }
 }
 
+/// The chart `request` holds drawn as SVG, as the PDF draws it, from the
+/// file `res` provides, its text in `font` (the front matter's); or what is
+/// wrong with the file, at places in the request's source. A source that
+/// isn't a chart without errors of its own has nothing to draw and nothing
+/// more to say: the document's check says what is wrong with it.
+pub fn svg(
+    request: &crate::export::ChartRequest,
+    res: &dyn crate::pdf::PdfResources,
+    font: Option<&pdf::Family>,
+) -> Result<String, Vec<Diagnostic>> {
+    let analysis = rinc::analyze(request.source.as_str());
+    let [rinc::ast::Block { kind: rinc::ast::BlockKind::Chart(chart), .. }] = &analysis.document().blocks[..] else {
+        return Err(Vec::new());
+    };
+    if !crate::diagnostics::chart_is_readable(&chart.path) {
+        return Err(Vec::new());
+    }
+    let data = res.data(&chart.path).map_err(|why| vec![unread(chart, why)])?;
+    let lowered = lower(chart, &data, request.em)?;
+    rinpdf::chart_svg(&lowered, request.paper, Some(request.em), font)
+        .map_err(|e| vec![Diagnostic::error(0.."@chart".len(), e.to_string())])
+}
+
 /// A chart's file, read.
 struct File<'a> {
     chart: &'a Chart,
@@ -357,6 +380,44 @@ mod tests {
             lowered(bars, &rows(MAX_MARKS / 3 + 1)).unwrap_err(),
             ["`s.csv` has 6,667 rows: the chart would draw 20,001 marks, and it draws at most 20,000"]
         );
+    }
+
+    #[test]
+    fn a_chart_request_is_drawn_from_its_file() {
+        use crate::export::ChartRequest;
+        struct Sales;
+        impl crate::pdf::PdfResources for Sales {
+            fn data(&self, path: &str) -> Result<Vec<u8>, Unread> {
+                match path {
+                    "s.csv" => Ok(SALES.as_bytes().to_vec()),
+                    _ => Err(Unread::Missing),
+                }
+            }
+        }
+        let request = |source: &str| ChartRequest {
+            context: crate::session::ResourceContext::new(None),
+            font: None,
+            paper: pdf::Paper::A4,
+            em: 11.0,
+            source: source.to_owned(),
+        };
+        let chart = "@chart(\"s.csv\", x=\"month\", caption=@format(See @ref(fig-x).)) {#fig-s}\n@bar(\"revenue\")\n@end(chart)\n";
+        let drawn = svg(&request(chart), &Sales, None).unwrap();
+        assert!(drawn.starts_with("<svg ") && drawn.contains("fill=\"#2a7fe0\""), "{drawn}");
+        let gone = "@chart(\"t.csv\", x=\"month\")\n@bar(\"revenue\")\n@end(chart)\n";
+        let errors = svg(&request(gone), &Sales, None).unwrap_err();
+        assert_eq!(
+            errors.iter().map(|d| (&gone[d.span.clone()], d.message.as_str())).collect::<Vec<_>>(),
+            [("\"t.csv\"", "can't read the file `t.csv`")]
+        );
+        // Not a chart, a chart with errors or a file not its own: nothing to draw or say.
+        for source in [
+            "# Hi\n",
+            "@chart(\"s.csv\")\n@bar(\"revenue\")\n@end(chart)\n",
+            "@chart(\"../s.csv\", x=\"month\")\n@bar(\"revenue\")\n@end(chart)\n",
+        ] {
+            assert_eq!(svg(&request(source), &Sales, None), Err(Vec::new()), "{source}");
+        }
     }
 
     #[test]

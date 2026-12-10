@@ -1,5 +1,5 @@
 //! What the PDF takes from beside the document: its images (PNG and
-//! JPEG) and the font its front matter names.
+//! JPEG), its charts' data files and the font its front matter names.
 
 use rinee_core::pdf::{Family, PdfResources};
 
@@ -17,6 +17,12 @@ impl PdfResources for Beside<'_> {
     fn image(&self, url: &str) -> Option<Vec<u8>> {
         let root = files::document_folder(self.doc_path)?;
         files::read_image(&files::own_file(root, url).ok()?).ok()
+    }
+
+    /// The document's own file a chart's path names, read no further than
+    /// a chart reads.
+    fn data(&self, path: &str) -> Result<Vec<u8>, rinee_core::charts::Unread> {
+        files::read_data(self.doc_path, path)
     }
 
     fn font(&self, family: &str) -> Option<Family> {
