@@ -35,5 +35,7 @@ fn child_calibrates_a_case() {
 fn unknown_case_or_command_is_a_usage_error() {
     assert_eq!(bench(&["child", "no/such@1", "calibrate"]).status.code(), Some(2));
     assert_eq!(bench(&["child", "parse/analyze/mixed@40", "measure", "x", "1"]).status.code(), Some(2));
+    assert_eq!(bench(&["child", "parse/analyze/mixed@40", "measure", "0", "1"]).status.code(), Some(2));
+    assert_eq!(bench(&["child", "parse/analyze/mixed@40", "measure", "1", "0"]).status.code(), Some(2));
     assert_eq!(bench(&["frobnicate"]).status.code(), Some(2));
 }

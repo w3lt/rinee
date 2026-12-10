@@ -73,7 +73,10 @@ fn list() -> io::Result<()> {
 fn mode_of(args: &[&str]) -> Option<Mode> {
     match args {
         ["calibrate"] => Some(Mode::Calibrate),
-        ["measure", k, samples] => Some(Mode::Measure { k: k.parse().ok()?, samples: samples.parse().ok()? }),
+        ["measure", k, samples] => {
+            let (k, samples) = (k.parse().ok()?, samples.parse().ok()?);
+            (k > 0 && samples > 0).then_some(Mode::Measure { k, samples })
+        }
         _ => None,
     }
 }

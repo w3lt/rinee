@@ -265,7 +265,9 @@ fn list<'a>(md: &mut String, title: &str, items: impl Iterator<Item = (&'a str, 
 
 /// `text` in a fence no line of it can close.
 fn fenced(md: &mut String, text: &str) {
-    let longest = text.lines().map(|l| l.chars().take_while(|&c| c == '`').count()).max().unwrap_or(0);
+    // Markdown closes a fence on a line of backticks indented up to three
+    // spaces; any indentation is counted, to be safe.
+    let longest = text.lines().map(|l| l.trim_start().chars().take_while(|&c| c == '`').count()).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
     let _ = writeln!(md, "  {fence}text");
     for line in text.lines() {
@@ -517,6 +519,13 @@ mod tests {
     #[test]
     fn allocations_are_said_to_be_counted_on_the_benchmark_thread() {
         assert!(markdown(&header(), &infos(), None, None).contains("on the benchmark's own thread"));
+    }
+
+    #[test]
+    fn indented_backticks_stay_inside_the_fence() {
+        let mut md = String::new();
+        fenced(&mut md, "error\n ```\n# not a heading");
+        assert!(md.starts_with("  ````text\n"), "{md}");
     }
 
     #[test]
