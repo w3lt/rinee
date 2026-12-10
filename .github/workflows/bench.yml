@@ -1,0 +1,99 @@
+name: Benchmarks
+
+# Measures the PR's merge commit and the base it was built on with the
+# base's benchmark suite, and reports both in the job summary. The report
+# informs reviewers; it never fails the job. See bench/README.md.
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  bench:
+    name: Base vs PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      # The merge commit GitHub built for this event; its first parent is
+      # the base it was built on.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: pr
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check out the base
+        run: git -C pr worktree add --detach "$GITHUB_WORKSPACE/base" HEAD^1
+
+      - name: Look for the base's suite
+        id: suite
+        run: |
+          if [ -d base/bench ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The base revision has no benchmark suite, so there is nothing to compare." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Install Rust stable
+        if: steps.suite.outputs.present == 'true'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      # Both trees get the base's suite and their own lockfile. A base
+      # that doesn't build fails the job; a PR that doesn't is reported.
+      - name: Build both revisions with the base's suite
+        if: steps.suite.outputs.present == 'true'
+        run: |
+          mkdir -p out
+          rm -rf pr/bench
+          cp -R base/bench pr/bench
+          cp base/Cargo.lock base/bench/Cargo.lock
+          cp pr/Cargo.lock pr/bench/Cargo.lock
+          cargo build --release --manifest-path base/bench/Cargo.toml
+          if ! cargo build --release --manifest-path pr/bench/Cargo.toml > out/pr-build.log 2>&1; then
+            tail -n 40 out/pr-build.log
+            echo "::notice::The base's suite doesn't build against the PR revision; the report says why."
+          fi
+
+      - name: Measure
+        if: steps.suite.outputs.present == 'true'
+        timeout-minutes: 15
+        env:
+          MERGE_SHA: ${{ github.sha }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base/bench/target/release/rinee-bench orchestrate \
+            --base-dir base --pr-dir pr --out out --pr-build-log out/pr-build.log \
+            --base-sha "$(git -C base rev-parse HEAD)" --merge-sha "$MERGE_SHA" \
+            --event-base-sha "$EVENT_BASE_SHA" --toolchain "$(rustc --version)" \
+            --mem-cap-mib 4096
+
+      - name: Publish the report
+        if: always() && steps.suite.outputs.present == 'true'
+        run: |
+          if [ -f out/summary.md ]; then
+            cat out/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No benchmark report was written; see the job's log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Keep the raw results
+        if: always() && steps.suite.outputs.present == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-results
+          path: out/
+          if-no-files-found: ignore
