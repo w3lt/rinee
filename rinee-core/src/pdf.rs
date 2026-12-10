@@ -128,7 +128,8 @@ fn first_place(doc: &Document, c: char) -> Span {
             let quoted = [&chart.xlabel, &chart.ylabel]
                 .into_iter()
                 .flatten()
-                .chain(chart.series.iter().filter_map(|s| s.label.as_ref()));
+                // A series' label, its column by default.
+                .chain(chart.series.iter().map(|s| s.label.as_ref().unwrap_or(&s.column)));
             for (text, span) in caption.into_iter().chain(quoted.map(|q| (&q.value, &q.span))) {
                 places.extend(text.contains(c).then(|| span.clone()));
             }
@@ -742,6 +743,7 @@ mod tests {
             match path {
                 "sales.csv" => Ok(b"month,revenue\nJan,3\nFeb,5\n".to_vec()),
                 "big.csv" => Err(crate::charts::Unread::TooLarge),
+                "crab.csv" => Ok("m,🦀,v\nJan,1,2\n".as_bytes().to_vec()),
                 _ => Err(crate::charts::Unread::Missing),
             }
         }
@@ -762,6 +764,14 @@ mod tests {
         assert_eq!(categories, &["Jan", "Feb"]);
         assert!(doc.blocks.contains(&B::Anchor("fig-s".into())), "its label is a place to go");
         assert!(to_pdf_with(&rinc::analyze(src), &data).is_ok());
+    }
+
+    #[test]
+    fn a_character_no_font_has_in_a_series_column_named_in_the_legend_is_warned_of_there() {
+        let src = "@chart(\"crab.csv\", x=\"m\")\n@bar(\"🦀\")\n@bar(\"v\")\n@end(chart)\n";
+        let ok = to_pdf_with(&rinc::analyze(src), &Data(cell::Cell::new(0))).unwrap();
+        let places: Vec<&str> = ok.warnings.iter().map(|d| &src[d.span.clone()]).collect();
+        assert_eq!(places, ["\"🦀\""]);
     }
 
     #[test]
