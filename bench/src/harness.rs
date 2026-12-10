@@ -271,7 +271,7 @@ mod tests {
         fn setup(_: &Cell<u32>) {}
         fn run(p: &Cell<u32>, _: &mut ()) -> bool {
             p.set(p.get() + 1);
-            p.get() % 2 == 0
+            p.get().is_multiple_of(2)
         }
         fn describe(out: &bool) -> Outcome {
             Outcome { ok: *out, meta: vec![] }

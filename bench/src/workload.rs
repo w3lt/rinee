@@ -17,6 +17,18 @@ pub enum WorkloadType {
     Scaling,
 }
 
+impl WorkloadType {
+    pub fn label(self) -> &'static str {
+        match self {
+            WorkloadType::Typical => "typical",
+            WorkloadType::Large => "large",
+            WorkloadType::Complex => "complex",
+            WorkloadType::Pathological => "pathological",
+            WorkloadType::Scaling => "scaling",
+        }
+    }
+}
+
 /// A named input, generated at each of its scales.
 pub struct Workload {
     pub name: &'static str,
