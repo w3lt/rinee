@@ -286,7 +286,8 @@ fn combinations(
         out.push(Diagnostic::error(name, "a chart draws at least one series").help(BODY));
     }
     let mut pies = 0;
-    for (i, s) in chart.series.iter().enumerate() {
+    let mut drawn = std::collections::HashSet::new();
+    for s in &chart.series {
         let at = s.span.start..s.span.start + 1 + s.kind.name().len();
         match (s.kind, &chart.axis) {
             (SeriesKind::Pie, Some(Axis::X(_))) => {
@@ -305,8 +306,7 @@ fn combinations(
                 out.push(Diagnostic::error(at.clone(), "a pie chart has one series").help("draw one `@pie(…)`"));
             }
         }
-        let named = !s.column.value.is_empty();
-        if named && chart.series[..i].iter().any(|t| t.kind == s.kind && t.column.value == s.column.value) {
+        if !s.column.value.is_empty() && !drawn.insert((s.kind, s.column.value.as_str())) {
             let d = Diagnostic::error(at, format!("`@{}(\"{}\")` is drawn already", s.kind.name(), s.column.value));
             out.push(d.help("draw each series once"));
         }
@@ -438,7 +438,8 @@ mod tests {
 
     #[test]
     fn unclosed_arguments_run_to_the_end_unchecked() {
-        let src = "@chart(\"a.csv\", nope=1,\n@bar(\"v\")\n@end(chart)";
+        // Nothing after its path is checked, nor referred to.
+        let src = "@chart(\"a.csv\", caption=@format(See @ref(nothing)), nope=1,\n@bar(\"v\")\n@end(chart)";
         let a = crate::analyze(src);
         let messages: Vec<_> = a.diagnostics().iter().map(|d| d.message.as_str()).collect();
         assert_eq!(messages, ["`@chart(` isn't closed"]);

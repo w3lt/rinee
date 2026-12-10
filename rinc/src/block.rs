@@ -414,8 +414,9 @@ impl<'a> Parser<'a> {
     /// whether it is closed, its diagnostics going to the `Vec` it is
     /// given.
     ///
-    /// Arguments that aren't closed run to the end: what they hold isn't
-    /// checked (what `block` finds wrong goes), and no body is read. A body
+    /// Arguments that aren't closed run to the end: only the first is
+    /// kept, unchecked (what `block` finds wrong goes), and no body is
+    /// read. A body
     /// that isn't closed runs to the end, read but not checked: its
     /// diagnostics go.
     fn delimited<T>(
@@ -436,7 +437,9 @@ impl<'a> Parser<'a> {
             self.out.scope(ScopeKind::BlockArguments, open..open + 1, open + 1..self.src.len(), None);
             let d = Diagnostic::error(opening.clone(), format!("`@{name}(` isn't closed")).help("end it with `)`");
             self.report(d);
-            let args = parsed.groups.into_iter().flatten().chain(parsed.unclosed).collect();
+            // Its first argument only, as an image keeps its path: what
+            // follows it isn't checked, nor referred to.
+            let args = parsed.groups.into_iter().flatten().chain(parsed.unclosed).take(1).collect();
             let kind = block(Opener { opening, args, label: None }, None, false, &mut Vec::new());
             return (Block { kind, span: line.start..self.src.len() }, self.lines.len());
         };
