@@ -72,7 +72,23 @@ pub(crate) fn candidates(a: &Analysis, slot: &Slot) -> Vec<Candidate> {
         Slot::Source => sources(a),
         Slot::Locator(used) => keys(LOCATORS.iter().map(|l| (l.0, "where in the source")), used),
         Slot::Field(used) => keys(FIELDS.iter().map(|f| (f.name, f.example)), used),
-        Slot::FigureKey(used) => keys(rinc::figures::KEYS.iter().copied(), used),
+        Slot::Keys(table, used) => keys(table.iter().copied(), used),
+        Slot::Body(block) => {
+            let mut out = commands(|c| c.place == Place::Body(block));
+            // Its closer, written in full: only `@end(chart)` closes a chart.
+            out.extend(COMMANDS.iter().filter(|c| c.name == "end").map(|c| {
+                let end = format!("@end({block})");
+                Candidate {
+                    name: c.name.to_owned(),
+                    label: end.clone(),
+                    detail: c.summary.to_owned(),
+                    kind: Kind::Command,
+                    insert: end,
+                    form: Form::Plain,
+                }
+            }));
+            out
+        }
         Slot::PersonKey(used) => keys(PERSON_NAMES.iter().map(|&n| (n, "a name, as a string")), used),
         Slot::Type => TYPES
             .iter()

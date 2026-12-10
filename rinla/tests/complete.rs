@@ -315,3 +315,30 @@ fn every_caret_of_random_texts_completes_consistently() {
         }
     }
 }
+
+/// A chart's keys after its path, and its body's series, each a line,
+/// and its closer; a series' keys after its column, a pie taking none.
+#[test]
+fn a_charts_keys_series_and_closer() {
+    let chart = "@chart(\"s.csv\", x=\"m\")\n";
+    assert_eq!(
+        offered("@chart(\"s.csv\", ‸").unwrap(),
+        ["x", "category", "caption", "xlabel", "ylabel", "width", "height"]
+    );
+    assert_eq!(offered("@chart(\"s.csv\", x=\"m\", width=\"50%\", ‸").unwrap()[..2], ["category", "caption"]);
+    assert_eq!(offered("@chart(\"s.csv\", caption=‸").unwrap(), ["@format"]);
+    // Its path is a path, which the editor completes.
+    assert_eq!(offered("@chart(\"da‸"), None);
+    assert_eq!(offered(&format!("{chart}@‸")).unwrap(), ["@bar", "@line", "@pie", "@end(chart)"]);
+    assert_eq!(accept(&format!("{chart}@bar(\"v\")\n@e‸"), "@end(chart)"), format!("{chart}@bar(\"v\")\n@end(chart)‸"));
+    assert_eq!(accept(&format!("{chart}@l‸"), "@line"), format!("{chart}@line(‸)"));
+    // Not within a line, nor in text after the chart.
+    assert_eq!(offered(&format!("{chart}@bar(\"v\") @‸")).unwrap_or_default(), Vec::<String>::new());
+    assert_eq!(
+        offered(&format!("{chart}@end(chart)\n@‸")).unwrap(),
+        ["@ref", "@cite", "@img", "@chart", "@references"]
+    );
+    assert_eq!(offered(&format!("{chart}@bar(\"v\", ‸")).unwrap(), ["label", "color"]);
+    assert_eq!(offered(&format!("{chart}@line(\"v\", color=\"red\", ‸")).unwrap(), ["label"]);
+    assert_eq!(offered(&format!("{chart}@pie(\"v\", ‸")).unwrap(), Vec::<String>::new());
+}

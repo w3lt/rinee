@@ -28,6 +28,14 @@ pub const SERIES_KEYS: &[(&str, &str)] = &[
     ("color", "color=\"teal\": a color name, #rrggbb or #rrggbbaa"),
 ];
 
+/// The keys a series of `kind` takes after its column.
+pub fn series_keys(kind: SeriesKind) -> &'static [(&'static str, &'static str)] {
+    match kind {
+        SeriesKind::Bar | SeriesKind::Line => SERIES_KEYS,
+        SeriesKind::Pie => &[],
+    }
+}
+
 /// How a chart is written, for help.
 const USAGE: &str = "write `@chart(\"data.csv\", x=\"column\")`, the path from the document to the file in quotes";
 
@@ -110,12 +118,13 @@ fn one(kind: SeriesKind, args: impl IntoIterator<Item = Arg>, span: Span, out: &
             out.push(Diagnostic::error(arg.span, "after its column, a series takes `key=value`").help(BODY));
             continue;
         };
-        if kind == SeriesKind::Pie && SERIES_KEYS.iter().any(|(k, _)| *k == key) {
+        let series_key = SERIES_KEYS.iter().any(|(k, _)| *k == key);
+        if series_key && !series_keys(kind).iter().any(|(k, _)| *k == key) {
             let d = Diagnostic::error(arg.span, format!("a pie takes no `{key}`"));
             out.push(d.help("a pie's colors and legend are its categories"));
             continue;
         }
-        if !SERIES_KEYS.iter().any(|(k, _)| *k == key) {
+        if !series_key {
             let d = Diagnostic::error(arg.span, format!("a series has no `{key}`"));
             let takes =
                 if kind == SeriesKind::Pie { "a pie takes only its column" } else { "it takes `label` and `color`" };
