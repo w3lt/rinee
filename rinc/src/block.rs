@@ -744,8 +744,8 @@ impl<'a> Parser<'a> {
 
     /// The item on `line`, its marker `m`.
     fn list_item(&mut self, line: Line<'a>, m: &Marker) -> ListItem {
-        let mut text = line.skip(m.width.min(line.text.len()));
-        let mut marker = line.start..line.start + m.width - 1;
+        let mut text = line.skip(m.width);
+        let mut marker = line.start..line.start + m.len;
         let mut task = None;
         for (pat, done) in [("[ ]", false), ("[x]", true)] {
             if text.text.strip_prefix(pat).is_some_and(|r| r.is_empty() || r.starts_with(' ')) {
@@ -850,7 +850,9 @@ fn column_align(cell: &str) -> Option<Align> {
 struct Marker {
     ordered: bool,
     number: u64,
-    /// The marker and the space after it.
+    /// The marker's length.
+    len: usize,
+    /// The marker's and the space's after it, if one is.
     width: usize,
 }
 
@@ -869,7 +871,8 @@ fn list_marker(line: Line) -> Option<Marker> {
         _ => return None,
     };
     let after = &line.text[len..];
-    (after.starts_with(' ') || after.trim_end().is_empty()).then_some(Marker { ordered, number, width: len + 1 })
+    let space = after.starts_with(' ');
+    (space || after.trim_end().is_empty()).then_some(Marker { ordered, number, len, width: len + usize::from(space) })
 }
 
 /// What is wrong with a `:::` line that opens no block and closes none.
@@ -1277,6 +1280,12 @@ mod tests {
         let l = list(&b[1]);
         assert!(l.ordered && l.start == 1 && l.items.len() == 2);
         assert_eq!(kinds("* star\n+ plus\n1) paren\n- [X] big"), ["p", "list"]);
+        // A marker alone, spaces of more than a byte after it.
+        let src = "-\u{a0}\n-\n1.\u{3000}";
+        let b = blocks(src);
+        assert!(list(&b[0]).items.iter().all(|it| it.blocks.is_empty()));
+        assert_eq!(list(&b[0]).items.iter().map(|it| &src[it.marker.clone()]).collect::<Vec<_>>(), ["-", "-"]);
+        assert_eq!(&src[list(&b[1]).items[0].marker.clone()], "1.");
     }
 
     #[test]

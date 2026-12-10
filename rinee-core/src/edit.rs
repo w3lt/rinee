@@ -1025,7 +1025,7 @@ fn list_line(line: &str) -> Option<ListLine<'_>> {
     if line.trim_end() == "---" {
         return None;
     }
-    let mut content = marker_len + after.len().min(1);
+    let mut content = marker_len + usize::from(after.starts_with(' '));
     let mut task = false;
     for pat in ["[ ] ", "[x] "] {
         if line[content..].starts_with(pat) {
@@ -2038,6 +2038,8 @@ mod tests {
     fn enter_on_empty_item_ends_list() {
         assert_eq!(enter("- a\n- |"), "- a\n|");
         assert_eq!(enter("- a\n- [ ] |"), "- a\n|");
+        // Spaces of more than a byte after the marker too.
+        assert_eq!(enter("- a\n-\u{a0}|"), "- a\n|");
     }
 
     #[test]

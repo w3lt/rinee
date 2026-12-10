@@ -814,6 +814,9 @@ mod tests {
             "a",
             "b c",
             " ",
+            // Spaces of more than a byte.
+            "\u{a0}",
+            "\u{3000}",
             "*",
             "**",
             "~",
@@ -864,6 +867,9 @@ mod tests {
             "\n> ",
             "\n>\n",
             "\n1. ",
+            // A marker alone, or before a space of more than a byte.
+            "\n-",
+            "\n1.",
             "\n[^n]: ",
             "\n: ",
             "\n| a | b |\n|---|---|\n| ",
