@@ -23,15 +23,16 @@ pub struct LockCheck {
 pub fn check(used: &str, pinned: &str) -> LockCheck {
     let pinned = packages(pinned);
     let mut result = LockCheck::default();
-    for (name, versions) in packages(used) {
+    for (name, resolved) in packages(used) {
         if name == OWN {
             continue;
         }
         match pinned.get(&name) {
-            None => result.added.extend(versions.into_iter().map(|v| (name.clone(), v))),
+            None => result.added.extend(resolved.iter().map(|r| (name.clone(), r.to_string()))),
             Some(allowed) => {
-                for v in versions.into_iter().filter(|v| !allowed.contains(v)) {
-                    result.changed.push(format!("{name}: pinned {}, used {v}", allowed.join(", ")));
+                for r in resolved.iter().filter(|r| !allowed.contains(r)) {
+                    let allowed: Vec<String> = allowed.iter().map(Resolved::to_string).collect();
+                    result.changed.push(format!("{name}: pinned {}, used {r}", allowed.join(", ")));
                 }
             }
         }
@@ -39,18 +40,33 @@ pub fn check(used: &str, pinned: &str) -> LockCheck {
     result
 }
 
-/// Each package's versions, from the `name` and `version` lines of the
-/// lockfile's `[[package]]` tables.
-fn packages(lock: &str) -> BTreeMap<String, Vec<String>> {
-    let mut all: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut name = None;
-    for line in lock.lines() {
-        if line == "[[package]]" {
-            name = None;
-        } else if let Some(n) = quoted(line, "name") {
-            name = Some(n);
-        } else if let (Some(n), Some(v)) = (&name, quoted(line, "version")) {
-            all.entry(n.clone()).or_default().push(v);
+/// A version of a package, and where it came from.
+#[derive(Debug, PartialEq, Eq)]
+struct Resolved {
+    version: String,
+    source: Option<String>,
+}
+
+/// The version, and the source unless it is crates.io.
+impl std::fmt::Display for Resolved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.source.as_deref().filter(|s| *s != CRATES_IO) {
+            Some(source) => write!(f, "{} from {source}", self.version),
+            None => write!(f, "{}", self.version),
+        }
+    }
+}
+
+const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
+
+/// Each package's resolutions, from the `name`, `version` and `source`
+/// lines of the lockfile's `[[package]]` tables.
+fn packages(lock: &str) -> BTreeMap<String, Vec<Resolved>> {
+    let mut all: BTreeMap<String, Vec<Resolved>> = BTreeMap::new();
+    for table in lock.split("[[package]]").skip(1) {
+        let field = |key: &str| table.lines().find_map(|l| quoted(l, key));
+        if let (Some(name), Some(version)) = (field("name"), field("version")) {
+            all.entry(name).or_default().push(Resolved { version, source: field("source") });
         }
     }
     all
@@ -90,6 +106,12 @@ mod tests {
     fn a_different_version_is_reported() {
         let c = check(&lock(&[("a", "1.1.0")]), &pinned());
         assert_eq!(c.changed, ["a: pinned 1.0.0, used 1.1.0"]);
+    }
+
+    #[test]
+    fn a_different_source_is_reported() {
+        let used = "[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nsource = \"git+https://example.com/a#abc\"\n";
+        assert_eq!(check(used, &pinned()).changed.len(), 1);
     }
 
     #[test]
