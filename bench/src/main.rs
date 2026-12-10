@@ -2,6 +2,8 @@
 //! benchmark suite. See `bench/README.md`.
 
 mod alloc;
+#[cfg(test)]
+mod alone;
 mod harness;
 mod lockcheck;
 mod orchestrate;

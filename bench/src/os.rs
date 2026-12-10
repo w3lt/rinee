@@ -49,25 +49,30 @@ fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::alone::alone;
 
     #[test]
     fn cpu_clock_advances() {
-        let a = cpu_time_ns().unwrap();
-        let mut x = 0u64;
-        for i in 0..5_000_000u64 {
-            x = std::hint::black_box(x.wrapping_add(i));
-        }
-        assert!(cpu_time_ns().unwrap() > a);
+        alone("os::tests::cpu_clock_advances", || {
+            let a = cpu_time_ns().unwrap();
+            let mut x = 0u64;
+            for i in 0..5_000_000u64 {
+                x = std::hint::black_box(x.wrapping_add(i));
+            }
+            assert!(cpu_time_ns().unwrap() > a);
+        });
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn peak_resets_and_grows() {
-        assert!(reset_peak_rss());
-        let before = peak_rss_bytes().unwrap();
-        let v = vec![1u8; 64 << 20];
-        std::hint::black_box(&v);
-        assert!(peak_rss_bytes().unwrap() >= before + (60 << 20));
+        alone("os::tests::peak_resets_and_grows", || {
+            assert!(reset_peak_rss());
+            let before = peak_rss_bytes().unwrap();
+            let v = vec![1u8; 64 << 20];
+            std::hint::black_box(&v);
+            assert!(peak_rss_bytes().unwrap() >= before + (60 << 20));
+        });
     }
 
     #[cfg(target_os = "linux")]

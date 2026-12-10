@@ -394,7 +394,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn peak_is_read_before_describe() {
-        assert!(measure::<BigDescribe>(1, 1).peak_rss.unwrap() < 200 << 20);
+        crate::alone::alone("harness::tests::peak_is_read_before_describe", || {
+            assert!(measure::<BigDescribe>(1, 1).peak_rss.unwrap() < 200 << 20);
+        });
     }
 
     #[test]
