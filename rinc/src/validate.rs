@@ -341,7 +341,7 @@ fn semantics(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
     for n in s.numbered() {
         let of_kind = |b: &Block| match (n.kind, &b.kind) {
             (Kind::Heading, BlockKind::Heading { .. })
-            | (Kind::Figure, BlockKind::Figure(_))
+            | (Kind::Figure, BlockKind::Figure(_) | BlockKind::Chart(_))
             | (Kind::Table, BlockKind::Table(_))
             | (Kind::Equation, BlockKind::MathBlock { .. }) => true,
             (Kind::Environment(k), BlockKind::Container { kind, .. }) => Some(k) == *kind,
@@ -443,6 +443,7 @@ fn block_label(b: &Block) -> Option<&str> {
         | BlockKind::Container { label, .. }
         | BlockKind::Table(crate::ast::Table { label, .. }) => label.as_deref(),
         BlockKind::Figure(f) => f.label.as_deref(),
+        BlockKind::Chart(c) => c.label.as_deref(),
         _ => None,
     }
 }
