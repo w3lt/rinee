@@ -28,7 +28,9 @@ an image or a formula you click on shows the source to edit.
   selected on one line, it wraps the selection, and so do `*`, `` ` ``, `~`,
   `=` and `$` (twice for bold, strikethrough or highlight). Over a selection
   of several lines, it replaces the selection, as other characters do. Backspace in an empty pair
-  removes both. **Edit › Pair Brackets** turns this off.
+  removes both. **Enter** at the end of a line opening a code block, a formula
+  (`$$`) or a `::: kind` block that nothing closes yet adds its closing line,
+  with the caret on a line between. **Edit › Pair Brackets** turns this off.
 - Pasting inserts the clipboard's text as it is, without its formatting.
   Pasting a web address over selected text links the text.
 - Spelling is checked as you type, but not in code, math or front matter.

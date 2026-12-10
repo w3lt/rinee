@@ -351,6 +351,8 @@ try {
   await test("shift+enter breaks a line", "a|", () => key("Enter", { shift: true }), "a\\\n|");
   await test("shift+enter in a table cell does nothing", "| a |\n|---|\n| x‸ |", () => key("Enter", { shift: true }), "| a |\n|---|\n| x‸ |");
   await test("enter in code", "```\nx|\n```", async () => { await key("Enter"); await type("y"); }, "```\nx\ny|\n```");
+  await test("enter closes a formula typed", "|", async () => { await type("$$\nx"); }, "$$\nx|\n$$");
+  await test("enter closes a callout typed", "|", async () => { await type("::: note\nx"); }, "::: note\nx|\n:::");
 
   console.log("lists");
   await test("tab doesn't nest an item", "- a\n- b|", () => key("Tab"), "- a\n- b|");
@@ -616,7 +618,7 @@ try {
     await type("```py");
     await sleep(30);
     await expectEq("document.querySelectorAll('.completion').length", 0);
-  }, "Code:\n\n```mermaid\n```py‸");
+  }, "Code:\n\n```mermaid\n```py‸\n```");
 
   await test("typing :shortcode suggests emoji, Enter takes one", "Done ‸", async () => {
     await type(":tad");
