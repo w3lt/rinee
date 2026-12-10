@@ -152,7 +152,7 @@
 			]
 		},
 		"call": {
-			"begin": "(@(?:ref|cite|references|source|img|person|org|format))(\\()",
+			"begin": "(@(?:ref|cite|references|source|img|chart|bar|line|pie|end|person|org|format))(\\()",
 			"end": "\\)",
 			"beginCaptures": {
 				"1": { "name": "entity.name.function.rin" },

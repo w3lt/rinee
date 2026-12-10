@@ -2,7 +2,7 @@
 title: Code
 description: Inline code and code blocks, with the languages highlighted.
 sidebar:
-  order: 12
+  order: 13
 ---
 
 ## Inline code

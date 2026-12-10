@@ -55,6 +55,16 @@ drop one, or use Insert › Image:
 @img("assets/chart.png", caption="Throughput by tool", width="60%") {#fig-chart}
 ```
 
+A chart draws a CSV file's columns as bars, lines or a pie, a numbered
+figure too:
+
+```rin
+@chart("data/sales.csv", x="month", caption="Sales by month") {#fig-sales}
+@bar("revenue", label="Revenue")
+@line("target", label="Target")
+@end(chart)
+```
+
 # Structure {#sec-structure}
 
 Label a heading, table, figure or equation with `{#label}`, then refer to it
