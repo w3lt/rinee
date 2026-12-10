@@ -2559,6 +2559,26 @@ try {
     console.log(ok ? "  ok  the view follows the caret to the start and end" : `FAIL  view follows caret (start ${atStart}: ${top}, end: ${bottom})`);
   }
 
+  {
+    // Typing in a callout at the end keeps the view where it is, though
+    // the callout is drawn again with its figures. (WebKit, laying out a
+    // figure's container, scrolled the view up: #130.)
+    await reloadApp();
+    const paras = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
+    const doc = `${paras}\n\n::: note Problem\nOne.\n\n@img("shown.png", width="60%")\n\nTwo.\n:::`;
+    const scroller = "document.querySelector('.editor').parentElement";
+    await load(doc, Buffer.byteLength(doc) - "\n:::".length);
+    await sleep(100);
+    await evaluate(`${scroller}.scrollTop = ${scroller}.scrollHeight`);
+    const before = await evaluate(`${scroller}.scrollTop`);
+    await type("x");
+    const after = await evaluate(`${scroller}.scrollTop`);
+    const typed = (await state()).text.endsWith("Two.x\n:::");
+    const ok = typed && before > 0 && after === before;
+    results.push(ok);
+    console.log(ok ? "  ok  typing at the end keeps the view where it is" : `FAIL  view kept at the end (typed ${typed}, scrollTop ${before} -> ${after})`);
+  }
+
   await test("Format > Table inserts a column to type in", "| Tool | Time |\n|---|---|\n| Ours‸ | 1.2s |", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "table_column_after" })`);
     await type("x");
