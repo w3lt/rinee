@@ -985,6 +985,14 @@ try {
         if (cmd === "export_pdf") return exported(__args[cmd], []);
         // The request's frame holds the formula's source as it is.
         if (cmd === "render_math") return new TextDecoder().decode(args).includes("drawn") ? '<svg class="drawn"></svg>' : null;
+        // A chart request ends in the chart's source; errors are at places in it.
+        if (cmd === "render_chart") {
+          const text = new TextDecoder().decode(args);
+          const source = text.slice(text.indexOf("@chart("));
+          const at = source.indexOf('"missing.csv"');
+          if (at >= 0) return { svg: null, errors: [{ start: at, end: at + 13, message: "can't read the file \\u0060missing.csv\\u0060", help: null }] };
+          return { svg: '<svg class="chart-drawn" data-n="' + (window.__chartData ?? 1) + '" viewBox="0 0 100 60" width="50%"></svg>', errors: [] };
+        }
         if (cmd === "print_pdf") {
           // A test can hold the answer, as a slow print would.
           await window.__printHeld;
@@ -1227,6 +1235,31 @@ try {
     await expectEq(width, 59);
   }, "---\nfontsize: 22pt\n---\n@img(\"shown.png\", width=\"2em\")\n\nEnd‸");
   await test("clicking a figure edits its source", "@img(\"shown.png\", caption=\"Ảnh\")\n\nEnd‸", () => clickIn(".w.img img"), "@img(\"shown.png\", caption=\"Ảnh\"‸)\n\nEnd");
+  const chart = "@chart(\"s.csv\", x=\"m\", caption=\"Sales\") {#fig-s}\n@bar(\"v\")\n@end(chart)";
+  await test("a chart is drawn away from the caret, numbered as a figure", `@img("shown.png")\n\n${chart}\n\nSee @ref(fig-s).‸`, async () => {
+    await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 1);
+    await expectEq("document.querySelector('.w.chart .caption').textContent", "Figure 2: Sales");
+    await expectEq("document.querySelector('.ref[data-ref]').dataset.ref", "Figure 2");
+  }, `@img("shown.png")\n\n${chart}\n\nSee @ref(fig-s).‸`);
+  await test("clicking a chart edits its source, before its closer's parenthesis", `${chart}\n\nEnd‸`, async () => {
+    await clickIn(".w.chart svg");
+    await expectEq("document.querySelectorAll('.w.chart').length", 0);
+  }, `${chart.slice(0, -1)}‸)\n\nEnd`);
+  await test("a chart whose file can't be read shows its source, saying why", "@chart(\"missing.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n\nEnd‸", async () => {
+    await sleep(50);
+    await expectEq("document.querySelectorAll('.w.chart').length", 0);
+    await expectEq("document.querySelector('.chart-error').title", "can't read the file `missing.csv`");
+  }, "@chart(\"missing.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n\nEnd‸");
+  await test("a chart is drawn again from its file when the window is back in front, shown meanwhile", `${chart}\n\nEnd‸`, async () => {
+    const asked = () => evaluate("__calls.filter(c => c === 'render_chart').length");
+    await expectEq("document.querySelector('.w.chart svg').dataset.n", "1");
+    const before = await asked();
+    await evaluate("window.__chartData = 2; window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await expectEq("document.querySelector('.w.chart svg').dataset.n", "2");
+    if ((await asked()) !== before + 1) throw new Error(`asked ${await asked() - before} times`);
+    await evaluate("window.__chartData = 1");
+  }, `${chart}\n\nEnd‸`);
   await test("of adjacent rendered elements, the one clicked is edited", "$drawn$\n@img(\"shown.png\")\n$drawn$‸", async () => {
     await clickIn(".w.img img");
     await expectEq(selection, "24,24");

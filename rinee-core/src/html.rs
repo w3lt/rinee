@@ -49,6 +49,12 @@ pub trait Resources {
         None
     }
 
+    /// The chart whose block's source is `source`, drawn as SVG as the PDF
+    /// draws it, if available.
+    fn chart(&self, _source: &str) -> Option<String> {
+        None
+    }
+
     /// The body text's size in points, which `em` sizes are measured in.
     fn em(&self) -> f32 {
         crate::pdf::em(&Default::default())
@@ -385,9 +391,16 @@ impl Renderer<'_> {
             BlockKind::References => "references".to_owned(),
         };
         let num = self.res.number(b.span.start);
-        // A figure's image, when drawn, with its caption under it.
+        // A figure's image, when drawn, with its caption under it; a chart's
+        // drawing, when drawn and its source has nothing wrong.
         let image = match &b.kind {
             BlockKind::Figure(f) if !self.active(&b.span) => self.res.image(&f.path),
+            _ => None,
+        };
+        let chart = match &b.kind {
+            BlockKind::Chart(_) if !self.active(&b.span) && self.res.error_at(&b.span).is_none() => {
+                self.res.chart(&self.src[b.span.clone()])
+            }
             _ => None,
         };
         let extra = match (&b.kind, &num) {
@@ -395,14 +408,10 @@ impl Renderer<'_> {
                 format!(" data-num=\"{}\"", escape(n))
             }
             // Under its source, its number, then its caption, as plain text.
-            (BlockKind::Figure(f), _) if image.is_none() => {
-                let caption = f.caption.as_ref().map(|c| c.plain_text().trim().to_owned());
-                match (num.as_deref(), caption.as_deref()) {
-                    (Some(n), Some(c)) => format!(" data-cap=\"{}: {}\"", escape(n), escape(c)),
-                    (Some(only), None) | (None, Some(only)) => format!(" data-cap=\"{}\"", escape(only)),
-                    (None, None) => String::new(),
-                }
+            (BlockKind::Figure(Figure { caption, .. }), _) if image.is_none() => {
+                source_caption(caption, num.as_deref())
             }
+            (BlockKind::Chart(Chart { caption, .. }), _) if chart.is_none() => source_caption(caption, num.as_deref()),
             _ => String::new(),
         };
         // Code and math are not prose to spell-check.
@@ -410,6 +419,7 @@ impl Renderer<'_> {
             BlockKind::CodeBlock { .. }
             | BlockKind::MathBlock { .. }
             | BlockKind::Source(_)
+            | BlockKind::Chart(_)
             | BlockKind::References => " spellcheck=\"false\"",
             _ => "",
         };
@@ -419,6 +429,7 @@ impl Renderer<'_> {
                 self.inlines(inl, b.span.clone(), Gap::Marker);
             }
             BlockKind::Figure(f) => self.figure(f, &b.span, num.as_deref(), image),
+            BlockKind::Chart(c) => self.chart(c, &b.span, num.as_deref(), chart),
             BlockKind::CodeBlock { code_span, lang, .. } => {
                 self.gap(b.span.start..code_span.start, Gap::MarkerLines);
                 let class = if lang.is_empty() { "src".to_owned() } else { format!("src lang-{}", attr_token(lang)) };
@@ -500,7 +511,7 @@ impl Renderer<'_> {
             }
             BlockKind::ThematicBreak | BlockKind::PageBreak => self.run(b.span.clone(), "rule"),
             // As written.
-            BlockKind::Source(_) | BlockKind::Chart(_) => self.run(b.span.clone(), "src"),
+            BlockKind::Source(_) => self.run(b.span.clone(), "src"),
             // Away from the caret, the list; at it, the source.
             BlockKind::References => {
                 let res = self.res;
@@ -581,7 +592,7 @@ impl Renderer<'_> {
             let style = if style.is_empty() { style } else { format!(" style=\"{style}\"") };
             let alt = f.caption.as_ref().map(Caption::plain_text).unwrap_or_default();
             let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{style}>", escape(&image.src), escape(&alt));
-            self.figure_caption(f, num);
+            self.figure_caption(f.caption.as_ref(), num);
             self.out.push_str("</span>");
             return;
         }
@@ -598,10 +609,31 @@ impl Renderer<'_> {
         self.out.push_str("</span>");
     }
 
-    /// Under a drawn figure, as the PDF sets it: its number, then its
-    /// caption, markup kept.
-    fn figure_caption(&mut self, f: &Figure, num: Option<&str>) {
-        let caption = f.caption.as_ref().map(|c| match c {
+    /// A chart: drawn, as the PDF draws it, with its caption under it; or
+    /// its source, saying, away from the caret, what is wrong with it.
+    fn chart(&mut self, c: &Chart, span: &Span, num: Option<&str>, svg: Option<String>) {
+        if let Some(svg) = svg {
+            // Before the closing `)` of its `@end(chart)`.
+            self.widget_open("span", "chart", span, span.end.saturating_sub(1).max(span.start));
+            self.out.push_str(&svg);
+            self.figure_caption(c.caption.as_ref(), num);
+            self.out.push_str("</span>");
+            return;
+        }
+        match (!self.active(span)).then(|| self.res.error_at(span)).flatten() {
+            Some(error) => {
+                let _ = write!(self.out, "<span class=\"chart-error\" title=\"{}\">", escape(&error));
+                self.run(span.clone(), "src");
+                self.out.push_str("</span>");
+            }
+            None => self.run(span.clone(), "src"),
+        }
+    }
+
+    /// Under a drawn figure or chart, as the PDF sets it: its number, then
+    /// its caption, markup kept.
+    fn figure_caption(&mut self, caption: Option<&Caption>, num: Option<&str>) {
+        let caption = caption.map(|c| match c {
             Caption::Text { text, .. } => escape(text),
             Caption::Format { inlines, .. } => self.text_html(inlines),
         });
@@ -823,6 +855,17 @@ impl Renderer<'_> {
 
 /// The CSS of text in `color`, or with it behind (`background`): an opaque
 /// background brings its own text color, to read on it in either theme.
+/// Under a figure's or a chart's source, its number, then its caption, as
+/// plain text: the attribute that shows them.
+fn source_caption(caption: &Option<Caption>, num: Option<&str>) -> String {
+    let caption = caption.as_ref().map(|c| c.plain_text().trim().to_owned());
+    match (num, caption.as_deref()) {
+        (Some(n), Some(c)) => format!(" data-cap=\"{}: {}\"", escape(n), escape(c)),
+        (Some(only), None) | (None, Some(only)) => format!(" data-cap=\"{}\"", escape(only)),
+        (None, None) => String::new(),
+    }
+}
+
 fn color_style(color: rinc::color::Color, background: bool) -> String {
     if background {
         let text = crate::color::text_on(color).map_or(String::new(), |c| format!(";color:{c}"));
@@ -1376,6 +1419,42 @@ mod tests {
         assert!(away[1].html.contains("<img src=\"asset://p.png\""), "{}", away[1].html);
         let near = render(src, rinc::analyze(src).document(), 3..3, &All);
         assert!(near[0].html.contains("mathsrc on"));
+    }
+
+    #[test]
+    fn charts_are_drawn_away_from_the_caret_unless_something_is_wrong() {
+        /// Draws every chart but `gone.csv`'s, and finds `bad.csv`'s wrong.
+        struct Drawn(usize);
+        impl Resources for Drawn {
+            fn chart(&self, source: &str) -> Option<String> {
+                (!source.contains("gone")).then(|| "<svg>drawn</svg>".into())
+            }
+            fn error_at(&self, span: &Range<usize>) -> Option<String> {
+                (span.start == self.0).then(|| "can't read the file `bad.csv`".into())
+            }
+            fn number(&self, _: usize) -> Option<String> {
+                Some("Figure 1".into())
+            }
+        }
+        let src = "@chart(\"s.csv\", x=\"m\", caption=\"Sales\")\n@bar(\"v\")\n@end(chart)\n\n\
+                   @chart(\"gone.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n\n\
+                   @chart(\"bad.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n\nEnd";
+        let res = Drawn(src.find("@chart(\"bad").unwrap());
+        let html = |sel: Range<usize>| {
+            let doc = rinc::analyze(src);
+            render(src, doc.document(), sel, &res).into_iter().map(|b| b.html).collect::<Vec<_>>().join("\n")
+        };
+        let away = html(src.len()..src.len());
+        assert_eq!(away.matches("<svg>drawn</svg>").count(), 1, "{away}");
+        assert!(away.contains("class=\"w chart\"") && away.contains("<span class=\"caption\">Figure 1: Sales</span>"));
+        // Before the closing `)` of its `@end(chart)`.
+        let wc = src.find("@end(chart)").unwrap() + "@end(chart".len();
+        assert!(away.contains(&format!("data-wc=\"{wc}\"")), "{away}");
+        // One not drawn yet shows its source, its number under it.
+        assert!(away.contains("data-cap=\"Figure 1\""), "{away}");
+        assert!(away.contains("<span class=\"chart-error\" title=\"can't read the file `bad.csv`\">"), "{away}");
+        // With the caret in it, its source.
+        assert!(!html(3..3).contains("<svg>drawn</svg>"));
     }
 
     #[test]
