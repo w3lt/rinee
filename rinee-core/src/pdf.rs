@@ -489,7 +489,7 @@ impl Lower<'_> {
             BlockKind::ThematicBreak => pdf::Block::Rule,
             BlockKind::PageBreak => pdf::Block::PageBreak,
             // A declaration: what cites it shows it.
-            BlockKind::Source(_) => return None,
+            BlockKind::Source(_) | BlockKind::Chart(_) => return None,
             // Each entry after an anchor its citations link to.
             BlockKind::References => pdf::Block::List {
                 tight: true,

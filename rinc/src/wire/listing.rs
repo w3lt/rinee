@@ -99,6 +99,9 @@ wire! {
         27 MathBrackets,
         28 MathGroup,
         29 MathArguments,
+        30 BlockArguments,
+        31 Chart,
+        32 Series,
     }
 
     struct Diagnostic for diagnostic::Diagnostic { severity: Severity, span: Span, message: Str, help: Opt<Str> }
@@ -125,6 +128,7 @@ wire! {
         12 PageBreak,
         13 Source(source: Source),
         14 References,
+        15 Chart(chart: Chart),
     }
     struct Figure for ast::Figure {
         path: Str,
@@ -134,6 +138,28 @@ wire! {
         height: Opt<Size>,
         label: Opt<Str>,
     }
+    struct Chart for ast::Chart {
+        path: Str,
+        path_span: Span,
+        axis: Opt<Axis>,
+        caption: Opt<Caption>,
+        xlabel: Opt<Quoted>,
+        ylabel: Opt<Quoted>,
+        width: Opt<Size>,
+        height: Opt<Size>,
+        label: Opt<Str>,
+        series: Seq<Series>,
+    }
+    enum Axis for ast::Axis { 0 X(column: Quoted), 1 Category(column: Quoted) }
+    struct Series for ast::Series {
+        kind: SeriesKind,
+        column: Quoted,
+        label: Opt<Quoted>,
+        color: Opt<Pair<Color, Span>>,
+        span: Span,
+    }
+    enum SeriesKind for ast::SeriesKind { 0 Bar, 1 Line, 2 Pie }
+    struct Quoted for ast::Quoted { value: Str, span: Span }
     enum Caption for ast::Caption { 0 Text { text: Str, span: Span }, 1 Format { inlines: Seq<Inline>, span: Span } }
     struct Size for ast::Size { value: Str, span: Span }
     struct Cited for ast::Cited { source: Str, source_span: Span, args: Seq<Arg>, span: Span }

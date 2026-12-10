@@ -77,13 +77,13 @@ fn commands_in_strings_before_the_caret_are_not_open() {
 
 #[test]
 fn block_commands_at_a_line_start_and_sources_only_first() {
-    assert_eq!(offered("@‸").unwrap(), ["@ref", "@cite", "@source", "@img", "@references"]);
+    assert_eq!(offered("@‸").unwrap(), ["@ref", "@cite", "@source", "@img", "@chart", "@references"]);
     assert_eq!(offered("---\ntitle: T\n---\n@s‸").unwrap(), ["@source", "@references"]);
     assert_eq!(
         offered("@source(k, type=book, title=\"T\")\n@‸").unwrap(),
-        ["@ref", "@cite", "@source", "@img", "@references"]
+        ["@ref", "@cite", "@source", "@img", "@chart", "@references"]
     );
-    assert_eq!(offered("Text\n\n@‸").unwrap(), ["@ref", "@cite", "@img", "@references"]);
+    assert_eq!(offered("Text\n\n@‸").unwrap(), ["@ref", "@cite", "@img", "@chart", "@references"]);
     assert_eq!(accept("@im‸", "@img"), "@img(‸)");
     // On the line after text, in its paragraph, a source isn't first.
     assert_eq!(offered("Text\n@s‸").unwrap(), ["@references"]);

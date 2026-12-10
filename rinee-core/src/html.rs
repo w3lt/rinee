@@ -381,6 +381,7 @@ impl Renderer<'_> {
             BlockKind::ThematicBreak => "hr".to_owned(),
             BlockKind::PageBreak => "pagebreak".to_owned(),
             BlockKind::Source(_) => "source".to_owned(),
+            BlockKind::Chart(_) => "chart".to_owned(),
             BlockKind::References => "references".to_owned(),
         };
         let num = self.res.number(b.span.start);
@@ -499,7 +500,7 @@ impl Renderer<'_> {
             }
             BlockKind::ThematicBreak | BlockKind::PageBreak => self.run(b.span.clone(), "rule"),
             // As written.
-            BlockKind::Source(_) => self.run(b.span.clone(), "src"),
+            BlockKind::Source(_) | BlockKind::Chart(_) => self.run(b.span.clone(), "src"),
             // Away from the caret, the list; at it, the source.
             BlockKind::References => {
                 let res = self.res;

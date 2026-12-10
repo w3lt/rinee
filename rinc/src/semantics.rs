@@ -470,6 +470,7 @@ impl<'a> Notes<'a> {
         match &b.kind {
             BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => vec![Part::Inlines(i.iter())],
             BlockKind::Figure(f) => vec![Part::Inlines(f.caption_inlines().iter())],
+            BlockKind::Chart(c) => vec![Part::Inlines(c.caption_inlines().iter())],
             BlockKind::Quote(inner) => vec![Part::Blocks(inner.iter())],
             BlockKind::Container { title, blocks, .. } => {
                 vec![Part::Inlines(title.iter()), Part::Blocks(blocks.iter())]

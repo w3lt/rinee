@@ -60,8 +60,10 @@ pub(crate) fn candidates(a: &Analysis, slot: &Slot) -> Vec<Candidate> {
     match slot {
         Slot::Commands { line, sources } => commands(|c| match c.place {
             Place::Text => true,
-            Place::Line => *line && (c.syntax != Syntax::Declaration || *sources),
-            Place::Field => false,
+            // `@end(…)` closes a command block: it is offered in one's body.
+            Place::Line => *line && c.name != "end" && (c.syntax != Syntax::Declaration || *sources),
+            Place::Block => *line,
+            Place::Body(_) | Place::Field => false,
         }),
         Slot::NameCall => commands(|c| c.place == Place::Field && matches!(c.syntax, Syntax::Keyed | Syntax::Name)),
         Slot::Format => commands(|c| c.place == Place::Field && c.syntax == Syntax::Text),

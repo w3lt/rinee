@@ -352,6 +352,21 @@ fn figures_cross_the_wire() {
     assert_eq!(decoded.diagnostics(), a.diagnostics());
 }
 
+/// A chart crosses the wire with every argument and series it may have,
+/// its scopes too, closed or not.
+#[test]
+fn charts_cross_the_wire() {
+    let src = "::: note\n@chart(\"s.csv\", x=\"m\", caption=@format(A *b*), xlabel=\"X\", ylabel=\"Y\",\n  \
+               width=\"50%\", height=\"4cm\") {#fig-s}\n@bar(\"v\", label=\"V\", color=\"#ff000080\")\n\n\
+               @line(\"w\")\n@end(chart)\n:::\n\n@chart(\"p.csv\", category=\"c\")\n@pie(\"n\")\n@end(chart) x\n\n\
+               @chart(\"u.csv\", x=\"m\")\n@bar(\"v\",\n";
+    let a = crate::analyze(src);
+    let decoded = crate::Analysis::decode(&a.encode()).unwrap();
+    assert_eq!(decoded.document(), a.document());
+    assert_eq!(decoded.diagnostics(), a.diagnostics());
+    assert_eq!(decoded.scopes(), a.scopes());
+}
+
 /// Every formula of the corpus, on its own, crosses the wire in a frame
 /// whose root text is its source.
 #[test]
