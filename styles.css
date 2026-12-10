@@ -602,7 +602,7 @@ code.i {
   color: var(--muted);
 }
 
-/* Code blocks, in a list or quote too */
+/* Code blocks, in a callout too */
 .b.code,
 .nb.code {
   display: block;
@@ -613,13 +613,6 @@ code.i {
   border-radius: 6px;
   padding: 12px 16px;
   margin: 2px 0;
-}
-/* Beside its bullet or number, not under it. */
-.li > .nb.code {
-  display: inline-block;
-  vertical-align: top;
-  box-sizing: border-box;
-  width: calc(100% - 2.5em);
 }
 .b.code.on > .mk,
 .nb.code.on > .mk,

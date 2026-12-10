@@ -272,49 +272,21 @@ impl Renderer<'_> {
         }
     }
 
-    /// Code in a `class` wrapper, one run per highlighted token.
-    /// Code at `span`, highlighted as `lang`. In a quote or list, each line
-    /// after the first starts with the container's `> ` or indentation, as
-    /// the first does before `span`: that is syntax, hidden as such, and
-    /// read as spaces when highlighting.
+    /// Code at `span`, highlighted as `lang`, in a `class` wrapper: one run
+    /// per highlighted token.
     fn code(&mut self, span: Span, lang: &str, class: &str) {
         if span.is_empty() {
             return;
         }
-        let line = self.src[..span.start].rfind('\n').map_or(0, |n| n + 1);
-        let inset = &self.src.as_bytes()[line..span.start];
-        let mut text = self.src[span.clone()].to_owned();
-        let mut hidden = Vec::new();
-        if !inset.is_empty() {
-            let bytes = self.src.as_bytes();
-            for (i, _) in self.src[span.clone()].match_indices('\n') {
-                let start = span.start + i + 1;
-                let n = inset.iter().zip(&bytes[start..span.end]).take_while(|(a, b)| a == b && a.is_ascii()).count();
-                if n > 0 {
-                    text.replace_range(start - span.start..start - span.start + n, &" ".repeat(n));
-                    hidden.push(start..start + n);
-                }
-            }
-        }
         let _ = write!(self.out, "<span class=\"{class}\">");
         let mut pos = span.start;
-        let mut runs = Vec::new();
-        for (r, token) in crate::highlight::highlight(lang, &text) {
+        for (r, token) in crate::highlight::highlight(lang, &self.src[span.clone()]) {
             let r = span.start + r.start..span.start + r.end;
-            runs.push((pos..r.start, ""));
+            self.run(pos..r.start, "");
             pos = r.end;
-            runs.push((r, token.class()));
+            self.run(r, token.class());
         }
-        runs.push((pos..span.end, ""));
-        for (r, class) in runs {
-            let mut pos = r.start;
-            for h in hidden.iter().filter(|h| h.start < r.end && h.end > r.start) {
-                self.run(pos..h.start.max(pos), class);
-                pos = h.end.min(r.end);
-                self.run(h.start.max(r.start)..pos, "mk");
-            }
-            self.run(pos..r.end, class);
-        }
+        self.run(pos..span.end, "");
         self.out.push_str("</span>");
     }
 
