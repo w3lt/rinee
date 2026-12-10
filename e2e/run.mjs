@@ -1262,6 +1262,17 @@ try {
     if ((await asked()) !== before + 1) throw new Error(`asked ${await asked() - before} times`);
     await evaluate("window.__chartData = 1");
   }, `${chart}\n\nEnd‸`);
+  await test("a chart is drawn again on the paper the front matter changes to", `---\npaper: a4\n---\n${chart}\n\nEnd‸`, async () => {
+    const asked = () => evaluate("__calls.filter(c => c === 'render_chart').length");
+    await expectEq("document.querySelectorAll('.w.chart svg').length", 1);
+    const before = await asked();
+    await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(11, 13)");
+    await type("letter");
+    await evaluate(`wasmBindings.rinee_select(${`---\npaper: letter\n---\n${chart}\n\nEnd`.length}, ${`---\npaper: letter\n---\n${chart}\n\nEnd`.length})`);
+    await sleep(80);
+    if ((await asked()) !== before + 1) throw new Error(`asked ${await asked() - before} times`);
+    await expectEq("document.querySelectorAll('.w.chart svg').length", 1);
+  }, `---\npaper: letter\n---\n${chart}\n\nEnd‸`);
   await test("a chart's file's errors are counted until the file is fixed", `${chart}\n\nEnd‸`, async () => {
     const problems = "document.querySelector('.status-problems')?.textContent ?? 'none'";
     await expectEq("document.querySelectorAll('.w.chart svg').length", 1);

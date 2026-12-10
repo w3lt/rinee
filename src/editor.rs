@@ -1011,13 +1011,14 @@ impl Editor {
         let (n, o) = (&is.footnotes, &was.footnotes);
         let renumbered = n.len() != o.len() || n.iter().any(|(k, v)| o.get(k).map(|o| o.0) != Some(v.0));
         // A heading renamed anywhere changes which links reach one,
-        // formulas are set in the font the front matter names, and figures
-        // are sized in its `em`.
+        // formulas are set in the font the front matter names, figures
+        // are sized in its `em`, and charts drawn on its paper.
         if is.targets != was.targets
             || renumbered
             || outline::anchor_names(new.analysis()) != outline::anchor_names(old.analysis())
             || math_font(new) != math_font(old)
             || em(new) != em(old)
+            || paper(new) != paper(old)
         {
             self.inputs.text += 1;
         } else if is.footnotes != was.footnotes {
@@ -2122,6 +2123,14 @@ impl Editor {
 /// Looks up rendered resources, noting which are missing.
 /// The font family the front matter names, which formulas set their text
 /// in; `None` for the bundled STIX Two Text.
+/// The paper the front matter sets, which charts are drawn on.
+fn paper(snapshot: &Snapshot) -> rinee_core::pdf::Paper {
+    match snapshot.analysis().semantics().settings().paper {
+        rinee_core::rinc::front_matter::Paper::A4 => rinee_core::pdf::Paper::A4,
+        rinee_core::rinc::front_matter::Paper::Letter => rinee_core::pdf::Paper::Letter,
+    }
+}
+
 fn math_font(snapshot: &Snapshot) -> Option<String> {
     rinee_core::pdf::text_font(snapshot.analysis().document()).map(str::to_owned)
 }
@@ -2174,11 +2183,7 @@ struct ChartPage {
 
 impl ChartPage {
     fn of(snapshot: &Snapshot, context: ResourceContext) -> Self {
-        let paper = match snapshot.analysis().semantics().settings().paper {
-            rinee_core::rinc::front_matter::Paper::A4 => rinee_core::pdf::Paper::A4,
-            rinee_core::rinc::front_matter::Paper::Letter => rinee_core::pdf::Paper::Letter,
-        };
-        Self { context, font: math_font(snapshot), paper, em: em(snapshot) }
+        Self { context, font: math_font(snapshot), paper: paper(snapshot), em: em(snapshot) }
     }
 
     /// The bytes of the request drawing the chart `source` holds.
