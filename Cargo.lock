@@ -3902,6 +3902,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
