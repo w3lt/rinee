@@ -1136,10 +1136,11 @@ pub fn document_info(st: &State, date: &str) -> Edit {
 /// least two characters after the colon: where completing an emoji would
 /// go. Not in code, math or the front matter, nor after a letter or digit
 /// (`10:30`, `a:b`).
-pub fn emoji_prefix(src: &str, doc: &Document, caret: usize) -> Option<Range<usize>> {
-    if in_literal(doc, caret) {
+pub fn emoji_prefix(a: &rinc::Analysis, caret: usize) -> Option<Range<usize>> {
+    if in_literal(a, caret) {
         return None;
     }
+    let src = a.text();
     let b = src.as_bytes();
     let code =
         b[..caret].iter().rev().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'+' | b'-')).count();
@@ -1322,59 +1323,51 @@ pub fn kill_line(st: &State) -> (Edit, String) {
     (buf.edit(st), killed)
 }
 
-/// The language being named after a code fence (```` ``` ```` or `~~~`)
-/// that ends at `caret`, at the end of its line: letters typed so far.
-pub fn fence_language_prefix(src: &str, caret: usize) -> Option<Range<usize>> {
+/// The language being named after a code fence that ends at `caret`, at
+/// the end of its line: letters typed so far. A fence is three or more
+/// backticks starting a line, outside what is taken as written.
+pub fn fence_language_prefix(a: &rinc::Analysis, caret: usize) -> Option<Range<usize>> {
+    let src = a.text();
     let ls = line_start(src, caret);
-    if !src[caret..line_end(src, caret)].trim().is_empty() {
+    if !src[caret..line_end(src, caret)].trim().is_empty() || in_literal(a, caret) {
         return None;
     }
     let line = &src[ls..caret];
-    let indent = line.len() - line.trim_start_matches(' ').len();
-    let rest = &line[indent..];
-    let fence = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let n = rest.chars().take_while(|&c| c == fence).count();
-    let typed = &rest[n..];
-    (indent <= 3
-        && n >= 3
-        && !typed.is_empty()
-        && typed.chars().all(|c| c.is_ascii_alphanumeric() || "+#-".contains(c)))
-    .then(|| caret - typed.len()..caret)
+    let n = line.bytes().take_while(|&c| c == b'`').count();
+    let typed = &line[n..];
+    (n >= 3 && !typed.is_empty() && typed.chars().all(|c| c.is_ascii_alphanumeric() || "+#-".contains(c)))
+        .then(|| caret - typed.len()..caret)
 }
 
-/// Whether `caret` is in code or math, inline or a block, or the front
-/// matter: text taken as written.
-fn in_literal(doc: &Document, caret: usize) -> bool {
-    fn literal(inl: &[Inline], caret: usize) -> bool {
-        inl.iter().any(|i| match &i.kind {
-            InlineKind::Code { .. } | InlineKind::Math { .. } => i.span.start < caret && caret < i.span.end,
-            _ => literal(i.children(), caret),
-        })
-    }
-    let mut found = false;
-    each_inlines(&doc.blocks, &mut |inl| found |= literal(inl, caret));
-    found
-        || doc.front_matter.as_ref().is_some_and(|f| caret <= f.span.end)
-        || matches!(context(&doc.blocks, caret), Some(Ctx::Code | Ctx::Math))
+/// Whether `caret` is in code, math or the front matter: text taken as
+/// written. Their delimiters' lines are the text around them.
+fn in_literal(a: &rinc::Analysis, caret: usize) -> bool {
+    use rinc::scope::ScopeKind::*;
+    matches!(
+        a.scopes()[a.scope_at(caret)].kind,
+        FrontMatter | CodeBlock | Code | Math | MathBlock | MathText | MathBrackets | MathGroup | MathArguments
+    )
 }
 
 /// The path being typed as a link's destination, right after `](`, or as
-/// an image's, the string right after `@img(` (on its line or the next,
-/// past a quote's `>`), up to `caret` (empty there), outside code and
-/// math; and whether it is an image's.
-pub fn path_prefix(src: &str, doc: &Document, caret: usize) -> Option<(Range<usize>, bool)> {
-    if in_literal(doc, caret) {
+/// an image's, in the string first in its `@img(…)`, up to `caret` (empty
+/// there), outside code and math; and whether it is an image's.
+pub fn path_prefix(a: &rinc::Analysis, caret: usize) -> Option<(Range<usize>, bool)> {
+    use rinc::scope::ScopeKind;
+    if in_literal(a, caret) {
         return None;
     }
-    let from = |stops: &[u8]| caret - src[..caret].bytes().rev().take_while(|c| !stops.contains(c)).count();
-    let start = from(b" \t\n()[]#<>");
-    if src[..start].ends_with("](") {
-        return Some((start..caret, false));
+    let (src, scopes) = (a.text(), a.scopes());
+    let s = &scopes[a.scope_at(caret)];
+    if s.kind == ScopeKind::String
+        && let Some(figure) = s.parent.map(|p| &scopes[p]).filter(|p| p.kind == ScopeKind::Figure)
+    {
+        let first = src[figure.content.start..s.open.start].trim().is_empty();
+        return first.then_some((s.content.start..caret, true));
     }
-    let line = src[..caret].rfind('\n').map_or(0, |i| i + 1);
-    let quote = line + rinc::args::open_string(&src[line..caret])?;
-    let image = src[..quote].trim_end_matches([' ', '\t', '\n', '>']).ends_with("@img(");
-    image.then_some((quote + 1..caret, true))
+    let typed = src[..caret].bytes().rev().take_while(|c| !b" \t\n()[]#<>".contains(c)).count();
+    let start = caret - typed;
+    src[..start].ends_with("](").then_some((start..caret, false))
 }
 
 /// Where the string `caret` is in closes, at its `"`, if it does on its
@@ -1953,10 +1946,15 @@ mod tests {
         let at = |s: &str| {
             let caret = s.find('‸').unwrap();
             let src = s.replace('‸', "");
-            fence_language_prefix(&src, caret).map(|r| src[r].to_owned())
+            fence_language_prefix(&rinc::analyze(src.as_str()), caret).map(|r| src[r].to_owned())
         };
         assert_eq!(at("```ru‸").as_deref(), Some("ru"));
-        assert_eq!(at("text\n  ~~~~c+‸\nmore").as_deref(), Some("c+"));
+        assert_eq!(at("text\n````c+‸\nmore").as_deref(), Some("c+"));
+        // Only where rinc reads a fence: not indented, not `~~~`, not in
+        // a code block.
+        assert_eq!(at("text\n  ```c+‸\nmore"), None);
+        assert_eq!(at("~~~c‸"), None);
+        assert_eq!(at("```\n```ru‸\n```"), None);
         assert_eq!(at("```‸"), None);
         assert_eq!(at("```ru‸st"), None);
         assert_eq!(at("``ru‸"), None);
@@ -1980,19 +1978,20 @@ mod tests {
         let at = |s: &str| {
             let caret = s.find('‸').unwrap();
             let src = s.replace('‸', "");
-            path_prefix(&src, rinc::analyze(src.as_str()).document(), caret)
+            path_prefix(&rinc::analyze(src.as_str()), caret)
                 .map(|(r, image)| format!("{}{}", src[r].to_owned(), if image { " (image)" } else { "" }))
         };
         assert_eq!(at("See [a](‸)").as_deref(), Some(""));
         assert_eq!(at("See [a](notes/id‸)").as_deref(), Some("notes/id"));
         assert_eq!(at("@img(\"img‸").as_deref(), Some("img (image)"));
-        assert_eq!(at("> @img(\"‸\")").as_deref(), Some(" (image)"));
+        assert_eq!(at("@img(\"‸\")").as_deref(), Some(" (image)"));
         assert_eq!(at("@img(\"a.png\", caption=\"b‸").as_deref(), None);
         // The whole string so far, as a file's name may hold any of it.
         assert_eq!(at("@img(\"my pics/a (1) #2‸").as_deref(), Some("my pics/a (1) #2 (image)"));
         assert_eq!(at("@img(\"say \\\"hi‸").as_deref(), Some("say \\\"hi (image)"));
         assert_eq!(at("@img(\n  \"Shot 10‸").as_deref(), Some("Shot 10 (image)"));
-        assert_eq!(at("> @img(\n> \"a b‸").as_deref(), Some("a b (image)"));
+        // In a quote, as in text, it is no image.
+        assert_eq!(at("> @img(\"a b‸").as_deref(), None);
         assert_eq!(at("@img(\"a.png\",\n  caption=\"b‸").as_deref(), None);
         assert_eq!(at("@img(\"a.png\") [c](d‸)").as_deref(), Some("d"));
         assert_eq!(at("See [a](#se‸)"), None);
@@ -2437,7 +2436,7 @@ mod tests {
         let at = |t: &str| {
             let c = t.find('|').unwrap();
             let src = t.replacen('|', "", 1);
-            emoji_prefix(&src, rinc::analyze(src.as_str()).document(), c).map(|r| src[r].to_owned())
+            emoji_prefix(&rinc::analyze(src.as_str()), c).map(|r| src[r].to_owned())
         };
         assert_eq!(at("Done :ta|").as_deref(), Some(":ta"));
         assert_eq!(at(":+1|").as_deref(), Some(":+1"));
@@ -2452,6 +2451,7 @@ mod tests {
         assert_eq!(at("Done :tada: |"), None);
         assert_eq!(at("`x :ta|`"), None);
         assert_eq!(at("$x :ta|$"), None);
+        assert_eq!(at("$x :ta|"), None, "in a formula left open");
         assert_eq!(at("---\ntitle: x :ta|\n---\nText"), None);
     }
 
