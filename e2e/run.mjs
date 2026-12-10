@@ -136,6 +136,11 @@ async function evaluate(expression) {
   return r.result.value;
 }
 
+// `value` as a JavaScript literal to put into code for `evaluate`, with the
+// characters that could end a surrounding script or string escaped.
+const literal = (value) =>
+  JSON.stringify(value).replace(/[<>/\u2028\u2029]/g, (c) => String.raw`\u${c.codePointAt(0).toString(16).padStart(4, "0")}`);
+
 const KEYS = {
   Enter: { code: "Enter", keyCode: 13, text: "\r" },
   Backspace: { code: "Backspace", keyCode: 8 },
@@ -1153,7 +1158,7 @@ try {
   // Waits up to a second for the `i`th element matching `sel` (a formula is
   // drawn once typeset); returns an expression for it.
   const shown = async (sel, i = 0) => {
-    const find = `document.querySelectorAll(${JSON.stringify(sel)})[${i}]`;
+    const find = `document.querySelectorAll(${literal(sel)})[${i}]`;
     await waitFor(`!!${find}`);
     if (!(await evaluate(`!!${find}`))) throw new Error(`never shown: ${sel}`);
     return find;
