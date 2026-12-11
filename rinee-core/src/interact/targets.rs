@@ -6,13 +6,14 @@ use rinc::ast::{Block, BlockKind, Inline, InlineKind, each_inline};
 
 use super::{Absorb, Action, Effect, Gesture, GestureKind, Interaction, Outcome, Scroll, Target};
 use crate::edit;
+use crate::html::edit_at;
 use crate::session::{Selection, State};
 
 /// The targets whose spans `touches` accepts, innermost first.
 pub(super) fn at(st: &State, touches: &dyn Fn(&Range<usize>) -> bool) -> Vec<Box<dyn Target>> {
     let doc = st.analysis().document();
     let mut out = Vec::new();
-    blocks(&doc.blocks, touches, &mut out);
+    blocks(st.text(), &doc.blocks, touches, &mut out);
     // Inlines lie inside the blocks holding them, so they come after.
     each_inline(&doc.blocks, &mut |i| {
         if touches(&i.span)
@@ -28,24 +29,32 @@ pub(super) fn at(st: &State, touches: &dyn Fn(&Range<usize>) -> bool) -> Vec<Box
 
 /// The block-level targets among `bs` that `touches` accepts, holders
 /// before what they hold.
-fn blocks(bs: &[Block], touches: &dyn Fn(&Range<usize>) -> bool, out: &mut Vec<Box<dyn Target>>) {
+fn blocks(src: &str, bs: &[Block], touches: &dyn Fn(&Range<usize>) -> bool, out: &mut Vec<Box<dyn Target>>) {
     for b in bs.iter().filter(|b| touches(&b.span)) {
+        let span = b.span.clone();
         match &b.kind {
+            BlockKind::MathBlock { content, .. } => {
+                out.push(Box::new(Formula { span, edit_at: edit_at::formula(content) }))
+            }
+            BlockKind::Figure(_) => out.push(Box::new(Figure { edit_at: edit_at::figure(&span), span })),
+            BlockKind::Chart(_) => out.push(Box::new(Chart { edit_at: edit_at::chart(&span), span })),
+            BlockKind::Table(t) => out.push(Box::new(Table { edit_at: edit_at::table(src, t, &span), span })),
+            BlockKind::References => out.push(Box::new(Bibliography { edit_at: edit_at::references(&span), span })),
             BlockKind::List(list) => {
                 for item in list.items.iter().filter(|i| touches(&i.span)) {
                     if item.task.is_some() {
                         out.push(Box::new(TaskItem { item: item.span.clone(), marker: item.marker.clone() }));
                     }
-                    blocks(&item.blocks, touches, out);
+                    blocks(src, &item.blocks, touches, out);
                 }
             }
             BlockKind::Quote(inner)
             | BlockKind::Container { blocks: inner, .. }
-            | BlockKind::FootnoteDef { blocks: inner, .. } => blocks(inner, touches, out),
+            | BlockKind::FootnoteDef { blocks: inner, .. } => blocks(src, inner, touches, out),
             BlockKind::DefList(items) => {
                 for item in items {
-                    blocks(std::slice::from_ref(&item.term), touches, out);
-                    item.defs.iter().for_each(|d| blocks(&d.blocks, touches, out));
+                    blocks(src, std::slice::from_ref(&item.term), touches, out);
+                    item.defs.iter().for_each(|d| blocks(src, &d.blocks, touches, out));
                 }
             }
             _ => {}
@@ -57,6 +66,9 @@ fn blocks(bs: &[Block], touches: &dyn Fn(&Range<usize>) -> bool, out: &mut Vec<B
 fn inline(i: &Inline) -> Option<Box<dyn Target>> {
     match &i.kind {
         InlineKind::Link { url, .. } => Some(Box::new(Link { span: i.span.clone(), url: url.clone() })),
+        InlineKind::Math { content, .. } => {
+            Some(Box::new(Formula { span: i.span.clone(), edit_at: edit_at::formula(content) }))
+        }
         _ => None,
     }
 }
@@ -140,6 +152,112 @@ impl Action for FollowLink {
         let at = st.analysis().semantics().anchor_index().get(name)?.at;
         let caret = at + heading_marks(&st.text()[at..]);
         Some(Outcome { effect: Effect::Select(Selection::caret(caret)), focus: true, scroll: Scroll::BlockToTop })
+    }
+}
+
+/// A formula, inline or displayed: clicked where drawn, it shows its
+/// source, the caret in it.
+struct Formula {
+    span: Range<usize>,
+    edit_at: usize,
+}
+
+impl Target for Formula {
+    fn span(&self) -> Range<usize> {
+        self.span.clone()
+    }
+
+    fn respond(&self, gesture: &Gesture, _: &State) -> Option<Interaction> {
+        open_source(&self.span, self.edit_at, gesture)
+    }
+}
+
+/// A figure: clicked where its image is drawn, it shows its source.
+struct Figure {
+    span: Range<usize>,
+    edit_at: usize,
+}
+
+impl Target for Figure {
+    fn span(&self) -> Range<usize> {
+        self.span.clone()
+    }
+
+    fn respond(&self, gesture: &Gesture, _: &State) -> Option<Interaction> {
+        open_source(&self.span, self.edit_at, gesture)
+    }
+}
+
+/// A chart: clicked where drawn, it shows its source.
+struct Chart {
+    span: Range<usize>,
+    edit_at: usize,
+}
+
+impl Target for Chart {
+    fn span(&self) -> Range<usize> {
+        self.span.clone()
+    }
+
+    fn respond(&self, gesture: &Gesture, _: &State) -> Option<Interaction> {
+        open_source(&self.span, self.edit_at, gesture)
+    }
+}
+
+/// A table: clicked where drawn, it shows its source.
+struct Table {
+    span: Range<usize>,
+    edit_at: usize,
+}
+
+impl Target for Table {
+    fn span(&self) -> Range<usize> {
+        self.span.clone()
+    }
+
+    fn respond(&self, gesture: &Gesture, _: &State) -> Option<Interaction> {
+        open_source(&self.span, self.edit_at, gesture)
+    }
+}
+
+/// The list of references: clicked where drawn, it shows its source.
+struct Bibliography {
+    span: Range<usize>,
+    edit_at: usize,
+}
+
+impl Target for Bibliography {
+    fn span(&self) -> Range<usize> {
+        self.span.clone()
+    }
+
+    fn respond(&self, gesture: &Gesture, _: &State) -> Option<Interaction> {
+        open_source(&self.span, self.edit_at, gesture)
+    }
+}
+
+/// A plain click on an element drawn over `span` shows its source, the
+/// caret at `edit_at`. A double-click's second press lands on that source:
+/// it keeps the caret, and a third press is a triple-click on the source.
+fn open_source(span: &Range<usize>, edit_at: usize, gesture: &Gesture) -> Option<Interaction> {
+    match &gesture.kind {
+        GestureKind::Click { shift: false, command: false, drawn, .. } if drawn.contains(span) => Some(Interaction {
+            action: Box::new(OpenSource { caret: edit_at }),
+            completes_within: span.clone(),
+            absorbs: Absorb::NextPress,
+        }),
+        _ => None,
+    }
+}
+
+/// Puts the caret where an element's source is edited, in view.
+struct OpenSource {
+    caret: usize,
+}
+
+impl Action for OpenSource {
+    fn perform(&self, _: &State) -> Option<Outcome> {
+        Some(Outcome { effect: Effect::Select(Selection::caret(self.caret)), focus: true, scroll: Scroll::ToCaret })
     }
 }
 
@@ -238,6 +356,50 @@ mod tests {
         assert!(matches!(o.effect, Effect::Edit(Edit { .. })));
         assert!(o.focus);
         assert_eq!(o.scroll, Scroll::Still);
+    }
+
+    /// What a click at `at`, on the drawn regions `drawn`, does: where it
+    /// puts the caret, and what it absorbs.
+    fn opened(text: &str, at: usize, drawn: Vec<Range<usize>>) -> Option<(Outcome, Absorb)> {
+        let st = state(text);
+        let g = click(at, drawn);
+        let i = dispatch(&targets_at(&st, &g), &g, &st)?;
+        Some((i.action.perform(&st)?, i.absorbs))
+    }
+
+    fn caret_at(caret: usize) -> Outcome {
+        Outcome { effect: Effect::Select(Selection::caret(caret)), focus: true, scroll: Scroll::ToCaret }
+    }
+
+    #[test]
+    fn drawn_elements_open_their_source() {
+        // Each element, and where its source is edited (as the renderer's
+        // widgets say).
+        for (text, edit_at) in [
+            ("$a$", 2),
+            ("@math()\na\n@end(math)", 9),
+            ("@img(\"p.png\")", 12),
+            ("@chart(\"d.csv\")\n@end(chart)", 26),
+            ("| a |\n|---|\n| 1 |", 17),
+            ("@references()", 13),
+        ] {
+            let span = 0..text.len();
+            assert_eq!(opened(text, 0, vec![span]), Some((caret_at(edit_at), Absorb::NextPress)), "{text}");
+            // Its source shown: the click is the browser's.
+            assert_eq!(opened(text, 0, vec![]), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_formula_in_a_table_opens_the_formula_and_a_link_in_it_passes_to_the_table() {
+        let text = "| $b$ | [x](u) |\n|---|---|\n| 1 | 2 |";
+        let table = 0..text.len();
+        let b = text.find('b').unwrap();
+        let formula = b - 1..b + 2;
+        let opened_formula = opened(text, b, vec![formula, table.clone()]).unwrap().0;
+        assert_eq!(opened_formula, caret_at(b + 1));
+        let opened_table = opened(text, text.find('x').unwrap(), vec![table]).unwrap().0;
+        assert_eq!(opened_table, caret_at(text.len()));
     }
 
     #[test]

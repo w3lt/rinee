@@ -196,6 +196,41 @@ pub fn selection_key(piece: &Piece, sel: &Range<usize>) -> Option<(usize, usize)
     })
 }
 
+/// Where the caret goes to edit what a widget draws, which shows its
+/// source: the renderer marks it (`data-wc`), and clicking the widget puts
+/// the caret there (see `interact`).
+pub(crate) mod edit_at {
+    use rinc::ast::{Span, Table};
+
+    /// A formula's, inline or displayed: before its closing `$` or
+    /// `@end(math)` (at the end of its last line, or, with none, at the
+    /// start of the closing line).
+    pub fn formula(content: &Span) -> usize {
+        content.end
+    }
+
+    /// A figure's: before its closing `)`, or the `}` of its label.
+    pub fn figure(span: &Span) -> usize {
+        span.end - 1
+    }
+
+    /// A chart's: before the closing `)` of its `@end(chart)`.
+    pub fn chart(span: &Span) -> usize {
+        span.end.saturating_sub(1).max(span.start)
+    }
+
+    /// A table's: at the end of its last row, before any caption.
+    pub fn table(src: &str, t: &Table, span: &Span) -> usize {
+        let last = t.rows.last().unwrap_or(&t.header).last().map_or(span.end, |c| c.span.end);
+        src[last..span.end].find('\n').map_or(span.end, |n| last + n)
+    }
+
+    /// The reference list's: at the end of `@references()`.
+    pub fn references(span: &Span) -> usize {
+        span.end
+    }
+}
+
 /// Renders the document for the editor, given the current selection.
 pub fn render(src: &str, doc: &Document, sel: Range<usize>, res: &dyn Resources) -> Vec<ViewBlock> {
     layout(src, doc)
@@ -448,11 +483,7 @@ impl Renderer<'_> {
                 let formula = if content.is_empty() { b.span.clone() } else { content.clone() };
                 match svg {
                     Some(svg) => {
-                        // Before the closing `@end(math)`: at the end of the
-                        // formula's last line, or, with none, at the start of the
-                        // closing line.
-                        let caret = content.end;
-                        self.widget_open("span", "math display", &b.span, caret);
+                        self.widget_open("span", "math display", &b.span, edit_at::formula(content));
                         self.out.push_str(&svg);
                         self.out.push_str("</span>");
                     }
@@ -527,7 +558,7 @@ impl Renderer<'_> {
                 if self.active(&b.span) || entries.is_empty() {
                     self.run(b.span.clone(), "src");
                 } else {
-                    self.widget_open("span", "biblio", &b.span, b.span.end);
+                    self.widget_open("span", "biblio", &b.span, edit_at::references(&b.span));
                     for e in entries {
                         let text = self.text_html(&e.text);
                         let _ = write!(
@@ -617,8 +648,7 @@ impl Renderer<'_> {
     /// drawn, if there is one; at it, or with no image to show, its source.
     fn figure(&mut self, f: &Figure, span: &Span, num: Option<&str>, image: Option<Image>) {
         if let Some(image) = image {
-            // Before the closing `)`, or the `}` of its label.
-            self.widget_open("span", "img", span, span.end - 1);
+            self.widget_open("span", "img", span, edit_at::figure(span));
             let style = figure_style(f, image.size, self.res.em());
             let style = if style.is_empty() { style } else { format!(" style=\"{style}\"") };
             let alt = f.caption.as_ref().map(Caption::plain_text).unwrap_or_default();
@@ -644,8 +674,7 @@ impl Renderer<'_> {
     /// its source, saying, away from the caret, what is wrong with it.
     fn chart(&mut self, c: &Chart, span: &Span, num: Option<&str>, svg: Option<String>) {
         if let Some(svg) = svg {
-            // Before the closing `)` of its `@end(chart)`.
-            self.widget_open("span", "chart", span, span.end.saturating_sub(1).max(span.start));
+            self.widget_open("span", "chart", span, edit_at::chart(span));
             self.out.push_str(&svg);
             self.figure_caption(c.caption.as_ref(), num);
             self.out.push_str("</span>");
@@ -678,10 +707,7 @@ impl Renderer<'_> {
     }
 
     fn table(&mut self, t: &Table, span: &Span, num: Option<&str>) {
-        // At the end of its last row, before any caption.
-        let last = t.rows.last().unwrap_or(&t.header).last().map_or(span.end, |c| c.span.end);
-        let caret = self.src[last..span.end].find('\n').map_or(span.end, |n| last + n);
-        self.widget_open("span", "table", span, caret);
+        self.widget_open("span", "table", span, edit_at::table(self.src, t, span));
         self.out.push_str("<table>");
         let mut rows: Vec<&[Cell]> = vec![&t.header];
         rows.extend(t.rows.iter().map(Vec::as_slice));
@@ -772,7 +798,7 @@ impl Renderer<'_> {
             InlineKind::Math { math, content, formula } => {
                 let svg = (!self.active(&span)).then(|| self.res.math_svg(math, formula, false)).flatten();
                 if let Some(svg) = svg {
-                    self.widget_open("span", "math", &span, content.end);
+                    self.widget_open("span", "math", &span, edit_at::formula(content));
                     self.out.push_str(&svg);
                     self.out.push_str("</span>");
                 } else if let Some(error) = (!self.active(&span)).then(|| self.res.error_at(&span)).flatten() {
