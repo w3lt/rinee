@@ -15,6 +15,9 @@ use std::ffi::OsStr;
 #[path = "unix.rs"]
 mod sys;
 
+#[cfg(any(windows, test))]
+mod reparse;
+
 pub use sys::Dir;
 
 /// What a name in a folder is, a link not followed.
