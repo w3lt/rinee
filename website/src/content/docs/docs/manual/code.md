@@ -13,9 +13,11 @@ surround it with more backticks: ``` ``a ` b`` ```.
 
 ## Code blocks
 
-A block of code starts with `@code(lang)` on a line of its own, the
-language a name, or `@code()` for plain text, and ends with `@end(code)` on
-a line of its own.
+A block of code starts with `@code(lang)` on a line of its own, or
+`@code()` for plain text, and ends with `@end(code)` on a line of its own.
+The language is a name, as in any command's arguments: letters, digits,
+`_`, `-`, `:` and `.`, starting with a letter or a digit. Digits alone are a
+number, not a name, and so no language; neither is a quoted string.
 
 ```rin
 @code(python)

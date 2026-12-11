@@ -23,7 +23,7 @@
 //! | Figures | `@img("path", caption="…", width="…", height="…")` at the start of a line, every argument but the path optional, then optionally ` {#label}`: an image, numbered; the caption is a string or `@format(…)`, the sizes a number and a unit; it may run over several lines |
 //! | Command blocks | `@name(arguments)` at the start of a line, the arguments as a command's (they may take lines), then ` {#label}` if its kind takes one, then the body's lines, then `@end(name)` at the start of a line of its own: a block whose body its kind reads; only `@end(name)`, its own name, closes it, and anything after that on its line is an error |
 //! | Charts | `@chart("data.csv", x="column", caption="…", xlabel="…", ylabel="…", width="…", height="…") {#label}`, or `category="column"` in place of `x` for a pie, every argument but the path and the column optional; then a series a line, `@bar("column", label="…", color="…")`, `@line(…)` alike, or one `@pie("column")`; then `@end(chart)`: a CSV file's data, as a numbered figure |
-//! | Code blocks | `@code(lang)`, the language a name, or `@code()` for plain text; then the code's lines, taken as written; then `@end(code)`: a command block that takes no label, and holds no line starting `@end(code)` |
+//! | Code blocks | `@code(lang)`, the language a name (not a number or a string), or `@code()` for plain text; then the code's lines, taken as written; then `@end(code)`: a command block that takes no label, and holds no line starting `@end(code)` |
 //! | Containers | `::: kind Title {#label}` … `:::`: `note`, `tip`, `warning`, `important`, `caution`, `details`, `theorem`, `lemma`, `definition`, `proof`, `example`; they nest |
 //! | Footnotes | `[^id]: text`, on one line |
 //! | Rules | `---` |

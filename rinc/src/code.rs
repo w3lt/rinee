@@ -83,6 +83,8 @@ mod tests {
         for (src, error) in [
             ("@code(\"rust\")", "a code block's language is a name: `@code(lang)`"),
             ("@code(lang=rust)", "a code block's language is a name: `@code(lang)`"),
+            // Digits alone are a number, which names no language.
+            ("@code(6502)", "a code block's language is a name: `@code(lang)`"),
             ("@code(rust, py)", "a code block takes only its language"),
         ] {
             let ((lang, ..), errors) = read(&format!("{src}\nx\n@end(code)"));
