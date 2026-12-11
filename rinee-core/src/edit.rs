@@ -1399,13 +1399,10 @@ pub fn code_language_prefix(a: &rinc::Analysis, caret: usize) -> Option<Range<us
     }
     let ls = line_start(src, args.open.start);
     let command = line_command(&src[ls..]).filter(|c| c.syntax == Syntax::Language)?;
-    let typed = args.content.start..caret;
+    let start = caret - src[args.content.start..caret].bytes().rev().take_while(|&c| is_label_byte(c)).count();
     let ends = !src[caret..].bytes().next().is_some_and(is_label_byte);
-    (args.open.start == ls + 1 + command.name.len()
-        && !typed.is_empty()
-        && ends
-        && src[typed.clone()].bytes().all(is_label_byte))
-    .then_some(typed)
+    let only_space = src[args.content.start..start].bytes().all(|c| matches!(c, b' ' | b'\t' | b'\n'));
+    (args.open.start == ls + 1 + command.name.len() && start < caret && ends && only_space).then_some(start..caret)
 }
 
 /// Whether `caret` is in code, math or the front matter: text taken as
@@ -2061,6 +2058,9 @@ x
         assert_eq!(at("@chart(ru‸)"), None);
         assert_eq!(at("@code()\n@code(ru‸)\n@end(code)"), None);
         assert_eq!(at("text @code(ru‸)"), None);
+        assert_eq!(at("@code( ru‸)").as_deref(), Some("ru"));
+        assert_eq!(at("@code(\n  ru‸)\nx\n@end(code)").as_deref(), Some("ru"));
+        assert_eq!(at("@code( ‸)"), None);
     }
 
     #[test]
