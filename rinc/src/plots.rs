@@ -153,15 +153,17 @@ impl PlotFunction {
 
 impl Plot {
     /// The functions it defines, checked, in order: what a backend
-    /// evaluates. Their definitions' diagnostics are the document's.
-    pub fn functions(&self) -> Functions {
+    /// evaluates; none if any is wrong, as the document's diagnostics say.
+    pub fn functions(&self) -> Option<Functions> {
         let names: Vec<char> = self.functions.iter().map(|d| d.name).collect();
-        let none = Expr { kind: ExprKind::Error, span: 0..0 };
         let mut functions = Functions::new();
         for (i, d) in self.functions.iter().enumerate() {
-            functions.define(d.name, &d.math, d.body().unwrap_or(&none), &names[i + 1..]);
+            let errors = functions.define(d.name, &d.math, d.body()?, &names[i + 1..]);
+            if !errors.is_empty() {
+                return None;
+            }
         }
-        functions
+        Some(functions)
     }
 }
 
@@ -339,7 +341,7 @@ mod tests {
         let bodies: Vec<String> =
             plot.functions.iter().map(|f| f.math[f.body().unwrap().span.clone()].to_owned()).collect();
         assert_eq!(bodies, ["x^2", "f(x) + 1", "@sin(x)^2"]);
-        let functions = plot.functions();
+        let functions = plot.functions().unwrap();
         assert_eq!(functions.evaluate(1, 3.0), Some(10.0));
     }
 
@@ -441,6 +443,8 @@ mod tests {
         let many: Vec<String> = ('a'..='r').filter(|&c| c != 'x' && c != 'e').map(|c| format!("{c}(x) = x")).collect();
         let reported = plotted(&many.join("\n"));
         assert_eq!(reported, [pair(&many[MAX_FUNCTIONS], &format!("a plot draws at most {MAX_FUNCTIONS} functions"))]);
+        let wrong = |body: &str| read(&format!("@plot(xmin=0, xmax=1)\nf(x) = x\n{body}\n@end(plot)")).0.functions();
+        assert!(wrong("g(x) = y").is_none() && wrong("g(x) = x +").is_none() && wrong("g(x) = f(x)").is_some());
         let empty = errors("@plot(xmin=0, xmax=1)\n\n@end(plot)");
         assert_eq!(empty, [pair("@plot", "a plot draws at least one function")]);
     }

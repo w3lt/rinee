@@ -80,6 +80,27 @@ pub enum Plot {
     /// twelve o'clock, and a legend listing every category. Values are
     /// finite and not negative, and their sum is above 0.
     Pie { categories: Vec<String>, values: Vec<f64> },
+    /// Curves over a numeric x axis running exactly from `x.0` to `x.1`,
+    /// and a y axis from `y.0` to `y.1`, or rounded out to ticks around it
+    /// if `fit_y`; neither made to include 0. Each range is finite, its
+    /// ends apart. Curve n takes color n; a legend lists the curves if
+    /// there are two or more. What lies outside the plot is cut off.
+    Functions {
+        x: (f64, f64),
+        y: (f64, f64),
+        fit_y: bool,
+        curves: Vec<Curve>,
+        xlabel: Option<String>,
+        ylabel: Option<String>,
+    },
+}
+
+/// A curve of a function plot: its runs of points, in data units, each
+/// joined by straight lines; a run of one point is a dot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Curve {
+    pub label: String,
+    pub runs: Vec<Vec<(f64, f64)>>,
 }
 
 /// A series of values, one for each category, or none where it is missing.

@@ -134,6 +134,16 @@ fn first_place(doc: &Document, c: char) -> Span {
                 places.extend(text.contains(c).then(|| span.clone()));
             }
         }
+        BlockKind::Plot(plot) => {
+            let caption = match &plot.caption {
+                Some(Caption::Text { text, span }) => Some((text, span)),
+                _ => None,
+            };
+            let quoted = [&plot.xlabel, &plot.ylabel].into_iter().flatten().map(|q| (&q.value, &q.span));
+            for (text, span) in caption.into_iter().chain(quoted) {
+                places.extend(text.contains(c).then(|| span.clone()));
+            }
+        }
         _ => {}
     });
     each_inline(&doc.blocks, &mut |i| {
@@ -392,6 +402,7 @@ impl Lower<'_> {
                 | BlockKind::Table(Table { label, .. }) => label.as_ref(),
                 BlockKind::Figure(f) => f.label.as_ref(),
                 BlockKind::Chart(c) => c.label.as_ref(),
+                BlockKind::Plot(p) => p.label.as_ref(),
                 _ => None,
             };
             let slug = self.slugs.get(&b.span.start).filter(|s| Some(*s) != label);
@@ -546,10 +557,11 @@ impl Lower<'_> {
                     }
                 }
             }
-            BlockKind::Plot(_) => {
-                let d = rinc::Diagnostic::error(b.span.start..b.span.start + "@plot".len(), "plots aren't drawn yet");
-                self.diagnostics.borrow_mut().push(d);
-                return None;
+            // A plot with errors, which the document's check reports, isn't drawn.
+            BlockKind::Plot(p) => {
+                let (chart, warnings) = crate::plots::lower(p, self.em)?;
+                self.diagnostics.borrow_mut().extend(warnings);
+                pdf::Block::Chart { chart, caption: self.figure_caption(b, p.caption.as_ref()) }
             }
             BlockKind::Source(_) => return None,
             // Each entry after an anchor its citations link to.
@@ -769,6 +781,26 @@ mod tests {
         assert_eq!(categories, &["Jan", "Feb"]);
         assert!(doc.blocks.contains(&B::Anchor("fig-s".into())), "its label is a place to go");
         assert!(to_pdf_with(&rinc::analyze(src), &data).is_ok());
+    }
+
+    #[test]
+    fn plots_are_figures_drawn_with_their_sampling_warnings() {
+        let src = "@plot(xmin=-5, xmax=5, caption=\"Functions\") {#fig-f}\nf(x) = x^2\ng(x) = @sqrt(-1 - x^2)\n@end(plot)\n\n\
+                   See @ref(fig-f).\n";
+        let doc = lower(&rinc::analyze(src));
+        let Some(B::Chart { chart, caption }) = doc.blocks.iter().find(|b| matches!(b, B::Chart { .. })) else {
+            panic!("{:?}", doc.blocks)
+        };
+        assert_eq!(caption, &[I::Text("Figure 1".into()), I::Text(": ".into()), I::Text("Functions".into())]);
+        let pdf::Plot::Functions { x, curves, .. } = &chart.plot else { panic!("{chart:?}") };
+        assert_eq!((*x, curves.len()), ((-5.0, 5.0), 2));
+        assert!(doc.blocks.contains(&B::Anchor("fig-f".into())));
+        let exported = to_pdf(&rinc::analyze(src)).expect("a warning doesn't stop the export");
+        let warned: Vec<(&str, &str)> =
+            exported.warnings.iter().map(|d| (&src[d.span.clone()], d.message.as_str())).collect();
+        assert_eq!(warned, [("g", "no sampled x between -5 and 5 gives `g` a real value")]);
+        // One with errors isn't.
+        assert!(to_pdf(&rinc::analyze("@plot(xmin=0, xmax=1)\nf(x) = y\n@end(plot)\n")).is_err());
     }
 
     #[test]
