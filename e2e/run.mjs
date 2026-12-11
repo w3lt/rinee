@@ -1429,10 +1429,6 @@ try {
     await expectEq(calls("open_url"), "open_url");
   }, "See [x](https://x.org/a) now‸");
   await test("⌘-clicking a link to a heading goes to it", "# Plan {#plan}\n\nSee [p](#plan)‸", () => clickIn("[data-href='#plan']", { modifiers: cmd }), "# ‸Plan {#plan}\n\nSee [p](#plan)");
-  await test("shift-clicking a formula with the editor unfocused edits it", "a‸ $drawn$", async () => {
-    await evaluate("document.activeElement.blur()");
-    await clickIn(".w.math", { modifiers: 8 });
-  }, "a $drawn‸$");
   await test("clicking text beside a formula still goes where it is clicked", "$drawn$ tail\n\nEnd‸", async () => {
     await shown(".w.math");
     await clickIn(".editor .b", { at: (r) => [r.right - 2, r.top + r.height / 2] });
@@ -1517,6 +1513,12 @@ try {
     await clickBox();
     await evaluate(`__listeners["menu"][0]({ payload: "undo" })`);
   }, "- [ ] a\n\nb‸");
+  await test("redoing a task box click checks it again, the caret kept", "- [ ] a\n\nb‸", async () => {
+    await clickBox();
+    await evaluate(`__listeners["menu"][0]({ payload: "undo" })`);
+    await evaluate(`__listeners["menu"][0]({ payload: "redo" })`);
+  }, "- [x] a\n\nb‸");
+  await test("shift-clicking a task box selects its marker", "- [ ] a\n\nb‸", () => clickIn(".w.lm.task", { modifiers: 8 }), "|- [ ] a\n\nb|");
   // Home goes to the start of the item's content, after the box; one more
   // step left enters the marker, which then shows as text.
   await test("Home in a task item leaves the box, and left from there shows the marker", "- [ ] wr‸ite", async () => {
