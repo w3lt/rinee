@@ -9,7 +9,9 @@
 //! waiting, and what was opened must be what was looked at. The caller gets
 //! the open file, and never uses its path again.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::path::{Component, Path, PathBuf};
 
 #[cfg(unix)]
 #[path = "unix.rs"]
@@ -31,6 +33,114 @@ pub enum Kind {
     Link,
     /// A FIFO, a device or a socket: never opened.
     Other,
+}
+
+/// The most links followed in resolving one path, as Unix allows.
+const MAX_LINKS: usize = 32;
+
+/// Why a path was not resolved.
+#[derive(Debug)]
+pub enum Unresolved {
+    /// It leads out of the folder: by `..`, a link that does, a link that
+    /// names a place of its own (a root, a drive, a share), or too many
+    /// links.
+    Outside,
+    /// Some part of it is not there.
+    NotFound,
+    Io(io::Error),
+}
+
+impl From<io::Error> for Unresolved {
+    fn from(e: io::Error) -> Self {
+        match e.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Unresolved::NotFound,
+            _ => Unresolved::Io(e),
+        }
+    }
+}
+
+impl Dir {
+    /// Where the relative path `rel` leads in this folder, one part at a
+    /// time, each from the folder before it: the folder its last part is
+    /// in, and that part's name, not a link. Links are followed as long as
+    /// they stay in this folder, `..` never leaves it, and no folder is
+    /// reached by a path. Also where that is from here, for showing it.
+    pub fn resolve(&self, rel: &Path) -> Result<(PathBuf, Dir, OsString), Unresolved> {
+        // What is left to resolve, its next part last.
+        let mut left: Vec<OsString> = Vec::new();
+        push_parts(&mut left, rel)?;
+        // The folders resolved so far from here, and the last of them.
+        let mut names: Vec<OsString> = Vec::new();
+        let mut current: Option<Dir> = None;
+        let mut links = 0;
+        while let Some(part) = left.pop() {
+            let here = current.as_ref().unwrap_or(self);
+            if part == ".." {
+                // Back to the folder before, opened again from here: `..`
+                // itself is never opened.
+                names.pop().ok_or(Unresolved::Outside)?;
+                current = self.reopen(&names)?;
+                continue;
+            }
+            match here.kind(&part)? {
+                Kind::Link => {
+                    links += 1;
+                    if links > MAX_LINKS {
+                        return Err(Unresolved::Outside);
+                    }
+                    let target = here.read_link(&part).map_err(|e| match e.kind() {
+                        io::ErrorKind::InvalidData => Unresolved::Outside,
+                        _ => Unresolved::from(e),
+                    })?;
+                    push_parts(&mut left, &target)?;
+                }
+                Kind::Dir if !left.is_empty() => {
+                    current = Some(here.dir(&part)?);
+                    names.push(part);
+                }
+                // A file, or a folder, or anything else, last: the caller
+                // opens it as what it needs.
+                _ if left.is_empty() => {
+                    let path = names.iter().chain([&part]).collect();
+                    let dir = match current {
+                        Some(dir) => dir,
+                        None => self.try_clone()?,
+                    };
+                    return Ok((path, dir, part));
+                }
+                // A file where a folder should be.
+                _ => return Err(Unresolved::NotFound),
+            }
+        }
+        // It ends at a folder, not in one, such as with `..`.
+        Err(Unresolved::Outside)
+    }
+
+    /// The folder `names` leads to from here, each a folder, not a link;
+    /// `None` for this one.
+    fn reopen(&self, names: &[OsString]) -> io::Result<Option<Dir>> {
+        let mut current: Option<Dir> = None;
+        for name in names {
+            current = Some(current.as_ref().unwrap_or(self).dir(name)?);
+        }
+        Ok(current)
+    }
+}
+
+/// Adds the parts of `path` to `left`, its first part last: an error if it
+/// names a place of its own, a root, a drive or a share.
+fn push_parts(left: &mut Vec<OsString>, path: &Path) -> Result<(), Unresolved> {
+    let mut parts = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::Normal(name) => parts.push(name.to_owned()),
+            Component::ParentDir => parts.push(OsString::from("..")),
+            Component::CurDir => {}
+            Component::RootDir | Component::Prefix(_) => return Err(Unresolved::Outside),
+        }
+    }
+    left.extend(parts.into_iter().rev());
+    Ok(())
 }
 
 /// Refuses a name that is not one part of a path: a handle reaches only
@@ -109,6 +219,81 @@ pub(crate) mod tests {
         assert!(check_name(OsStr::new("a b.png")).is_ok());
         assert_eq!(check_name(OsStr::new("a:b")).is_err(), cfg!(windows));
         assert_eq!(check_name(OsStr::new("a\\b")).is_err(), cfg!(windows));
+    }
+
+    /// What `rel` resolves to in `dir`: its path from there and what the
+    /// file holds.
+    fn read(dir: &Dir, rel: &str) -> Result<(PathBuf, String), Unresolved> {
+        let (path, parent, name) = dir.resolve(Path::new(rel))?;
+        let file = parent.file(&name, false).map_err(Unresolved::Io)?;
+        Ok((path, std::io::read_to_string(file).unwrap()))
+    }
+
+    #[test]
+    fn links_in_the_folder_are_followed_and_no_others() {
+        let d = temp_dir("resolve");
+        let root = d.join("doc");
+        let (assets, deep) = (root.join("assets"), root.join("assets").join("deep"));
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(assets.join("a.png"), "inside").unwrap();
+        fs::write(d.join("secret.png"), "outside").unwrap();
+        let up = |p: &str| Path::new("..").join(p);
+        let made = [
+            symlink(Path::new("assets").join("a.png"), &root.join("in.png")),
+            symlink("assets", &root.join("media")),
+            symlink(up("a.png"), &deep.join("back.png")),
+            symlink(up("secret.png"), &root.join("out.png")),
+            symlink("..", &root.join("up")),
+            symlink(assets.join("a.png"), &root.join("absolute.png")),
+            symlink("loop.png", &root.join("loop.png")),
+        ];
+        if made.contains(&false) {
+            return;
+        }
+        let dir = Dir::open(&root).unwrap();
+        let inside = |rel: &str| read(&dir, rel).unwrap();
+        let a = Path::new("assets").join("a.png");
+        assert_eq!(inside("in.png"), (a.clone(), "inside".to_owned()));
+        assert_eq!(inside("media/a.png"), (a.clone(), "inside".to_owned()));
+        assert_eq!(inside("assets/deep/back.png"), (a.clone(), "inside".to_owned()));
+        assert_eq!(inside("assets/deep/../a.png"), (a.clone(), "inside".to_owned()));
+        for rel in ["out.png", "up/secret.png", "../secret.png", "absolute.png", "loop.png", "assets/..", "."] {
+            assert!(matches!(read(&dir, rel), Err(Unresolved::Outside)), "{rel}");
+        }
+        assert!(matches!(read(&dir, "missing.png"), Err(Unresolved::NotFound)));
+        assert!(matches!(read(&dir, "missing/a.png"), Err(Unresolved::NotFound)));
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn no_more_than_32_links_are_followed() {
+        let d = temp_dir("resolve-many");
+        fs::write(d.join("a.png"), "x").unwrap();
+        // l0 leads to l1, and so on, l32 to the file: 33 links from l0.
+        for n in 0..33 {
+            let next = if n == 32 { "a.png".to_owned() } else { format!("l{}", n + 1) };
+            if !symlink(next, &d.join(format!("l{n}"))) {
+                return;
+            }
+        }
+        let dir = Dir::open(&d).unwrap();
+        assert!(read(&dir, "l1").is_ok());
+        assert!(matches!(read(&dir, "l0"), Err(Unresolved::Outside)));
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn a_folder_is_resolved_to_be_made_or_used() {
+        let d = temp_dir("resolve-dir");
+        fs::create_dir_all(d.join("media")).unwrap();
+        if !symlink("media", &d.join("assets")) {
+            return;
+        }
+        let dir = Dir::open(&d).unwrap();
+        let (path, parent, name) = dir.resolve(Path::new("assets")).unwrap();
+        assert_eq!((path, name.as_os_str()), (PathBuf::from("media"), OsStr::new("media")));
+        assert!(parent.dir(&name).is_ok());
+        fs::remove_dir_all(d).ok();
     }
 
     #[cfg(unix)]

@@ -465,52 +465,31 @@ pub fn read_at_most(file: fs::File, limit: u64) -> std::io::Result<Option<Vec<u8
 }
 
 /// The image file of its own that a document in `root` names by `image`
-/// (see [`rinee_core::rin::own_image_path`]). Its links are read one at a
-/// time and none is followed out of the folder: one that leads out of it,
-/// or names an absolute path, a drive or a share, is refused before
-/// anything there is touched, as is anything but a file. Where it was
-/// found, and the file opened there: what is opened is the file found, not
-/// one, or a link, put in its place since.
+/// (see [`rinee_core::rin::own_image_path`]), found by
+/// [`Dir::resolve`](crate::beneath::Dir::resolve): no link is followed out
+/// of the folder, and one that names an absolute path, a drive or a share
+/// is refused before anything there is touched, as is anything but a file.
+/// Where it was found, and the file opened there, never by its path.
 pub fn own_file(root: &Path, image: &str) -> Result<(PathBuf, fs::File), String> {
-    use std::path::Component;
+    use crate::beneath::{Dir, Unresolved};
     let outside = || format!("{image} is not a file in the document's folder");
     let rel = rinee_core::rin::own_image_path(image).ok_or_else(outside)?;
     let shown = root.join(rel);
-    let root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
-    let parts = |p: &Path| p.components().rev().map(|c| PathBuf::from(c.as_os_str())).collect::<Vec<_>>();
-    // What is left to walk, its next part last.
-    let mut left = parts(Path::new(rel));
-    let mut path = root.clone();
-    let mut links = 0;
-    while let Some(part) = left.pop() {
-        match part.components().next() {
-            Some(Component::Normal(name)) => path.push(name),
-            Some(Component::ParentDir) => _ = path.pop(),
-            Some(Component::CurDir) | None => continue,
-            Some(Component::RootDir | Component::Prefix(_)) => return Err(outside()),
-        }
-        if !path.starts_with(&root) {
-            return Err(outside());
-        }
-        let meta = fs::symlink_metadata(&path).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => format!("{} was not found", shown.display()),
-            _ => format!("{}: {e}", shown.display()),
-        })?;
-        if meta.file_type().is_symlink() {
-            links += 1;
-            let target = fs::read_link(&path).map_err(|e| format!("{}: {e}", shown.display()))?;
-            if links > 32 || target.has_root() || target.components().any(|c| matches!(c, Component::Prefix(_))) {
-                return Err(outside());
-            }
-            path.pop();
-            left.extend(parts(&target));
-        }
-    }
-    let found = fs::symlink_metadata(&path).ok().filter(fs::Metadata::is_file).ok_or_else(outside)?;
-    let file = open_as_found(fs::OpenOptions::new().read(true), &path, &found)
-        .map_err(|e| format!("{}: {e}", shown.display()))?
-        .ok_or_else(outside)?;
-    Ok((path, file))
+    let failed = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("{} was not found", shown.display()),
+        std::io::ErrorKind::InvalidInput => outside(),
+        _ => format!("{}: {e}", shown.display()),
+    };
+    let dir = Dir::open(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let (found, parent, name) = dir.resolve(Path::new(rel)).map_err(|e| match e {
+        Unresolved::Outside => outside(),
+        Unresolved::NotFound => format!("{} was not found", shown.display()),
+        Unresolved::Io(e) => failed(e),
+    })?;
+    let file = parent.file(&name, false).map_err(failed)?;
+    // Shown from the folder as the system names it, as before.
+    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    Ok((root.join(found), file))
 }
 
 /// Where pasted and dropped images are stored, next to the document.

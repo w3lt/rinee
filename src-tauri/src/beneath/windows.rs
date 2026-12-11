@@ -42,6 +42,9 @@ const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 /// The flag of a reparse tag that makes it a link (a name surrogate).
 const NAME_SURROGATE: u32 = 0x2000_0000;
 
+/// The reparse tag of a Unix socket, which is not a file to read.
+const AF_UNIX: u32 = 0x8000_0023;
+
 /// An open folder.
 #[derive(Debug)]
 pub struct Dir(OwnedHandle);
@@ -137,8 +140,11 @@ fn kind_of(handle: &impl AsRawHandle) -> io::Result<Kind> {
 /// What a file of `attributes`, and `tag` if a reparse point, is: a link
 /// only if its tag says so; a file kept in the cloud, say, is a file.
 fn kind_from(attributes: u32, tag: u32) -> Kind {
-    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 && tag & NAME_SURROGATE != 0 {
+    let reparse = attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+    if reparse && tag & NAME_SURROGATE != 0 {
         Kind::Link
+    } else if reparse && tag == AF_UNIX {
+        Kind::Other
     } else if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
         Kind::Dir
     } else {
@@ -178,6 +184,11 @@ impl Dir {
     fn open_at(&self, name: &OsStr, access: u32, options: u32) -> io::Result<OwnedHandle> {
         let options = options | FILE_OPEN_REPARSE_POINT;
         open_at(self.0.as_raw_handle(), &wide(name)?, access, FILE_OPEN, options, 0, null())
+    }
+
+    /// This folder, as another handle.
+    pub fn try_clone(&self) -> io::Result<Dir> {
+        Ok(Dir(self.0.try_clone()?))
     }
 
     /// What `name` is, not followed if a link.

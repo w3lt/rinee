@@ -103,6 +103,11 @@ impl Dir {
         Ok(unsafe { OwnedFd::from_raw_fd(fd) })
     }
 
+    /// This folder, as another handle.
+    pub fn try_clone(&self) -> io::Result<Dir> {
+        Ok(Dir(self.0.try_clone()?))
+    }
+
     /// What `name` is, not followed if a link.
     pub fn kind(&self, name: &OsStr) -> io::Result<Kind> {
         Ok(kind_of(self.stat(name, false)?.st_mode))
