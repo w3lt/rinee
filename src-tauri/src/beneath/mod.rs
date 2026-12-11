@@ -755,13 +755,19 @@ pub(crate) mod tests {
         fs::create_dir_all(d.join("other/b")).unwrap();
         fs::write(d.join("other/f"), "put in its place").unwrap();
         let dir = Dir::open(&d).unwrap();
-        // Once `b` is opened, `a` is moved and another folder put there.
+        // Once `b` is opened, `a` is moved and another folder put there:
+        // Windows refuses to move a folder with one in it open, which keeps
+        // it where it is.
         let swap = {
             let d = d.clone();
             move |name: &OsStr| {
-                if name == "b" {
-                    fs::rename(d.join("a"), d.join("moved")).unwrap();
-                    fs::rename(d.join("other"), d.join("a")).unwrap();
+                if name != "b" {
+                    return;
+                }
+                match fs::rename(d.join("a"), d.join("moved")) {
+                    Ok(()) => fs::rename(d.join("other"), d.join("a")).unwrap(),
+                    Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied => {}
+                    Err(e) => panic!("{e}"),
                 }
             }
         };
