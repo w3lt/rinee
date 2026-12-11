@@ -1700,6 +1700,11 @@ mod tests {
         let src = "@callout(note)\n@title(T) x\n@end(callout)";
         assert_eq!(title(src).as_deref(), Some("T"));
         assert_eq!(errors(src), [("x", "nothing may follow `@title(…)` on its line".to_owned())]);
+        // Its first `)` outside code, math and commands ends it; `\)` writes
+        // one.
+        let src = "@callout(note)\n@title(A $f(x)$ @ref(r) (b\\))\n@end(callout)";
+        assert_eq!(title(src).as_deref(), Some("A f(x) @r (b)"));
+        assert_eq!(errors(src), []);
         // One left open is none, and what it holds isn't checked.
         let src = "@callout(note)\n@title(*T @nope\n@end(callout)";
         assert_eq!(title(src), None);

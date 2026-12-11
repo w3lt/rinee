@@ -8,7 +8,9 @@ sidebar:
 A block between `@callout(kind)` and `@end(callout)`, each on a line of its
 own, sets its content apart: as a callout, or as a theorem-like
 environment. Its title, if it has one, is `@title(…)` on the line after the
-opener: text on one line, with its styles, formulas and references.
+opener: text on one line, with its styles, formulas and references. The
+first `)` outside a formula, code or a command ends it; write `\)` for one
+in the title: `@title(Results (draft\))`.
 
 ## Callouts
 
