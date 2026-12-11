@@ -423,14 +423,16 @@ pub fn import_image(doc_path: &str, src: &Path) -> Result<Imported, String> {
     // the file's own or a folder's: one planted in a folder could copy any
     // file into its assets.
     let linked = fs::symlink_metadata(src).map_err(|e| format!("{}: {e}", src.display()))?.file_type().is_symlink();
-    let in_folder = src.starts_with(&root) || src.starts_with(canonical(&root));
-    if (linked || in_folder) && inside.is_none() {
+    let under_root = src.starts_with(&root) || src.starts_with(canonical(&root));
+    if (linked || under_root) && inside.is_none() {
         return Err(format!("{} leads by a link out of the document's folder", src.display()));
     }
-    if !fs::metadata(&real).is_ok_and(|m| m.is_file()) {
-        return Err(format!("{} is not a file", src.display()));
-    }
-    let file = fs::File::open(&real).map_err(|e| format!("{}: {e}", real.display()))?;
+    // Opened from its folder, and only if a file: one swapped since for a
+    // FIFO is not waited on, nor one for a link followed.
+    let file = in_folder(&real).and_then(|(folder, name)| folder.file(name, false)).map_err(|e| match e.kind() {
+        std::io::ErrorKind::InvalidInput => format!("{} is not a file", src.display()),
+        _ => format!("{}: {e}", real.display()),
+    })?;
     let bytes = read_image(&real, file)?;
     let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(Imported { path: save_asset(doc_path, &name, &bytes)?, copied: true })
@@ -438,24 +440,51 @@ pub fn import_image(doc_path: &str, src: &Path) -> Result<Imported, String> {
 
 /// Writes `bytes` into the assets folder under a free variant of `name`.
 /// The folder may be a link, but only to a folder in the document's: one
-/// planted out of it would put images elsewhere.
+/// planted out of it would put images elsewhere. It is opened once, and
+/// the image written there whatever its path leads to since.
 fn save_asset(doc_path: &str, name: &str, bytes: &[u8]) -> Result<String, String> {
     let root = document_root(Some(doc_path));
-    let dir = root.join(ASSETS_DIR);
-    match fs::create_dir(&dir) {
+    let folder = Dir::open(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    match folder.create_dir(ASSETS_DIR.as_ref()) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
-            return Err(format!("Cannot create {}: {e}", dir.display()));
+            return Err(format!("Cannot create {}: {e}", root.join(ASSETS_DIR).display()));
         }
         _ => {}
     }
-    let root = fs::canonicalize(&root).map_err(|e| format!("{}: {e}", root.display()))?;
-    let dir = fs::canonicalize(&dir)
-        .ok()
-        .filter(|d| d.starts_with(&root) && d.is_dir())
-        .ok_or_else(|| format!("{ASSETS_DIR} is not a folder in the document's folder"))?;
-    let path = unique_path(&dir, &sanitize_file_name(name));
-    write_atomic(&path, bytes)?;
-    Ok(format!("{ASSETS_DIR}/{}", path.file_name().unwrap_or_default().to_string_lossy()))
+    let assets = folder_in(&folder, Path::new(ASSETS_DIR))
+        .map_err(|_| format!("{ASSETS_DIR} is not a folder in the document's folder"))?;
+    let name = unique_name(&assets, &sanitize_file_name(name));
+    let path = root.join(ASSETS_DIR).join(&name);
+    assets.write_atomic(name.as_ref(), bytes).map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
+    Ok(format!("{ASSETS_DIR}/{name}"))
+}
+
+/// Removes the file at `path` in the folder `root`, an image rinee stored
+/// there: from the folder it is in, reached from `root`'s handle by links
+/// in `root` only, and only if a file, not a link put in its place.
+pub fn remove_asset(root: &Path, path: &str) -> Result<(), String> {
+    use crate::beneath::Unresolved;
+    let shown = root.join(path);
+    let cannot = |e: std::io::Error| format!("Cannot remove {}: {e}", shown.display());
+    let rel = Path::new(path);
+    let name = rel.file_name().ok_or_else(|| format!("{path} is not a file"))?;
+    let root = Dir::open(root).map_err(cannot)?;
+    let folder = folder_in(&root, rel.parent().unwrap_or(Path::new(""))).map_err(|e| match e {
+        Unresolved::Outside => format!("{path} is not in the document's folder"),
+        Unresolved::NotFound => format!("{} was not found", shown.display()),
+        Unresolved::Io(e) => cannot(e),
+    })?;
+    folder.remove_file(name).map_err(cannot)
+}
+
+/// The folder `rel` names in `root`, opened: links in `root` are followed,
+/// and only to folders in it.
+fn folder_in(root: &Dir, rel: &Path) -> Result<Dir, crate::beneath::Unresolved> {
+    if rel.as_os_str().is_empty() {
+        return Ok(root.try_clone()?);
+    }
+    let (_, parent, name) = root.resolve(rel)?;
+    Ok(parent.dir(&name)?)
 }
 
 /// A file name safe in Rin links and on every platform.
@@ -479,16 +508,16 @@ fn sanitize_file_name(name: &str) -> String {
     }
 }
 
-/// `dir/name`, or `dir/stem-N.ext` for the first N that is not taken.
-fn unique_path(dir: &Path, name: &str) -> PathBuf {
-    let path = dir.join(name);
-    if !path.exists() {
-        return path;
+/// `name`, or `stem-N.ext` for the first N that nothing in `dir` has.
+fn unique_name(dir: &Dir, name: &str) -> String {
+    let free = |n: &str| dir.kind(n.as_ref()).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    if free(name) {
+        return name.to_owned();
     }
     let p = Path::new(name);
     let stem = p.file_stem().unwrap_or_default().to_string_lossy();
     let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    (1..).map(|n| dir.join(format!("{stem}-{n}{ext}"))).find(|p| !p.exists()).expect("some name is free")
+    (1..).map(|n| format!("{stem}-{n}{ext}")).find(|n| free(n)).expect("some name is free")
 }
 
 /// A relative path written with `/`, as Rin links use.
@@ -833,6 +862,44 @@ mod tests {
         fs::write(dir.join("line\nbreak.png"), b"b").unwrap();
         assert!(import_image(&doc, &dir.join("line\nbreak.png")).unwrap().copied);
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn assets_are_removed_only_from_the_documents_folder() {
+        let d = temp_dir("remove-asset");
+        fs::create_dir_all(d.join("doc/assets")).unwrap();
+        fs::create_dir_all(d.join("shared")).unwrap();
+        fs::write(d.join("doc/assets/a.png"), "png").unwrap();
+        remove_asset(&d.join("doc"), "assets/a.png").unwrap();
+        assert!(!d.join("doc/assets/a.png").exists());
+        // The assets folder swapped for a link out once the image was stored.
+        fs::remove_dir(d.join("doc/assets")).unwrap();
+        std::os::unix::fs::symlink("../shared", d.join("doc/assets")).unwrap();
+        fs::write(d.join("shared/a.png"), "keep").unwrap();
+        let err = remove_asset(&d.join("doc"), "assets/a.png").unwrap_err();
+        assert_eq!(err, "assets/a.png is not in the document's folder");
+        // Nor a link put in the image's place, or what it leads to.
+        fs::remove_file(d.join("doc/assets")).unwrap();
+        fs::create_dir(d.join("doc/assets")).unwrap();
+        std::os::unix::fs::symlink("../../shared/a.png", d.join("doc/assets/a.png")).unwrap();
+        assert!(remove_asset(&d.join("doc"), "assets/a.png").is_err());
+        assert_eq!(fs::read_to_string(d.join("shared/a.png")).unwrap(), "keep");
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_dropped_as_an_image_is_not_waited_on() {
+        use crate::beneath::tests::{mkfifo, within};
+        let d = temp_dir("import-fifo");
+        fs::create_dir_all(d.join("doc")).unwrap();
+        let fifo = d.join("x.png");
+        mkfifo(&fifo);
+        let (doc, src) = (d.join("doc/doc.rin").to_string_lossy().into_owned(), fifo.clone());
+        let err = within(&fifo, move || import_image(&doc, &src)).unwrap_err();
+        assert!(err.ends_with("x.png is not a file"), "{err}");
+        fs::remove_dir_all(d).ok();
     }
 
     #[test]
