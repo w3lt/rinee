@@ -425,11 +425,12 @@ pub fn shift_heading(st: &State, up: bool) -> Option<Edit> {
 
 /// Takes the markers off every styled text and code span the selection
 /// touches (or the caret is inside), keeping links, formulas and the like.
-/// Code whose text would turn into markup without its backticks stays.
+/// Code whose text would turn into markup without its backticks stays: in
+/// a callout's title, a `)` too, which would end it.
 pub fn clear_formatting(st: &State) -> Edit {
     let mut buf = Scratch::new(st);
     let doc = st.analysis().document();
-    fn visit(inlines: &[Inline], r: &Range<usize>, cuts: &mut Vec<Range<usize>>) {
+    fn visit(inlines: &[Inline], r: &Range<usize>, in_title: bool, cuts: &mut Vec<Range<usize>>) {
         for i in inlines {
             let touched = if r.is_empty() {
                 i.span.start < r.start && r.start < i.span.end
@@ -441,7 +442,8 @@ pub fn clear_formatting(st: &State) -> Edit {
             }
             match &i.kind {
                 InlineKind::Code { code, content } => {
-                    if !code.contains(['*', '_', '~', '^', '=', '[', '{', '\\', '$', '<', '@', '#', '`']) {
+                    let markup = code.contains(['*', '_', '~', '^', '=', '[', '{', '\\', '$', '<', '@', '#', '`']);
+                    if !markup && !(in_title && code.contains(')')) {
                         cuts.push(i.span.start..content.start);
                         cuts.push(content.end..i.span.end);
                     }
@@ -460,17 +462,26 @@ pub fn clear_formatting(st: &State) -> Edit {
                         }
                         _ => cuts.push(i.span.clone()),
                     }
-                    visit(c, r, cuts);
+                    visit(c, r, in_title, cuts);
                 }
-                InlineKind::Link { children, .. } => visit(children, r, cuts),
+                InlineKind::Link { children, .. } => visit(children, r, in_title, cuts),
                 _ => {}
             }
         }
     }
     let sel = buf.selection();
     let r = sel.range();
+    let mut titles = Vec::new();
+    each_block(&doc.blocks, &mut |b| {
+        if let BlockKind::Container { title: Some(t), .. } = &b.kind {
+            titles.push(t.span.clone());
+        }
+    });
     let mut cuts = Vec::new();
-    each_inlines(&doc.blocks, &mut |inlines| visit(inlines, &r, &mut cuts));
+    each_inlines(&doc.blocks, &mut |inlines| {
+        let in_title = inlines.first().is_some_and(|i| titles.iter().any(|t| t.contains(&i.span.start)));
+        visit(inlines, &r, in_title, &mut cuts)
+    });
     cuts.retain(|c| !c.is_empty());
     if cuts.is_empty() {
         return buf.edit(st);
@@ -2536,6 +2547,16 @@ x
         // Code loses its backticks unless its text is markup.
         assert_eq!(clear("run `l‸s` or `*x*`"), "run l|s or `*x*`");
         assert_eq!(clear("`*x*‸`"), "`*x*|`");
+        // In a callout's title, code holding a `)`, which would end it, too.
+        assert_eq!(
+            clear("@callout(note)\n@title(`f(x‸)` and `g`)\n@end(callout)"),
+            "@callout(note)\n@title(`f(x|)` and `g`)\n@end(callout)"
+        );
+        assert_eq!(
+            clear("@callout(note)\n@title(`f(x)` and `g‸`)\n@end(callout)"),
+            "@callout(note)\n@title(`f(x)` and g|)\n@end(callout)"
+        );
+        assert_eq!(clear("text `f(x‸)`"), "text f(x|)");
         assert_eq!(clear("plain ‸text"), "plain |text");
     }
 
