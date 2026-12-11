@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use libc::c_int;
 
-use super::{Kind, check_name};
+use super::{Kind, check_name, read_only, replaced_while_saved, temp_names};
 
 /// How a folder is opened to reach what is in it: to search it, not to
 /// read it, so that one that can be passed through but not listed still
@@ -232,6 +232,80 @@ impl Dir {
     pub fn create_new(&self, name: &OsStr) -> io::Result<fs::File> {
         let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW;
         Ok(fs::File::from(self.open_at(name, flags, 0o666)?))
+    }
+
+    /// Writes the file `name` atomically: a crash mid-write never leaves it
+    /// truncated. A file made read-only is left alone, and one replaced
+    /// keeps its permissions. Anything else in its place, such as a link or
+    /// a FIFO, is replaced, never written through or waited on. Every step
+    /// is taken in this folder, from its handle.
+    pub fn write_atomic(&self, name: &OsStr, bytes: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+        let old = self.stat(name, false).ok().filter(|st| kind_of(st.st_mode) == Kind::File);
+        if old.as_ref().is_some_and(|st| st.st_mode & 0o222 == 0) {
+            return Err(read_only());
+        }
+        let mut made = None;
+        let result = (|| {
+            let (tmp, mut file) = match (self.new_beside(name, old.is_some()), &old) {
+                // A writable file in a folder that isn't (no room for the
+                // temporary copy) is written in place, as other editors do.
+                (Err(e), Some(old)) if e.kind() == io::ErrorKind::PermissionDenied => {
+                    return self.write_in_place(name, old, bytes);
+                }
+                (made, _) => made?,
+            };
+            let tmp = made.insert(tmp);
+            if let Some(old) = &old {
+                // SAFETY: an open file.
+                cvt(unsafe { libc::fchmod(file.as_raw_fd(), old.st_mode & 0o7777) })?;
+            }
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            drop(file);
+            self.rename(tmp, name)
+        })();
+        if let (Err(_), Some(tmp)) = (&result, &made) {
+            let _ = self.remove_file(tmp);
+        }
+        result
+    }
+
+    /// A new, hidden file beside `name`, for its next contents, and its
+    /// name. One `replacing` a file is readable by its owner alone, until
+    /// it takes that file's permissions, so nobody can open it who couldn't
+    /// open the file.
+    pub(super) fn new_beside(&self, name: &OsStr, replacing: bool) -> io::Result<(OsString, fs::File)> {
+        let mode = if replacing { 0o600 } else { 0o666 };
+        let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW;
+        let mut taken = None;
+        for tmp in temp_names(name) {
+            match self.open_at(&tmp, flags, mode) {
+                Ok(fd) => return Ok((tmp, fs::File::from(fd))),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => taken = Some(e),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(taken.unwrap_or_else(|| io::ErrorKind::AlreadyExists.into()))
+    }
+
+    /// Writes `bytes` over the file `name`, which `old` describes: an error
+    /// if something else is there now.
+    fn write_in_place(&self, name: &OsStr, old: &libc::stat, bytes: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+        let found = Found { dev: old.st_dev, ino: old.st_ino };
+        let mut file = self.open_found(name, &found, true).map_err(replaced_while_saved)?;
+        file.set_len(0)?;
+        file.write_all(bytes)?;
+        file.sync_all()
+    }
+
+    /// Renames `from` to `to`, both in this folder, over what `to` is.
+    fn rename(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+        let (from, to) = (c_name(from)?, c_name(to)?);
+        let fd = self.0.as_raw_fd();
+        // SAFETY: an open folder and two NUL-terminated names.
+        cvt(unsafe { libc::renameat(fd, from.as_ptr(), fd, to.as_ptr()) }).map(drop)
     }
 
     /// Removes the file `name`: an error if it is a folder or a link.

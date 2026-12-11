@@ -209,6 +209,52 @@ fn push_parts(left: &mut Vec<OsString>, path: &Path) -> Result<(), Unresolved> {
     Ok(())
 }
 
+/// Names for a new, hidden file beside `name`, for its next contents, to
+/// try in turn until one is free: none can be foreseen, so nothing can be
+/// put there first.
+fn temp_names(name: &OsStr) -> impl Iterator<Item = OsString> {
+    use std::hash::{BuildHasher, Hasher};
+    (0..16u32).map(move |attempt| {
+        // Seeded at random for each process, and differently each time.
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u32(attempt);
+        let mut tmp = OsString::from(".");
+        tmp.push(name);
+        tmp.push(format!(".{:016x}.rinee-tmp", h.finish()));
+        tmp
+    })
+}
+
+/// The error of a save refused because the file is read-only.
+#[derive(Debug)]
+struct ReadOnly;
+
+impl std::fmt::Display for ReadOnly {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("the file is read-only")
+    }
+}
+
+impl std::error::Error for ReadOnly {}
+
+fn read_only() -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, ReadOnly)
+}
+
+/// Whether a save failed because the file is read-only.
+pub fn is_read_only(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|e| e.is::<ReadOnly>())
+}
+
+/// The error of a file written in place that was swapped since it was
+/// found.
+fn replaced_while_saved(e: io::Error) -> io::Error {
+    match e.kind() {
+        io::ErrorKind::InvalidInput => io::Error::other("the file was replaced while being saved"),
+        _ => e,
+    }
+}
+
 /// Refuses a name that is not one part of a path: a handle reaches only
 /// what is directly in its folder.
 fn check_name(name: &OsStr) -> std::io::Result<()> {
@@ -440,6 +486,71 @@ pub(crate) mod tests {
         assert_eq!(refused, [true, true]);
         fs::remove_dir_all(fifo.parent().unwrap().parent().unwrap()).ok();
         fs::remove_dir_all(outside).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_replaces_the_file_whole() {
+        let d = temp_dir("save");
+        fs::write(d.join("a.rin"), "old").unwrap();
+        let dir = Dir::open(&d).unwrap();
+        dir.write_atomic("a.rin".as_ref(), b"new").unwrap();
+        dir.write_atomic("b.rin".as_ref(), b"made").unwrap();
+        assert_eq!(fs::read_to_string(d.join("a.rin")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(d.join("b.rin")).unwrap(), "made");
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 2, "temp file left behind");
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_lands_in_the_folder_opened() {
+        let (d, outside) = (temp_dir("save-swap"), temp_dir("save-swap-outside"));
+        fs::create_dir_all(d.join("a")).unwrap();
+        let dir = Dir::open(&d.join("a")).unwrap();
+        // The folder moved, and a link out put in its place, once opened.
+        fs::rename(d.join("a"), d.join("b")).unwrap();
+        if !symlink(&outside, &d.join("a")) {
+            return;
+        }
+        dir.write_atomic("x.rin".as_ref(), b"saved").unwrap();
+        assert_eq!(fs::read_to_string(d.join("b").join("x.rin")).unwrap(), "saved");
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "saved outside");
+        fs::remove_dir_all(d).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_where_a_file_is_saved_is_replaced_unopened() {
+        let d = temp_dir("save-fifo");
+        let fifo = d.join("x.rin");
+        mkfifo(&fifo);
+        let at = d.clone();
+        within(&fifo, move || Dir::open(&at).unwrap().write_atomic("x.rin".as_ref(), b"saved")).unwrap();
+        assert_eq!(fs::read_to_string(&fifo).unwrap(), "saved");
+        // Nor waited on when the folder can't take a temporary copy.
+        use std::os::unix::fs::PermissionsExt;
+        fs::remove_file(&fifo).unwrap();
+        mkfifo(&fifo);
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o555)).unwrap();
+        let at = d.clone();
+        let saved = within(&fifo, move || Dir::open(&at).unwrap().write_atomic("x.rin".as_ref(), b"saved"));
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(saved.is_err());
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_temporary_copy_of_a_file_is_private_until_it_takes_its_place() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp_dir("save-private");
+        let dir = Dir::open(&d).unwrap();
+        let (tmp, _) = dir.new_beside("a.rin".as_ref(), true).unwrap();
+        assert_eq!(fs::metadata(d.join(&tmp)).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(tmp.to_str().unwrap().starts_with(".a.rin.") && tmp.to_str().unwrap().ends_with(".rinee-tmp"));
+        fs::remove_dir_all(d).ok();
     }
 
     #[cfg(unix)]
