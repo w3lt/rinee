@@ -9,8 +9,9 @@ A block between `@callout(kind)` and `@end(callout)`, each on a line of its
 own, sets its content apart: as a callout, or as a theorem-like
 environment. Its title, if it has one, is `@title(…)` on the line after the
 opener: text on one line, with its styles, formulas and references. The
-first `)` outside a formula, code, a command or a link ends it; write `\)`
-for one in the title's text: `@title(Results (draft\))`.
+first `)` outside a formula, code, a command or a link's address ends it;
+write `\)` for one in the title's text, a link's text included:
+`@title(Results (draft\))`.
 
 ## Callouts
 

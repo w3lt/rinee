@@ -1700,14 +1700,17 @@ mod tests {
         let src = "@callout(note)\n@title(T) x\n@end(callout)";
         assert_eq!(title(src).as_deref(), Some("T"));
         assert_eq!(errors(src), [("x", "nothing may follow `@title(…)` on its line".to_owned())]);
-        // Its first `)` outside code, math, commands and links ends it;
-        // `\)` writes one.
+        // Its first `)` outside code, math, commands and links' addresses
+        // ends it; `\)` writes one.
         let src = "@callout(note)\n@title(A $f(x)$ @ref(r) (b\\))\n@end(callout)";
         assert_eq!(title(src).as_deref(), Some("A f(x) @r (b)"));
         assert_eq!(errors(src), []);
-        // A link's `)` is its own.
+        // A link's address's `)` is the link's; one in its text is escaped.
         let src = "@callout(note)\n@title([site](https://example.com))\n@end(callout)";
         assert_eq!(title(src).as_deref(), Some("site"));
+        assert_eq!(errors(src), []);
+        let src = "@callout(note)\n@title([a\\)b](https://example.com))\n@end(callout)";
+        assert_eq!(title(src).as_deref(), Some("a)b"));
         assert_eq!(errors(src), []);
         // One left open is none, and what it holds isn't checked.
         let src = "@callout(note)\n@title(*T @nope\n@end(callout)";
