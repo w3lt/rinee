@@ -1538,6 +1538,8 @@ mod tests {
         // The backticks are text's, and open code there.
         let found: Vec<String> = errors("- item\n  ```\n  code").into_iter().map(|e| e.1).collect();
         assert_eq!(found, ["a line starting with a space continues a paragraph", "this code isn't closed on its line"]);
+        // Nor does an indented `@code(…)` open a code block.
+        assert_eq!(kinds("- item\n  @code()\n  x"), ["list", "p"]);
     }
 
     #[test]
@@ -1659,7 +1661,7 @@ mod tests {
         assert_eq!(kinds(":::note\nx"), ["p"]);
         assert_eq!(kinds("::: notes\nx\n:::"), ["box"]);
         // A container holds what opens in it till it closes.
-        assert_eq!(kinds("::: note\n```\n:::\nx"), ["box"]);
+        assert_eq!(kinds("::: note\n@code()\n:::\nx"), ["box"]);
         let errors = |src: &str| -> Vec<String> {
             parse(src).2.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d)).collect()
         };
@@ -1685,6 +1687,8 @@ mod tests {
         };
         assert_eq!(errors("````rust\nfn x\n```"), ["````rust: this code block isn't closed"]);
         assert_eq!(errors("```\nx\n```"), Vec::<String>::new());
+        assert_eq!(errors("@code(rust)\nfn x"), ["@code: `@code(…)` isn't closed"]);
+        assert_eq!(errors("@code()\nx\n@end(code)"), Vec::<String>::new());
         assert_eq!(errors("$$\nx^2"), ["$$: this formula isn't closed"]);
         assert_eq!(errors("$$\nx\n$$ junk"), ["$$ junk: after the closing `$$`, only a label may follow"]);
     }

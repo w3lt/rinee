@@ -1928,8 +1928,8 @@ mod tests {
         let top = "Intro‸\n\n# A\n\na";
         assert_eq!(run(top, |b| assert!(!b.op(|st| move_section(st, false)))), top.replace('‸', "|"));
         // A heading-like line in code is not a heading.
-        let code = "# A\n\n```\n# not\n```\n\n# B‸\n";
-        assert_eq!(up(code), "# B|\n\n# A\n\n```\n# not\n```\n");
+        let code = "# A\n\n@code()\n# not\n@end(code)\n\n# B‸\n";
+        assert_eq!(up(code), "# B|\n\n# A\n\n@code()\n# not\n@end(code)\n");
         // A caret on a blank line the move takes away stays at its section's
         // end, inside the text (once past it, a crash).
         assert_eq!(down("# A\n‸\n# B é"), "# B é\n\n# A|");
@@ -2162,13 +2162,13 @@ x
             assert!(!closes(t), "{t:?}");
         }
         // In code, `$$` is code.
-        assert!(!closes("```\n$$‸"));
+        assert!(!closes("@code()\n$$‸"));
         // A block closed with content stays as it is, when another of its
         // kind is left open.
-        assert!(!closes("```py‸\nx\n```\n\n```\ny"));
+        assert!(!closes("@code(py)‸\nx\n@end(code)\n\n@code()\ny"));
         assert!(!closes("::: note\n::: tip‸\nx\n:::"));
-        // The closer missing is the fence's, not the container's.
-        assert!(!closes("::: note‸\n```\ncode\n:::"));
+        // The closer missing is the code block's, not the container's.
+        assert!(!closes("::: note‸\n@code()\ncode\n:::"));
         // A selection is replaced as Enter does.
         assert!(!closes("[$$]"));
     }
@@ -2327,7 +2327,7 @@ x
 
     #[test]
     fn enter_in_code_keeps_indentation() {
-        assert_eq!(enter("```\n    x|\n```"), "```\n    x\n    |\n```");
+        assert_eq!(enter("@code()\n    x|\n@end(code)"), "@code()\n    x\n    |\n@end(code)");
         assert_eq!(enter("$$\nx|\n$$"), "$$\nx\n|\n$$");
     }
 
@@ -2391,13 +2391,16 @@ x
 
     #[test]
     fn tab_in_code_inserts_spaces() {
-        assert_eq!(run("```\n|x\n```", |b| assert!(b.op(|st| indent(st, false)))), "```\n    |x\n```");
+        assert_eq!(
+            run("@code()\n|x\n@end(code)", |b| assert!(b.op(|st| indent(st, false)))),
+            "@code()\n    |x\n@end(code)"
+        );
         // Shift+Tab: a selection ending in the spaces taken off its line stays
         // at that line's start, not back in the line above (once inside its
         // "é", a crash).
         let back = |t: &str| run(t, |b| assert!(b.op(|st| indent(st, true))));
-        assert_eq!(back("```\n    [aé\n  ] b\n```"), "```\n[aé\n]b\n```");
-        assert_eq!(back("```\n    a[é\n      b]\n```"), "```\na[é\n  b]\n```");
+        assert_eq!(back("@code()\n    [aé\n  ] b\n@end(code)"), "@code()\n[aé\n]b\n@end(code)");
+        assert_eq!(back("@code()\n    a[é\n      b]\n@end(code)"), "@code()\na[é\n  b]\n@end(code)");
     }
 
     #[test]

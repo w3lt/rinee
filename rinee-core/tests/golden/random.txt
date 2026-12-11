@@ -20,11 +20,11 @@ title None file None
 Error @0..1: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
 Error @80..84: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
 
-=== 4 "</kbd>[^1]: \n\n](#top)|{</pre>\n> [!TIP] t\n```rust\n<kbd><img src=<td rowspan=3><<dl>[^1]: ]_</p>)-->- "
+=== 4 "</kbd>[^1]: \n\n](#top)|{</pre>\n> [!TIP] t\n@code(rust)\n<kbd><img src=<td rowspan=3><<dl>[^1]: ]_</p>)-->- "
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @6..10: there is no footnote `[^1]` | Some("write it on a line of its own: `[^1]: …`")
-Error @41..48: this code block isn't closed | Some("end it with ````` on a line of its own")
+Error @41..46: `@code(…)` isn't closed | Some("end it with `@end(code)` on a line of its own")
 
 === 5 "<p align=\"center\"></code><span style=\"color:red\">---\ntitle: x\n---\n</pre>\n| a | b |\n|---|---|\n</h1>\n:tada:</table>\n</td><th>\n\né<a name=\"top\"></a>é > [!NOTE]\n[^1]: --- ^</ol>\n</b>"
 footnote "1": 0 "--- ^</ol>"
@@ -164,19 +164,19 @@ Error @4..8: `@img(…)` is a block of its own | Some("start a line with it, whe
 Error @36..40: `@img(…)` is a block of its own | Some("start a line with it, where the figure goes")
 Error @47..48: this `$` opens a formula that isn't closed on its line | Some("close it with `$`, or write `\\$` for a dollar sign")
 
-=== 30 "```rust\n:tada:["
+=== 30 "@code(rust)\n:tada:["
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-Error @0..7: this code block isn't closed | Some("end it with ````` on a line of its own")
+Error @0..5: `@code(…)` isn't closed | Some("end it with `@end(code)` on a line of its own")
 
 === 31 "<a href=\"u\"><font color=blue></div>\nTerm\n: <dt>_[!WARNING])<ul>\n"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 
-=== 32 "|```rust\n&nbsp;<a href=\"u\">*</small></td><th>\r\n"
+=== 32 "|@code(rust)\n&nbsp;<a href=\"u\">*</small></td><th>\r\n"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-Error @1..4: this code isn't closed on its line | Some("close it with `````, or write `\\`` for each backtick")
+Error @1..6: `@code(…)` is a block of its own | Some("start a line with it, where the code goes, and end it with `@end(code)`")
 
 === 33 "<small><kbd>...---\ntitle: x\n---\n- [ ] </p></h1>\n"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -271,10 +271,10 @@ settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None w
 title None file None
 Error @6..8: display math is `$$` on a line of its own | Some("write `\\$` for each dollar sign")
 
-=== 51 "{red}</h1>\n==[TOC]</div>\né@img(\"</tr>\n> </td><th>{a<dd>word</details>\n{/}<span style=\"color:red\">[!WARNING]</details>\n```rust\n:\\"
+=== 51 "{red}</h1>\n==[TOC]</div>\né@img(\"</tr>\n> </td><th>{a<dd>word</details>\n{/}<span style=\"color:red\">[!WARNING]</details>\n@code(rust)\n:\\"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-Error @119..126: this code block isn't closed | Some("end it with ````` on a line of its own")
+Error @119..124: `@code(…)` isn't closed | Some("end it with `@end(code)` on a line of its own")
 
 === 52 "\u{200b}<b></summary>\n<tr><td colspan=2>日本</a>[^1]: word</dl>\n](#top)<li>(</details>\n> [!NOTE]\n@fig-x<span>&amp"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -7251,12 +7251,12 @@ title None file None
 Error @42..43: this `$` opens a formula that isn't closed on its line | Some("close it with `$`, or write `\\$` for a dollar sign")
 Error @75..79: `@img(…)` is a block of its own | Some("start a line with it, where the figure goes")
 
-=== 371 "]```rust\n{red}`[~~<details>\n==&#x1F600;</kbd>:{width=50%}<kbd>    \u{200b}| a | b |\n|---|---|\n@fig-x## {/}]("
+=== 371 "]@code(rust)\n{red}`[~~<details>\n==&#x1F600;</kbd>:{width=50%}<kbd>    \u{200b}| a | b |\n|---|---|\n@fig-x## {/}]("
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-Error @1..4: this code isn't closed on its line | Some("close it with `````, or write `\\`` for each backtick")
-Error @14..15: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
-Error @89..95: `@fig-x` isn't a command | Some("refer to a label with `@ref(fig-x)`; write `\\@` for an at sign")
+Error @1..6: `@code(…)` is a block of its own | Some("start a line with it, where the code goes, and end it with `@end(code)`")
+Error @18..19: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
+Error @93..99: `@fig-x` isn't a command | Some("refer to a label with `@ref(fig-x)`; write `\\@` for an at sign")
 
 === 372 "~~<dt>#<tr><td colspan=2></a>:tada:&amp&#x1F600;<code>*<a name=\"top\"></a><br></summary>\n~~\u{200b}***:é("
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -7355,12 +7355,12 @@ Error @73..109: a code block's language is one word, right after the backticks |
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 
-=== 390 "{#fig-x}</font>```rust\n</kbd>_</tr>\n```<td rowspan=3><a href=\"u\">日本</small>> [!TIP] t\n</code><dd></summary>\n\\frac{a}{b}<summary>é</details>\n<!--"
+=== 390 "{#fig-x}</font>@code(rust)\n</kbd>_</tr>\n```<td rowspan=3><a href=\"u\">日本</small>> [!TIP] t\n</code><dd></summary>\n\\frac{a}{b}<summary>é</details>\n<!--"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-Error @15..18: this code isn't closed on its line | Some("close it with `````, or write `\\`` for each backtick")
-Error @36..89: this code block isn't closed | Some("end it with ````` on a line of its own")
-Error @39..89: a code block's language is one word, right after the backticks | Some("write ```` ```lang ````")
+Error @15..20: `@code(…)` is a block of its own | Some("start a line with it, where the code goes, and end it with `@end(code)`")
+Error @40..93: this code block isn't closed | Some("end it with ````` on a line of its own")
+Error @43..93: a code block's language is one word, right after the backticks | Some("write ```` ```lang ````")
 
 === 391 "<h1 align=\"center\">[x]: http://a</span>{width=50%}</font><dt>[x]]([x]: http://a...<https://a.b># <pre>#1. :tada:</dl>\n:tada:\\</table>\n"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }

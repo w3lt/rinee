@@ -579,8 +579,11 @@ mod tests {
 
     #[test]
     fn block_scopes_hold_whole_lines() {
-        assert_eq!(scopes("```rust\nfn a()\n```"), [(CodeBlock, "fn a()", true)]);
-        assert_eq!(scopes("```\n```"), [(CodeBlock, "", true)]);
+        assert_eq!(
+            scopes("@code(rust)\nfn a()\n@end(code)"),
+            [(BlockArguments, "rust", true), (CodeBlock, "fn a()", true)]
+        );
+        assert_eq!(scopes("@code()\n@end(code)"), [(BlockArguments, "", true), (CodeBlock, "", true)]);
         assert_eq!(scopes("$$\n(a\n= b)\n$$"), [(MathBlock, "(a\n= b)", true), (MathBrackets, "a\n= b", true)]);
         assert_eq!(scopes("::: note *T*\nx\n:::"), [(Emphasis, "T", true), (Container, "x", true)]);
         assert_eq!(scopes("---\na: b\n---\n"), [(FrontMatter, "a: b", true)]);
@@ -588,10 +591,13 @@ mod tests {
 
     #[test]
     fn a_child_left_open_keeps_its_parent_open() {
-        assert_eq!(scopes("::: note\n```\n:::\nx"), [(Container, "```\n:::\nx", false), (CodeBlock, ":::\nx", false)]);
         assert_eq!(
-            scopes("::: note\n```\n:::\n```\n:::"),
-            [(Container, "```\n:::\n```", true), (CodeBlock, ":::", true)]
+            scopes("::: note\n@code()\n:::\nx"),
+            [(Container, "@code()\n:::\nx", false), (BlockArguments, "", true), (CodeBlock, ":::\nx", false)]
+        );
+        assert_eq!(
+            scopes("::: note\n@code()\n:::\n@end(code)\n:::"),
+            [(Container, "@code()\n:::\n@end(code)", true), (BlockArguments, "", true), (CodeBlock, ":::", true)]
         );
     }
 
@@ -642,10 +648,10 @@ mod tests {
         assert_eq!(at_carets("a‸$‸x‸$‸"), [Root, Math, Math, Root]);
         assert_eq!(at_carets("$x‸  \n‸"), [Math, Root]);
         assert_eq!(at_carets("@ci‸te(‸a‸)‸"), [Root, Citation, Citation, Root]);
-        assert_eq!(at_carets("```rust‸"), [Root]);
-        assert_eq!(at_carets("```rust‸\n‸"), [Root, CodeBlock]);
-        assert_eq!(at_carets("```\n‸x‸\n‸```‸"), [CodeBlock, CodeBlock, Root, Root]);
-        assert_eq!(at_carets("```\n‸```"), [Root]);
+        assert_eq!(at_carets("@code(rust)‸"), [Root]);
+        assert_eq!(at_carets("@code(rust)‸\n‸"), [Root, CodeBlock]);
+        assert_eq!(at_carets("@code()\n‸x‸\n‸@end(code)‸"), [CodeBlock, CodeBlock, Root, Root]);
+        assert_eq!(at_carets("@code()\n‸@end(code)"), [Root]);
         assert_eq!(at_carets("::: note ‸*T*\n‸x\n:::"), [Root, Container]);
         assert_eq!(at_carets("*a ‸`b‸`*"), [Emphasis, Code]);
         // A scope left open takes the rest of its line, spaces and all.
@@ -857,10 +863,10 @@ mod tests {
             "@img(\"p.png\", caption=@format(*a*), caption=@format(*b*), alt=@format(`c`)) @cite(m, page=@format(*d*))",
             "@source(s, title=@format(*a*), title=@format(*b*), nope=[@format($c$)])",
             "@source(k, type=book, title=@format(A *b* $c$), authors=[@person(given=\"A\")])\n\nText.",
-            "::: theorem T *x* {#thm}\n```rust\ncode\n```\n$$\n(a\n= b)\n$$ {#eq}\n:::\n",
+            "::: theorem T *x* {#thm}\n@code(rust)\ncode\n@end(code)\n$$\n(a\n= b)\n$$ {#eq}\n:::\n",
             "| `a|b` | $c$ |\n|---|---|\n| *d* | e |\n: Cap *f* {#tbl}",
             "> *q* `r`\n> s\n\n- *t*\n- [x] u\n\nTerm\n: *def*\n\n[^n]: *note*",
-            "`open *x*\n$open\n*a `b* c`\n::: note\n```\n:::",
+            "`open *x*\n$open\n*a `b* c`\n::: note\n@code()\n:::",
         ] {
             agree(src);
         }
@@ -912,8 +918,9 @@ mod tests {
             "\n",
             "\n",
             "\n\n",
-            "\n```\n",
-            "\n```rust\n",
+            "\n@code()\n",
+            "\n@code(rust)\n",
+            "\n@end(code)\n",
             "\n$$\n",
             "\n$$ {#e}\n",
             "\n::: note T\n",

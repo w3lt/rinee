@@ -355,7 +355,7 @@ try {
   await test("enter numbers items", "1. a|", async () => { await key("Enter"); await type("b"); }, "1. a\n2. b|");
   await test("shift+enter breaks a line", "a|", () => key("Enter", { shift: true }), "a\\\n|");
   await test("shift+enter in a table cell does nothing", "| a |\n|---|\n| x‸ |", () => key("Enter", { shift: true }), "| a |\n|---|\n| x‸ |");
-  await test("enter in code", "```\nx|\n```", async () => { await key("Enter"); await type("y"); }, "```\nx\ny|\n```");
+  await test("enter in code", "@code()\nx|\n@end(code)", async () => { await key("Enter"); await type("y"); }, "@code()\nx\ny|\n@end(code)");
   await test("enter closes a formula typed", "|", async () => { await type("$$\nx"); }, "$$\nx|\n$$");
   await test("enter closes a callout typed", "|", async () => { await type("::: note\nx"); }, "::: note\nx|\n:::");
   await test("shift+enter after an opener closes nothing", "$$|", () => key("Enter", { shift: true }), "$$\n|");
@@ -480,14 +480,14 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  outside the app, formulas show as source, not as errors" : `FAIL  math flagged without a backend (${flagged})`);
   }
-  await test("types across highlighted code", "```js\nlet a| = \"s\";\n```", async () => {
+  await test("types across highlighted code", "@code(js)\nlet a| = \"s\";\n@end(code)", async () => {
     await type("b");
     for (let i = 0; i < 3; i++) await key("ArrowRight");
     await type("t");
     for (let i = 0; i < 2; i++) await key("ArrowRight");
     await type("!");
     if ((await evaluate("document.querySelectorAll('.tk-kw, .tk-str').length")) !== 2) throw new Error("not highlighted");
-  }, "```js\nlet ab = t\"s!|\";\n```");
+  }, "@code(js)\nlet ab = t\"s!|\";\n@end(code)");
 
   const expectEq = async (expr, want) => {
     const got = await evaluate(expr);
@@ -1905,7 +1905,7 @@ try {
   }
   {
     await reloadApp();
-    await load("```mermaid\nflowchart LR\n  A --> B\n```\n\nnext");
+    await load("@code(mermaid)\nflowchart LR\n  A --> B\n@end(code)\n\nnext");
     await sleep(150);
     const shown = await evaluate("document.querySelector('.editor .src.lang-mermaid')?.textContent");
     const ok = shown === "flowchart LR\n  A --> B";

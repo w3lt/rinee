@@ -120,7 +120,7 @@ fn formulas_offer_math_names() {
 #[test]
 fn nothing_in_code_or_the_front_matter() {
     assert_eq!(offered("`@ci‸`"), None);
-    assert_eq!(offered("```\n@ci‸\n```"), None);
+    assert_eq!(offered("@code()\n@ci‸\n@end(code)"), None);
     assert_eq!(offered("---\ntitle: @ci‸\n---\n"), None);
 }
 
@@ -230,10 +230,10 @@ fn only_where_rin_reads_the_command() {
     assert_eq!(offered("See (tbl‸"), None);
     assert_eq!(offered("See @cite(a) and b‸"), None);
     assert_eq!(offered("$$\n@ref(x‸\n$$"), None);
-    assert_eq!(offered("```\n@cite(x‸\n```"), None);
+    assert_eq!(offered("@code()\n@cite(x‸\n@end(code)"), None);
     assert_eq!(offered("See [it](https://x.org/#a‸"), None);
     assert_eq!(offered("See [it](#a b‸"), None);
-    assert_eq!(offered("```\n[a](#x‸\n```"), None);
+    assert_eq!(offered("@code()\n[a](#x‸\n@end(code)"), None);
 }
 
 #[test]
@@ -274,7 +274,9 @@ const PIECES: &[&str] = &[
     "$",
     "$$\n",
     "`",
-    "```\n",
+    "@code(",
+    "@code()\n",
+    "@end(code)",
     "\n",
     "\n\n",
     " ",
