@@ -861,8 +861,8 @@ pub fn delete_pair(st: &State) -> Option<Edit> {
 
 /// Enter at the end of a line opening a code block, a formula or a
 /// container of a known kind, when the closer missing is one of its kind:
-/// a line for its content, with the caret, and its closer. `None`
-/// elsewhere.
+/// a line for its content, with the caret, and its closer, `@end(name)`
+/// for a command block's `@name(…)`. `None` elsewhere.
 ///
 /// The block left open need not be the one opened there: opened above a
 /// block of its kind, it takes that block's opener for its closer,
@@ -895,8 +895,10 @@ pub fn close_block(st: &State) -> Option<Edit> {
     if !known || !missing || !empty_or_open {
         return None;
     }
+    let opener = &src[opened.open.clone()];
+    let closer = opener.strip_prefix('@').map_or_else(|| opener.to_owned(), |name| format!("@end({name})"));
     let mut buf = Scratch::new(st);
-    let closed = format!("\n\n{}", &src[opened.open.clone()]);
+    let closed = format!("\n\n{closer}");
     buf.replace_with_selection(caret..le, &closed, Selection::caret(caret + 1), EditKind::Other);
     Some(buf.edit(st))
 }
@@ -2104,6 +2106,8 @@ mod tests {
         assert_eq!(enter_closing("$$‸"), "$$\n|\n$$");
         assert_eq!(enter_closing("::: note Title {#nt-a}‸\n\nAfter."), "::: note Title {#nt-a}\n|\n:::\n\nAfter.");
         assert_eq!(enter_closing("````rust‸"), "````rust\n|\n````");
+        assert_eq!(enter_closing("@code(rust)‸"), "@code(rust)\n|\n@end(code)");
+        assert_eq!(enter_closing("::: note\n@code()‸\n:::"), "::: note\n@code()\n|\n@end(code)\n:::");
         // Spaces ending the line go.
         assert_eq!(enter_closing("$$‸  "), "$$\n|\n$$");
         // In a container, a container nests in it, and its formula too.
@@ -2130,6 +2134,11 @@ mod tests {
         // Its own closer, after it.
         assert!(!closes("$$‸\nx\n$$"));
         assert!(!closes("::: note‸\nx\n:::"));
+        assert!(!closes("@code(rust)‸\nx\n@end(code)"));
+        // Above a code block, it holds that block's opener, to its closer.
+        assert!(!closes("@code(rust)‸\n\n@code(py)\nx\n@end(code)"));
+        // Not inside the opener's parentheses.
+        assert!(!closes("@code(rust‸)"));
         // Not an opener: an unknown or unnamed container, math in a line,
         // a marker not at the margin, the caret before the line's end.
         let not_openers =
