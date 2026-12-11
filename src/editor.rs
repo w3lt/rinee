@@ -385,8 +385,8 @@ impl Editor {
                 }
             }
             // As its file last read: while it is read again, as its old
-            // drawing is shown.
-            BlockKind::Chart(_) => {
+            // drawing is shown. A plot's, as it was last sampled.
+            BlockKind::Chart(_) | BlockKind::Plot(_) => {
                 let request = page.request(&st.text()[b.span.clone()]);
                 if let Some(e) = self.charts.get(&request) {
                     out.extend(e.wrong.iter().map(|d| {
@@ -1288,6 +1288,8 @@ impl Editor {
                 struct Drawn {
                     svg: Option<String>,
                     errors: Vec<Wrong>,
+                    #[serde(default)]
+                    warnings: Vec<Wrong>,
                 }
                 #[derive(Deserialize)]
                 struct Wrong {
@@ -1304,15 +1306,19 @@ impl Editor {
                     return;
                 }
                 let (mut svg, wrong) = match r {
-                    Ok(Drawn { svg, errors }) => {
-                        let wrong = errors.into_iter().map(|w| {
-                            let d = rinee_core::Diagnostic::error(w.start..w.end, w.message);
+                    Ok(Drawn { svg, errors, warnings }) => {
+                        let said = |w: Wrong, error: bool| {
+                            let d = match error {
+                                true => rinee_core::Diagnostic::error(w.start..w.end, w.message),
+                                false => rinee_core::Diagnostic::warning(w.start..w.end, w.message),
+                            };
                             match w.help {
                                 Some(help) => d.help(help),
                                 None => d,
                             }
-                        });
-                        (svg, wrong.collect())
+                        };
+                        let errors = errors.into_iter().map(|w| said(w, true));
+                        (svg, errors.chain(warnings.into_iter().map(|w| said(w, false))).collect())
                     }
                     // Said of the whole chart: its opener.
                     Err(why) => (None, vec![rinee_core::Diagnostic::error(0.."@chart".len(), why)]),
@@ -1357,7 +1363,7 @@ impl Editor {
         let page = ChartPage::of(st.snapshot(), self.resources());
         let mut out = std::collections::HashSet::new();
         rinee_core::rinc::ast::each_block(&st.analysis().document().blocks, &mut |b| {
-            if let BlockKind::Chart(_) = b.kind {
+            if let BlockKind::Chart(_) | BlockKind::Plot(_) = b.kind {
                 out.insert(page.request(&st.text()[b.span.clone()]));
             }
         });

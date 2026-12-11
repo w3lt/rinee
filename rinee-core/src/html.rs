@@ -399,7 +399,9 @@ impl Renderer<'_> {
             _ => None,
         };
         let chart = match &b.kind {
-            BlockKind::Chart(_) if !self.active(&b.span) && self.res.error_at(&b.span).is_none() => {
+            BlockKind::Chart(_) | BlockKind::Plot(_)
+                if !self.active(&b.span) && self.res.error_at(&b.span).is_none() =>
+            {
                 self.res.chart(&self.src[b.span.clone()])
             }
             _ => None,
@@ -413,7 +415,7 @@ impl Renderer<'_> {
                 source_caption(caption, num.as_deref())
             }
             (BlockKind::Chart(Chart { caption, .. }), _) if chart.is_none() => source_caption(caption, num.as_deref()),
-            (BlockKind::Plot(p), _) => source_caption(&p.caption, num.as_deref()),
+            (BlockKind::Plot(p), _) if chart.is_none() => source_caption(&p.caption, num.as_deref()),
             _ => String::new(),
         };
         // Code and math are not prose to spell-check.
@@ -432,8 +434,8 @@ impl Renderer<'_> {
                 self.inlines(inl, b.span.clone(), Gap::Marker);
             }
             BlockKind::Figure(f) => self.figure(f, &b.span, num.as_deref(), image),
-            BlockKind::Chart(c) => self.chart(c, &b.span, num.as_deref(), chart),
-            BlockKind::Plot(_) => self.run(b.span.clone(), "src"),
+            BlockKind::Chart(c) => self.chart(c.caption.as_ref(), &b.span, num.as_deref(), chart),
+            BlockKind::Plot(p) => self.chart(p.caption.as_ref(), &b.span, num.as_deref(), chart),
             BlockKind::CodeBlock { code_span, lang, .. } => {
                 self.gap(b.span.start..code_span.start, Gap::MarkerLines);
                 let class = if lang.is_empty() { "src".to_owned() } else { format!("src lang-{}", attr_token(lang)) };
@@ -644,14 +646,15 @@ impl Renderer<'_> {
         self.out.push_str("</span>");
     }
 
-    /// A chart: drawn, as the PDF draws it, with its caption under it; or
-    /// its source, saying, away from the caret, what is wrong with it.
-    fn chart(&mut self, c: &Chart, span: &Span, num: Option<&str>, svg: Option<String>) {
+    /// A chart or plot: drawn, as the PDF draws it, with its caption under
+    /// it; or its source, saying, away from the caret, what is wrong with
+    /// it.
+    fn chart(&mut self, caption: Option<&Caption>, span: &Span, num: Option<&str>, svg: Option<String>) {
         if let Some(svg) = svg {
-            // Before the closing `)` of its `@end(chart)`.
+            // Before the closing `)` of its `@end(…)`.
             self.widget_open("span", "chart", span, span.end.saturating_sub(1).max(span.start));
             self.out.push_str(&svg);
-            self.figure_caption(c.caption.as_ref(), num);
+            self.figure_caption(caption, num);
             self.out.push_str("</span>");
             return;
         }
@@ -1517,6 +1520,36 @@ mod tests {
         assert!(away.contains("<span class=\"chart-error\" title=\"can't read the file `bad.csv`\">"), "{away}");
         // With the caret in it, its source.
         assert!(!html(3..3).contains("<svg>drawn</svg>"));
+    }
+
+    #[test]
+    fn plots_are_drawn_as_charts_are() {
+        struct Drawn(usize);
+        impl Resources for Drawn {
+            fn chart(&self, source: &str) -> Option<String> {
+                source.starts_with("@plot(").then(|| "<svg>plotted</svg>".into())
+            }
+            fn error_at(&self, span: &Range<usize>) -> Option<String> {
+                (span.start == self.0).then(|| "`y` isn't defined".into())
+            }
+            fn number(&self, _: usize) -> Option<String> {
+                Some("Figure 2".into())
+            }
+        }
+        let src = "@plot(xmin=0, xmax=1, caption=\"Lines\")\nf(x) = x\n@end(plot)\n\n\
+                   @plot(xmin=0, xmax=1)\nf(x) = y\n@end(plot)\n\nEnd";
+        let res = Drawn(src.rfind("@plot(").unwrap());
+        let html = |sel: Range<usize>| {
+            let doc = rinc::analyze(src);
+            render(src, doc.document(), sel, &res).into_iter().map(|b| b.html).collect::<Vec<_>>().join("\n")
+        };
+        let away = html(src.len()..src.len());
+        assert_eq!(away.matches("<svg>plotted</svg>").count(), 1, "the one with an error isn't: {away}");
+        assert!(away.contains("class=\"w chart\"") && away.contains("<span class=\"caption\">Figure 2: Lines</span>"));
+        let wc = src.find("@end(plot)").unwrap() + "@end(plot".len();
+        assert!(away.contains(&format!("data-wc=\"{wc}\"")), "{away}");
+        assert!(away.contains("<span class=\"chart-error\" title=\"`y` isn't defined\">"), "{away}");
+        assert!(!html(3..3).contains("<svg>plotted</svg>"), "the caret in it shows its source");
     }
 
     #[test]

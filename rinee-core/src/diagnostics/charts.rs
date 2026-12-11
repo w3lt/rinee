@@ -1,4 +1,5 @@
-//! Charts: what their source shows of their file and their size. What the
+//! Charts and plots: what a chart's source shows of its file, and their
+//! sizes. What the
 //! file holds is checked when it is read (`crate::charts`).
 
 use rinc::Diagnostic;
@@ -9,7 +10,11 @@ use crate::charts::MAX_SERIES;
 /// `em` is the body text's size in points, as the PDF measures `em` sizes.
 pub(super) fn check(doc: &Document, em: f32, out: &mut Vec<Diagnostic>) {
     each_block(&doc.blocks, &mut |b| {
-        let BlockKind::Chart(c) = &b.kind else { return };
+        let c = match &b.kind {
+            BlockKind::Chart(c) => c,
+            BlockKind::Plot(p) => return super::images::sizes(&p.width, &p.height, em, out),
+            _ => return,
+        };
         super::images::sizes(&c.width, &c.height, em, out);
         if c.series.len() > MAX_SERIES {
             let opener = b.span.start..b.span.start + "@chart".len();

@@ -996,10 +996,16 @@ try {
         if (cmd === "export_pdf") return exported(__args[cmd], []);
         // The request's frame holds the formula's source as it is.
         if (cmd === "render_math") return new TextDecoder().decode(args).includes("drawn") ? '<svg class="drawn"></svg>' : null;
-        // A chart request ends in the chart's source; errors are at places in it.
+        // A chart or plot request ends in its source; errors are at places in it.
         if (cmd === "render_chart") {
           const text = new TextDecoder().decode(args);
-          const source = text.slice(text.indexOf("@chart("));
+          const source = text.slice(text.search(/@(chart|plot)\\(/));
+          // A plot whose g has no real value, as sampling would find.
+          const g = source.indexOf("g(x) = @sqrt(-1");
+          if (source.startsWith("@plot(") && g >= 0) {
+            const warnings = [{ start: g, end: g + 1, message: "no sampled x between -1 and 1 gives \\u0060g\\u0060 a real value", help: null }];
+            return { svg: '<svg class="chart-drawn" viewBox="0 0 100 60" width="50%"></svg>', errors: [], warnings };
+          }
           if (window.__chartBroken) return { svg: null, errors: [{ start: 0, end: 6, message: "s.csv has no column v", help: null }] };
           const at = source.indexOf('"missing.csv"');
           if (at >= 0) return { svg: null, errors: [{ start: at, end: at + 13, message: "can't read the file \\u0060missing.csv\\u0060", help: null }] };
@@ -1260,6 +1266,29 @@ try {
     await clickIn(".w.chart svg");
     await expectEq("document.querySelectorAll('.w.chart').length", 0);
   }, `${chart.slice(0, -1)}‸)\n\nEnd`);
+  const plot = "@plot(xmin=-1, xmax=1, caption=\"Lines\") {#fig-p}\nf(x) = x\n@end(plot)";
+  await test("a plot is drawn away from the caret, numbered as a figure", `@img("shown.png")\n\n${plot}\n\nSee @ref(fig-p).‸`, async () => {
+    await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 1);
+    await expectEq("document.querySelector('.w.chart .caption').textContent", "Figure 2: Lines");
+    await expectEq("document.querySelector('.ref[data-ref]').dataset.ref", "Figure 2");
+  }, `@img("shown.png")\n\n${plot}\n\nSee @ref(fig-p).‸`);
+  await test("clicking a plot edits its source, before its closer's parenthesis", `${plot}\n\nEnd‸`, async () => {
+    await clickIn(".w.chart svg");
+    await expectEq("document.querySelectorAll('.w.chart').length", 0);
+  }, `${plot.slice(0, -1)}‸)\n\nEnd`);
+  const nowhere = "@plot(xmin=-1, xmax=1)\nf(x) = x\ng(x) = @sqrt(-1 - x^2)\n@end(plot)";
+  await test("a plot's sampling warnings are counted, and it is drawn", `${nowhere}\n\nEnd‸`, async () => {
+    await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 1);
+    await expectEq("document.querySelector('.status-problems')?.textContent ?? 'none'", "1 warning");
+    await evaluate("document.querySelector('.status-problems').click()");
+    await sleep(30);
+    await expectEq("document.querySelector('.status-msg').textContent", "Line 3: no sampled x between -1 and 1 gives `g` a real value");
+  }, `${nowhere.slice(0, nowhere.indexOf("g(x)"))}|g|${nowhere.slice(nowhere.indexOf("g(x)") + 1)}\n\nEnd`);
+  await test("a plot with an error shows its source, saying why", "@plot(xmin=-1, xmax=1)\nf(x) = y\n@end(plot)\n\nEnd‸", async () => {
+    await sleep(30);
+    await expectEq("document.querySelectorAll('.w.chart').length", 0);
+    await expectEq("document.querySelector('.chart-error')?.title.split(';')[0]", "`y` isn't defined");
+  }, "@plot(xmin=-1, xmax=1)\nf(x) = y\n@end(plot)\n\nEnd‸");
   await test("a chart whose file can't be read shows its source, saying why", "@chart(\"missing.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n\nEnd‸", async () => {
     await sleep(50);
     await expectEq("document.querySelectorAll('.w.chart').length", 0);
