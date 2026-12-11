@@ -446,7 +446,7 @@ mod tests {
             .filter(|d| d.is_error())
             .map(|d| (d.span.start, d.message))
             .collect();
-        let said = "this plot takes the document's plots past 1,000,000,000 operations to draw";
+        let said = "this plot may take the document's plots past 1,000,000,000 operations to draw";
         assert_eq!(errors, starts[fit + 1..].iter().map(|&at| (at, said.to_owned())).collect::<Vec<_>>());
         assert_eq!(cost(&plot("@plot(xmin=0, xmax=1)\nf(x) = y\n@end(plot)")), 0, "not sampled");
     }

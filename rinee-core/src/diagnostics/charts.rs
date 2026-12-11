@@ -36,7 +36,7 @@ pub(super) fn check(doc: &Document, em: f32, out: &mut Vec<Diagnostic>) {
         let most = thousands(MAX_DOCUMENT_COST as usize);
         let d = Diagnostic::error(
             at..at + "@plot".len(),
-            format!("this plot takes the document's plots past {most} operations to draw"),
+            format!("this plot may take the document's plots past {most} operations to draw"),
         );
         out.push(d.help("draw fewer functions, or simpler ones, in the document's plots"));
     }
