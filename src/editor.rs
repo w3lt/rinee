@@ -2045,7 +2045,11 @@ impl Editor {
         // Selection changes while pressed left it open.
         self.close_stale_completion();
         self.notify_selection();
-        // A release completing a click performs what claimed its press.
+        // A release of the primary button completing a click performs what
+        // claimed its press.
+        if e.button() != 0 {
+            return;
+        }
         let at =
             e.target().and_then(|t| t.dyn_into::<Node>().ok()).and_then(|n| self.with_map(|map| map.press_point(&n)));
         if let Some(done) = self.clicks.release(at, self.state().version()) {

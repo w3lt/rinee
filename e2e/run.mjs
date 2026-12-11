@@ -1481,6 +1481,18 @@ try {
     await send("Input.insertText", { text: "a" });
     await sleep(50);
   }, "- [ ] a\n\nba‸");
+  await test("another button's release does not complete a task box click", "- [ ] a\n\nb‸", async () => {
+    const p = await pointIn(".w.lm.task");
+    const right = (type, buttons) => send("Input.dispatchMouseEvent", { type, x: p[0], y: p[1], button: "right", buttons, clickCount: 1 });
+    await right("mousePressed", 2);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: p[0], y: p[1], button: "left", buttons: 3, clickCount: 1 });
+    await sleep(30);
+    await right("mouseReleased", 1);
+    await sleep(30);
+    await expectEq("wasmBindings.rinee_text()", "- [ ] a\n\nb");
+    await mouseAt("mouseReleased", p);
+    await sleep(50);
+  }, "- [x] a\n\nb‸");
   await test("a task box pressed while the caret moves still toggles", "- [ ] a\n\nb‸", async () => {
     const p = await pointIn(".w.lm.task");
     await mouseAt("mousePressed", p);
