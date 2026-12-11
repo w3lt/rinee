@@ -75,6 +75,15 @@ pub enum ExprKind {
         close: char,
         body: Option<Box<Expr>>,
     },
+    /// A function applied to what its `(…)` holds: `@sin(x)`, `@max(a, b)`,
+    /// or `f(x)` where `f` is declared a function. The head is the function
+    /// with its own primes and scripts (`@log_2`, `@sin^2`); `arg` is the
+    /// bracket, a [`ExprKind::Fenced`] opened by `(`. It is one atom: a
+    /// script after its `)` is on all of it.
+    Apply {
+        head: Box<Expr>,
+        arg: Box<Expr>,
+    },
     /// `@name(…)`: its rows of arguments (one row unless `;` separates more).
     Call {
         entry: &'static Entry,
@@ -204,6 +213,23 @@ impl Expr {
                 }
                 out.push(')');
             }
+            ExprKind::Apply { head, arg } => {
+                out.push_str("(apply ");
+                head.shape(groups, out);
+                match &arg.kind {
+                    ExprKind::Fenced { close: ')', body, .. } => {
+                        if let Some(b) = body {
+                            out.push(' ');
+                            b.shape(groups, out);
+                        }
+                    }
+                    _ => {
+                        out.push(' ');
+                        arg.shape(groups, out);
+                    }
+                }
+                out.push(')');
+            }
             ExprKind::Differential(None) => out.push_str("(d)"),
             ExprKind::Differential(Some(e)) => list(out, "d", &[e]),
             ExprKind::Large { op, sub, sup, body } => {
@@ -256,6 +282,10 @@ impl Expr {
                 sub.iter().chain(sup).for_each(|e| e.walk(f));
             }
             ExprKind::Postfix { base, .. } => base.walk(f),
+            ExprKind::Apply { head, arg } => {
+                head.walk(f);
+                arg.walk(f);
+            }
             ExprKind::Signed { operand, .. } => operand.walk(f),
             ExprKind::Group(e) => e.walk(f),
             ExprKind::Fenced { body, .. } => body.iter().for_each(|e| e.walk(f)),

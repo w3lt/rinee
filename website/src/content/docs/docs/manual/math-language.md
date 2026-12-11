@@ -48,6 +48,14 @@ x_@(n+1) = x_n - f(x_n)/f'(x_n)
 @end(math)
 ```
 
+A function's name followed by `(…)` is the function applied to what the
+brackets hold, and a script after the `)` is on all of it: `@sin(x)^2` is
+the square of sin x. A script on the name comes before the brackets:
+`@sin^2(x)` is sin²x, and `@log_2(x)` is the logarithm to base 2. `@max(a,b)`
+is a function too; `@max` with a script, `@max_@(x@in S)`, takes its
+limits as `@lim` does. A letter is no function: `f(x)` is f beside a
+drawn `(x)`.
+
 ## Fractions
 
 `/` is a fraction, and takes the items written next to each other on each

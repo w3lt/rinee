@@ -251,6 +251,7 @@ wire! {
         15 Large { op: Sym<MathEntries>, sub: Opt<Boxed<Expr>>, sup: Opt<Boxed<Expr>>, body: Boxed<Expr> },
         16 Infix { first: Opt<Boxed<Expr>>, rest: Seq<Pair<Op, Expr>> },
         17 Error,
+        18 Apply { head: Boxed<Expr>, arg: Boxed<Expr> },
     }
     enum Postfix for math::ast::Postfix { 0 Primes(n: Nat<u8>), 1 Factorial }
 

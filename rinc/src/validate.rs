@@ -309,7 +309,9 @@ fn formula_spans(math: &str, formula: &Parsed) -> Result<(), Invalid> {
         let one = |e: &Option<Box<Expr>>| e.as_deref().map_or(Ok(()), |e| walk(e, ok));
         match &e.kind {
             ExprKind::Juxt(items) => items.iter().try_for_each(|e| walk(e, ok)),
-            ExprKind::Frac { num, den } => walk(num, ok).and_then(|()| walk(den, ok)),
+            ExprKind::Frac { num, den } | ExprKind::Apply { head: num, arg: den } => {
+                walk(num, ok).and_then(|()| walk(den, ok))
+            }
             ExprKind::Scripts { base, sub, sup } => walk(base, ok).and_then(|()| one(sub)).and_then(|()| one(sup)),
             ExprKind::Postfix { base, .. } | ExprKind::Group(base) => walk(base, ok),
             ExprKind::Signed { sign, operand } => ok(&sign.span).and_then(|()| walk(operand, ok)),
