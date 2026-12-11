@@ -1,6 +1,7 @@
 [package]
 name = "rinee-bench"
 version = "0.4.0-dev"
+edition = "2024"
 description = "Measures rinee's base and PR revisions with one benchmark suite"
 license = "MIT OR Apache-2.0"
 publish = false
