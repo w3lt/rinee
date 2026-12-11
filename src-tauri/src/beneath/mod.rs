@@ -42,6 +42,13 @@ pub enum Kind {
 /// folders in it to walk into, or `Break` to stop.
 pub type Visitor<'a> = dyn FnMut(&Path, &Dir, Vec<(OsString, Kind)>) -> ControlFlow<(), Vec<OsString>> + 'a;
 
+/// Where a path leads: in a folder, as its path from there, the folder and
+/// the name; or at a folder, this one if `None`.
+enum Place {
+    In(PathBuf, Dir, OsString),
+    At(Option<Dir>),
+}
+
 /// The most links followed in resolving one path, as Unix allows.
 const MAX_LINKS: usize = 32;
 
@@ -73,6 +80,27 @@ impl Dir {
     /// they stay in this folder, `..` never leaves it, and no folder is
     /// reached by a path. Also where that is from here, for showing it.
     pub fn resolve(&self, rel: &Path) -> Result<(PathBuf, Dir, OsString), Unresolved> {
+        match self.follow(rel)? {
+            Place::In(path, dir, name) => Ok((path, dir, name)),
+            // It ends at a folder, not in one, such as with `..`.
+            Place::At(_) => Err(Unresolved::Outside),
+        }
+    }
+
+    /// The folder the relative path `rel` leads to in this folder, as
+    /// [`resolve`](Self::resolve) follows it: this one itself, should it
+    /// lead back here.
+    pub fn resolve_dir(&self, rel: &Path) -> Result<Dir, Unresolved> {
+        match self.follow(rel)? {
+            Place::In(_, parent, name) => Ok(parent.dir(&name)?),
+            Place::At(Some(dir)) => Ok(dir),
+            Place::At(None) => Ok(self.try_clone()?),
+        }
+    }
+
+    /// Where `rel` leads, for [`resolve`](Self::resolve) and
+    /// [`resolve_dir`](Self::resolve_dir).
+    fn follow(&self, rel: &Path) -> Result<Place, Unresolved> {
         // What is left to resolve, its next part last.
         let mut left: Vec<OsString> = Vec::new();
         push_parts(&mut left, rel)?;
@@ -113,14 +141,13 @@ impl Dir {
                         Some(dir) => dir,
                         None => self.try_clone()?,
                     };
-                    return Ok((path, dir, part));
+                    return Ok(Place::In(path, dir, part));
                 }
                 // A file where a folder should be.
                 _ => return Err(Unresolved::NotFound),
             }
         }
-        // It ends at a folder, not in one, such as with `..`.
-        Err(Unresolved::Outside)
+        Ok(Place::At(current))
     }
 
     /// Walks the folders under this one, level by level, nearest first, and
@@ -678,6 +705,25 @@ pub(crate) mod tests {
         assert_eq!(dir.followed_kind("to-sub".as_ref()).unwrap(), Kind::Dir);
         assert_eq!(dir.followed_kind("link.rin".as_ref()).unwrap(), Kind::File);
         assert_eq!(dir.read_link("to-sub".as_ref()).unwrap(), Path::new("sub"));
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn a_folder_is_resolved_however_it_ends() {
+        let d = temp_dir("resolve-ends");
+        fs::create_dir_all(d.join("a/b")).unwrap();
+        fs::write(d.join("f"), "").unwrap();
+        let dir = Dir::open(&d).unwrap();
+        let names = |dir: Dir| {
+            let mut names: Vec<_> = dir.entries().unwrap().into_iter().map(|(name, _)| name).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(dir.resolve_dir("a".as_ref()).unwrap()), ["b"]);
+        assert_eq!(names(dir.resolve_dir("a/b/..".as_ref()).unwrap()), ["b"]);
+        assert_eq!(names(dir.resolve_dir("a/..".as_ref()).unwrap()), ["a", "f"]);
+        assert!(matches!(dir.resolve_dir("..".as_ref()), Err(Unresolved::Outside)));
+        assert!(matches!(dir.resolve_dir("f".as_ref()), Err(Unresolved::NotFound)));
         fs::remove_dir_all(d).ok();
     }
 

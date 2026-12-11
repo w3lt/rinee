@@ -451,11 +451,12 @@ fn save_asset(doc_path: &str, name: &str, bytes: &[u8]) -> Result<String, String
         }
         _ => {}
     }
-    let assets = folder_in(&folder, Path::new(ASSETS_DIR))
+    let assets = folder
+        .resolve_dir(Path::new(ASSETS_DIR))
         .map_err(|_| format!("{ASSETS_DIR} is not a folder in the document's folder"))?;
-    let name = unique_name(&assets, &sanitize_file_name(name));
-    let path = root.join(ASSETS_DIR).join(&name);
-    assets.write_atomic(name.as_ref(), bytes).map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
+    let cannot = |e: std::io::Error| format!("Cannot save an image in {}: {e}", root.join(ASSETS_DIR).display());
+    let name = unique_name(&assets, &sanitize_file_name(name)).map_err(cannot)?;
+    assets.write_atomic(name.as_ref(), bytes).map_err(cannot)?;
     Ok(format!("{ASSETS_DIR}/{name}"))
 }
 
@@ -469,22 +470,12 @@ pub fn remove_asset(root: &Path, path: &str) -> Result<(), String> {
     let rel = Path::new(path);
     let name = rel.file_name().ok_or_else(|| format!("{path} is not a file"))?;
     let root = Dir::open(root).map_err(cannot)?;
-    let folder = folder_in(&root, rel.parent().unwrap_or(Path::new(""))).map_err(|e| match e {
+    let folder = root.resolve_dir(rel.parent().unwrap_or(Path::new(""))).map_err(|e| match e {
         Unresolved::Outside => format!("{path} is not in the document's folder"),
         Unresolved::NotFound => format!("{} was not found", shown.display()),
         Unresolved::Io(e) => cannot(e),
     })?;
     folder.remove_file(name).map_err(cannot)
-}
-
-/// The folder `rel` names in `root`, opened: links in `root` are followed,
-/// and only to folders in it.
-fn folder_in(root: &Dir, rel: &Path) -> Result<Dir, crate::beneath::Unresolved> {
-    if rel.as_os_str().is_empty() {
-        return Ok(root.try_clone()?);
-    }
-    let (_, parent, name) = root.resolve(rel)?;
-    Ok(parent.dir(&name)?)
 }
 
 /// A file name safe in Rin links and on every platform.
@@ -508,16 +499,21 @@ fn sanitize_file_name(name: &str) -> String {
     }
 }
 
-/// `name`, or `stem-N.ext` for the first N that nothing in `dir` has.
-fn unique_name(dir: &Dir, name: &str) -> String {
-    let free = |n: &str| dir.kind(n.as_ref()).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-    if free(name) {
-        return name.to_owned();
-    }
+/// `name`, or `stem-N.ext` for the first N that nothing in `dir` has: an
+/// error if a name can't be looked up.
+fn unique_name(dir: &Dir, name: &str) -> std::io::Result<String> {
     let p = Path::new(name);
     let stem = p.file_stem().unwrap_or_default().to_string_lossy();
     let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    (1..).map(|n| format!("{stem}-{n}{ext}")).find(|n| free(n)).expect("some name is free")
+    let names = std::iter::once(name.to_owned()).chain((1..).map(|n| format!("{stem}-{n}{ext}")));
+    for name in names {
+        match dir.kind(name.as_ref()) {
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(name),
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("the names never end")
 }
 
 /// A relative path written with `/`, as Rin links use.
@@ -862,6 +858,39 @@ mod tests {
         fs::write(dir.join("line\nbreak.png"), b"b").unwrap();
         assert!(import_image(&doc, &dir.join("line\nbreak.png")).unwrap().copied);
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_assets_link_to_the_documents_folder_itself_is_used() {
+        let d = temp_dir("assets-dot");
+        let doc = d.join("doc.rin").to_string_lossy().into_owned();
+        std::os::unix::fs::symlink(".", d.join("assets")).unwrap();
+        let url = format!("data:image/png;base64,{}", base64(b"png-bytes"));
+        assert_eq!(save_image_data(&doc, "image.png", &url).unwrap(), "assets/image.png");
+        assert_eq!(fs::read(d.join("image.png")).unwrap(), b"png-bytes");
+        remove_asset(&d, "assets/image.png").unwrap();
+        assert!(!d.join("image.png").exists());
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_cant_be_looked_up_is_an_error_not_taken() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp_dir("unique-denied");
+        fs::create_dir(d.join("assets")).unwrap();
+        let assets = Dir::open(&d.join("assets")).unwrap();
+        // Readable, but nothing in it can be looked up.
+        fs::set_permissions(d.join("assets"), fs::Permissions::from_mode(0o000)).unwrap();
+        let found = unique_name(&assets, "image.png");
+        fs::set_permissions(d.join("assets"), fs::Permissions::from_mode(0o755)).unwrap();
+        // An error; or, where a folder's permissions are checked only when
+        // it is opened, the name.
+        if let Ok(name) = found {
+            assert_eq!(name, "image.png");
+        }
+        fs::remove_dir_all(d).ok();
     }
 
     #[cfg(unix)]
