@@ -64,8 +64,8 @@ view @686..726: <div class="b p"><span data-o="0">What the results mean, and the
 view @727..727: <div class="b blank"><span data-o="0"></span><br></div>
 view @728..752: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Next steps</span><span class="mk" data-o="12"> {#sec-next}</span></div>
 view @753..753: <div class="b blank"><span data-o="0"></span><br></div>
-view @754..807: <div class="b list ul"><span class="li"><span class="lm task" data-o="0">- [ ]</span><span data-o="5"> </span><span class="nb p"><span data-o="6">First action, with an owner</span></span></span><span data-o="33">
-</span><span class="li"><span class="lm task" data-o="34">- [ ]</span><span data-o="39"> </span><span class="nb p"><span data-o="40">Second action</span></span></span></div>
+view @754..807: <div class="b list ul"><span class="li"><span class="w lm task" contenteditable="false" data-ws="0" data-we="5" data-wc="3" role="checkbox" aria-checked="false"></span><span data-o="5"> </span><span class="nb p"><span data-o="6">First action, with an owner</span></span></span><span data-o="33">
+</span><span class="li"><span class="w lm task" contenteditable="false" data-ws="34" data-we="39" data-wc="37" role="checkbox" aria-checked="false"></span><span data-o="39"> </span><span class="nb p"><span data-o="40">Second action</span></span></span></div>
 view @808..808: <div class="b blank"><span data-o="0"></span><br></div>
 pdf Document {
     title: Some(

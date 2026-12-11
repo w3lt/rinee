@@ -52,8 +52,8 @@ view @622..716: <div class="b p"><span data-o="0">Color text with </span><span c
 </span><span data-o="71">with </span><span class="i color" style="background-color:#ffff00;color:#1f2328"><span class="mk" data-o="76">{bg:yellow}</span><span data-o="87">bg:</span><span class="mk" data-o="90">{/}</span></span><span data-o="93">.</span></div>
 view @717..717: <div class="b blank"><span data-o="0"></span><br></div>
 view @718..861: <div class="b list ul"><span class="li"><span class="lm bullet" data-o="0">-</span><span data-o="1"> </span><span class="nb p"><span data-o="2">Lists continue when you press Enter</span></span></span><span data-o="37">
-</span><span class="li"><span class="lm task done" data-o="38">- [x]</span><span data-o="43"> </span><span class="nb p"><span data-o="44">Tasks toggle with a click</span></span></span><span data-o="69">
-</span><span class="li"><span class="lm task" data-o="70">- [ ]</span><span data-o="75"> </span><span class="nb p"><span data-o="76">⌥↑ and ⌥↓ move lines; ⌥⌘↑ and ⌥⌘↓ move sections</span></span></span></div>
+</span><span class="li"><span class="w lm task done" contenteditable="false" data-ws="38" data-we="43" data-wc="41" role="checkbox" aria-checked="true"></span><span data-o="43"> </span><span class="nb p"><span data-o="44">Tasks toggle with a click</span></span></span><span data-o="69">
+</span><span class="li"><span class="w lm task" contenteditable="false" data-ws="70" data-we="75" data-wc="73" role="checkbox" aria-checked="false"></span><span data-o="75"> </span><span class="nb p"><span data-o="76">⌥↑ and ⌥↓ move lines; ⌥⌘↑ and ⌥⌘↓ move sections</span></span></span></div>
 view @862..862: <div class="b blank"><span data-o="0"></span><br></div>
 view @863..887: <div class="b quote"><span class="mk" data-o="0">&gt; </span><span class="nb p"><span data-o="2">Quotes start with </span><code class="i" spellcheck="false"><span class="mk" data-o="20">`</span><span data-o="21">&gt;</span><span class="mk" data-o="22">`</span></code><span data-o="23">.</span></span></div>
 view @888..888: <div class="b blank"><span data-o="0"></span><br></div>

@@ -1439,6 +1439,107 @@ try {
     await expectEq("document.querySelectorAll('.w.math').length", 1);
   }, "$drawn$ tail‸\n\nEnd");
 
+  console.log("task boxes");
+  const boxes = "document.querySelectorAll('.w.lm.task').length";
+  // A press on the `i`th task box, then a release there; a count-`n`
+  // click as the `n`th of a multi-click.
+  const clickBox = (i = 0, clickCount = 1) => clickIn(".w.lm.task", { i, clickCount });
+  await test("clicking a task box checks it, leaving the caret", "- [ ] write\n\nEnd‸", async () => {
+    await clickBox();
+    await expectEq(boxes, 1);
+  }, "- [x] write\n\nEnd‸");
+  await test("clicking a checked box unchecks it", "- [x] write\n\nEnd‸", () => clickBox(), "- [ ] write\n\nEnd‸");
+  await test("clicking a task box keeps the caret in its own text", "- [ ] wr‸ite", () => clickBox(), "- [x] wr‸ite");
+  await test("clicking a task box keeps a selection elsewhere", "- [ ] a\n\n|some| text", () => clickBox(), "- [x] a\n\n|some| text");
+  await test("clicking a task box only toggles its own item", "- [ ] a\n- [ ] b\n\nEnd‸", () => clickBox(1), "- [ ] a\n- [x] b\n\nEnd‸");
+  const long = "- [ ] a\n\n" + "p\n\n".repeat(60) + "End";
+  await test("clicking a task box in an unfocused editor focuses it without scrolling", long + "‸", async () => {
+    await evaluate("document.querySelector('.editor').parentElement.scrollTop = 0; document.activeElement.blur()");
+    const top = () => evaluate("document.querySelector('.w.lm.task').getBoundingClientRect().top");
+    const before = await top();
+    await clickBox();
+    await expectEq("document.activeElement === document.querySelector('.editor')", true);
+    const after = await top();
+    if (Math.abs(after - before) > 1) throw new Error(`the box moved from ${before} to ${after}`);
+  }, long.replace("[ ]", "[x]") + "‸");
+  await test("a press on a task box released on its text changes nothing", "- [ ] write\n\nEnd‸", async () => {
+    await mouseAt("mousePressed", await pointIn(".w.lm.task"));
+    await sleep(30);
+    await mouseAt("mouseReleased", await pointIn(".li .nb"));
+    await sleep(50);
+  }, "- [ ] write\n\nEnd‸");
+  await test("text typed while a task box is pressed cancels the click", "- [ ] a\n\nb‸", async () => {
+    const p = await pointIn(".w.lm.task");
+    await mouseAt("mousePressed", p);
+    await send("Input.insertText", { text: "z" });
+    await sleep(30);
+    await mouseAt("mouseReleased", p);
+    await sleep(50);
+  }, "- [ ] a\n\nbz‸");
+  await test("composing while a task box is pressed cancels the click", "- [ ] a\n\nb‸", async () => {
+    const p = await pointIn(".w.lm.task");
+    await mouseAt("mousePressed", p);
+    await send("Input.imeSetComposition", { text: "a", selectionStart: 1, selectionEnd: 1 });
+    await sleep(20);
+    await mouseAt("mouseReleased", p);
+    await send("Input.insertText", { text: "a" });
+    await sleep(50);
+  }, "- [ ] a\n\nba‸");
+  await test("a task box pressed while the caret moves still toggles", "- [ ] a\n\nb‸", async () => {
+    const p = await pointIn(".w.lm.task");
+    await mouseAt("mousePressed", p);
+    await evaluate("wasmBindings.rinee_select(9, 9)");
+    await sleep(30);
+    await mouseAt("mouseReleased", p);
+    await sleep(50);
+  }, "- [x] a\n\n‸b");
+  await test("double-clicking a task box toggles it once", "- [ ] a\n\nb‸", async () => {
+    await clickBox(0, 1);
+    await clickBox(0, 2);
+  }, "- [x] a\n\nb‸");
+  await test("triple-clicking a task box toggles it once", "- [ ] a\n\nb‸", async () => {
+    await clickBox(0, 1);
+    await clickBox(0, 2);
+    await clickBox(0, 3);
+  }, "- [x] a\n\nb‸");
+  await test("after a task box click, a double-click on a word selects it", "- [ ] a\n\nsome words‸", async () => {
+    await clickBox();
+    const word = (r) => [r.left + 5, r.top + r.height / 2];
+    await clickIn(".editor .b.p", { at: word, clickCount: 1 });
+    await clickIn(".editor .b.p", { at: word, clickCount: 2 });
+  }, "- [x] a\n\n|some| words");
+  await test("after a task box click and a key, a second press is the browser's", "- [ ] a\n\nsome words‸", async () => {
+    await clickBox();
+    await key("ArrowLeft");
+    await clickIn(".editor .b.p", { at: (r) => [r.left + 5, r.top + r.height / 2], clickCount: 2 });
+  }, "- [x] a\n\n|some| words");
+  await test("undoing a task box click puts back the box and the caret", "- [ ] a\n\nb‸", async () => {
+    await clickBox();
+    await evaluate(`__listeners["menu"][0]({ payload: "undo" })`);
+  }, "- [ ] a\n\nb‸");
+  // Home goes to the start of the item's content, after the box; one more
+  // step left enters the marker, which then shows as text.
+  await test("Home in a task item leaves the box, and left from there shows the marker", "- [ ] wr‸ite", async () => {
+    await key("Home");
+    await sleep(30);
+    await expectEq(boxes, 1);
+    await key("ArrowLeft");
+    await sleep(30);
+    await expectEq(boxes, 0);
+  }, "‸- [ ] write");
+  await test("the caret at the start of a task's text leaves the box drawn", "- [ ] ‸write", async () => {
+    await expectEq(boxes, 1);
+    await key("ArrowLeft");
+    await sleep(30);
+    await expectEq(boxes, 1);
+  }, "- [ ]‸ write");
+  await test("the marker is edited as text, checking the box by hand", "- [ ] write‸", async () => {
+    await evaluate("wasmBindings.rinee_select(3, 4)");
+    await sleep(30);
+    await expectEq(boxes, 0);
+    await type("x");
+  }, "- [x‸] write");
+
   console.log("recovery");
   await test("unsaved work is copied for recovery after a pause", "draft|", async () => {
     await type("s");

@@ -196,6 +196,14 @@ pub fn selection_key(piece: &Piece, sel: &Range<usize>) -> Option<(usize, usize)
     })
 }
 
+/// Whether a task's marker (`- [ ]`) shows as source, not as a box: when
+/// the selection touches it, but not when the caret is just after it, at
+/// the start of the item's content, which it edits. The line's start, or
+/// anywhere in the marker, shows it, to be edited as text.
+pub(crate) fn task_marker_revealed(marker: &Range<usize>, sel: &Range<usize>) -> bool {
+    sel.start < marker.end && sel.end >= marker.start
+}
+
 /// Where the caret goes to edit what a widget draws, which shows its
 /// source: the renderer marks it (`data-wc`), and clicking the widget puts
 /// the caret there (see `interact`).
@@ -350,11 +358,12 @@ impl Renderer<'_> {
         }
     }
 
-    /// Opens a widget standing for `span`, edited with the caret at `caret`.
-    fn widget_open(&mut self, tag: &str, class: &str, span: &Span, caret: usize) {
+    /// Opens a widget standing for `span`, edited with the caret at `caret`,
+    /// with the attributes `attrs` besides (each with a space before it).
+    fn widget_open(&mut self, tag: &str, class: &str, span: &Span, caret: usize, attrs: &str) {
         let _ = write!(
             self.out,
-            "<{tag} class=\"w {class}\" contenteditable=\"false\" data-ws=\"{}\" data-we=\"{}\" data-wc=\"{}\">",
+            "<{tag} class=\"w {class}\" contenteditable=\"false\" data-ws=\"{}\" data-we=\"{}\" data-wc=\"{}\"{attrs}>",
             self.rel(span.start),
             self.rel(span.end),
             self.rel(caret)
@@ -483,7 +492,7 @@ impl Renderer<'_> {
                 let formula = if content.is_empty() { b.span.clone() } else { content.clone() };
                 match svg {
                     Some(svg) => {
-                        self.widget_open("span", "math display", &b.span, edit_at::formula(content));
+                        self.widget_open("span", "math display", &b.span, edit_at::formula(content), "");
                         self.out.push_str(&svg);
                         self.out.push_str("</span>");
                     }
@@ -558,7 +567,7 @@ impl Renderer<'_> {
                 if self.active(&b.span) || entries.is_empty() {
                     self.run(b.span.clone(), "src");
                 } else {
-                    self.widget_open("span", "biblio", &b.span, edit_at::references(&b.span));
+                    self.widget_open("span", "biblio", &b.span, edit_at::references(&b.span), "");
                     for e in entries {
                         let text = self.text_html(&e.text);
                         let _ = write!(
@@ -593,8 +602,17 @@ impl Renderer<'_> {
             None if ordered => "lm num",
             None => "lm bullet",
         };
-        self.run(item.marker.clone(), class);
-        self.blocks(&item.blocks, item.marker.end..item.span.end, Gap::Plain);
+        let marker = &item.marker;
+        match item.task {
+            // A task's box, drawn, to be clicked, unless its marker shows.
+            Some(done) if !task_marker_revealed(marker, &self.sel) => {
+                let in_box = self.src[marker.clone()].find('[').map_or(marker.start, |b| marker.start + b + 1);
+                self.widget_open("span", class, marker, in_box, &format!(" role=\"checkbox\" aria-checked=\"{done}\""));
+                self.out.push_str("</span>");
+            }
+            _ => self.run(marker.clone(), class),
+        }
+        self.blocks(&item.blocks, marker.end..item.span.end, Gap::Plain);
         self.out.push_str("</span>");
     }
 
@@ -648,7 +666,7 @@ impl Renderer<'_> {
     /// drawn, if there is one; at it, or with no image to show, its source.
     fn figure(&mut self, f: &Figure, span: &Span, num: Option<&str>, image: Option<Image>) {
         if let Some(image) = image {
-            self.widget_open("span", "img", span, edit_at::figure(span));
+            self.widget_open("span", "img", span, edit_at::figure(span), "");
             let style = figure_style(f, image.size, self.res.em());
             let style = if style.is_empty() { style } else { format!(" style=\"{style}\"") };
             let alt = f.caption.as_ref().map(Caption::plain_text).unwrap_or_default();
@@ -674,7 +692,7 @@ impl Renderer<'_> {
     /// its source, saying, away from the caret, what is wrong with it.
     fn chart(&mut self, c: &Chart, span: &Span, num: Option<&str>, svg: Option<String>) {
         if let Some(svg) = svg {
-            self.widget_open("span", "chart", span, edit_at::chart(span));
+            self.widget_open("span", "chart", span, edit_at::chart(span), "");
             self.out.push_str(&svg);
             self.figure_caption(c.caption.as_ref(), num);
             self.out.push_str("</span>");
@@ -707,7 +725,7 @@ impl Renderer<'_> {
     }
 
     fn table(&mut self, t: &Table, span: &Span, num: Option<&str>) {
-        self.widget_open("span", "table", span, edit_at::table(self.src, t, span));
+        self.widget_open("span", "table", span, edit_at::table(self.src, t, span), "");
         self.out.push_str("<table>");
         let mut rows: Vec<&[Cell]> = vec![&t.header];
         rows.extend(t.rows.iter().map(Vec::as_slice));
@@ -798,7 +816,7 @@ impl Renderer<'_> {
             InlineKind::Math { math, content, formula } => {
                 let svg = (!self.active(&span)).then(|| self.res.math_svg(math, formula, false)).flatten();
                 if let Some(svg) = svg {
-                    self.widget_open("span", "math", &span, edit_at::formula(content));
+                    self.widget_open("span", "math", &span, edit_at::formula(content), "");
                     self.out.push_str(&svg);
                     self.out.push_str("</span>");
                 } else if let Some(error) = (!self.active(&span)).then(|| self.res.error_at(&span)).flatten() {
@@ -1571,6 +1589,38 @@ mod tests {
         // What is wrong with its opener is said, though its lines are fine.
         let given = html("@math(x)\ny\n@end(math)\n\nEnd");
         assert!(given.contains("<span class=\"math-error\" title=\"`@math()` takes nothing\">"), "{given}");
+    }
+
+    #[test]
+    fn the_task_box_is_drawn_unless_the_selection_touches_its_marker() {
+        let src = "- [x] done\n- [ ] todo";
+        let analysis = rinc::analyze(src);
+        let BlockKind::List(list) = &analysis.document().blocks[0].kind else { panic!("a list") };
+        let marker = list.items[0].marker.clone();
+        // Whether the first (checked) item's box is drawn, the selection
+        // over `sel`.
+        let drawn = |sel: Range<usize>| {
+            render(src, analysis.document(), sel, &Drawn).iter().any(|v| {
+                v.html.contains(
+                    "<span class=\"w lm task done\" contenteditable=\"false\" data-ws=\"0\" data-we=\"5\" data-wc=\"3\" role=\"checkbox\" aria-checked=\"true\">",
+                )
+            })
+        };
+        // At the start of its content, the caret edits the content.
+        assert!(drawn(marker.end..marker.end));
+        // At the start of its line, or in it, the marker shows.
+        assert!(!drawn(marker.start..marker.start));
+        assert!(!drawn(marker.start + 3..marker.start + 3));
+        assert!(drawn(src.len()..src.len()));
+        for p in 0..=src.len() {
+            assert_eq!(drawn(p..p), !task_marker_revealed(&marker, &(p..p)), "at {p}");
+        }
+        // A selection crossing it shows it too.
+        assert!(!drawn(0..marker.end + 2));
+        // The other item's box, unchecked.
+        assert!(
+            render(src, analysis.document(), 0..0, &Drawn).iter().any(|v| v.html.contains("aria-checked=\"false\""))
+        );
     }
 
     #[test]

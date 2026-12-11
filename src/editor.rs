@@ -2093,31 +2093,6 @@ impl Editor {
         }
     }
 
-    fn on_click(&mut self, e: &MouseEvent) {
-        let Some(target) = e.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
-        // Clicking a task box toggles it.
-        if target.class_list().contains("task")
-            && let Some(o) = target.get_attribute("data-o").and_then(|v| v.parse::<usize>().ok())
-            && let Some(base) = {
-                let (starts, root) = self.map();
-                dom::Map { root, blocks: &self.elems, starts: &starts }.block_base(&target)
-            }
-        {
-            let start = base + o;
-            let marker = target.text_content().unwrap_or_default();
-            if let Some(p) = marker.find('[') {
-                let at = start + p + 1;
-                let done = marker[p + 1..].starts_with(['x', 'X']);
-                let st = self.state();
-                let mark = Replace { range: at..at + 1, text: (if done { " " } else { "x" }).to_owned() };
-                if let Ok(change) = Change::keeping(&st, vec![mark]) {
-                    self.apply(Edit { change, kind: EditKind::Other });
-                }
-                self.after_edit();
-            }
-        }
-    }
-
     /// The selected source text.
     pub fn selected_text(&mut self) -> String {
         self.sync_selection();
@@ -2461,8 +2436,6 @@ fn install_listeners(ed: &Handle) {
     listen(&root, "mousedown", move |e: MouseEvent| with(&me, |ed| ed.on_pointer_down(&e)));
     let me = w.clone();
     listen(&doc, "mouseup", move |e: MouseEvent| with(&me, |ed| ed.on_pointer_up(&e)));
-    let me = w.clone();
-    listen(&root, "click", move |e: MouseEvent| with(&me, |ed| ed.on_click(&e)));
     let me = w.clone();
     listen(&doc, "selectionchange", move |_: Event| with(&me, |ed| ed.on_selection_change()));
     // Focus lost, to the page or the window, ends the click in progress.
