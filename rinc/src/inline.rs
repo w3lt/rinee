@@ -71,7 +71,20 @@ pub(crate) fn lines(src: &str, lines: &[(Span, usize)], out: &mut Out) -> Vec<In
 /// `)` closing it, or `end`, the end of its line: its inlines, and where
 /// the `)` is.
 pub(crate) fn format(src: &str, open: usize, end: usize, out: &mut Out) -> (Vec<Inline>, Option<usize>) {
-    let mut p = Parser::new(src, open + 1..end, true, out);
+    enclosed(src, open, end, true, out)
+}
+
+/// The Rin text of a `@title(…)` whose `(` is at `open` of `src`, read as
+/// any text is, to the `)` closing it, or `end`, the end of its line: its
+/// inlines, and where the `)` is.
+pub(crate) fn title(src: &str, open: usize, end: usize, out: &mut Out) -> (Vec<Inline>, Option<usize>) {
+    enclosed(src, open, end, false, out)
+}
+
+/// The Rin text in the `(…)` whose `(` is at `open` of `src`, to the `)`
+/// closing it, or `end`; a `@format(…)`'s when `formatted`.
+fn enclosed(src: &str, open: usize, end: usize, formatted: bool, out: &mut Out) -> (Vec<Inline>, Option<usize>) {
+    let mut p = Parser::new(src, open + 1..end, formatted, out);
     p.close_paren = true;
     let close = p.run();
     let inlines = p.finish();
@@ -263,7 +276,7 @@ struct Parser<'a, 'o> {
     scopes_from: usize,
     /// Whether the text is a `@format(…)`'s.
     formatted: bool,
-    /// Whether a `)` ends the text: a `@format(…)`'s.
+    /// Whether a `)` ends the text: a `@format(…)`'s or a `@title(…)`'s.
     close_paren: bool,
     /// Whether a `\` ending the text breaks the line.
     breaks: bool,

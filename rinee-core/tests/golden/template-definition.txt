@@ -1,9 +1,9 @@
 number @0: "Definition 1"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-view @0..19: <div class="b env definition on"><span class="chead untitled" data-name="Definition"><span class="mk" data-o="0">::: definition</span></span><span data-o="14">
-</span><span class="mk" data-o="15">
-:::</span></div>
+view @0..35: <div class="b env definition on"><span class="chead untitled" data-name="Definition"><span class="mk" data-o="0">@callout(definition)</span></span><span data-o="20">
+</span><span class="mk" data-o="21">
+@end(callout)</span></div>
 pdf Document {
     title: None,
     subtitle: None,

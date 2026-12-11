@@ -77,13 +77,19 @@ fn commands_in_strings_before_the_caret_are_not_open() {
 
 #[test]
 fn block_commands_at_a_line_start_and_sources_only_first() {
-    assert_eq!(offered("@‸").unwrap(), ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@code", "@references"]);
+    assert_eq!(
+        offered("@‸").unwrap(),
+        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@code", "@callout", "@references"]
+    );
     assert_eq!(offered("---\ntitle: T\n---\n@s‸").unwrap(), ["@source", "@references"]);
     assert_eq!(
         offered("@source(k, type=book, title=\"T\")\n@‸").unwrap(),
-        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@code", "@references"]
+        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@code", "@callout", "@references"]
     );
-    assert_eq!(offered("Text\n\n@‸").unwrap(), ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@references"]);
+    assert_eq!(
+        offered("Text\n\n@‸").unwrap(),
+        ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@callout", "@references"]
+    );
     assert_eq!(accept("@im‸", "@img"), "@img(‸)");
     // A formula's opener takes nothing: the caret goes after it.
     assert_eq!(accept("@ma‸", "@math"), "@math()‸");
@@ -327,6 +333,35 @@ fn every_caret_of_random_texts_completes_consistently() {
     }
 }
 
+/// In a callout, a line's start offers what it does in the document, and
+/// the callout's closer too; first in it, its title.
+#[test]
+fn a_callouts_title_and_closer() {
+    let callout = "@callout(note)\n";
+    assert_eq!(
+        offered(&format!("{callout}@‸")).unwrap(),
+        ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@callout", "@title", "@references", "@end(callout)"]
+    );
+    assert_eq!(accept(&format!("{callout}@ti‸"), "@title"), format!("{callout}@title(‸)"));
+    assert_eq!(accept(&format!("{callout}Text\n@e‸"), "@end(callout)"), format!("{callout}Text\n@end(callout)‸"));
+    // After blank lines, a title; after a title or a block, none.
+    assert!(offered(&format!("{callout}\n\n@‸")).unwrap().contains(&"@title".to_owned()));
+    assert!(offered(&format!("{callout}@ti‸tle(T)")).unwrap().contains(&"@title".to_owned()));
+    for body in ["@title(T)\n@‸", "Text\n\n@‸", "@math()\nx\n@end(math)\n@‸"] {
+        let offered = offered(&format!("{callout}{body}\n@end(callout)")).unwrap();
+        assert!(!offered.contains(&"@title".to_owned()) && offered.contains(&"@end(callout)".to_owned()), "{body:?}");
+    }
+    // A callout in another, after its content, is first in itself.
+    assert!(offered(&format!("{callout}Text\n@callout(tip)\n@‸")).unwrap().contains(&"@title".to_owned()));
+    // Not within a line, nor in a title, nor after the callout.
+    assert_eq!(offered(&format!("{callout}Text @‸")).unwrap(), ["@ref", "@cite"]);
+    assert_eq!(offered(&format!("{callout}@title(See @‸)")).unwrap(), ["@ref", "@cite"]);
+    assert_eq!(
+        offered(&format!("{callout}@end(callout)\n@‸")).unwrap(),
+        ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@callout", "@references"]
+    );
+}
+
 /// A chart's keys after its path, and its body's series, each a line,
 /// and its closer; a series' keys after its column, a pie taking none.
 #[test]
@@ -349,7 +384,7 @@ fn a_charts_keys_series_and_closer() {
     assert_eq!(offered(&format!("{chart}@bar(\"v\") @‸")).unwrap_or_default(), Vec::<String>::new());
     assert_eq!(
         offered(&format!("{chart}@end(chart)\n@‸")).unwrap(),
-        ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@references"]
+        ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@callout", "@references"]
     );
     assert_eq!(offered(&format!("{chart}@bar(\"v\", ‸")).unwrap(), ["label", "color"]);
     assert_eq!(offered(&format!("{chart}@line(\"v\", color=\"red\", ‸")).unwrap(), ["label"]);

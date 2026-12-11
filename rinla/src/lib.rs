@@ -2,7 +2,8 @@
 //! at a caret in an analyzed document: commands where they are valid, math
 //! names in formulas, a source's unused fields and its `type`s, a person's
 //! names, locators, labels, declared sources, anchors, an image's and a
-//! chart's keys, and a chart's series and closer. It reads rinc's
+//! chart's keys, a chart's series and closer, and a callout's title and
+//! closer. It reads rinc's
 //! own tables and semantics, so it offers only what Rin accepts there.
 //!
 //! [`complete`] is a pure function of an [`Analysis`] and a caret: rinla

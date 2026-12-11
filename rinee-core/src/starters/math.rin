@@ -6,20 +6,21 @@ date: 2026-01-01
 
 # Definitions {#sec-definitions}
 
-::: definition Convergence {#def-conv}
+@callout(definition) {#def-conv}
+@title(Convergence)
 A sequence $(a_n)$ converges to $L$ when for every $@epsilon > 0$ there is
 an $N$ with $@abs(a_n - L) < @epsilon$ for all $n > N$.
-:::
+@end(callout)
 
 # Results {#sec-results}
 
-::: theorem {#thm-main}
+@callout(theorem) {#thm-main}
 State the result here, as in @ref(def-conv).
-:::
+@end(callout)
 
-::: proof
+@callout(proof)
 Prove it, referring to equations such as @ref(eq-key).
-:::
+@end(callout)
 
 @math() {#eq-key}
 @sum_@(n=1)^@infinity 1/n^2 = @pi^2/6
@@ -27,6 +28,6 @@ Prove it, referring to equations such as @ref(eq-key).
 
 # Examples {#sec-examples}
 
-::: example
+@callout(example)
 Work through a case of @ref(thm-main).
-:::
+@end(callout)

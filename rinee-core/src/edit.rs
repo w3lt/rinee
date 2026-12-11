@@ -425,11 +425,12 @@ pub fn shift_heading(st: &State, up: bool) -> Option<Edit> {
 
 /// Takes the markers off every styled text and code span the selection
 /// touches (or the caret is inside), keeping links, formulas and the like.
-/// Code whose text would turn into markup without its backticks stays.
+/// Code whose text would turn into markup without its backticks stays: in
+/// a callout's title, a `)` too, which would end it.
 pub fn clear_formatting(st: &State) -> Edit {
     let mut buf = Scratch::new(st);
     let doc = st.analysis().document();
-    fn visit(inlines: &[Inline], r: &Range<usize>, cuts: &mut Vec<Range<usize>>) {
+    fn visit(inlines: &[Inline], r: &Range<usize>, in_title: bool, cuts: &mut Vec<Range<usize>>) {
         for i in inlines {
             let touched = if r.is_empty() {
                 i.span.start < r.start && r.start < i.span.end
@@ -441,7 +442,8 @@ pub fn clear_formatting(st: &State) -> Edit {
             }
             match &i.kind {
                 InlineKind::Code { code, content } => {
-                    if !code.contains(['*', '_', '~', '^', '=', '[', '{', '\\', '$', '<', '@', '#', '`']) {
+                    let markup = code.contains(['*', '_', '~', '^', '=', '[', '{', '\\', '$', '<', '@', '#', '`']);
+                    if !markup && !(in_title && code.contains(')')) {
                         cuts.push(i.span.start..content.start);
                         cuts.push(content.end..i.span.end);
                     }
@@ -460,17 +462,26 @@ pub fn clear_formatting(st: &State) -> Edit {
                         }
                         _ => cuts.push(i.span.clone()),
                     }
-                    visit(c, r, cuts);
+                    visit(c, r, in_title, cuts);
                 }
-                InlineKind::Link { children, .. } => visit(children, r, cuts),
+                InlineKind::Link { children, .. } => visit(children, r, in_title, cuts),
                 _ => {}
             }
         }
     }
     let sel = buf.selection();
     let r = sel.range();
+    let mut titles = Vec::new();
+    each_block(&doc.blocks, &mut |b| {
+        if let BlockKind::Container { title: Some(t), .. } = &b.kind {
+            titles.push(t.span.clone());
+        }
+    });
     let mut cuts = Vec::new();
-    each_inlines(&doc.blocks, &mut |inlines| visit(inlines, &r, &mut cuts));
+    each_inlines(&doc.blocks, &mut |inlines| {
+        let in_title = inlines.first().is_some_and(|i| titles.iter().any(|t| t.contains(&i.span.start)));
+        visit(inlines, &r, in_title, &mut cuts)
+    });
     cuts.retain(|c| !c.is_empty());
     if cuts.is_empty() {
         return buf.edit(st);
@@ -863,14 +874,13 @@ pub fn delete_pair(st: &State) -> Option<Edit> {
 }
 
 /// Enter at the end of a line opening a code block, a formula or a
-/// container of a known kind, when the closer missing is one of its kind:
-/// a line for its content, with the caret, and its closer: the opener
-/// again, or for a command block's `@name(…)`, `@end(name)`. Before the
-/// `)` of a `@code(…)`, as after it. `None` elsewhere.
+/// callout of a known kind, when the closer missing is one of its kind: a
+/// line for its content, with the caret, and its closer, `@end(name)` for
+/// its `@name(…)`. Before the `)` of a `@code(…)`, as after it. `None`
+/// elsewhere.
 ///
-/// The block left open need not be the one opened there: a container
-/// opened above another holds it, and is left open. A command block's
-/// opener closes nothing, so a code block or formula opened above another
+/// The block left open need not be the one opened there: a command
+/// block's opener closes nothing, so one opened above another of its kind
 /// holds that one's opener, to its closer, and is closed. A closed block
 /// holding more is left as it is.
 pub fn close_block(st: &State) -> Option<Edit> {
@@ -901,9 +911,8 @@ pub fn close_block(st: &State) -> Option<Edit> {
     if !known || !missing || !empty_or_open {
         return None;
     }
-    // A command block's opener is `@name`, and its closer `@end(name)`.
-    let opener = &src[opened.open.clone()];
-    let closer = opener.strip_prefix('@').map_or_else(|| opener.to_owned(), |name| format!("@end({name})"));
+    // Its opener is `@name`, and its closer `@end(name)`.
+    let closer = format!("@end({})", &src[opened.open.start + 1..opened.open.end]);
     let mut buf = Scratch::new(st);
     let closed = format!("\n\n{closer}");
     buf.replace_with_selection(caret..le, &closed, Selection::caret(caret + 1), EditKind::Other);
@@ -1224,7 +1233,9 @@ pub(crate) fn each_inlines<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a [Inlin
             BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => f(i),
             BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => each_inlines(bs, f),
             BlockKind::Container { title, blocks: bs, .. } => {
-                f(title);
+                if let Some(title) = title {
+                    f(&title.content);
+                }
                 each_inlines(bs, f);
             }
             BlockKind::List(l) => l.items.iter().for_each(|it| each_inlines(&it.blocks, f)),
@@ -2042,11 +2053,11 @@ mod tests {
         assert_eq!(
             at("text
 
-::: note
+@callout(note)
 @code(c‸)
 x
 @end(code)
-:::")
+@end(callout)")
             .as_deref(),
             Some("c")
         );
@@ -2139,20 +2150,34 @@ x
     fn enter_after_an_opener_left_open_adds_its_closer() {
         assert_eq!(enter_closing("@math()‸"), "@math()\n|\n@end(math)");
         assert_eq!(enter_closing("@math() {#eq}‸"), "@math() {#eq}\n|\n@end(math)");
-        assert_eq!(enter_closing("::: note Title {#nt-a}‸\n\nAfter."), "::: note Title {#nt-a}\n|\n:::\n\nAfter.");
+        assert_eq!(
+            enter_closing("@callout(note) {#nt-a}‸\n\nAfter."),
+            "@callout(note) {#nt-a}\n|\n@end(callout)\n\nAfter."
+        );
         assert_eq!(enter_closing("@code(rust)‸"), "@code(rust)\n|\n@end(code)");
         // Before the `)` its `(` added, as after it.
         assert_eq!(enter_closing("@code(rust‸)"), "@code(rust)\n|\n@end(code)");
         assert_eq!(enter_closing("@code(‸)  "), "@code()\n|\n@end(code)");
-        assert_eq!(enter_closing("::: note\n@code()‸\n:::"), "::: note\n@code()\n|\n@end(code)\n:::");
+        assert_eq!(
+            enter_closing("@callout(note)\n@code()‸\n@end(callout)"),
+            "@callout(note)\n@code()\n|\n@end(code)\n@end(callout)"
+        );
         // Spaces ending the line go.
         assert_eq!(enter_closing("@math()‸  "), "@math()\n|\n@end(math)");
-        // In a container, a container nests in it, and its formula too.
-        assert_eq!(enter_closing("::: theorem\n::: proof‸\n:::"), "::: theorem\n::: proof\n|\n:::\n:::");
-        assert_eq!(enter_closing("::: tip\n@math()‸\n:::"), "::: tip\n@math()\n|\n@end(math)\n:::");
-        // Above a container of its kind, it holds that one: it is closed
-        // before it.
-        assert_eq!(enter_closing("::: tip‸\n\n::: tip\nx\n:::"), "::: tip\n|\n:::\n\n::: tip\nx\n:::");
+        // In a callout, a callout nests in it, and its formula too.
+        assert_eq!(
+            enter_closing("@callout(theorem)\n@callout(proof)‸\n@end(callout)"),
+            "@callout(theorem)\n@callout(proof)\n|\n@end(callout)\n@end(callout)"
+        );
+        assert_eq!(
+            enter_closing("@callout(tip)\n@math()‸\n@end(callout)"),
+            "@callout(tip)\n@math()\n|\n@end(math)\n@end(callout)"
+        );
+        // Above a callout, it holds that one: it is closed before it.
+        assert_eq!(
+            enter_closing("@callout(note)‸\n@callout(tip)\nx\n@end(callout)"),
+            "@callout(note)\n|\n@end(callout)\n@callout(tip)\nx\n@end(callout)"
+        );
         // One undo step.
         let undone = run("@math()‸", |b| {
             b.op(close_block);
@@ -2170,19 +2195,19 @@ x
         };
         // Its own closer, after it.
         assert!(!closes("@math()‸\nx\n@end(math)"));
-        assert!(!closes("::: note‸\nx\n:::"));
+        assert!(!closes("@callout(note)‸\nx\n@end(callout)"));
         assert!(!closes("@code(rust)‸\nx\n@end(code)"));
         // Above a code block, it holds that block's opener, to its closer.
         assert!(!closes("@code(rust)‸\n\n@code(py)\nx\n@end(code)"));
         // Not inside the opener's parentheses but at their end.
         assert!(!closes("@code(ru‸st)"));
         assert!(!closes("@code(rust‸) x"));
-        // Not an opener: an unknown or unnamed container, math in a line,
+        // Not an opener: a callout of an unknown kind or none, math in a line,
         // `$$`, which opens no block, a marker not at the margin, the caret
         // before the line's end, or arguments left open.
         let not_openers = [
-            "::: nope‸",
-            ":::‸",
+            "@callout(nope)‸",
+            "@callout()‸",
             "$x$‸",
             "$$‸",
             "Text @math()‸",
@@ -2191,21 +2216,21 @@ x
             "- @math()‸",
             "@math(‸",
             "@math‸()",
-            "::: note Ti‸tle",
+            "@callout(no‸te)",
         ];
         for t in not_openers {
             assert!(!closes(t), "{t:?}");
         }
         // In code, `@math()` is code.
         assert!(!closes("@code()\n@math()‸"));
-        // Only a formula and code are closed among command blocks.
+        // A chart isn't closed.
         assert!(!closes("@chart(\"a.csv\", x=\"m\")‸"));
         // A block closed with content stays as it is, when another of its
         // kind is left open.
         assert!(!closes("@code(py)‸\nx\n@end(code)\n\n@code()\ny"));
-        assert!(!closes("::: note\n::: tip‸\nx\n:::"));
-        // The closer missing is the code block's, not the container's.
-        assert!(!closes("::: note‸\n@code()\ncode\n:::"));
+        assert!(!closes("@callout(note)\n@callout(tip)‸\nx\n@end(callout)"));
+        // The closer missing is the code block's, not the callout's.
+        assert!(!closes("@callout(note)‸\n@code()\ncode\n@end(callout)"));
         // A selection is replaced as Enter does.
         assert!(!closes("[@math()]"));
     }
@@ -2522,6 +2547,16 @@ x
         // Code loses its backticks unless its text is markup.
         assert_eq!(clear("run `l‸s` or `*x*`"), "run l|s or `*x*`");
         assert_eq!(clear("`*x*‸`"), "`*x*|`");
+        // In a callout's title, code holding a `)`, which would end it, too.
+        assert_eq!(
+            clear("@callout(note)\n@title(`f(x‸)` and `g`)\n@end(callout)"),
+            "@callout(note)\n@title(`f(x|)` and `g`)\n@end(callout)"
+        );
+        assert_eq!(
+            clear("@callout(note)\n@title(`f(x)` and `g‸`)\n@end(callout)"),
+            "@callout(note)\n@title(`f(x)` and g|)\n@end(callout)"
+        );
+        assert_eq!(clear("text `f(x‸)`"), "text f(x|)");
         assert_eq!(clear("plain ‸text"), "plain |text");
     }
 

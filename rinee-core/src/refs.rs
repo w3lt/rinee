@@ -113,9 +113,10 @@ mod tests {
     const DOC: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n## Sub {#sec-sub}\n\n# Next {#sec-next}\n\n\
         | a |\n|---|\n| 1 |\n\n| b |\n|---|\n| 2 |\n: T {#tbl-a}\n\n\
         @img(\"x.png\", caption=\"Cap\") {#fig-a}\n\n@math() {#eq-a}\nx\n@end(math)\n\n@math()\ny\n@end(math)\n\n@math() {#eq-b}\nz\n@end(math)\n\n\
-        ::: theorem {#thm-a}\nT.\n:::\n\n::: lemma {#lem-a}\nL.\n:::\n\n\
-        ::: theorem {#thm-b}\n@math() {#eq-c}\nw\n@end(math)\n:::\n\n::: note {#n}\nx\n:::\n\n::: proof {#p}\ny\n:::\n\n\
-        ::: tip\n@img(\"y.png\") {#fig-b}\n:::\n";
+        @callout(theorem) {#thm-a}\nT.\n@end(callout)\n\n@callout(lemma) {#lem-a}\nL.\n@end(callout)\n\n\
+        @callout(theorem) {#thm-b}\n@math() {#eq-c}\nw\n@end(math)\n@end(callout)\n\n\
+        @callout(note) {#n}\nx\n@end(callout)\n\n@callout(proof) {#p}\ny\n@end(callout)\n\n\
+        @callout(tip)\n@img(\"y.png\") {#fig-b}\n@end(callout)\n";
 
     #[test]
     fn numbers_like_the_pdf() {
@@ -136,7 +137,7 @@ mod tests {
 
     #[test]
     fn numbers_blocks_where_they_stand() {
-        let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n@math() {#e}\nx\n@end(math)\n\n@math()\ny\n@end(math)\n\n::: lemma\nL.\n:::\n\n@img(\"f.png\")\n";
+        let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n@math() {#e}\nx\n@end(math)\n\n@math()\ny\n@end(math)\n\n@callout(lemma)\nL.\n@end(callout)\n\n@img(\"f.png\")\n";
         let blocks: Vec<String> = numbering(&rinc::analyze(src)).blocks.into_values().collect();
         assert_eq!(blocks, ["1", "1.1", "Table 1", "(1)", "Lemma 1", "Figure 1"]);
         let plain = numbering(&rinc::analyze("---\nnumbering: no\n---\n# A\n"));

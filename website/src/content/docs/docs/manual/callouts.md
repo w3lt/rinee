@@ -5,8 +5,13 @@ sidebar:
   order: 10
 ---
 
-A block between `::: kind` and `:::` sets its content apart: as a callout,
-or as a theorem-like environment. The kind may be followed by a title.
+A block between `@callout(kind)` and `@end(callout)`, each on a line of its
+own, sets its content apart: as a callout, or as a theorem-like
+environment. Its title, if it has one, is `@title(…)` on the line after the
+opener: text on one line, with its styles, formulas and references. The
+first `)` outside a formula, code, a command or a link's address ends it;
+write `\)` for one in the title's text, a link's text included:
+`@title(Results (draft\))`.
 
 ## Callouts
 
@@ -14,17 +19,18 @@ or as a theorem-like environment. The kind may be followed by a title.
 each in its own color, with an optional title.
 
 ```rin
-::: note
+@callout(note)
 The timings were taken on a laptop running on battery.
-:::
+@end(callout)
 
-::: tip Recommendation
+@callout(tip)
+@title(Recommendation)
 Run each task five times and keep the median.
-:::
+@end(callout)
 
-::: warning
+@callout(warning)
 Results from the first run are slower: caches are cold.
-:::
+@end(callout)
 ```
 
 Callouts aren't numbered, so they can't take a label.
@@ -33,24 +39,26 @@ Callouts aren't numbered, so they can't take a label.
 
 `theorem`, `lemma`, `definition`, `example` and `proof` are the environments
 of mathematical writing. All but proofs are numbered, and take a
-[label](../references/) after their title, or after the kind when they
-have none.
+[label](../references/) after their opener: `@callout(theorem) {#thm-conv}`.
 
 ```rin
-::: definition Geometric series {#def-geom}
+@callout(definition) {#def-geom}
+@title(Geometric series)
 A series whose terms have a constant ratio $r$.
-:::
+@end(callout)
 
-::: theorem {#thm-conv}
+@callout(theorem) {#thm-conv}
 The series of @ref(def-geom) converges when $@abs(r) < 1$.
-:::
+@end(callout)
 
-::: proof
+@callout(proof)
+@title(Proof of @ref(thm-conv))
 Its partial sums are $@(1 - r^@(n+1))/@(1 - r)$.
-:::
+@end(callout)
 
 By @ref(thm-conv), the sum is $1/@(1 - r)$.
 ```
 
-They hold any blocks: paragraphs, lists, formulas, tables. **Insert ›
+They hold any blocks: paragraphs, lists, formulas, tables, other callouts.
+A `@title(…)` after the content, or a second one, is an error. **Insert ›
 Callout** and **Insert › Environment** add each, with the caret inside.

@@ -3,15 +3,14 @@
 //!
 //! The document is the root scope. Every construct between a pair of Rin's
 //! delimiters is a scope, an unclosed one included: code, math, a
-//! container, a command's arguments (a figure's too), a string, a style,
+//! callout, a command's arguments (a figure's too), a string, a style,
 //! a link's text and its destination, a formula's brackets. Structure (paragraphs, list
 //! items, quotes, table cells) is not.
 //!
 //! - **Isolation.** A scope's grammar reads its content; the scope around
 //!   it hands over at the opener and goes on after the scope ends, without
 //!   reading what it holds. A scope's delimiters, and the metadata written
-//!   with them (a container's kind and title, a label), belong to the
-//!   scope around it.
+//!   with them (a label), belong to the scope around it.
 //! - **Boundaries.** An inline scope ends at its closer or at the end of
 //!   its line; a block scope at its closer or at the end of the document.
 //!   A scope that isn't closed runs to that boundary (an inline one past
@@ -92,8 +91,10 @@ pub enum ScopeKind {
     CodeBlock,
     /// `@math()` … `@end(math)`: a math block's body.
     MathBlock,
-    /// `::: kind Title` … `:::`.
+    /// `@callout(kind)` … `@end(callout)`: a callout's blocks.
     Container,
+    /// `@title(…)` in a callout: its title, Rin text.
+    Title,
     /// `@source(…)`.
     Source,
     /// `@img(…)`: a figure's arguments.
@@ -204,7 +205,7 @@ pub enum Grammar {
 }
 
 impl ScopeKind {
-    pub const ALL: [ScopeKind; 33] = {
+    pub const ALL: [ScopeKind; 34] = {
         use ScopeKind::*;
         [
             Root,
@@ -212,6 +213,7 @@ impl ScopeKind {
             CodeBlock,
             MathBlock,
             Container,
+            Title,
             Source,
             Figure,
             References,
@@ -249,7 +251,7 @@ impl ScopeKind {
             Root => Class::Root,
             FrontMatter | CodeBlock | MathBlock | Container | Source | Figure | BlockArguments | Chart | Series
             | List | Call | MathBrackets | MathGroup | MathArguments => Class::Block,
-            References | Citation | Reference | String | Format | Code | Math | Emphasis | Strong | Strike
+            Title | References | Citation | Reference | String | Format | Code | Math | Emphasis | Strong | Strike
             | Highlight | Subscript | Superscript | Color | LinkText | Destination | Autolink | MathText => {
                 Class::Inline
             }
@@ -261,8 +263,10 @@ impl ScopeKind {
         use ScopeKind::*;
         Some(match self {
             Root => return None,
-            CodeBlock | MathBlock | Container | Source | Figure | References | BlockArguments | Chart | Series
-            | Citation | Reference | String | List | Call | Format | Code | Math | MathText => Recognition::Eager,
+            CodeBlock | MathBlock | Container | Title | Source | Figure | References | BlockArguments | Chart
+            | Series | Citation | Reference | String | List | Call | Format | Code | Math | MathText => {
+                Recognition::Eager
+            }
             FrontMatter | Destination | Autolink => Recognition::Lookahead,
             Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color | LinkText | MathBrackets
             | MathGroup | MathArguments => Recognition::Paired,
@@ -273,7 +277,7 @@ impl ScopeKind {
         use ScopeKind::*;
         match self {
             Root | Container => Grammar::Blocks,
-            Format | Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color | LinkText => {
+            Title | Format | Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color | LinkText => {
                 Grammar::Text
             }
             CodeBlock | Code | String | MathText => Grammar::Literal,
@@ -313,11 +317,12 @@ impl ScopeKind {
         );
         let in_math = matches!(child, MathText | MathBrackets | MathGroup | MathArguments);
         let in_arguments = matches!(child, String | List | Call | Format);
-        let blocks = matches!(child, CodeBlock | Container | Source | Figure | References);
-        let command_block = matches!(child, BlockArguments | MathBlock | Chart);
+        let blocks = matches!(child, CodeBlock | Source | Figure | References);
+        let command_block = matches!(child, BlockArguments | MathBlock | Chart | Container);
         match self {
             Root => in_text || blocks || command_block || matches!(child, FrontMatter),
-            Container => in_text || blocks || command_block,
+            Container => in_text || blocks || command_block || matches!(child, Title),
+            Title => in_text,
             Chart => matches!(child, Series),
             Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color => in_text,
             // Links hold no links.
@@ -588,19 +593,37 @@ mod tests {
             scopes("@math()\n(a\n= b)\n@end(math)"),
             [(BlockArguments, "", true), (MathBlock, "(a\n= b)", true), (MathBrackets, "a\n= b", true)]
         );
-        assert_eq!(scopes("::: note *T*\nx\n:::"), [(Emphasis, "T", true), (Container, "x", true)]);
+        assert_eq!(
+            scopes("@callout(note)\n@title(*T*)\nx\n@end(callout)"),
+            [
+                (BlockArguments, "note", true),
+                (Container, "@title(*T*)\nx", true),
+                (Title, "*T*", true),
+                (Emphasis, "T", true)
+            ]
+        );
         assert_eq!(scopes("---\na: b\n---\n"), [(FrontMatter, "a: b", true)]);
     }
 
     #[test]
     fn a_child_left_open_keeps_its_parent_open() {
         assert_eq!(
-            scopes("::: note\n@code()\n:::\nx"),
-            [(Container, "@code()\n:::\nx", false), (BlockArguments, "", true), (CodeBlock, ":::\nx", false)]
+            scopes("@callout(note)\n@code()\n@end(callout)\nx"),
+            [
+                (BlockArguments, "note", true),
+                (Container, "@code()\n@end(callout)\nx", false),
+                (BlockArguments, "", true),
+                (CodeBlock, "@end(callout)\nx", false)
+            ]
         );
         assert_eq!(
-            scopes("::: note\n@code()\n:::\n@end(code)\n:::"),
-            [(Container, "@code()\n:::\n@end(code)", true), (BlockArguments, "", true), (CodeBlock, ":::", true)]
+            scopes("@callout(note)\n@code()\n@end(callout)\n@end(code)\n@end(callout)"),
+            [
+                (BlockArguments, "note", true),
+                (Container, "@code()\n@end(callout)\n@end(code)", true),
+                (BlockArguments, "", true),
+                (CodeBlock, "@end(callout)", true)
+            ]
         );
     }
 
@@ -655,7 +678,7 @@ mod tests {
         assert_eq!(at_carets("@code(rust)‸\n‸"), [Root, CodeBlock]);
         assert_eq!(at_carets("@code()\n‸x‸\n‸@end(code)‸"), [CodeBlock, CodeBlock, Root, Root]);
         assert_eq!(at_carets("@code()\n‸@end(code)"), [Root]);
-        assert_eq!(at_carets("::: note ‸*T*\n‸x\n:::"), [Root, Container]);
+        assert_eq!(at_carets("@callout(note)‸\n@title(‸*T*)‸\n‸x\n@end(callout)"), [Root, Title, Container, Container]);
         assert_eq!(at_carets("*a ‸`b‸`*"), [Emphasis, Code]);
         // A scope left open takes the rest of its line, spaces and all.
         assert_eq!(at_carets("@cite(a, ‸\n‸"), [Citation, Root]);
@@ -689,7 +712,10 @@ mod tests {
                 BlockKind::MathBlock { content, .. } => out.push((MathBlock, s, Some(content.clone()))),
                 BlockKind::Container { title, blocks: inner, .. } => {
                     out.push((Container, s, None));
-                    inline_nodes(title, out);
+                    if let Some(t) = title {
+                        out.push((Title, t.span.clone(), None));
+                        inline_nodes(&t.content, out);
+                    }
                     block_nodes(inner, out);
                 }
                 BlockKind::Quote(inner) | BlockKind::FootnoteDef { blocks: inner, .. } => block_nodes(inner, out),
@@ -830,7 +856,7 @@ mod tests {
         for (id, s) in table.iter().enumerate() {
             let makes_node = match s.kind {
                 CodeBlock | MathBlock | Container | Source | Figure => !unread(id),
-                Code | Math | Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color => {
+                Title | Code | Math | Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color => {
                     !s.is_unclosed() && !unread(id)
                 }
                 _ => false,
@@ -860,16 +886,18 @@ mod tests {
         for src in [
             "a *b `c` d* $e$ @ref(f) {red}g{/} ~h~ ^i^ ==j== ~~k~~ **l**",
             "[t](u \"v\") ![i *j*](k) <https://l> @cite(m, page=\"1\"; n)",
-            "@img(\"p.png\", caption=@format(A *b* $c$), width=\"5cm\") {#fig}\n\n::: note\n@img(\"q.png\",\n  caption=\"Q\")\n:::",
+            "@img(\"p.png\", caption=@format(A *b* $c$), width=\"5cm\") {#fig}\n\n@callout(note)\n@img(\"q.png\",\n  caption=\"Q\")\n@end(callout)",
             "@img(\"p.png\", caption=\"P\"\n\nleft open",
             // Arguments dropped: what they hold makes no nodes.
             "@img(\"p.png\", caption=@format(*a*), caption=@format(*b*), alt=@format(`c`)) @cite(m, page=@format(*d*))",
             "@source(s, title=@format(*a*), title=@format(*b*), nope=[@format($c$)])",
             "@source(k, type=book, title=@format(A *b* $c$), authors=[@person(given=\"A\")])\n\nText.",
-            "::: theorem T *x* {#thm}\n@code(rust)\ncode\n@end(code)\n@math() {#eq}\n(a\n= b)\n@end(math)\n:::\n",
+            "@callout(theorem) {#thm}\n@title(T *x*)\n@code(rust)\ncode\n@end(code)\n@math() {#eq}\n(a\n= b)\n@end(math)\n@end(callout)\n",
+            // A title left open, or out of place: what it holds makes no nodes.
+            "@callout(note)\n@title(*a* `b\nc\n@title(*d*)\n@end(callout)",
             "| `a|b` | $c$ |\n|---|---|\n| *d* | e |\n: Cap *f* {#tbl}",
             "> *q* `r`\n> s\n\n- *t*\n- [x] u\n\nTerm\n: *def*\n\n[^n]: *note*",
-            "`open *x*\n$open\n*a `b* c`\n::: note\n@code()\n:::",
+            "`open *x*\n$open\n*a `b* c`\n@callout(note)\n@code()\n@end(callout)",
         ] {
             agree(src);
         }
@@ -927,9 +955,11 @@ mod tests {
             "\n@math()\n",
             "\n@math() {#e}\n",
             "\n@end(math)\n",
-            "\n::: note T\n",
-            "\n::: x\n",
-            "\n:::\n",
+            "\n@callout(note)\n",
+            "\n@callout(x) {#c}\n",
+            "\n@title(T *u*)\n",
+            "\n@title(",
+            "\n@end(callout)\n",
             "\n---\n",
             "\n# ",
             "\n- ",

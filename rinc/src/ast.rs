@@ -99,11 +99,12 @@ pub enum BlockKind {
     /// Terms, each on a line of its own, and their `: ` definitions.
     DefList(Vec<DefItem>),
     Table(Table),
-    /// `::: kind Title {#label}` … `:::`.
+    /// `@callout(kind) {#label}`, its `@title(…)`, its blocks, then
+    /// `@end(callout)`.
     Container {
-        /// `None` when the word after `:::` names no kind, an error.
+        /// `None` when its kind is no kind of callout, an error.
         kind: Option<ContainerKind>,
-        title: Vec<Inline>,
+        title: Option<Title>,
         label: Option<String>,
         blocks: Vec<Block>,
     },
@@ -122,6 +123,15 @@ pub enum BlockKind {
     /// `@references()` on a line of its own: where the cited sources are
     /// listed.
     References,
+}
+
+/// `@title(text)`, on a line of its own: the title of the block holding
+/// it, as Rin text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Title {
+    pub content: Vec<Inline>,
+    /// From its `@` to its `)`.
+    pub span: Span,
 }
 
 /// An image, as a numbered figure: `@img("path", caption=…, width="…",
@@ -448,7 +458,7 @@ impl ContainerKind {
         Self::Example,
     ];
 
-    /// As written after `:::`.
+    /// As written in `@callout(…)`.
     pub fn name(self) -> &'static str {
         match self {
             Self::Note => "note",
@@ -597,9 +607,9 @@ pub fn each_inline<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Inline)) {
         }
     }
     each_block(blocks, &mut |b| match &b.kind {
-        BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } | BlockKind::Container { title: i, .. } => {
-            each(i, f)
-        }
+        BlockKind::Paragraph(i)
+        | BlockKind::Heading { content: i, .. }
+        | BlockKind::Container { title: Some(Title { content: i, .. }), .. } => each(i, f),
         BlockKind::Figure(fig) => each(fig.caption_inlines(), f),
         BlockKind::Chart(chart) => each(chart.caption_inlines(), f),
         BlockKind::Table(t) => {

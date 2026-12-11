@@ -33,6 +33,8 @@ pub enum Syntax {
     Figure,
     /// Nothing: `()`.
     Nothing,
+    /// A kind, one word: `(note)`.
+    Kind,
     /// `key=value`s: `(given="Ada", family="Lovelace")`.
     Keyed,
     /// One string: `("Royal Society")`.
@@ -144,6 +146,22 @@ pub const COMMANDS: &[Command] = &[
         summary: "code, taken as written, highlighted in its language",
     },
     Command {
+        name: "callout",
+        place: Place::Block,
+        syntax: Syntax::Kind,
+        usage: "@callout(note)",
+        placement: "start a line with it, where the box goes, and end it with `@end(callout)`",
+        summary: "a callout or a math environment, holding blocks",
+    },
+    Command {
+        name: "title",
+        place: Place::Body("callout"),
+        syntax: Syntax::Text,
+        usage: "@title(text)",
+        placement: "write it on a line of its own, first in a callout",
+        summary: "the callout's title",
+    },
+    Command {
         name: "end",
         place: Place::Line,
         syntax: Syntax::Label,
@@ -243,6 +261,7 @@ mod tests {
                 Place::Line if c.name == "end" => block_with("chart", "@bar(\"column\")"),
                 Place::Line => c.usage.to_owned(),
                 Place::Block if c.name == "math" => block_with(c.name, "x^2"),
+                Place::Block if c.name == "callout" => block_with(c.name, "Text."),
                 Place::Block => block_with(c.name, "@bar(\"column\")"),
                 Place::Body(block) => block_with(block, c.usage),
                 Place::Field => {
@@ -267,6 +286,8 @@ mod tests {
                 (Place::Block, BlockKind::MathBlock { .. }) => Some(Syntax::Nothing),
                 (Place::Block, BlockKind::Chart(_)) => Some(Syntax::Chart),
                 (Place::Block, BlockKind::CodeBlock { .. }) => Some(Syntax::Language),
+                (Place::Block, BlockKind::Container { kind: Some(_), title: None, .. }) => Some(Syntax::Kind),
+                (Place::Body("callout"), BlockKind::Container { title: Some(_), .. }) => Some(Syntax::Text),
                 (Place::Body(_), BlockKind::Chart(chart)) => {
                     chart.series.iter().any(|s| s.kind.name() == c.name).then_some(Syntax::Series)
                 }

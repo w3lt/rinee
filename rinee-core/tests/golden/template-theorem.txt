@@ -1,9 +1,9 @@
 number @0: "Theorem 1"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-view @0..16: <div class="b env theorem on"><span class="chead untitled" data-name="Theorem"><span class="mk" data-o="0">::: theorem</span></span><span data-o="11">
-</span><span class="mk" data-o="12">
-:::</span></div>
+view @0..32: <div class="b env theorem on"><span class="chead untitled" data-name="Theorem"><span class="mk" data-o="0">@callout(theorem)</span></span><span data-o="17">
+</span><span class="mk" data-o="18">
+@end(callout)</span></div>
 pdf Document {
     title: None,
     subtitle: None,

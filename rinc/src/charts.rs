@@ -415,15 +415,17 @@ mod tests {
 
     #[test]
     fn a_body_holds_series_only_and_opens_nothing() {
-        let src = "::: note\n@chart(\"a.csv\", x=\"m\")\n@bar(\"v\")\n:::\n@code()\n@chart(\"b.csv\", x=\"m\")\nText\n@end(chart)\n:::";
+        let src = "@callout(note)\n@chart(\"a.csv\", x=\"m\")\n@bar(\"v\")\n@end(callout)\n@code()\n@chart(\"b.csv\", x=\"m\")\n\
+                   Text\n@end(chart)\n@end(callout)";
         let a = crate::analyze(src);
         let BlockKind::Container { blocks, .. } = &a.document().blocks[0].kind else { panic!() };
         assert!(matches!(blocks[..], [crate::ast::Block { kind: BlockKind::Chart(_), .. }]), "{blocks:?}");
         let messages: Vec<_> = a.diagnostics().iter().map(|d| (d.message.as_str(), &src[d.span.clone()])).collect();
         let stray = "a chart holds its series, one a line";
+        let closer = "`@end(callout)` doesn't close this `@chart(…)`";
         assert_eq!(
             messages,
-            [(stray, ":::"), (stray, "@code()"), (stray, "@chart(\"b.csv\", x=\"m\")"), (stray, "Text")]
+            [(closer, "@end(callout)"), (stray, "@code()"), (stray, "@chart(\"b.csv\", x=\"m\")"), (stray, "Text")]
         );
         crate::scope::check(src, a.scopes()).unwrap();
     }

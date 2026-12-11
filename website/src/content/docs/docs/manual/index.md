@@ -42,13 +42,14 @@ Our add-in was {green}**fastest**{/} on 4 of 5 tasks (@ref(tbl-speed)).
 | Other | 2.8s  | 1.4s  |
 : Task time in seconds {#tbl-speed}
 
-::: theorem Convergence {#thm-conv}
+@callout(theorem) {#thm-conv}
+@title(Convergence)
 If $@abs(r) < 1$ then
 
 @math() {#eq-geom}
 @sum_@(n=0)^@infinity r^n = 1/@(1 - r)
 @end(math)
-:::
+@end(callout)
 
 By @ref(thm-conv) and @ref(eq-geom), the series converges.
 ```
@@ -56,7 +57,7 @@ By @ref(thm-conv) and @ref(eq-geom), the series converges.
 ## Blocks and lines
 
 A block (a heading, a list, a table, a formula) starts at the start of a
-line. Blocks don't nest, except in a `:::` block: a list item, a definition,
+line. Blocks don't nest, except in a callout: a list item, a definition,
 a footnote and a quote line are each one line of text. A line starting with
 a space continues a paragraph, and is an error anywhere else. A blank line
 ends a paragraph.

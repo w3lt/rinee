@@ -8,16 +8,16 @@ const TEMPLATES: &[(&str, &str)] = &[
     ("table", "| ‸Column‸ | Column |\n| ------ | ------ |\n| Cell   | Cell   |"),
     ("math", "@math()\n‸\n@end(math)"),
     ("code", "@code(‸)\n\n@end(code)"),
-    ("note", "::: note\n‸\n:::"),
-    ("tip", "::: tip\n‸\n:::"),
-    ("warning", "::: warning\n‸\n:::"),
-    ("important", "::: important\n‸\n:::"),
-    ("caution", "::: caution\n‸\n:::"),
-    ("theorem", "::: theorem\n‸\n:::"),
-    ("lemma", "::: lemma\n‸\n:::"),
-    ("definition", "::: definition\n‸\n:::"),
-    ("example", "::: example\n‸\n:::"),
-    ("proof", "::: proof\n‸\n:::"),
+    ("note", "@callout(note)\n‸\n@end(callout)"),
+    ("tip", "@callout(tip)\n‸\n@end(callout)"),
+    ("warning", "@callout(warning)\n‸\n@end(callout)"),
+    ("important", "@callout(important)\n‸\n@end(callout)"),
+    ("caution", "@callout(caution)\n‸\n@end(callout)"),
+    ("theorem", "@callout(theorem)\n‸\n@end(callout)"),
+    ("lemma", "@callout(lemma)\n‸\n@end(callout)"),
+    ("definition", "@callout(definition)\n‸\n@end(callout)"),
+    ("example", "@callout(example)\n‸\n@end(callout)"),
+    ("proof", "@callout(proof)\n‸\n@end(callout)"),
     ("rule", "---‸"),
 ];
 
@@ -69,8 +69,8 @@ mod tests {
         let (text, sel) = template("table").unwrap();
         assert_eq!(&text[sel], "Column");
         let (text, sel) = template("note").unwrap();
-        assert_eq!((sel.start, sel.end), (9, 9));
-        assert_eq!(&text[..sel.start], "::: note\n");
+        assert_eq!((sel.start, sel.end), (15, 15));
+        assert_eq!(&text[..sel.start], "@callout(note)\n");
         assert!(template("nope").is_none());
     }
 }

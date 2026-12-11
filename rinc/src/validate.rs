@@ -219,8 +219,11 @@ impl Tree<'_> {
                 }
             }
             BlockKind::Container { title, blocks, .. } => {
-                self.inlines(title, span)?;
-                self.blocks(blocks, span)
+                let Some(title) = title else { return self.blocks(blocks, span) };
+                self.within(&title.span, span)?;
+                self.inlines(&title.content, &title.span)?;
+                // Its blocks follow its title.
+                self.blocks(blocks, &(title.span.end..span.end))
             }
             BlockKind::Source(s) => {
                 self.within(&s.id_span, span)?;

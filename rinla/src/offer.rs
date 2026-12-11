@@ -63,13 +63,18 @@ impl Form {
 /// What may be written at `slot`.
 pub(crate) fn candidates(a: &Analysis, slot: &Slot) -> Vec<Candidate> {
     match slot {
-        Slot::Commands { line, sources } => commands(|c| match c.place {
-            Place::Text => true,
-            // `@end(…)` closes a command block: it is offered in one's body.
-            Place::Line => *line && c.name != "end" && (c.syntax != Syntax::Declaration || *sources),
-            Place::Block => *line,
-            Place::Body(_) | Place::Field => false,
-        }),
+        Slot::Commands { line, sources, within } => {
+            let mut out = commands(|c| match c.place {
+                Place::Text => true,
+                // `@end(…)` closes a command block: it is offered in one's body.
+                Place::Line => *line && c.name != "end" && (c.syntax != Syntax::Declaration || *sources),
+                Place::Block => *line,
+                Place::Body(b) => *line && within.is_some_and(|w| w.first && w.name == b),
+                Place::Field => false,
+            });
+            out.extend(within.filter(|_| *line).and_then(|w| closer(w.name)));
+            out
+        }
         Slot::NameCall => commands(|c| c.place == Place::Field && matches!(c.syntax, Syntax::Keyed | Syntax::Name)),
         Slot::Format => commands(|c| c.place == Place::Field && c.syntax == Syntax::Text),
         Slot::Math => math(),
@@ -80,15 +85,7 @@ pub(crate) fn candidates(a: &Analysis, slot: &Slot) -> Vec<Candidate> {
         Slot::Keys(table, used) => keys(table.iter().copied(), used),
         Slot::Body(block) => {
             let mut out = commands(|c| c.place == Place::Body(block));
-            // Its closer, written in full: only `@end(chart)` closes a chart.
-            out.extend(COMMANDS.iter().filter(|c| c.name == "end").map(|c| Candidate {
-                name: c.name.to_owned(),
-                label: format!("@end({block})"),
-                detail: c.summary.to_owned(),
-                kind: Kind::Command,
-                insert: "@end".to_owned(),
-                form: Form::With(block),
-            }));
+            out.extend(closer(block));
             out
         }
         Slot::PersonKey(used) => keys(PERSON_NAMES.iter().map(|&n| (n, "a name, as a string")), used),
@@ -106,6 +103,19 @@ pub(crate) fn candidates(a: &Analysis, slot: &Slot) -> Vec<Candidate> {
         Slot::Anchor => anchors(a),
         Slot::Nothing => Vec::new(),
     }
+}
+
+/// The closer of the command block `block`, written in full: only
+/// `@end(chart)` closes a chart.
+fn closer(block: &'static str) -> Option<Candidate> {
+    rinc::commands::command("end").map(|end| Candidate {
+        name: end.name.to_owned(),
+        label: format!("@end({block})"),
+        detail: end.summary.to_owned(),
+        kind: Kind::Command,
+        insert: "@end".to_owned(),
+        form: Form::With(block),
+    })
 }
 
 /// The commands `valid` keeps, as `@name`.

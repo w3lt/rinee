@@ -138,7 +138,7 @@ fn scopes(_: usize) -> String {
     let body: String = (0..400)
         .map(|i| {
             format!(
-                "::: theorem T{i} {{#thm-{i}}}\n::: note\nSee @cite(s{}), $f(x) = @sqrt(x^2 + (y_{i} - 1)^2)$ and `a{i}`.\n:::\n@math()\n@sum_@(k=1)^n (a_k + [b_k, c_k))\n= 0\n@end(math)\n@code(rust)\nfn f() {{ {i} }}\n@end(code)\n:::\n\n",
+                "@callout(theorem) {{#thm-{i}}}\n@title(T{i})\n@callout(note)\nSee @cite(s{}), $f(x) = @sqrt(x^2 + (y_{i} - 1)^2)$ and `a{i}`.\n@end(callout)\n@math()\n@sum_@(k=1)^n (a_k + [b_k, c_k))\n= 0\n@end(math)\n@code(rust)\nfn f() {{ {i} }}\n@end(code)\n@end(callout)\n\n",
                 i % 200
             )
         })
@@ -157,9 +157,9 @@ fn paragraph(_: usize) -> String {
 
 fn nesting(_: usize) -> String {
     let quote = "> ".repeat(5_000) + "deep\n\n";
-    let containers = "::: note\n".repeat(2_000) + "inside\n\n";
+    let callouts = "@callout(note)\n".repeat(2_000) + "inside\n\n";
     let formula = "$".to_string() + &"(".repeat(2_000) + "x$\n";
-    quote + &containers + &formula
+    quote + &callouts + &formula
 }
 
 fn figures(_: usize) -> String {

@@ -5,21 +5,21 @@ target "sec-examples": "Examples" heading=true
 target "sec-results": "Results" heading=true
 target "thm-main": "Theorem 1" heading=false
 number @97: "Definition 1"
-number @298: "Theorem 1"
-number @442: "(1)"
-number @538: "Example 1"
+number @322: "Theorem 1"
+number @498: "(1)"
+number @594: "Example 1"
 anchor "definitions" -> Some(63)
-anchor "examples" -> Some(510)
-anchor "results" -> Some(272)
+anchor "examples" -> Some(566)
+anchor "results" -> Some(296)
 anchor "sec-definitions" -> Some(63)
-anchor "sec-examples" -> Some(510)
-anchor "sec-results" -> Some(272)
+anchor "sec-examples" -> Some(566)
+anchor "sec-results" -> Some(296)
 heading id @63: "sec-definitions"
-heading id @272: "sec-results"
-heading id @510: "sec-examples"
+heading id @296: "sec-results"
+heading id @566: "sec-examples"
 outline 1 None "Definitions" @63 @65
-outline 1 None "Results" @272 @274
-outline 1 None "Examples" @510 @512
+outline 1 None "Results" @296 @298
+outline 1 None "Examples" @566 @568
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("Notes title") file Some("Notes title")
 view @0..61: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
@@ -30,31 +30,32 @@ date: 2026-01-01
 view @62..62: <div class="b blank"><span data-o="0"></span><br></div>
 view @63..95: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Definitions</span><span class="mk" data-o="13"> {#sec-definitions}</span></div>
 view @96..96: <div class="b blank"><span data-o="0"></span><br></div>
-view @97..270: <div class="b env definition"><span class="chead" data-name="Definition"><span class="mk" data-o="0">::: definition </span><span data-o="15">Convergence</span><span class="mk" data-o="26"> {#def-conv}</span></span><span data-o="38">
-</span><span class="nb p"><span data-o="39">A sequence </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="50">$</span><span data-o="51">(a_n)</span><span class="mk" data-o="56">$</span></span><span data-o="57"> converges to </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="71">$</span><span data-o="72">L</span><span class="mk" data-o="73">$</span></span><span data-o="74"> when for every </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="90">$</span><span data-o="91">@epsilon &gt; 0</span><span class="mk" data-o="103">$</span></span><span data-o="104"> there is</span><span data-o="113">
-</span><span data-o="114">an </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="117">$</span><span data-o="118">N</span><span class="mk" data-o="119">$</span></span><span data-o="120"> with </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="126">$</span><span data-o="127">@abs(a_n - L) &lt; @epsilon</span><span class="mk" data-o="151">$</span></span><span data-o="152"> for all </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="161">$</span><span data-o="162">n &gt; N</span><span class="mk" data-o="167">$</span></span><span data-o="168">.</span></span><span class="mk" data-o="169">
-:::</span></div>
-view @271..271: <div class="b blank"><span data-o="0"></span><br></div>
-view @272..296: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Results</span><span class="mk" data-o="9"> {#sec-results}</span></div>
-view @297..297: <div class="b blank"><span data-o="0"></span><br></div>
-view @298..370: <div class="b env theorem"><span class="chead untitled" data-name="Theorem"><span class="mk" data-o="0">::: theorem {#thm-main}</span></span><span data-o="23">
-</span><span class="nb p"><span data-o="24">State the result here, as in </span><span class="ref" data-o="53">@ref(def-conv)</span><span data-o="67">.</span></span><span class="mk" data-o="68">
-:::</span></div>
-view @371..371: <div class="b blank"><span data-o="0"></span><br></div>
-view @372..440: <div class="b env proof"><span class="chead untitled" data-name="Proof"><span class="mk" data-o="0">::: proof</span></span><span data-o="9">
-</span><span class="nb p"><span data-o="10">Prove it, referring to equations such as </span><span class="ref" data-o="51">@ref(eq-key)</span><span data-o="63">.</span></span><span class="mk" data-o="64">
-:::</span></div>
-view @441..441: <div class="b blank"><span data-o="0"></span><br></div>
-view @442..508: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">@math() {#eq-key}
+view @97..294: <div class="b env definition"><span class="chead" data-name="Definition"><span class="mk" data-o="0">@callout(definition) {#def-conv}
+</span><span class="mk" data-o="33">@title(</span><span data-o="40">Convergence</span><span class="mk" data-o="51">)</span></span><span data-o="52">
+</span><span class="nb p"><span data-o="53">A sequence </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="64">$</span><span data-o="65">(a_n)</span><span class="mk" data-o="70">$</span></span><span data-o="71"> converges to </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="85">$</span><span data-o="86">L</span><span class="mk" data-o="87">$</span></span><span data-o="88"> when for every </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="104">$</span><span data-o="105">@epsilon &gt; 0</span><span class="mk" data-o="117">$</span></span><span data-o="118"> there is</span><span data-o="127">
+</span><span data-o="128">an </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="131">$</span><span data-o="132">N</span><span class="mk" data-o="133">$</span></span><span data-o="134"> with </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="140">$</span><span data-o="141">@abs(a_n - L) &lt; @epsilon</span><span class="mk" data-o="165">$</span></span><span data-o="166"> for all </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="175">$</span><span data-o="176">n &gt; N</span><span class="mk" data-o="181">$</span></span><span data-o="182">.</span></span><span class="mk" data-o="183">
+@end(callout)</span></div>
+view @295..295: <div class="b blank"><span data-o="0"></span><br></div>
+view @296..320: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Results</span><span class="mk" data-o="9"> {#sec-results}</span></div>
+view @321..321: <div class="b blank"><span data-o="0"></span><br></div>
+view @322..410: <div class="b env theorem"><span class="chead untitled" data-name="Theorem"><span class="mk" data-o="0">@callout(theorem) {#thm-main}</span></span><span data-o="29">
+</span><span class="nb p"><span data-o="30">State the result here, as in </span><span class="ref" data-o="59">@ref(def-conv)</span><span data-o="73">.</span></span><span class="mk" data-o="74">
+@end(callout)</span></div>
+view @411..411: <div class="b blank"><span data-o="0"></span><br></div>
+view @412..496: <div class="b env proof"><span class="chead untitled" data-name="Proof"><span class="mk" data-o="0">@callout(proof)</span></span><span data-o="15">
+</span><span class="nb p"><span data-o="16">Prove it, referring to equations such as </span><span class="ref" data-o="57">@ref(eq-key)</span><span data-o="69">.</span></span><span class="mk" data-o="70">
+@end(callout)</span></div>
+view @497..497: <div class="b blank"><span data-o="0"></span><br></div>
+view @498..564: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">@math() {#eq-key}
 @sum_@(n=1)^@infinity 1/n^2 = @pi^2/6
 @end(math)</span></div>
-view @509..509: <div class="b blank"><span data-o="0"></span><br></div>
-view @510..536: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Examples</span><span class="mk" data-o="10"> {#sec-examples}</span></div>
-view @537..537: <div class="b blank"><span data-o="0"></span><br></div>
-view @538..592: <div class="b env example"><span class="chead untitled" data-name="Example"><span class="mk" data-o="0">::: example</span></span><span data-o="11">
-</span><span class="nb p"><span data-o="12">Work through a case of </span><span class="ref" data-o="35">@ref(thm-main)</span><span data-o="49">.</span></span><span class="mk" data-o="50">
-:::</span></div>
+view @565..565: <div class="b blank"><span data-o="0"></span><br></div>
+view @566..592: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Examples</span><span class="mk" data-o="10"> {#sec-examples}</span></div>
 view @593..593: <div class="b blank"><span data-o="0"></span><br></div>
+view @594..664: <div class="b env example"><span class="chead untitled" data-name="Example"><span class="mk" data-o="0">@callout(example)</span></span><span data-o="17">
+</span><span class="nb p"><span data-o="18">Work through a case of </span><span class="ref" data-o="41">@ref(thm-main)</span><span data-o="55">.</span></span><span class="mk" data-o="56">
+@end(callout)</span></div>
+view @665..665: <div class="b blank"><span data-o="0"></span><br></div>
 pdf Document {
     title: Some(
         "Notes title",

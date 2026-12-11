@@ -2,11 +2,11 @@
 //!
 //! The parser reads the document's lines forward, once. A block starts at
 //! the start of a line; a line starting with a space only continues a
-//! paragraph. Blocks that are scopes (front matter, `:::` containers,
-//! `@source(…)`, `@img(…)` and command blocks, code and math among them)
-//! find their own end: each reads its lines to its closer, or to the end
-//! of the document when nothing closes it, and what holds it can't close
-//! before it does.
+//! paragraph. Blocks that are scopes (front matter, `@source(…)`,
+//! `@img(…)` and command blocks, code, math and callouts among them) find
+//! their own end: each reads its lines to its closer, or to the end of the
+//! document when nothing closes it, and what holds it can't close before
+//! it does.
 //! Every other block (lists, quotes, footnotes, definitions, tables) is
 //! structure: lines of text.
 //!
@@ -21,13 +21,17 @@
 //! reads the rest: its body, a [`Body`] it is handed, and what its
 //! arguments and body mean.
 //!
+//! A body is read line by line by its type's grammar ([`Body`]), or, for a
+//! callout, as blocks ([`Contents`]), first its structural command,
+//! `@title(…)`, which only its body holds.
+//!
 //! Only a line at the margin starting `@end(name)`, the block's own name,
 //! closes it, and only where its body's grammar is between what it reads.
 //!
 //! Spans point into the source, as every line keeps its offset there.
 
 use crate::ast::*;
-use crate::commands::{Place, Syntax, line_command};
+use crate::commands::{Place, Syntax, body_command, line_command};
 use crate::inline::{self, Opts};
 use crate::scope::{Out, Scope, ScopeKind};
 use crate::{Diagnostic, MAX_NESTING};
@@ -47,9 +51,9 @@ pub(crate) fn parse(src: &str) -> (Document, Vec<Scope>, Vec<Diagnostic>) {
         .collect();
     let mut out = Out::default();
     out.scope(ScopeKind::Root, 0..0, 0..src.len(), None);
-    let mut p = Parser { src, lines, out, depth: 0 };
+    let mut p = Parser { src, lines, out, depth: 0, within: None };
     let (front_matter, first) = p.front_matter();
-    let (blocks, _, _) = p.blocks(first, false);
+    let (Contents { blocks, .. }, _) = p.blocks(first);
     let mut out = p.out;
     out.diagnostics.extend(misplaced_sources(&blocks));
     out.labels.sort_by_key(|l| l.span.start);
@@ -128,8 +132,11 @@ struct Parser<'a> {
     src: &'a str,
     lines: Vec<Line<'a>>,
     out: Out,
-    /// How many containers hold the lines being read.
+    /// How many callouts hold the lines being read.
     depth: usize,
+    /// The command block whose blocks are being read, if any: its closer
+    /// ends them, and its structural commands are its.
+    within: Option<&'static str>,
 }
 
 impl<'a> Parser<'a> {
@@ -147,11 +154,6 @@ impl<'a> Parser<'a> {
             Some(c) => start..self.lines[c - 1].end(),
             None => start..self.src.len(),
         }
-    }
-
-    /// Where a block from line `i` to `last`, or the end, ends.
-    fn end_of(&self, last: Option<usize>) -> usize {
-        last.map_or(self.src.len(), |l| self.lines[l].end())
     }
 
     /// The text of `span`, one line's, as [`inline::line`] reads it.
@@ -225,19 +227,32 @@ impl<'a> Parser<'a> {
         (Some(FrontMatter { span: 0..self.lines[close].end(), entries }), close + 1)
     }
 
-    /// The blocks from line `i`: to the `:::` closing them `in_container`,
-    /// else to the end. Returns them, the line after them, and the closing
-    /// line, if one closes them.
-    fn blocks(&mut self, mut i: usize, in_container: bool) -> (Vec<Block>, usize, Option<usize>) {
-        let mut blocks = Vec::new();
+    /// The blocks from line `i`: to the end, or, in a command block holding
+    /// blocks ([`Parser::within`]), to the line closing it. There its
+    /// `@title(…)` comes first, before the blocks; one anywhere else is an
+    /// error, and its line is left out. Returns what they hold and the
+    /// closer, if one closes them.
+    fn blocks(&mut self, mut i: usize) -> (Contents, Option<Span>) {
+        let mut read = Contents::default();
         while i < self.lines.len() {
             let line = self.lines[i];
             if line.is_blank() {
                 i += 1;
                 continue;
             }
-            if in_container && line.marker() == ":::" {
-                return (blocks, i + 1, Some(i));
+            if let Some(name) = self.within {
+                if let Some(close) = closer(self.src, line.start..line.end(), name, &mut self.out) {
+                    return (read, Some(close));
+                }
+                if body_command(line.text, name).is_some_and(|c| c.name == "title") {
+                    if read.title.is_none() && read.blocks.is_empty() {
+                        read.title = self.title(line);
+                    } else {
+                        self.report(misplaced_title(line, name, read.title.is_some()));
+                    }
+                    i += 1;
+                    continue;
+                }
             }
             if line_command(line.text).is_some_and(|c| c.name == "end") {
                 // A closer outside any command block: no block.
@@ -246,10 +261,53 @@ impl<'a> Parser<'a> {
                 continue;
             }
             let (block, next) = self.block(i);
-            blocks.push(block);
+            read.blocks.push(block);
             i = next.max(i + 1);
         }
-        (blocks, self.lines.len(), None)
+        (read, None)
+    }
+
+    /// The blocks of the command block `name`, from line `first` to the
+    /// line closing it: what they hold, and that closer, if one closes
+    /// them.
+    fn holding_blocks(&mut self, first: usize, name: &'static str) -> (Contents, Option<Span>) {
+        let around = self.within.replace(name);
+        self.depth += 1;
+        let read = self.blocks(first);
+        self.depth -= 1;
+        self.within = around;
+        read
+    }
+
+    /// `@title(text)` on `line`: its text, read as any text is, to the `)`
+    /// closing it on its line, nothing after it. One left open is none.
+    fn title(&mut self, line: Line<'a>) -> Option<Title> {
+        let open = line.start + "@title".len();
+        let opening = line.start..open + 1;
+        let mark = self.out.mark();
+        let (content, close) = inline::title(self.src, open, line.end(), &mut self.out);
+        let Some(close) = close else {
+            self.out.forget_diagnostics(mark);
+            self.out.scope(ScopeKind::Title, opening.clone(), open + 1..line.end(), None);
+            self.report(Diagnostic::error(opening, "`@title(` isn't closed on its line").help("end it with `)`"));
+            return None;
+        };
+        self.out.scope(ScopeKind::Title, opening, open + 1..close, Some(close..close + 1));
+        let rest = &self.src[close + 1..line.end()];
+        let after = rest.trim();
+        if !after.is_empty() {
+            let at = close + 1 + rest.len() - rest.trim_start().len();
+            let d = Diagnostic::error(at..at + after.len(), "nothing may follow `@title(…)` on its line");
+            self.report(d.help("put what follows on a line of its own"));
+        }
+        let span = line.start..close + 1;
+        // Only blank text: a footnote's or a citation's mark is no text,
+        // yet shows.
+        if content.iter().all(|i| matches!(&i.kind, InlineKind::Text(t) if t.trim().is_empty())) {
+            let d = Diagnostic::error(span.clone(), "a title holds text");
+            self.report(d.help("leave `@title(…)` out for none"));
+        }
+        Some(Title { content, span })
     }
 
     /// The block starting at line `i`, and the line after it.
@@ -265,9 +323,6 @@ impl<'a> Parser<'a> {
             return self.paragraph(i);
         }
         let one_line = |b: Block| (b, i + 1);
-        if let Some(b) = self.container(i) {
-            return b;
-        }
         if let Some(b) = self.source(i) {
             return b;
         }
@@ -301,27 +356,24 @@ impl<'a> Parser<'a> {
         if let Some(b) = self.def_list(i) {
             return b;
         }
-        if line.marker().starts_with(":::") {
-            let d = stray_container(line);
-            self.report(d);
-        }
         self.paragraph(i)
     }
 
-    /// A container nested too deep, from line `i` to the `:::` closing it:
-    /// an error, and its lines read as a paragraph's, markers and all. The
-    /// containers in it count only to find that `:::`.
+    /// A callout nested too deep, from line `i` to the `@end(callout)`
+    /// closing it: an error, and its lines read as a paragraph's, commands
+    /// and all, which are no errors of their own. The callouts in it count
+    /// only to find that closer.
     fn too_deep(&mut self, i: usize) -> (Block, usize) {
         let line = self.lines[i];
-        let d = Diagnostic::error(line.trimmed_span(), format!("containers nest at most {MAX_NESTING} deep"))
+        let d = Diagnostic::error(line.trimmed_span(), format!("callouts nest at most {MAX_NESTING} deep"))
             .help("what nests deeper is read as text");
         self.report(d);
         let mut depth = 0usize;
         let close = (i + 1..self.lines.len()).find(|&j| {
             let l = self.lines[j];
-            if container_head(l).is_some() {
+            if line_command(l.text).is_some_and(|c| c.name == "callout") {
                 depth += 1;
-            } else if l.marker() == ":::" {
+            } else if l.text.starts_with("@end(callout)") {
                 if depth == 0 {
                     return true;
                 }
@@ -331,7 +383,9 @@ impl<'a> Parser<'a> {
         });
         let last = close.unwrap_or(self.lines.len() - 1);
         let lines: Vec<(Span, usize)> = self.lines[i..=last].iter().map(|l| (l.trimmed_span(), l.end())).collect();
+        let mark = self.out.mark();
         let inlines = inline::lines(self.src, &lines, &mut self.out);
+        self.out.forget_diagnostics(mark);
         (Block { kind: BlockKind::Paragraph(inlines), span: line.start..self.lines[last].end() }, last + 1)
     }
 
@@ -413,7 +467,7 @@ impl<'a> Parser<'a> {
                 "math",
                 ScopeKind::MathBlock,
                 true,
-                crate::math::block_body,
+                |p, first| p.by_lines(first, "math", crate::math::block_body),
                 |opener, read, _, out| crate::math::block(src, opener, read, out),
             ),
             "chart" => self.delimited(
@@ -421,7 +475,7 @@ impl<'a> Parser<'a> {
                 "chart",
                 ScopeKind::Chart,
                 true,
-                crate::charts::body,
+                |p, first| p.by_lines(first, "chart", crate::charts::body),
                 |opener, series, closed, out| {
                     BlockKind::Chart(crate::charts::chart(opener, series.unwrap_or_default(), closed, out))
                 },
@@ -431,8 +485,17 @@ impl<'a> Parser<'a> {
                 "code",
                 ScopeKind::CodeBlock,
                 false,
-                |b| b.rest(),
+                |p, first| p.by_lines(first, "code", |b| b.rest()),
                 |opener, code, _, out| crate::code::block(src, opener, code.unwrap_or(src.len()..src.len()), out),
+            ),
+            "callout" if self.depth >= MAX_NESTING => self.too_deep(i),
+            "callout" => self.delimited(
+                i,
+                "callout",
+                ScopeKind::Container,
+                true,
+                |p, first| p.holding_blocks(first, "callout"),
+                |opener, contents, _, out| crate::callouts::callout(opener, contents.unwrap_or_default(), out),
             ),
             name => unreachable!("the command block `@{name}` has no type"),
         })
@@ -441,11 +504,11 @@ impl<'a> Parser<'a> {
     /// The command block `name` from line `i`, in a scope of `kind`:
     /// `@name(arguments)` (the arguments may take lines), then ` {#label}`
     /// if it is `labelled`, else nothing, on that line; the body's lines,
-    /// as `body` reads them, and a line starting
-    /// `@end(name)`, or the end of the document. `block` makes the block of
-    /// them: of its opener, what its body read (`None` when none was), and
-    /// whether it is closed, its diagnostics going to the `Vec` it is
-    /// given.
+    /// as `body` reads them from the first, to the line starting
+    /// `@end(name)` that it finds, or the end of the document. `block`
+    /// makes the block of them: of its opener, what its body read (`None`
+    /// when none was), and whether it is closed, its diagnostics going to
+    /// the `Vec` it is given.
     ///
     /// Arguments that aren't closed run to the end: only the first is
     /// kept, unchecked (what `block` finds wrong goes), and no body is
@@ -458,7 +521,7 @@ impl<'a> Parser<'a> {
         name: &'static str,
         kind: ScopeKind,
         labelled: bool,
-        body: impl FnOnce(&mut Body<'_, '_>) -> T,
+        body: impl FnOnce(&mut Self, usize) -> (T, Option<Span>),
         block: impl FnOnce(Opener, Option<T>, bool, &mut Vec<Diagnostic>) -> BlockKind,
     ) -> (Block, usize) {
         let line = self.lines[i];
@@ -485,11 +548,8 @@ impl<'a> Parser<'a> {
         } else {
             (None, self.alone_after(end, name))
         };
-        let first = self.lines.get(last + 1).map_or(self.src.len() + 1, |l| l.start);
         let mark = self.out.mark();
-        let mut reading = Body { src: self.src, name, next: first, out: &mut self.out, close: None };
-        let content = body(&mut reading);
-        let close = reading.close;
+        let (content, close) = body(self, last + 1);
         let close_line = close.as_ref().map(|c| self.lines.partition_point(|l| l.start <= c.start) - 1);
         self.out.scope(kind, line.start..open, self.between(last, close_line), close.clone());
         if close.is_none() {
@@ -504,6 +564,20 @@ impl<'a> Parser<'a> {
         diagnostics.into_iter().for_each(|d| self.report(d));
         let span = line.start..close.map_or(self.src.len(), |c| c.end);
         (Block { kind, span }, close_line.map_or(self.lines.len(), |c| c + 1))
+    }
+
+    /// The body of the command block `name` from line `first`, read line by
+    /// line by `read`, its grammar: what it read, and the closer it found.
+    fn by_lines<T>(
+        &mut self,
+        first: usize,
+        name: &'static str,
+        read: impl FnOnce(&mut Body) -> T,
+    ) -> (T, Option<Span>) {
+        let next = self.lines.get(first).map_or(self.src.len() + 1, |l| l.start);
+        let mut body = Body { src: self.src, name, next, out: &mut self.out, close: None };
+        let content = read(&mut body);
+        (content, body.close)
     }
 
     /// `@source(id, key=value, …)` from line `i` to the `)` closing it, or
@@ -569,40 +643,6 @@ impl<'a> Parser<'a> {
         Some(Block { kind: BlockKind::References, span: line.trimmed_span() })
     }
 
-    /// `::: kind Title {#label}` to the `:::` that closes it, or the end
-    /// of the document; containers nest, [`MAX_NESTING`] deep.
-    fn container(&mut self, i: usize) -> Option<(Block, usize)> {
-        let line = self.lines[i];
-        let (name, title_span) = container_head(line)?;
-        if self.depth >= MAX_NESTING {
-            return Some(self.too_deep(i));
-        }
-        let kind = ContainerKind::from_name(name);
-        if kind.is_none() {
-            let kinds: Vec<&str> = ContainerKind::ALL.iter().map(|k| k.name()).collect();
-            let at = line.start + 4..line.start + 4 + name.len();
-            let d = Diagnostic::error(at, format!("there is no `::: {name}` block"))
-                .help(format!("the blocks are {}", kinds.join(", ")));
-            self.report(d);
-        }
-        let (title, label) = self.labelled(title_span);
-        self.depth += 1;
-        let (blocks, next, close) = self.blocks(i + 1, true);
-        self.depth -= 1;
-        let content = self.between(i, close);
-        let closer = close.map(|c| self.lines[c].start..self.lines[c].start + 3);
-        self.out.scope(ScopeKind::Container, line.start..line.start + 3, content, closer);
-        if close.is_none() {
-            let head = line.start..line.start + line.marker().len();
-            self.report(
-                Diagnostic::error(head, format!("this `::: {name}` isn't closed"))
-                    .help("end it with `:::` on a line of its own"),
-            );
-        }
-        let kind = BlockKind::Container { kind, title, label, blocks };
-        Some((Block { kind, span: line.start..self.end_of(close) }, next))
-    }
-
     /// `[^id]: text`, on one line.
     fn footnote_def(&mut self, line: Line<'a>) -> Option<Block> {
         let (id, text) = footnote_head(line)?;
@@ -632,7 +672,7 @@ impl<'a> Parser<'a> {
     /// Lines up to a blank one or one starting a block.
     fn paragraph(&mut self, i: usize) -> (Block, usize) {
         let j = (i + 1..self.lines.len())
-            .find(|&j| self.lines[j].is_blank() || interrupts(self.lines[j]))
+            .find(|&j| self.lines[j].is_blank() || interrupts(self.lines[j], self.within))
             .unwrap_or(self.lines.len());
         let lines: Vec<(Span, usize)> = self.lines[i..j].iter().map(|l| (l.trimmed_span(), l.end())).collect();
         let inlines = inline::lines(self.src, &lines, &mut self.out);
@@ -748,7 +788,7 @@ impl<'a> Parser<'a> {
         !line.is_blank()
             && line.at_margin()
             && def_marker(line).is_none()
-            && !interrupts(line)
+            && !interrupts(line, self.within)
             && self.lines.get(i + 1).is_some_and(|&l| def_marker(l).is_some())
     }
 
@@ -820,11 +860,12 @@ impl<'a> Parser<'a> {
 }
 
 /// Whether `line` starts a block that ends a paragraph: any block that
-/// starts on one line.
-fn interrupts(line: Line) -> bool {
+/// starts on one line, or, in the command block `within`, a structural
+/// command of its.
+fn interrupts(line: Line, within: Option<&str>) -> bool {
     line.at_margin()
-        && (line.marker().starts_with(":::")
-            || line_command(line.text).is_some()
+        && (line_command(line.text).is_some()
+            || within.is_some_and(|name| body_command(line.text, name).is_some())
             || heading_level(line).is_some()
             || line.marker() == "---"
             || line.marker() == "\\newpage"
@@ -839,16 +880,6 @@ fn heading_level(line: Line) -> Option<usize> {
     let level = line.text.bytes().take_while(|&c| c == b'#').count();
     let rest = &line.text[level..];
     ((1..=6).contains(&level) && (rest.trim_end().is_empty() || rest.starts_with(' '))).then_some(level)
-}
-
-/// `::: word`, then a space and the title: the word and the title's span.
-fn container_head(line: Line<'_>) -> Option<(&str, Span)> {
-    let rest = line.text.strip_prefix("::: ")?;
-    let len = rest.find(char::is_whitespace).unwrap_or(rest.len());
-    if len == 0 {
-        return None;
-    }
-    Some((&rest[..len], line.skip(4 + len).trimmed_span()))
 }
 
 /// What a quote line holds: `Some(text)` after `> `, `Some(None)` for a
@@ -932,18 +963,6 @@ fn list_marker(line: Line) -> Option<Marker> {
     (space || after.trim_end().is_empty()).then_some(Marker { ordered, number, len, width: len + usize::from(space) })
 }
 
-/// What is wrong with a `:::` line that opens no block and closes none.
-fn stray_container(line: Line) -> Diagnostic {
-    let span = line.start..line.start + line.marker().len();
-    let rest = line.marker()[3..].trim_start();
-    if rest.is_empty() {
-        return Diagnostic::error(span, "this `:::` closes nothing")
-            .help("remove it, or open a block above with `::: kind`");
-    }
-    let name: String = rest.chars().take_while(|c| !c.is_whitespace()).collect();
-    Diagnostic::error(span, format!("`{}` opens no block", line.marker())).help(format!("write `::: {name}`"))
-}
-
 /// `---` on a line of its own.
 fn thematic_break(line: Line) -> Option<Block> {
     (line.marker() == "---").then(|| Block { kind: BlockKind::ThematicBreak, span: line.start..line.end() })
@@ -978,6 +997,14 @@ pub(crate) struct Opener {
     pub args: Vec<Arg>,
     /// The label after them.
     pub label: Option<String>,
+}
+
+/// What a body of blocks holds: the document's, or a callout's.
+#[derive(Default)]
+pub(crate) struct Contents {
+    /// Its `@title(…)`, in a command block that takes one.
+    pub title: Option<Title>,
+    pub blocks: Vec<Block>,
 }
 
 /// A command block's body, as its type's grammar reads it: line by line,
@@ -1047,6 +1074,18 @@ fn closer(src: &str, line: Span, name: &str, out: &mut Out) -> Option<Span> {
         out.report(d.help("put what follows on a line of its own"));
     }
     Some(close)
+}
+
+/// The error for the `@title(…)` on `line`, in the command block `name`,
+/// that isn't its first line: one comes after its content, or after its
+/// title (`titled`).
+fn misplaced_title(line: Line, name: &str, titled: bool) -> Diagnostic {
+    let span = line.trimmed_span();
+    if titled {
+        return Diagnostic::error(span, format!("a {name} has one title")).help("remove this `@title(…)`");
+    }
+    Diagnostic::error(span, format!("a {name}'s title comes before its content"))
+        .help(format!("move it to the line after `@{name}(…)`"))
 }
 
 /// The error for a line starting `@end(…)` outside any command block.
@@ -1318,7 +1357,7 @@ mod tests {
 
     #[test]
     fn figures_stand_where_blocks_may() {
-        let src = "@img(\"a.png\") {#a}\n\n::: note\n@img(\"b.png\",\n  caption=\"B\")\n:::\n\nText\n@img(\"c.png\")";
+        let src = "@img(\"a.png\") {#a}\n\n@callout(note)\n@img(\"b.png\",\n  caption=\"B\")\n@end(callout)\n\nText\n@img(\"c.png\")";
         let (doc, _, diagnostics) = parse(src);
         assert_eq!(diagnostics, []);
         let BlockKind::Container { blocks: inner, .. } = &doc.blocks[1].kind else { panic!() };
@@ -1527,56 +1566,120 @@ mod tests {
     }
 
     #[test]
-    fn containers() {
-        let src = "::: theorem Pythagoras {#thm-p}\n$a^2 + b^2 = c^2$\n\n::: proof\nTrivial.\n:::\n:::\nafter";
+    fn callouts() {
+        let src = "@callout(theorem) {#thm-p}\n@title(Pythagoras *a*)\n$a^2 + b^2 = c^2$\n\n\
+                   @callout(proof)\nTrivial.\n@end(callout)\n@end(callout)\nafter";
         let b = blocks(src);
-        let BlockKind::Container { kind, title, label, blocks: inner } = &b[0].kind else { panic!() };
+        let BlockKind::Container { kind, title: Some(title), label, blocks: inner } = &b[0].kind else { panic!() };
         assert_eq!(
-            (*kind, text(title).as_str(), label.as_deref()),
-            (Some(ContainerKind::Theorem), "Pythagoras", Some("thm-p"))
+            (*kind, text(&title.content).as_str(), label.as_deref()),
+            (Some(ContainerKind::Theorem), "Pythagoras a", Some("thm-p"))
         );
-        assert!(
-            matches!(&inner[1].kind, BlockKind::Container { kind: Some(ContainerKind::Proof), title, .. } if title.is_empty())
-        );
+        assert_eq!(&src[title.span.clone()], "@title(Pythagoras *a*)");
+        assert!(matches!(&inner[1].kind, BlockKind::Container { kind: Some(ContainerKind::Proof), title: None, .. }));
         assert_eq!(&src[b[0].span.clone()], &src[..src.len() - 6]);
         assert!(matches!(b[1].kind, BlockKind::Paragraph(_)));
     }
 
     #[test]
-    fn containers_are_strict() {
-        let b = blocks("text\n::: tip\nopen");
+    fn callouts_are_strict() {
+        let src = "text\n@callout(tip)\nopen";
+        let b = blocks(src);
         assert!(
             matches!(&b[1].kind, BlockKind::Container { kind: Some(ContainerKind::Tip), blocks, .. } if blocks.len() == 1)
         );
-        assert_eq!(b[1].span.end, 17);
-        // `::: word` opens a container whatever the word: one that names
-        // no kind is an error. `:::word` opens none.
-        assert_eq!(kinds("::: nope\nx\n:::"), ["box"]);
-        assert!(matches!(&blocks("::: nope\nx\n:::")[0].kind, BlockKind::Container { kind: None, .. }));
+        assert_eq!(b[1].span.end, src.len());
+        assert_eq!(errors(src), [("@callout", "`@callout(…)` isn't closed".to_owned())]);
+        // A word that names no kind is an error: the callout still holds
+        // its blocks. The kind's case doesn't matter.
+        assert_eq!(kinds("@callout(nope)\nx\n@end(callout)"), ["box"]);
+        assert!(matches!(&blocks("@callout(nope)\nx\n@end(callout)")[0].kind, BlockKind::Container { kind: None, .. }));
         assert!(matches!(
-            &blocks("::: Note\nx\n:::")[0].kind,
+            &blocks("@callout(Note)\nx\n@end(callout)")[0].kind,
             BlockKind::Container { kind: Some(ContainerKind::Note), .. }
         ));
-        assert_eq!(kinds(":::note\nx"), ["p"]);
-        assert_eq!(kinds("::: notes\nx\n:::"), ["box"]);
-        // A container holds what opens in it till it closes.
-        assert_eq!(kinds("::: note\n@code()\n:::\nx"), ["box"]);
+        // A callout holds what opens in it till it closes.
+        assert_eq!(kinds("@callout(note)\n@code()\n@end(callout)\nx"), ["box"]);
         let errors = |src: &str| -> Vec<String> {
             parse(src).2.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d)).collect()
         };
+        let kinds = ContainerKind::ALL.map(|k| k.name()).join(", ");
         assert_eq!(
-            errors("::: nope\nx\n:::"),
-            [format!(
-                "nope: there is no `::: nope` block; the blocks are {}",
-                ContainerKind::ALL.map(|k| k.name()).join(", ")
-            ),]
+            errors("@callout(nope)\nx\n@end(callout)"),
+            [format!("nope: there is no `@callout(nope)`; the kinds are {kinds}")]
         );
-        assert_eq!(errors(":::note\nx"), [":::note: `:::note` opens no block; write `::: note`"]);
-        assert_eq!(errors(":::"), [":::: this `:::` closes nothing; remove it, or open a block above with `::: kind`"]);
+        for (src, at) in [("@callout()", "@callout("), ("@callout(\"note\")", "\"note\""), ("@callout(k=v)", "k=v")] {
+            assert_eq!(
+                errors(&format!("{src}\nx\n@end(callout)")),
+                [format!("{at}: a callout starts with its kind: `@callout(note)`; the kinds are {kinds}")]
+            );
+        }
         assert_eq!(
-            errors("::: tip\nopen"),
-            ["::: tip: this `::: tip` isn't closed; end it with `:::` on a line of its own"]
+            errors("@callout(tip, title=\"T\")\nx\n@end(callout)"),
+            ["title=\"T\": a callout takes its kind only; write its title on the line after, as `@title(…)`"]
         );
+    }
+
+    #[test]
+    fn a_title_comes_first_in_its_callout() {
+        // Blank lines may come before it, and it is read as any text is.
+        let src = "@callout(proof)\n\n@title(Of @ref(thm), $x$)\nText.\n@end(callout)";
+        let b = blocks(src);
+        let BlockKind::Container { title: Some(title), blocks: inner, .. } = &b[0].kind else { panic!() };
+        assert!(title.content.iter().any(|i| matches!(i.kind, InlineKind::Ref(_))));
+        assert!(title.content.iter().any(|i| matches!(i.kind, InlineKind::Math { .. })));
+        assert_eq!(inner.len(), 1);
+        assert_eq!(errors(src), []);
+        // After its content, or after a title, it is an error, its line left
+        // out: it ends the paragraph before it.
+        let src = "@callout(note)\nText\n@title(T)\n@end(callout)";
+        let BlockKind::Container { title: None, blocks: inner, .. } = &blocks(src)[0].kind else { panic!() };
+        let BlockKind::Paragraph(p) = &inner[0].kind else { panic!() };
+        assert_eq!((inner.len(), text(p).as_str()), (1, "Text"));
+        assert_eq!(errors(src), [("@title(T)", "a callout's title comes before its content".to_owned())]);
+        let src = "@callout(note)\n@title(A)\n@title(B)\n@end(callout)";
+        let BlockKind::Container { title: Some(title), blocks: inner, .. } = &blocks(src)[0].kind else { panic!() };
+        assert_eq!((text(&title.content).as_str(), inner.len()), ("A", 0));
+        assert_eq!(errors(src), [("@title(B)", "a callout has one title".to_owned())]);
+        // A nested callout's title is its own.
+        let src = "@callout(theorem)\n@title(T)\n@callout(proof)\n@title(P)\n@end(callout)\n@end(callout)";
+        assert_eq!(errors(src), []);
+        // Outside a callout it is no command.
+        assert_eq!(crate::analyze("@title(T)").diagnostics()[0].message, "`@title(…)` goes in a callout");
+    }
+
+    #[test]
+    fn a_title_is_one_line_of_text() {
+        let title = |src: &str| -> Option<String> {
+            let b = blocks(src);
+            let BlockKind::Container { title, .. } = &b[0].kind else { panic!() };
+            title.as_ref().map(|t| text(&t.content))
+        };
+        let src = "@callout(note)\n@title(T) x\n@end(callout)";
+        assert_eq!(title(src).as_deref(), Some("T"));
+        assert_eq!(errors(src), [("x", "nothing may follow `@title(…)` on its line".to_owned())]);
+        // Its first `)` outside code, math, commands and links' addresses
+        // ends it; `\)` writes one.
+        let src = "@callout(note)\n@title(A $f(x)$ @ref(r) (b\\))\n@end(callout)";
+        assert_eq!(title(src).as_deref(), Some("A f(x) @r (b)"));
+        assert_eq!(errors(src), []);
+        // A link's address's `)` is the link's; one in its text is escaped.
+        let src = "@callout(note)\n@title([site](https://example.com))\n@end(callout)";
+        assert_eq!(title(src).as_deref(), Some("site"));
+        assert_eq!(errors(src), []);
+        let src = "@callout(note)\n@title([a\\)b](https://example.com))\n@end(callout)";
+        assert_eq!(title(src).as_deref(), Some("a)b"));
+        assert_eq!(errors(src), []);
+        // One left open is none, and what it holds isn't checked.
+        let src = "@callout(note)\n@title(*T @nope\n@end(callout)";
+        assert_eq!(title(src), None);
+        assert_eq!(errors(src), [("@title(", "`@title(` isn't closed on its line".to_owned())]);
+        let src = "@callout(note)\n@title( )\n@end(callout)";
+        assert_eq!(title(src).as_deref(), Some(" "));
+        assert_eq!(errors(src), [("@title( )", "a title holds text".to_owned())]);
+        assert_eq!(errors("@callout(note)\n@title()\n@end(callout)"), [("@title()", "a title holds text".to_owned())]);
+        // A footnote's mark alone shows: it is a title.
+        assert_eq!(errors("@callout(note)\n@title([^n])\n@end(callout)\n\n[^n]: N."), []);
     }
 
     #[test]
@@ -1624,11 +1727,11 @@ mod tests {
 
     #[test]
     fn blocks_start_at_the_margin() {
-        assert_eq!(kinds(" - a\n\n > q\n\n ---\n\n ::: note\n x"), ["p", "p", "p", "p"]);
+        assert_eq!(kinds(" - a\n\n > q\n\n ---\n\n @callout(note)\n x"), ["p", "p", "p", "p"]);
         assert_eq!(kinds("\t# tab"), ["p"]);
     }
 
-    /// How many containers deep `blocks` nest, and the text of the
+    /// How many callouts deep `blocks` nest, and the text of the
     /// innermost paragraph.
     fn depth(blocks: &[Block]) -> (usize, String) {
         let mut deepest = (0, String::new());
@@ -1649,21 +1752,22 @@ mod tests {
     }
 
     fn nested(n: usize) -> String {
-        format!("{}x\n{}", "::: note\n".repeat(n), ":::\n".repeat(n))
+        format!("{}x\n{}", "@callout(note)\n".repeat(n), "@end(callout)\n".repeat(n))
     }
 
     #[test]
-    fn containers_nest_at_most_max_nesting_deep() {
-        let too_deep = format!("containers nest at most {MAX_NESTING} deep");
+    fn callouts_nest_at_most_max_nesting_deep() {
+        let too_deep = format!("callouts nest at most {MAX_NESTING} deep");
         for n in [MAX_NESTING - 1, MAX_NESTING] {
             let src = nested(n);
             assert_eq!(depth(&blocks(&src)).0, n, "{n}");
             assert_eq!(errors(&src), [], "{n}");
         }
-        // What is too deep is read as text, markers and all, to its `:::`.
+        // What is too deep is read as text, commands and all, to its
+        // `@end(callout)`.
         let src = nested(MAX_NESTING + 1);
         let (doc, _, diagnostics) = parse(&src);
-        assert_eq!(depth(&doc.blocks), (MAX_NESTING, "::: note x :::".to_owned()));
+        assert_eq!(depth(&doc.blocks), (MAX_NESTING, "@callout(note) x @end(callout)".to_owned()));
         assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
         assert_eq!(diagnostics[0].message, too_deep);
     }
@@ -1701,8 +1805,9 @@ mod tests {
 
     #[test]
     fn every_kind_of_label_is_found_where_written() {
-        let src = "# A {#sec-a}\n\n::: theorem T {#thm}\n@math() {#eq}\nx\n@end(math)\n:::\n\n| h |\n|---|\n| 1 |\n: Cap {#tbl}\n\n\
-                   @img(\"x.png\", caption=\"{#no}\") {#fig}\n\n::: note\n@img(\"y.png\",\n  width=\"5cm\") {#boxed}\n:::";
+        let src = "# A {#sec-a}\n\n@callout(theorem) {#thm}\n@title(T)\n@math() {#eq}\nx\n@end(math)\n@end(callout)\n\n\
+                   | h |\n|---|\n| 1 |\n: Cap {#tbl}\n\n@img(\"x.png\", caption=\"{#no}\") {#fig}\n\n\
+                   @callout(note)\n@img(\"y.png\",\n  width=\"5cm\") {#boxed}\n@end(callout)";
         let found = labels(src);
         let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["sec-a", "thm", "eq", "tbl", "fig", "boxed"]);
@@ -1713,7 +1818,7 @@ mod tests {
 
     #[test]
     fn a_malformed_label_is_an_error() {
-        let src = "# Title {#a b}\n\n::: note N {#}\nx\n:::\n\n| h |\n|---|\n| 1 |\n: Cap {#c!}\n\n# Fine {#ok}";
+        let src = "# Title {#a b}\n\n@callout(note) {#}\nx\n@end(callout)\n\n| h |\n|---|\n| 1 |\n: Cap {#c!}\n\n# Fine {#ok}";
         let found: Vec<&str> = crate::analyze(src).diagnostics().iter().map(|d| &src[d.span.clone()]).collect();
         assert_eq!(found, ["{#a b}", "{#}", "{#c!}"]);
     }
@@ -1739,7 +1844,7 @@ mod tests {
 
     #[test]
     fn display_formulas_report_across_lines() {
-        let src = "::: note\n@math()\na = b\n+ @nope\n@end(math)\n:::";
+        let src = "@callout(note)\n@math()\na = b\n+ @nope\n@end(math)\n@end(callout)";
         assert_eq!(diags(src), [(crate::Severity::Error, "@nope")]);
     }
 

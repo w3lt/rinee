@@ -36,7 +36,7 @@ const MIB: usize = 1 << 20;
 
 /// Blocks `n` deep: callouts, the only blocks that nest.
 fn blocks(n: usize, content: &str) -> String {
-    format!("{}{content}\n{}", "::: note\n".repeat(n), ":::\n".repeat(n))
+    format!("{}{content}\n{}", "@callout(note)\n".repeat(n), "@end(callout)\n".repeat(n))
 }
 
 /// `content` in `n` styles: colors, emphasis, strike and highlight in turn.

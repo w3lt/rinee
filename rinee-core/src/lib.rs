@@ -51,7 +51,9 @@ mod guide_tests {
                 BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => inl(i, out),
                 BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => refs(bs, out),
                 BlockKind::Container { title, blocks, .. } => {
-                    inl(title, out);
+                    if let Some(title) = title {
+                        inl(&title.content, out);
+                    }
                     refs(blocks, out);
                 }
                 BlockKind::List(l) => l.items.iter().for_each(|it| refs(&it.blocks, out)),
