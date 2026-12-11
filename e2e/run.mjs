@@ -425,10 +425,31 @@ try {
   await test("pasted formatting pastes as its text", "Notes\n\n‸", async () => {
     await pasteHtml("<h2>Plan</h2><p>Ship <b>today</b>.</p>", "Plan\nShip today.");
   }, "Notes\n\nPlan\nShip today.‸");
-  const cmdClick = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent("click", { metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }))`);
+  // A real ⌘-click (Ctrl elsewhere), held a moment, on the middle of the
+  // element matching `sel`.
+  const cmdClick = async (sel) => {
+    const [x, y] = await evaluate(`(() => { const r = document.querySelector(${literal(sel)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    const modifiers = process.platform === "darwin" ? 4 : 2;
+    const mouse = (type, buttons) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1, modifiers });
+    await mouse("mousePressed", 1);
+    await sleep(30);
+    await mouse("mouseReleased", 0);
+  };
   await test("cmd-clicking a #link goes to its heading", "See [the plan](#next-steps).\n\n# Intro\n\n## Next steps\n\nDo it.‸", async () => {
     await cmdClick('[data-href="#next-steps"]');
   }, "See [the plan](#next-steps).\n\n# Intro\n\n## ‸Next steps\n\nDo it.");
+  // Text after the heading too, so the view can take it to the top.
+  const far = "See [it](#far).\n\n" + "p\n\n".repeat(60) + "# Far\n\n" + "q\n\n".repeat(60) + "End";
+  await test("cmd-clicking a #link scrolls its heading near the top", far + "‸", async () => {
+    await evaluate("document.querySelector('.editor').parentElement.scrollTop = 0");
+    await cmdClick('[data-href="#far"]');
+    await sleep(50);
+    const top = await evaluate(`(() => {
+      const h = [...document.querySelectorAll('.editor .b')].find(b => b.textContent.includes('Far'));
+      return h.getBoundingClientRect().top - document.querySelector('.editor').parentElement.getBoundingClientRect().top;
+    })()`);
+    if (!(top >= 0 && top <= 48)) throw new Error(`heading at ${top}px from the top`);
+  }, far.replace("# Far", "# ‸Far"));
   await test("a #link to no heading goes nowhere", "See [x](#nowhere).\n\nEnd‸", async () => {
     await cmdClick('[data-href="#nowhere"]');
   }, "See [x](#nowhere).\n\nEnd‸");
@@ -1195,21 +1216,28 @@ try {
     })()`);
     if (!ok) throw new Error(`out of view: ${find}`);
   };
-  // A real press and release at the viewport point `at(r)` gives for the
-  // rect `r` of the `i`th element matching `sel`, once it is shown;
-  // returns the point.
-  const clickIn = async (sel, { i = 0, at = (r) => [r.left + r.width / 2, r.top + r.height / 2], modifiers = 0 } = {}) => {
+  // The viewport point `at(r)` gives for the rect `r` of the `i`th element
+  // matching `sel`, once it is shown.
+  const pointIn = async (sel, { i = 0, at = (r) => [r.left + r.width / 2, r.top + r.height / 2] } = {}) => {
     const find = await shown(sel, i);
     const r = await evaluate(`(() => { const r = ${find}.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; })()`);
-    const [x, y] = at(r);
-    const mouse = (type, buttons) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1, modifiers });
-    // Held a moment, as a hand does: what the press did is seen before the release.
-    await mouse("mousePressed", 1);
-    await sleep(30);
-    await mouse("mouseReleased", 0);
-    await sleep(50);
-    return [x, y];
+    return at(r);
   };
+  // A press (`mousePressed`) or release (`mouseReleased`) at the viewport
+  // point `[x, y]`.
+  const mouseAt = (type, [x, y], { clickCount = 1, modifiers = 0 } = {}) =>
+    send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount, modifiers });
+  // A real press and release at the point `pointIn` gives; returns it.
+  const clickIn = async (sel, { i, at, modifiers = 0, clickCount = 1 } = {}) => {
+    const p = await pointIn(sel, { i, at });
+    // Held a moment, as a hand does: what the press did is seen before the release.
+    await mouseAt("mousePressed", p, { modifiers, clickCount });
+    await sleep(30);
+    await mouseAt("mouseReleased", p, { modifiers, clickCount });
+    await sleep(50);
+    return p;
+  };
+  const cmd = process.platform === "darwin" ? 4 : 2;
   const selection = "Array.from(wasmBindings.rinee_selection()).join()";
   await test("clicking a formula edits it, before its closing $", "Ở đây $drawn$ và 😀.‸", async () => {
     await clickIn(".w.math");
@@ -1387,6 +1415,24 @@ try {
     await clickIn(".w.table [data-href]", { modifiers: process.platform === "darwin" ? 4 : 2 });
     await expectEq(calls("open_url"), "open_url");
   }, "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸");
+  await test("a press on a formula released off it changes nothing", "$drawn$ and text‸", async () => {
+    await mouseAt("mousePressed", await pointIn(".w.math"));
+    await sleep(30);
+    await mouseAt("mouseReleased", await pointIn(".editor .b", { at: (r) => [r.right - 2, r.top + r.height / 2] }));
+    await sleep(50);
+    await expectEq("document.querySelectorAll('.w.math').length", 1);
+  }, "$drawn$ and text‸");
+  await test("a plain click on a link in a table edits the table", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", () => clickIn(".w.table [data-href]"), "| [x](https://x.org/a) |\n|---|\n| 1 |‸\n\nEnd");
+  await test("⌘-clicking a link opens it, leaving the caret", "See [x](https://x.org/a) now‸", async () => {
+    await evaluate("__calls.length = 0");
+    await clickIn("[data-href]", { modifiers: cmd });
+    await expectEq(calls("open_url"), "open_url");
+  }, "See [x](https://x.org/a) now‸");
+  await test("⌘-clicking a link to a heading goes to it", "# Plan {#plan}\n\nSee [p](#plan)‸", () => clickIn("[data-href='#plan']", { modifiers: cmd }), "# ‸Plan {#plan}\n\nSee [p](#plan)");
+  await test("shift-clicking a formula with the editor unfocused edits it", "a‸ $drawn$", async () => {
+    await evaluate("document.activeElement.blur()");
+    await clickIn(".w.math", { modifiers: 8 });
+  }, "a $drawn‸$");
   await test("clicking text beside a formula still goes where it is clicked", "$drawn$ tail\n\nEnd‸", async () => {
     await shown(".w.math");
     await clickIn(".editor .b", { at: (r) => [r.right - 2, r.top + r.height / 2] });
