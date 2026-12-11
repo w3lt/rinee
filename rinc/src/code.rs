@@ -15,10 +15,7 @@ pub(crate) fn block(src: &str, opener: Opener, code: Span, out: &mut Vec<Diagnos
     let mut args = opener.args.into_iter();
     let lang = match args.next() {
         None => String::new(),
-        // As written: a name of digits only is read as a number.
-        Some(Arg { key: None, value: Value { kind: ValueKind::Name(_) | ValueKind::Number(_), span }, .. }) => {
-            src[span].to_owned()
-        }
+        Some(Arg { key: None, value: Value { kind: ValueKind::Name(lang), .. }, .. }) => lang,
         Some(arg) => {
             out.push(Diagnostic::error(arg.span, "a code block's language is a name: `@code(lang)`").help(USAGE));
             String::new()
@@ -91,14 +88,6 @@ mod tests {
             let ((lang, ..), errors) = read(&format!("{src}\nx\n@end(code)"));
             assert_eq!(errors, [error], "{src}");
             assert_eq!(lang, if src.contains("py") { "rust" } else { "" }, "{src}");
-        }
-    }
-
-    #[test]
-    fn a_language_of_digits_is_a_name_as_written() {
-        for lang in ["6502", "007"] {
-            let ((read, ..), errors) = read(&format!("@code({lang})\nx\n@end(code)"));
-            assert_eq!((read.as_str(), errors), (lang, vec![]));
         }
     }
 
