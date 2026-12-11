@@ -21,9 +21,9 @@ State the result here, as in @ref(def-conv).
 Prove it, referring to equations such as @ref(eq-key).
 :::
 
-$$
+@math() {#eq-key}
 @sum_@(n=1)^@infinity 1/n^2 = @pi^2/6
-$$ {#eq-key}
+@end(math)
 
 # Examples {#sec-examples}
 

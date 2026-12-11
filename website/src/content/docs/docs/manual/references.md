@@ -14,7 +14,7 @@ and reads as what it points to: “Table 1”, “Equation 2”, “Section 3”
 | A heading | after its title: `# Results {#sec-results}` |
 | A table | after its caption: `: Task time {#tbl-speed}` |
 | A figure | after its closing `)`: `@img("chart.png") {#fig-chart}` |
-| A formula | after its closing `$$`: `$$ {#eq-geom}` |
+| A formula | after its opener: `@math() {#eq-geom}` |
 | A theorem, lemma, definition or example | after its title: `::: theorem Convergence {#thm-conv}` |
 
 ```rin
@@ -25,9 +25,9 @@ and reads as what it points to: “Table 1”, “Equation 2”, “Section 3”
 | Ours  | 1.2s |
 : Task time {#tbl-speed}
 
-$$
+@math() {#eq-time}
 t = d/v
-$$ {#eq-time}
+@end(math)
 
 @ref(tbl-speed) lists the times, which follow @ref(eq-time).
 See @ref(sec-results).

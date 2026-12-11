@@ -90,7 +90,7 @@ pub enum ScopeKind {
     FrontMatter,
     /// ```` ```lang ```` … ```` ``` ````.
     CodeBlock,
-    /// `$$` … `$$`.
+    /// `@math()` … `@end(math)`: a math block's body.
     MathBlock,
     /// `::: kind Title` … `:::`.
     Container,
@@ -313,8 +313,8 @@ impl ScopeKind {
         );
         let in_math = matches!(child, MathText | MathBrackets | MathGroup | MathArguments);
         let in_arguments = matches!(child, String | List | Call | Format);
-        let blocks = matches!(child, CodeBlock | MathBlock | Container | Source | Figure | References);
-        let command_block = matches!(child, BlockArguments | Chart);
+        let blocks = matches!(child, CodeBlock | Container | Source | Figure | References);
+        let command_block = matches!(child, BlockArguments | MathBlock | Chart);
         match self {
             Root => in_text || blocks || command_block || matches!(child, FrontMatter),
             Container => in_text || blocks || command_block,
@@ -581,7 +581,10 @@ mod tests {
     fn block_scopes_hold_whole_lines() {
         assert_eq!(scopes("```rust\nfn a()\n```"), [(CodeBlock, "fn a()", true)]);
         assert_eq!(scopes("```\n```"), [(CodeBlock, "", true)]);
-        assert_eq!(scopes("$$\n(a\n= b)\n$$"), [(MathBlock, "(a\n= b)", true), (MathBrackets, "a\n= b", true)]);
+        assert_eq!(
+            scopes("@math()\n(a\n= b)\n@end(math)"),
+            [(BlockArguments, "", true), (MathBlock, "(a\n= b)", true), (MathBrackets, "a\n= b", true)]
+        );
         assert_eq!(scopes("::: note *T*\nx\n:::"), [(Emphasis, "T", true), (Container, "x", true)]);
         assert_eq!(scopes("---\na: b\n---\n"), [(FrontMatter, "a: b", true)]);
     }
@@ -857,7 +860,7 @@ mod tests {
             "@img(\"p.png\", caption=@format(*a*), caption=@format(*b*), alt=@format(`c`)) @cite(m, page=@format(*d*))",
             "@source(s, title=@format(*a*), title=@format(*b*), nope=[@format($c$)])",
             "@source(k, type=book, title=@format(A *b* $c$), authors=[@person(given=\"A\")])\n\nText.",
-            "::: theorem T *x* {#thm}\n```rust\ncode\n```\n$$\n(a\n= b)\n$$ {#eq}\n:::\n",
+            "::: theorem T *x* {#thm}\n```rust\ncode\n```\n@math() {#eq}\n(a\n= b)\n@end(math)\n:::\n",
             "| `a|b` | $c$ |\n|---|---|\n| *d* | e |\n: Cap *f* {#tbl}",
             "> *q* `r`\n> s\n\n- *t*\n- [x] u\n\nTerm\n: *def*\n\n[^n]: *note*",
             "`open *x*\n$open\n*a `b* c`\n::: note\n```\n:::",
@@ -914,8 +917,9 @@ mod tests {
             "\n\n",
             "\n```\n",
             "\n```rust\n",
-            "\n$$\n",
-            "\n$$ {#e}\n",
+            "\n@math()\n",
+            "\n@math() {#e}\n",
+            "\n@end(math)\n",
             "\n::: note T\n",
             "\n::: x\n",
             "\n:::\n",

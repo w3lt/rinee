@@ -94,6 +94,14 @@ pub const COMMANDS: &[Command] = &[
         summary: "an image, as a numbered figure",
     },
     Command {
+        name: "math",
+        place: Place::Block,
+        syntax: Syntax::Nothing,
+        usage: "@math()",
+        placement: "start a line with it, where the formula goes, and end it with `@end(math)`",
+        summary: "a formula, displayed on lines of its own",
+    },
+    Command {
         name: "chart",
         place: Place::Block,
         syntax: Syntax::Chart,
@@ -208,12 +216,12 @@ mod tests {
     use super::*;
     use crate::ast::{BlockKind, InlineKind, ValueKind, each_inline};
 
-    /// A command block `block` holding `series`, as its usage writes it.
-    fn block_with(block: &str, series: &str) -> String {
+    /// A command block `block` holding `body`, as its usage writes it.
+    fn block_with(block: &str, body: &str) -> String {
         // A pie names its slices; bars and lines go along x.
         let opener =
-            command(block).unwrap().usage.replace("x=", if series.starts_with("@pie") { "category=" } else { "x=" });
-        format!("{opener}\n{series}\n@end({block})")
+            command(block).unwrap().usage.replace("x=", if body.starts_with("@pie") { "category=" } else { "x=" });
+        format!("{opener}\n{body}\n@end({block})")
     }
 
     #[test]
@@ -224,6 +232,7 @@ mod tests {
                 // It closes the first command block.
                 Place::Line if c.name == "end" => block_with("chart", "@bar(\"column\")"),
                 Place::Line => c.usage.to_owned(),
+                Place::Block if c.name == "math" => block_with(c.name, "x^2"),
                 Place::Block => block_with(c.name, "@bar(\"column\")"),
                 Place::Body(block) => block_with(block, c.usage),
                 Place::Field => {
@@ -245,6 +254,7 @@ mod tests {
                 (Place::Line, BlockKind::Figure(_)) => Some(Syntax::Figure),
                 (Place::Line, BlockKind::References) => Some(Syntax::Nothing),
                 (Place::Line, BlockKind::Chart(_)) if c.name == "end" => Some(Syntax::Label),
+                (Place::Block, BlockKind::MathBlock { .. }) => Some(Syntax::Nothing),
                 (Place::Block, BlockKind::Chart(_)) => Some(Syntax::Chart),
                 (Place::Body(_), BlockKind::Chart(chart)) => {
                     chart.series.iter().any(|s| s.kind.name() == c.name).then_some(Syntax::Series)

@@ -97,7 +97,7 @@ mod tests {
 
     #[test]
     fn readable_text_leaves_the_markup_out() {
-        let src = "---\ntitle: T\n---\n# Cover\n\n\\newpage\n\n- **Bold** [link](x.md) and `code`\n- [x] done\n\n> quoted\n\n| a | b |\n|---|---|\n| 1 | < |\n: Speeds\n\n::: tip Hint\nSay $x$.[^n]\n:::\n\n[^n]: A note.\n\n$$\nx^2\n$$\n\n```\nfn f()\n```\n";
+        let src = "---\ntitle: T\n---\n# Cover\n\n\\newpage\n\n- **Bold** [link](x.md) and `code`\n- [x] done\n\n> quoted\n\n| a | b |\n|---|---|\n| 1 | < |\n: Speeds\n\n::: tip Hint\nSay $x$.[^n]\n:::\n\n[^n]: A note.\n\n@math()\nx^2\n@end(math)\n\n```\nfn f()\n```\n";
         assert_eq!(
             text(rinc::analyze(src).document()),
             "Cover\nBold link and code\ndone\nquoted\na b\n1\nSpeeds\nHint\nSay x.\nA note.\nfn f()"

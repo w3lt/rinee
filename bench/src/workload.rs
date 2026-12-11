@@ -138,7 +138,7 @@ fn scopes(_: usize) -> String {
     let body: String = (0..400)
         .map(|i| {
             format!(
-                "::: theorem T{i} {{#thm-{i}}}\n::: note\nSee @cite(s{}), $f(x) = @sqrt(x^2 + (y_{i} - 1)^2)$ and `a{i}`.\n:::\n$$\n@sum_@(k=1)^n (a_k + [b_k, c_k))\n= 0\n$$\n```rust\nfn f() {{ {i} }}\n```\n:::\n\n",
+                "::: theorem T{i} {{#thm-{i}}}\n::: note\nSee @cite(s{}), $f(x) = @sqrt(x^2 + (y_{i} - 1)^2)$ and `a{i}`.\n:::\n@math()\n@sum_@(k=1)^n (a_k + [b_k, c_k))\n= 0\n@end(math)\n```rust\nfn f() {{ {i} }}\n```\n:::\n\n",
                 i % 200
             )
         })

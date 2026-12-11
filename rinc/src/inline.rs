@@ -473,12 +473,12 @@ impl<'a, 'o> Parser<'a, 'o> {
     }
 
     /// `$math$` on one line, to the next `$` outside its text; `\$` is a
-    /// dollar, and `$$`, which only display math starts, is text.
+    /// dollar, and `$$`, which holds no formula, is text.
     fn math(&mut self, i: usize) -> usize {
         let b = self.v.as_bytes();
         if b.get(i + 1) == Some(&b'$') {
-            let d = Diagnostic::error(i..i + 2, "display math is `$$` on a line of its own")
-                .help("write `\\$` for each dollar sign");
+            let d = Diagnostic::error(i..i + 2, "`$$` holds no formula")
+                .help("write `\\$` for each dollar sign, or display math between `@math()` and `@end(math)` lines");
             self.out.report(d);
             self.text(i..i + 2);
             return i + 2;
