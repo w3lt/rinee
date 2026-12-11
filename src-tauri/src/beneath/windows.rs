@@ -566,7 +566,7 @@ fn security(handle: &impl AsRawHandle, what: u32) -> io::Result<Vec<u64>> {
         // given.
         match unsafe { NtQuerySecurityObject(handle.as_raw_handle(), what, buf.as_mut_ptr().cast(), size, &mut needed) }
         {
-            STATUS_BUFFER_TOO_SMALL => buf.resize((needed as usize).div_ceil(8), 0),
+            STATUS_BUFFER_TOO_SMALL if needed > size => buf.resize((needed as usize).div_ceil(8), 0),
             status => return nt(status).map(|()| buf),
         }
     }
