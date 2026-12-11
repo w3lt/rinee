@@ -501,15 +501,22 @@ impl Editor {
 
     /// The data files charts read may have changed (the window is back in
     /// front): the charts shown are drawn again, from the files as they
-    /// are, each kept on screen until its new drawing comes.
+    /// are, each kept on screen until its new drawing comes. Plots read no
+    /// file, and stay as drawn.
     pub fn revisit_data(&mut self) {
         if self.charts.is_empty() {
             return;
         }
         self.data_generation += 1;
+        // A plot's drawing stands, but one on its way, matched to the
+        // generation it was asked in.
+        let plots = self.requests(|k| matches!(k, BlockKind::Plot(_)));
+        for (_, e) in self.charts.iter_mut().filter(|(k, e)| plots.contains(*k) && !e.pending) {
+            e.generation = self.data_generation;
+        }
         // Those whose files were found wrong show their source, not asking
         // to be drawn: every chart asked for before is asked for again.
-        let current = self.chart_requests();
+        let current = self.requests(|k| matches!(k, BlockKind::Chart(_)));
         let known = current.into_iter().filter(|r| self.charts.contains_key(r)).collect();
         self.fetch_charts(known);
         self.refresh();
@@ -1359,11 +1366,16 @@ impl Editor {
 
     /// The requests drawing the charts the document holds now.
     fn chart_requests(&self) -> std::collections::HashSet<Vec<u8>> {
+        self.requests(|k| matches!(k, BlockKind::Chart(_) | BlockKind::Plot(_)))
+    }
+
+    /// The requests drawing the blocks of the kinds `of` picks.
+    fn requests(&self, of: impl Fn(&BlockKind) -> bool) -> std::collections::HashSet<Vec<u8>> {
         let st = self.state();
         let page = ChartPage::of(st.snapshot(), self.resources());
         let mut out = std::collections::HashSet::new();
         rinee_core::rinc::ast::each_block(&st.analysis().document().blocks, &mut |b| {
-            if let BlockKind::Chart(_) | BlockKind::Plot(_) = b.kind {
+            if of(&b.kind) {
                 out.insert(page.request(&st.text()[b.span.clone()]));
             }
         });

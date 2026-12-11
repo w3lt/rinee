@@ -1307,6 +1307,15 @@ try {
     if ((await asked()) !== before + 1) throw new Error(`asked ${await asked() - before} times`);
     await evaluate("window.__chartData = 1");
   }, `${chart}\n\nEnd‸`);
+  await test("a plot isn't drawn again when the window is back in front, reading no file", `${chart}\n\n${plot}\n\nEnd‸`, async () => {
+    const asked = () => evaluate("__calls.filter(c => c === 'render_chart').length");
+    await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 2);
+    const before = await asked();
+    await evaluate("window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    if ((await asked()) !== before + 1) throw new Error(`asked ${await asked() - before} times`);
+    await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 2);
+  }, `${chart}\n\n${plot}\n\nEnd‸`);
   const onLetter = "---\npaper: letter\n---\n" + chart + "\n\nEnd";
   await test("a chart is drawn again on the paper the front matter changes to", `---\npaper: a4\n---\n${chart}\n\nEnd‸`, async () => {
     const asked = () => evaluate("__calls.filter(c => c === 'render_chart').length");
