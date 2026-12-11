@@ -7,6 +7,7 @@
 //! backend, which lowers from it and the [`library`].
 
 pub mod ast;
+pub mod eval;
 mod lexer;
 pub mod library;
 mod parser;
