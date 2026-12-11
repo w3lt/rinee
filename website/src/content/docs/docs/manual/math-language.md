@@ -54,7 +54,7 @@ the square of sin x. A script on the name comes before the brackets:
 `@sin^2(x)` is sin²x, and `@log_2(x)` is the logarithm to base 2. `@max(a,b)`
 is a function too; `@max` with a script, `@max_@(x@in S)`, takes its
 limits as `@lim` does. A letter is no function: `f(x)` is f beside a
-drawn `(x)`.
+drawn `(x)`, except in a [plot](../plots/), which defines its functions.
 
 ## Fractions
 

@@ -2,7 +2,7 @@
 title: Citations and sources
 description: Declaring the works you cite, citing them, and placing the list of references.
 sidebar:
-  order: 12
+  order: 13
 ---
 
 Citing takes three parts: the works are declared at the start of the
