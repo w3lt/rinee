@@ -32,6 +32,7 @@ description: Every keyboard shortcut in rinee, for macOS and Windows.
 | Line break | ⇧Enter | Shift+Enter |
 | Delete to end of line / put it back | Ctrl+K / Ctrl+Y | — |
 | Open link, or go to heading | ⌘-click | Ctrl+click |
+| Follow the link, or check the task, the caret is in | ⌘Enter | Ctrl+Enter |
 
 ## Find
 

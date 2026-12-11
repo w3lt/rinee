@@ -4,12 +4,15 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::{Rc, Weak};
 
 use rinee_core::edit::{self, PathKind};
 use rinee_core::export::{ChartRequest, FormulaRequest};
 use rinee_core::find::{self, FindOptions};
 use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
+use rinee_core::interact::clicks::{Clicks, Press};
+use rinee_core::interact::{self, Effect, Gesture, GestureKind, Outcome, Scroll};
 use rinee_core::rinc::Color;
 use rinee_core::rinc::ast::BlockKind;
 use rinee_core::rinc::math::{Mode, Standalone};
@@ -257,8 +260,9 @@ pub struct Editor {
     /// once, as a change of that state.
     composing: Option<State>,
     pointer_down: bool,
-    /// The last press was on a widget, and put the caret in its source.
-    widget_pressed: bool,
+    /// The click pressed and not yet released, or the presses a completed
+    /// one absorbs.
+    clicks: Clicks,
     /// The last selection sync moved a position across hidden syntax, so
     /// the DOM caret must be put back where the buffer says.
     selection_resolved: bool,
@@ -317,7 +321,7 @@ impl Editor {
                 saved_text: String::new(),
                 composing: None,
                 pointer_down: false,
-                widget_pressed: false,
+                clicks: Clicks::default(),
                 selection_resolved: false,
                 key_moved: false,
                 dom_selection: Default::default(),
@@ -364,12 +368,18 @@ impl Editor {
         self.session.set_selection(Selection::caret(pos));
         self.render();
         self.focus();
+        self.scroll_block_to_top(pos);
+        self.notify();
+    }
+
+    /// Scrolls the block holding `pos` near the top of the view, as going
+    /// to a place does.
+    fn scroll_block_to_top(&self, pos: usize) {
         let i = self.view.partition_point(|b| b.span.start <= pos).saturating_sub(1);
         if let (Some(el), Some(scroller)) = (self.elems.get(i), self.root.parent_element()) {
             let top = el.get_bounding_client_rect().top() - scroller.get_bounding_client_rect().top();
             scroller.set_scroll_top(scroller.scroll_top() + top as i32 - 24);
         }
-        self.notify();
     }
 
     /// The document's diagnostics, an error for each image that couldn't
@@ -1655,6 +1665,8 @@ impl Editor {
         match e.key().as_str() {
             "ArrowDown" => c.selected = (c.selected + 1) % n,
             "ArrowUp" => c.selected = (c.selected + n - 1) % n,
+            // ⌘Enter acts on what the caret is in instead.
+            "Enter" if e.meta_key() || e.ctrl_key() => return false,
             "Enter" | "Tab" => {
                 let i = c.selected;
                 e.prevent_default();
@@ -1795,6 +1807,8 @@ impl Editor {
     }
 
     fn on_composition_start(&mut self) {
+        // A click pressed before it is not completed by its release.
+        self.clicks.cancel();
         self.sync_selection();
         self.composing = Some(self.state());
     }
@@ -1826,6 +1840,8 @@ impl Editor {
     }
 
     fn on_keydown(&mut self, e: &KeyboardEvent) {
+        // A key between presses ends the click they would continue.
+        self.clicks.cancel();
         if e.is_composing() {
             return;
         }
@@ -1842,6 +1858,16 @@ impl Editor {
         }
         self.key_moved = navigation;
         let cmd = e.meta_key() || e.ctrl_key();
+        // ⌘Enter acts on what the caret is in, as clicking it would: once
+        // a press, not again as the key repeats.
+        if key == "Enter" && cmd && !e.shift_key() && !e.alt_key() {
+            e.prevent_default();
+            if !e.repeat() {
+                self.sync_selection();
+                self.act();
+            }
+            return;
+        }
         if key == "Tab" && !cmd && !e.alt_key() {
             e.prevent_default();
             self.sync_selection();
@@ -1955,54 +1981,63 @@ impl Editor {
         }
     }
 
+    /// A press: offered to what it is on, as a click starting, unless it
+    /// continues a click that absorbs it. Claimed, the browser does nothing
+    /// with it; else the editor's default applies, which is the browser's
+    /// but for a shift-press on a drawn element.
     fn on_pointer_down(&mut self, e: &MouseEvent) {
         self.pointer_down = true;
         self.key_moved = false;
         self.dragging = None;
-        // The browser puts no caret in a widget (a formula, an image, a
-        // table). A plain press on one puts the caret where its source is
-        // edited, which shows that source, and keeps it in view (the source
-        // can be taller); with shift, the editor's selection, if it has the
-        // focus, extends over all of the widget's source, so as not to split
-        // its delimiters. ⌘-click keeps its meaning (it follows a link in a
-        // table), and text being composed stays where it is.
-        let after_widget = std::mem::take(&mut self.widget_pressed);
-        if e.button() != 0 || e.meta_key() || e.ctrl_key() || self.composing.is_some() {
-            return;
-        }
-        // A double-click's second press lands on the source the first
-        // showed, maybe on a word moved under it: the caret stays put.
-        if after_widget && e.detail() == 2 {
-            e.prevent_default();
+        // Other buttons aren't clicks, and text being composed stays where
+        // it is.
+        if e.button() != 0 || self.composing.is_some() {
+            self.clicks.cancel();
             return;
         }
         let Some(target) = e.target().and_then(|t| t.dyn_into::<Node>().ok()) else { return };
-        let (starts, root) = self.map();
-        let extend = e.shift_key() && self.has_focus();
-        // Extending takes all of what shows, a table with the formula in it.
-        let map = dom::Map { root, blocks: &self.elems, starts: &starts };
-        let Some(((start, end), caret)) = map.widget(&target, extend) else { return };
-        e.prevent_default();
-        self.widget_pressed = true;
-        let sel = if extend {
-            let anchor = self.state().selection().anchor;
-            Selection::new(anchor, if anchor <= start { end } else { start })
-        } else {
-            Selection::caret(caret)
-        };
-        self.session.set_selection(sel);
-        self.close_stale_completion();
-        self.render();
-        // The press's own focusing was prevented. Placed first, the
-        // selection is what focusing keeps, with no old caret to scroll to.
-        self.apply_selection();
-        let _ = self.root.focus();
-        if let Some(rect) = caret_rect() {
-            self.scroll_into_view(rect);
+        // Where it is, if on any text or drawn element, and in what drawn.
+        let (at, drawn) = self.with_map(|map| (map.press_point(&target), map.drawn_at(&target)));
+        let outermost = drawn.last().cloned();
+        // Shift extends the editor's selection, so only while it has one:
+        // with the focus.
+        let shift = e.shift_key() && self.has_focus();
+        let command = e.meta_key() || e.ctrl_key();
+        let count = u32::try_from(e.detail()).unwrap_or(1);
+        let st = self.state();
+        let press = self.clicks.press(count, st.version(), || {
+            let gesture = Gesture { at: at?, kind: GestureKind::Click { shift, command, count, drawn } };
+            interact::dispatch(&interact::targets_at(&st, &gesture), &gesture, &st)
+        });
+        match press {
+            Press::Absorbed | Press::Claimed => e.prevent_default(),
+            Press::Unclaimed => {
+                // The browser puts no caret in a drawn element: a
+                // shift-press on one extends the selection over all of
+                // what shows, the outermost (a table, with the formula in
+                // it), so as not to split its source.
+                if shift && let Some(drawn) = outermost {
+                    e.prevent_default();
+                    self.extend_over(drawn);
+                }
+            }
         }
     }
 
-    fn on_pointer_up(&mut self) {
+    /// Extends the selection over `range`, from its anchor.
+    fn extend_over(&mut self, range: Range<usize>) {
+        let anchor = self.state().selection().anchor;
+        let sel = Selection::new(anchor, if anchor <= range.start { range.end } else { range.start });
+        self.execute(Outcome { effect: Effect::Select(sel), focus: false, scroll: Scroll::ToCaret });
+    }
+
+    /// `f` of the map between this view's DOM and the source.
+    fn with_map<R>(&self, f: impl FnOnce(&dom::Map) -> R) -> R {
+        let (starts, root) = self.map();
+        f(&dom::Map { root, blocks: &self.elems, starts: &starts })
+    }
+
+    fn on_pointer_up(&mut self, e: &MouseEvent) {
         self.pointer_down = false;
         // Text being composed keeps the selection it started from, which
         // its commit is bound to.
@@ -2015,49 +2050,77 @@ impl Editor {
         // Selection changes while pressed left it open.
         self.close_stale_completion();
         self.notify_selection();
-    }
-
-    fn on_click(&mut self, e: &MouseEvent) {
-        let Some(target) = e.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
-        // Cmd/Ctrl+click follows links.
-        if (e.meta_key() || e.ctrl_key())
-            && let Some(link) = target.closest("[data-href]").ok().flatten()
-            && let Some(url) = link.get_attribute("data-href")
-        {
-            e.prevent_default();
-            if url.starts_with('#') {
-                // A link within the document goes to its heading's text.
-                let st = self.state();
-                if let Some(start) =
-                    url.strip_prefix('#').and_then(|n| st.analysis().semantics().anchor_index().get(n)).map(|a| a.at)
-                {
-                    self.go_to(start + heading_marks(&self.state().text()[start..]));
-                }
-                return;
-            }
-            wasm_bindgen_futures::spawn_local(async move { tauri::open_url(&url).await });
+        // A release of the primary button completing a click performs what
+        // claimed its press.
+        if e.button() != 0 {
             return;
         }
-        // Clicking a task box toggles it.
-        if target.class_list().contains("task")
-            && let Some(o) = target.get_attribute("data-o").and_then(|v| v.parse::<usize>().ok())
-            && let Some(base) = {
-                let (starts, root) = self.map();
-                dom::Map { root, blocks: &self.elems, starts: &starts }.block_base(&target)
+        let at =
+            e.target().and_then(|t| t.dyn_into::<Node>().ok()).and_then(|n| self.with_map(|map| map.press_point(&n)));
+        if let Some(done) = self.clicks.release(at, self.state().version()) {
+            if let Some(outcome) = done.action.perform(&self.state()) {
+                self.execute(outcome);
             }
-        {
-            let start = base + o;
-            let marker = target.text_content().unwrap_or_default();
-            if let Some(p) = marker.find('[') {
-                let at = start + p + 1;
-                let done = marker[p + 1..].starts_with(['x', 'X']);
-                let st = self.state();
-                let mark = Replace { range: at..at + 1, text: (if done { " " } else { "x" }).to_owned() };
-                if let Ok(change) = Change::keeping(&st, vec![mark]) {
-                    self.apply(Edit { change, kind: EditKind::Other });
+            self.clicks.performed(done.absorbs, done.count, self.state().version());
+        }
+    }
+
+    /// Acts on the innermost element the caret is in that does something
+    /// when acted on: checks a task, follows a link.
+    fn act(&mut self) {
+        let st = self.state();
+        let gesture = Gesture { at: st.selection().head, kind: GestureKind::Act };
+        let interaction = interact::dispatch(&interact::targets_at(&st, &gesture), &gesture, &st);
+        if let Some(outcome) = interaction.and_then(|i| i.action.perform(&st)) {
+            self.execute(outcome);
+        }
+    }
+
+    /// Carries out what an interaction's action gave: its effect, then the
+    /// focus and the scrolling it asks for.
+    fn execute(&mut self, o: Outcome) {
+        // What changed: the document (`Some(true)`), only the selection
+        // (`Some(false)`), or neither (`None`).
+        let edited = match o.effect {
+            Effect::Edit(edit) => {
+                if !self.apply(edit) {
+                    return;
                 }
-                self.after_edit();
+                Some(true)
             }
+            Effect::Select(sel) => {
+                self.session.set_selection(sel);
+                Some(false)
+            }
+            Effect::OpenUrl(url) => {
+                wasm_bindgen_futures::spawn_local(async move { tauri::open_url(&url).await });
+                None
+            }
+        };
+        if edited.is_some() {
+            self.render();
+            // Rendering may have replaced the nodes the DOM selection was in.
+            self.apply_selection();
+        }
+        // After the selection is placed, so focusing keeps it.
+        if o.focus && !self.has_focus() {
+            dom::focus_without_scroll(&self.root);
+        }
+        match o.scroll {
+            Scroll::Still => {}
+            Scroll::ToCaret => self.scroll_to_caret(),
+            Scroll::BlockToTop => self.scroll_block_to_top(self.state().selection().head),
+        }
+        match edited {
+            Some(true) => {
+                self.update_completion();
+                self.notify();
+            }
+            Some(false) => {
+                self.close_stale_completion();
+                self.notify_selection();
+            }
+            None => {}
         }
     }
 
@@ -2403,11 +2466,15 @@ fn install_listeners(ed: &Handle) {
     let me = w.clone();
     listen(&root, "mousedown", move |e: MouseEvent| with(&me, |ed| ed.on_pointer_down(&e)));
     let me = w.clone();
-    listen(&doc, "mouseup", move |_: MouseEvent| with(&me, |ed| ed.on_pointer_up()));
-    let me = w.clone();
-    listen(&root, "click", move |e: MouseEvent| with(&me, |ed| ed.on_click(&e)));
+    listen(&doc, "mouseup", move |e: MouseEvent| with(&me, |ed| ed.on_pointer_up(&e)));
     let me = w.clone();
     listen(&doc, "selectionchange", move |_: Event| with(&me, |ed| ed.on_selection_change()));
+    // Focus lost, to the page or the window, ends the click in progress.
+    let me = w.clone();
+    listen(&root, "blur", move |_: Event| with(&me, |ed| ed.clicks.cancel()));
+    let me = w.clone();
+    let window: EventTarget = web_sys::window().unwrap().into();
+    listen(&window, "blur", move |_: Event| with(&me, |ed| ed.clicks.cancel()));
     let me = w.clone();
     listen(&root, "copy", move |e: ClipboardEvent| with(&me, |ed| ed.on_copy(&e, false)));
     let me = w.clone();
@@ -2458,9 +2525,4 @@ pub fn caret_rect() -> Option<web_sys::DomRect> {
         rect = el.get_bounding_client_rect();
     }
     Some(rect)
-}
-
-/// The length of the `#` marks and spaces opening a heading's `line`.
-fn heading_marks(line: &str) -> usize {
-    line.len() - line.trim_start_matches('#').trim_start_matches([' ', '\t']).len()
 }

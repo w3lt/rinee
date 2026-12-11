@@ -54,7 +54,7 @@ view @344..397: <div class="b p"><span data-o="0">How the work was done, in enou
 view @398..398: <div class="b blank"><span data-o="0"></span><br></div>
 view @399..423: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Results</span><span class="mk" data-o="9"> {#sec-results}</span></div>
 view @424..424: <div class="b blank"><span data-o="0"></span><br></div>
-view @425..582: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="157" data-wc="127"><table><tr><th style="text-align:left"><span data-o="2">Measure</span></th><th style="text-align:right"><span data-o="15">Before</span></th><th style="text-align:right"><span data-o="24">After</span></th></tr><tr><td style="text-align:left"><span data-o="66">Throughput</span></td><td style="text-align:right"><span data-o="82">120</span></td><td style="text-align:right"><span data-o="90">180</span></td></tr><tr><td style="text-align:left"><span data-o="98">Latency</span></td><td style="text-align:right"><span data-o="112">40 ms</span></td><td style="text-align:right"><span data-o="120">25 ms</span></td></tr></table><span class="caption"><span data-o="130">Main results</span></span></span></div>
+view @425..582: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="157"><table><tr><th style="text-align:left"><span data-o="2">Measure</span></th><th style="text-align:right"><span data-o="15">Before</span></th><th style="text-align:right"><span data-o="24">After</span></th></tr><tr><td style="text-align:left"><span data-o="66">Throughput</span></td><td style="text-align:right"><span data-o="82">120</span></td><td style="text-align:right"><span data-o="90">180</span></td></tr><tr><td style="text-align:left"><span data-o="98">Latency</span></td><td style="text-align:right"><span data-o="112">40 ms</span></td><td style="text-align:right"><span data-o="120">25 ms</span></td></tr></table><span class="caption"><span data-o="130">Main results</span></span></span></div>
 view @583..583: <div class="b blank"><span data-o="0"></span><br></div>
 view @584..652: <div class="b p"><span class="ref" data-o="0">@ref(tbl-results)</span><span data-o="17"> compares the measures before and after the change.</span></div>
 view @653..653: <div class="b blank"><span data-o="0"></span><br></div>
@@ -64,8 +64,8 @@ view @686..726: <div class="b p"><span data-o="0">What the results mean, and the
 view @727..727: <div class="b blank"><span data-o="0"></span><br></div>
 view @728..752: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Next steps</span><span class="mk" data-o="12"> {#sec-next}</span></div>
 view @753..753: <div class="b blank"><span data-o="0"></span><br></div>
-view @754..807: <div class="b list ul"><span class="li"><span class="lm task" data-o="0">- [ ]</span><span data-o="5"> </span><span class="nb p"><span data-o="6">First action, with an owner</span></span></span><span data-o="33">
-</span><span class="li"><span class="lm task" data-o="34">- [ ]</span><span data-o="39"> </span><span class="nb p"><span data-o="40">Second action</span></span></span></div>
+view @754..807: <div class="b list ul"><span class="li"><span class="w lm task" contenteditable="false" data-ws="0" data-we="5" role="checkbox" aria-checked="false"></span><span data-o="5"> </span><span class="nb p"><span data-o="6">First action, with an owner</span></span></span><span data-o="33">
+</span><span class="li"><span class="w lm task" contenteditable="false" data-ws="34" data-we="39" role="checkbox" aria-checked="false"></span><span data-o="39"> </span><span class="nb p"><span data-o="40">Second action</span></span></span></div>
 view @808..808: <div class="b blank"><span data-o="0"></span><br></div>
 pdf Document {
     title: Some(

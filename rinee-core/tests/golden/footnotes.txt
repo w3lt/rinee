@@ -29,7 +29,7 @@ view @185..198: <div class="b quote"><span class="mk" data-o="0">&gt; </span><sp
 view @199..199: <div class="b blank"><span data-o="0"></span><br></div>
 view @200..217: <div class="b fndef"><span class="fnlabel" data-o="0">[^q]: </span><span class="nb p"><span data-o="6">In a quote.</span></span></div>
 view @218..218: <div class="b blank"><span data-o="0"></span><br></div>
-view @219..266: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="47" data-wc="31"><table><tr><th style="text-align:left"><span data-o="2">Cell</span><span class="fnref" data-o="6">[^t]</span></th></tr><tr><td style="text-align:left"><span data-o="21">row</span><span class="fnref" data-o="24">[^t2]</span></td></tr></table><span class="caption"><span data-o="34">Caption</span><span class="fnref" data-o="41">[^cap]</span></span></span></div>
+view @219..266: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="47"><table><tr><th style="text-align:left"><span data-o="2">Cell</span><span class="fnref" data-o="6">[^t]</span></th></tr><tr><td style="text-align:left"><span data-o="21">row</span><span class="fnref" data-o="24">[^t2]</span></td></tr></table><span class="caption"><span data-o="34">Caption</span><span class="fnref" data-o="41">[^cap]</span></span></span></div>
 view @267..267: <div class="b blank"><span data-o="0"></span><br></div>
 view @268..286: <div class="b fndef"><span class="fnlabel" data-o="0">[^t]: </span><span class="nb p"><span data-o="6">Header note.</span></span></div>
 view @287..303: <div class="b fndef"><span class="fnlabel" data-o="0">[^t2]: </span><span class="nb p"><span data-o="7">Row note.</span></span></div>
