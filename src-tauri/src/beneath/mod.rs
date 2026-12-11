@@ -104,19 +104,18 @@ impl Dir {
         // What is left to resolve, its next part last.
         let mut left: Vec<OsString> = Vec::new();
         push_parts(&mut left, rel)?;
-        // The folders resolved so far from here, and the last of them.
-        let mut names: Vec<OsString> = Vec::new();
-        let mut current: Option<Dir> = None;
+        // The folders opened so far from here, each from the one before, and
+        // their names.
+        let mut opened: Vec<(OsString, Dir)> = Vec::new();
         let mut links = 0;
         while let Some(part) = left.pop() {
-            let here = current.as_ref().unwrap_or(self);
             if part == ".." {
-                // Back to the folder before, opened again from here: `..`
-                // itself is never opened.
-                names.pop().ok_or(Unresolved::Outside)?;
-                current = self.reopen(&names)?;
+                // Back to the folder before, as it was opened: `..` itself
+                // is never opened, nor is a folder opened again by name.
+                opened.pop().ok_or(Unresolved::Outside)?;
                 continue;
             }
+            let here = opened.last().map_or(self, |(_, dir)| dir);
             match here.kind(&part)? {
                 Kind::Link => {
                     links += 1;
@@ -130,15 +129,17 @@ impl Dir {
                     push_parts(&mut left, &target)?;
                 }
                 Kind::Dir if !left.is_empty() => {
-                    current = Some(here.dir(&part)?);
-                    names.push(part);
+                    let dir = here.dir(&part)?;
+                    #[cfg(test)]
+                    tests::opened(&part);
+                    opened.push((part, dir));
                 }
                 // A file, or a folder, or anything else, last: the caller
                 // opens it as what it needs.
                 _ if left.is_empty() => {
-                    let path = names.iter().chain([&part]).collect();
-                    let dir = match current {
-                        Some(dir) => dir,
+                    let path = opened.iter().map(|(name, _)| name).chain([&part]).collect();
+                    let dir = match opened.pop() {
+                        Some((_, dir)) => dir,
                         None => self.try_clone()?,
                     };
                     return Ok(Place::In(path, dir, part));
@@ -147,7 +148,7 @@ impl Dir {
                 _ => return Err(Unresolved::NotFound),
             }
         }
-        Ok(Place::At(current))
+        Ok(Place::At(opened.pop().map(|(_, dir)| dir)))
     }
 
     /// Walks the folders under this one, level by level, nearest first, and
@@ -207,16 +208,6 @@ impl Dir {
         }
         let folder = folder.as_ref().unwrap_or(self);
         if follow { folder.followed_file(name) } else { folder.file(name, false) }
-    }
-
-    /// The folder `names` leads to from here, each a folder, not a link;
-    /// `None` for this one.
-    fn reopen(&self, names: &[OsString]) -> io::Result<Option<Dir>> {
-        let mut current: Option<Dir> = None;
-        for name in names {
-            current = Some(current.as_ref().unwrap_or(self).dir(name)?);
-        }
-        Ok(current)
     }
 }
 
@@ -296,6 +287,31 @@ fn check_name(name: &OsStr) -> std::io::Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// What a test does as `follow` opens a folder, given its name.
+    type Hook = Box<dyn FnMut(&OsStr)>;
+
+    std::thread_local! {
+        /// Called with the name of each folder `follow` opens on the way, for
+        /// a test to change the folders right then.
+        static OPENED: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn opened(name: &OsStr) {
+        OPENED.with_borrow_mut(|hook| {
+            if let Some(hook) = hook {
+                hook(name)
+            }
+        });
+    }
+
+    /// Runs `f` with `hook` called as `follow` opens each folder.
+    fn when_opened<T>(hook: impl FnMut(&OsStr) + 'static, f: impl FnOnce() -> T) -> T {
+        OPENED.set(Some(Box::new(hook)));
+        let result = f();
+        OPENED.set(None);
+        result
+    }
 
     /// A new, empty folder for one test.
     pub(crate) fn temp_dir(name: &str) -> PathBuf {
@@ -728,6 +744,29 @@ pub(crate) mod tests {
         assert_eq!(names(dir.resolve_dir("a/..".as_ref()).unwrap()), ["a", "f"]);
         assert!(matches!(dir.resolve_dir("..".as_ref()), Err(Unresolved::Outside)));
         assert!(matches!(dir.resolve_dir("f".as_ref()), Err(Unresolved::NotFound)));
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn a_folder_gone_back_to_is_the_one_opened() {
+        let d = temp_dir("back-to-opened");
+        fs::create_dir_all(d.join("a/b")).unwrap();
+        fs::write(d.join("a/f"), "opened").unwrap();
+        fs::create_dir_all(d.join("other/b")).unwrap();
+        fs::write(d.join("other/f"), "put in its place").unwrap();
+        let dir = Dir::open(&d).unwrap();
+        // Once `b` is opened, `a` is moved and another folder put there.
+        let swap = {
+            let d = d.clone();
+            move |name: &OsStr| {
+                if name == "b" {
+                    fs::rename(d.join("a"), d.join("moved")).unwrap();
+                    fs::rename(d.join("other"), d.join("a")).unwrap();
+                }
+            }
+        };
+        let (_, folder, name) = when_opened(swap, || dir.resolve("a/b/../f".as_ref())).unwrap();
+        assert_eq!(std::io::read_to_string(folder.file(&name, false).unwrap()).unwrap(), "opened");
         fs::remove_dir_all(d).ok();
     }
 
