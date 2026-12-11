@@ -2,10 +2,11 @@
 //!
 //! The parser reads the document's lines forward, once. A block starts at
 //! the start of a line; a line starting with a space only continues a
-//! paragraph. Blocks that are scopes (front matter, code, `@source(…)`,
-//! `@img(…)` and command blocks) find their own end: each reads its lines
-//! to its closer, or to the end of the document when nothing closes it,
-//! and what holds it can't close before it does.
+//! paragraph. Blocks that are scopes (front matter, `@source(…)`,
+//! `@img(…)` and command blocks, code, math and callouts among them) find
+//! their own end: each reads its lines to its closer, or to the end of the
+//! document when nothing closes it, and what holds it can't close before
+//! it does.
 //! Every other block (lists, quotes, footnotes, definitions, tables) is
 //! structure: lines of text.
 //!
@@ -153,11 +154,6 @@ impl<'a> Parser<'a> {
             Some(c) => start..self.lines[c - 1].end(),
             None => start..self.src.len(),
         }
-    }
-
-    /// Where a block from line `i` to `last`, or the end, ends.
-    fn end_of(&self, last: Option<usize>) -> usize {
-        last.map_or(self.src.len(), |l| self.lines[l].end())
     }
 
     /// The text of `span`, one line's, as [`inline::line`] reads it.
@@ -327,9 +323,6 @@ impl<'a> Parser<'a> {
             return self.paragraph(i);
         }
         let one_line = |b: Block| (b, i + 1);
-        if let Some(b) = self.code_block(i) {
-            return b;
-        }
         if let Some(b) = self.source(i) {
             return b;
         }
@@ -449,6 +442,20 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The line the `)` ending at `end` of an `@name(…)` is on, where
+    /// nothing may follow it.
+    fn alone_after(&mut self, end: usize, name: &str) -> usize {
+        let last = self.lines.partition_point(|l| l.start < end) - 1;
+        let after = &self.src[end..self.lines[last].end()];
+        let rest = after.trim();
+        if !rest.is_empty() {
+            let at = end + (after.len() - after.trim_start().len());
+            let d = Diagnostic::error(at..at + rest.len(), format!("nothing may follow a `@{name}(…)` on its line"));
+            self.report(d);
+        }
+        last
+    }
+
     /// The command block from line `i`, by its type: one the command table
     /// places as a block.
     fn command_block(&mut self, i: usize) -> Option<(Block, usize)> {
@@ -459,6 +466,7 @@ impl<'a> Parser<'a> {
                 i,
                 "math",
                 ScopeKind::MathBlock,
+                true,
                 |p, first| p.by_lines(first, "math", crate::math::block_body),
                 |opener, read, _, out| crate::math::block(src, opener, read, out),
             ),
@@ -466,16 +474,26 @@ impl<'a> Parser<'a> {
                 i,
                 "chart",
                 ScopeKind::Chart,
+                true,
                 |p, first| p.by_lines(first, "chart", crate::charts::body),
                 |opener, series, closed, out| {
                     BlockKind::Chart(crate::charts::chart(opener, series.unwrap_or_default(), closed, out))
                 },
+            ),
+            "code" => self.delimited(
+                i,
+                "code",
+                ScopeKind::CodeBlock,
+                false,
+                |p, first| p.by_lines(first, "code", |b| b.rest()),
+                |opener, code, _, out| crate::code::block(src, opener, code.unwrap_or(src.len()..src.len()), out),
             ),
             "callout" if self.depth >= MAX_NESTING => self.too_deep(i),
             "callout" => self.delimited(
                 i,
                 "callout",
                 ScopeKind::Container,
+                true,
                 |p, first| p.holding_blocks(first, "callout"),
                 |opener, contents, _, out| crate::callouts::callout(opener, contents.unwrap_or_default(), out),
             ),
@@ -484,12 +502,13 @@ impl<'a> Parser<'a> {
     }
 
     /// The command block `name` from line `i`, in a scope of `kind`:
-    /// `@name(arguments) {#label}` (the arguments may take lines), the
-    /// body's lines, as `body` reads them from the first, to the line
-    /// starting `@end(name)` that it finds, or the end of the document.
-    /// `block` makes the block of them: of its opener, what its body read
-    /// (`None` when none was), and whether it is closed, its diagnostics
-    /// going to the `Vec` it is given.
+    /// `@name(arguments)` (the arguments may take lines), then ` {#label}`
+    /// if it is `labelled`, else nothing, on that line; the body's lines,
+    /// as `body` reads them from the first, to the line starting
+    /// `@end(name)` that it finds, or the end of the document. `block`
+    /// makes the block of them: of its opener, what its body read (`None`
+    /// when none was), and whether it is closed, its diagnostics going to
+    /// the `Vec` it is given.
     ///
     /// Arguments that aren't closed run to the end: only the first is
     /// kept, unchecked (what `block` finds wrong goes), and no body is
@@ -501,6 +520,7 @@ impl<'a> Parser<'a> {
         i: usize,
         name: &'static str,
         kind: ScopeKind,
+        labelled: bool,
         body: impl FnOnce(&mut Self, usize) -> (T, Option<Span>),
         block: impl FnOnce(Opener, Option<T>, bool, &mut Vec<Diagnostic>) -> BlockKind,
     ) -> (Block, usize) {
@@ -522,7 +542,12 @@ impl<'a> Parser<'a> {
             return (Block { kind, span: line.start..self.src.len() }, self.lines.len());
         };
         self.out.scope(ScopeKind::BlockArguments, open..open + 1, open + 1..end - 1, Some(end - 1..end));
-        let (label, _, last) = self.label_after(end, name);
+        let (label, last) = if labelled {
+            let (label, _, last) = self.label_after(end, name);
+            (label, last)
+        } else {
+            (None, self.alone_after(end, name))
+        };
         let mark = self.out.mark();
         let (content, close) = body(self, last + 1);
         let close_line = close.as_ref().map(|c| self.lines.partition_point(|l| l.start <= c.start) - 1);
@@ -576,14 +601,7 @@ impl<'a> Parser<'a> {
             return Some((block, self.lines.len()));
         };
         self.out.scope(ScopeKind::Source, opening.clone(), open + 1..end - 1, Some(end - 1..end));
-        // The line its `)` is on.
-        let last = self.lines.partition_point(|l| l.start < end) - 1;
-        let after = &self.src[end..self.lines[last].end()];
-        let rest = after.trim();
-        if !rest.is_empty() {
-            let at = end + (after.len() - after.trim_start().len());
-            self.report(Diagnostic::error(at..at + rest.len(), "nothing may follow a `@source(…)` on its line"));
-        }
+        let last = self.alone_after(end, "source");
         let mut args = parsed.groups.into_iter().flatten();
         let (id, id_span) = match args.next() {
             Some(Arg { key: None, value: Value { kind: ValueKind::Name(id), span }, .. }) => (id, span),
@@ -623,36 +641,6 @@ impl<'a> Parser<'a> {
             self.report(d.help("write `@references()` where the list goes"));
         }
         Some(Block { kind: BlockKind::References, span: line.trimmed_span() })
-    }
-
-    /// Three or more backticks and the language, one word, to a line of as
-    /// many backticks, or the end of the document.
-    fn code_block(&mut self, i: usize) -> Option<(Block, usize)> {
-        let open = self.lines[i];
-        let n = fence(open.text)?;
-        let mut lang = &open.marker()[n..];
-        if lang.contains(|c: char| c == '`' || c.is_whitespace()) {
-            let at = open.start + n..open.start + open.marker().len();
-            let d = Diagnostic::error(at, "a code block's language is one word, right after the backticks");
-            self.report(d.help("write ```` ```lang ````"));
-            lang = "";
-        }
-        let close = (i + 1..self.lines.len())
-            .find(|&j| self.lines[j].marker().len() == n && fence(self.lines[j].text) == Some(n));
-        let content = self.between(i, close);
-        let closer = close.map(|c| self.lines[c].start..self.lines[c].start + n);
-        self.out.scope(ScopeKind::CodeBlock, open.start..open.start + n, content.clone(), closer);
-        if close.is_none() {
-            let fence = "`".repeat(n);
-            self.report(
-                Diagnostic::error(open.start..open.start + open.marker().len(), "this code block isn't closed")
-                    .help(format!("end it with `{fence}` on a line of its own")),
-            );
-        }
-        let code = self.src[content.clone()].to_owned();
-        let kind = BlockKind::CodeBlock { lang: lang.to_owned(), code, code_span: content };
-        let next = close.map_or(self.lines.len(), |c| c + 1);
-        Some((Block { kind, span: open.start..self.end_of(close) }, next))
     }
 
     /// `[^id]: text`, on one line.
@@ -876,8 +864,7 @@ impl<'a> Parser<'a> {
 /// command of its.
 fn interrupts(line: Line, within: Option<&str>) -> bool {
     line.at_margin()
-        && (fence(line.text).is_some()
-            || line_command(line.text).is_some()
+        && (line_command(line.text).is_some()
             || within.is_some_and(|name| body_command(line.text, name).is_some())
             || heading_level(line).is_some()
             || line.marker() == "---"
@@ -984,12 +971,6 @@ fn thematic_break(line: Line) -> Option<Block> {
 /// `\newpage` on a line of its own.
 fn page_break(line: Line) -> Option<Block> {
     (line.marker() == "\\newpage").then(|| Block { kind: BlockKind::PageBreak, span: line.start..line.end() })
-}
-
-/// How many backticks open a code block on `t`: three or more.
-fn fence(t: &str) -> Option<usize> {
-    let n = t.bytes().take_while(|&b| b == b'`').count();
-    (n >= 3).then_some(n)
 }
 
 /// The label `src[start..end]` holds: `Some(None)` if it is empty,
@@ -1287,31 +1268,6 @@ mod tests {
     }
 
     #[test]
-    fn code_blocks() {
-        let src = "```rust\nfn a() {}\n\n  b\n````\n```\nafter\n```\nopen";
-        let b = blocks(src);
-        let BlockKind::CodeBlock { lang, code, code_span } = &b[0].kind else { panic!() };
-        assert_eq!((lang.as_str(), code.as_str()), ("rust", "fn a() {}\n\n  b\n````"));
-        assert_eq!(&src[code_span.clone()], "fn a() {}\n\n  b\n````");
-        assert_eq!(&src[b[0].span.clone()], "```rust\nfn a() {}\n\n  b\n````\n```");
-        let BlockKind::CodeBlock { code, .. } = &b[2].kind else { panic!() };
-        assert_eq!(code, "open");
-        // Without lines, its code is empty at the end of the document, or
-        // at the start of its closing line.
-        let BlockKind::CodeBlock { code, code_span, .. } = &blocks("```")[0].kind else { panic!() };
-        assert_eq!((code.as_str(), code_span.clone()), ("", 3..3));
-        let BlockKind::CodeBlock { code_span, .. } = &blocks("```\n```")[0].kind else { panic!() };
-        assert_eq!(code_span.clone(), 4..4);
-        assert_eq!(kinds("~~~\nx\n~~~\n\n ```\nx"), ["p", "p"]);
-        // Backticks open a code block whatever follows them.
-        assert_eq!(kinds("``` rust\nx\n```"), ["code"]);
-        assert_eq!(
-            errors("``` rust\nx\n```"),
-            [(" rust", "a code block's language is one word, right after the backticks".into())]
-        );
-    }
-
-    #[test]
     fn math_blocks() {
         let src = "@math()\nx^2\n@end(math)\n\n@math() {#eq-b}\na\nb\n@end(math)\n\n@math()\n@end(math)";
         let b = blocks(src);
@@ -1520,6 +1476,8 @@ mod tests {
         // The backticks are text's, and open code there.
         let found: Vec<String> = errors("- item\n  ```\n  code").into_iter().map(|e| e.1).collect();
         assert_eq!(found, ["a line starting with a space continues a paragraph", "this code isn't closed on its line"]);
+        // Nor does an indented `@code(…)` open a code block.
+        assert_eq!(kinds("- item\n  @code()\n  x"), ["list", "p"]);
     }
 
     #[test]
@@ -1641,7 +1599,7 @@ mod tests {
             BlockKind::Container { kind: Some(ContainerKind::Note), .. }
         ));
         // A callout holds what opens in it till it closes.
-        assert_eq!(kinds("@callout(note)\n```\n@end(callout)\nx"), ["box"]);
+        assert_eq!(kinds("@callout(note)\n@code()\n@end(callout)\nx"), ["box"]);
         let errors = |src: &str| -> Vec<String> {
             parse(src).2.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d)).collect()
         };
@@ -1729,8 +1687,8 @@ mod tests {
         let errors = |src: &str| -> Vec<String> {
             parse(src).2.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d.message)).collect()
         };
-        assert_eq!(errors("````rust\nfn x\n```"), ["````rust: this code block isn't closed"]);
-        assert_eq!(errors("```\nx\n```"), Vec::<String>::new());
+        assert_eq!(errors("@code(rust)\nfn x"), ["@code: `@code(…)` isn't closed"]);
+        assert_eq!(errors("@code()\nx\n@end(code)"), Vec::<String>::new());
         assert_eq!(errors("@math()\nx^2"), ["@math: `@math(…)` isn't closed"]);
         assert_eq!(errors("@math()\nx\n@end(math) junk"), ["junk: nothing may follow `@end(math)` on its line"]);
         assert_eq!(errors("@math() junk\nx\n@end(math)"), ["junk: after an `@math(…)`, only a label may follow"]);

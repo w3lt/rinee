@@ -45,6 +45,8 @@ pub enum Syntax {
     Chart,
     /// A column, then `key=value`s: `("revenue", color="red")`.
     Series,
+    /// A language's name, or nothing: `(rust)`, `()`.
+    Language,
 }
 
 /// A command.
@@ -134,6 +136,14 @@ pub const COMMANDS: &[Command] = &[
         usage: "@pie(\"column\")",
         placement: "write it on a line of its own, in a chart",
         summary: "the column's values as a pie's slices",
+    },
+    Command {
+        name: "code",
+        place: Place::Block,
+        syntax: Syntax::Language,
+        usage: "@code(lang)",
+        placement: "start a line with it, where the code goes, and end it with `@end(code)`",
+        summary: "code, taken as written, highlighted in its language",
     },
     Command {
         name: "callout",
@@ -275,6 +285,7 @@ mod tests {
                 (Place::Line, BlockKind::Chart(_)) if c.name == "end" => Some(Syntax::Label),
                 (Place::Block, BlockKind::MathBlock { .. }) => Some(Syntax::Nothing),
                 (Place::Block, BlockKind::Chart(_)) => Some(Syntax::Chart),
+                (Place::Block, BlockKind::CodeBlock { .. }) => Some(Syntax::Language),
                 (Place::Block, BlockKind::Container { kind: Some(_), title: None, .. }) => Some(Syntax::Kind),
                 (Place::Body("callout"), BlockKind::Container { title: Some(_), .. }) => Some(Syntax::Text),
                 (Place::Body(_), BlockKind::Chart(chart)) => {

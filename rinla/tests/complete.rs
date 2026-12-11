@@ -79,17 +79,26 @@ fn commands_in_strings_before_the_caret_are_not_open() {
 fn block_commands_at_a_line_start_and_sources_only_first() {
     assert_eq!(
         offered("@‸").unwrap(),
-        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@callout", "@references"]
+        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@code", "@callout", "@references"]
     );
     assert_eq!(offered("---\ntitle: T\n---\n@s‸").unwrap(), ["@source", "@references"]);
     assert_eq!(
         offered("@source(k, type=book, title=\"T\")\n@‸").unwrap(),
-        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@callout", "@references"]
+        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@code", "@callout", "@references"]
     );
-    assert_eq!(offered("Text\n\n@‸").unwrap(), ["@ref", "@cite", "@img", "@math", "@chart", "@callout", "@references"]);
+    assert_eq!(
+        offered("Text\n\n@‸").unwrap(),
+        ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@callout", "@references"]
+    );
     assert_eq!(accept("@im‸", "@img"), "@img(‸)");
     // A formula's opener takes nothing: the caret goes after it.
     assert_eq!(accept("@ma‸", "@math"), "@math()‸");
+    assert_eq!(accept("@co‸", "@code"), "@code(‸)");
+    // A code block's language is the editor's to complete.
+    assert_eq!(offered("@code(ru‸)"), None);
+    assert_eq!(offered("@code(‸"), None);
+    // A string there is no path, and nothing is offered in it.
+    assert_eq!(offered("@code(\"ru‸\")"), Some(Vec::new()));
     // On the line after text, in its paragraph, a source isn't first.
     assert_eq!(offered("Text\n@s‸").unwrap(), ["@references"]);
     // Not after other text on the line.
@@ -121,7 +130,7 @@ fn formulas_offer_math_names() {
 #[test]
 fn nothing_in_code_or_the_front_matter() {
     assert_eq!(offered("`@ci‸`"), None);
-    assert_eq!(offered("```\n@ci‸\n```"), None);
+    assert_eq!(offered("@code()\n@ci‸\n@end(code)"), None);
     assert_eq!(offered("---\ntitle: @ci‸\n---\n"), None);
 }
 
@@ -231,10 +240,10 @@ fn only_where_rin_reads_the_command() {
     assert_eq!(offered("See (tbl‸"), None);
     assert_eq!(offered("See @cite(a) and b‸"), None);
     assert_eq!(offered("@math()\n@ref(x‸\n@end(math)"), None);
-    assert_eq!(offered("```\n@cite(x‸\n```"), None);
+    assert_eq!(offered("@code()\n@cite(x‸\n@end(code)"), None);
     assert_eq!(offered("See [it](https://x.org/#a‸"), None);
     assert_eq!(offered("See [it](#a b‸"), None);
-    assert_eq!(offered("```\n[a](#x‸\n```"), None);
+    assert_eq!(offered("@code()\n[a](#x‸\n@end(code)"), None);
 }
 
 #[test]
@@ -276,7 +285,9 @@ const PIECES: &[&str] = &[
     "@math()\n",
     "@end(math)\n",
     "`",
-    "```\n",
+    "@code(",
+    "@code()\n",
+    "@end(code)",
     "\n",
     "\n\n",
     " ",
@@ -329,7 +340,7 @@ fn a_callouts_title_and_closer() {
     let callout = "@callout(note)\n";
     assert_eq!(
         offered(&format!("{callout}@‸")).unwrap(),
-        ["@ref", "@cite", "@img", "@math", "@chart", "@callout", "@title", "@references", "@end(callout)"]
+        ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@callout", "@title", "@references", "@end(callout)"]
     );
     assert_eq!(accept(&format!("{callout}@ti‸"), "@title"), format!("{callout}@title(‸)"));
     assert_eq!(accept(&format!("{callout}Text\n@e‸"), "@end(callout)"), format!("{callout}Text\n@end(callout)‸"));
@@ -347,7 +358,7 @@ fn a_callouts_title_and_closer() {
     assert_eq!(offered(&format!("{callout}@title(See @‸)")).unwrap(), ["@ref", "@cite"]);
     assert_eq!(
         offered(&format!("{callout}@end(callout)\n@‸")).unwrap(),
-        ["@ref", "@cite", "@img", "@math", "@chart", "@callout", "@references"]
+        ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@callout", "@references"]
     );
 }
 
@@ -373,7 +384,7 @@ fn a_charts_keys_series_and_closer() {
     assert_eq!(offered(&format!("{chart}@bar(\"v\") @‸")).unwrap_or_default(), Vec::<String>::new());
     assert_eq!(
         offered(&format!("{chart}@end(chart)\n@‸")).unwrap(),
-        ["@ref", "@cite", "@img", "@math", "@chart", "@callout", "@references"]
+        ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@callout", "@references"]
     );
     assert_eq!(offered(&format!("{chart}@bar(\"v\", ‸")).unwrap(), ["label", "color"]);
     assert_eq!(offered(&format!("{chart}@line(\"v\", color=\"red\", ‸")).unwrap(), ["label"]);

@@ -51,19 +51,19 @@ only `<` joins the cell on its left; one holding only `^` joins the one above.
 An image is a numbered figure, `@img(` at the start of a line; paste or
 drop one, or use Insert › Image:
 
-```rin
+@code(rin)
 @img("assets/chart.png", caption="Throughput by tool", width="60%") {#fig-chart}
-```
+@end(code)
 
 A chart draws a CSV file's columns as bars, lines or a pie, a numbered
 figure too:
 
-```rin
+@code(rin)
 @chart("data/sales.csv", x="month", caption="Sales by month") {#fig-sales}
 @bar("revenue", label="Revenue")
 @line("target", label="Target")
 @end(chart)
-```
+@end(code)
 
 # Structure {#sec-structure}
 
@@ -104,11 +104,11 @@ Front matter between `---` lines sets `title`, `subtitle`, `author`,
 
 \newpage
 
-```rust
+@code(rust)
 fn main() {
     println!("Code blocks are highlighted.");
 }
-```
+@end(code)
 
 ⇧⌘E exports to PDF, and the Insert menu adds tables, math, callouts and
 more. **Help › Documentation** opens the full manual and the editor guide.

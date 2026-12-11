@@ -241,7 +241,7 @@ struct Renderer<'a> {
 enum Gap {
     /// Syntax, hidden unless the parent is active; newlines stay visible.
     Marker,
-    /// Syntax including any newlines (whole fence lines).
+    /// Syntax including any newlines (whole delimiter lines).
     MarkerLines,
     /// Visible text (indentation, newlines).
     Plain,
@@ -1061,7 +1061,7 @@ mod tests {
         }
     }
 
-    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) @h [^1] \\* end  \nbreak\n\n@img(\"i.png\", caption=\"a\", width=\"50%\")\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n@callout(note)\n@title(Title)\nInside\n\nTwo\n@end(callout)\n\n@callout(proof)\nP\n@end(callout)\n\n```rs\ncode\n```\n\n@math() {#eq}\ny\n@end(math)\n\n---\n\n[^1]: Foot\n";
+    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) @h [^1] \\* end  \nbreak\n\n@img(\"i.png\", caption=\"a\", width=\"50%\")\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n@callout(note)\n@title(Title)\nInside\n\nTwo\n@end(callout)\n\n@callout(proof)\nP\n@end(callout)\n\n@code(rs)\ncode\n@end(code)\n\n@math() {#eq}\ny\n@end(math)\n\n---\n\n[^1]: Foot\n";
 
     /// Draws what `All` draws, with nothing wrong anywhere.
     struct Drawn;
@@ -1123,7 +1123,7 @@ mod tests {
 
     #[test]
     fn code_and_math_are_not_spell_checked() {
-        let src = "Prose `code` and $x$.\n\n```\nfn\n```\n\n@math()\ny\n@end(math)\n\nMore prose.";
+        let src = "Prose `code` and $x$.\n\n@code()\nfn\n@end(code)\n\n@math()\ny\n@end(math)\n\nMore prose.";
         let view = render(src, rinc::analyze(src).document(), src.len()..src.len(), &NoResources);
         let off = |text: &str| {
             let b = view.iter().find(|b| b.html.contains(text)).unwrap();
@@ -1165,23 +1165,26 @@ mod tests {
 
     #[test]
     fn code_blocks_are_highlighted() {
-        let src = "```rust\nlet x = \"é\"; // hi\n```";
+        let src = "@code(rust)\nlet x = \"é\"; // hi\n@end(code)";
         let html: String =
             render(src, rinc::analyze(src).document(), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
-        assert!(html.contains("<span class=\"src lang-rust\"><span class=\"tk-kw\" data-o=\"8\">let</span>"), "{html}");
-        assert!(html.contains("<span class=\"tk-str\" data-o=\"16\">&quot;é&quot;</span>"), "{html}");
-        assert!(html.contains("<span class=\"tk-com\" data-o=\"22\">// hi</span>"), "{html}");
+        assert!(
+            html.contains("<span class=\"src lang-rust\"><span class=\"tk-kw\" data-o=\"12\">let</span>"),
+            "{html}"
+        );
+        assert!(html.contains("<span class=\"tk-str\" data-o=\"20\">&quot;é&quot;</span>"), "{html}");
+        assert!(html.contains("<span class=\"tk-com\" data-o=\"26\">// hi</span>"), "{html}");
         assert_tiles(src, 0..0, &NoResources);
-        assert_tiles(src, 10..10, &NoResources);
+        assert_tiles(src, 14..14, &NoResources);
     }
 
     #[test]
     fn code_keeps_its_indentation() {
-        let src = "```\na\n  b\n```";
+        let src = "@code()\na\n  b\n@end(code)";
         let html: String =
             render(src, rinc::analyze(src).document(), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
-        assert!(html.contains("<span data-o=\"4\">a\n  b</span>"), "{html}");
-        for at in [0, 4, 9, src.len()] {
+        assert!(html.contains("<span data-o=\"8\">a\n  b</span>"), "{html}");
+        for at in [0, 8, 13, src.len()] {
             assert_tiles(src, at..at, &NoResources);
         }
     }
@@ -1391,7 +1394,7 @@ mod tests {
             "> Use *this*.\n>\n> Two.\n\n>",
             "# T {#sec}\n\n- a\n  b\n- [x] c\n\n3. n",
             "| a | b |\n|---|:-:|\n| `x \\| y \\|` | < |\n: Cap {#tbl-a}",
-            "```rust\nfn a() {\n\n  b\n}\n```\n\n- i\n\n  ```\n  code\n  ```",
+            "@code(rust)\nfn a() {\n\n  b\n}\n@end(code)\n\n- i\n\n  @code()\n  code\n  @end(code)",
             "@math() {#eq-a}\nx^2\n@end(math)\n\nSee @ref(eq-a), @nope and $y$.",
             "@source(a, type=book,\n  title=@format(*T*), year=1)\n@source(b\n\nText.",
             "Term\n: Def *one*\n: Two\n  more",
@@ -1430,7 +1433,8 @@ mod tests {
             "# ",
             "- ",
             "> ",
-            "```",
+            "@code()",
+            "@code(",
             "@math()\n",
             "@callout(note)",
             "@callout(note)\n@title(",

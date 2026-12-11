@@ -117,7 +117,7 @@ pub const PIECES: &[&str] = &[
     "</kbd>",
     "<https://a.b>",
     "Term\n: ",
-    "```rust\n",
+    "@code(rust)\n",
     "    ",
     "---\ntitle: x\n---\n",
     "[x]: http://a",

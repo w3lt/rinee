@@ -355,9 +355,10 @@ try {
   await test("enter numbers items", "1. a|", async () => { await key("Enter"); await type("b"); }, "1. a\n2. b|");
   await test("shift+enter breaks a line", "a|", () => key("Enter", { shift: true }), "a\\\n|");
   await test("shift+enter in a table cell does nothing", "| a |\n|---|\n| x‸ |", () => key("Enter", { shift: true }), "| a |\n|---|\n| x‸ |");
-  await test("enter in code", "```\nx|\n```", async () => { await key("Enter"); await type("y"); }, "```\nx\ny|\n```");
+  await test("enter in code", "@code()\nx|\n@end(code)", async () => { await key("Enter"); await type("y"); }, "@code()\nx\ny|\n@end(code)");
   await test("enter closes a formula typed", "|", async () => { await type("@math()\nx"); }, "@math()\nx|\n@end(math)");
   await test("enter closes a callout typed", "|", async () => { await type("@callout(note)\nx"); }, "@callout(note)\nx|\n@end(callout)");
+  await test("enter closes a code block typed", "|", async () => { await type("@code(py\nx"); }, "@code(py)\nx|\n@end(code)");
   await test("shift+enter after an opener closes nothing", "@math()|", () => key("Enter", { shift: true }), "@math()\n|");
   {
     const input = (inputType) => evaluate(`document.querySelector(".editor").dispatchEvent(new InputEvent("beforeinput", { inputType: "${inputType}", bubbles: true, cancelable: true }))`);
@@ -481,14 +482,14 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  outside the app, formulas show as source, not as errors" : `FAIL  math flagged without a backend (${flagged})`);
   }
-  await test("types across highlighted code", "```js\nlet a| = \"s\";\n```", async () => {
+  await test("types across highlighted code", "@code(js)\nlet a| = \"s\";\n@end(code)", async () => {
     await type("b");
     for (let i = 0; i < 3; i++) await key("ArrowRight");
     await type("t");
     for (let i = 0; i < 2; i++) await key("ArrowRight");
     await type("!");
     if ((await evaluate("document.querySelectorAll('.tk-kw, .tk-str').length")) !== 2) throw new Error("not highlighted");
-  }, "```js\nlet ab = t\"s!|\";\n```");
+  }, "@code(js)\nlet ab = t\"s!|\";\n@end(code)");
 
   const expectEq = async (expr, want) => {
     const got = await evaluate(expr);
@@ -621,16 +622,25 @@ try {
     await expectEq("document.querySelectorAll('.completion').length", 0);
   }, linkDoc + "[the plan](#next-steps‸)");
 
-  await test("a code fence suggests languages; a known one lets Enter start the code", "Code:\n\n‸", async () => {
-    await type("```merm");
+  await test("@code( suggests languages; one taken lets Enter start the code", "Code:\n\n‸", async () => {
+    await type("@code(merm");
     await sleep(30);
     await expectEq("document.querySelector('.completion li')?.textContent", "mermaidMermaid");
     await key("Enter");
     await key("Enter");
-    await type("```py");
+    await type("@code(py");
     await sleep(30);
     await expectEq("document.querySelectorAll('.completion').length", 0);
-  }, "Code:\n\n```mermaid\n```py‸\n```");
+  }, "Code:\n\n@code(mermaid)\n@code(py‸)\n@end(code)");
+
+  await test("a language taken in a closed code block, Enter goes on in its code", "@code(ru‸)\nx\n@end(code)", async () => {
+    await type("s");
+    await sleep(30);
+    await expectEq("document.querySelector('.completion li')?.textContent", "rustRust");
+    await key("Enter");
+    await key("Enter");
+    await type("y");
+  }, "@code(rust)\ny‸\nx\n@end(code)");
 
   await test("typing :shortcode suggests emoji, Enter takes one", "Done ‸", async () => {
     await type(":tad");
@@ -1906,7 +1916,7 @@ try {
   }
   {
     await reloadApp();
-    await load("```mermaid\nflowchart LR\n  A --> B\n```\n\nnext");
+    await load("@code(mermaid)\nflowchart LR\n  A --> B\n@end(code)\n\nnext");
     await sleep(150);
     const shown = await evaluate("document.querySelector('.editor .src.lang-mermaid')?.textContent");
     const ok = shown === "flowchart LR\n  A --> B";
@@ -2824,7 +2834,7 @@ try {
   }
 
   if (process.env.SCREENSHOT) {
-    const sample = `---\ntitle: Benchmark\n---\n# Summary\n\nOur add-in was {green}**fastest**{/} on 4 of 5 tasks (see @ref(tbl-speed)), with ==no corruption==.\n\n@callout(tip)\n@title(Recommendation)\nShip it to the pilot group.\n@end(callout)\n\n| Tool | Word | Excel |\n|---|--:|--:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | 1.4s |\n: Task time {#tbl-speed}\n\nInline $x^2$ and code \`fn()\`, a [link](https://x.y).\n\n- [x] Word\n- [ ] Excel\n\n1. one\n2. two\n\n> A quote.\n\n\`\`\`rust\nfn main() {}\n\`\`\`\n\n---\n\nEnd.`;
+    const sample = `---\ntitle: Benchmark\n---\n# Summary\n\nOur add-in was {green}**fastest**{/} on 4 of 5 tasks (see @ref(tbl-speed)), with ==no corruption==.\n\n@callout(tip)\n@title(Recommendation)\nShip it to the pilot group.\n@end(callout)\n\n| Tool | Word | Excel |\n|---|--:|--:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | 1.4s |\n: Task time {#tbl-speed}\n\nInline $x^2$ and code \`fn()\`, a [link](https://x.y).\n\n- [x] Word\n- [ ] Excel\n\n1. one\n2. two\n\n> A quote.\n\n@code(rust)\nfn main() {}\n@end(code)\n\n---\n\nEnd.`;
     await load(sample, sample.indexOf("fastest") + 2);
     await sleep(200);
     const shot = await send("Page.captureScreenshot", { format: "png" });

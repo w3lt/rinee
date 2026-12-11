@@ -100,6 +100,9 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
         // An image's or a chart's path: a path, which the editor
         // completes.
         ScopeKind::String if file_path(a, id) => None,
+        // A code block's language: a name, which the editor completes, as
+        // it knows the languages it highlights.
+        ScopeKind::BlockArguments if command_of(a, id).is_some_and(|(c, _)| c.syntax == Syntax::Language) => None,
         // A string of a command's arguments; a link's title.
         ScopeKind::String => command_of(a, id).and_then(|_| token(Slot::Nothing)),
         ScopeKind::Source
@@ -205,7 +208,8 @@ fn file_path(a: &Analysis, id: ScopeId) -> bool {
     else {
         return false;
     };
-    a.text()[command.content.start..s.open.start].trim().is_empty()
+    let takes_path = command_of(a, id).is_some_and(|(c, _)| matches!(c.syntax, Syntax::Figure | Syntax::Chart));
+    takes_path && a.text()[command.content.start..s.open.start].trim().is_empty()
 }
 
 /// A name in a formula: `@` and letters.

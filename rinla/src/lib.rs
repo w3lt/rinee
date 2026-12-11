@@ -80,7 +80,7 @@ pub enum CaretError {
 ///
 /// - `Err`: `caret` isn't in the text.
 /// - `Ok(None)`: no place in Rin to complete; an editor may try its own
-///   (paths, emoji, a code fence's language).
+///   (paths, emoji, a code block's language).
 /// - `Ok(Some(c))`: a place in Rin, with what may be written there. With
 ///   no items, there is nothing to offer, and nothing else should be.
 pub fn complete(a: &Analysis, caret: usize) -> Result<Option<Completion>, CaretError> {

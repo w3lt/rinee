@@ -13,23 +13,26 @@ surround it with more backticks: ``` ``a ` b`` ```.
 
 ## Code blocks
 
-A line of three or more backticks opens a block, and a line of as many
-backticks, with nothing after them, closes it. The language goes after the
-opening backticks only.
+A block of code starts with `@code(lang)` on a line of its own, or
+`@code()` for plain text, and ends with `@end(code)` on a line of its own.
+The language is a name, as in any command's arguments: letters, digits,
+`_`, `-`, `:` and `.`, starting with a letter or a digit. Digits alone are a
+number, not a name, and so no language; neither is a quoted string.
 
-````rin
-```python
+```rin
+@code(python)
 def mean(xs):
     return sum(xs) / len(xs)
+@end(code)
 ```
-````
 
-Nothing inside code is read as Rin. To show a fence of three backticks in a
-block, open the block with four.
+Nothing inside code is read as Rin. Only a line starting `@end(code)` ends
+the block, so a code block can't hold one; a line holding `@end(code)`
+after a space is code.
 
 ## Highlighted languages
 
 The editor highlights Rust, Python, JavaScript and TypeScript, C and the
 languages like it, Go, Java, shell, SQL, R, MATLAB and Octave, Julia, JSON,
-Mermaid, YAML and TOML. Typing a language after the backticks suggests these.
+Mermaid, YAML and TOML. Typing a language in `@code(` suggests these.
 Code in other languages shows unhighlighted.
