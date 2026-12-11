@@ -183,6 +183,7 @@ fn lay_out(fonts: &Fonts, plot: &Plot, width: f32, height: f32, body: f32) -> Dr
             d.cartesian(categories, series, xlabel.as_deref(), ylabel.as_deref(), legend);
         }
         Plot::Pie { values, .. } => d.pie(values, legend),
+        Plot::Functions { x, y, .. } if !wide_enough(*x) || !wide_enough(*y) => {}
         Plot::Functions { x, y, fit_y, curves, xlabel, ylabel } => {
             let y = if *fit_y { Axis::rounded(y.0, y.1) } else { Axis::exact(y.0, y.1) };
             d.functions(Axis::exact(x.0, x.1), y, curves, xlabel.as_deref(), ylabel.as_deref(), legend);
@@ -668,6 +669,19 @@ impl Axis {
             ((k as f64 * self.step - self.from) / (self.to - self.from), written)
         })
     }
+}
+
+/// Whether a function plot's axis may run over `range`: finite, from the
+/// lower end to the higher, at least 2¹² steps from one `f64` to the next
+/// apart. Scaled for its axis, so narrow a range would leave no room
+/// between its ticks.
+fn wide_enough((lo, hi): (f64, f64)) -> bool {
+    // `f64`s in order, neighbors 1 apart, both zeros 0.
+    let ordered = |v: f64| {
+        let bits = v.to_bits() as i64;
+        i128::from(if bits < 0 { i64::MIN - bits } else { bits })
+    };
+    lo.is_finite() && hi.is_finite() && lo < hi && ordered(hi) - ordered(lo) >= 1 << 12
 }
 
 /// A point in plot sizes: from 0 to 1 across the plot, left to right
@@ -1194,6 +1208,25 @@ mod tests {
             let d = drawn(&plot);
             assert!(finite(&d) && inside(&d), "{lo} {hi}");
         }
+    }
+
+    #[test]
+    fn a_function_plot_with_too_narrow_a_range_is_left_empty() {
+        let (least, less) = (f64::from_bits(1 << 12), f64::from_bits((1 << 12) - 1));
+        let runs = [vec![(0.0, 0.0), (1.0, 1.0)]];
+        for (x, y) in [
+            ((0.0, less), (0.0, 1.0)),
+            // Apart, but the same once scaled for the axis.
+            ((0.0, 1.0), (11.000000000000002, 11.000000000000004)),
+            ((1.0, 0.0), (0.0, 1.0)),
+            ((0.0, f64::INFINITY), (0.0, 1.0)),
+            ((0.0, 1.0), (f64::NAN, 1.0)),
+        ] {
+            for fit_y in [false, true] {
+                assert!(drawn(&functions(x, y, fit_y, &[&runs])).items.is_empty(), "{x:?} {y:?}");
+            }
+        }
+        assert!(!drawn(&functions((0.0, least), (0.0, 1.0), false, &[&runs])).items.is_empty());
     }
 
     #[test]

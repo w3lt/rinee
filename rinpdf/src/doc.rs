@@ -82,9 +82,12 @@ pub enum Plot {
     Pie { categories: Vec<String>, values: Vec<f64> },
     /// Curves over a numeric x axis running exactly from `x.0` to `x.1`,
     /// and a y axis from `y.0` to `y.1`, or rounded out to ticks around it
-    /// if `fit_y`; neither made to include 0. Each range is finite, its
-    /// ends apart. Curve n takes color n; a legend lists the curves if
-    /// there are two or more. What lies outside the plot is cut off.
+    /// if `fit_y`; neither made to include 0. Each range is finite, from
+    /// the lower end to the higher, at least 2¹² steps from one `f64` to
+    /// the next apart, so that its ticks are distinct; a plot with a range
+    /// that isn't is left empty. Curve n takes color n; a legend lists the
+    /// curves if there are two or more. What lies outside the plot is cut
+    /// off.
     Functions {
         x: (f64, f64),
         y: (f64, f64),
