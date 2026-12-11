@@ -21,7 +21,8 @@ It costs \$5.
 
 ## Display
 
-`$$` on a line of its own, the formula on one line or several, then `$$`:
+`@math()` on a line of its own, the formula on one line or several, then
+`@end(math)` on a line of its own:
 
 ```rin
 @math()
@@ -42,7 +43,7 @@ line is an equation of its own.
 
 ## Numbering
 
-A label after the closing `$$` numbers the formula, and lets the text
+A label after `@math()` numbers the formula, and lets the text
 [refer](../references/) to it:
 
 ```rin
