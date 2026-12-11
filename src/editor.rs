@@ -145,6 +145,9 @@ struct ChartEntry {
     generation: u64,
     /// Whether its drawing for that generation is on its way.
     pending: bool,
+    /// Which asking that drawing answers: an answer to an earlier one,
+    /// asked again since, is dropped.
+    asked: u64,
     /// The drawing last made: shown until the next comes, so a chart
     /// drawn again keeps its place.
     svg: Option<String>,
@@ -238,6 +241,8 @@ pub struct Editor {
     /// The generation of the data files charts read: a chart of an older
     /// one is drawn again, the file read afresh.
     data_generation: u64,
+    /// How many times a chart's drawing was asked for.
+    chart_asks: u64,
     /// The generations of the data rendered pieces read (its `context` is
     /// set when a piece is keyed).
     inputs: Inputs,
@@ -309,6 +314,7 @@ impl Editor {
                 images: HashMap::new(),
                 charts: HashMap::new(),
                 data_generation: 0,
+                chart_asks: 0,
                 piece_cache: HashMap::new(),
                 section: Default::default(),
                 selected_words: Default::default(),
@@ -508,10 +514,9 @@ impl Editor {
             return;
         }
         self.data_generation += 1;
-        // A plot's drawing stands, but one on its way, matched to the
-        // generation it was asked in.
+        // A plot's drawing stands, or the one on its way.
         let plots = self.requests(|k| matches!(k, BlockKind::Plot(_)));
-        for (_, e) in self.charts.iter_mut().filter(|(k, e)| plots.contains(*k) && !e.pending) {
+        for (_, e) in self.charts.iter_mut().filter(|(k, _)| plots.contains(*k)) {
             e.generation = self.data_generation;
         }
         // Those whose files were found wrong show their source, not asking
@@ -1275,17 +1280,19 @@ impl Editor {
         }
         let generation = self.data_generation;
         for request in charts {
+            if self.charts.get(&request).is_some_and(|e| e.generation == generation) {
+                continue;
+            }
+            self.chart_asks += 1;
+            let asked = self.chart_asks;
             match self.charts.get_mut(&request) {
-                Some(e) if e.generation == generation => continue,
-                Some(e) => {
-                    e.generation = generation;
-                    e.pending = true;
-                }
+                Some(e) => (e.generation, e.pending, e.asked) = (generation, true, asked),
                 None => {
                     if self.charts.len() >= CHART_CACHE_LIMIT {
                         self.let_go_old_charts();
                     }
-                    self.charts.insert(request.clone(), ChartEntry { generation, pending: true, ..Default::default() });
+                    let e = ChartEntry { generation, pending: true, asked, ..Default::default() };
+                    self.charts.insert(request.clone(), e);
                 }
             }
             let me = self.me.clone();
@@ -1309,7 +1316,7 @@ impl Editor {
                 let Some(ed) = me.upgrade() else { return };
                 let mut ed = ed.borrow_mut();
                 // Not let go, nor asked again since.
-                if !ed.charts.get(&request).is_some_and(|e| e.generation == generation) {
+                if !ed.charts.get(&request).is_some_and(|e| e.asked == asked) {
                     return;
                 }
                 let (mut svg, wrong) = match r {

@@ -1000,6 +1000,8 @@ try {
         if (cmd === "render_chart") {
           const text = new TextDecoder().decode(args);
           const source = text.slice(text.search(/@(chart|plot)\\(/));
+          // A test can hold a plot's drawing, as long sampling would.
+          if (source.startsWith("@plot(")) await window.__plotHeld;
           // A plot whose g has no real value, as sampling would find.
           const g = source.indexOf("g(x) = @sqrt(-1");
           if (source.startsWith("@plot(") && g >= 0) {
@@ -1316,6 +1318,24 @@ try {
     if ((await asked()) !== before + 1) throw new Error(`asked ${await asked() - before} times`);
     await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 2);
   }, `${chart}\n\n${plot}\n\nEnd‸`);
+  const wider = plot.replace("xmax=1", "xmax=2");
+  await test("a plot on its way isn't asked for again when the window is back in front", `${plot}\n\nEnd‸`, async () => {
+    const asked = () => evaluate("__calls.filter(c => c === 'render_chart').length");
+    await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 1);
+    await evaluate("window.__plotHeld = new Promise(r => window.__letPlotGo = r); undefined");
+    const before = await asked();
+    const at = plot.indexOf("xmax=1") + 5;
+    await evaluate(`document.querySelector('.editor').focus(); wasmBindings.rinee_select(${at}, ${at + 1})`);
+    await type("2");
+    await evaluate(`wasmBindings.rinee_select(${wider.length + 5}, ${wider.length + 5})`);
+    await sleep(80);
+    await evaluate("window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await evaluate("window.__letPlotGo(); window.__plotHeld = undefined");
+    await sleep(80);
+    if ((await asked()) !== before + 1) throw new Error(`asked ${await asked() - before} times`);
+    await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 1);
+  }, `${wider}\n\nEnd‸`);
   const onLetter = "---\npaper: letter\n---\n" + chart + "\n\nEnd";
   await test("a chart is drawn again on the paper the front matter changes to", `---\npaper: a4\n---\n${chart}\n\nEnd‸`, async () => {
     const asked = () => evaluate("__calls.filter(c => c === 'render_chart').length");
