@@ -1284,11 +1284,14 @@ try {
     await sleep(30);
     await expectEq("document.querySelector('.status-msg').textContent", "Line 3: no sampled x between -1 and 1 gives `g` a real value");
   }, `${nowhere.slice(0, nowhere.indexOf("g(x)"))}|g|${nowhere.slice(nowhere.indexOf("g(x)") + 1)}\n\nEnd`);
-  await test("a plot with an error shows its source, saying why", "@plot(xmin=-1, xmax=1)\nf(x) = y\n@end(plot)\n\nEnd‸", async () => {
+  const wrong = "@plot(xmin=-1, xmax=1, caption=\"Lines\")\nf(x) = y\n@end(plot)\n\nEnd‸";
+  await test("a plot with an error shows its source, saying why, and its caption under it", wrong, async () => {
     await sleep(30);
     await expectEq("document.querySelectorAll('.w.chart').length", 0);
     await expectEq("document.querySelector('.chart-error')?.title.split(';')[0]", "`y` isn't defined");
-  }, "@plot(xmin=-1, xmax=1)\nf(x) = y\n@end(plot)\n\nEnd‸");
+    await expectEq("getComputedStyle(document.querySelector('.b.plot'), '::after').content", '"Figure 1: Lines"');
+    await expectEq("getComputedStyle(document.querySelector('.b.plot .src')).textAlign", "left");
+  }, wrong);
   await test("a chart whose file can't be read shows its source, saying why", "@chart(\"missing.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n\nEnd‸", async () => {
     await sleep(50);
     await expectEq("document.querySelectorAll('.w.chart').length", 0);
