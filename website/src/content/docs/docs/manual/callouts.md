@@ -5,8 +5,10 @@ sidebar:
   order: 10
 ---
 
-A block between `::: kind` and `:::` sets its content apart: as a callout,
-or as a theorem-like environment. The kind may be followed by a title.
+A block between `@callout(kind)` and `@end(callout)`, each on a line of its
+own, sets its content apart: as a callout, or as a theorem-like
+environment. Its title, if it has one, is `@title(…)` on the line after the
+opener: text on one line, with its styles, formulas and references.
 
 ## Callouts
 
@@ -34,8 +36,7 @@ Callouts aren't numbered, so they can't take a label.
 
 `theorem`, `lemma`, `definition`, `example` and `proof` are the environments
 of mathematical writing. All but proofs are numbered, and take a
-[label](../references/) after their title, or after the kind when they
-have none.
+[label](../references/) after their opener: `@callout(theorem) {#thm-conv}`.
 
 ```rin
 @callout(definition) {#def-geom}
@@ -48,11 +49,13 @@ The series of @ref(def-geom) converges when $@abs(r) < 1$.
 @end(callout)
 
 @callout(proof)
+@title(Proof of @ref(thm-conv))
 Its partial sums are $@(1 - r^@(n+1))/@(1 - r)$.
 @end(callout)
 
 By @ref(thm-conv), the sum is $1/@(1 - r)$.
 ```
 
-They hold any blocks: paragraphs, lists, formulas, tables. **Insert ›
+They hold any blocks: paragraphs, lists, formulas, tables, other callouts.
+A `@title(…)` after the content, or a second one, is an error. **Insert ›
 Callout** and **Insert › Environment** add each, with the caret inside.
