@@ -1,8 +1,12 @@
 //! Reading and writing documents and loading images for the editor.
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{Read, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+
+use crate::beneath::{Dir, Kind};
 
 /// Documents larger than this are not opened: no hand-written document is
 /// near it, and the editor would hang on one.
@@ -53,37 +57,43 @@ pub fn read_document(path: &Path) -> Result<String, String> {
 }
 
 /// The folders and the documents in `dir`, each by name as people sort
-/// them; hidden ones are left out.
+/// them; hidden ones are left out, and a link is shown as what it leads to.
 pub fn folder_entries(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    entries(dir, true, &|ext| ext == "rin")
+    let Ok(folder) = Dir::open(dir) else { return Default::default() };
+    let Ok(listed) = folder.entries() else { return Default::default() };
+    let (folders, docs) = sorted(&folder, listed, true, &|ext| ext == "rin");
+    let paths = |names: Vec<OsString>| names.into_iter().map(|n| dir.join(n)).collect();
+    (paths(folders), paths(docs))
 }
 
-/// The folders in `dir` and its files whose (lowercase) extension `keep`
-/// takes, each sorted by name, hidden ones left out, and symbolic links
-/// too unless `links`.
-fn entries(dir: &Path, links: bool, keep: &dyn Fn(&str) -> bool) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else { return (Vec::new(), Vec::new()) };
-    let (mut folders, mut docs) = (Vec::new(), Vec::new());
-    for e in entries.filter_map(Result::ok) {
-        let p = e.path();
-        if p.file_name().and_then(|n| n.to_str()).is_none_or(|n| n.starts_with('.')) {
-            continue;
-        }
-        if !links && e.file_type().is_ok_and(|t| t.is_symlink()) {
-            continue;
-        }
-        let ext = p.extension().and_then(|e| e.to_str()).map(str::to_lowercase);
-        if p.is_dir() {
-            folders.push(p);
-        } else if ext.as_deref().is_some_and(keep) && p.is_file() {
-            docs.push(p);
+/// What is in `folder`, `listed`: its folders, and its files whose
+/// (lowercase) extension `keep` takes, each sorted by name, hidden ones and
+/// those not named in Unicode left out, and links too unless `links`, which
+/// shows each as what it leads to.
+fn sorted(
+    folder: &Dir,
+    listed: Vec<(OsString, Kind)>,
+    links: bool,
+    keep: &dyn Fn(&str) -> bool,
+) -> (Vec<OsString>, Vec<OsString>) {
+    let (mut folders, mut files) = (Vec::new(), Vec::new());
+    for (name, kind) in listed {
+        let Some(shown) = name.to_str().filter(|n| !n.starts_with('.')) else { continue };
+        let ext = Path::new(shown).extension().and_then(|e| e.to_str()).map(str::to_lowercase);
+        let kind = match kind {
+            Kind::Link if links => folder.followed_kind(&name).unwrap_or(Kind::Other),
+            kind => kind,
+        };
+        match kind {
+            Kind::Dir => folders.push(name),
+            Kind::File if ext.as_deref().is_some_and(keep) => files.push(name),
+            _ => {}
         }
     }
-    let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    for list in [&mut folders, &mut docs] {
-        list.sort_by(|p, q| natural_order(&name(p), &name(q)));
+    for list in [&mut folders, &mut files] {
+        list.sort_by(|a, b| natural_order(&a.to_string_lossy(), &b.to_string_lossy()));
     }
-    (folders, docs)
+    (folders, files)
 }
 
 /// Orders names as Finder does: without regard to case, and the numbers
@@ -143,25 +153,36 @@ pub fn data_under(dir: &Path, limit: usize) -> Vec<PathBuf> {
 
 fn files_under(dir: &Path, limit: usize, keep: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    let mut level = vec![dir.to_path_buf()];
-    for _ in 0..=8 {
-        let mut next = Vec::new();
-        for d in &level {
-            let (folders, docs) = entries(d, false, keep);
-            for doc in docs {
-                if found.len() == limit {
-                    return found;
-                }
-                found.push(doc);
-            }
-            next.extend(folders);
-        }
-        if next.is_empty() {
-            break;
-        }
-        level = next;
-    }
+    each_file_under(dir, limit, keep, &mut |path, _, _| {
+        found.push(path.to_path_buf());
+        ControlFlow::Continue(())
+    });
     found
+}
+
+/// Calls `found` with each file under `dir` that [`files_under`] lists, in
+/// its order: its path, the folder it is in and its name there, to open it
+/// from that folder, never by its path. Each folder is opened from the one
+/// it is in (see [`Dir::walk`]). `found` may stop the walk.
+pub fn each_file_under(
+    dir: &Path,
+    limit: usize,
+    keep: &dyn Fn(&str) -> bool,
+    found: &mut dyn FnMut(&Path, &Dir, &OsStr) -> ControlFlow<()>,
+) {
+    let Ok(root) = Dir::open(dir) else { return };
+    let mut count = 0;
+    root.walk(8, &mut |path, folder, listed| {
+        let (folders, files) = sorted(folder, listed, false, keep);
+        for name in files {
+            if count == limit {
+                return ControlFlow::Break(());
+            }
+            count += 1;
+            found(&dir.join(path).join(&name), folder, &name)?;
+        }
+        ControlFlow::Continue(folders)
+    });
 }
 
 /// Creates an empty document in `dir`, "Untitled.rin" or the first of
@@ -471,7 +492,7 @@ pub fn read_at_most(file: fs::File, limit: u64) -> std::io::Result<Option<Vec<u8
 /// is refused before anything there is touched, as is anything but a file.
 /// Where it was found, and the file opened there, never by its path.
 pub fn own_file(root: &Path, image: &str) -> Result<(PathBuf, fs::File), String> {
-    use crate::beneath::{Dir, Unresolved};
+    use crate::beneath::Unresolved;
     let outside = || format!("{image} is not a file in the document's folder");
     let rel = rinee_core::rin::own_image_path(image).ok_or_else(outside)?;
     let shown = root.join(rel);
@@ -791,6 +812,47 @@ mod tests {
             l.iter().map(|p| p.strip_prefix(&d).unwrap().to_string_lossy().into_owned()).collect()
         };
         assert_eq!(rel(documents_under(&d, 5000)), ["a.rin", "x/b.rin"]);
+        fs::remove_dir_all(d).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+
+    #[test]
+    fn files_under_a_folder_are_opened_from_theirs() {
+        let d = temp_dir("each-under");
+        fs::create_dir_all(d.join("x")).unwrap();
+        fs::write(d.join("x").join("b.rin"), "b").unwrap();
+        fs::write(d.join("a.rin"), "a").unwrap();
+        let mut read = Vec::new();
+        each_file_under(&d, 10, &|ext| ext == "rin", &mut |path, dir, name| {
+            let text = std::io::read_to_string(dir.file(name, false).unwrap()).unwrap();
+            read.push((path.to_path_buf(), text));
+            std::ops::ControlFlow::Continue(())
+        });
+        assert_eq!(read, [(d.join("a.rin"), "a".to_owned()), (d.join("x").join("b.rin"), "b".to_owned())]);
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn a_folder_swapped_for_a_link_mid_walk_is_not_listed() {
+        let (d, outside) = (temp_dir("under-swap"), temp_dir("under-swap-outside"));
+        fs::create_dir_all(d.join("x")).unwrap();
+        fs::write(d.join("a.rin"), "a").unwrap();
+        fs::write(d.join("x").join("b.rin"), "b").unwrap();
+        fs::write(outside.join("private.rin"), "private").unwrap();
+        let mut found = Vec::new();
+        let mut linked = true;
+        each_file_under(&d, 10, &|ext| ext == "rin", &mut |path, _, _| {
+            if path.ends_with("a.rin") {
+                // `x` was listed as a folder; now it is a link out.
+                fs::rename(d.join("x"), d.join("moved")).unwrap();
+                linked = crate::beneath::tests::symlink(&outside, &d.join("x"));
+            }
+            found.push(path.to_path_buf());
+            std::ops::ControlFlow::Continue(())
+        });
+        if linked {
+            assert_eq!(found, [d.join("a.rin")]);
+        }
         fs::remove_dir_all(d).ok();
         fs::remove_dir_all(outside).ok();
     }

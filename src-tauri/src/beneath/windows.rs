@@ -223,7 +223,7 @@ impl Dir {
         let file = self.file(name, write)?;
         let now = found(&file)?;
         if (now.volume, now.index) != (was.volume, was.index) {
-            return Err(io::Error::other("the file was replaced"));
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "the file was replaced"));
         }
         Ok(file)
     }
@@ -232,6 +232,18 @@ impl Dir {
     pub fn file(&self, name: &OsStr, write: bool) -> io::Result<fs::File> {
         let access = if write { FILE_GENERIC_WRITE } else { FILE_GENERIC_READ };
         let handle = self.open_at(name, access | FILE_READ_ATTRIBUTES, FILE_NON_DIRECTORY_FILE)?;
+        match kind_of(&handle)? {
+            Kind::File => Ok(fs::File::from(handle)),
+            _ => Err(not_a_file()),
+        }
+    }
+
+    /// The file `name` leads to, followed if a link, wherever it leads:
+    /// still only a file.
+    pub fn followed_file(&self, name: &OsStr) -> io::Result<fs::File> {
+        let root = self.0.as_raw_handle();
+        let access = FILE_GENERIC_READ | FILE_READ_ATTRIBUTES;
+        let handle = open_at(root, &wide(name)?, access, FILE_OPEN, FILE_NON_DIRECTORY_FILE, 0, null())?;
         match kind_of(&handle)? {
             Kind::File => Ok(fs::File::from(handle)),
             _ => Err(not_a_file()),

@@ -10,7 +10,9 @@
 //! the open file, and never uses its path again.
 
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::io;
+use std::ops::ControlFlow;
 use std::path::{Component, Path, PathBuf};
 
 #[cfg(unix)]
@@ -34,6 +36,11 @@ pub enum Kind {
     /// A FIFO, a device or a socket: never opened.
     Other,
 }
+
+/// What a walk does with each folder: given its path from where the walk
+/// began, the folder and what is in it, it returns the names of the
+/// folders in it to walk into, or `Break` to stop.
+pub type Visitor<'a> = dyn FnMut(&Path, &Dir, Vec<(OsString, Kind)>) -> ControlFlow<(), Vec<OsString>> + 'a;
 
 /// The most links followed in resolving one path, as Unix allows.
 const MAX_LINKS: usize = 32;
@@ -116,6 +123,65 @@ impl Dir {
         Err(Unresolved::Outside)
     }
 
+    /// Walks the folders under this one, level by level, nearest first, and
+    /// no deeper than `depth` folders below it: `visit` is given each
+    /// folder's path from here, the folder and what is in it, and returns
+    /// the names of the folders in it to walk into, in order, or `Break` to
+    /// stop. Each is opened from the one it is in, and not if a link: one
+    /// swapped for a link since it was listed is passed over, as is one
+    /// that can't be read. The folders open at once are those on the way to
+    /// the one visited: at most `depth`, however many there are.
+    pub fn walk(&self, depth: usize, visit: &mut Visitor) {
+        let mut level = vec![PathBuf::new()];
+        // The folders open, on the way to the one visited.
+        let mut open: Vec<(OsString, Dir)> = Vec::new();
+        for below in 0..=depth {
+            let mut next = Vec::new();
+            for path in &level {
+                let names: Vec<&OsStr> = path.iter().collect();
+                let kept = open.iter().zip(&names).take_while(|((open, _), name)| open == *name).count();
+                open.truncate(kept);
+                for name in &names[kept..] {
+                    match open.last().map_or(self, |(_, dir)| dir).dir(name) {
+                        Ok(dir) => open.push((name.to_os_string(), dir)),
+                        Err(_) => break,
+                    }
+                }
+                if open.len() != names.len() {
+                    continue;
+                }
+                let here = open.last().map_or(self, |(_, dir)| dir);
+                let Ok(entries) = here.entries() else { continue };
+                match visit(path, here, entries) {
+                    ControlFlow::Break(()) => return,
+                    ControlFlow::Continue(folders) if below < depth => {
+                        next.extend(folders.into_iter().map(|name| path.join(name)));
+                    }
+                    ControlFlow::Continue(_) => {}
+                }
+            }
+            if next.is_empty() {
+                return;
+            }
+            level = next;
+        }
+    }
+
+    /// The file at `rel`, as a walk from here found it: every folder on the
+    /// way a folder, not a link, and the last part a file. A link as the
+    /// last part is followed only if `follow`, wherever it leads, for the
+    /// fonts installed on the system, some of which are links.
+    pub fn walked_file(&self, rel: &Path, follow: bool) -> io::Result<fs::File> {
+        let mut parts: Vec<&OsStr> = rel.iter().collect();
+        let name = parts.pop().ok_or(io::ErrorKind::InvalidInput)?;
+        let mut folder: Option<Dir> = None;
+        for part in parts {
+            folder = Some(folder.as_ref().unwrap_or(self).dir(part)?);
+        }
+        let folder = folder.as_ref().unwrap_or(self);
+        if follow { folder.followed_file(name) } else { folder.file(name, false) }
+    }
+
     /// The folder `names` leads to from here, each a folder, not a link;
     /// `None` for this one.
     fn reopen(&self, names: &[OsString]) -> io::Result<Option<Dir>> {
@@ -157,8 +223,6 @@ fn check_name(name: &OsStr) -> std::io::Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::fs;
-    use std::path::{Path, PathBuf};
 
     /// A new, empty folder for one test.
     pub(crate) fn temp_dir(name: &str) -> PathBuf {
@@ -294,6 +358,88 @@ pub(crate) mod tests {
         assert_eq!((path, name.as_os_str()), (PathBuf::from("media"), OsStr::new("media")));
         assert!(parent.dir(&name).is_ok());
         fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn a_walk_goes_level_by_level_no_deeper_than_asked() {
+        let d = temp_dir("walk");
+        for f in [["a", "c", "x"], ["b", "d", "y"]] {
+            fs::create_dir_all(d.join(f[0]).join(f[1]).join(f[2])).unwrap();
+        }
+        let mut seen = Vec::new();
+        Dir::open(&d).unwrap().walk(1, &mut |path, _, entries| {
+            seen.push(path.to_path_buf());
+            ControlFlow::Continue(entries.into_iter().filter(|(_, k)| *k == Kind::Dir).map(|(n, _)| n).collect())
+        });
+        seen.sort();
+        assert_eq!(seen, ["", "a", "b"].map(PathBuf::from));
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn a_walk_enters_no_folder_swapped_for_a_link() {
+        let (d, outside) = (temp_dir("walk-swap"), temp_dir("walk-swap-outside"));
+        fs::create_dir_all(d.join("sub")).unwrap();
+        fs::write(d.join("sub").join("b.rin"), "inside").unwrap();
+        fs::write(outside.join("c.rin"), "outside").unwrap();
+        let mut seen = Vec::new();
+        let mut linked = true;
+        Dir::open(&d).unwrap().walk(8, &mut |path, _, entries| {
+            if path.as_os_str().is_empty() {
+                // Listed as a folder, then swapped for a link out.
+                fs::rename(d.join("sub"), d.join("moved")).unwrap();
+                linked = symlink(&outside, &d.join("sub"));
+            }
+            seen.extend(entries.iter().map(|(n, _)| path.join(n)));
+            ControlFlow::Continue(entries.into_iter().filter(|(_, k)| *k == Kind::Dir).map(|(n, _)| n).collect())
+        });
+        if linked {
+            assert_eq!(seen, [PathBuf::from("sub")]);
+        }
+        fs::remove_dir_all(d).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+
+    #[test]
+    fn a_walk_stops_when_asked() {
+        let d = temp_dir("walk-stop");
+        fs::create_dir_all(d.join("a").join("b")).unwrap();
+        let mut visits = 0;
+        Dir::open(&d).unwrap().walk(8, &mut |_, _, _| {
+            visits += 1;
+            ControlFlow::Break(())
+        });
+        assert_eq!(visits, 1);
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_walked_file_is_read_through_no_link_unless_asked() {
+        let (d, outside) = (temp_dir("walked"), temp_dir("walked-outside"));
+        fs::create_dir_all(d.join("a")).unwrap();
+        fs::write(outside.join("f.ttf"), "outside").unwrap();
+        fs::write(d.join("a").join("own.ttf"), "own").unwrap();
+        std::os::unix::fs::symlink(outside.join("f.ttf"), d.join("a").join("linked.ttf")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", d.join("a").join("zero.ttf")).unwrap();
+        mkfifo(&d.join("a").join("pipe.ttf"));
+        let dir = Dir::open(&d).unwrap();
+        let read =
+            |rel: &str, follow| dir.walked_file(Path::new(rel), follow).map(|f| std::io::read_to_string(f).unwrap());
+        assert_eq!(read("a/own.ttf", false).unwrap(), "own");
+        assert!(read("a/linked.ttf", false).is_err());
+        assert_eq!(read("a/linked.ttf", true).unwrap(), "outside");
+        let fifo = d.join("a").join("pipe.ttf");
+        let refused = within(&fifo, move || {
+            let dir = Dir::open(&d).unwrap();
+            [
+                dir.walked_file(Path::new("a/zero.ttf"), true).is_err(),
+                dir.walked_file(Path::new("a/pipe.ttf"), true).is_err(),
+            ]
+        });
+        assert_eq!(refused, [true, true]);
+        fs::remove_dir_all(fifo.parent().unwrap().parent().unwrap()).ok();
+        fs::remove_dir_all(outside).ok();
     }
 
     #[cfg(unix)]

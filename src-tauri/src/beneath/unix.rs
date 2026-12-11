@@ -139,10 +139,16 @@ impl Dir {
     /// followed, and a FIFO is not waited on.
     pub fn open_found(&self, name: &OsStr, found: &Found, write: bool) -> io::Result<fs::File> {
         let access = if write { libc::O_WRONLY } else { libc::O_RDONLY };
-        let fd = self.open_at(name, access | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY, 0)?;
+        self.open_checked(name, found, access | libc::O_NOFOLLOW)
+    }
+
+    /// Opens `name` with `flags`, without waiting: an error unless it is the
+    /// file `found` describes.
+    fn open_checked(&self, name: &OsStr, found: &Found, flags: c_int) -> io::Result<fs::File> {
+        let fd = self.open_at(name, flags | libc::O_NONBLOCK | libc::O_NOCTTY, 0)?;
         let st = fstat(fd.as_raw_fd())?;
         if kind_of(st.st_mode) != Kind::File || (st.st_dev, st.st_ino) != (found.dev, found.ino) {
-            return Err(io::Error::other("the file was replaced"));
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "the file was replaced"));
         }
         // Waiting means nothing for a file, but the flag is cleared all the
         // same, as the file is handed on.
@@ -151,6 +157,16 @@ impl Dir {
         // SAFETY: as above.
         cvt(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK) })?;
         Ok(fs::File::from(fd))
+    }
+
+    /// The file `name` leads to, followed if a link, wherever it leads:
+    /// still only a file, never waited on.
+    pub fn followed_file(&self, name: &OsStr) -> io::Result<fs::File> {
+        let st = self.stat(name, true)?;
+        if kind_of(st.st_mode) != Kind::File {
+            return Err(not_a_file());
+        }
+        self.open_checked(name, &Found { dev: st.st_dev, ino: st.st_ino }, libc::O_RDONLY)
     }
 
     /// The file `name`, opened as [`look`](Self::look) then
