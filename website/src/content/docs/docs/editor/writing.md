@@ -81,3 +81,5 @@ back, as in other Mac apps.
 - Clicking a task's box checks or unchecks it, leaving the caret where it
   was. To edit the `[ ]` by hand, move the caret into it, from the start of
   the line or with ← from the task's text.
+- **⌘Enter** does the same from the keyboard: it follows the link the caret
+  is in, or else checks or unchecks the task.

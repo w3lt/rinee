@@ -1855,6 +1855,13 @@ impl Editor {
         }
         self.key_moved = navigation;
         let cmd = e.meta_key() || e.ctrl_key();
+        // ⌘Enter acts on what the caret is in, as clicking it would.
+        if key == "Enter" && cmd && !e.shift_key() && !e.alt_key() {
+            e.prevent_default();
+            self.sync_selection();
+            self.act();
+            return;
+        }
         if key == "Tab" && !cmd && !e.alt_key() {
             e.prevent_default();
             self.sync_selection();
@@ -2042,6 +2049,17 @@ impl Editor {
                 self.execute(outcome);
             }
             self.clicks.performed(done.absorbs, done.count, self.state().version());
+        }
+    }
+
+    /// Acts on the innermost element the caret is in that does something
+    /// when acted on: checks a task, follows a link.
+    fn act(&mut self) {
+        let st = self.state();
+        let gesture = Gesture { at: st.selection().head, kind: GestureKind::Act };
+        let interaction = interact::dispatch(&interact::targets_at(&st, &gesture), &gesture, &st);
+        if let Some(outcome) = interaction.and_then(|i| i.action.perform(&st)) {
+            self.execute(outcome);
         }
     }
 

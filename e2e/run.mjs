@@ -1540,6 +1540,23 @@ try {
     await type("x");
   }, "- [x‸] write");
 
+  console.log("acting on what the caret is in");
+  await test("⌘Enter in a task item toggles it", "- [ ] wr‸ite", () => key("Enter", { cmd: true }), "- [x] wr‸ite");
+  await test("⌘Enter in a link to a heading goes to it", "# Plan {#plan}\n\nSee [p‸](#plan)", () => key("Enter", { cmd: true }), "# ‸Plan {#plan}\n\nSee [p](#plan)");
+  await test("⌘Enter in a web link opens it", "See [x‸](https://x.org/a)", async () => {
+    await evaluate("__calls.length = 0");
+    await key("Enter", { cmd: true });
+    await sleep(50);
+    await expectEq(calls("open_url"), "open_url");
+  }, "See [x‸](https://x.org/a)");
+  await test("⌘Enter in a link in a task item follows the link", "- [ ] see [x‸](https://x.org/a)", async () => {
+    await evaluate("__calls.length = 0");
+    await key("Enter", { cmd: true });
+    await sleep(50);
+    await expectEq(calls("open_url"), "open_url");
+  }, "- [ ] see [x‸](https://x.org/a)");
+  await test("⌘Enter elsewhere does nothing", "pla‸in", () => key("Enter", { cmd: true }), "pla‸in");
+
   console.log("recovery");
   await test("unsaved work is copied for recovery after a pause", "draft|", async () => {
     await type("s");
