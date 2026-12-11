@@ -51,8 +51,9 @@ pub fn read_document(path: &Path) -> Result<String, String> {
     if size > MAX_DOCUMENT_BYTES {
         return Err(too_large(size));
     }
-    // No further than the limit, should it grow since.
-    let bytes = read_at_most(file, MAX_DOCUMENT_BYTES).map_err(cannot)?.ok_or_else(|| too_large(size))?;
+    // No further than the limit, should it grow since: past it, then.
+    let grown = || too_large(size.max(MAX_DOCUMENT_BYTES + 1));
+    let bytes = read_at_most(file, MAX_DOCUMENT_BYTES).map_err(cannot)?.ok_or_else(grown)?;
     let text = String::from_utf8(bytes)
         .ok()
         .filter(|t| !t.contains('\0'))
@@ -266,8 +267,9 @@ fn linked_document(path: &Path) -> Result<Option<PathBuf>, String> {
     }
 }
 
-/// Writes a file atomically: a crash mid-write never leaves it truncated.
-/// A file made read-only is left alone, and one replaced keeps its
+/// Writes a file atomically: a crash mid-write never leaves it truncated,
+/// but for a file in a folder that takes no new file, which is written in
+/// place. A file made read-only is left alone, and one replaced keeps its
 /// permissions (on Windows, its access list, and what else `ReplaceFileW`
 /// kept of it). A symbolic link in its place is replaced, not written
 /// through, so a link planted where a file is exported can't redirect it.
@@ -335,11 +337,16 @@ pub fn read_data(doc_path: Option<&str>, path: &str) -> Result<Vec<u8>, rinee_co
 }
 
 /// The bytes of `file`, which must be a regular file, or `None` if it
-/// holds more than `limit`: the read stops past it, so a file larger, or
-/// one growing since it was found, is never read whole.
+/// holds more than `limit`: one larger is not read at all, and the read
+/// stops past the limit, so one growing since it was opened is never read
+/// whole.
 pub fn read_at_most(file: fs::File, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
-    if !file.metadata()?.is_file() {
+    let meta = file.metadata()?;
+    if !meta.is_file() {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file"));
+    }
+    if meta.len() > limit {
+        return Ok(None);
     }
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes)?;
