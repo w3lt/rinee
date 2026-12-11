@@ -469,6 +469,11 @@ mod tests {
             }
         }
         assert!(applied_formulas > 40, "only {applied_formulas} formulas apply a function");
+        // Apart from the parser's reading: a group is drawn without its
+        // brackets, and nothing in it applies to what is outside.
+        let drawn = |src: &str| typeset(src, &rinc::math::parse(src, Mode::Inline)).0;
+        assert_eq!(drawn("@sin(x)^2"), drawn("@(@sin)(x)^2"), "the script is on the bracket");
+        assert_eq!(drawn("2^@sin(x)"), drawn("2^@(@sin(x))"), "the bracket is in the script");
     }
 
     fn mode(display: bool) -> Mode {

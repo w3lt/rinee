@@ -85,8 +85,10 @@ The operators draw as: `-` −, `*` ·, `<=` ≤, `>=` ≥, `!=` ≠, `->` →, 
 ### Scripts
 
 A script is **one atom**: `x^2`, `x_i`, `x^(n+1)` (drawn with its
-parentheses), `x^@(n+1)` (without). So `a_ij` is a_i times j; write
-`a_@(ij)` for both letters in the subscript.
+parentheses), `x^@(n+1)` (without), `2^@sin(x)` (an application). So
+`a_ij` is a_i times j; write `a_@(ij)` for both letters in the subscript.
+A function applied in a script has no scripts of its own: group one that
+does, `2^@(@log_2(x))`.
 
 A sign may come first: `x^-1`, `e^-x`, `x^+y`. After `^` or `_`, a sign
 (`+`, `-`, `@pm`, `@mp`) followed by an atom is a signed atom; a sign
@@ -362,6 +364,10 @@ a@sum_i b_i/2 ⟶ (juxt a (large @sum i _ (frac (sub b i) 2)))
 2@sin(x)@cos(x) ⟶ (juxt 2 (apply @sin x) (apply @cos x))
 @sin(x)/x ⟶ (frac (apply @sin x) x)
 @sin(@pi/2) ⟶ (apply @sin (frac @pi 2))
+2^@sin(x) ⟶ (sup 2 (apply @sin x))
+@e^-@sin(x) ⟶ (sup @e (sign - (apply @sin x)))
+x_@max(a,b)y ⟶ (juxt (sub x (apply @max (a , b))) y)
+2^@sin x ⟶ (juxt (sup 2 @sin) x)
 @(@sin)(x) ⟶ (juxt (group @sin) (fence "(" ")" x))
 f(x)^2 ⟶ (juxt f (sup (fence "(" ")" x) 2))
 a(b+c)^2 ⟶ (juxt a (sup (fence "(" ")" (b + c)) 2))

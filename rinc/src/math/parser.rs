@@ -543,7 +543,7 @@ impl<'a, 'd> Parser<'a, 'd> {
             if !self.starts_atom(self.pos) {
                 return Expr { kind: ExprKind::Lone(entry), span };
             }
-            let operand = self.atom();
+            let operand = self.applied();
             let whole = span.start..operand.span.end;
             return Expr {
                 kind: ExprKind::Signed { sign: Op { entry, span }, operand: Box::new(operand) },
@@ -558,7 +558,7 @@ impl<'a, 'd> Parser<'a, 'd> {
             return Expr { kind: ExprKind::Lone(e), span };
         }
         if self.starts_atom(self.pos) {
-            return self.atom();
+            return self.applied();
         }
         let d = match self.peek() {
             None | Some(Tok::Close(_) | Tok::Comma | Tok::Semi) => {
@@ -568,6 +568,18 @@ impl<'a, 'd> Parser<'a, 'd> {
                 .help("group a longer script with `@(…)`"),
         };
         self.fail(d)
+    }
+
+    /// An atom, or a function and the `(…)` right after it: an application,
+    /// one atom too, as a script is: `2^@sin(x)`.
+    fn applied(&mut self) -> Expr {
+        let head = self.atom();
+        if self.peek() != Some(&Tok::Open('(')) || !self.applies(&head) {
+            return head;
+        }
+        let arg = self.atom();
+        let span = head.span.start..arg.span.end;
+        Expr { kind: ExprKind::Apply { head: Box::new(head), arg: Box::new(arg) }, span }
     }
 
     fn atom(&mut self) -> Expr {
@@ -950,10 +962,10 @@ impl<'a, 'd> Parser<'a, 'd> {
             (Slot::Den, _) => |p| p.denominator(&(0..0)),
             (Slot::Large, _) => Self::term,
             (Slot::Cell, _) => Self::arrow,
-            // A script's sign is before an atom; one after an
-            // explicit product, before factors side by side.
+            // A script's sign is before an atom, an application too; one
+            // after an explicit product, before factors side by side.
             (Slot::Signed, _) => match (path[i - 1].1, i.checked_sub(2).map(|k| &path[k].0.kind)) {
-                (Slot::Part, _) => Self::atom,
+                (Slot::Part, _) => Self::applied,
                 (Slot::Operand(Some(_)), Some(ExprKind::Infix { rest, .. }))
                     if rest[0].0.entry.class == Class::Product =>
                 {

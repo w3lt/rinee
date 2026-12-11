@@ -55,6 +55,8 @@ the square of sin x. A script on the name comes before the brackets:
 is a function too; `@max` with a script, `@max_@(x@in S)`, takes its
 limits as `@lim` does. A letter is no function: `f(x)` is f beside a
 drawn `(x)`, except in a [plot](../plots/), which defines its functions.
+A function applied is one item, so a script holds it whole: `2^@sin(x)` is
+2 to the sin x.
 
 ## Fractions
 
