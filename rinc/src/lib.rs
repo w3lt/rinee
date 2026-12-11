@@ -54,7 +54,7 @@
 //! A source's fields are `key=value`, separated by `,`. A value is a name
 //! (`type=book`), a string taken as written on one line
 //! (`publisher="AMS"`; `\"` and `\\` write a quote and a backslash), a
-//! number (`year=1984`), a list (`authors=[…]`), a call
+//! number (`year=1984`, `-0.5`), a list (`authors=[…]`), a call
 //! (`@person(given="Ada", family="Lovelace")`, `@org("AMS")`), or
 //! `@format(…)`, Rin text with its markup, on one line, to the first `)`
 //! outside its code, math and commands (`\)` writes one):

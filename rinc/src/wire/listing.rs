@@ -171,7 +171,7 @@ wire! {
     enum ValueKind for ast::ValueKind {
         0 Name(name: Str),
         1 Str(s: Str),
-        2 Number(n: Nat<u32>),
+        2 Number(n: Str),
         3 List(values: Seq<Value>),
         4 Call { name: Str, args: Seq<Arg> },
         5 Format(inlines: Seq<Inline>),

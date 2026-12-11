@@ -7,7 +7,9 @@
 //! - a name, written as a label is: `book`, a source's id;
 //! - a string, `"…"`, taken as written on one line: `\"` and `\\` write a
 //!   quote and a backslash;
-//! - a number, digits: `1984`;
+//! - a number: digits, after a `-` for a negative one, and a `.` and
+//!   digits for a fraction: `1984`, `-5`, `0.25`; kept as written, and
+//!   read by [`finite`] or [`whole`];
 //! - a list, `[a, b]`;
 //! - a call, `@person(given="Ada", family="Lovelace")`; `@format(…)` holds
 //!   Rin text, its markup kept, to the `)` that closes it.
@@ -65,6 +67,31 @@ pub fn escaped(s: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// Whether `word` is a number as arguments write one: digits, with `-`
+/// before them for a negative one, and `.` and more digits for a fraction:
+/// `5`, `-5`, `0.25`, `-1.5`. As math's numbers, with a sign.
+fn is_number(word: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    let unsigned = word.strip_prefix('-').unwrap_or(word);
+    match unsigned.split_once('.') {
+        Some((whole, fraction)) => digits(whole) && digits(fraction),
+        None => digits(unsigned),
+    }
+}
+
+/// The number `n`, as a number argument writes it, as an `f64`: `None`
+/// when it is past `f64`'s range. A command that takes any number reads it
+/// with this; what it accepts of it is up to it.
+pub fn finite(n: &str) -> Option<f64> {
+    n.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// The number `n`, as a number argument writes it, as a whole number from
+/// 0 to `u32::MAX`; `None` when it has a sign or a fraction, or is larger.
+pub fn whole(n: &str) -> Option<u32> {
+    if n.bytes().all(|c| c.is_ascii_digit()) { n.parse().ok() } else { None }
 }
 
 /// The arguments of a command, from the `(` at `open` of `text`.
@@ -293,13 +320,16 @@ impl P<'_, '_> {
             Some(b'"') => ValueKind::Str(self.string()?),
             Some(b'[') => ValueKind::List(self.list()?),
             Some(b'@') => self.call()?,
-            Some(c) if c.is_ascii_alphanumeric() => {
-                let word = self.word().to_owned();
-                self.pos += word.len();
-                if word.bytes().all(|c| c.is_ascii_digit()) {
-                    let n = word.parse().map_err(|_| Diagnostic::error(start..self.pos, "this number is too large"))?;
-                    ValueKind::Number(n)
+            Some(c) if c.is_ascii_alphanumeric() || c == b'-' => {
+                let word = self.word();
+                if is_number(word) {
+                    self.pos += word.len();
+                    ValueKind::Number(self.t[start..self.pos].to_owned())
+                } else if c == b'-' {
+                    return Err(self.unexpected("a value"));
                 } else {
+                    let word = word.to_owned();
+                    self.pos += word.len();
                     ValueKind::Name(word)
                 }
             }
@@ -589,19 +619,43 @@ mod tests {
                 "\": this string isn't closed on its line; end it with `\"`",
             ]
         );
-        let (_, errors) = args("b=[1 2], c=@person, d=4294967296, e=)");
+        let (_, errors) = args("b=[1 2], c=@person, d=-x, e=)");
         assert_eq!(
             errors,
             [
                 "2: expected `,` between items, or `]` after them, not `2`",
                 "@person: a call is written `@name(…)`",
-                "4294967296: this number is too large",
+                "-: expected a value, not `-`",
                 "): expected a value, not `)`",
             ]
         );
         assert_eq!(args("a, b").0, "a | b …", "not closed");
         assert_eq!(args("a b)").1, ["b: expected `,` between arguments, or `)` after them, not `b`"]);
         assert_eq!(args("a; b)").1, [";: expected `,` between arguments, or `)` after them, not `;`"]);
+    }
+
+    #[test]
+    fn numbers_are_signed_and_decimal_and_kept_as_written() {
+        let (shown, errors) = args("5, -5, 0.25, -1.50, 4294967296, 007, 1.2.3, 2020smith, 1.x, -0)");
+        assert_eq!(shown, "#5 | #-5 | #0.25 | #-1.50 | #4294967296 | #007 | 1.2.3 | 2020smith | 1.x | #-0");
+        assert!(errors.is_empty(), "{errors:?}");
+        for bad in ["-)", "-a)", "--1)", "+1)", ".5)"] {
+            assert_eq!(args(bad).1.len(), 1, "{bad}");
+        }
+        assert_eq!(args("x=1.)").0, "x=1.", "a trailing `.` makes a name");
+    }
+
+    #[test]
+    fn numbers_are_read_as_each_command_takes_them() {
+        assert_eq!(finite("-1.5"), Some(-1.5));
+        assert_eq!(finite("0"), Some(0.0));
+        assert_eq!(finite(&format!("1{}", "0".repeat(400))), None, "past f64's range");
+        assert_eq!(finite(&format!("0.{}1", "0".repeat(400))), Some(0.0), "below it rounds to 0");
+        assert_eq!(whole("1984"), Some(1984));
+        assert_eq!(whole("4294967295"), Some(u32::MAX));
+        for no in ["4294967296", "-1", "1.5", "-0"] {
+            assert_eq!(whole(no), None, "{no}");
+        }
     }
 
     #[test]

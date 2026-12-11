@@ -335,8 +335,10 @@ pub enum ValueKind {
     Name(String),
     /// `"…"`, taken as written.
     Str(String),
-    /// Digits: `1984`.
-    Number(u32),
+    /// A number, as written: `1984`, `-5`, `0.25`. See
+    /// [`args::finite`](crate::args::finite) and
+    /// [`args::whole`](crate::args::whole).
+    Number(String),
     /// `[a, b]`
     List(Vec<Value>),
     /// `@name(args)`: `@person(given="Ada", family="Lovelace")`.
