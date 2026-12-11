@@ -18,8 +18,8 @@
 //! The cost of evaluating a function at one `x` is bounded: see
 //! [`MAX_COST`].
 
-use super::ast::{Expr, ExprKind, Postfix};
-use super::library::{Class, Structure};
+use super::ast::{Expr, ExprKind, Op, Postfix};
+use super::library::{Class, Entry, Structure};
 use crate::Diagnostic;
 
 /// The most operations a function takes to evaluate at one `x`, those of
@@ -347,65 +347,8 @@ impl Check<'_> {
             ExprKind::Group(inner) => self.expr(inner),
             ExprKind::Fenced { .. } => self.bracket(e),
             ExprKind::Apply { head, arg } => self.apply(e, head, arg),
-            ExprKind::Call { entry, rows } => {
-                let Class::Structure(s) = entry.class else { return self.cannot(e, true) };
-                let unary = match s {
-                    Structure::Sqrt => Unary::Sqrt,
-                    Structure::Abs => Unary::Abs,
-                    Structure::Floor => Unary::Floor,
-                    Structure::Ceil => Unary::Ceil,
-                    Structure::Root => {
-                        return match rows.as_slice() {
-                            [row] => match row.as_slice() {
-                                [n, v] => self.both(n, v, Node::Root),
-                                _ => self.cannot(e, true),
-                            },
-                            _ => self.cannot(e, true),
-                        };
-                    }
-                    _ => return self.cannot(e, true),
-                };
-                match rows.as_slice() {
-                    [row] => match row.as_slice() {
-                        [v] => Some(Node::Unary(unary, Box::new(self.expr(v)?))),
-                        _ => self.cannot(e, true),
-                    },
-                    _ => self.cannot(e, true),
-                }
-            }
-            ExprKind::Infix { first: Some(first), rest } => {
-                let mut acc = self.expr(first);
-                for (op, operand) in rest {
-                    let f: fn(Box<Node>, Box<Node>) -> Node = match (op.entry.class, op.entry.name) {
-                        (Class::Sum, "+") => Node::Add,
-                        (Class::Sum, "-") => Node::Sub,
-                        (Class::Product, "*" | "times") => Node::Mul,
-                        (Class::Product, "div") => Node::Div,
-                        (Class::Sum | Class::Product, _) => {
-                            let d = Diagnostic::error(
-                                op.span.clone(),
-                                format!("`{}` can't be evaluated yet", self.src[op.span.clone()].to_owned()),
-                            );
-                            self.out.push(d);
-                            acc = None;
-                            continue;
-                        }
-                        _ => {
-                            let what = &self.src[op.span.clone()];
-                            let d = Diagnostic::error(op.span.clone(), format!("`{what}` can't be evaluated"));
-                            self.out
-                                .push(d.help("a function's value is one expression, with no relation, arrow or `,`"));
-                            return None;
-                        }
-                    };
-                    let b = self.expr(operand);
-                    acc = match (acc, b) {
-                        (Some(a), Some(b)) => Some(f(Box::new(a), Box::new(b))),
-                        _ => None,
-                    };
-                }
-                acc
-            }
+            ExprKind::Call { entry, rows } => self.call(e, entry, rows),
+            ExprKind::Infix { first: Some(first), rest } => self.infix(first, rest),
             ExprKind::Large { .. } | ExprKind::Differential(_) => self.cannot(e, true),
             ExprKind::Infix { first: None, .. } | ExprKind::Text(_) | ExprKind::Escape(_) | ExprKind::Lone(_) => {
                 self.cannot(e, false)
@@ -413,6 +356,55 @@ impl Check<'_> {
             // A parse error, reported where the formula is parsed.
             ExprKind::Error => None,
         }
+    }
+
+    /// A structure applied to its arguments, `rows`, as `e` writes it:
+    /// `@sqrt(x)`, `@root(3, x)`, `@abs(x)`.
+    fn call(&mut self, e: &Expr, entry: &Entry, rows: &[Vec<Expr>]) -> Option<Node> {
+        let (Class::Structure(s), [row]) = (entry.class, rows) else { return self.cannot(e, true) };
+        let unary = match (s, row.as_slice()) {
+            (Structure::Root, [n, v]) => return self.both(n, v, Node::Root),
+            (Structure::Sqrt, [_]) => Unary::Sqrt,
+            (Structure::Abs, [_]) => Unary::Abs,
+            (Structure::Floor, [_]) => Unary::Floor,
+            (Structure::Ceil, [_]) => Unary::Ceil,
+            _ => return self.cannot(e, true),
+        };
+        Some(Node::Unary(unary, Box::new(self.expr(&row[0])?)))
+    }
+
+    /// `first`, then each operator and operand of `rest`, left to right.
+    fn infix(&mut self, first: &Expr, rest: &[(Op, Expr)]) -> Option<Node> {
+        let mut acc = self.expr(first);
+        for (op, operand) in rest {
+            let f: fn(Box<Node>, Box<Node>) -> Node = match (op.entry.class, op.entry.name) {
+                (Class::Sum, "+") => Node::Add,
+                (Class::Sum, "-") => Node::Sub,
+                (Class::Product, "*" | "times") => Node::Mul,
+                (Class::Product, "div") => Node::Div,
+                (Class::Sum | Class::Product, _) => {
+                    let d = Diagnostic::error(
+                        op.span.clone(),
+                        format!("`{}` can't be evaluated yet", self.src[op.span.clone()].to_owned()),
+                    );
+                    self.out.push(d);
+                    acc = None;
+                    continue;
+                }
+                _ => {
+                    let what = &self.src[op.span.clone()];
+                    let d = Diagnostic::error(op.span.clone(), format!("`{what}` can't be evaluated"));
+                    self.out.push(d.help("a function's value is one expression, with no relation, arrow or `,`"));
+                    return None;
+                }
+            };
+            let b = self.expr(operand);
+            acc = match (acc, b) {
+                (Some(a), Some(b)) => Some(f(Box::new(a), Box::new(b))),
+                _ => None,
+            };
+        }
+        acc
     }
 
     /// A letter alone: `x`'s value, or a function's name, applied or not.
