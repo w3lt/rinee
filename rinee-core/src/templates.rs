@@ -7,7 +7,7 @@ use std::ops::Range;
 const TEMPLATES: &[(&str, &str)] = &[
     ("table", "| ‸Column‸ | Column |\n| ------ | ------ |\n| Cell   | Cell   |"),
     ("math", "$$\n‸\n$$"),
-    ("code", "```‸\n\n```"),
+    ("code", "@code(‸)\n\n@end(code)"),
     ("note", "::: note\n‸\n:::"),
     ("tip", "::: tip\n‸\n:::"),
     ("warning", "::: warning\n‸\n:::"),
