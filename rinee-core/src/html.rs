@@ -442,7 +442,8 @@ impl Renderer<'_> {
                 // it runs over shows. What is wrong with the formula keeps it
                 // from being typeset.
                 let away = !self.active(&b.span);
-                let drawn = away && self.res.error_at(&(b.span.start..content.start)).is_none();
+                let opener_error = away.then(|| self.res.error_at(&(b.span.start..content.start))).flatten();
+                let drawn = away && opener_error.is_none();
                 let svg = drawn.then(|| self.res.math_svg(math, formula, true)).flatten();
                 let formula = if content.is_empty() { b.span.clone() } else { content.clone() };
                 match svg {
@@ -455,7 +456,8 @@ impl Renderer<'_> {
                         self.out.push_str(&svg);
                         self.out.push_str("</span>");
                     }
-                    None => match away.then(|| self.res.error_at(&formula)).flatten() {
+                    // What is wrong with its lines, or else with its opener.
+                    None => match away.then(|| self.res.error_at(&formula)).flatten().or(opener_error) {
                         Some(error) => {
                             let _ = write!(self.out, "<span class=\"math-error\" title=\"{}\">", escape(&error));
                             self.run(b.span.clone(), "src");
@@ -1501,6 +1503,9 @@ mod tests {
         assert!(open.contains("title=\"`@math(` isn't closed\"") && open.contains("Text"), "{open}");
         let junk = html("@math() junk\nx\n@end(math)\n\nEnd");
         assert!(!junk.contains("drawn") && junk.contains("junk"), "{junk}");
+        // What is wrong with its opener is said, though its lines are fine.
+        let given = html("@math(x)\ny\n@end(math)\n\nEnd");
+        assert!(given.contains("<span class=\"math-error\" title=\"`@math()` takes nothing\">"), "{given}");
     }
 
     #[test]
