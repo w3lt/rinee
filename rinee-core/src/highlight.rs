@@ -297,7 +297,7 @@ fn lang(name: &str) -> Option<Lang> {
         "javascript" | "js" | "jsx" | "typescript" | "ts" | "tsx" | "mjs" => {
             l(&["//"], Some(("/*", "*/")), &["`", "\"", "'"], JS)
         }
-        "c" | "h" | "cpp" | "c++" | "cc" | "hpp" | "java" | "go" | "cs" | "csharp" | "kotlin" | "kt" | "swift" => {
+        "c" | "h" | "cpp" | "cc" | "hpp" | "java" | "go" | "cs" | "csharp" | "kotlin" | "kt" | "swift" => {
             l(&["//"], Some(("/*", "*/")), &["\"", "'"], C_LIKE)
         }
         "bash" | "sh" | "shell" | "zsh" | "console" => spanning(l(&["#"], None, &["\"", "'"], SHELL)),
