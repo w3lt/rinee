@@ -20,8 +20,8 @@ use windows_sys::Wdk::Storage::FileSystem::{
 };
 use windows_sys::Win32::Foundation::{
     ERROR_NO_MORE_FILES, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_BUFFER_OVERFLOW,
-    STATUS_BUFFER_TOO_SMALL, STATUS_INVALID_INFO_CLASS, STATUS_INVALID_PARAMETER, STATUS_NOT_IMPLEMENTED,
-    STATUS_NOT_SUPPORTED, UNICODE_STRING,
+    STATUS_BUFFER_TOO_SMALL, STATUS_FILE_IS_A_DIRECTORY, STATUS_INVALID_INFO_CLASS, STATUS_INVALID_PARAMETER,
+    STATUS_NOT_IMPLEMENTED, STATUS_NOT_SUPPORTED, UNICODE_STRING,
 };
 use windows_sys::Win32::Security::{
     ACL, ATTRIBUTE_SECURITY_INFORMATION, DACL_SECURITY_INFORMATION, GetSecurityDescriptorSacl, SetKernelObjectSecurity,
@@ -114,7 +114,7 @@ fn open_at(
     let mut handle: HANDLE = null_mut();
     let mut status = IO_STATUS_BLOCK::default();
     // SAFETY: every pointer is to a live local; the name outlives the call.
-    nt(unsafe {
+    let done = unsafe {
         NtCreateFile(
             &mut handle,
             access | SYNCHRONIZE,
@@ -128,7 +128,12 @@ fn open_at(
             null(),
             0,
         )
-    })?;
+    };
+    // A folder opened as a file: Windows calls it access denied.
+    if done == STATUS_FILE_IS_A_DIRECTORY {
+        return Err(not_a_file());
+    }
+    nt(done)?;
     // SAFETY: just opened, and owned by nothing else.
     Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
 }
@@ -219,7 +224,10 @@ impl Dir {
         Self::checked(self.open_at(name, TRAVERSE, 0)?)
     }
 
-    /// The file `name`, looked at: an error unless it is a file.
+    /// The file `name`, looked at: an error unless it is a file. Only the
+    /// tests look without opening here: a save takes the identity of the
+    /// file it replaces from the handle it holds.
+    #[cfg(test)]
     pub fn look(&self, name: &OsStr) -> io::Result<Found> {
         let handle = self.open_at(name, FILE_READ_ATTRIBUTES, 0)?;
         if kind_of(&handle)? != Kind::File {

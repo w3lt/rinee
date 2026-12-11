@@ -682,6 +682,15 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_folder_is_not_opened_as_a_file() {
+        let d = temp_dir("folder-as-file");
+        fs::create_dir(d.join("assets")).unwrap();
+        let err = Dir::open(&d).unwrap().file("assets".as_ref(), false).unwrap_err();
+        assert_eq!((err.kind(), err.to_string()), (io::ErrorKind::InvalidInput, "not a file".to_owned()));
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
     fn files_are_made_and_removed_in_the_folder_only() {
         let (d, outside) = (temp_dir("make"), temp_dir("make-outside"));
         let dir = Dir::open(&d).unwrap();
