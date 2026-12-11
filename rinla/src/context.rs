@@ -163,7 +163,8 @@ fn file_path(a: &Analysis, id: ScopeId) -> bool {
     else {
         return false;
     };
-    a.text()[command.content.start..s.open.start].trim().is_empty()
+    let takes_path = command_of(a, id).is_some_and(|(c, _)| matches!(c.syntax, Syntax::Figure | Syntax::Chart));
+    takes_path && a.text()[command.content.start..s.open.start].trim().is_empty()
 }
 
 /// A name in a formula: `@` and letters.

@@ -89,6 +89,8 @@ fn block_commands_at_a_line_start_and_sources_only_first() {
     // A code block's language is the editor's to complete.
     assert_eq!(offered("@code(ru‸)"), None);
     assert_eq!(offered("@code(‸"), None);
+    // A string there is no path, and nothing is offered in it.
+    assert_eq!(offered("@code(\"ru‸\")"), Some(Vec::new()));
     // On the line after text, in its paragraph, a source isn't first.
     assert_eq!(offered("Text\n@s‸").unwrap(), ["@references"]);
     // Not after other text on the line.
