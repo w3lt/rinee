@@ -91,7 +91,7 @@ fn sorted(
     let (mut folders, mut files) = (Vec::new(), Vec::new());
     for (name, kind) in listed {
         let Some(shown) = name.to_str().filter(|n| !n.starts_with('.')) else { continue };
-        let ext = Path::new(shown).extension().and_then(|e| e.to_str()).map(str::to_lowercase);
+        let ext = Path::new(shown).extension().and_then(OsStr::to_str).map(str::to_lowercase);
         let kind = match kind {
             Kind::Link if links => folder.followed_kind(&name).unwrap_or(Kind::Other),
             kind => kind,

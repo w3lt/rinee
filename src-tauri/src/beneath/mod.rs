@@ -243,7 +243,7 @@ fn read_only() -> io::Error {
 
 /// Whether a save failed because the file is read-only.
 pub fn is_read_only(e: &io::Error) -> bool {
-    e.get_ref().is_some_and(|e| e.is::<ReadOnly>())
+    e.get_ref().is_some_and(<dyn std::error::Error + Send + Sync>::is::<ReadOnly>)
 }
 
 /// The error of a file written in place that was swapped since it was

@@ -4,7 +4,7 @@
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
@@ -329,7 +329,8 @@ impl Listing {
         if dir.is_null() {
             return Err(io::Error::last_os_error());
         }
-        std::mem::forget(fd);
+        // The listing closes it now, with `closedir`.
+        let _ = fd.into_raw_fd();
         Ok(Listing(dir))
     }
 
