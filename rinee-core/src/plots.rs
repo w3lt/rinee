@@ -62,13 +62,17 @@ pub fn past_budget(doc: &Document) -> Vec<usize> {
 }
 
 /// `plot` sampled and lowered for rinpdf, its sizes' `em` that many points,
-/// with what sampling found to warn of; or nothing, for a plot whose source
-/// has errors, which the document's check reports.
+/// with what sampling found to warn of; or nothing, for a plot whose
+/// functions or ranges have errors, which the document's check reports.
 pub fn lower(plot: &Plot, em: f32) -> Option<(pdf::Chart, Vec<Diagnostic>)> {
     let functions = plot.functions()?;
     let (xmin, xmax) = (plot.xmin.as_ref()?, plot.xmax.as_ref()?);
     let x = (xmin.value(), xmax.value());
-    let given = plot.ymin.as_ref().zip(plot.ymax.as_ref()).map(|(lo, hi)| (lo.value(), hi.value()));
+    let given = match (&plot.ymin, &plot.ymax) {
+        (Some(lo), Some(hi)) => Some((lo.value(), hi.value())),
+        (None, None) => None,
+        _ => return None,
+    };
     if functions.is_empty() || !wide_enough(x.0, x.1) || given.is_some_and(|(lo, hi)| !wide_enough(lo, hi)) {
         return None;
     }
@@ -396,6 +400,7 @@ mod tests {
         }
         assert!(lower(&plot("@plot(xmax=1)\nf(x) = x\n@end(plot)"), 11.0).is_none());
         assert!(lower(&plot("@plot(xmin=1, xmax=1)\nf(x) = x\n@end(plot)"), 11.0).is_none());
+        assert!(lower(&plot("@plot(xmin=0, xmax=1, ymin=0)\nf(x) = x\n@end(plot)"), 11.0).is_none(), "one y bound");
     }
 
     #[test]
