@@ -402,6 +402,12 @@ mod tests {
                 ]),
             ]
         );
+        let e = |src| match to_pdf(src, false) {
+            Formula::Set(m) => m,
+            Formula::Written(w) => panic!("{w}"),
+        };
+        assert_eq!(e("@e"), e("e"), "Euler's number is drawn as `@pi` is: an italic letter");
+        assert_eq!(e("@e"), atom("e", C::Ordinary, V::Italic));
         assert_eq!(to_pdf("a  +\n b ^", true), Formula::Written("a + b ^".into()), "an error");
         let Formula::Set(Math::Aligned(lines)) = to_pdf("a = b\n  = c\nd -> e", true) else { panic!() };
         let texts: Vec<(String, String)> = lines.iter().map(|(l, r)| (l.text(), r.text())).collect();

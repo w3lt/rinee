@@ -132,6 +132,8 @@ Text in double quotes is set upright, as written, spaces kept:
 - **Greek letters:** `@alpha` to `@omega`, and `@Alpha` to `@Omega` for
   capitals; also `@varepsilon`, `@vartheta`, `@varphi` and the other
   variants.
+- **Constants:** `@pi` π and `@e`, Euler's number. A plain `e` is a
+  variable, as every letter is: write `@e` for the constant.
 - **Symbols:** `@infinity` ∞, `@partial` ∂, `@nabla` ∇, `@forall` ∀,
   `@exists` ∃, `@emptyset` ∅, `@degree` °, `@cdots` ⋯, and more.
 - **Functions,** set upright: `@sin`, `@cos`, `@tan`, `@log`, `@ln`,

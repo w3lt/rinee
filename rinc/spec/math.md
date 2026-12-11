@@ -189,7 +189,8 @@ Names that stand alone. Case matters: `@gamma` is γ, `@Gamma` Γ.
   `@sigma` σ, `@varsigma` ς, `@tau` τ, `@upsilon` υ, `@phi` φ, `@varphi` ϕ,
   `@chi` χ, `@psi` ψ, `@omega` ω.
 - **Greek, upper case:** `@Alpha` to `@Omega` in the same spelling.
-- **Other letters:** `@aleph` ℵ, `@hbar` ℏ, `@ell` ℓ, `@Re` ℜ, `@Im` ℑ.
+- **Other letters:** `@e` e, Euler's number, as `@pi` is π (the letter
+  `e` alone is a variable), `@aleph` ℵ, `@hbar` ℏ, `@ell` ℓ, `@Re` ℜ, `@Im` ℑ.
 - **Symbols:** `@infinity` ∞, `@partial` ∂, `@nabla` ∇, `@forall` ∀,
   `@exists` ∃, `@nexists` ∄, `@emptyset` ∅, `@angle` ∠, `@degree` °,
   `@top` ⊤, `@bot` ⊥, `@cdots` ⋯, `@vdots` ⋮, `@ddots` ⋱, `@therefore` ∴,
@@ -286,6 +287,8 @@ a+b / c ⟶ (a + (frac b c))
 x^@(n+1) ⟶ (sup x (group (n + 1)))
 x^(n+1) ⟶ (sup x (fence "(" ")" (n + 1)))
 e^@(i@pi) ⟶ (sup e (group (juxt i @pi)))
+@e^@(i@pi) ⟶ (sup @e (group (juxt i @pi)))
+@ex ⟶ error: unknown name `@ex`
 a_@(ij) ⟶ (sub a (group (juxt i j)))
 a_ij ⟶ (juxt (sub a i) j)
 x_i^2 ⟶ (subsup x i 2)
