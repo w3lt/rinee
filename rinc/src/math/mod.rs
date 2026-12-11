@@ -111,9 +111,11 @@ pub(crate) fn block_body(b: &mut Body<'_, '_>) -> (Span, Parsed) {
         }
         at += line.len() + 1;
     }
+    // `openers` is in source order: looked up by halves, however many.
+    let is_opener = |s: &Span| openers.binary_search_by(|o| (o.start, o.end).cmp(&(s.start, s.end))).is_ok();
     for d in &formula.diagnostics {
         let span = d.span.start + content.start..d.span.end + content.start;
-        if !openers.contains(&span) {
+        if !is_opener(&span) {
             b.out.report(Diagnostic { span, ..d.clone() });
         }
     }

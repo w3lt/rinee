@@ -1624,8 +1624,9 @@ mod tests {
         assert_eq!(errors("@math(x, y=1)\nx\n@end(math)"), ["x, y=1: `@math()` takes nothing"]);
         assert_eq!(errors("@math(\nx"), ["@math(: `@math(` isn't closed"]);
         // Its closer forgotten, a formula holds the next one's opener.
-        let src = "@math()\nx\n\n@math()\ny\n@end(math)";
-        assert_eq!(errors(src), ["@math: a formula can't open inside another"]);
+        let src = "@math()\nx\n\n@math()\ny\n@math()\n@end(math)";
+        let nested = "@math: a formula can't open inside another";
+        assert_eq!(errors(src), [nested, nested]);
     }
 
     #[test]
