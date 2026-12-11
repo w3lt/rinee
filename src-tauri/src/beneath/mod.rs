@@ -488,7 +488,6 @@ pub(crate) mod tests {
         fs::remove_dir_all(outside).ok();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_save_replaces_the_file_whole() {
         let d = temp_dir("save");
@@ -502,7 +501,6 @@ pub(crate) mod tests {
         fs::remove_dir_all(d).ok();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_save_lands_in_the_folder_opened() {
         let (d, outside) = (temp_dir("save-swap"), temp_dir("save-swap-outside"));
@@ -707,5 +705,122 @@ pub(crate) mod tests {
         assert!(outside.join("keep").exists());
         fs::remove_dir_all(d).ok();
         fs::remove_dir_all(outside).ok();
+    }
+
+    /// What a save on Windows keeps of the file it replaces.
+    #[cfg(windows)]
+    mod windows_saves {
+        use super::*;
+        use std::os::windows::fs::MetadataExt;
+        use std::process::Command;
+
+        fn save(d: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+            Dir::open(d).unwrap().write_atomic(name.as_ref(), bytes)
+        }
+
+        #[test]
+        fn a_save_keeps_named_streams() {
+            let d = temp_dir("save-streams");
+            let (p, zone) = (d.join("a.rin"), d.join("a.rin:Zone.Identifier"));
+            fs::write(&p, "old").unwrap();
+            fs::write(&zone, "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+            save(&d, "a.rin", b"new").unwrap();
+            assert_eq!(fs::read_to_string(&p).unwrap(), "new");
+            assert_eq!(fs::read_to_string(&zone).unwrap(), "[ZoneTransfer]\r\nZoneId=3\r\n");
+            assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "temp file left behind");
+            fs::remove_dir_all(d).ok();
+        }
+
+        #[test]
+        fn a_stream_that_cannot_be_copied_fails_the_save() {
+            use std::os::windows::fs::OpenOptionsExt;
+            let d = temp_dir("save-stream-held");
+            let (p, zone) = (d.join("a.rin"), d.join("a.rin:Zone.Identifier"));
+            fs::write(&p, "old").unwrap();
+            fs::write(&zone, "ZoneId=3").unwrap();
+            // Held by another app that shares it with nobody.
+            let held = fs::OpenOptions::new().read(true).share_mode(0).open(&zone).unwrap();
+            assert!(save(&d, "a.rin", b"new").is_err());
+            drop(held);
+            assert_eq!(fs::read_to_string(&p).unwrap(), "old");
+            assert_eq!(fs::read_to_string(&zone).unwrap(), "ZoneId=3");
+            assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "temp file left behind");
+            fs::remove_dir_all(d).ok();
+        }
+
+        #[test]
+        fn a_save_keeps_creation_time_and_attributes() {
+            use std::os::windows::fs::FileTimesExt;
+            let d = temp_dir("save-basic");
+            let p = d.join("a.rin");
+            fs::write(&p, "old").unwrap();
+            let created = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+            let times = fs::FileTimes::new().set_created(created);
+            fs::File::options().write(true).open(&p).unwrap().set_times(times).unwrap();
+            assert!(Command::new("attrib").arg("+h").arg(&p).status().unwrap().success());
+            save(&d, "a.rin", b"new").unwrap();
+            let meta = fs::metadata(&p).unwrap();
+            assert_eq!(meta.created().unwrap(), created);
+            // FILE_ATTRIBUTE_HIDDEN
+            assert_ne!(meta.file_attributes() & 2, 0, "no longer hidden");
+            assert_eq!(fs::read_to_string(&p).unwrap(), "new");
+            fs::remove_dir_all(d).ok();
+        }
+
+        #[test]
+        fn a_file_another_app_reads_is_saved() {
+            let d = temp_dir("save-held");
+            let p = d.join("a.rin");
+            fs::write(&p, "old").unwrap();
+            // Open as Rust and most apps open files: letting it be replaced.
+            let reader = fs::File::open(&p).unwrap();
+            save(&d, "a.rin", b"new").unwrap();
+            drop(reader);
+            assert_eq!(fs::read_to_string(&p).unwrap(), "new");
+            fs::remove_dir_all(d).ok();
+        }
+
+        #[test]
+        fn an_encrypted_or_compressed_file_stays_so() {
+            let d = temp_dir("save-efs");
+            let p = d.join("a.rin");
+            // FILE_ATTRIBUTE_ENCRYPTED, FILE_ATTRIBUTE_COMPRESSED
+            for (tool, flag, attribute) in [("cipher", "/e", 0x4000), ("compact", "/c", 0x800)] {
+                fs::write(&p, "old").unwrap();
+                let made = Command::new(tool).arg(flag).arg(&p).output().is_ok_and(|o| o.status.success());
+                if !made || fs::metadata(&p).unwrap().file_attributes() & attribute == 0 {
+                    eprintln!("skipped: {tool} {flag} does not work here");
+                    continue;
+                }
+                save(&d, "a.rin", b"new").unwrap();
+                assert_ne!(fs::metadata(&p).unwrap().file_attributes() & attribute, 0, "{tool}");
+                assert_eq!(fs::read_to_string(&p).unwrap(), "new");
+                fs::remove_file(&p).unwrap();
+            }
+            fs::remove_dir_all(d).ok();
+        }
+
+        #[test]
+        fn a_save_keeps_a_short_name() {
+            use std::os::windows::ffi::OsStrExt;
+            let d = temp_dir("save-short");
+            let p = d.join("a long document name.rin");
+            fs::write(&p, "old").unwrap();
+            let set = Command::new("fsutil").args(["file", "setshortname"]).arg(&p).arg("KEPT~9.RIN").output();
+            if !set.is_ok_and(|o| o.status.success()) {
+                eprintln!("skipped: this volume keeps no short names");
+                return;
+            }
+            save(&d, "a long document name.rin", b"new").unwrap();
+            let long: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
+            let mut short = vec![0u16; 1024];
+            // SAFETY: a NUL-terminated path and a buffer of the size given.
+            let n = unsafe {
+                windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), 1024)
+            };
+            let short = String::from_utf16_lossy(&short[..n as usize]);
+            assert!(short.ends_with("KEPT~9.RIN"), "{short}");
+            fs::remove_dir_all(d).ok();
+        }
     }
 }

@@ -12,24 +12,35 @@ use std::ptr::{null, null_mut};
 
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
-    FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+    FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NAME_INFORMATION, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
+    FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT, FILE_RENAME_INFORMATION, FILE_RENAME_POSIX_SEMANTICS,
+    FILE_RENAME_REPLACE_IF_EXISTS, FILE_STREAM_INFORMATION, FILE_SYNCHRONOUS_IO_NONALERT, FileAlternateNameInformation,
+    FileRenameInformation, FileRenameInformationEx, FileStreamInformation, NtCreateFile, NtQueryInformationFile,
+    NtQuerySecurityObject, NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{
-    ERROR_NO_MORE_FILES, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
+    ERROR_NO_MORE_FILES, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_BUFFER_OVERFLOW,
+    STATUS_BUFFER_TOO_SMALL, STATUS_INVALID_INFO_CLASS, STATUS_INVALID_PARAMETER, STATUS_NOT_IMPLEMENTED,
+    STATUS_NOT_SUPPORTED, UNICODE_STRING,
+};
+use windows_sys::Win32::Security::{
+    ACL, ATTRIBUTE_SECURITY_INFORMATION, DACL_SECURITY_INFORMATION, GetSecurityDescriptorSacl, SetKernelObjectSecurity,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FULL_DIR_INFO, FILE_GENERIC_READ,
-    FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_TRAVERSE, FileAttributeTagInfo, FileDispositionInfo, FileFullDirectoryInfo,
-    FileFullDirectoryRestartInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
-    MAXIMUM_REPARSE_DATA_BUFFER_SIZE, SYNCHRONIZE, SetFileInformationByHandle,
+    BY_HANDLE_FILE_INFORMATION, COMPRESSION_FORMAT_DEFAULT, DELETE, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_COMPRESSED,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_ENCRYPTED, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
+    FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM,
+    FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FULL_DIR_INFO,
+    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FileAttributeTagInfo, FileBasicInfo, FileDispositionInfo,
+    FileFullDirectoryInfo, FileFullDirectoryRestartInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+    MAXIMUM_REPARSE_DATA_BUFFER_SIZE, READ_CONTROL, SYNCHRONIZE, SetFileInformationByHandle, SetFileShortNameW,
+    WRITE_DAC,
 };
 use windows_sys::Win32::System::IO::{DeviceIoControl, IO_STATUS_BLOCK};
-use windows_sys::Win32::System::Ioctl::FSCTL_GET_REPARSE_POINT;
+use windows_sys::Win32::System::Ioctl::{FSCTL_GET_REPARSE_POINT, FSCTL_SET_COMPRESSION};
 
-use super::{Kind, check_name, reparse};
+use super::{Kind, check_name, read_only, reparse, replaced_while_saved, temp_names};
 
 /// What a folder is opened with to reach what is in it, as on Unix: to
 /// pass through it, not to list it.
@@ -318,23 +329,372 @@ impl Dir {
         Ok(fs::File::from(handle))
     }
 
+    /// Writes the file `name` atomically: a crash mid-write never leaves it
+    /// truncated. A file made read-only is left alone; one replaced keeps
+    /// what `ReplaceFileW` kept of it (see [`Old`]), the new file made with
+    /// its access list so it is never more open than the file was. Anything
+    /// else in its place, such as a link, is replaced, never written
+    /// through. Every step is taken from this folder's handle or the files'
+    /// own.
+    pub fn write_atomic(&self, name: &OsStr, bytes: &[u8]) -> io::Result<()> {
+        let old = self.old(name)?;
+        if old.as_ref().is_some_and(|old| old.attributes & FILE_ATTRIBUTE_READONLY != 0) {
+            return Err(read_only());
+        }
+        let tmp = match (self.new_beside(name, old.as_ref()), &old) {
+            // A writable file in a folder that isn't (no room for the
+            // temporary copy) is written in place, as other editors do.
+            (Err(e), Some(old)) if e.kind() == io::ErrorKind::PermissionDenied => {
+                return self.write_in_place(name, old, bytes);
+            }
+            (tmp, _) => tmp?,
+        };
+        let result = self.fill_and_rename(&tmp, name, old, bytes);
+        if result.is_err() {
+            let _ = delete(&tmp);
+        }
+        result
+    }
+
+    /// The file `name` there now, if it is a file, and what of it a save
+    /// keeps.
+    fn old(&self, name: &OsStr) -> io::Result<Option<Old>> {
+        let handle = match self.open_at(name, FILE_READ_ATTRIBUTES | READ_CONTROL, 0) {
+            Ok(handle) => handle,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if kind_of(&handle)? != Kind::File {
+            return Ok(None);
+        }
+        let basic = basic_info(&handle)?;
+        Ok(Some(Old {
+            attributes: basic.FileAttributes,
+            created: basic.CreationTime,
+            access: security(&handle, DACL_SECURITY_INFORMATION)?,
+            claims: claims(&handle),
+            streams: streams(&handle)?,
+            short_name: short_name(&handle),
+            handle,
+        }))
+    }
+
+    /// A new, hidden file beside `name`, for its next contents. One
+    /// replacing `old` is made with its access list, attributes and
+    /// encryption: encrypted from its first byte, and readable by nobody
+    /// who couldn't read the file.
+    fn new_beside(&self, name: &OsStr, old: Option<&Old>) -> io::Result<OwnedHandle> {
+        let kept = FILE_ATTRIBUTE_HIDDEN
+            | FILE_ATTRIBUTE_SYSTEM
+            | FILE_ATTRIBUTE_ARCHIVE
+            | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED
+            | FILE_ATTRIBUTE_ENCRYPTED;
+        let attributes = old.map_or(0, |old| old.attributes & kept);
+        let attributes = if attributes == 0 { FILE_ATTRIBUTE_NORMAL } else { attributes };
+        let security = old.map_or(null(), |old| old.access.as_ptr().cast());
+        let access = FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE | WRITE_DAC;
+        // Backup intent, which `SetFileShortNameW` asks of the handle.
+        let options = FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_OPEN_FOR_BACKUP_INTENT;
+        let mut taken = None;
+        for tmp in temp_names(name) {
+            match open_at(self.0.as_raw_handle(), &wide(&tmp)?, access, FILE_CREATE, options, attributes, security) {
+                Ok(handle) => return Ok(handle),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => taken = Some(e),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(taken.unwrap_or_else(|| io::ErrorKind::AlreadyExists.into()))
+    }
+
+    /// Gives the new file `tmp` what `old` keeps and `bytes`, then puts it
+    /// in the place of `name`.
+    fn fill_and_rename(&self, tmp: &OwnedHandle, name: &OsStr, old: Option<Old>, bytes: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+        if let Some(old) = &old {
+            if old.attributes & FILE_ATTRIBUTE_COMPRESSED != 0 {
+                compress(tmp)?;
+            }
+            if let Some(claims) = &old.claims {
+                // SAFETY: an open handle with WRITE_DAC, and a descriptor
+                // as the system returned it.
+                win32(unsafe {
+                    SetKernelObjectSecurity(
+                        tmp.as_raw_handle(),
+                        ATTRIBUTE_SECURITY_INFORMATION,
+                        claims.as_ptr().cast_mut().cast(),
+                    )
+                })?;
+            }
+            // Every stream, or the save fails: none is lost unsaid.
+            for stream in &old.streams {
+                let from = open_at(old.handle.as_raw_handle(), stream, FILE_GENERIC_READ, FILE_OPEN, 0, 0, null())?;
+                let to = open_at(tmp.as_raw_handle(), stream, FILE_GENERIC_WRITE, FILE_CREATE, 0, 0, null())?;
+                io::copy(&mut fs::File::from(from), &mut fs::File::from(to))?;
+            }
+        }
+        let mut file = fs::File::from(tmp.try_clone()?);
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        let short_name = old.as_ref().and_then(|old| old.short_name.clone());
+        if let Some(old) = old {
+            let basic = FILE_BASIC_INFO { CreationTime: old.created, ..Default::default() };
+            // SAFETY: an open handle and the information of the size given.
+            win32(unsafe {
+                SetFileInformationByHandle(
+                    tmp.as_raw_handle(),
+                    FileBasicInfo,
+                    (&raw const basic).cast(),
+                    size_of::<FILE_BASIC_INFO>() as u32,
+                )
+            })?;
+            // Closed, so that it can be replaced.
+            drop(old);
+        }
+        self.rename(tmp, &wide(name)?)?;
+        // Once the old file has gone, its short name is free to take again.
+        // Should another file have taken it since, or the volume keep none,
+        // the file keeps the one it was given: the save is done.
+        if let Some(mut short_name) = short_name {
+            short_name.push(0);
+            // SAFETY: an open handle with DELETE and backup intent, and a
+            // NUL-terminated name.
+            unsafe { SetFileShortNameW(tmp.as_raw_handle(), short_name.as_ptr()) };
+        }
+        Ok(())
+    }
+
+    /// Writes `bytes` over the file `name`, which `old` describes: an error
+    /// if something else is there now.
+    fn write_in_place(&self, name: &OsStr, old: &Old, bytes: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+        let mut file = self.open_found(name, &found(&old.handle)?, true).map_err(replaced_while_saved)?;
+        file.set_len(0)?;
+        file.write_all(bytes)?;
+        file.sync_all()
+    }
+
+    /// Puts the open file `file` in this folder as `to`, over what is there:
+    /// as POSIX does, over a file open in another app that lets it go, or,
+    /// on a volume that can't, as Windows always did.
+    fn rename(&self, file: &OwnedHandle, to: &[u16]) -> io::Result<()> {
+        let header = std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName);
+        let length = header + size_of_val(to);
+        let mut buf = vec![0u64; length.div_ceil(8)];
+        let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
+        // SAFETY: `buf` holds the header and the name, and is aligned for
+        // the struct.
+        unsafe {
+            (*info).RootDirectory = self.0.as_raw_handle();
+            (*info).FileNameLength = size_of_val(to) as u32;
+            std::ptr::copy_nonoverlapping(to.as_ptr(), info.cast::<u8>().add(header).cast::<u16>(), to.len());
+        }
+        let set = |flags: u32, class| {
+            // SAFETY: as above.
+            unsafe { (*info).Anonymous.Flags = flags };
+            let mut status = IO_STATUS_BLOCK::default();
+            // SAFETY: an open handle with DELETE, and the information of the
+            // length given.
+            unsafe { NtSetInformationFile(file.as_raw_handle(), &mut status, info.cast(), length as u32, class) }
+        };
+        match set(FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS, FileRenameInformationEx) {
+            STATUS_INVALID_PARAMETER | STATUS_NOT_SUPPORTED | STATUS_INVALID_INFO_CLASS | STATUS_NOT_IMPLEMENTED => {
+                // `ReplaceIfExists`, the first byte of the flags.
+                nt(set(1, FileRenameInformation))
+            }
+            status => nt(status),
+        }
+    }
+
     /// Removes the file `name`: an error if it is a folder or a link.
     pub fn remove_file(&self, name: &OsStr) -> io::Result<()> {
         let handle = self.open_at(name, DELETE | FILE_READ_ATTRIBUTES, FILE_NON_DIRECTORY_FILE)?;
         if kind_of(&handle)? != Kind::File {
             return Err(not_a_file());
         }
-        let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
-        // SAFETY: an open handle and the information of the size given.
-        win32(unsafe {
-            SetFileInformationByHandle(
-                handle.as_raw_handle(),
-                FileDispositionInfo,
-                (&raw const info).cast(),
-                size_of::<FILE_DISPOSITION_INFO>() as u32,
-            )
-        })
+        delete(&handle)
     }
+}
+
+/// What a save keeps of the file it replaces, as `ReplaceFileW` did: its
+/// access list and claims (security resource attributes), its attributes,
+/// encryption and compression among them, its creation time, its named
+/// streams and its short name. Not its object ID, which only a backup tool
+/// may set. Holds the file open until the save replaces it.
+struct Old {
+    handle: OwnedHandle,
+    attributes: u32,
+    created: i64,
+    /// A self-relative security descriptor of its access list.
+    access: Vec<u64>,
+    claims: Option<Vec<u64>>,
+    /// As `:name:$DATA`, to open from the file's handle.
+    streams: Vec<Vec<u16>>,
+    short_name: Option<Vec<u16>>,
+}
+
+fn basic_info(handle: &impl AsRawHandle) -> io::Result<FILE_BASIC_INFO> {
+    let mut info = FILE_BASIC_INFO::default();
+    // SAFETY: an open handle and a buffer of the size given.
+    win32(unsafe {
+        GetFileInformationByHandleEx(
+            handle.as_raw_handle(),
+            FileBasicInfo,
+            (&raw mut info).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    })?;
+    Ok(info)
+}
+
+/// The parts `what` of the security descriptor of the open `handle`, as a
+/// self-relative descriptor.
+fn security(handle: &impl AsRawHandle, what: u32) -> io::Result<Vec<u64>> {
+    let mut buf: Vec<u64> = Vec::new();
+    loop {
+        let mut needed = 0;
+        let size = size_of_val(buf.as_slice()) as u32;
+        // SAFETY: an open handle with READ_CONTROL and a buffer of the size
+        // given.
+        match unsafe { NtQuerySecurityObject(handle.as_raw_handle(), what, buf.as_mut_ptr().cast(), size, &mut needed) }
+        {
+            STATUS_BUFFER_TOO_SMALL => buf.resize((needed as usize).div_ceil(8), 0),
+            status => return nt(status).map(|()| buf),
+        }
+    }
+}
+
+/// The claims (security resource attributes) of the open `handle`, if it
+/// has any; most files have none, and are made with none.
+fn claims(handle: &impl AsRawHandle) -> Option<Vec<u64>> {
+    let descriptor = security(handle, ATTRIBUTE_SECURITY_INFORMATION).ok()?;
+    let (mut present, mut defaulted, mut list) = (0, 0, null_mut::<ACL>());
+    // SAFETY: a self-relative descriptor, and places for the answers.
+    win32(unsafe {
+        GetSecurityDescriptorSacl(descriptor.as_ptr().cast_mut().cast(), &mut present, &mut list, &mut defaulted)
+    })
+    .ok()?;
+    // SAFETY: when present and not null, the list is within `descriptor`.
+    let any = present != 0 && !list.is_null() && unsafe { (*list).AceCount } > 0;
+    any.then_some(descriptor)
+}
+
+/// The named streams of the open `handle`, the file's own data left out.
+fn streams(handle: &impl AsRawHandle) -> io::Result<Vec<Vec<u16>>> {
+    let mut buf = vec![0u64; 512];
+    let mut status = IO_STATUS_BLOCK::default();
+    loop {
+        let size = size_of_val(buf.as_slice()) as u32;
+        // SAFETY: an open handle and a buffer of the size given.
+        match unsafe {
+            NtQueryInformationFile(
+                handle.as_raw_handle(),
+                &mut status,
+                buf.as_mut_ptr().cast(),
+                size,
+                FileStreamInformation,
+            )
+        } {
+            STATUS_BUFFER_OVERFLOW | STATUS_BUFFER_TOO_SMALL if buf.len() < 1 << 20 => buf.resize(buf.len() * 2, 0),
+            // A volume without streams, such as FAT.
+            STATUS_INVALID_PARAMETER | STATUS_NOT_SUPPORTED | STATUS_INVALID_INFO_CLASS | STATUS_NOT_IMPLEMENTED => {
+                return Ok(Vec::new());
+            }
+            done => {
+                nt(done)?;
+                break;
+            }
+        }
+    }
+    let bytes = (status.Information).min(size_of_val(buf.as_slice()));
+    let header = std::mem::offset_of!(FILE_STREAM_INFORMATION, StreamName);
+    let (mut at, mut out) = (0, Vec::new());
+    if bytes == 0 {
+        return Ok(out);
+    }
+    loop {
+        if at + header > bytes || !at.is_multiple_of(8) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        // SAFETY: in bounds, and 8-byte aligned as the struct needs.
+        let entry = unsafe { &*buf.as_ptr().cast::<u8>().add(at).cast::<FILE_STREAM_INFORMATION>() };
+        let length = entry.StreamNameLength as usize;
+        if at + header + length > bytes || !length.is_multiple_of(2) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        // SAFETY: in bounds, as checked, and 2-byte aligned.
+        let name =
+            unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>().add(at + header).cast::<u16>(), length / 2) };
+        // `::$DATA` is the file's own data.
+        if name.get(..2) != Some(&[u16::from(b':'), u16::from(b':')]) {
+            out.push(name.to_vec());
+        }
+        match entry.NextEntryOffset as usize {
+            0 => break,
+            next => at += next,
+        }
+    }
+    Ok(out)
+}
+
+/// The short (8.3) name of the open `handle`, if it has one.
+fn short_name(handle: &impl AsRawHandle) -> Option<Vec<u16>> {
+    let mut buf = [0u64; 16];
+    let mut status = IO_STATUS_BLOCK::default();
+    let size = size_of_val(&buf) as u32;
+    // SAFETY: an open handle and a buffer of the size given.
+    let done = unsafe {
+        NtQueryInformationFile(
+            handle.as_raw_handle(),
+            &mut status,
+            buf.as_mut_ptr().cast(),
+            size,
+            FileAlternateNameInformation,
+        )
+    };
+    nt(done).ok()?;
+    let header = std::mem::offset_of!(FILE_NAME_INFORMATION, FileName);
+    // SAFETY: the buffer is aligned for the struct, and the system wrote it.
+    let length = unsafe { (*buf.as_ptr().cast::<FILE_NAME_INFORMATION>()).FileNameLength } as usize;
+    if length == 0 || header + length > size_of_val(&buf) {
+        return None;
+    }
+    // SAFETY: in bounds, as checked, and 2-byte aligned.
+    let name = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>().add(header).cast::<u16>(), length / 2) };
+    Some(name.to_vec())
+}
+
+/// Compresses the file open at `handle`, as NTFS does.
+fn compress(handle: &impl AsRawHandle) -> io::Result<()> {
+    let format: u16 = COMPRESSION_FORMAT_DEFAULT;
+    let mut returned = 0;
+    // SAFETY: a synchronous handle, and the format of the size given.
+    win32(unsafe {
+        DeviceIoControl(
+            handle.as_raw_handle(),
+            FSCTL_SET_COMPRESSION,
+            (&raw const format).cast(),
+            size_of::<u16>() as u32,
+            null_mut(),
+            0,
+            &mut returned,
+            null_mut(),
+        )
+    })
+}
+
+/// Deletes the file open at `handle`, by that handle.
+fn delete(handle: &impl AsRawHandle) -> io::Result<()> {
+    let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+    // SAFETY: an open handle and the information of the size given.
+    win32(unsafe {
+        SetFileInformationByHandle(
+            handle.as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const info).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    })
 }
 
 /// Adds the entries in `buf`, as `GetFileInformationByHandleEx` lists a
