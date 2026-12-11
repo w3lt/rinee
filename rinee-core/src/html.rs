@@ -590,16 +590,20 @@ impl Renderer<'_> {
             "<span class=\"chead{}\" data-name=\"{name}\">",
             if title.is_none() { " untitled" } else { "" }
         );
+        // The opener's lines (its arguments may take several), and the
+        // blank lines after them, are syntax; then comes the title's line.
         let head_end = match title {
             Some(title) => {
-                // The opener's line, and any blank line before the title's.
                 self.gap(span.start..title.span.start, Gap::MarkerLines);
                 self.inlines(&title.content, title.span.clone(), Gap::Marker);
                 title.span.end
             }
             None => {
-                self.gap(span.start..open_end, Gap::Marker);
-                open_end
+                // To the line break before the first block's line.
+                let first = blocks.first().map_or(close_start, |b| b.span.start).max(open_end);
+                let end = self.src[open_end..first].rfind('\n').map_or(open_end, |n| open_end + n);
+                self.gap(span.start..end, Gap::MarkerLines);
+                end
             }
         };
         self.out.push_str("</span>");
@@ -1382,6 +1386,8 @@ mod tests {
             // Titles left open, out of place, or followed by more.
             "@callout(note)\n@title(*a\nb\n@title(c)\n@end(callout) x",
             "@callout(proof)\n@title(P) q\n@title(R)\n\n@callout(nope\n",
+            // An opener over several lines, blank lines after it.
+            "@callout(\n  note\n)\n\nBody\n@end(callout)\n@callout(\ntip)\n@end(callout)",
             "> Use *this*.\n>\n> Two.\n\n>",
             "# T {#sec}\n\n- a\n  b\n- [x] c\n\n3. n",
             "| a | b |\n|---|:-:|\n| `x \\| y \\|` | < |\n: Cap {#tbl-a}",
@@ -1405,6 +1411,11 @@ mod tests {
         let src = "@callout(tip)\na\n@end(callout)";
         let view = render(src, rinc::analyze(src).document(), 0..0, &NoResources);
         assert!(view[0].html.contains("callout tip"), "{}", view[0].html);
+        // Away from the caret, an opener over several lines is hidden whole.
+        let src = "x\n\n@callout(\n  note\n)\n\nBody\n@end(callout)";
+        let view = render(src, rinc::analyze(src).document(), 0..0, &NoResources);
+        let head = "<span class=\"chead untitled\" data-name=\"Note\"><span class=\"mk\" data-o=\"0\">@callout(\n  note\n)\n</span></span><span data-o=\"19\">\n</span>";
+        assert!(view[2].html.contains(head), "{}", view[2].html);
     }
 
     #[test]
