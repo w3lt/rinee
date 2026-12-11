@@ -131,7 +131,8 @@ impl Unary {
             Sinh => v.sinh(),
             Cosh => v.cosh(),
             Tanh => v.tanh(),
-            Coth => v.cosh() / v.sinh(),
+            // Not `cosh / sinh`, which overflow, both, far from 0.
+            Coth => 1.0 / v.tanh(),
             Exp => v.exp(),
             Ln if v > 0.0 => v.ln(),
             Lg if v > 0.0 => v.log10(),
@@ -587,6 +588,10 @@ mod tests {
             ("@cot(x)", std::f64::consts::FRAC_PI_4, 1.0),
             ("@sec(0) + @csc(@pi/2)", 0.0, 2.0),
             ("@tanh(0) + @cosh(0) + @sinh(0)", 0.0, 1.0),
+            ("@coth(x)", 1.0, 1.0 / 1f64.tanh()),
+            // Where `cosh` and `sinh` overflow.
+            ("@coth(x)", 800.0, 1.0),
+            ("@coth(x)", -800.0, -1.0),
             ("@arcsin(1) + @arccos(1) + @arctan(0)", 0.0, std::f64::consts::FRAC_PI_2),
         ];
         for &(body, x, want) in cases {
