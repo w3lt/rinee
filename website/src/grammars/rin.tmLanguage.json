@@ -31,13 +31,19 @@
 			]
 		},
 		"code-block": {
-			"begin": "^(`{3,})\\s*([\\w+#.-]*).*$",
-			"end": "^\\1`*\\s*$",
+			"begin": "^(@code)(\\()([\\w:.-]*)(\\))",
+			"end": "^(@end)(\\()code(\\))",
 			"beginCaptures": {
-				"1": { "name": "punctuation.definition.markdown" },
-				"2": { "name": "fenced_code.block.language" }
+				"1": { "name": "entity.name.function.rin" },
+				"2": { "name": "punctuation.definition.arguments.begin.rin" },
+				"3": { "name": "fenced_code.block.language" },
+				"4": { "name": "punctuation.definition.arguments.end.rin" }
 			},
-			"endCaptures": { "0": { "name": "punctuation.definition.markdown" } },
+			"endCaptures": {
+				"1": { "name": "entity.name.function.rin" },
+				"2": { "name": "punctuation.definition.arguments.begin.rin" },
+				"3": { "name": "punctuation.definition.arguments.end.rin" }
+			},
 			"name": "markup.fenced_code.block.markdown",
 			"contentName": "markup.raw.block.markdown"
 		},
