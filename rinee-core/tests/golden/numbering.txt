@@ -75,11 +75,11 @@ view @203..227: <div class="b h h4"><span class="mk" data-o="0">#### </span><spa
 view @228..228: <div class="b blank"><span data-o="0"></span><br></div>
 view @229..247: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Next</span><span class="mk" data-o="6"> {#sec-next}</span></div>
 view @248..248: <div class="b blank"><span data-o="0"></span><br></div>
-view @249..266: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="17" data-wc="17"><table><tr><th style="text-align:left"><span data-o="2">a</span></th></tr><tr><td style="text-align:left"><span data-o="14">1</span></td></tr></table></span></div>
+view @249..266: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="17"><table><tr><th style="text-align:left"><span data-o="2">a</span></th></tr><tr><td style="text-align:left"><span data-o="14">1</span></td></tr></table></span></div>
 view @267..267: <div class="b blank"><span data-o="0"></span><br></div>
-view @268..298: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="30" data-wc="17"><table><tr><th style="text-align:left"><span data-o="2">b</span></th></tr><tr><td style="text-align:left"><span data-o="14">2</span></td></tr></table><span class="caption"><span data-o="20">T</span></span></span></div>
+view @268..298: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="30"><table><tr><th style="text-align:left"><span data-o="2">b</span></th></tr><tr><td style="text-align:left"><span data-o="14">2</span></td></tr></table><span class="caption"><span data-o="20">T</span></span></span></div>
 view @299..299: <div class="b blank"><span data-o="0"></span><br></div>
-view @300..342: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="42" data-wc="17"><table><tr><th style="text-align:left"><span data-o="2">c</span></th></tr><tr><td style="text-align:left"><span data-o="14">3</span></td></tr></table><span class="caption"><span data-o="20">Uncaptioned label only</span></span></span></div>
+view @300..342: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="42"><table><tr><th style="text-align:left"><span data-o="2">c</span></th></tr><tr><td style="text-align:left"><span data-o="14">3</span></td></tr></table><span class="caption"><span data-o="20">Uncaptioned label only</span></span></span></div>
 view @343..343: <div class="b blank"><span data-o="0"></span><br></div>
 view @344..381: <div class="b figure" data-cap="Cap"><span class="i imgsrc"><span data-o="0">@img(&quot;x.png&quot;, caption=&quot;Cap&quot;) {#fig-a}</span></span></div>
 view @382..382: <div class="b blank"><span data-o="0"></span><br></div>

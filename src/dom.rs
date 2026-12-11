@@ -3,9 +3,8 @@
 //! The view (see `rinee_core::html`) puts every source byte in a leaf run
 //! `<span data-o>` (offset relative to its block) inside a top-level block
 //! `<div class="b">`, and
-//! replaces some ranges with widgets carrying `data-ws`/`data-we`, and
-//! `data-wc` where the caret goes to edit one. DOM offsets count UTF-16
-//! code units; source offsets count UTF-8 bytes.
+//! replaces some ranges with widgets carrying `data-ws`/`data-we`. DOM
+//! offsets count UTF-16 code units; source offsets count UTF-8 bytes.
 
 use std::ops::Range;
 
@@ -128,17 +127,6 @@ impl Map<'_> {
         let el = if let Some(e) = node.dyn_ref::<Element>() { e.clone() } else { node.parent_element()? };
         let w = el.closest("[data-ws]").ok()??;
         self.root.contains(Some(&w)).then_some(w)
-    }
-
-    /// The widget `node` is in, if any (with `outer`, the outermost, as a
-    /// table holding a formula): the source range it stands for, and where
-    /// in it the caret goes to edit it.
-    pub fn widget(&self, node: &Node, outer: bool) -> Option<((usize, usize), usize)> {
-        let mut w = self.widget_of(node)?;
-        while outer && let Some(o) = w.parent_node().and_then(|p| self.widget_of(&p)) {
-            w = o;
-        }
-        Some((self.element_range(&w)?, self.block_base(&w)? + attr_usize(&w, "data-wc")?))
     }
 
     /// Where a press on `node` is in the source: the start of the run it is

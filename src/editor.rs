@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::{Rc, Weak};
 
 use rinee_core::edit::{self, PathKind};
@@ -1990,8 +1991,9 @@ impl Editor {
             return;
         }
         let Some(target) = e.target().and_then(|t| t.dyn_into::<Node>().ok()) else { return };
-        // Where it is, if on any text or drawn element, and on what drawn.
-        let point = self.with_map(|map| map.press_point(&target).map(|at| (at, map.drawn_at(&target))));
+        // Where it is, if on any text or drawn element, and in what drawn.
+        let (at, drawn) = self.with_map(|map| (map.press_point(&target), map.drawn_at(&target)));
+        let outermost = drawn.last().cloned();
         // Shift extends the editor's selection, so only while it has one:
         // with the focus.
         let shift = e.shift_key() && self.has_focus();
@@ -1999,26 +2001,28 @@ impl Editor {
         let count = u32::try_from(e.detail()).unwrap_or(1);
         let st = self.state();
         let press = self.clicks.press(count, st.version(), || {
-            let (at, drawn) = point?;
-            let gesture = Gesture { at, kind: GestureKind::Click { shift, command, count, drawn } };
+            let gesture = Gesture { at: at?, kind: GestureKind::Click { shift, command, count, drawn } };
             interact::dispatch(&interact::targets_at(&st, &gesture), &gesture, &st)
         });
         match press {
             Press::Absorbed | Press::Claimed => e.prevent_default(),
-            Press::Unclaimed if shift => self.extend_over_drawn(e, &target),
-            Press::Unclaimed => {}
+            Press::Unclaimed => {
+                // The browser puts no caret in a drawn element: a
+                // shift-press on one extends the selection over all of
+                // what shows, the outermost (a table, with the formula in
+                // it), so as not to split its source.
+                if shift && let Some(drawn) = outermost {
+                    e.prevent_default();
+                    self.extend_over(drawn);
+                }
+            }
         }
     }
 
-    /// A shift-press on a drawn element, which the browser puts no caret
-    /// in, extends the selection over all of what shows, the outermost
-    /// element (a table, with the formula in it), so as not to split its
-    /// source.
-    fn extend_over_drawn(&mut self, e: &MouseEvent, target: &Node) {
-        let Some(((start, end), _)) = self.with_map(|map| map.widget(target, true)) else { return };
-        e.prevent_default();
+    /// Extends the selection over `range`, from its anchor.
+    fn extend_over(&mut self, range: Range<usize>) {
         let anchor = self.state().selection().anchor;
-        let sel = Selection::new(anchor, if anchor <= start { end } else { start });
+        let sel = Selection::new(anchor, if anchor <= range.start { range.end } else { range.start });
         self.execute(Outcome { effect: Effect::Select(sel), focus: false, scroll: Scroll::ToCaret });
     }
 

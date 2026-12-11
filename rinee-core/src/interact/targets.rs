@@ -6,8 +6,41 @@ use rinc::ast::{Block, BlockKind, Inline, InlineKind, each_inline};
 
 use super::{Absorb, Action, Effect, Gesture, GestureKind, Interaction, Outcome, Scroll, Target};
 use crate::edit;
-use crate::html::edit_at;
 use crate::session::{Selection, State};
+
+/// Where the caret goes to edit what an element draws, which shows its
+/// source: clicking where it is drawn puts the caret there.
+mod edit_at {
+    use rinc::ast::{Span, Table};
+
+    /// A formula's, inline or displayed: before its closing `$` or
+    /// `@end(math)` (at the end of its last line, or, with none, at the
+    /// start of the closing line).
+    pub fn formula(content: &Span) -> usize {
+        content.end
+    }
+
+    /// A figure's: before its closing `)`, or the `}` of its label.
+    pub fn figure(span: &Span) -> usize {
+        span.end - 1
+    }
+
+    /// A chart's: before the closing `)` of its `@end(chart)`.
+    pub fn chart(span: &Span) -> usize {
+        span.end.saturating_sub(1).max(span.start)
+    }
+
+    /// A table's: at the end of its last row, before any caption.
+    pub fn table(src: &str, t: &Table, span: &Span) -> usize {
+        let last = t.rows.last().unwrap_or(&t.header).last().map_or(span.end, |c| c.span.end);
+        src[last..span.end].find('\n').map_or(span.end, |n| last + n)
+    }
+
+    /// The reference list's: at the end of `@references()`.
+    pub fn references(span: &Span) -> usize {
+        span.end
+    }
+}
 
 /// The targets whose spans `touches` accepts, innermost first.
 pub(super) fn at(st: &State, touches: &dyn Fn(&Range<usize>) -> bool) -> Vec<Box<dyn Target>> {
