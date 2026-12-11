@@ -632,6 +632,15 @@ try {
     await expectEq("document.querySelectorAll('.completion').length", 0);
   }, "Code:\n\n@code(mermaid)\n@code(py‸)\n@end(code)");
 
+  await test("a language taken in a closed code block, Enter goes on in its code", "@code(ru‸)\nx\n@end(code)", async () => {
+    await type("s");
+    await sleep(30);
+    await expectEq("document.querySelector('.completion li')?.textContent", "rustRust");
+    await key("Enter");
+    await key("Enter");
+    await type("y");
+  }, "@code(rust)\ny‸\nx\n@end(code)");
+
   await test("typing :shortcode suggests emoji, Enter takes one", "Done ‸", async () => {
     await type(":tad");
     await sleep(80);

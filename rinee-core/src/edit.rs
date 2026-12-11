@@ -169,7 +169,10 @@ pub fn next_boundary(src: &str, pos: usize) -> usize {
 pub fn newline(st: &State, soft: bool) -> Edit {
     let mut buf = Scratch::new(st);
     let doc = st.analysis().document();
-    let sel = buf.selection();
+    let sel = match buf.selection() {
+        s if s.is_empty() && !soft => Selection::caret(past_code_opener(st.analysis(), s.head)),
+        s => s,
+    };
     let caret = sel.range().start;
     let src = buf.text();
     let ls = line_start(src, caret);
@@ -862,8 +865,8 @@ pub fn delete_pair(st: &State) -> Option<Edit> {
 /// Enter at the end of a line opening a code block, a formula or a
 /// container of a known kind, when the closer missing is one of its kind:
 /// a line for its content, with the caret, and its closer, `@end(name)`
-/// for a command block's `@name(…)`, which Enter before its `)` closes
-/// as well. `None` elsewhere.
+/// for a command block's `@name(…)`; before the `)` of a `@code(…)`, as
+/// after it. `None` elsewhere.
 ///
 /// The block left open need not be the one opened there: opened above a
 /// block of its kind, it takes that block's opener for its closer,
@@ -878,12 +881,7 @@ pub fn close_block(st: &State) -> Option<Edit> {
     let (a, caret) = (st.analysis(), sel.head);
     let (src, scopes) = (a.text(), a.scopes());
     let (ls, le) = (line_start(src, caret), line_end(src, caret));
-    // Before the `)` ending a command block's arguments and its line, as
-    // after it.
-    let caret = match scopes[a.scope_at(caret)].kind {
-        ScopeKind::BlockArguments if src[caret..le].trim_end() == ")" => caret + 1,
-        _ => caret,
-    };
+    let caret = past_code_opener(a, caret);
     if !src[caret..le].trim().is_empty() {
         return None;
     }
@@ -908,6 +906,18 @@ pub fn close_block(st: &State) -> Option<Edit> {
     let closed = format!("\n\n{closer}");
     buf.replace_with_selection(caret..le, &closed, Selection::caret(caret + 1), EditKind::Other);
     Some(buf.edit(st))
+}
+
+/// Where Enter at `caret` goes on from: after the `)` ending a code
+/// block's `@code(…)` and its line, from just before it, where Insert,
+/// completion and a typed `(` leave the caret; else `caret`.
+fn past_code_opener(a: &rinc::Analysis, caret: usize) -> usize {
+    use rinc::commands::{Syntax, line_command};
+    let src = a.text();
+    let (ls, le) = (line_start(src, caret), line_end(src, caret));
+    let in_args = a.scopes()[a.scope_at(caret)].kind == rinc::scope::ScopeKind::BlockArguments;
+    let code = line_command(&src[ls..]).is_some_and(|c| c.syntax == Syntax::Language);
+    if in_args && code && src[caret..le].trim_end() == ")" { caret + 1 } else { caret }
 }
 
 /// Whether the container starting at `at` is of a kind Rin has.
@@ -2338,6 +2348,13 @@ x
     #[test]
     fn enter_in_code_keeps_indentation() {
         assert_eq!(enter("@code()\n    x|\n@end(code)"), "@code()\n    x\n    |\n@end(code)");
+        // Before the `)` of a code block's opener, it goes on after it; a
+        // chart's arguments may take lines.
+        assert_eq!(enter("@code(rust|)\nx\n@end(code)"), "@code(rust)\n|\nx\n@end(code)");
+        assert_eq!(
+            enter("@chart(\"a.csv\",|)\n@bar(\"v\")\n@end(chart)"),
+            "@chart(\"a.csv\",\n\n|)\n@bar(\"v\")\n@end(chart)"
+        );
         assert_eq!(enter("$$\nx|\n$$"), "$$\nx\n|\n$$");
     }
 
