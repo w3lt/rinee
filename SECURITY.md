@@ -8,7 +8,7 @@ Pre-release versions and older releases are not officially supported.
 
 ## Reporting a Vulnerability
 
-Please report security vulnerabilities privately through [GitHub's vulnerability reporting system]([https://github](https://github.com/w3lt/security/advisories/new).
+Please report security vulnerabilities privately through [GitHub's vulnerability reporting system](https://github.com/w3lt/security/advisories/new).
 
 Do not report security vulnerabilities through public GitHub issues.
 
