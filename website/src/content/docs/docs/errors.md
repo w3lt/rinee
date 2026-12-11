@@ -49,6 +49,9 @@ are.
 | rinee doesn't fetch images from the web | Save the image beside the document and give its path. |
 | a chart holds its series, one a line | Write `@bar("column")`, `@line("column")` or `@pie("column")` on lines of their own, and end the [chart](../manual/charts/) with `@end(chart)`. |
 | `s.csv` has no column `x` | Name a column as the file's first line does. |
+| a plot holds its functions, one a line | Write `f(x) = …` on lines of their own, and end the [plot](../manual/plots/) with `@end(plot)`. |
+| `y` isn't defined | In a plot, a function uses `x`, `@pi`, `@e` and the functions defined above it. |
+| this plot may take the document's plots past 1,000,000,000 operations to draw | Draw fewer functions, or simpler ones, in the document's [plots](../manual/plots/). |
 | write symbols by name | In math, write `@alpha` for α, `<=` for ≤. |
 | chained fractions need grouping | Write `@(a/b)/c`. |
 
@@ -63,4 +66,6 @@ and fonts rather than on the text:
 - a front matter `font` that isn't found, can't be embedded, or lacks a face
   the document uses;
 - a character no font has, which the PDF shows as a box (a warning);
+- a plot's function with no real value at any x sampled, or none in its
+  y range (warnings; the editor shows these too);
 - a formula the PDF can't typeset yet.

@@ -99,17 +99,19 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
             };
             atom(entry.text, class, variant)
         }
-        // A differential after something has a thin space before it.
+        // A differential after something has a thin space before it. An
+        // application in a chain of atoms is set in it as its parts.
         ExprKind::Juxt(items) => {
             let mut row = Vec::new();
             for (i, item) in items.iter().enumerate() {
                 if i > 0 && matches!(item.kind, ExprKind::Differential(_)) {
                     row.push(Math::Space(3.0));
                 }
-                row.push(pdf(item)?);
+                if ends_chain(items) { row.push(pdf(item)?) } else { row.extend(items_of(item)?) }
             }
             Math::Row(row)
         }
+        _ if applied(e) => Math::Row(items_of(e)?),
         ExprKind::Differential(arg) => {
             let d = atom("d", C::Ordinary, Variant::Upright);
             match arg {
@@ -136,20 +138,7 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
             };
             Math::Scripts { base: Box::new(pdf(base)?), sub: script(sub)?, sup: script(sup)? }
         }
-        // Primes are a superscript, as they are written by hand.
-        ExprKind::Postfix { base, op: Postfix::Primes(n) } => {
-            let primes = match n {
-                1 => "′".to_owned(),
-                2 => "″".to_owned(),
-                3 => "‴".to_owned(),
-                n => "′".repeat(usize::from(*n)),
-            };
-            let sup = Some(Box::new(atom(&primes, C::Ordinary, Variant::Upright)));
-            Math::Scripts { base: Box::new(pdf(base)?), sub: None, sup }
-        }
-        ExprKind::Postfix { base, op: Postfix::Factorial } => {
-            Math::Row(vec![pdf(base)?, atom("!", C::Closing, Variant::Upright)])
-        }
+        ExprKind::Postfix { base, op } => postfix(pdf(base)?, *op),
 
         ExprKind::Fenced { open, close, body } => {
             let body = match body {
@@ -247,6 +236,68 @@ fn pdf(e: &Expr) -> Option<rinpdf::doc::Math> {
     })
 }
 
+/// `base` with the postfix operator `op` after it. Primes are a
+/// superscript, as they are written by hand.
+fn postfix(base: rinpdf::doc::Math, op: Postfix) -> rinpdf::doc::Math {
+    use rinpdf::doc::{Class as C, Math, Variant};
+    let atom = |text: &str, class| Math::Atom { text: text.to_owned(), class, variant: Variant::Upright };
+    match op {
+        Postfix::Primes(n) => {
+            let primes = match n {
+                1 => "′".to_owned(),
+                2 => "″".to_owned(),
+                3 => "‴".to_owned(),
+                n => "′".repeat(usize::from(n)),
+            };
+            Math::Scripts { base: Box::new(base), sub: None, sup: Some(Box::new(atom(&primes, C::Ordinary))) }
+        }
+        Postfix::Factorial => Math::Row(vec![base, atom("!", C::Closing)]),
+    }
+}
+
+/// Whether `items`, side by side, are a chain and the large operators and
+/// differentials that ended it, rather than a chain of atoms: atoms are
+/// never these.
+fn ends_chain(items: &[Expr]) -> bool {
+    items.get(1).is_some_and(|e| matches!(e.kind, ExprKind::Large { .. } | ExprKind::Differential(_)))
+}
+
+/// Whether `e` is an application, or one with postfix operators and
+/// scripts after it.
+fn applied(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Apply { .. } => true,
+        ExprKind::Scripts { base, .. } | ExprKind::Postfix { base, .. } => applied(base),
+        _ => false,
+    }
+}
+
+/// What `e` sets side by side in the row it is in. An application is its
+/// head and its bracket, with what follows the bracket on the bracket, so
+/// that it is set as a function beside a bracket always was, spaced in the
+/// row as they are.
+fn items_of(e: &Expr) -> Option<Vec<rinpdf::doc::Math>> {
+    use rinpdf::doc::Math;
+    let wrap = |base: &Expr, f: &dyn Fn(Math) -> Option<Math>| {
+        let mut items = items_of(base)?;
+        let last = items.pop()?;
+        items.push(f(last)?);
+        Some(items)
+    };
+    let script = |s: &Option<Box<Expr>>| match s {
+        None => Some(None),
+        Some(e) => pdf(e).map(|m| Some(Box::new(m))),
+    };
+    match &e.kind {
+        ExprKind::Apply { head, arg } => Some(vec![pdf(head)?, pdf(arg)?]),
+        ExprKind::Scripts { base, sub, sup } if applied(base) => {
+            wrap(base, &|last| Some(Math::Scripts { base: Box::new(last), sub: script(sub)?, sup: script(sup)? }))
+        }
+        ExprKind::Postfix { base, op } if applied(base) => wrap(base, &|last| Some(postfix(last, *op))),
+        _ => Some(vec![pdf(e)?]),
+    }
+}
+
 /// `e` in two parts, `left` of its first relation and `right` from it on:
 /// the relation of its outermost chain of relations, or of its first item
 /// if that is a list. Whether it has one.
@@ -333,6 +384,98 @@ mod tests {
         typeset(src, &rinc::math::parse(src, mode(display))).1
     }
 
+    /// `e` as the parser read it before applications: a function and its
+    /// bracket side by side in the chain, what follows the bracket on it.
+    fn unapplied(e: &Expr) -> Expr {
+        let b = |e: &Expr| Box::new(unapplied(e));
+        let o = |e: &Option<Box<Expr>>| e.as_deref().map(b);
+        // The items of the chain an applied `e` was.
+        let items = |e: &Expr| match unapplied(e).kind {
+            ExprKind::Juxt(items) => items,
+            _ => unreachable!("an application was a chain"),
+        };
+        let kind = match &e.kind {
+            ExprKind::Apply { head, arg } => ExprKind::Juxt(vec![unapplied(head), unapplied(arg)]),
+            ExprKind::Scripts { base, sub, sup } if applied(base) => {
+                let mut items = items(base);
+                let last = Box::new(items.pop().unwrap());
+                let span = last.span.start..e.span.end;
+                items.push(Expr { kind: ExprKind::Scripts { base: last, sub: o(sub), sup: o(sup) }, span });
+                ExprKind::Juxt(items)
+            }
+            ExprKind::Postfix { base, op } if applied(base) => {
+                let mut items = items(base);
+                let last = Box::new(items.pop().unwrap());
+                let span = last.span.start..e.span.end;
+                items.push(Expr { kind: ExprKind::Postfix { base: last, op: *op }, span });
+                ExprKind::Juxt(items)
+            }
+            ExprKind::Juxt(old) => {
+                let mut new = Vec::new();
+                for item in old {
+                    if applied(item) && !ends_chain(old) { new.extend(items(item)) } else { new.push(unapplied(item)) }
+                }
+                ExprKind::Juxt(new)
+            }
+            ExprKind::Frac { num, den } => ExprKind::Frac { num: b(num), den: b(den) },
+            ExprKind::Scripts { base, sub, sup } => ExprKind::Scripts { base: b(base), sub: o(sub), sup: o(sup) },
+            ExprKind::Postfix { base, op } => ExprKind::Postfix { base: b(base), op: *op },
+            ExprKind::Signed { sign, operand } => ExprKind::Signed { sign: sign.clone(), operand: b(operand) },
+            ExprKind::Group(inner) => ExprKind::Group(b(inner)),
+            ExprKind::Fenced { open, close, body } => ExprKind::Fenced { open: *open, close: *close, body: o(body) },
+            ExprKind::Call { entry, rows } => {
+                ExprKind::Call { entry, rows: rows.iter().map(|r| r.iter().map(unapplied).collect()).collect() }
+            }
+            ExprKind::Differential(arg) => ExprKind::Differential(o(arg)),
+            ExprKind::Large { op, sub, sup, body } => ExprKind::Large { op, sub: o(sub), sup: o(sup), body: b(body) },
+            ExprKind::Infix { first, rest } => ExprKind::Infix {
+                first: o(first),
+                rest: rest.iter().map(|(op, e)| (op.clone(), unapplied(e))).collect(),
+            },
+            other => other.clone(),
+        };
+        Expr { kind, span: e.span.clone() }
+    }
+
+    #[test]
+    fn applications_are_drawn_as_a_function_beside_its_bracket_was() {
+        let spec = include_str!("../../rinc/spec/math.md");
+        let (_, cases) = spec.split_once("## Test cases").unwrap();
+        let mut applied_formulas = 0;
+        let extra = [
+            "2@sin(x)^2@cos(x)!",
+            "@sin(x)'^2_i y",
+            "a@log_2(x)^3/@max(a,b)!",
+            "-@sin(@sin(x)^2)^2",
+            "@sin(x) @dx",
+            "2@sin(x) @sum_i x_i",
+            "@int @cos(t)^2 @dt",
+        ];
+        let sources = cases.lines().filter_map(|l| l.split_once(" ⟶ ")).map(|(src, _)| src.replace('⏎', "\n"));
+        for src in sources.chain(extra.map(str::to_owned)) {
+            for display in [false, true] {
+                let parsed = rinc::math::parse(&src, mode(display));
+                if !parsed.is_ok() {
+                    continue;
+                }
+                let mut before = parsed.clone();
+                for line in &mut before.formula.lines {
+                    line.expr = unapplied(&line.expr);
+                }
+                if before != parsed {
+                    applied_formulas += 1;
+                }
+                assert_eq!(typeset(&src, &parsed).0, typeset(&src, &before).0, "{src:?}");
+            }
+        }
+        assert!(applied_formulas > 40, "only {applied_formulas} formulas apply a function");
+        // Apart from the parser's reading: a group is drawn without its
+        // brackets, and nothing in it applies to what is outside.
+        let drawn = |src: &str| typeset(src, &rinc::math::parse(src, Mode::Inline)).0;
+        assert_eq!(drawn("@sin(x)^2"), drawn("@(@sin)(x)^2"), "the script is on the bracket");
+        assert_eq!(drawn("2^@sin(x)"), drawn("2^@(@sin(x))"), "the bracket is in the script");
+    }
+
     fn mode(display: bool) -> Mode {
         if display { Mode::Display } else { Mode::Inline }
     }
@@ -402,6 +545,12 @@ mod tests {
                 ]),
             ]
         );
+        let e = |src| match to_pdf(src, false) {
+            Formula::Set(m) => m,
+            Formula::Written(w) => panic!("{w}"),
+        };
+        assert_eq!(e("@e"), e("e"), "Euler's number is drawn as `@pi` is: an italic letter");
+        assert_eq!(e("@e"), atom("e", C::Ordinary, V::Italic));
         assert_eq!(to_pdf("a  +\n b ^", true), Formula::Written("a + b ^".into()), "an error");
         let Formula::Set(Math::Aligned(lines)) = to_pdf("a = b\n  = c\nd -> e", true) else { panic!() };
         let texts: Vec<(String, String)> = lines.iter().map(|(l, r)| (l.text(), r.text())).collect();

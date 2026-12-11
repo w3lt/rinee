@@ -196,7 +196,7 @@ fn field(key: &str, kind: FieldKind, example: &str, v: &Value, out: &mut Vec<Dia
         FieldKind::Type => "a type of work",
         FieldKind::Text => "text",
         FieldKind::String => "a string",
-        FieldKind::Number => "a number",
+        FieldKind::Number => "a whole number",
         FieldKind::Names => "a list of names",
     };
     let wrong = || Diagnostic::error(v.span.clone(), format!("`{key}` is {what}")).help(format!("write `{example}`"));
@@ -208,9 +208,8 @@ fn field(key: &str, kind: FieldKind, example: &str, v: &Value, out: &mut Vec<Dia
         }
         (FieldKind::Text, ValueKind::Format(inlines)) => formatted(inlines, "a source's text refers to nothing", out),
         (FieldKind::Names, ValueKind::List(names)) => names.iter().for_each(|n| name(n, out)),
-        (FieldKind::Type, ValueKind::Name(_))
-        | (FieldKind::Text | FieldKind::String, ValueKind::Str(_))
-        | (FieldKind::Number, ValueKind::Number(_)) => {}
+        (FieldKind::Number, ValueKind::Number(n)) if crate::args::whole(n).is_some() => {}
+        (FieldKind::Type, ValueKind::Name(_)) | (FieldKind::Text | FieldKind::String, ValueKind::Str(_)) => {}
         _ => out.push(wrong()),
     }
 }
@@ -295,11 +294,15 @@ mod tests {
             errors(src),
             [
                 ("novel".into(), "`novel` isn't a type of work".into()),
-                ("\"1984\"".into(), "`year` is a number".into()),
+                ("\"1984\"".into(), "`year` is a whole number".into()),
                 ("color=\"red\"".into(), "a source has no field `color`".into()),
                 ("@format(X)".into(), "`publisher` is a string".into()),
             ]
         );
+        for year in ["-1984", "19.5", "4294967296"] {
+            let src = format!("@source(a, type=book, title=\"T\", year={year})");
+            assert_eq!(errors(&src), [(year.to_owned(), "`year` is a whole number".to_owned())]);
+        }
         assert_eq!(
             errors("@source(a, title=\"T\")\n@source(a, type=book)"),
             [

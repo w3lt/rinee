@@ -146,7 +146,7 @@ fn text_of(s: &Source, key: &str) -> Option<Vec<Inline>> {
     match &field(s, key)?.kind {
         ValueKind::Str(t) => Some(vec![text(t.clone())]),
         ValueKind::Format(inlines) => Some(inlines.clone()),
-        ValueKind::Number(n) => Some(vec![text(n.to_string())]),
+        ValueKind::Number(n) => Some(vec![text(n.clone())]),
         _ => None,
     }
 }
@@ -154,7 +154,7 @@ fn text_of(s: &Source, key: &str) -> Option<Vec<Inline>> {
 fn string_of(s: &Source, key: &str) -> Option<String> {
     match &field(s, key)?.kind {
         ValueKind::Str(t) => Some(t.clone()),
-        ValueKind::Number(n) => Some(n.to_string()),
+        ValueKind::Number(n) => Some(n.clone()),
         _ => None,
     }
 }

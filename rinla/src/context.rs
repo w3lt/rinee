@@ -115,6 +115,16 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
             let (command, open) = command_of(a, id)?;
             token(arguments_slot(text, command, open, start, call))
         }
+        // A plot's functions: formulas, and its closer at a line's start.
+        ScopeKind::Plot => {
+            let block = block_name(a, id)?;
+            match text_slot(a, caret) {
+                Some(found @ Found { slot: Slot::Commands { line: true, .. }, .. }) => {
+                    Some(Found { slot: Slot::Body(block), ..found })
+                }
+                _ => math_name(text, caret),
+            }
+        }
         // A command block's body: a command at a line's start.
         ScopeKind::Chart => {
             let block = block_name(a, id)?;
@@ -310,6 +320,11 @@ fn slot(parsed: &Parsed, prefix: &str, command: &Command, call: bool) -> Slot {
                 Some(FieldKind::Text) => Slot::Format,
                 _ => Slot::Nothing,
             },
+            (Syntax::Plot, Some(b'(' | b',')) => {
+                let args: Vec<Arg> = parsed.groups.iter().flatten().cloned().collect();
+                only(Slot::Keys(keys(command), used(&args)), false)
+            }
+            (Syntax::Plot, Some(b'=')) if key_before() == "caption" => Slot::Format,
             (Syntax::Figure | Syntax::Chart | Syntax::Series, Some(b',')) => {
                 let args: Vec<Arg> = parsed.groups.iter().flatten().cloned().collect();
                 only(Slot::Keys(keys(command), used(&args)), false)
@@ -325,6 +340,7 @@ fn keys(command: &Command) -> &'static [(&'static str, &'static str)] {
     match command.syntax {
         Syntax::Figure => rinc::figures::KEYS,
         Syntax::Chart => rinc::charts::KEYS,
+        Syntax::Plot => rinc::plots::KEYS,
         Syntax::Series => SeriesKind::from_name(command.name).map_or(&[], rinc::charts::series_keys),
         _ => &[],
     }

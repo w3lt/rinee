@@ -16,6 +16,7 @@ pub mod locale;
 pub mod math;
 pub mod outline;
 pub mod pdf;
+pub mod plots;
 pub mod quick_open;
 pub mod quotes;
 pub mod readable;

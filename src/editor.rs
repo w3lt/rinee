@@ -145,6 +145,9 @@ struct ChartEntry {
     generation: u64,
     /// Whether its drawing for that generation is on its way.
     pending: bool,
+    /// Which asking that drawing answers: an answer to an earlier one,
+    /// asked again since, is dropped.
+    asked: u64,
     /// The drawing last made: shown until the next comes, so a chart
     /// drawn again keeps its place.
     svg: Option<String>,
@@ -238,6 +241,8 @@ pub struct Editor {
     /// The generation of the data files charts read: a chart of an older
     /// one is drawn again, the file read afresh.
     data_generation: u64,
+    /// How many times a chart's drawing was asked for.
+    chart_asks: u64,
     /// The generations of the data rendered pieces read (its `context` is
     /// set when a piece is keyed).
     inputs: Inputs,
@@ -309,6 +314,7 @@ impl Editor {
                 images: HashMap::new(),
                 charts: HashMap::new(),
                 data_generation: 0,
+                chart_asks: 0,
                 piece_cache: HashMap::new(),
                 section: Default::default(),
                 selected_words: Default::default(),
@@ -385,8 +391,8 @@ impl Editor {
                 }
             }
             // As its file last read: while it is read again, as its old
-            // drawing is shown.
-            BlockKind::Chart(_) => {
+            // drawing is shown. A plot's, as it was last sampled.
+            BlockKind::Chart(_) | BlockKind::Plot(_) => {
                 let request = page.request(&st.text()[b.span.clone()]);
                 if let Some(e) = self.charts.get(&request) {
                     out.extend(e.wrong.iter().map(|d| {
@@ -501,15 +507,21 @@ impl Editor {
 
     /// The data files charts read may have changed (the window is back in
     /// front): the charts shown are drawn again, from the files as they
-    /// are, each kept on screen until its new drawing comes.
+    /// are, each kept on screen until its new drawing comes. Plots read no
+    /// file, and stay as drawn.
     pub fn revisit_data(&mut self) {
         if self.charts.is_empty() {
             return;
         }
         self.data_generation += 1;
+        // A plot's drawing stands, or the one on its way.
+        let plots = self.requests(|k| matches!(k, BlockKind::Plot(_)));
+        for (_, e) in self.charts.iter_mut().filter(|(k, _)| plots.contains(*k)) {
+            e.generation = self.data_generation;
+        }
         // Those whose files were found wrong show their source, not asking
         // to be drawn: every chart asked for before is asked for again.
-        let current = self.chart_requests();
+        let current = self.requests(|k| matches!(k, BlockKind::Chart(_)));
         let known = current.into_iter().filter(|r| self.charts.contains_key(r)).collect();
         self.fetch_charts(known);
         self.refresh();
@@ -1268,17 +1280,19 @@ impl Editor {
         }
         let generation = self.data_generation;
         for request in charts {
+            if self.charts.get(&request).is_some_and(|e| e.generation == generation) {
+                continue;
+            }
+            self.chart_asks += 1;
+            let asked = self.chart_asks;
             match self.charts.get_mut(&request) {
-                Some(e) if e.generation == generation => continue,
-                Some(e) => {
-                    e.generation = generation;
-                    e.pending = true;
-                }
+                Some(e) => (e.generation, e.pending, e.asked) = (generation, true, asked),
                 None => {
                     if self.charts.len() >= CHART_CACHE_LIMIT {
                         self.let_go_old_charts();
                     }
-                    self.charts.insert(request.clone(), ChartEntry { generation, pending: true, ..Default::default() });
+                    let e = ChartEntry { generation, pending: true, asked, ..Default::default() };
+                    self.charts.insert(request.clone(), e);
                 }
             }
             let me = self.me.clone();
@@ -1288,6 +1302,8 @@ impl Editor {
                 struct Drawn {
                     svg: Option<String>,
                     errors: Vec<Wrong>,
+                    #[serde(default)]
+                    warnings: Vec<Wrong>,
                 }
                 #[derive(Deserialize)]
                 struct Wrong {
@@ -1300,19 +1316,23 @@ impl Editor {
                 let Some(ed) = me.upgrade() else { return };
                 let mut ed = ed.borrow_mut();
                 // Not let go, nor asked again since.
-                if !ed.charts.get(&request).is_some_and(|e| e.generation == generation) {
+                if !ed.charts.get(&request).is_some_and(|e| e.asked == asked) {
                     return;
                 }
                 let (mut svg, wrong) = match r {
-                    Ok(Drawn { svg, errors }) => {
-                        let wrong = errors.into_iter().map(|w| {
-                            let d = rinee_core::Diagnostic::error(w.start..w.end, w.message);
+                    Ok(Drawn { svg, errors, warnings }) => {
+                        let said = |w: Wrong, error: bool| {
+                            let d = match error {
+                                true => rinee_core::Diagnostic::error(w.start..w.end, w.message),
+                                false => rinee_core::Diagnostic::warning(w.start..w.end, w.message),
+                            };
                             match w.help {
                                 Some(help) => d.help(help),
                                 None => d,
                             }
-                        });
-                        (svg, wrong.collect())
+                        };
+                        let errors = errors.into_iter().map(|w| said(w, true));
+                        (svg, errors.chain(warnings.into_iter().map(|w| said(w, false))).collect())
                     }
                     // Said of the whole chart: its opener.
                     Err(why) => (None, vec![rinee_core::Diagnostic::error(0.."@chart".len(), why)]),
@@ -1353,11 +1373,16 @@ impl Editor {
 
     /// The requests drawing the charts the document holds now.
     fn chart_requests(&self) -> std::collections::HashSet<Vec<u8>> {
+        self.requests(|k| matches!(k, BlockKind::Chart(_) | BlockKind::Plot(_)))
+    }
+
+    /// The requests drawing the blocks of the kinds `of` picks.
+    fn requests(&self, of: impl Fn(&BlockKind) -> bool) -> std::collections::HashSet<Vec<u8>> {
         let st = self.state();
         let page = ChartPage::of(st.snapshot(), self.resources());
         let mut out = std::collections::HashSet::new();
         rinee_core::rinc::ast::each_block(&st.analysis().document().blocks, &mut |b| {
-            if let BlockKind::Chart(_) = b.kind {
+            if of(&b.kind) {
                 out.insert(page.request(&st.text()[b.span.clone()]));
             }
         });

@@ -73,4 +73,5 @@ These are errors, which keep the document from being exported:
 
 [Images in the editor](../../editor/images/) explains how pasting and
 dropping images stores them beside the document. A [chart](../charts/) is
-a figure too, drawn from a CSV file's data.
+a figure too, drawn from a CSV file's data, and so is a [plot](../plots/),
+drawn from functions of x.

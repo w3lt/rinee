@@ -6,7 +6,7 @@
 //! nothing it draws is ever a product of two values, so no length
 //! overflows or is not a number.
 
-use crate::doc::{Chart, Length, Mark, Plot};
+use crate::doc::{Chart, Curve, Length, Mark, Plot};
 use crate::font::{Font, Fonts};
 
 /// How high a chart is for its width, unless it is given both.
@@ -166,6 +166,10 @@ fn legend_entries(plot: &Plot) -> Vec<(Key, &str)> {
         Plot::Pie { categories, .. } => {
             categories.iter().enumerate().map(|(i, name)| ((Mark::Bar, color(i)), name.as_str())).collect()
         }
+        Plot::Functions { curves, .. } if curves.len() >= 2 => {
+            curves.iter().enumerate().map(|(i, c)| ((Mark::Line, color(i)), c.label.as_str())).collect()
+        }
+        Plot::Functions { .. } => Vec::new(),
     }
 }
 
@@ -179,6 +183,11 @@ fn lay_out(fonts: &Fonts, plot: &Plot, width: f32, height: f32, body: f32) -> Dr
             d.cartesian(categories, series, xlabel.as_deref(), ylabel.as_deref(), legend);
         }
         Plot::Pie { values, .. } => d.pie(values, legend),
+        Plot::Functions { x, y, .. } if !wide_enough(*x) || !wide_enough(*y) => {}
+        Plot::Functions { x, y, fit_y, curves, xlabel, ylabel } => {
+            let y = if *fit_y { Axis::rounded(y.0, y.1) } else { Axis::exact(y.0, y.1) };
+            d.functions(Axis::exact(x.0, x.1), y, curves, xlabel.as_deref(), ylabel.as_deref(), legend);
+        }
     }
     Drawing { width, height, items: d.items }
 }
@@ -282,6 +291,86 @@ impl Drawer<'_> {
         }
         self.items.push(Item::Stroke(vec![Seg::Move(left, zero), Seg::Line(left + plot_w, zero)], 0.75, Ink::Text));
         self.categories(categories, left, slot, bottom + gap + t);
+        if let Some(label) = xlabel {
+            self.centered(label, left + plot_w / 2.0, bottom + gap + lh + t);
+        }
+        if let Some(label) = ylabel {
+            let label = self.fit(label, plot_h);
+            let w = self.width_of(&label);
+            self.text(pad + t, top + plot_h / 2.0 + w / 2.0, &label, true);
+        }
+    }
+
+    /// Curves over the axes `x` and `y`: gridlines and numbers at each's
+    /// ticks, the axes along the plot's bottom and left, and each curve
+    /// cut off at the plot's edges.
+    fn functions(
+        &mut self,
+        x: Axis,
+        y: Axis,
+        curves: &[Curve],
+        xlabel: Option<&str>,
+        ylabel: Option<&str>,
+        legend: Vec<(Key, &str)>,
+    ) {
+        let (t, pad, lh) = (self.t, self.pad(), self.line_height());
+        let legend_height = self.legend(legend);
+        let (x_ticks, y_ticks): (Vec<_>, Vec<_>) = (x.ticks().collect(), y.ticks().collect());
+        let tick_width = y_ticks.iter().map(|(_, s)| self.width_of(s)).fold(0.0, f32::max);
+        let left = pad + if ylabel.is_some() { lh } else { 0.0 } + tick_width + 0.4 * t;
+        let right = self.width - pad;
+        let top = pad + 0.5 * t;
+        let gap = 0.3 * t;
+        let bottom = self.height - pad - legend_height - if xlabel.is_some() { lh } else { 0.0 } - lh - gap;
+        let (plot_w, plot_h) = ((right - left).max(0.0), (bottom - top).max(0.0));
+        let page = |(fx, fy): (f64, f64)| (left + plot_w * fx as f32, top + plot_h * (1.0 - fy as f32));
+        for (at, label) in &y_ticks {
+            let (_, ty) = page((0.0, *at));
+            self.items.push(Item::Stroke(vec![Seg::Move(left, ty), Seg::Line(right, ty)], 0.5, Ink::Grid));
+            self.text(left - 0.4 * t - self.width_of(label), ty + 0.35 * t, label, false);
+        }
+        // Numbers too close for their width are written every so many ticks.
+        let (widest, apart_min) = (x_ticks.iter().map(|(_, s)| self.width_of(s)).fold(0.0, f32::max), 0.6 * t);
+        let apart = if x_ticks.len() >= 2 { plot_w * (x_ticks[1].0 - x_ticks[0].0) as f32 } else { plot_w };
+        let every =
+            if apart > 0.0 { ((widest + apart_min) / apart).ceil().clamp(1.0, 1e9) as usize } else { usize::MAX };
+        // Where the next number may start: past the last one written.
+        let mut free = f32::NEG_INFINITY;
+        for (k, (at, label)) in x_ticks.iter().enumerate() {
+            let (tx, _) = page((*at, 0.0));
+            self.items.push(Item::Stroke(vec![Seg::Move(tx, top), Seg::Line(tx, bottom)], 0.5, Ink::Grid));
+            // Centered on its tick, moved in from the chart's edge, unless
+            // that puts it over the one before.
+            let w = self.width_of(label);
+            let from = (tx - w / 2.0).min(self.width - pad - w).max(pad);
+            if k % every == 0 && from >= free {
+                self.text(from, bottom + gap + t, label, false);
+                free = from + w + apart_min;
+            }
+        }
+        for (i, curve) in curves.iter().enumerate() {
+            let ink = Ink::Color(color(i));
+            for run in &curve.runs {
+                let points: Vec<(f64, f64)> = run.iter().map(|&(vx, vy)| (x.at(vx), y.at(vy))).map(finite).collect();
+                if let [p] = points[..] {
+                    if inside_box(p) {
+                        let (px, py) = page(p);
+                        self.items.push(Item::Fill(circle(px, py, 2.0), ink));
+                    }
+                    continue;
+                }
+                for piece in clip(&points) {
+                    let mut path = vec![{
+                        let (px, py) = page(piece[0]);
+                        Seg::Move(px, py)
+                    }];
+                    path.extend(piece[1..].iter().map(|&p| page(p)).map(|(px, py)| Seg::Line(px, py)));
+                    self.items.push(Item::Stroke(path, 1.5, ink));
+                }
+            }
+        }
+        let axes = vec![Seg::Move(left, top), Seg::Line(left, bottom), Seg::Line(right, bottom)];
+        self.items.push(Item::Stroke(axes, 0.75, Ink::Text));
         if let Some(label) = xlabel {
             self.centered(label, left + plot_w / 2.0, bottom + gap + lh + t);
         }
@@ -498,9 +587,10 @@ fn arc(path: &mut Vec<Seg>, cx: f32, cy: f32, r: f32, a: f64, b: f64) {
     path.push(Seg::Curve([p0.0 - k * ta.1, p0.1 + k * ta.0, p3.0 + k * tb.1, p3.1 - k * tb.0, p3.0, p3.1]));
 }
 
-/// The y axis: ticks at `k × step` for each whole `k` from `low` to
+/// A value axis: ticks at `k × step` for each whole `k` from `low` to
 /// `high`, where `step` is `m × 10^p`. Values are placed on it scaled by
-/// `10^-e`, `e` the exponent of the largest, so a few units each.
+/// `10^-e`, `e` the exponent of the largest, so a few units each; it runs
+/// from `from` to `to`, scaled.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Axis {
     low: i64,
@@ -510,11 +600,13 @@ struct Axis {
     e: i32,
     /// The step, scaled.
     step: f64,
+    from: f64,
+    to: f64,
 }
 
 impl Axis {
-    /// The axis for `values`, all finite: it includes 0, and runs from 0 to
-    /// 1 if every value is 0.
+    /// A chart's y axis, for `values`, all finite: it includes 0, and runs
+    /// from 0 to 1 if every value is 0.
     fn new(values: impl Iterator<Item = f64>) -> Self {
         let (mut lo, mut hi) = (0.0_f64, 0.0_f64);
         for v in values.filter(|v| v.is_finite()) {
@@ -523,9 +615,25 @@ impl Axis {
         if lo == 0.0 && hi == 0.0 {
             hi = 1.0;
         }
+        Self::rounded(lo, hi)
+    }
+
+    /// The axis from `lo` to `hi`, finite and apart, rounded out to ticks.
+    fn rounded(lo: f64, hi: f64) -> Self {
+        let mut a = Self::exact(lo, hi);
+        // Values a rounding error past a tick don't take another.
+        a.low = (a.from / a.step + 1e-9).floor() as i64;
+        a.high = ((a.to / a.step - 1e-9).ceil() as i64).max(a.low + 1);
+        (a.from, a.to) = (a.low as f64 * a.step, a.high as f64 * a.step);
+        a
+    }
+
+    /// The axis from exactly `lo` to `hi`, finite and apart, with ticks
+    /// inside it.
+    fn exact(lo: f64, hi: f64) -> Self {
         let e = (-lo).max(hi).log10().floor() as i32;
-        let (lo, hi) = (shift(lo, -e), shift(hi, -e));
-        let raw = (hi - lo) / STEPS;
+        let (from, to) = (shift(lo, -e), shift(hi, -e));
+        let raw = (to - from) / STEPS;
         let mut q = raw.log10().floor() as i32;
         let f = raw / 10f64.powi(q);
         let m = match f {
@@ -538,15 +646,15 @@ impl Axis {
             }
         };
         let step = m as f64 * 10f64.powi(q);
-        // Values a rounding error past a tick don't take another.
-        let low = (lo / step + 1e-9).floor() as i64;
-        let high = ((hi / step - 1e-9).ceil() as i64).max(low + 1);
-        Self { low, high, m, p: q + e, e, step }
+        let low = (from / step - 1e-9).ceil() as i64;
+        let high = (to / step + 1e-9).floor() as i64;
+        Self { low, high, m, p: q + e, e, step, from, to }
     }
 
-    /// Where `v` is on the axis, from 0 at its bottom to 1 at its top.
+    /// Where `v` is on the axis, from 0 at its bottom to 1 at its top;
+    /// infinite for a value too far off it to scale.
     fn at(&self, v: f64) -> f64 {
-        (shift(v, -self.e) / self.step - self.low as f64) / (self.high - self.low) as f64
+        (shift(v, -self.e) - self.from) / (self.to - self.from)
     }
 
     /// Each tick, where it is on the axis and its number as written: all
@@ -555,13 +663,126 @@ impl Axis {
     fn ticks(&self) -> impl Iterator<Item = (f64, String)> + '_ {
         let largest = self.low.abs().max(self.high.abs()) * self.m;
         let plain = self.p >= -4 && (self.p < 6 && largest < 10_i64.pow((6 - self.p) as u32));
-        let span = (self.high - self.low) as f64;
         (self.low..=self.high).map(move |k| {
             let n = k * self.m;
             let written = if plain { plain_number(n, self.p) } else { scientific(n, self.p) };
-            ((k - self.low) as f64 / span, written)
+            ((k as f64 * self.step - self.from) / (self.to - self.from), written)
         })
     }
+}
+
+/// Whether a function plot's axis may run over `range`: finite, from the
+/// lower end to the higher, at least 2¹² steps from one `f64` to the next
+/// apart. Scaled for its axis, so narrow a range would leave no room
+/// between its ticks.
+fn wide_enough((lo, hi): (f64, f64)) -> bool {
+    // `f64`s in order, neighbors 1 apart, both zeros 0.
+    let ordered = |v: f64| {
+        let bits = v.to_bits() as i64;
+        i128::from(if bits < 0 { i64::MIN - bits } else { bits })
+    };
+    lo.is_finite() && hi.is_finite() && lo < hi && ordered(hi) - ordered(lo) >= 1 << 12
+}
+
+/// A point in plot sizes: from 0 to 1 across the plot, left to right
+/// and bottom to top.
+type Point = (f64, f64);
+
+/// Point `p`, in plot sizes, finite: one too far off the plot to place is
+/// as far off as a float goes.
+fn finite((x, y): Point) -> Point {
+    (x.clamp(-f64::MAX, f64::MAX), y.clamp(-f64::MAX, f64::MAX))
+}
+
+fn inside_box((x, y): Point) -> bool {
+    (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)
+}
+
+/// The pieces of the line through `points`, in plot sizes, inside the
+/// plot: each cut where it leaves and starts again where it comes back.
+fn clip(points: &[Point]) -> Vec<Vec<Point>> {
+    let mut pieces: Vec<Vec<Point>> = Vec::new();
+    let mut open = false;
+    for pair in points.windows(2) {
+        let Some((a, b, cut_a, cut_b)) = clip_segment(pair[0], pair[1]) else {
+            open = false;
+            continue;
+        };
+        match pieces.last_mut() {
+            Some(piece) if open && !cut_a => piece.push(b),
+            _ => pieces.push(vec![a, b]),
+        }
+        open = !cut_b;
+    }
+    pieces
+}
+
+/// The part of the segment from `a` to `b`, finite points, inside the
+/// plot, and whether each end was cut; none if it doesn't cross it.
+/// Liang–Barsky, on halves, so that no difference overflows. An end is cut
+/// where it is off the plot, however close to it along the segment, and
+/// there the edge gives one coordinate: only the other is worked out, from
+/// the nearer end, so that an end however far off doesn't move where the
+/// segment crosses. Found off the plot, beyond rounding, the point shows
+/// the segment passes it by, which how far along it each edge is, rounded,
+/// may not.
+fn clip_segment(a: Point, b: Point) -> Option<(Point, Point, bool, bool)> {
+    let (ha, hb) = ((a.0 / 2.0, a.1 / 2.0), (b.0 / 2.0, b.1 / 2.0));
+    // Where it comes in and goes out, through which edge: none for an end
+    // on the plot.
+    let (mut enter, mut leave): (Option<Cut>, Option<Cut>) = (None, None);
+    // Each edge, and how far each end is past it, outward, in halves.
+    let edges = [
+        (Edge::X(0.0), -ha.0, -hb.0),
+        (Edge::X(1.0), ha.0 - 0.5, hb.0 - 0.5),
+        (Edge::Y(0.0), -ha.1, -hb.1),
+        (Edge::Y(1.0), ha.1 - 0.5, hb.1 - 0.5),
+    ];
+    for (edge, pa, pb) in edges {
+        let cut = Cut { from_a: pa / (pa - pb), from_b: pb / (pb - pa), edge };
+        match (pa > 0.0, pb > 0.0) {
+            (true, true) => return None,
+            (true, false) if enter.is_none_or(|e| cut.from_a > e.from_a) => enter = Some(cut),
+            (false, true) if leave.is_none_or(|l| cut.from_a < l.from_a) => leave = Some(cut),
+            _ => {}
+        }
+    }
+    if enter.map_or(0.0, |e| e.from_a) > leave.map_or(1.0, |l| l.from_a) {
+        return None;
+    }
+    let (dx, dy) = (hb.0 - ha.0, hb.1 - ha.1);
+    let at = |cut: Option<Cut>, end: Point| {
+        let Some(Cut { from_a, from_b, edge }) = cut else { return Some(end) };
+        let free =
+            |(a, b): (f64, f64), d: f64| if from_a <= from_b { 2.0 * (a + from_a * d) } else { 2.0 * (b - from_b * d) };
+        let p = match edge {
+            Edge::X(x) => (x, free((ha.1, hb.1), dy)),
+            Edge::Y(y) => (free((ha.0, hb.0), dx), y),
+        };
+        let near = |v: f64| (-ROUNDING..=1.0 + ROUNDING).contains(&v);
+        (near(p.0) && near(p.1)).then(|| (p.0.clamp(0.0, 1.0), p.1.clamp(0.0, 1.0)))
+    };
+    Some((at(enter, a)?, at(leave, b)?, enter.is_some(), leave.is_some()))
+}
+
+/// How far off the plot, in plot sizes, a point where a segment crosses
+/// its edge may be found for rounding: far less than shows.
+const ROUNDING: f64 = 1e-9;
+
+/// Where a segment is cut: how far along it, from 0 at its start and from
+/// 0 at its end, and the edge it crosses there.
+#[derive(Clone, Copy)]
+struct Cut {
+    from_a: f64,
+    from_b: f64,
+    edge: Edge,
+}
+
+/// An edge of the plot: where `x` is, or where `y` is, in plot sizes.
+#[derive(Clone, Copy)]
+enum Edge {
+    X(f64),
+    Y(f64),
 }
 
 /// `v × 10^n`, in two steps, so that neither power overflows or vanishes
@@ -948,6 +1169,152 @@ mod tests {
         assert!(tall.0 > 0.0 && tall.1 > 0.0 && tall.1 < A4.1, "no higher than a page: {tall:?}");
     }
 
+    fn functions(x: (f64, f64), y: (f64, f64), fit_y: bool, runs: &[&[Vec<(f64, f64)>]]) -> Plot {
+        let curves = runs.iter().enumerate().map(|(i, r)| Curve { label: format!("f{i}(x)"), runs: r.to_vec() });
+        Plot::Functions { x, y, fit_y, curves: curves.collect(), xlabel: None, ylabel: None }
+    }
+
+    fn strokes(d: &Drawing, c: [u8; 3]) -> Vec<&[Seg]> {
+        d.items.iter().filter(|i| matches!(i, Item::Stroke(_, _, Ink::Color(k)) if *k == c)).map(Item::path).collect()
+    }
+
+    #[test]
+    fn a_function_axis_runs_exactly_its_range_unless_fitted() {
+        let ticks = |a: Axis| a.ticks().map(|(at, s)| (s, (at * 1000.0).round() / 1000.0)).collect::<Vec<_>>();
+        let named = |a: Axis| ticks(a).into_iter().map(|(s, _)| s).collect::<Vec<_>>();
+        assert_eq!(named(Axis::exact(-5.0, 5.0)), ["-4", "-2", "0", "2", "4"]);
+        assert_eq!(ticks(Axis::exact(-5.0, 5.0))[0], ("-4".to_owned(), 0.1), "inside, where it is");
+        assert_eq!(named(Axis::exact(0.5, 1.7)), ["0.5", "1.0", "1.5"], "its ends, when ticks");
+        assert_eq!(named(Axis::exact(101.0, 109.0)), ["102", "104", "106", "108"], "no 0");
+        assert_eq!(named(Axis::rounded(101.0, 109.0)), ["100", "102", "104", "106", "108", "110"]);
+        assert_eq!(named(Axis::rounded(-2.5, -1.5)), ["-2.6", "-2.4", "-2.2", "-2.0", "-1.8", "-1.6", "-1.4"]);
+        let a = Axis::exact(-5.0, 5.0);
+        assert_eq!((a.at(-5.0), a.at(0.0), a.at(5.0)), (0.0, 0.5, 1.0));
+        // The narrowest a plot takes, at 10⁹: ticks a millionth apart.
+        let narrow = Axis::exact(1e9, 1e9 + 0.001);
+        assert!(named(narrow).len() >= 2, "{:?}", named(narrow));
+        assert!(ticks(narrow).iter().all(|(_, at)| (0.0..=1.0).contains(at)), "{:?}", ticks(narrow));
+    }
+
+    #[test]
+    fn a_function_axis_is_finite_at_the_floats_extremes() {
+        let tiny = f64::from_bits(1 << 12);
+        for (lo, hi) in [
+            (-f64::MAX, f64::MAX),
+            (f64::MAX / 2.0, f64::MAX),
+            (0.0, tiny),
+            (-tiny, tiny),
+            (-f64::MAX, -f64::MAX / 2.0),
+            (5e-324, f64::MAX),
+            (1.0, 1.0 + 2f64.powi(-40)),
+        ] {
+            for axis in [Axis::exact(lo, hi), Axis::rounded(lo, hi)] {
+                let ticks: Vec<_> = axis.ticks().collect();
+                assert!(ticks.len() >= 2 && ticks.len() <= 12, "{lo} {hi}: {ticks:?}");
+                assert!(ticks.iter().all(|(at, _)| at.is_finite() && (-1e-9..=1.0 + 1e-9).contains(at)), "{ticks:?}");
+                for v in [lo, hi] {
+                    let at = axis.at(v);
+                    assert!(at.is_finite() && (-1e-6..=1.0 + 1e-6).contains(&at), "{lo} {hi}: {v} at {at}");
+                }
+                // Values far off it are placed, if not finitely, then as
+                // far off as a float goes.
+                for v in [f64::MAX, -f64::MAX, 0.0, 5e-324] {
+                    let (x, y) = super::finite((axis.at(v), 0.5));
+                    assert!(x.is_finite() && y.is_finite(), "{lo} {hi}: {v}");
+                }
+            }
+            let run = vec![(lo, lo), (lo / 2.0 + hi / 2.0, f64::MAX), (hi, -f64::MAX), (hi, hi)];
+            let plot = functions((lo, hi), (lo, hi), true, &[&[run], &[vec![(lo, 0.0)]]]);
+            let d = drawn(&plot);
+            assert!(finite(&d) && inside(&d), "{lo} {hi}");
+        }
+    }
+
+    #[test]
+    fn a_function_plot_with_too_narrow_a_range_is_left_empty() {
+        let (least, less) = (f64::from_bits(1 << 12), f64::from_bits((1 << 12) - 1));
+        let runs = [vec![(0.0, 0.0), (1.0, 1.0)]];
+        for (x, y) in [
+            ((0.0, less), (0.0, 1.0)),
+            // Apart, but the same once scaled for the axis.
+            ((0.0, 1.0), (11.000000000000002, 11.000000000000004)),
+            ((1.0, 0.0), (0.0, 1.0)),
+            ((0.0, f64::INFINITY), (0.0, 1.0)),
+            ((0.0, 1.0), (f64::NAN, 1.0)),
+        ] {
+            for fit_y in [false, true] {
+                assert!(drawn(&functions(x, y, fit_y, &[&runs])).items.is_empty(), "{x:?} {y:?}");
+            }
+        }
+        assert!(!drawn(&functions((0.0, least), (0.0, 1.0), false, &[&runs])).items.is_empty());
+    }
+
+    #[test]
+    fn curves_are_cut_at_the_plots_edges() {
+        // Up from inside, out of the top, back in, and out again.
+        let pieces = clip(&[(0.1, 0.5), (0.3, 1.5), (0.5, 0.5), (0.7, 0.6), (0.9, -3.0)]);
+        assert_eq!(pieces.len(), 2, "{pieces:?}");
+        assert_eq!(pieces[0], [(0.1, 0.5), (0.2, 1.0)]);
+        let second = &pieces[1];
+        assert!((second[0].0 - 0.4).abs() < 1e-12 && second[0].1 == 1.0, "{second:?}");
+        assert_eq!(second[1..3], [(0.5, 0.5), (0.7, 0.6)]);
+        assert!(second[3].1 == 0.0, "{second:?}");
+        // Wholly outside, and passing by a corner.
+        assert!(clip(&[(2.0, 2.0), (3.0, 2.0)]).is_empty());
+        assert!(clip(&[(1.5, 0.0), (2.0, -1.0)]).is_empty());
+        // However far off its ends are, a line crosses the edges where it
+        // should.
+        let far = super::finite((0.5, f64::INFINITY));
+        assert_eq!(clip(&[(0.5, 0.5), far]), [[(0.5, 0.5), (0.5, 1.0)]]);
+        assert_eq!(clip(&[(0.0, -1e9), (1.0, 3e9)]), [[(0.25, 0.0), (0.25 + 1.0 / 4e9, 1.0)]]);
+        // Off it by a hair, along the segment, an end is still cut.
+        assert_eq!(clip(&[(0.5, -1e20), (0.75, 2.0)]), [[(0.75, 0.0), (0.75, 1.0)]]);
+        assert_eq!(clip(&[(0.75, 2.0), (0.5, -1e20)]), [[(0.75, 1.0), (0.75, 0.0)]]);
+        // Both ends far off, it passes the plot by, above its corner.
+        assert!(clip(&[(-1e16, -1e16), (0.5, 2.0)]).is_empty());
+        assert!(clip(&[(0.5, 2.0), (-1e16, -1e16)]).is_empty());
+        assert_eq!(clip(&[(-1e16, -1e16), (0.5, 0.75)]), [[(0.0, 0.25), (0.5, 0.75)]]);
+        let steep = clip(&[(0.0, -f64::MAX), (1.0, f64::MAX)]);
+        assert_eq!(steep, [[(0.5, 0.0), (0.5, 1.0)]]);
+        // Far off on both axes, where along it the edges are is past a
+        // float's precision, but it stays inside.
+        let wide = clip(&[(-f64::MAX, -f64::MAX), (f64::MAX, f64::MAX)]);
+        assert!(wide.iter().flatten().all(|&p| inside_box(p)), "{wide:?}");
+    }
+
+    #[test]
+    fn curves_take_colors_in_turn_and_dots_alone_and_a_legend_for_two() {
+        let one = drawn(&functions((-1.0, 1.0), (-1.0, 1.0), false, &[&[vec![(-1.0, -1.0), (1.0, 1.0)]]]));
+        assert_eq!(strokes(&one, color(0)).len(), 1);
+        assert!(!texts(&one).contains(&"f0(x)"), "no legend for one");
+        let two = drawn(&functions(
+            (-1.0, 1.0),
+            (-1.0, 1.0),
+            false,
+            &[&[vec![(-1.0, 0.0), (0.0, 0.0)], vec![(0.5, 0.5)], vec![(0.9, 5.0)]], &[vec![(0.0, 0.0), (1.0, 0.0)]]],
+        ));
+        assert!(texts(&two).contains(&"f0(x)") && texts(&two).contains(&"f1(x)"), "{:?}", texts(&two));
+        // The legend's key and its run; then the second's.
+        assert_eq!((strokes(&two, color(0)).len(), strokes(&two, color(1)).len()), (2, 2));
+        assert_eq!(fills(&two, color(0)).len(), 1, "a dot inside; none outside");
+        assert!(inside(&two));
+    }
+
+    #[test]
+    fn a_function_plot_numbers_its_x_axis_under_the_ticks() {
+        let d = drawn(&functions((-5.0, 5.0), (0.0, 1.0), true, &[&[vec![(-5.0, 0.0), (5.0, 1.0)]]]));
+        let texts = texts(&d);
+        for n in ["-4", "-2", "0", "2", "4", "0.0", "0.2", "1.0"] {
+            assert!(texts.contains(&n), "{n} in {texts:?}");
+        }
+        assert!(inside(&d));
+        // Many wide numbers in a narrow plot are thinned.
+        let plot = functions((1e5, 2e5), (0.0, 1.0), true, &[&[vec![(1e5, 0.0)]]]);
+        let d = lay_out(&Fonts::default(), &plot, 120.0, 100.0, 11.0);
+        let numbers: Vec<&str> = super::tests::texts(&d).into_iter().filter(|t| t.ends_with("000")).collect();
+        assert!(numbers.len() < 6 && !numbers.is_empty(), "{numbers:?}");
+    }
+
     #[test]
     fn a_chart_in_no_room_is_still_finite() {
         let plot = cartesian(vec![series(Mark::Bar, &[Some(1.0)]), series(Mark::Line, &[Some(2.0)])]);
@@ -957,5 +1324,34 @@ mod tests {
         }
         let empty = Plot::Cartesian { categories: vec![], series: vec![], xlabel: None, ylabel: None };
         assert!(finite(&drawn(&empty)));
+    }
+    #[test]
+    fn a_plots_numbers_under_its_x_axis_never_overlap() {
+        let fonts = Fonts::default();
+        // The last ones, moved in from the right edge, overlapped the ones
+        // before them at some widths.
+        for (lo, hi) in [(0.0, 1.0), (-5.0, 5.0), (0.0, 1000.0), (1e9, 1e9 + 0.001)] {
+            for width in (40..400).step_by(3) {
+                let plot = functions((lo, hi), (0.0, 1.0), false, &[&[vec![(lo, 0.0), (hi, 1.0)]]]);
+                let d = lay_out(&fonts, &plot, width as f32, 240.0, 11.0);
+                let lowest = d.items.iter().filter_map(|i| if let Item::Text { y, .. } = i { Some(*y) } else { None });
+                let lowest = lowest.fold(f32::MIN, f32::max);
+                let mut numbers: Vec<(f32, f32)> = d
+                    .items
+                    .iter()
+                    .filter_map(|i| match i {
+                        Item::Text { x, y, size, text, .. } if *y == lowest => {
+                            Some((*x, *x + text_width(&fonts, text, *size)))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                numbers.sort_by(|a, b| a.0.total_cmp(&b.0));
+                assert!(!numbers.is_empty(), "{lo}..{hi} at {width}");
+                for pair in numbers.windows(2) {
+                    assert!(pair[0].1 < pair[1].0, "{lo}..{hi} at {width}: {pair:?}");
+                }
+            }
+        }
     }
 }

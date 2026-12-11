@@ -8,20 +8,28 @@ use super::library::{self, Class, Entry, Structure};
 use super::{Mode, Parsed, Span};
 use crate::{Diagnostic, MAX_NESTING};
 
-pub(crate) fn parse(src: &str, mode: Mode) -> Parsed {
+/// Parses `src`, where the letters `functions` are declared functions.
+pub(crate) fn parse(src: &str, mode: Mode, functions: &[char]) -> Parsed {
     let mut diags = Vec::new();
     let toks = lex(src, &mut diags, &mut Vec::new());
-    parse_tokens(src, &toks, mode, diags)
+    parse_tokens(src, &toks, mode, diags, functions)
 }
 
-/// Parses `src`, lexed as `toks`, with the diagnostics lexing made.
-pub(crate) fn parse_tokens(src: &str, toks: &[(Tok, Span)], mode: Mode, mut diags: Vec<Diagnostic>) -> Parsed {
+/// Parses `src`, lexed as `toks`, with the diagnostics lexing made, where
+/// the letters `functions` are declared functions.
+pub(crate) fn parse_tokens(
+    src: &str,
+    toks: &[(Tok, Span)],
+    mode: Mode,
+    mut diags: Vec<Diagnostic>,
+    functions: &[char],
+) -> Parsed {
     let mut lines = Vec::new();
     for seg in toks.split(|(t, _)| *t == Tok::Newline) {
         if seg.is_empty() {
             continue;
         }
-        let mut p = Parser::new(src, seg, &mut diags);
+        let mut p = Parser::new(src, seg, &mut diags, functions);
         let first = lines.is_empty() || mode == Mode::Inline;
         lines.push(p.line(first));
     }
@@ -47,13 +55,16 @@ struct Parser<'a, 'd> {
     /// and nothing after matters, so the tokens end there.
     stop: usize,
     over: bool,
+    /// The letters declared functions where the formula is: `f` in a plot
+    /// that defines `f(x)`. None in a document's formulas.
+    functions: &'a [char],
 }
 
 /// Parses an operand at one precedence level.
 type Level<'a, 'd> = fn(&mut Parser<'a, 'd>) -> Expr;
 
 impl<'a, 'd> Parser<'a, 'd> {
-    fn new(src: &'a str, toks: &'a [(Tok, Span)], diags: &'d mut Vec<Diagnostic>) -> Self {
+    fn new(src: &'a str, toks: &'a [(Tok, Span)], diags: &'d mut Vec<Diagnostic>, functions: &'a [char]) -> Self {
         Parser {
             src,
             toks,
@@ -64,6 +75,7 @@ impl<'a, 'd> Parser<'a, 'd> {
             skip: (usize::MAX, usize::MAX),
             stop: usize::MAX,
             over: false,
+            functions,
         }
     }
 
@@ -408,6 +420,9 @@ impl<'a, 'd> Parser<'a, 'd> {
         self.starts_atom(self.pos) && (first || !self.differential_at(self.pos))
     }
 
+    /// An atom with its postfix operators and scripts. A function with
+    /// them and the `(…)` after it are an application, an atom that takes
+    /// its own postfix operators and scripts.
     fn scripted(&mut self) -> Expr {
         let outer = std::mem::replace(&mut self.deepest, self.depth);
         let errors = self.diags.len();
@@ -415,8 +430,48 @@ impl<'a, 'd> Parser<'a, 'd> {
         // How deep the base nests, and each postfix operator one deeper.
         let mut levels = self.deepest;
         loop {
+            base = self.postfixed(base, &mut levels, errors);
+            self.deepest = self.deepest.max(outer).max(levels);
+            let (sub, sup) = self.scripts(&base.span);
+            if sub.is_some() || sup.is_some() {
+                let end = sub.iter().chain(&sup).map(|e| e.span.end).max().unwrap_or(base.span.end);
+                let span = base.span.start..end;
+                base = Expr { kind: ExprKind::Scripts { base: Box::new(base), sub, sup }, span };
+            }
+            if self.peek() != Some(&Tok::Open('(')) || !self.applies(&base) {
+                return base;
+            }
+            let before = std::mem::replace(&mut self.deepest, self.depth);
+            let arg = self.atom();
+            levels = levels.max(self.deepest);
+            self.deepest = self.deepest.max(before);
+            let span = base.span.start..arg.span.end;
+            base = Expr { kind: ExprKind::Apply { head: Box::new(base), arg: Box::new(arg) }, span };
+        }
+    }
+
+    /// Whether `head` is a function, so that a `(…)` after it applies it: a
+    /// library function, with any primes and scripts; a limit operator
+    /// alone (with a script, it is a large operator); or a letter declared
+    /// a function, with any primes and scripts.
+    fn applies(&self, head: &Expr) -> bool {
+        let mut inner = head;
+        while let ExprKind::Scripts { base, .. } | ExprKind::Postfix { base, op: Postfix::Primes(_) } = &inner.kind {
+            inner = base;
+        }
+        match &inner.kind {
+            ExprKind::Symbol(e) => e.class == Class::Function || (e.class == Class::Limit && inner == head),
+            ExprKind::Letter(c) => self.functions.contains(c),
+            _ => false,
+        }
+    }
+
+    /// `base` with the postfix operators after it, `levels` deep with them;
+    /// `errors` is how many diagnostics there were before the base.
+    fn postfixed(&mut self, mut base: Expr, levels: &mut usize, errors: usize) -> Expr {
+        loop {
             let at = self.here();
-            if levels == MAX_NESTING && matches!(self.peek(), Some(Tok::Prime | Tok::Bang)) {
+            if *levels == MAX_NESTING && matches!(self.peek(), Some(Tok::Prime | Tok::Bang)) {
                 // Past the rest too, so that nothing more is reported; nor
                 // this, when the base already has an error, such as that.
                 while matches!(self.peek(), Some(Tok::Prime | Tok::Bang)) {
@@ -445,16 +500,9 @@ impl<'a, 'd> Parser<'a, 'd> {
             };
             let span = base.span.start..self.tok(self.pos - 1).map_or(base.span.end, |t| t.1.end);
             base = Expr { kind: ExprKind::Postfix { base: Box::new(base), op }, span };
-            levels += 1;
+            *levels += 1;
         }
-        self.deepest = outer.max(levels);
-        let (sub, sup) = self.scripts(&base.span);
-        if sub.is_none() && sup.is_none() {
-            return base;
-        }
-        let end = sub.iter().chain(&sup).map(|e| e.span.end).max().unwrap_or(base.span.end);
-        let span = base.span.start..end;
-        Expr { kind: ExprKind::Scripts { base: Box::new(base), sub, sup }, span }
+        base
     }
 
     /// The `_` and `^` after a base, at most one of each.
@@ -495,7 +543,7 @@ impl<'a, 'd> Parser<'a, 'd> {
             if !self.starts_atom(self.pos) {
                 return Expr { kind: ExprKind::Lone(entry), span };
             }
-            let operand = self.atom();
+            let operand = self.applied();
             let whole = span.start..operand.span.end;
             return Expr {
                 kind: ExprKind::Signed { sign: Op { entry, span }, operand: Box::new(operand) },
@@ -510,7 +558,7 @@ impl<'a, 'd> Parser<'a, 'd> {
             return Expr { kind: ExprKind::Lone(e), span };
         }
         if self.starts_atom(self.pos) {
-            return self.atom();
+            return self.applied();
         }
         let d = match self.peek() {
             None | Some(Tok::Close(_) | Tok::Comma | Tok::Semi) => {
@@ -520,6 +568,18 @@ impl<'a, 'd> Parser<'a, 'd> {
                 .help("group a longer script with `@(…)`"),
         };
         self.fail(d)
+    }
+
+    /// An atom, or a function and the `(…)` right after it: an application,
+    /// one atom too, as a script is: `2^@sin(x)`.
+    fn applied(&mut self) -> Expr {
+        let head = self.atom();
+        if self.peek() != Some(&Tok::Open('(')) || !self.applies(&head) {
+            return head;
+        }
+        let arg = self.atom();
+        let span = head.span.start..arg.span.end;
+        Expr { kind: ExprKind::Apply { head: Box::new(head), arg: Box::new(arg) }, span }
     }
 
     fn atom(&mut self) -> Expr {
@@ -716,13 +776,13 @@ type Path<'e> = [(&'e Expr, Slot)];
 /// token before the group, which may look ahead at it, to where its level
 /// parsed the same tokens as before. Leaving out a group changes nothing
 /// before it; after the region, each level goes on as it did.
-pub(crate) fn needless_groups(src: &str, mode: Mode, formula: &Formula) -> Vec<Span> {
+pub(crate) fn needless_groups(src: &str, mode: Mode, formula: &Formula, functions: &[char]) -> Vec<Span> {
     let toks = lex(src, &mut Vec::new(), &mut Vec::new());
     let segs = toks.split(|(t, _)| *t == Tok::Newline).filter(|s| !s.is_empty());
     let mut diags = Vec::new();
     let mut out = Vec::new();
     for (n, (seg, line)) in segs.zip(&formula.lines).enumerate() {
-        let mut p = Parser::new(src, seg, &mut diags);
+        let mut p = Parser::new(src, seg, &mut diags, functions);
         let first = n == 0 || mode == Mode::Inline;
         // How many brackets hold each token, and the end.
         let mut depths = Vec::with_capacity(seg.len() + 1);
@@ -754,6 +814,7 @@ pub(crate) fn needless_groups(src: &str, mode: Mode, formula: &Formula) -> Vec<S
                     inside.extend(sub.iter().chain(sup).map(|e| (&**e, Slot::Part)));
                 }
                 ExprKind::Postfix { base, .. } => inside.push((base, Slot::Part)),
+                ExprKind::Apply { head, arg } => inside.extend([(&**head, Slot::Part), (&**arg, Slot::Part)]),
                 ExprKind::Signed { operand, .. } => inside.push((operand, Slot::Signed)),
                 ExprKind::Group(e) => inside.push((e, Slot::Body)),
                 ExprKind::Fenced { body, .. } => inside.extend(body.iter().map(|e| (&**e, Slot::Body))),
@@ -901,10 +962,10 @@ impl<'a, 'd> Parser<'a, 'd> {
             (Slot::Den, _) => |p| p.denominator(&(0..0)),
             (Slot::Large, _) => Self::term,
             (Slot::Cell, _) => Self::arrow,
-            // A script's sign is before an atom; one after an
-            // explicit product, before factors side by side.
+            // A script's sign is before an atom, an application too; one
+            // after an explicit product, before factors side by side.
             (Slot::Signed, _) => match (path[i - 1].1, i.checked_sub(2).map(|k| &path[k].0.kind)) {
-                (Slot::Part, _) => Self::atom,
+                (Slot::Part, _) => Self::applied,
                 (Slot::Operand(Some(_)), Some(ExprKind::Infix { rest, .. }))
                     if rest[0].0.entry.class == Class::Product =>
                 {

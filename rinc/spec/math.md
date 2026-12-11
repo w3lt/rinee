@@ -52,8 +52,9 @@ write `\&` and so on for the character.
 
 An atom is one of: a number, a letter, a name that is a symbol or function
 (`@alpha`, `@sin`), text, an escape, punctuation, a bracketed expression
-`(…)`, a group `@(…)`, a structure with its arguments (`@sqrt(…)`), or a
-differential (`@dx`, `@d(…)`, `@d`).
+`(…)`, a group `@(…)`, a structure with its arguments (`@sqrt(…)`), a
+differential (`@dx`, `@d(…)`, `@d`), or a function applied to its
+arguments (`@sin(x)`, see [Functions](#functions)).
 
 ## Precedence
 
@@ -64,6 +65,7 @@ Strongest first. Whitespace has no part in it.
 | 1 | Atoms | see above | — |
 | 2 | Postfix | `'` (prime, repeatable), `!` (factorial) | the atom before |
 | 3 | Scripts | `_` `^` | base: the atom before, with its postfix. Script: one atom, optionally signed, or a lone sign |
+| — | Application | a function, with its postfix and scripts, then `(…)` | an atom, taking rows 2 and 3 again: `@sin(x)^2` |
 | 4 | Implicit product | `2ab`, `2@pi r`, `x^2y` | adjacent atoms: a chain |
 | 5 | Fraction | `/` | the chain on each side |
 | 6 | Explicit product | `*` (·), `@times`, `@div`, `@circ`, `@ast`, `@star`, `@otimes`, `@odot`, `@mod` | — |
@@ -83,8 +85,10 @@ The operators draw as: `-` −, `*` ·, `<=` ≤, `>=` ≥, `!=` ≠, `->` →, 
 ### Scripts
 
 A script is **one atom**: `x^2`, `x_i`, `x^(n+1)` (drawn with its
-parentheses), `x^@(n+1)` (without). So `a_ij` is a_i times j; write
-`a_@(ij)` for both letters in the subscript.
+parentheses), `x^@(n+1)` (without), `2^@sin(x)` (an application). So
+`a_ij` is a_i times j; write `a_@(ij)` for both letters in the subscript.
+A function applied in a script has no scripts of its own: group one that
+does, `2^@(@log_2(x))`.
 
 A sign may come first: `x^-1`, `e^-x`, `x^+y`. After `^` or `_`, a sign
 (`+`, `-`, `@pm`, `@mp`) followed by an atom is a signed atom; a sign
@@ -117,8 +121,10 @@ The library marks two kinds:
   `@bigvee` ⋁, `@bigwedge` ⋀, `@bigoplus` ⨁, `@bigotimes` ⨂.
 - **Limit operators**: `@lim`, `@limsup`, `@liminf`, `@max`, `@min`,
   `@sup`, `@inf`, `@argmax`, `@argmin`. Written with no script and followed
-  by `(…)`, one of these is an ordinary function instead: `@max(a,b)` is
-  the atom `@max` followed by the drawn `(a,b)`.
+  by `(…)`, one of these is a function instead, applied to what the
+  brackets hold: `@max(a,b)` is the maximum of a and b (see
+  [Functions](#functions)). With a script, or with no `(…)` after it, it is
+  a large operator: `@max_@(x@in S) f(x)`, `@lim x`.
 
 A large operator takes its scripts (as limits below and above it in display
 math, beside it inline) and then a **body**: everything to its right at
@@ -134,6 +140,33 @@ denominator, and then its body comes with it.
 - `@sum_i x_i/n` is ∑ (xᵢ over n); `@(@sum_i x_i)/n` puts the sum over n.
 - `@sum_i a_i + b` is (∑ aᵢ) + b; `@sum_i a_i * b_i` is ∑ (aᵢ · bᵢ).
 - `1/@sum_i x_i` is 1 over ∑ xᵢ.
+
+### Functions
+
+A **function** is a name of the library's functions (`@sin`, `@log`, the
+list below), a limit operator with no script (`@max`), or a letter that
+the formula's context declares a function. A document's formulas declare
+none, so in them `f(x)` is f beside a drawn `(x)`; a plot declares the
+functions it defines. The grammar is the same either way: only what is
+declared differs.
+
+A function followed by `(…)` is an **application**: one atom, the function
+applied to what the brackets hold. The brackets are drawn, as always.
+
+- **The function keeps its own primes and scripts**, written before the
+  brackets: `@log_2(x)` is the logarithm to base 2, `@sin^2(x)` is sin²x.
+- **What follows the `)` is on the whole application**, as on any atom:
+  `@sin(x)^2` is (sin x)², and `@sin(x)!` the factorial of sin x. Only a
+  function's brackets are taken with it: `a(b+c)^2` is a times (b+c)²,
+  since `a` is no function.
+- **Only `(…)` applies a function.** `@sin x` is sin beside x, and
+  `@sin[x]` sin beside a drawn `[x]`. Whitespace changes nothing, so
+  `@sin (x)` is `@sin(x)`.
+- **What the brackets hold** is what any bracket holds: an expression,
+  commas included (`@max(a, b)`), or nothing (`@sin()`).
+- **An application is an atom of a chain**, so where fractions, sums and
+  large operators' bodies end doesn't change: `@sin(x)/x` is sin(x) over
+  x, and `@lim_@(x->0) @sin(x)/x` the limit of that.
 
 ### Differentials
 
@@ -189,7 +222,8 @@ Names that stand alone. Case matters: `@gamma` is γ, `@Gamma` Γ.
   `@sigma` σ, `@varsigma` ς, `@tau` τ, `@upsilon` υ, `@phi` φ, `@varphi` ϕ,
   `@chi` χ, `@psi` ψ, `@omega` ω.
 - **Greek, upper case:** `@Alpha` to `@Omega` in the same spelling.
-- **Other letters:** `@aleph` ℵ, `@hbar` ℏ, `@ell` ℓ, `@Re` ℜ, `@Im` ℑ.
+- **Other letters:** `@e` e, Euler's number, as `@pi` is π (the letter
+  `e` alone is a variable), `@aleph` ℵ, `@hbar` ℏ, `@ell` ℓ, `@Re` ℜ, `@Im` ℑ.
 - **Symbols:** `@infinity` ∞, `@partial` ∂, `@nabla` ∇, `@forall` ∀,
   `@exists` ∃, `@nexists` ∄, `@emptyset` ∅, `@angle` ∠, `@degree` °,
   `@top` ⊤, `@bot` ⊥, `@cdots` ⋯, `@vdots` ⋮, `@ddots` ⋱, `@therefore` ∴,
@@ -273,6 +307,9 @@ The structure is written as an S-expression:
 - `(sign - x)`: a signed operand; a lone sign or `*` as written
 - `(group x)`: `@(…)`; `(fence "(" ")" x)`: drawn brackets
 - `(call @name a b)`, with `(row …)` for each row when there are several
+- `(apply f a)`: the function `f` applied to what its `(…)` holds, `a`;
+  `(apply f)` when they hold nothing, and the brackets shown when they
+  close with another, `(apply f (fence "(" "]" a))`
 - `(d x)` for a differential, `(d)` for `@d` alone
 - `(large @op sub sup body)`, `_` for a missing script
 - `(a + b - c)`: operators of one row in a line; `(= b)` for a continued line
@@ -286,6 +323,8 @@ a+b / c ⟶ (a + (frac b c))
 x^@(n+1) ⟶ (sup x (group (n + 1)))
 x^(n+1) ⟶ (sup x (fence "(" ")" (n + 1)))
 e^@(i@pi) ⟶ (sup e (group (juxt i @pi)))
+@e^@(i@pi) ⟶ (sup @e (group (juxt i @pi)))
+@ex ⟶ error: unknown name `@ex`
 a_@(ij) ⟶ (sub a (group (juxt i j)))
 a_ij ⟶ (juxt (sub a i) j)
 x_i^2 ⟶ (subsup x i 2)
@@ -303,12 +342,35 @@ a/b/c ⟶ error: chained fractions need grouping; help: write `@(a/b)/c`
 x = @(-b @pm @sqrt(b^2-4ac))/2a ⟶ (x = (frac (group ((sign - b) @pm (call @sqrt ((sup b 2) - (juxt 4 a c))))) (juxt 2 a)))
 @sum_@(i=1)^n i^2 ⟶ (large @sum (group (i = 1)) n (sup i 2))
 @sum_i x_i/n ⟶ (large @sum i _ (frac (sub x i) n))
-@lim_@(x->0) @sin(x)/x ⟶ (large @lim (group (x -> 0)) _ (frac (juxt @sin (fence "(" ")" x)) x))
+@lim_@(x->0) @sin(x)/x ⟶ (large @lim (group (x -> 0)) _ (frac (apply @sin x) x))
 1/@sum_i x_i ⟶ (frac 1 (large @sum i _ (sub x i)))
 a@sum_i b_i/2 ⟶ (juxt a (large @sum i _ (frac (sub b i) 2)))
 @(@sum_i x_i)/n ⟶ (frac (group (large @sum i _ (sub x i))) n)
-@max(a,b)/2 ⟶ (frac (juxt @max (fence "(" ")" (a , b))) 2)
-@max (a,b)/2 ⟶ (frac (juxt @max (fence "(" ")" (a , b))) 2)
+@max(a,b)/2 ⟶ (frac (apply @max (a , b)) 2)
+@max (a,b)/2 ⟶ (frac (apply @max (a , b)) 2)
+@max(a,b)^2 ⟶ (sup (apply @max (a , b)) 2)
+@lim x ⟶ (large @lim _ _ x)
+@sin(x)^2 ⟶ (sup (apply @sin x) 2)
+@sin^2(x) ⟶ (apply (sup @sin 2) x)
+@log_2(x) ⟶ (apply (sub @log 2) x)
+@log_2(x)^3 ⟶ (sup (apply (sub @log 2) x) 3)
+@sin(x)! ⟶ (fact (apply @sin x))
+@sin x ⟶ (juxt @sin x)
+@sin (x) ⟶ (apply @sin x)
+@sin[x] ⟶ (juxt @sin (fence "[" "]" x))
+@sin(x] ⟶ (apply @sin (fence "(" "]" x))
+@sin() ⟶ (apply @sin)
+@sin(x)(y) ⟶ (juxt (apply @sin x) (fence "(" ")" y))
+2@sin(x)@cos(x) ⟶ (juxt 2 (apply @sin x) (apply @cos x))
+@sin(x)/x ⟶ (frac (apply @sin x) x)
+@sin(@pi/2) ⟶ (apply @sin (frac @pi 2))
+2^@sin(x) ⟶ (sup 2 (apply @sin x))
+@e^-@sin(x) ⟶ (sup @e (sign - (apply @sin x)))
+x_@max(a,b)y ⟶ (juxt (sub x (apply @max (a , b))) y)
+2^@sin x ⟶ (juxt (sup 2 @sin) x)
+@(@sin)(x) ⟶ (juxt (group @sin) (fence "(" ")" x))
+f(x)^2 ⟶ (juxt f (sup (fence "(" ")" x) 2))
+a(b+c)^2 ⟶ (juxt a (sup (fence "(" ")" (b + c)) 2))
 @max_@(x@in S) f(x)/2 ⟶ (large @max (group (x @in S)) _ (frac (juxt f (fence "(" ")" x)) 2))
 @lim_@(n->@infinity) (1+1/n)^n ⟶ (large @lim (group (n -> @infinity)) _ (sup (fence "(" ")" (1 + (frac 1 n))) n))
 @sum_i a_i + b ⟶ ((large @sum i _ (sub a i)) + b)
@@ -326,7 +388,7 @@ a@sum_i b_i/2 ⟶ (juxt a (large @sum i _ (frac (sub b i) 2)))
 x @dy/@dx ⟶ (juxt x (frac (d y) (d x)))
 @int @dx/x ⟶ (large @int _ _ (frac (d x) x))
 @int_0^1 @int_0^1 f @dx @dy ⟶ (large @int 0 1 (large @int 0 1 (juxt f (d x) (d y))))
-@int @sin(@theta) @d(@theta) ⟶ (large @int _ _ (juxt (juxt @sin (fence "(" ")" @theta)) (d @theta)))
+@int @sin(@theta) @d(@theta) ⟶ (large @int _ _ (juxt (apply @sin @theta) (d @theta)))
 dx ⟶ (juxt d x)
 @delta x ⟶ (juxt @delta x)
 x^+y ⟶ (sup x (sign + y))

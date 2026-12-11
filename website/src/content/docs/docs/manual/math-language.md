@@ -48,6 +48,17 @@ x_@(n+1) = x_n - f(x_n)/f'(x_n)
 @end(math)
 ```
 
+A function's name followed by `(…)` is the function applied to what the
+brackets hold, and a script after the `)` is on all of it: `@sin(x)^2` is
+the square of sin x. A script on the name comes before the brackets:
+`@sin^2(x)` is sin²x, and `@log_2(x)` is the logarithm to base 2. `@max(a,b)`
+is a function too; `@max` with a script, `@max_@(x@in S)`, takes its
+limits as `@lim` does. A letter is no function: `f(x)` is f beside a
+drawn `(x)`, except in a [plot](../plots/), which defines its functions.
+A function applied is one item, so a script holds it whole: `2^@sin(x)` is
+2 to the sin x. One with scripts of its own is grouped there:
+`2^@(@log_2(x))`.
+
 ## Fractions
 
 `/` is a fraction, and takes the items written next to each other on each
@@ -132,6 +143,8 @@ Text in double quotes is set upright, as written, spaces kept:
 - **Greek letters:** `@alpha` to `@omega`, and `@Alpha` to `@Omega` for
   capitals; also `@varepsilon`, `@vartheta`, `@varphi` and the other
   variants.
+- **Constants:** `@pi` π and `@e`, Euler's number. A plain `e` is a
+  variable, as every letter is: write `@e` for the constant.
 - **Symbols:** `@infinity` ∞, `@partial` ∂, `@nabla` ∇, `@forall` ∀,
   `@exists` ∃, `@emptyset` ∅, `@degree` °, `@cdots` ⋯, and more.
 - **Functions,** set upright: `@sin`, `@cos`, `@tan`, `@log`, `@ln`,

@@ -57,6 +57,8 @@ pub enum Invalid {
     Anchor(usize),
     /// A `fontsize` that isn't a number from 6 to 24.
     FontSize(f32),
+    /// A plot's bound that isn't a finite number: its span.
+    Bound(Span),
     /// A scope table that breaks an invariant of [`crate::scope::check`]:
     /// the index of the first scope that does.
     Scope(usize),
@@ -123,6 +125,30 @@ impl Tree<'_> {
     }
 
     /// A figure's or a chart's caption, inside its block's `span`.
+    /// What a plot's spans hold, in block `span`.
+    fn plot(&self, p: &crate::ast::Plot, span: &Span) -> Result<(), Invalid> {
+        let bounds = [&p.xmin, &p.xmax, &p.ymin, &p.ymax].into_iter().flatten();
+        for b in bounds.clone() {
+            if crate::args::finite(&b.value).is_none() {
+                return Err(Invalid::Bound(b.span.clone()));
+            }
+        }
+        let quoted = p.xlabel.iter().chain(&p.ylabel).map(|q| &q.span);
+        let sizes = p.width.iter().chain(&p.height).map(|s| &s.span);
+        for s in bounds.map(|b| &b.span).chain(quoted).chain(sizes) {
+            self.within(s, span)?;
+        }
+        self.caption(p.caption.as_ref(), span)?;
+        self.in_order(p.functions.iter().map(|d| &d.span), span)?;
+        for d in &p.functions {
+            if self.text[d.span.clone()] != *d.math {
+                return Err(Invalid::FormulaSource(d.span.clone()));
+            }
+            formula_spans(&d.math, &d.formula)?;
+        }
+        Ok(())
+    }
+
     fn caption(&self, caption: Option<&Caption>, span: &Span) -> Result<(), Invalid> {
         match caption {
             Some(Caption::Format { inlines, span: c }) => {
@@ -173,6 +199,8 @@ impl Tree<'_> {
                 }
                 Ok(())
             }
+            // Apart: its frame is not in every nested block's.
+            BlockKind::Plot(p) => self.plot(p, span),
             BlockKind::CodeBlock { code_span, .. } => self.within(code_span, span),
             BlockKind::MathBlock { math, content, formula, .. } => {
                 self.within(content, span)?;
@@ -309,7 +337,9 @@ fn formula_spans(math: &str, formula: &Parsed) -> Result<(), Invalid> {
         let one = |e: &Option<Box<Expr>>| e.as_deref().map_or(Ok(()), |e| walk(e, ok));
         match &e.kind {
             ExprKind::Juxt(items) => items.iter().try_for_each(|e| walk(e, ok)),
-            ExprKind::Frac { num, den } => walk(num, ok).and_then(|()| walk(den, ok)),
+            ExprKind::Frac { num, den } | ExprKind::Apply { head: num, arg: den } => {
+                walk(num, ok).and_then(|()| walk(den, ok))
+            }
             ExprKind::Scripts { base, sub, sup } => walk(base, ok).and_then(|()| one(sub)).and_then(|()| one(sup)),
             ExprKind::Postfix { base, .. } | ExprKind::Group(base) => walk(base, ok),
             ExprKind::Signed { sign, operand } => ok(&sign.span).and_then(|()| walk(operand, ok)),
@@ -344,7 +374,7 @@ fn semantics(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
     for n in s.numbered() {
         let of_kind = |b: &Block| match (n.kind, &b.kind) {
             (Kind::Heading, BlockKind::Heading { .. })
-            | (Kind::Figure, BlockKind::Figure(_) | BlockKind::Chart(_))
+            | (Kind::Figure, BlockKind::Figure(_) | BlockKind::Chart(_) | BlockKind::Plot(_))
             | (Kind::Table, BlockKind::Table(_))
             | (Kind::Equation, BlockKind::MathBlock { .. }) => true,
             (Kind::Environment(k), BlockKind::Container { kind, .. }) => Some(k) == *kind,
@@ -447,6 +477,7 @@ fn block_label(b: &Block) -> Option<&str> {
         | BlockKind::Table(crate::ast::Table { label, .. }) => label.as_deref(),
         BlockKind::Figure(f) => f.label.as_deref(),
         BlockKind::Chart(c) => c.label.as_deref(),
+        BlockKind::Plot(p) => p.label.as_deref(),
         _ => None,
     }
 }
@@ -602,6 +633,17 @@ mod tests {
             *math = "@beta".to_owned();
         });
         assert_eq!(got, Err(Invalid::FormulaSource(want)));
+    }
+
+    #[test]
+    fn a_plots_bounds_are_finite_numbers() {
+        let mut a = analyze("@plot(xmin=-5, xmax=5)\nf(x) = x\n@end(plot)\n");
+        assert_eq!(a.validate(), Ok(()));
+        for value in ["five", "1e999", ""] {
+            let BlockKind::Plot(p) = &mut a.document.blocks[0].kind else { unreachable!() };
+            p.xmax.as_mut().unwrap().value = value.to_owned();
+            assert_eq!(a.validate(), Err(Invalid::Bound(20..21)), "{value:?}");
+        }
     }
 
     #[test]

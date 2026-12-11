@@ -147,7 +147,7 @@ fn one(kind: SeriesKind, args: impl IntoIterator<Item = Arg>, span: Span, out: &
 
 /// The non-empty string `arg` holds; else `empty`, or that it isn't one,
 /// goes to `out`.
-fn named(arg: Arg, empty: &str, out: &mut Vec<Diagnostic>) -> Option<Quoted> {
+pub(crate) fn named(arg: Arg, empty: &str, out: &mut Vec<Diagnostic>) -> Option<Quoted> {
     let what = arg.key.as_deref().map_or("this".to_owned(), |k| format!("`{k}`"));
     match arg.value.kind {
         ValueKind::Str(value) if value.trim().is_empty() => {

@@ -17,6 +17,7 @@ pub fn of_blocks(bs: &[Block]) -> String {
                 BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => out.push(plain_text(i)),
                 BlockKind::Figure(f) => out.extend(f.caption.as_ref().map(Caption::plain_text)),
                 BlockKind::Chart(c) => out.extend(c.caption.as_ref().map(Caption::plain_text)),
+                BlockKind::Plot(p) => out.extend(p.caption.as_ref().map(Caption::plain_text)),
                 BlockKind::CodeBlock { code, .. } => out.push(code.trim_end().to_owned()),
                 BlockKind::Quote(inner) | BlockKind::FootnoteDef { blocks: inner, .. } => blocks(inner, out),
                 BlockKind::List(l) => l.items.iter().for_each(|it| blocks(&it.blocks, out)),
