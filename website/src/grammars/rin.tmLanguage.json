@@ -1,194 +1,255 @@
 {
-	"name": "rin",
-	"scopeName": "text.rin",
-	"comment": "Rin is a Markdown dialect: what it shares with Markdown takes Markdown’s scopes, which themes color; what is Rin’s own takes .rin scopes.",
-	"fileTypes": ["rin"],
-	"patterns": [
-		{ "include": "#front-matter" },
-		{ "include": "#code-block" },
-		{ "include": "#math-block" },
-		{ "include": "#heading" },
-		{ "include": "#container" },
-		{ "include": "#block-marker" },
-		{ "include": "#inline" }
-	],
-	"repository": {
-		"front-matter": {
-			"begin": "\\A---\\s*$",
-			"end": "^---\\s*$",
-			"beginCaptures": { "0": { "name": "punctuation.definition.tag.begin.rin" } },
-			"endCaptures": { "0": { "name": "punctuation.definition.tag.end.rin" } },
-			"name": "meta.embedded.front-matter.rin",
-			"patterns": [
-				{
-					"match": "^([A-Za-z-]+)(:)\\s*(.*)$",
-					"captures": {
-						"1": { "name": "entity.name.tag.rin" },
-						"2": { "name": "punctuation.separator.key-value.rin" },
-						"3": { "name": "string.unquoted.rin" }
-					}
-				}
-			]
-		},
-		"code-block": {
-			"begin": "^(`{3,})\\s*([\\w+#.-]*).*$",
-			"end": "^\\1`*\\s*$",
-			"beginCaptures": {
-				"1": { "name": "punctuation.definition.markdown" },
-				"2": { "name": "fenced_code.block.language" }
-			},
-			"endCaptures": { "0": { "name": "punctuation.definition.markdown" } },
-			"name": "markup.fenced_code.block.markdown",
-			"contentName": "markup.raw.block.markdown"
-		},
-		"math-block": {
-			"begin": "^\\$\\$\\s*$",
-			"end": "^(\\$\\$)\\s*(\\{#[^}\\s]+\\})?\\s*$",
-			"beginCaptures": { "0": { "name": "punctuation.definition.math.begin.rin" } },
-			"endCaptures": {
-				"1": { "name": "punctuation.definition.math.end.rin" },
-				"2": { "name": "entity.name.tag.label.rin" }
-			},
-			"name": "markup.math.block.rin",
-			"patterns": [{ "include": "#math" }]
-		},
-		"heading": {
-			"match": "^(#{1,6})\\s+(.*)$",
-			"captures": {
-				"1": { "name": "punctuation.definition.heading.markdown" },
-				"2": { "name": "entity.name.section.markdown", "patterns": [{ "include": "#inline" }] }
-			},
-			"name": "markup.heading.markdown"
-		},
-		"container": {
-			"match": "^(:::)\\s*([a-z]*)(.*)$",
-			"captures": {
-				"1": { "name": "punctuation.definition.container.rin" },
-				"2": { "name": "keyword.control.container.rin" },
-				"3": { "patterns": [{ "include": "#inline" }] }
-			}
-		},
-		"block-marker": {
-			"patterns": [
-				{ "match": "^---\\s*$", "name": "meta.separator.rin" },
-				{ "match": "^\\\\newpage\\s*$", "name": "keyword.control.newpage.rin" },
-				{ "match": "^\\s*(>)", "captures": { "1": { "name": "punctuation.definition.quote.begin.markdown" } } },
-				{
-					"match": "^\\s*([-*]|\\d+\\.)\\s+(\\[[ xX]\\]\\s)?",
-					"captures": {
-						"1": { "name": "punctuation.definition.list.begin.markdown" },
-						"2": { "name": "constant.language.task.rin" }
-					}
-				},
-				{ "match": "^(:)\\s", "captures": { "1": { "name": "punctuation.definition.caption.rin" } } },
-				{
-					"match": "^(\\[\\^[^\\]\\s]+\\])(:)",
-					"captures": {
-						"1": { "name": "entity.name.tag.label.rin" },
-						"2": { "name": "punctuation.separator.key-value.rin" }
-					}
-				},
-				{ "match": "\\|", "name": "punctuation.definition.table.rin" }
-			]
-		},
-		"inline": {
-			"patterns": [
-				{ "include": "#escape" },
-				{ "include": "#inline-code" },
-				{ "include": "#inline-math" },
-				{ "include": "#call" },
-				{ "include": "#link" },
-				{ "include": "#color" },
-				{ "include": "#attributes" },
-				{ "match": "\\[\\^[^\\]\\s]+\\]", "name": "entity.name.tag.label.rin" },
-				{
-					"match": "(\\*\\*)(?=\\S)(.+?)(?<=\\S)(\\*\\*)",
-					"captures": {
-						"1": { "name": "punctuation.definition.bold.rin" },
-						"2": { "name": "markup.bold.markdown", "patterns": [{ "include": "#inline" }] },
-						"3": { "name": "punctuation.definition.bold.rin" }
-					}
-				},
-				{
-					"match": "(\\*)(?=\\S)(.+?)(?<=\\S)(\\*)",
-					"captures": {
-						"1": { "name": "punctuation.definition.italic.rin" },
-						"2": { "name": "markup.italic.markdown", "patterns": [{ "include": "#inline" }] },
-						"3": { "name": "punctuation.definition.italic.rin" }
-					}
-				},
-				{ "match": "(~~)(?=\\S)(.+?)(?<=\\S)(~~)", "name": "markup.strikethrough.markdown" },
-				{ "match": "(==)(?=\\S)(.+?)(?<=\\S)(==)", "name": "markup.highlight.rin" },
-				{ "match": "~[^~\\s]+~|\\^[^^\\s]+\\^", "name": "markup.other.script.rin" }
-			]
-		},
-		"escape": {
-			"match": "\\\\[!-/:-@\\[-`{-~]|\\\\$",
-			"name": "constant.character.escape.rin"
-		},
-		"inline-code": {
-			"match": "(`+)(.+?)(\\1)",
-			"captures": {
-				"1": { "name": "punctuation.definition.raw.rin" },
-				"2": { "name": "markup.inline.raw.string.markdown" },
-				"3": { "name": "punctuation.definition.raw.rin" }
-			}
-		},
-		"inline-math": {
-			"begin": "\\$",
-			"end": "\\$|$",
-			"beginCaptures": { "0": { "name": "punctuation.definition.math.begin.rin" } },
-			"endCaptures": { "0": { "name": "punctuation.definition.math.end.rin" } },
-			"name": "markup.math.inline.rin",
-			"patterns": [{ "include": "#math" }]
-		},
-		"math": {
-			"patterns": [
-				{ "match": "\\\\[!-/:-@\\[-`{-~]", "name": "constant.character.escape.rin" },
-				{ "match": "\"(?:[^\"\\\\]|\\\\.)*\"", "name": "string.quoted.double.rin" },
-				{ "match": "@[A-Za-z]*", "name": "support.function.math.rin" },
-				{ "match": "\\d+(?:\\.\\d+)?", "name": "constant.numeric.rin" },
-				{ "match": "<=>|<->|->|<-|=>|<=|>=|!=|[-+*/^_=<>|:!']", "name": "keyword.operator.math.rin" }
-			]
-		},
-		"call": {
-			"begin": "(@(?:ref|cite|references|source|img|chart|bar|line|pie|end|person|org|format))(\\()",
-			"end": "\\)",
-			"beginCaptures": {
-				"1": { "name": "entity.name.function.rin" },
-				"2": { "name": "punctuation.definition.arguments.begin.rin" }
-			},
-			"endCaptures": { "0": { "name": "punctuation.definition.arguments.end.rin" } },
-			"patterns": [
-				{ "match": "\"(?:[^\"\\\\]|\\\\.)*\"", "name": "string.quoted.double.rin" },
-				{ "match": "\\b([a-z-]+)(=)", "captures": { "1": { "name": "variable.parameter.rin" }, "2": { "name": "keyword.operator.assignment.rin" } } },
-				{ "match": "\\b\\d+\\b", "name": "constant.numeric.rin" },
-				{ "include": "#call" }
-			]
-		},
-		"link": {
-			"patterns": [
-				{
-					"match": "(\\[)([^\\]]*)(\\]\\()([^)\\s]*)(\\s+\"[^\"]*\")?(\\))",
-					"captures": {
-						"1": { "name": "punctuation.definition.link.rin" },
-						"2": { "name": "string.other.link.title.markdown" },
-						"3": { "name": "punctuation.definition.link.rin" },
-						"4": { "name": "markup.underline.link.markdown" },
-						"5": { "name": "string.quoted.double.rin" },
-						"6": { "name": "punctuation.definition.link.rin" }
-					}
-				},
-				{ "match": "<(?:https?://[^>\\s]+|[^@>\\s]+@[^>\\s]+)>", "name": "markup.underline.link.markdown" }
-			]
-		},
-		"color": {
-			"match": "\\{(?:bg:)?(?:[A-Za-z]+|#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?)\\}|\\{/\\}",
-			"name": "constant.other.color.rin"
-		},
-		"attributes": {
-			"match": "\\{(?:#|[a-z]+=)[^}]*\\}",
-			"name": "entity.name.tag.label.rin"
-		}
-	}
+  "name": "rin",
+  "scopeName": "text.rin",
+  "comment": "Rin is a Markdown dialect: what it shares with Markdown takes Markdown’s scopes, which themes color; what is Rin’s own takes .rin scopes.",
+  "fileTypes": ["rin"],
+  "patterns": [
+    { "include": "#front-matter" },
+    { "include": "#code-block" },
+    { "include": "#math-block" },
+    { "include": "#heading" },
+    { "include": "#container" },
+    { "include": "#block-marker" },
+    { "include": "#inline" }
+  ],
+  "repository": {
+    "front-matter": {
+      "begin": "\\A---\\s*$",
+      "end": "^---\\s*$",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.tag.begin.rin" }
+      },
+      "endCaptures": { "0": { "name": "punctuation.definition.tag.end.rin" } },
+      "name": "meta.embedded.front-matter.rin",
+      "patterns": [
+        {
+          "match": "^([A-Za-z-]+)(:)\\s*(.*)$",
+          "captures": {
+            "1": { "name": "entity.name.tag.rin" },
+            "2": { "name": "punctuation.separator.key-value.rin" },
+            "3": { "name": "string.unquoted.rin" }
+          }
+        }
+      ]
+    },
+    "code-block": {
+      "begin": "^(@code)(\\()\\s*([\\w:.-]*)\\s*(\\))",
+      "end": "^(@end)(\\()code(\\))",
+      "beginCaptures": {
+        "1": { "name": "entity.name.function.rin" },
+        "2": { "name": "punctuation.definition.arguments.begin.rin" },
+        "3": { "name": "fenced_code.block.language" },
+        "4": { "name": "punctuation.definition.arguments.end.rin" }
+      },
+      "endCaptures": {
+        "1": { "name": "entity.name.function.rin" },
+        "2": { "name": "punctuation.definition.arguments.begin.rin" },
+        "3": { "name": "punctuation.definition.arguments.end.rin" }
+      },
+      "name": "markup.fenced_code.block.markdown",
+      "contentName": "markup.raw.block.markdown"
+    },
+    "math-block": {
+      "begin": "^\\$\\$\\s*$",
+      "end": "^(\\$\\$)\\s*(\\{#[^}\\s]+\\})?\\s*$",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.math.begin.rin" }
+      },
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.math.end.rin" },
+        "2": { "name": "entity.name.tag.label.rin" }
+      },
+      "name": "markup.math.block.rin",
+      "patterns": [{ "include": "#math" }]
+    },
+    "heading": {
+      "match": "^(#{1,6})\\s+(.*)$",
+      "captures": {
+        "1": { "name": "punctuation.definition.heading.markdown" },
+        "2": {
+          "name": "entity.name.section.markdown",
+          "patterns": [{ "include": "#inline" }]
+        }
+      },
+      "name": "markup.heading.markdown"
+    },
+    "container": {
+      "match": "^(:::)\\s*([a-z]*)(.*)$",
+      "captures": {
+        "1": { "name": "punctuation.definition.container.rin" },
+        "2": { "name": "keyword.control.container.rin" },
+        "3": { "patterns": [{ "include": "#inline" }] }
+      }
+    },
+    "block-marker": {
+      "patterns": [
+        { "match": "^---\\s*$", "name": "meta.separator.rin" },
+        { "match": "^\\\\newpage\\s*$", "name": "keyword.control.newpage.rin" },
+        {
+          "match": "^\\s*(>)",
+          "captures": {
+            "1": { "name": "punctuation.definition.quote.begin.markdown" }
+          }
+        },
+        {
+          "match": "^\\s*([-*]|\\d+\\.)\\s+(\\[[ xX]\\]\\s)?",
+          "captures": {
+            "1": { "name": "punctuation.definition.list.begin.markdown" },
+            "2": { "name": "constant.language.task.rin" }
+          }
+        },
+        {
+          "match": "^(:)\\s",
+          "captures": { "1": { "name": "punctuation.definition.caption.rin" } }
+        },
+        {
+          "match": "^(\\[\\^[^\\]\\s]+\\])(:)",
+          "captures": {
+            "1": { "name": "entity.name.tag.label.rin" },
+            "2": { "name": "punctuation.separator.key-value.rin" }
+          }
+        },
+        { "match": "\\|", "name": "punctuation.definition.table.rin" }
+      ]
+    },
+    "inline": {
+      "patterns": [
+        { "include": "#escape" },
+        { "include": "#inline-code" },
+        { "include": "#inline-math" },
+        { "include": "#call" },
+        { "include": "#link" },
+        { "include": "#color" },
+        { "include": "#attributes" },
+        { "match": "\\[\\^[^\\]\\s]+\\]", "name": "entity.name.tag.label.rin" },
+        {
+          "match": "(\\*\\*)(?=\\S)(.+?)(?<=\\S)(\\*\\*)",
+          "captures": {
+            "1": { "name": "punctuation.definition.bold.rin" },
+            "2": {
+              "name": "markup.bold.markdown",
+              "patterns": [{ "include": "#inline" }]
+            },
+            "3": { "name": "punctuation.definition.bold.rin" }
+          }
+        },
+        {
+          "match": "(\\*)(?=\\S)(.+?)(?<=\\S)(\\*)",
+          "captures": {
+            "1": { "name": "punctuation.definition.italic.rin" },
+            "2": {
+              "name": "markup.italic.markdown",
+              "patterns": [{ "include": "#inline" }]
+            },
+            "3": { "name": "punctuation.definition.italic.rin" }
+          }
+        },
+        {
+          "match": "(~~)(?=\\S)(.+?)(?<=\\S)(~~)",
+          "name": "markup.strikethrough.markdown"
+        },
+        {
+          "match": "(==)(?=\\S)(.+?)(?<=\\S)(==)",
+          "name": "markup.highlight.rin"
+        },
+        {
+          "match": "~[^~\\s]+~|\\^[^^\\s]+\\^",
+          "name": "markup.other.script.rin"
+        }
+      ]
+    },
+    "escape": {
+      "match": "\\\\[!-/:-@\\[-`{-~]|\\\\$",
+      "name": "constant.character.escape.rin"
+    },
+    "inline-code": {
+      "match": "(`+)(.+?)(\\1)",
+      "captures": {
+        "1": { "name": "punctuation.definition.raw.rin" },
+        "2": { "name": "markup.inline.raw.string.markdown" },
+        "3": { "name": "punctuation.definition.raw.rin" }
+      }
+    },
+    "inline-math": {
+      "begin": "\\$",
+      "end": "\\$|$",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.math.begin.rin" }
+      },
+      "endCaptures": { "0": { "name": "punctuation.definition.math.end.rin" } },
+      "name": "markup.math.inline.rin",
+      "patterns": [{ "include": "#math" }]
+    },
+    "math": {
+      "patterns": [
+        {
+          "match": "\\\\[!-/:-@\\[-`{-~]",
+          "name": "constant.character.escape.rin"
+        },
+        {
+          "match": "\"(?:[^\"\\\\]|\\\\.)*\"",
+          "name": "string.quoted.double.rin"
+        },
+        { "match": "@[A-Za-z]*", "name": "support.function.math.rin" },
+        { "match": "\\d+(?:\\.\\d+)?", "name": "constant.numeric.rin" },
+        {
+          "match": "<=>|<->|->|<-|=>|<=|>=|!=|[-+*/^_=<>|:!']",
+          "name": "keyword.operator.math.rin"
+        }
+      ]
+    },
+    "call": {
+      "begin": "(@(?:ref|cite|references|source|img|chart|bar|line|pie|end|person|org|format))(\\()",
+      "end": "\\)",
+      "beginCaptures": {
+        "1": { "name": "entity.name.function.rin" },
+        "2": { "name": "punctuation.definition.arguments.begin.rin" }
+      },
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.arguments.end.rin" }
+      },
+      "patterns": [
+        {
+          "match": "\"(?:[^\"\\\\]|\\\\.)*\"",
+          "name": "string.quoted.double.rin"
+        },
+        {
+          "match": "\\b([a-z-]+)(=)",
+          "captures": {
+            "1": { "name": "variable.parameter.rin" },
+            "2": { "name": "keyword.operator.assignment.rin" }
+          }
+        },
+        { "match": "\\b\\d+\\b", "name": "constant.numeric.rin" },
+        { "include": "#call" }
+      ]
+    },
+    "link": {
+      "patterns": [
+        {
+          "match": "(\\[)([^\\]]*)(\\]\\()([^)\\s]*)(\\s+\"[^\"]*\")?(\\))",
+          "captures": {
+            "1": { "name": "punctuation.definition.link.rin" },
+            "2": { "name": "string.other.link.title.markdown" },
+            "3": { "name": "punctuation.definition.link.rin" },
+            "4": { "name": "markup.underline.link.markdown" },
+            "5": { "name": "string.quoted.double.rin" },
+            "6": { "name": "punctuation.definition.link.rin" }
+          }
+        },
+        {
+          "match": "<(?:https?://[^>\\s]+|[^@>\\s]+@[^>\\s]+)>",
+          "name": "markup.underline.link.markdown"
+        }
+      ]
+    },
+    "color": {
+      "match": "\\{(?:bg:)?(?:[A-Za-z]+|#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?)\\}|\\{/\\}",
+      "name": "constant.other.color.rin"
+    },
+    "attributes": {
+      "match": "\\{(?:#|[a-z]+=)[^}]*\\}",
+      "name": "entity.name.tag.label.rin"
+    }
+  }
 }

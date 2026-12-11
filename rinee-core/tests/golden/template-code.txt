@@ -1,8 +1,8 @@
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-view @0..8: <div class="b code on" spellcheck="false"><span class="mk" data-o="0">```
-</span><span class="mk" data-o="4">
-```</span></div>
+view @0..19: <div class="b code on" spellcheck="false"><span class="mk" data-o="0">@code()
+</span><span class="mk" data-o="8">
+@end(code)</span></div>
 pdf Document {
     title: None,
     subtitle: None,

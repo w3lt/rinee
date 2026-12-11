@@ -74,11 +74,13 @@ pub enum BlockKind {
     /// `@chart("data.csv", …) {#label}`, its series, `@end(chart)`: a
     /// chart of a CSV file's data, as a numbered figure.
     Chart(Chart),
-    /// ```` ```lang ```` … ```` ``` ````, or with `~~~`.
+    /// `@code(lang)`, or `@code()` for plain text, its lines, `@end(code)`.
     CodeBlock {
+        /// Empty for plain text.
         lang: String,
         code: String,
-        /// Source range of the code lines (without fences).
+        /// Source range of the code lines (without `@code(…)` and
+        /// `@end(code)`).
         code_span: Span,
     },
     /// `@math() {#label}`, the formula's lines, `@end(math)`.

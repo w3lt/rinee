@@ -49,7 +49,7 @@ As you type, rinee suggests what can come next. **↑** and **↓** pick one, an
 | `[text](` | the documents in this one's folder and below |
 | `@img("` | the pictures in this one's folder and below |
 | `,` in an `@img(…)` | the image's `caption`, `width` and `height` not yet given |
-| ```` ``` ```` and a few letters | the languages rinee highlights |
+| `@code(` and a few letters | the languages rinee highlights |
 | `:` and a few letters, as in `:tada` | emoji, by their GitHub shortcode; Enter puts the emoji itself in the text |
 
 ## Selecting

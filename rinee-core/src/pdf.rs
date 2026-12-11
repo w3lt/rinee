@@ -980,7 +980,7 @@ mod tests {
 
     #[test]
     fn a_character_no_font_has_is_a_warning_where_it_first_is() {
-        let src = "---\ntitle: Crabs\n---\n\nA `🦀` crab, $\"ب\"$ and 🦀.\n\n```\nب 🦀\n```\n";
+        let src = "---\ntitle: Crabs\n---\n\nA `🦀` crab, $\"ب\"$ and 🦀.\n\n@code()\nب 🦀\n@end(code)\n";
         let ok = to_pdf(&rinc::analyze(src)).unwrap();
         let places: Vec<(&str, String)> =
             ok.warnings.iter().map(|d| (&src[d.span.clone()], d.message.clone())).collect();
