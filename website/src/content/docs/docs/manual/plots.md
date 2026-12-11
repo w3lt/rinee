@@ -40,9 +40,10 @@ Numbers are written without quotes, with `.` for the decimal point and a
 than `ymax`.
 
 The x axis runs exactly from `xmin` to `xmax`. Without `ymin` and `ymax`,
-the y axis runs from the least to the greatest value sampled, rounded out
-to its ticks; with them, exactly from one to the other. Neither axis is
-made to include 0.
+the y axis runs from the least to the greatest value of the functions at
+257 evenly spaced x, but those beside an asymptote, rounded out to its
+ticks; with them, exactly from one to the other. Neither axis is made to
+include 0.
 
 `width`, `height` and the label are as for a [chart](../charts/#the-chart).
 
@@ -98,11 +99,13 @@ among the samples, so:
   be drawn as a steep line;
 - a gap narrower than the samples' spacing may be drawn across;
 - a spike between two samples may be missed, or cut short;
-- a curve steep enough may be broken where it is continuous.
+- a curve steep enough may be broken where it is continuous;
+- what the curve does between the 257 evenly spaced x may run past the
+  automatic y range, and be cut off.
 
 A narrower range of x, `xmin` to `xmax`, resolves more. Values near an
 asymptote can make the automatic y range tall: give `ymin` and `ymax` to
-show less.
+show less, or more.
 
 ## In the editor
 
