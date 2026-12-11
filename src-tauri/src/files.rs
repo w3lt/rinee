@@ -2,7 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
@@ -28,32 +28,44 @@ pub fn not_a_document(path: &Path) -> Option<String> {
 }
 
 /// Reads a document: UTF-8 text, its line endings made `\n` and a byte
-/// order mark dropped, as rinc reads Rin.
+/// order mark dropped, as rinc reads Rin. It is opened from its folder, and
+/// only if a file: one swapped for a FIFO is not waited on.
 pub fn read_document(path: &Path) -> Result<String, String> {
     if let Some(e) = not_a_document(path) {
         return Err(e);
     }
     let target = linked_document(path)?;
-    let size = fs::metadata(target.as_deref().unwrap_or(path))
-        .map_err(|e| format!("Cannot open {}: {e}", path.display()))?
-        .len();
-    if size > MAX_DOCUMENT_BYTES {
+    let cannot = |e: std::io::Error| format!("Cannot open {}: {e}", path.display());
+    let (folder, name) = in_folder(target.as_deref().unwrap_or(path)).map_err(cannot)?;
+    let file = folder.file(name, false).map_err(cannot)?;
+    let too_large = |size: u64| {
         let mb = |n: u64| n.div_ceil(1024 * 1024);
-        return Err(format!(
+        format!(
             "{} is too large to open ({} MB; rinee opens documents up to {} MB).",
             path.display(),
             mb(size),
             mb(MAX_DOCUMENT_BYTES)
-        ));
+        )
+    };
+    let size = file.metadata().map_err(cannot)?.len();
+    if size > MAX_DOCUMENT_BYTES {
+        return Err(too_large(size));
     }
-    let bytes =
-        fs::read(target.as_deref().unwrap_or(path)).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+    // No further than the limit, should it grow since.
+    let bytes = read_at_most(file, MAX_DOCUMENT_BYTES).map_err(cannot)?.ok_or_else(|| too_large(size))?;
     let text = String::from_utf8(bytes)
         .ok()
         .filter(|t| !t.contains('\0'))
         .ok_or_else(|| format!("{} is not UTF-8 text", path.display()))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+/// The folder of the file at `path`, opened, and the file's name in it.
+fn in_folder(path: &Path) -> std::io::Result<(Dir, &OsStr)> {
+    let name = path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    Ok((Dir::open(folder)?, name))
 }
 
 /// The folders and the documents in `dir`, each by name as people sort
@@ -189,13 +201,14 @@ pub fn each_file_under(
 /// "Untitled 2.rin", "Untitled 3.rin", … not taken; returns its path.
 /// Never writes over a file.
 pub fn create_document(dir: &Path) -> Result<PathBuf, String> {
+    let cannot = |e: std::io::Error| format!("Cannot create a document in {}: {e}", dir.display());
+    let folder = Dir::open(dir).map_err(cannot)?;
     for n in 1..1000 {
         let name = if n == 1 { "Untitled.rin".to_owned() } else { format!("Untitled {n}.rin") };
-        let path = dir.join(name);
-        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(_) => return Ok(path),
+        match folder.create_new(name.as_ref()) {
+            Ok(_) => return Ok(dir.join(name)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("Cannot create a document in {}: {e}", dir.display())),
+            Err(e) => return Err(cannot(e)),
         }
     }
     Err(format!("{} has too many untitled documents.", dir.display()))
@@ -255,170 +268,18 @@ fn linked_document(path: &Path) -> Result<Option<PathBuf>, String> {
 
 /// Writes a file atomically: a crash mid-write never leaves it truncated.
 /// A file made read-only is left alone, and one replaced keeps its
-/// permissions. A symbolic link in its place is replaced, not written
+/// permissions (on Windows, its access list, and what else `ReplaceFileW`
+/// kept of it). A symbolic link in its place is replaced, not written
 /// through, so a link planted where a file is exported can't redirect it.
+/// Every step is taken from the handle of its folder (see
+/// [`Dir::write_atomic`]): a folder above it swapped since does not move it.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let name = path.file_name().ok_or("Invalid file name")?.to_string_lossy();
-    let old = fs::symlink_metadata(path).ok().filter(|m| !m.file_type().is_symlink());
-    if old.as_ref().is_some_and(|m| m.permissions().readonly()) {
-        return Err(format!("Cannot save {}: the file is read-only. Save As saves a copy.", path.display()));
-    }
-    // A writable file in a folder that isn't (no room for the temporary
-    // copy) is written in place, as other editors do.
-    let in_place = |old: &fs::Metadata| -> std::io::Result<()> {
-        let mut f = open_in_place(path, old)?;
-        f.set_len(0)?;
-        f.write_all(bytes)?;
-        f.sync_all()
-    };
-    let mut tmp = None;
-    let result = (|| {
-        let (made, mut f) = match (new_beside(path, &name, old.is_some()), &old) {
-            (Err(e), Some(old)) if e.kind() == std::io::ErrorKind::PermissionDenied => return in_place(old),
-            (made, _) => made?,
-        };
-        let made = tmp.insert(made);
-        if let Some(old) = &old {
-            fs::set_permissions(&*made, old.permissions())?;
-        }
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        drop(f);
-        match old {
-            Some(_) => replace(made, path),
-            None => fs::rename(&*made, path),
-        }
-    })();
-    result.map_err(|e| {
-        if let Some(tmp) = &tmp {
-            let _ = fs::remove_file(tmp);
-        }
-        format!("Cannot save {}: {e}", path.display())
+    path.file_name().ok_or("Invalid file name")?;
+    let saved = in_folder(path).and_then(|(folder, name)| folder.write_atomic(name, bytes));
+    saved.map_err(|e| match crate::beneath::is_read_only(&e) {
+        true => format!("Cannot save {}: the file is read-only. Save As saves a copy.", path.display()),
+        false => format!("Cannot save {}: {e}", path.display()),
     })
-}
-
-/// Puts the file `new` in the place of the file at `path`. On Windows, it
-/// takes that file's access control list, which a rename would leave for
-/// the one the folder hands down, so a document only its owner could read
-/// stays so. The old file is kept beside it until `new` has taken its
-/// place, so a replace that fails midway puts it back, and never leaves
-/// the place empty for a rename to fill with another list.
-#[cfg(windows)]
-fn replace(new: &Path, path: &Path) -> std::io::Result<()> {
-    use std::ffi::c_void;
-    use std::os::windows::ffi::OsStrExt;
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn ReplaceFileW(
-            replaced: *const u16,
-            replacement: *const u16,
-            backup: *const u16,
-            flags: u32,
-            exclude: *mut c_void,
-            reserved: *mut c_void,
-        ) -> i32;
-    }
-    // Named after `new`, whose name was free and can't be foreseen.
-    let mut backup = new.as_os_str().to_owned();
-    backup.push("-old");
-    let backup = PathBuf::from(backup);
-    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
-    let (replaced, replacement, kept) = (wide(path), wide(new), wide(&backup));
-    // SAFETY: the three names are NUL-terminated and outlive the call, which
-    // is given null reserved pointers.
-    let done = unsafe {
-        ReplaceFileW(
-            replaced.as_ptr(),
-            replacement.as_ptr(),
-            kept.as_ptr(),
-            0,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    if done != 0 {
-        let _ = fs::remove_file(&backup);
-        return Ok(());
-    }
-    let e = std::io::Error::last_os_error();
-    // ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the old file is the backup now, and
-    // `new` couldn't take its place. It is put back, over nothing that may
-    // have been put there since (a link fails if its name is taken).
-    if e.raw_os_error() == Some(1177) {
-        match fs::hard_link(&backup, path) {
-            Ok(()) => _ = fs::remove_file(&backup),
-            Err(r) => return Err(std::io::Error::other(format!("{e}; the file is now {}: {r}", backup.display()))),
-        }
-    }
-    Err(e)
-}
-
-/// Puts the file `new` in the place of the file at `path`.
-#[cfg(not(windows))]
-fn replace(new: &Path, path: &Path) -> std::io::Result<()> {
-    fs::rename(new, path)
-}
-
-/// Opens the file at `path`, which `old` describes, to write it in place:
-/// an error if something else is there now, such as a symbolic link put
-/// in its place since, so that nothing is written through one.
-fn open_in_place(path: &Path, old: &fs::Metadata) -> std::io::Result<fs::File> {
-    open_as_found(fs::OpenOptions::new().write(true), path, old)?
-        .ok_or_else(|| std::io::Error::other("the file was replaced while being saved"))
-}
-
-/// Opens the file at `path`, which `found` describes, with `options`:
-/// `None` if something else is there now, such as a symbolic link put in
-/// its place since, so that nothing is read or written through one.
-fn open_as_found(
-    options: &mut fs::OpenOptions,
-    path: &Path,
-    found: &fs::Metadata,
-) -> std::io::Result<Option<fs::File>> {
-    // FILE_FLAG_OPEN_REPARSE_POINT: a link is opened itself, not followed.
-    #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::custom_flags(options, 0x0020_0000);
-    let f = options.open(path)?;
-    let now = f.metadata()?;
-    #[cfg(unix)]
-    let same = {
-        use std::os::unix::fs::MetadataExt;
-        (now.dev(), now.ino()) == (found.dev(), found.ino())
-    };
-    #[cfg(not(unix))]
-    let same = found.is_file() && now.is_file();
-    Ok(same.then_some(f))
-}
-
-/// A new, hidden file beside `path`, whose name is `name`, for its next
-/// contents. Its name can't be foreseen, and it must not exist yet, so
-/// nothing put there before, such as a link to another file, is written
-/// through. One `replacing` a file is made readable by its owner alone,
-/// until it takes that file's permissions, so nobody can open it who
-/// couldn't open the file.
-fn new_beside(path: &Path, name: &str, replacing: bool) -> std::io::Result<(PathBuf, fs::File)> {
-    use std::hash::{BuildHasher, Hasher};
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    if replacing {
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    }
-    #[cfg(not(unix))]
-    let _ = replacing;
-    let mut taken = None;
-    for attempt in 0..16u32 {
-        // Seeded at random for each process, and differently each time.
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_u32(attempt);
-        let tmp = path.with_file_name(format!(".{name}.{:016x}.rinee-tmp", h.finish()));
-        match options.open(&tmp) {
-            Ok(f) => return Ok((tmp, f)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => taken = Some(e),
-            Err(e) => return Err(e),
-        }
-    }
-    Err(taken.unwrap_or_else(|| std::io::ErrorKind::AlreadyExists.into()))
 }
 
 /// The folder relative paths in a document resolve against.
@@ -1015,6 +876,37 @@ mod tests {
         fs::remove_dir_all(d).ok();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_named_as_a_document_is_not_waited_on() {
+        use crate::beneath::tests::{mkfifo, within};
+        let d = temp_dir("read-fifo");
+        let fifo = d.join("x.rin");
+        mkfifo(&fifo);
+        let at = fifo.clone();
+        let err = within(&fifo, move || read_document(&at)).unwrap_err();
+        assert!(err.ends_with("x.rin: not a file"), "{err}");
+        // Nor through a link to it.
+        std::os::unix::fs::symlink("x.rin", d.join("y.rin")).unwrap();
+        let at = d.join("y.rin");
+        assert!(within(&fifo, move || read_document(&at)).is_err());
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_document_in_a_linked_folder_is_read_and_written() {
+        let d = temp_dir("linked-folder");
+        fs::create_dir_all(d.join("real")).unwrap();
+        std::os::unix::fs::symlink("real", d.join("home")).unwrap();
+        let p = d.join("home/a.rin");
+        fs::write(&p, "old").unwrap();
+        assert_eq!(read_document(&p).unwrap(), "old");
+        write_document(&p, b"new").unwrap();
+        assert_eq!(fs::read_to_string(d.join("real/a.rin")).unwrap(), "new");
+        fs::remove_dir_all(d).ok();
+    }
+
     #[test]
     fn atomic_write_replaces_contents() {
         let d = temp_dir("write");
@@ -1104,25 +996,6 @@ mod tests {
         fs::remove_dir_all(d).ok();
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn a_file_written_in_place_is_not_written_through_a_link_put_there() {
-        let d = temp_dir("in-place-link");
-        let p = d.join("a.rin");
-        fs::write(&p, "old").unwrap();
-        let old = fs::symlink_metadata(&p).unwrap();
-        assert!(open_in_place(&p, &old).is_ok());
-        // Swapped for a link once it was looked at.
-        let other = d.join("other");
-        fs::write(&other, "keep").unwrap();
-        fs::remove_file(&p).unwrap();
-        std::os::unix::fs::symlink("other", &p).unwrap();
-        let err = open_in_place(&p, &old).unwrap_err();
-        assert_eq!(err.to_string(), "the file was replaced while being saved");
-        assert_eq!(fs::read_to_string(&other).unwrap(), "keep");
-        fs::remove_dir_all(d).ok();
-    }
-
     #[cfg(windows)]
     #[test]
     fn atomic_write_keeps_a_files_access_list() {
@@ -1176,9 +1049,6 @@ mod tests {
         let p = d.join("private.rin");
         fs::write(&p, "old").unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
-        let (tmp, _) = new_beside(&p, "private.rin", true).unwrap();
-        assert_eq!(fs::metadata(&tmp).unwrap().permissions().mode() & 0o777, 0o600);
-        fs::remove_file(tmp).unwrap();
         write_atomic(&p, b"new").unwrap();
         assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(fs::read_to_string(&p).unwrap(), "new");
@@ -1285,24 +1155,6 @@ mod tests {
         }
         // A device opened where a file was found is not read.
         assert!(read_at_most(fs::File::open("/dev/zero").unwrap(), 16).is_err());
-        fs::remove_dir_all(d).ok();
-        fs::remove_dir_all(outside).ok();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_file_swapped_for_a_link_once_found_is_not_read_through_it() {
-        let d = temp_dir("read-swapped");
-        let outside = temp_dir("read-swapped-outside");
-        fs::write(outside.join("secret.csv"), "a\n1\n").unwrap();
-        let p = d.join("s.csv");
-        fs::write(&p, "a\n2\n").unwrap();
-        let found = fs::symlink_metadata(&p).unwrap();
-        assert!(open_as_found(fs::OpenOptions::new().read(true), &p, &found).unwrap().is_some());
-        // Swapped for a link out of the folder once it was found.
-        fs::remove_file(&p).unwrap();
-        std::os::unix::fs::symlink(outside.join("secret.csv"), &p).unwrap();
-        assert!(open_as_found(fs::OpenOptions::new().read(true), &p, &found).unwrap().is_none());
         fs::remove_dir_all(d).ok();
         fs::remove_dir_all(outside).ok();
     }
