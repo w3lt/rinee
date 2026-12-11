@@ -620,16 +620,16 @@ try {
     await expectEq("document.querySelectorAll('.completion').length", 0);
   }, linkDoc + "[the plan](#next-steps‸)");
 
-  await test("a code fence suggests languages; a known one lets Enter start the code", "Code:\n\n‸", async () => {
-    await type("```merm");
+  await test("@code( suggests languages; one taken lets Enter start the code", "Code:\n\n‸", async () => {
+    await type("@code(merm");
     await sleep(30);
     await expectEq("document.querySelector('.completion li')?.textContent", "mermaidMermaid");
     await key("Enter");
     await key("Enter");
-    await type("```py");
+    await type("@code(py");
     await sleep(30);
     await expectEq("document.querySelectorAll('.completion').length", 0);
-  }, "Code:\n\n```mermaid\n```py‸\n```");
+  }, "Code:\n\n@code(mermaid)\n@code(py‸)\n@end(code)");
 
   await test("typing :shortcode suggests emoji, Enter takes one", "Done ‸", async () => {
     await type(":tad");

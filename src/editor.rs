@@ -1521,7 +1521,7 @@ impl Editor {
     }
 
     /// Rinee's own completion, where Rin has none: an address's path, a
-    /// code fence's language, an emoji's shortcode. Nothing once what is
+    /// code block's language, an emoji's shortcode. Nothing once what is
     /// typed is complete.
     fn own_completion(&self, st: &State) -> Option<(std::ops::Range<usize>, Vec<Offer>)> {
         let (text, caret) = (st.text(), st.selection().head);
@@ -1556,10 +1556,18 @@ impl Editor {
                 Some((range, suggest(&text[r], &others, dir).into_iter().map(offer).collect()))
             })
             .or_else(|| {
-                let r = edit::fence_language_prefix(st.analysis(), caret)?;
+                let r = edit::code_language_prefix(st.analysis(), caret)?;
+                // A language taken steps over the `)` after it: Enter there
+                // starts the code.
+                let past = usize::from(text[r.end..].starts_with(')'));
+                let offer = |item| {
+                    let mut o = Offer::plain(item);
+                    o.caret += past;
+                    o
+                };
                 Some((
                     r.clone(),
-                    rinee_core::highlight::language_suggestions(&text[r]).into_iter().map(Offer::plain).collect(),
+                    rinee_core::highlight::language_suggestions(&text[r]).into_iter().map(offer).collect(),
                 ))
             })
             .or_else(|| {

@@ -86,6 +86,9 @@ fn block_commands_at_a_line_start_and_sources_only_first() {
     assert_eq!(offered("Text\n\n@‸").unwrap(), ["@ref", "@cite", "@img", "@chart", "@code", "@references"]);
     assert_eq!(accept("@im‸", "@img"), "@img(‸)");
     assert_eq!(accept("@co‸", "@code"), "@code(‸)");
+    // A code block's language is the editor's to complete.
+    assert_eq!(offered("@code(ru‸)"), None);
+    assert_eq!(offered("@code(‸"), None);
     // On the line after text, in its paragraph, a source isn't first.
     assert_eq!(offered("Text\n@s‸").unwrap(), ["@references"]);
     // Not after other text on the line.

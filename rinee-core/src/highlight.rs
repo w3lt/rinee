@@ -339,8 +339,7 @@ const LANGUAGES: &[(&str, &str)] = &[
 ];
 
 /// Languages for a code block whose name starts `typed` (or whose name
-/// holds it), as `(name, what it is)`; none once `typed` names one, so
-/// Enter after it starts the code.
+/// holds it), as `(name, what it is)`; none once `typed` names one.
 pub fn language_suggestions(typed: &str) -> Vec<(String, String)> {
     let t = typed.to_lowercase();
     if t.is_empty() || known(&t) {

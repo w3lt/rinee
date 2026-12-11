@@ -1368,20 +1368,25 @@ pub fn kill_line(st: &State) -> (Edit, String) {
     (buf.edit(st), killed)
 }
 
-/// The language being named after a code fence that ends at `caret`, at
-/// the end of its line: letters typed so far. A fence is three or more
-/// backticks starting a line, outside what is taken as written.
-pub fn fence_language_prefix(a: &rinc::Analysis, caret: usize) -> Option<Range<usize>> {
+/// The language being named in the `@code(…)` opening a code block, as
+/// far as `caret`, which ends it: what is typed of it so far.
+pub fn code_language_prefix(a: &rinc::Analysis, caret: usize) -> Option<Range<usize>> {
+    use rinc::commands::{Syntax, line_command};
+    use rinc::inline::is_label_byte;
     let src = a.text();
-    let ls = line_start(src, caret);
-    if !src[caret..line_end(src, caret)].trim().is_empty() || in_literal(a, caret) {
+    let args = &a.scopes()[a.scope_at(caret)];
+    if args.kind != rinc::scope::ScopeKind::BlockArguments {
         return None;
     }
-    let line = &src[ls..caret];
-    let n = line.bytes().take_while(|&c| c == b'`').count();
-    let typed = &line[n..];
-    (n >= 3 && !typed.is_empty() && typed.chars().all(|c| c.is_ascii_alphanumeric() || "+#-".contains(c)))
-        .then(|| caret - typed.len()..caret)
+    let ls = line_start(src, args.open.start);
+    let command = line_command(&src[ls..]).filter(|c| c.syntax == Syntax::Language)?;
+    let typed = args.content.start..caret;
+    let ends = !src[caret..].bytes().next().is_some_and(is_label_byte);
+    (args.open.start == ls + 1 + command.name.len()
+        && !typed.is_empty()
+        && ends
+        && src[typed.clone()].bytes().all(is_label_byte))
+    .then_some(typed)
 }
 
 /// Whether `caret` is in code, math or the front matter: text taken as
@@ -2010,23 +2015,33 @@ mod tests {
     }
 
     #[test]
-    fn languages_after_fences() {
+    fn languages_in_code_openers() {
         let at = |s: &str| {
             let caret = s.find('‸').unwrap();
             let src = s.replace('‸', "");
-            fence_language_prefix(&rinc::analyze(src.as_str()), caret).map(|r| src[r].to_owned())
+            code_language_prefix(&rinc::analyze(src.as_str()), caret).map(|r| src[r].to_owned())
         };
-        assert_eq!(at("```ru‸").as_deref(), Some("ru"));
-        assert_eq!(at("text\n````c+‸\nmore").as_deref(), Some("c+"));
-        // Only where rinc reads a fence: not indented, not `~~~`, not in
-        // a code block.
-        assert_eq!(at("text\n  ```c+‸\nmore"), None);
-        assert_eq!(at("~~~c‸"), None);
-        assert_eq!(at("```\n```ru‸\n```"), None);
-        assert_eq!(at("```‸"), None);
-        assert_eq!(at("```ru‸st"), None);
-        assert_eq!(at("``ru‸"), None);
-        assert_eq!(at("a ```ru‸"), None);
+        assert_eq!(at("@code(ru‸)").as_deref(), Some("ru"));
+        assert_eq!(at("@code(ru‸").as_deref(), Some("ru"));
+        assert_eq!(
+            at("text
+
+::: note
+@code(c‸)
+x
+@end(code)
+:::")
+            .as_deref(),
+            Some("c")
+        );
+        // Only a code block's language, to its end, as typed.
+        assert_eq!(at("@code(‸)"), None);
+        assert_eq!(at("@code(ru‸st)"), None);
+        assert_eq!(at("@code(rust, p‸)"), None);
+        assert_eq!(at("@code(\"ru‸\")"), None);
+        assert_eq!(at("@chart(ru‸)"), None);
+        assert_eq!(at("@code()\n@code(ru‸)\n@end(code)"), None);
+        assert_eq!(at("text @code(ru‸)"), None);
     }
 
     #[test]
