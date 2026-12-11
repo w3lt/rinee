@@ -1570,6 +1570,12 @@ try {
     await expectEq(calls("open_url"), "open_url");
   }, "- [ ] see [x‸](https://x.org/a)");
   await test("⌘Enter elsewhere does nothing", "pla‸in", () => key("Enter", { cmd: true }), "pla‸in");
+  await test("⌘Enter with a suggestion open acts, taking no suggestion", "- [ ] done ‸", async () => {
+    await type(":tad");
+    await sleep(80);
+    await expectEq("document.querySelectorAll('.completion').length", 1);
+    await key("Enter", { cmd: true });
+  }, "- [x] done :tad‸");
 
   console.log("recovery");
   await test("unsaved work is copied for recovery after a pause", "draft|", async () => {

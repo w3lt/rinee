@@ -1665,6 +1665,8 @@ impl Editor {
         match e.key().as_str() {
             "ArrowDown" => c.selected = (c.selected + 1) % n,
             "ArrowUp" => c.selected = (c.selected + n - 1) % n,
+            // ⌘Enter acts on what the caret is in instead.
+            "Enter" if e.meta_key() || e.ctrl_key() => return false,
             "Enter" | "Tab" => {
                 let i = c.selected;
                 e.prevent_default();
