@@ -57,6 +57,8 @@ pub enum Invalid {
     Anchor(usize),
     /// A `fontsize` that isn't a number from 6 to 24.
     FontSize(f32),
+    /// A plot's bound that isn't a finite number: its span.
+    Bound(Span),
     /// A scope table that breaks an invariant of [`crate::scope::check`]:
     /// the index of the first scope that does.
     Scope(usize),
@@ -125,10 +127,15 @@ impl Tree<'_> {
     /// A figure's or a chart's caption, inside its block's `span`.
     /// What a plot's spans hold, in block `span`.
     fn plot(&self, p: &crate::ast::Plot, span: &Span) -> Result<(), Invalid> {
-        let bounds = [&p.xmin, &p.xmax, &p.ymin, &p.ymax].into_iter().flatten().map(|b| &b.span);
+        let bounds = [&p.xmin, &p.xmax, &p.ymin, &p.ymax].into_iter().flatten();
+        for b in bounds.clone() {
+            if crate::args::finite(&b.value).is_none() {
+                return Err(Invalid::Bound(b.span.clone()));
+            }
+        }
         let quoted = p.xlabel.iter().chain(&p.ylabel).map(|q| &q.span);
         let sizes = p.width.iter().chain(&p.height).map(|s| &s.span);
-        for s in bounds.chain(quoted).chain(sizes) {
+        for s in bounds.map(|b| &b.span).chain(quoted).chain(sizes) {
             self.within(s, span)?;
         }
         self.caption(p.caption.as_ref(), span)?;
@@ -626,6 +633,17 @@ mod tests {
             *math = "@beta".to_owned();
         });
         assert_eq!(got, Err(Invalid::FormulaSource(want)));
+    }
+
+    #[test]
+    fn a_plots_bounds_are_finite_numbers() {
+        let mut a = analyze("@plot(xmin=-5, xmax=5)\nf(x) = x\n@end(plot)\n");
+        assert_eq!(a.validate(), Ok(()));
+        for value in ["five", "1e999", ""] {
+            let BlockKind::Plot(p) = &mut a.document.blocks[0].kind else { unreachable!() };
+            p.xmax.as_mut().unwrap().value = value.to_owned();
+            assert_eq!(a.validate(), Err(Invalid::Bound(20..21)), "{value:?}");
+        }
     }
 
     #[test]

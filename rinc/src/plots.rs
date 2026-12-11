@@ -30,9 +30,9 @@ pub const KEYS: &[(&str, &str)] = &[
 /// The most functions a plot draws.
 pub const MAX_FUNCTIONS: usize = 16;
 
-/// The least number of distinct `f64`s a plot's range holds, its ends
-/// included: about `2⁻⁴⁰` of its ends' size, for normal numbers. Within
-/// it, every tick, sample and label of an axis is distinct and exact.
+/// The fewest steps from one `f64` to the next a plot's range spans, end
+/// to end: about `2⁻⁴⁰` of its ends' size, for normal numbers. Within it,
+/// every tick, sample and label of an axis is distinct and exact.
 pub const MIN_STEPS: u64 = 1 << 12;
 
 /// How a plot is written, for help.
@@ -42,7 +42,7 @@ const USAGE: &str = "write `@plot(xmin=-5, xmax=5)`, the range of x it draws";
 const BODY: &str = "write a function a line, `f(x) = x^2`, and end the plot with `@end(plot)`";
 
 /// Whether the range from `lo` to `hi` is one a plot draws: `lo` below
-/// `hi`, with at least [`MIN_STEPS`] distinct `f64`s from one to the other.
+/// `hi`, at least [`MIN_STEPS`] steps from one `f64` to the next apart.
 pub fn wide_enough(lo: f64, hi: f64) -> bool {
     lo < hi && i128::from(ordered(hi)) - i128::from(ordered(lo)) >= i128::from(MIN_STEPS)
 }
@@ -168,7 +168,8 @@ impl Plot {
 }
 
 impl Bound {
-    /// The number it writes. A bound in the tree is finite.
+    /// The number it writes: a bound in the tree, and in an analysis that
+    /// validates, is finite.
     pub fn value(&self) -> f64 {
         crate::args::finite(&self.value).unwrap_or(0.0)
     }
