@@ -338,7 +338,9 @@ impl Dir {
     }
 
     /// Writes the file `name` atomically: a crash mid-write never leaves it
-    /// truncated. A file made read-only is left alone; one replaced keeps
+    /// truncated, but for a file in a folder that takes no new file, which
+    /// is written in place, as other editors do. A file made read-only is
+    /// left alone; one replaced keeps
     /// what `ReplaceFileW` kept of it (see [`Old`]), the new file made with
     /// its access list so it is never more open than the file was. Anything
     /// else in its place, such as a link, is replaced, never written

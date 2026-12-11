@@ -235,8 +235,9 @@ impl Dir {
     }
 
     /// Writes the file `name` atomically: a crash mid-write never leaves it
-    /// truncated. A file made read-only is left alone, and one replaced
-    /// keeps its permissions. Anything else in its place, such as a link or
+    /// truncated, but for a file in a folder that takes no new file, which
+    /// is written in place, as other editors do. A file made read-only is
+    /// left alone, and one replaced keeps its permissions. Anything else in its place, such as a link or
     /// a FIFO, is replaced, never written through or waited on. Every step
     /// is taken in this folder, from its handle.
     pub fn write_atomic(&self, name: &OsStr, bytes: &[u8]) -> io::Result<()> {

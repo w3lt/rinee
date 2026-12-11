@@ -562,7 +562,11 @@ pub(crate) mod tests {
         let at = d.clone();
         let saved = within(&fifo, move || Dir::open(&at).unwrap().write_atomic("x.rin".as_ref(), b"saved"));
         fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(saved.is_err());
+        // Refused; or, for one the folder's permissions don't bind (root),
+        // replaced all the same.
+        if saved.is_ok() {
+            assert_eq!(fs::read_to_string(&fifo).unwrap(), "saved");
+        }
         fs::remove_dir_all(d).ok();
     }
 
