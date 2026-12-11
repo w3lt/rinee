@@ -34,11 +34,10 @@ const OFF_CHORD: f64 = 1.0 / 512.0;
 /// has errors, which the document's check reports.
 pub fn lower(plot: &Plot, em: f32) -> Option<(pdf::Chart, Vec<Diagnostic>)> {
     let functions = plot.functions()?;
-    let [xmin, xmax] = [&plot.xmin, &plot.xmax].map(|b| b.as_ref().map(rinc::ast::Bound::value));
-    let x = (xmin?, xmax?);
+    let (xmin, xmax) = (plot.xmin.as_ref()?, plot.xmax.as_ref()?);
+    let x = (xmin.value(), xmax.value());
     let given = plot.ymin.as_ref().zip(plot.ymax.as_ref()).map(|(lo, hi)| (lo.value(), hi.value()));
-    let ranges_hold = |(lo, hi): (f64, f64)| wide_enough(lo, hi);
-    if functions.is_empty() || !ranges_hold(x) || given.is_some_and(|y| !ranges_hold(y)) {
+    if functions.is_empty() || !wide_enough(x.0, x.1) || given.is_some_and(|(lo, hi)| !wide_enough(lo, hi)) {
         return None;
     }
     let mut sampled: Vec<Sampled> = (0..functions.len()).map(|n| Sampled::grid(&functions, n, x)).collect();
@@ -56,8 +55,8 @@ pub fn lower(plot: &Plot, em: f32) -> Option<(pdf::Chart, Vec<Diagnostic>)> {
         s.refine(&functions, y);
         let name = d.span.start..d.span.start + 1;
         let defined: Vec<f64> = s.samples.iter().filter_map(|p| p.1).collect();
-        let (lo, hi) = (&plot.xmin.as_ref()?.value, &plot.xmax.as_ref()?.value);
         if defined.is_empty() {
+            let (lo, hi) = (&xmin.value, &xmax.value);
             let message = format!("no sampled x between {lo} and {hi} gives `{}` a real value", d.name);
             warnings.push(Diagnostic::warning(name, message).help("check its definition, or plot another range"));
         } else if !fit_y && (defined.iter().all(|v| *v > y.1) || defined.iter().all(|v| *v < y.0)) {
