@@ -329,16 +329,22 @@ impl Drawer<'_> {
             self.text(left - 0.4 * t - self.width_of(label), ty + 0.35 * t, label, false);
         }
         // Numbers too close for their width are written every so many ticks.
-        let widest = x_ticks.iter().map(|(_, s)| self.width_of(s)).fold(0.0, f32::max);
+        let (widest, apart_min) = (x_ticks.iter().map(|(_, s)| self.width_of(s)).fold(0.0, f32::max), 0.6 * t);
         let apart = if x_ticks.len() >= 2 { plot_w * (x_ticks[1].0 - x_ticks[0].0) as f32 } else { plot_w };
-        let every = if apart > 0.0 { ((widest + 0.6 * t) / apart).ceil().clamp(1.0, 1e9) as usize } else { usize::MAX };
+        let every =
+            if apart > 0.0 { ((widest + apart_min) / apart).ceil().clamp(1.0, 1e9) as usize } else { usize::MAX };
+        // Where the next number may start: past the last one written.
+        let mut free = f32::NEG_INFINITY;
         for (k, (at, label)) in x_ticks.iter().enumerate() {
             let (tx, _) = page((*at, 0.0));
             self.items.push(Item::Stroke(vec![Seg::Move(tx, top), Seg::Line(tx, bottom)], 0.5, Ink::Grid));
-            // Centered on its tick, moved in from the chart's edge.
-            if k % every == 0 {
-                let w = self.width_of(label);
-                self.text((tx - w / 2.0).min(self.width - pad - w).max(pad), bottom + gap + t, label, false);
+            // Centered on its tick, moved in from the chart's edge, unless
+            // that puts it over the one before.
+            let w = self.width_of(label);
+            let from = (tx - w / 2.0).min(self.width - pad - w).max(pad);
+            if k % every == 0 && from >= free {
+                self.text(from, bottom + gap + t, label, false);
+                free = from + w + apart_min;
             }
         }
         for (i, curve) in curves.iter().enumerate() {
@@ -1237,5 +1243,34 @@ mod tests {
         }
         let empty = Plot::Cartesian { categories: vec![], series: vec![], xlabel: None, ylabel: None };
         assert!(finite(&drawn(&empty)));
+    }
+    #[test]
+    fn a_plots_numbers_under_its_x_axis_never_overlap() {
+        let fonts = Fonts::default();
+        // The last ones, moved in from the right edge, overlapped the ones
+        // before them at some widths.
+        for (lo, hi) in [(0.0, 1.0), (-5.0, 5.0), (0.0, 1000.0), (1e9, 1e9 + 0.001)] {
+            for width in (40..400).step_by(3) {
+                let plot = functions((lo, hi), (0.0, 1.0), false, &[&[vec![(lo, 0.0), (hi, 1.0)]]]);
+                let d = lay_out(&fonts, &plot, width as f32, 240.0, 11.0);
+                let lowest = d.items.iter().filter_map(|i| if let Item::Text { y, .. } = i { Some(*y) } else { None });
+                let lowest = lowest.fold(f32::MIN, f32::max);
+                let mut numbers: Vec<(f32, f32)> = d
+                    .items
+                    .iter()
+                    .filter_map(|i| match i {
+                        Item::Text { x, y, size, text, .. } if *y == lowest => {
+                            Some((*x, *x + text_width(&fonts, text, *size)))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                numbers.sort_by(|a, b| a.0.total_cmp(&b.0));
+                assert!(!numbers.is_empty(), "{lo}..{hi} at {width}");
+                for pair in numbers.windows(2) {
+                    assert!(pair[0].1 < pair[1].0, "{lo}..{hi} at {width}: {pair:?}");
+                }
+            }
+        }
     }
 }
