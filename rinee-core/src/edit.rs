@@ -2120,7 +2120,6 @@ x
     fn enter_after_an_opener_left_open_adds_its_closer() {
         assert_eq!(enter_closing("$$‸"), "$$\n|\n$$");
         assert_eq!(enter_closing("::: note Title {#nt-a}‸\n\nAfter."), "::: note Title {#nt-a}\n|\n:::\n\nAfter.");
-        assert_eq!(enter_closing("````rust‸"), "````rust\n|\n````");
         assert_eq!(enter_closing("@code(rust)‸"), "@code(rust)\n|\n@end(code)");
         assert_eq!(enter_closing("::: note\n@code()‸\n:::"), "::: note\n@code()\n|\n@end(code)\n:::");
         // Spaces ending the line go.

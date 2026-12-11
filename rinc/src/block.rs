@@ -2,10 +2,11 @@
 //!
 //! The parser reads the document's lines forward, once. A block starts at
 //! the start of a line; a line starting with a space only continues a
-//! paragraph. Blocks that are scopes (front matter, code, math, `:::`
-//! containers, `@source(…)`, `@img(…)` and command blocks) find their own
-//! end: each reads its lines to its closer, or to the end of the document
-//! when nothing closes it, and what holds it can't close before it does.
+//! paragraph. Blocks that are scopes (front matter, math, `:::`
+//! containers, `@source(…)`, `@img(…)` and command blocks, code among
+//! them) find their own end: each reads its lines to its closer, or to the
+//! end of the document when nothing closes it, and what holds it can't
+//! close before it does.
 //! Every other block (lists, quotes, footnotes, definitions, tables) is
 //! structure: lines of text.
 //!
@@ -264,9 +265,6 @@ impl<'a> Parser<'a> {
             return self.paragraph(i);
         }
         let one_line = |b: Block| (b, i + 1);
-        if let Some(b) = self.code_block(i) {
-            return b;
-        }
         if let Some(b) = self.math_block(i) {
             return b;
         }
@@ -564,36 +562,6 @@ impl<'a> Parser<'a> {
             self.report(d.help("write `@references()` where the list goes"));
         }
         Some(Block { kind: BlockKind::References, span: line.trimmed_span() })
-    }
-
-    /// Three or more backticks and the language, one word, to a line of as
-    /// many backticks, or the end of the document.
-    fn code_block(&mut self, i: usize) -> Option<(Block, usize)> {
-        let open = self.lines[i];
-        let n = fence(open.text)?;
-        let mut lang = &open.marker()[n..];
-        if lang.contains(|c: char| c == '`' || c.is_whitespace()) {
-            let at = open.start + n..open.start + open.marker().len();
-            let d = Diagnostic::error(at, "a code block's language is one word, right after the backticks");
-            self.report(d.help("write ```` ```lang ````"));
-            lang = "";
-        }
-        let close = (i + 1..self.lines.len())
-            .find(|&j| self.lines[j].marker().len() == n && fence(self.lines[j].text) == Some(n));
-        let content = self.between(i, close);
-        let closer = close.map(|c| self.lines[c].start..self.lines[c].start + n);
-        self.out.scope(ScopeKind::CodeBlock, open.start..open.start + n, content.clone(), closer);
-        if close.is_none() {
-            let fence = "`".repeat(n);
-            self.report(
-                Diagnostic::error(open.start..open.start + open.marker().len(), "this code block isn't closed")
-                    .help(format!("end it with `{fence}` on a line of its own")),
-            );
-        }
-        let code = self.src[content.clone()].to_owned();
-        let kind = BlockKind::CodeBlock { lang: lang.to_owned(), code, code_span: content };
-        let next = close.map_or(self.lines.len(), |c| c + 1);
-        Some((Block { kind, span: open.start..self.end_of(close) }, next))
     }
 
     /// `$$` on a line, the formula's lines, and `$$` or `$$ {#label}`.
@@ -898,8 +866,7 @@ impl<'a> Parser<'a> {
 /// starts on one line.
 fn interrupts(line: Line) -> bool {
     line.at_margin()
-        && (fence(line.text).is_some()
-            || line.marker() == "$$"
+        && (line.marker() == "$$"
             || line.marker().starts_with(":::")
             || line_command(line.text).is_some()
             || heading_level(line).is_some()
@@ -1029,12 +996,6 @@ fn thematic_break(line: Line) -> Option<Block> {
 /// `\newpage` on a line of its own.
 fn page_break(line: Line) -> Option<Block> {
     (line.marker() == "\\newpage").then(|| Block { kind: BlockKind::PageBreak, span: line.start..line.end() })
-}
-
-/// How many backticks open a code block on `t`: three or more.
-fn fence(t: &str) -> Option<usize> {
-    let n = t.bytes().take_while(|&b| b == b'`').count();
-    (n >= 3).then_some(n)
 }
 
 /// The label `src[start..end]` holds: `Some(None)` if it is empty,
@@ -1308,31 +1269,6 @@ mod tests {
         assert_eq!(text(i), "one two");
         assert_eq!(kinds("text\n- item\ntext\n> q\ntext\n[^a]: n"), ["p", "list", "p", "quote", "p", "note"]);
         assert_eq!(kinds("text\n2. item"), ["p", "list"]);
-    }
-
-    #[test]
-    fn code_blocks() {
-        let src = "```rust\nfn a() {}\n\n  b\n````\n```\nafter\n```\nopen";
-        let b = blocks(src);
-        let BlockKind::CodeBlock { lang, code, code_span } = &b[0].kind else { panic!() };
-        assert_eq!((lang.as_str(), code.as_str()), ("rust", "fn a() {}\n\n  b\n````"));
-        assert_eq!(&src[code_span.clone()], "fn a() {}\n\n  b\n````");
-        assert_eq!(&src[b[0].span.clone()], "```rust\nfn a() {}\n\n  b\n````\n```");
-        let BlockKind::CodeBlock { code, .. } = &b[2].kind else { panic!() };
-        assert_eq!(code, "open");
-        // Without lines, its code is empty at the end of the document, or
-        // at the start of its closing line.
-        let BlockKind::CodeBlock { code, code_span, .. } = &blocks("```")[0].kind else { panic!() };
-        assert_eq!((code.as_str(), code_span.clone()), ("", 3..3));
-        let BlockKind::CodeBlock { code_span, .. } = &blocks("```\n```")[0].kind else { panic!() };
-        assert_eq!(code_span.clone(), 4..4);
-        assert_eq!(kinds("~~~\nx\n~~~\n\n ```\nx"), ["p", "p"]);
-        // Backticks open a code block whatever follows them.
-        assert_eq!(kinds("``` rust\nx\n```"), ["code"]);
-        assert_eq!(
-            errors("``` rust\nx\n```"),
-            [(" rust", "a code block's language is one word, right after the backticks".into())]
-        );
     }
 
     #[test]
@@ -1685,8 +1621,6 @@ mod tests {
         let errors = |src: &str| -> Vec<String> {
             parse(src).2.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d.message)).collect()
         };
-        assert_eq!(errors("````rust\nfn x\n```"), ["````rust: this code block isn't closed"]);
-        assert_eq!(errors("```\nx\n```"), Vec::<String>::new());
         assert_eq!(errors("@code(rust)\nfn x"), ["@code: `@code(…)` isn't closed"]);
         assert_eq!(errors("@code()\nx\n@end(code)"), Vec::<String>::new());
         assert_eq!(errors("$$\nx^2"), ["$$: this formula isn't closed"]);

@@ -10,8 +10,8 @@
 //! - **Isolation.** A scope's grammar reads its content; the scope around
 //!   it hands over at the opener and goes on after the scope ends, without
 //!   reading what it holds. A scope's delimiters, and the metadata written
-//!   with them (a fence's language, a container's kind and title, a
-//!   label), belong to the scope around it.
+//!   with them (a container's kind and title, a label), belong to the
+//!   scope around it.
 //! - **Boundaries.** An inline scope ends at its closer or at the end of
 //!   its line; a block scope at its closer or at the end of the document.
 //!   A scope that isn't closed runs to that boundary (an inline one past
@@ -88,7 +88,7 @@ pub enum ScopeKind {
     Root,
     /// `---` … `---` on the first line: `key: value` lines.
     FrontMatter,
-    /// ```` ```lang ```` … ```` ``` ````.
+    /// `@code(lang)` … `@end(code)`: the code.
     CodeBlock,
     /// `$$` … `$$`.
     MathBlock,

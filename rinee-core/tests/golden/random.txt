@@ -247,7 +247,7 @@ Error @14..15: this `$` opens a formula that isn't closed on its line | Some("cl
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @139..158: `:::<span></p>{</h1>` opens no block | Some("write `::: <span></p>{</h1>`")
-Error @159..168: this code block isn't closed | Some("end it with ````` on a line of its own")
+Error @159..162: this code isn't closed on its line | Some("close it with `````, or write `\\`` for each backtick")
 
 === 46 "<pre>\\<td rowspan=3>@fig-x"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -7348,8 +7348,7 @@ settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None w
 title None file None
 Error @20..23: this code isn't closed on its line | Some("close it with `````, or write `\\`` for each backtick")
 Error @49..50: this code isn't closed on its line | Some("close it with ```, or write `\\`` for each backtick")
-Error @70..109: this code block isn't closed | Some("end it with ````` on a line of its own")
-Error @73..109: a code block's language is one word, right after the backticks | Some("write ```` ```lang ````")
+Error @70..73: this code isn't closed on its line | Some("close it with `````, or write `\\`` for each backtick")
 
 === 389 "---&#x1F600;<table>\n:tada:<a href=\"u\">\r\n:tada:</td><th>(#</summary>\n🎉^)</b>~~</details>\n<dd>&amp[TOC]"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
@@ -7359,8 +7358,7 @@ title None file None
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Error @15..20: `@code(…)` is a block of its own | Some("start a line with it, where the code goes, and end it with `@end(code)`")
-Error @40..93: this code block isn't closed | Some("end it with ````` on a line of its own")
-Error @43..93: a code block's language is one word, right after the backticks | Some("write ```` ```lang ````")
+Error @40..43: this code isn't closed on its line | Some("close it with `````, or write `\\`` for each backtick")
 
 === 391 "<h1 align=\"center\">[x]: http://a</span>{width=50%}</font><dt>[x]]([x]: http://a...<https://a.b># <pre>#1. :tada:</dl>\n:tada:\\</table>\n"
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }

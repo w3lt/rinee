@@ -72,8 +72,10 @@ mod tests {
         let ((_, code, _), errors) = read("@code(py)\nx\n\ny");
         assert_eq!(code, "x\n\ny");
         assert_eq!(errors, ["`@code(…)` isn't closed"]);
-        let ((_, code, _), _) = read("@code(py)");
-        assert_eq!(code, "");
+        // Without lines, its code is empty at the end of the document.
+        let a = crate::analyze("@code(py)");
+        let BlockKind::CodeBlock { code, code_span, .. } = &a.document().blocks[0].kind else { panic!() };
+        assert_eq!((code.as_str(), code_span.clone()), ("", 9..9));
     }
 
     #[test]

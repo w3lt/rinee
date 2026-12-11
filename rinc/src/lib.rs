@@ -15,7 +15,6 @@
 //! | Front matter | `---`, `key: value` lines, `---`, first in the document; values are taken as written |
 //! | Headings | `#` to `######`, a space, the title, optionally `{#label}` |
 //! | Paragraphs | lines of text, ended by a blank line or a block that starts |
-//! | Code | ```` ```lang ```` … ```` ``` ````: three or more backticks and the language (one word, optional), closed by as many |
 //! | Math | `$$` on a line, the formula on one line or several, then a line starting `$$`: `$$`, or `$$ {#label}` |
 //! | Quotes | `> ` before each line; the lines are one paragraph's |
 //! | Lists | `- ` or `1. ` and the item's text, on one line; `[ ]` or `[x]` after the marker for tasks |
@@ -38,18 +37,18 @@
 //! hold text only: no blocks nest in them. Only containers hold blocks.
 //!
 //! A block that is opened must be closed, and a line that starts like one
-//! must be one: an unclosed code block, `:::`, `$$`, `@source(`, `@img(`
-//! or command block, an `@end(…)` that closes nothing, a `:::` of no known
+//! must be one: an unclosed `:::`, `$$`, `@source(`, `@img(` or command
+//! block (code among them), an `@end(…)` that closes nothing, a `:::` of no known
 //! kind, a table row of another width, a lone `>`, a malformed `{#label}`
 //! and containers nested more than [`MAX_NESTING`] deep are errors. The
 //! parser still reads such a block as best it can, and reports what is
 //! wrong in [`Analysis::diagnostics`].
 //!
-//! Code, math, containers, sources, figures and command blocks are scopes:
-//! each reads its own lines to its closer, or to the end of the document
-//! when nothing closes it, and what holds it can't close before it does. In
-//! ```` ::: note ```` ⏎ ```` ``` ```` ⏎ `:::`, the `:::` is code, and both
-//! run to the end.
+//! Math, containers, sources, figures and command blocks are scopes: each
+//! reads its own lines to its closer, or to the end of the document when
+//! nothing closes it, and what holds it can't close before it does. In
+//! `::: note` ⏎ `@code()` ⏎ `:::`, the `:::` is code, and both run to the
+//! end.
 //!
 //! A source's fields are `key=value`, separated by `,`. A value is a name
 //! (`type=book`), a string taken as written on one line

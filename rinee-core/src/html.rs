@@ -241,7 +241,7 @@ struct Renderer<'a> {
 enum Gap {
     /// Syntax, hidden unless the parent is active; newlines stay visible.
     Marker,
-    /// Syntax including any newlines (whole fence lines).
+    /// Syntax including any newlines (whole delimiter lines).
     MarkerLines,
     /// Visible text (indentation, newlines).
     Plain,
