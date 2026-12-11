@@ -14,6 +14,9 @@ use std::ffi::OsStr;
 #[cfg(unix)]
 #[path = "unix.rs"]
 mod sys;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod sys;
 
 #[cfg(any(windows, test))]
 mod reparse;
@@ -73,6 +76,31 @@ pub(crate) mod tests {
         assert!(std::process::Command::new("mkfifo").arg(path).status().unwrap().success());
     }
 
+    /// Makes `link` a link to `target`, read from the link's folder: on
+    /// Windows a folder's link if that is a folder. `false`, said, where
+    /// this account can't make links (Windows without Developer Mode), for
+    /// the test to stop there.
+    pub(crate) fn symlink(target: impl AsRef<Path>, link: &Path) -> bool {
+        let target = target.as_ref();
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(target, link);
+        #[cfg(windows)]
+        let made = if link.parent().unwrap().join(target).is_dir() {
+            std::os::windows::fs::symlink_dir(target, link)
+        } else {
+            std::os::windows::fs::symlink_file(target, link)
+        };
+        match made {
+            Ok(()) => true,
+            // ERROR_PRIVILEGE_NOT_HELD
+            Err(e) if cfg!(windows) && e.raw_os_error() == Some(1314) => {
+                eprintln!("skipped: this account can't make links");
+                false
+            }
+            Err(e) => panic!("{}: {e}", link.display()),
+        }
+    }
+
     #[test]
     fn names_are_single_parts() {
         for bad in ["", ".", "..", "a/b", "a\0b"] {
@@ -120,7 +148,6 @@ pub(crate) mod tests {
         fs::remove_dir_all(d).ok();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_link_swapped_in_after_the_check_is_not_followed() {
         let (d, outside) = (temp_dir("link-swap"), temp_dir("link-swap-outside"));
@@ -130,7 +157,9 @@ pub(crate) mod tests {
         let dir = Dir::open(&d).unwrap();
         let found = dir.look("s.csv".as_ref()).unwrap();
         fs::remove_file(&p).unwrap();
-        std::os::unix::fs::symlink(outside.join("secret.csv"), &p).unwrap();
+        if !symlink(outside.join("secret.csv"), &p) {
+            return;
+        }
         assert!(dir.open_found("s.csv".as_ref(), &found, false).is_err());
         assert!(dir.open_found("s.csv".as_ref(), &found, true).is_err());
         assert_eq!(fs::read_to_string(outside.join("secret.csv")).unwrap(), "keep");
@@ -138,7 +167,6 @@ pub(crate) mod tests {
         fs::remove_dir_all(outside).ok();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_file_swapped_for_another_after_the_check_is_refused() {
         let d = temp_dir("file-swap");
@@ -154,16 +182,17 @@ pub(crate) mod tests {
         fs::remove_dir_all(d).ok();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_folder_swapped_after_it_was_opened_is_still_the_one_read() {
         let (d, outside) = (temp_dir("dir-swap"), temp_dir("dir-swap-outside"));
         fs::create_dir_all(d.join("a")).unwrap();
-        fs::write(d.join("a/x.csv"), "inside").unwrap();
+        fs::write(d.join("a").join("x.csv"), "inside").unwrap();
         fs::write(outside.join("x.csv"), "outside").unwrap();
         let a = Dir::open(&d).unwrap().dir("a".as_ref()).unwrap();
         fs::rename(d.join("a"), d.join("moved")).unwrap();
-        std::os::unix::fs::symlink(&outside, d.join("a")).unwrap();
+        if !symlink(&outside, &d.join("a")) {
+            return;
+        }
         assert_eq!(std::io::read_to_string(a.file("x.csv".as_ref(), false).unwrap()).unwrap(), "inside");
         // And a folder that is a link now is not opened as one.
         assert_eq!(Dir::open(&d).unwrap().kind("a".as_ref()).unwrap(), Kind::Link);
@@ -186,36 +215,32 @@ pub(crate) mod tests {
         fs::remove_dir_all(d).ok();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_folder_lists_its_names_and_what_they_are() {
         let d = temp_dir("entries");
         fs::create_dir_all(d.join("sub")).unwrap();
         fs::write(d.join("a.rin"), "x").unwrap();
-        std::os::unix::fs::symlink("a.rin", d.join("link.rin")).unwrap();
-        std::os::unix::fs::symlink("sub", d.join("to-sub")).unwrap();
+        if !(symlink("a.rin", &d.join("link.rin")) && symlink("sub", &d.join("to-sub"))) {
+            return;
+        }
+        #[cfg(unix)]
         mkfifo(&d.join("pipe"));
         let dir = Dir::open(&d).unwrap();
         let mut entries = dir.entries().unwrap();
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         let names: Vec<(&str, Kind)> = entries.iter().map(|(n, k)| (n.to_str().unwrap(), *k)).collect();
-        assert_eq!(
-            names,
-            [
-                ("a.rin", Kind::File),
-                ("link.rin", Kind::Link),
-                ("pipe", Kind::Other),
-                ("sub", Kind::Dir),
-                ("to-sub", Kind::Link)
-            ]
-        );
+        let mut expected =
+            vec![("a.rin", Kind::File), ("link.rin", Kind::Link), ("sub", Kind::Dir), ("to-sub", Kind::Link)];
+        if cfg!(unix) {
+            expected.insert(2, ("pipe", Kind::Other));
+        }
+        assert_eq!(names, expected);
         assert_eq!(dir.followed_kind("to-sub".as_ref()).unwrap(), Kind::Dir);
         assert_eq!(dir.followed_kind("link.rin".as_ref()).unwrap(), Kind::File);
         assert_eq!(dir.read_link("to-sub".as_ref()).unwrap(), Path::new("sub"));
         fs::remove_dir_all(d).ok();
     }
 
-    #[cfg(unix)]
     #[test]
     fn files_are_made_and_removed_in_the_folder_only() {
         let (d, outside) = (temp_dir("make"), temp_dir("make-outside"));
@@ -227,7 +252,9 @@ pub(crate) mod tests {
         assert_eq!(dir.create_new("a.png".as_ref()).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
         // Never through a link put where the new file goes.
         fs::write(outside.join("keep"), "keep").unwrap();
-        std::os::unix::fs::symlink(outside.join("keep"), d.join("b.png")).unwrap();
+        if !symlink(outside.join("keep"), &d.join("b.png")) {
+            return;
+        }
         assert!(dir.create_new("b.png".as_ref()).is_err());
         assert_eq!(fs::read_to_string(outside.join("keep")).unwrap(), "keep");
         // A file is removed; a folder, or a link's target, is not.

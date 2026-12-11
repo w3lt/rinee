@@ -43,10 +43,10 @@ pub fn link_target(data: &[u8]) -> Result<String, Refused> {
     }
     let (offset, length) = (usize::from(offset), usize::from(length));
     let name = body.get(12..).and_then(|names| names.get(offset..offset + length)).ok_or(Malformed)?;
-    if name.is_empty() || name.len() % 2 != 0 {
+    if name.is_empty() || !name.len().is_multiple_of(2) {
         return Err(Malformed);
     }
-    let units = name.chunks_exact(2).map(|u| u16::from_le_bytes([u[0], u[1]]));
+    let units = name.as_chunks::<2>().0.iter().map(|u| u16::from_le_bytes(*u));
     let name = char::decode_utf16(units).collect::<Result<String, _>>().map_err(|_| Malformed)?;
     if name.starts_with(['\\', '/']) {
         return Err(Absolute);
