@@ -456,7 +456,7 @@ mod tests {
 
     const DOC: &str = "---\nnumbering: true\nfontsize: 11pt\n---\n@source(k, type=book, title=\"K\")\n\n\
 # Intro {#sec}\n\nSee @ref(sec), @cite(k, page=\"2\") and $x^2$[^1].\n\n- item\n\n\
-| a | b |\n|---|---|\n| 1 | 2 |\n: Cap {#tbl}\n\n$$\n@alpha\n$$ {#eq}\n\nTerm\n: Def\n\n[^1]: Note.\n";
+| a | b |\n|---|---|\n| 1 | 2 |\n: Cap {#tbl}\n\n@math() {#eq}\n@alpha\n@end(math)\n\nTerm\n: Def\n\n[^1]: Note.\n";
 
     /// `DOC`'s analysis, which is valid, changed by `f`, then validated.
     fn broken(f: impl FnOnce(&mut Analysis)) -> Result<(), Invalid> {

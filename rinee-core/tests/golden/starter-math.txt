@@ -7,19 +7,19 @@ target "thm-main": "Theorem 1" heading=false
 number @97: "Definition 1"
 number @298: "Theorem 1"
 number @442: "(1)"
-number @525: "Example 1"
+number @538: "Example 1"
 anchor "definitions" -> Some(63)
-anchor "examples" -> Some(497)
+anchor "examples" -> Some(510)
 anchor "results" -> Some(272)
 anchor "sec-definitions" -> Some(63)
-anchor "sec-examples" -> Some(497)
+anchor "sec-examples" -> Some(510)
 anchor "sec-results" -> Some(272)
 heading id @63: "sec-definitions"
 heading id @272: "sec-results"
-heading id @497: "sec-examples"
+heading id @510: "sec-examples"
 outline 1 None "Definitions" @63 @65
 outline 1 None "Results" @272 @274
-outline 1 None "Examples" @497 @499
+outline 1 None "Examples" @510 @512
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("Notes title") file Some("Notes title")
 view @0..61: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
@@ -45,16 +45,16 @@ view @372..440: <div class="b env proof"><span class="chead untitled" data-name=
 </span><span class="nb p"><span data-o="10">Prove it, referring to equations such as </span><span class="ref" data-o="51">@ref(eq-key)</span><span data-o="63">.</span></span><span class="mk" data-o="64">
 :::</span></div>
 view @441..441: <div class="b blank"><span data-o="0"></span><br></div>
-view @442..495: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">$$
+view @442..508: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">@math() {#eq-key}
 @sum_@(n=1)^@infinity 1/n^2 = @pi^2/6
-$$ {#eq-key}</span></div>
-view @496..496: <div class="b blank"><span data-o="0"></span><br></div>
-view @497..523: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Examples</span><span class="mk" data-o="10"> {#sec-examples}</span></div>
-view @524..524: <div class="b blank"><span data-o="0"></span><br></div>
-view @525..579: <div class="b env example"><span class="chead untitled" data-name="Example"><span class="mk" data-o="0">::: example</span></span><span data-o="11">
+@end(math)</span></div>
+view @509..509: <div class="b blank"><span data-o="0"></span><br></div>
+view @510..536: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Examples</span><span class="mk" data-o="10"> {#sec-examples}</span></div>
+view @537..537: <div class="b blank"><span data-o="0"></span><br></div>
+view @538..592: <div class="b env example"><span class="chead untitled" data-name="Example"><span class="mk" data-o="0">::: example</span></span><span data-o="11">
 </span><span class="nb p"><span data-o="12">Work through a case of </span><span class="ref" data-o="35">@ref(thm-main)</span><span data-o="49">.</span></span><span class="mk" data-o="50">
 :::</span></div>
-view @580..580: <div class="b blank"><span data-o="0"></span><br></div>
+view @593..593: <div class="b blank"><span data-o="0"></span><br></div>
 pdf Document {
     title: Some(
         "Notes title",

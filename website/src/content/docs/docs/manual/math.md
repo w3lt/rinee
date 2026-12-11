@@ -24,9 +24,9 @@ It costs \$5.
 `$$` on a line of its own, the formula on one line or several, then `$$`:
 
 ```rin
-$$
+@math()
 x = @(-b @pm @sqrt(b^2 - 4ac))/2a
-$$
+@end(math)
 ```
 
 A line that starts with a relation, such as `=` or `<=`, continues the line
@@ -34,10 +34,10 @@ before and lines up under its first relation, as written by hand. Any other
 line is an equation of its own.
 
 ```rin
-$$
+@math()
 (a+b)^2 = (a+b)(a+b)
         = a^2 + 2ab + b^2
-$$
+@end(math)
 ```
 
 ## Numbering
@@ -46,9 +46,9 @@ A label after the closing `$$` numbers the formula, and lets the text
 [refer](../references/) to it:
 
 ```rin
-$$
+@math() {#eq-geom}
 @sum_@(n=0)^@infinity r^n = 1/@(1 - r)
-$$ {#eq-geom}
+@end(math)
 
 @ref(eq-geom) holds when $@abs(r) < 1$.
 ```

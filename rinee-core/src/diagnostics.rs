@@ -56,7 +56,7 @@ mod tests {
 
     #[test]
     fn check_gives_parse_diagnostics_in_order() {
-        let src = "$$\n(a\n$$\n\nx $@(b)$";
+        let src = "@math()\n(a\n@end(math)\n\nx $@(b)$";
         let d = check(&rinc::analyze(src));
         assert_eq!(d.len(), 2, "{d:?}");
         assert!(d[0].is_error() && !d[1].is_error());
