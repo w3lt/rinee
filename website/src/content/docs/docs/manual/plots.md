@@ -125,6 +125,8 @@ These are errors, which keep the document from being exported:
 - a function so long to evaluate that its plot would be slow: one using the
   functions above it, each using the ones above it, many times over;
 - a plot with no function, or more than 16;
+- a plot that would take the document's plots, together, past
+  1,000,000,000 operations to draw, about a second's work;
 - a plot left open: one without `@end(plot)` runs to the end of the
   document.
 

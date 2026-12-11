@@ -229,6 +229,7 @@ fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document,
         em,
         data: RefCell::default(),
         diagnostics,
+        past_budget: crate::plots::past_budget(doc),
     };
     // The footnotes in the order the text refers to them.
     let count = numbering.footnotes.values().map(|(n, _)| *n).max().unwrap_or(0);
@@ -367,6 +368,9 @@ struct Lower<'a> {
     data: RefCell<HashMap<String, DataFile>>,
     /// What the resources couldn't provide, and what the PDF can't set.
     diagnostics: RefCell<Vec<Diagnostic>>,
+    /// Where the plots past the document's budget start: they aren't
+    /// sampled.
+    past_budget: Vec<usize>,
 }
 
 impl Lower<'_> {
@@ -557,7 +561,9 @@ impl Lower<'_> {
                     }
                 }
             }
-            // A plot with errors, which the document's check reports, isn't drawn.
+            // A plot with errors, or past the budget, which the document's
+            // check reports, isn't drawn.
+            BlockKind::Plot(_) if self.past_budget.contains(&b.span.start) => return None,
             BlockKind::Plot(p) => {
                 let (chart, warnings) = crate::plots::lower(p, self.em)?;
                 self.diagnostics.borrow_mut().extend(warnings);

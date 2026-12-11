@@ -10,9 +10,12 @@
 //!
 //! Values are any finite `f64`s: differences are taken on halves, so that
 //! none overflows, and rinpdf places points on scaled axes.
+//!
+//! What a document's plots take to sample, together, is bounded too:
+//! [`MAX_DOCUMENT_COST`].
 
 use rinc::Diagnostic;
-use rinc::ast::Plot;
+use rinc::ast::{BlockKind, Document, Plot, each_block};
 use rinc::math::eval::Functions;
 use rinc::plots::wide_enough;
 use rinpdf::doc as pdf;
@@ -28,6 +31,35 @@ const BISECTIONS: u32 = 24;
 const REFINEMENTS: u32 = 6;
 /// How far off its chord, in plot heights, a midpoint may be.
 const OFF_CHORD: f64 = 1.0 / 512.0;
+
+/// The most operations sampling a document's plots may take, all of them
+/// together: about a second's work. Each plot is bounded on its own, but a
+/// document may hold many.
+pub const MAX_DOCUMENT_COST: u64 = 1_000_000_000;
+
+/// The most operations sampling `plot` takes: each of its functions'
+/// cost at one x, [`MAX_EVALUATIONS`] times; none for a plot whose source
+/// has errors, which isn't sampled.
+pub fn cost(plot: &Plot) -> u64 {
+    let Some(functions) = plot.functions() else { return 0 };
+    let at_one_x = (0..functions.len()).map(|n| functions.cost(n)).fold(0, u64::saturating_add);
+    at_one_x.saturating_mul(MAX_EVALUATIONS as u64)
+}
+
+/// Where each plot of `doc` past its budget starts: in the document's
+/// order, a plot is sampled if it fits in [`MAX_DOCUMENT_COST`] with those
+/// before it that are.
+pub fn past_budget(doc: &Document) -> Vec<usize> {
+    let (mut spent, mut past) = (0_u64, Vec::new());
+    each_block(&doc.blocks, &mut |b| {
+        let BlockKind::Plot(plot) = &b.kind else { return };
+        match spent.checked_add(cost(plot)).filter(|&total| total <= MAX_DOCUMENT_COST) {
+            Some(total) => spent = total,
+            None => past.push(b.span.start),
+        }
+    });
+    past
+}
 
 /// `plot` sampled and lowered for rinpdf, its sizes' `em` that many points,
 /// with what sampling found to warn of; or nothing, for a plot whose source
@@ -388,6 +420,30 @@ mod tests {
             };
             assert!(rinpdf::chart_svg(&chart, rinpdf::doc::Paper::A4, None, None).is_ok(), "{args}");
         }
+    }
+
+    #[test]
+    fn a_documents_plots_are_sampled_within_its_budget() {
+        // Each function costs 999 operations at one x.
+        let costly: String =
+            ('a'..='q').filter(|&c| c != 'e').take(16).map(|c| format!("{c}(x) = x{}\n", " + x".repeat(499))).collect();
+        let one = format!("@plot(xmin=0, xmax=1)\n{costly}@end(plot)\n\n");
+        assert_eq!(cost(&plot(&one)), 16 * 999 * MAX_EVALUATIONS as u64);
+        let fit = (MAX_DOCUMENT_COST / cost(&plot(&one))) as usize;
+        let cheap = "@plot(xmin=0, xmax=1)\nf(x) = x\n@end(plot)\n\n";
+        let src = format!("{}{cheap}{}", one.repeat(fit), one.repeat(2));
+        let a = rinc::analyze(src.as_str());
+        let starts: Vec<usize> = src.match_indices("@plot(").map(|(i, _)| i).collect();
+        // The cheap one still fits; the two after it don't.
+        assert_eq!(past_budget(a.document()), starts[fit + 1..]);
+        let errors: Vec<(usize, String)> = crate::diagnostics::check(&a)
+            .into_iter()
+            .filter(|d| d.is_error())
+            .map(|d| (d.span.start, d.message))
+            .collect();
+        let said = "this plot takes the document's plots past 1,000,000,000 operations to draw";
+        assert_eq!(errors, starts[fit + 1..].iter().map(|&at| (at, said.to_owned())).collect::<Vec<_>>());
+        assert_eq!(cost(&plot("@plot(xmin=0, xmax=1)\nf(x) = y\n@end(plot)")), 0, "not sampled");
     }
 
     #[test]
