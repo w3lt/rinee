@@ -1858,11 +1858,14 @@ impl Editor {
         }
         self.key_moved = navigation;
         let cmd = e.meta_key() || e.ctrl_key();
-        // ⌘Enter acts on what the caret is in, as clicking it would.
+        // ⌘Enter acts on what the caret is in, as clicking it would: once
+        // a press, not again as the key repeats.
         if key == "Enter" && cmd && !e.shift_key() && !e.alt_key() {
             e.prevent_default();
-            self.sync_selection();
-            self.act();
+            if !e.repeat() {
+                self.sync_selection();
+                self.act();
+            }
             return;
         }
         if key == "Tab" && !cmd && !e.alt_key() {

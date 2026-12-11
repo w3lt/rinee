@@ -1569,6 +1569,13 @@ try {
     await sleep(50);
     await expectEq(calls("open_url"), "open_url");
   }, "- [ ] see [x‸](https://x.org/a)");
+  await test("a held ⌘Enter acts once", "- [ ] wr‸ite", async () => {
+    const modifiers = process.platform === "darwin" ? 4 : 2;
+    const enter = (type, autoRepeat) => send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers, autoRepeat });
+    await enter("keyDown", false);
+    await enter("keyDown", true);
+    await enter("keyUp", false);
+  }, "- [x] wr‸ite");
   await test("⌘Enter elsewhere does nothing", "pla‸in", () => key("Enter", { cmd: true }), "pla‸in");
   await test("⌘Enter with a suggestion open acts, taking no suggestion", "- [ ] done ‸", async () => {
     await type(":tad");
