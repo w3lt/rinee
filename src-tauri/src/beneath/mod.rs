@@ -1,0 +1,239 @@
+//! Files reached through open folders, never by a path checked earlier.
+//!
+//! A path is checked, then used: another process that can write to the
+//! folders on it can swap a file or a folder between the two, to have rinee
+//! read or write outside the document's folder, or wait forever on a FIFO.
+//! Here a folder is opened once, as a [`Dir`], and everything in it is
+//! reached from that handle, one name at a time: a name is looked at
+//! without following it, then opened without following it and without
+//! waiting, and what was opened must be what was looked at. The caller gets
+//! the open file, and never uses its path again.
+
+use std::ffi::OsStr;
+
+#[cfg(unix)]
+#[path = "unix.rs"]
+mod sys;
+
+pub use sys::Dir;
+
+/// What a name in a folder is, a link not followed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    File,
+    Dir,
+    Link,
+    /// A FIFO, a device or a socket: never opened.
+    Other,
+}
+
+/// Refuses a name that is not one part of a path: a handle reaches only
+/// what is directly in its folder.
+fn check_name(name: &OsStr) -> std::io::Result<()> {
+    let bytes = name.as_encoded_bytes();
+    let separator = |b: &u8| *b == b'/' || *b == 0 || (cfg!(windows) && matches!(*b, b'\\' | b':'));
+    if name.is_empty() || name == "." || name == ".." || bytes.iter().any(separator) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a name in the folder"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    /// A new, empty folder for one test.
+    pub(crate) fn temp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("rinee-beneath-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Runs `f`, which must not wait on the FIFO at `fifo`: if it still
+    /// runs after a few seconds, the FIFO is opened for writing, which lets
+    /// it go, and the test fails rather than hangs.
+    #[cfg(unix)]
+    pub(crate) fn within<T: Send + 'static>(fifo: &Path, f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || _ = tx.send(f()));
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or_else(|_| {
+            let _ = fs::OpenOptions::new().read(true).write(true).open(fifo);
+            panic!("blocked on the FIFO at {}", fifo.display())
+        })
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn mkfifo(path: &Path) {
+        assert!(std::process::Command::new("mkfifo").arg(path).status().unwrap().success());
+    }
+
+    #[test]
+    fn names_are_single_parts() {
+        for bad in ["", ".", "..", "a/b", "a\0b"] {
+            assert!(check_name(OsStr::new(bad)).is_err(), "{bad:?}");
+        }
+        assert!(check_name(OsStr::new("a b.png")).is_ok());
+        assert_eq!(check_name(OsStr::new("a:b")).is_err(), cfg!(windows));
+        assert_eq!(check_name(OsStr::new("a\\b")).is_err(), cfg!(windows));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fifos_and_devices_in_place_are_refused_unopened() {
+        let d = temp_dir("in-place");
+        mkfifo(&d.join("pipe.csv"));
+        std::os::unix::fs::symlink("/dev/zero", d.join("zero.csv")).unwrap();
+        let dir = Dir::open(&d).unwrap();
+        assert_eq!(dir.kind("pipe.csv".as_ref()).unwrap(), Kind::Other);
+        assert_eq!(dir.kind("zero.csv".as_ref()).unwrap(), Kind::Link);
+        let fifo = d.join("pipe.csv");
+        let refused = within(&fifo, move || {
+            let dir = Dir::open(&d).unwrap();
+            [dir.file("pipe.csv".as_ref(), false).is_err(), dir.file("zero.csv".as_ref(), false).is_err()]
+        });
+        assert_eq!(refused, [true, true]);
+        fs::remove_dir_all(fifo.parent().unwrap()).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_swapped_in_after_the_check_does_not_block() {
+        let d = temp_dir("fifo-swap");
+        let p = d.join("s.csv");
+        for write in [false, true] {
+            fs::write(&p, "a\n1\n").unwrap();
+            let dir = Dir::open(&d).unwrap();
+            let found = dir.look("s.csv".as_ref()).unwrap();
+            // Swapped once it was looked at, before it is opened.
+            fs::remove_file(&p).unwrap();
+            mkfifo(&p);
+            let opened = within(&p, move || dir.open_found("s.csv".as_ref(), &found, write).map(drop));
+            assert!(opened.is_err(), "write: {write}");
+            fs::remove_file(&p).unwrap();
+        }
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_swapped_in_after_the_check_is_not_followed() {
+        let (d, outside) = (temp_dir("link-swap"), temp_dir("link-swap-outside"));
+        fs::write(outside.join("secret.csv"), "keep").unwrap();
+        let p = d.join("s.csv");
+        fs::write(&p, "a\n1\n").unwrap();
+        let dir = Dir::open(&d).unwrap();
+        let found = dir.look("s.csv".as_ref()).unwrap();
+        fs::remove_file(&p).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.csv"), &p).unwrap();
+        assert!(dir.open_found("s.csv".as_ref(), &found, false).is_err());
+        assert!(dir.open_found("s.csv".as_ref(), &found, true).is_err());
+        assert_eq!(fs::read_to_string(outside.join("secret.csv")).unwrap(), "keep");
+        fs::remove_dir_all(d).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_swapped_for_another_after_the_check_is_refused() {
+        let d = temp_dir("file-swap");
+        fs::write(d.join("s.csv"), "first").unwrap();
+        fs::write(d.join("other.csv"), "second").unwrap();
+        let dir = Dir::open(&d).unwrap();
+        let found = dir.look("s.csv".as_ref()).unwrap();
+        fs::rename(d.join("other.csv"), d.join("s.csv")).unwrap();
+        let err = dir.open_found("s.csv".as_ref(), &found, false).unwrap_err();
+        assert_eq!(err.to_string(), "the file was replaced");
+        // A fresh look finds the one there now.
+        assert_eq!(std::io::read_to_string(dir.file("s.csv".as_ref(), false).unwrap()).unwrap(), "second");
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_swapped_after_it_was_opened_is_still_the_one_read() {
+        let (d, outside) = (temp_dir("dir-swap"), temp_dir("dir-swap-outside"));
+        fs::create_dir_all(d.join("a")).unwrap();
+        fs::write(d.join("a/x.csv"), "inside").unwrap();
+        fs::write(outside.join("x.csv"), "outside").unwrap();
+        let a = Dir::open(&d).unwrap().dir("a".as_ref()).unwrap();
+        fs::rename(d.join("a"), d.join("moved")).unwrap();
+        std::os::unix::fs::symlink(&outside, d.join("a")).unwrap();
+        assert_eq!(std::io::read_to_string(a.file("x.csv".as_ref(), false).unwrap()).unwrap(), "inside");
+        // And a folder that is a link now is not opened as one.
+        assert_eq!(Dir::open(&d).unwrap().kind("a".as_ref()).unwrap(), Kind::Link);
+        assert!(Dir::open(&d).unwrap().dir("a".as_ref()).is_err());
+        fs::remove_dir_all(d).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_can_only_be_passed_through_is_still_used() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp_dir("search-only");
+        fs::create_dir_all(d.join("a")).unwrap();
+        fs::write(d.join("a/x.png"), "x").unwrap();
+        fs::set_permissions(d.join("a"), fs::Permissions::from_mode(0o311)).unwrap();
+        let read = Dir::open(&d).unwrap().dir("a".as_ref()).and_then(|a| a.file("x.png".as_ref(), false));
+        fs::set_permissions(d.join("a"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(read.is_ok(), "{read:?}");
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_lists_its_names_and_what_they_are() {
+        let d = temp_dir("entries");
+        fs::create_dir_all(d.join("sub")).unwrap();
+        fs::write(d.join("a.rin"), "x").unwrap();
+        std::os::unix::fs::symlink("a.rin", d.join("link.rin")).unwrap();
+        std::os::unix::fs::symlink("sub", d.join("to-sub")).unwrap();
+        mkfifo(&d.join("pipe"));
+        let dir = Dir::open(&d).unwrap();
+        let mut entries = dir.entries().unwrap();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        let names: Vec<(&str, Kind)> = entries.iter().map(|(n, k)| (n.to_str().unwrap(), *k)).collect();
+        assert_eq!(
+            names,
+            [
+                ("a.rin", Kind::File),
+                ("link.rin", Kind::Link),
+                ("pipe", Kind::Other),
+                ("sub", Kind::Dir),
+                ("to-sub", Kind::Link)
+            ]
+        );
+        assert_eq!(dir.followed_kind("to-sub".as_ref()).unwrap(), Kind::Dir);
+        assert_eq!(dir.followed_kind("link.rin".as_ref()).unwrap(), Kind::File);
+        assert_eq!(dir.read_link("to-sub".as_ref()).unwrap(), Path::new("sub"));
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_are_made_and_removed_in_the_folder_only() {
+        let (d, outside) = (temp_dir("make"), temp_dir("make-outside"));
+        let dir = Dir::open(&d).unwrap();
+        dir.create_dir("assets".as_ref()).unwrap();
+        assert_eq!(dir.create_dir("assets".as_ref()).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        use std::io::Write;
+        dir.create_new("a.png".as_ref()).unwrap().write_all(b"x").unwrap();
+        assert_eq!(dir.create_new("a.png".as_ref()).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        // Never through a link put where the new file goes.
+        fs::write(outside.join("keep"), "keep").unwrap();
+        std::os::unix::fs::symlink(outside.join("keep"), d.join("b.png")).unwrap();
+        assert!(dir.create_new("b.png".as_ref()).is_err());
+        assert_eq!(fs::read_to_string(outside.join("keep")).unwrap(), "keep");
+        // A file is removed; a folder, or a link's target, is not.
+        dir.remove_file("a.png".as_ref()).unwrap();
+        assert!(!d.join("a.png").exists());
+        assert!(dir.remove_file("assets".as_ref()).is_err());
+        assert!(dir.remove_file("b.png".as_ref()).is_err());
+        assert!(outside.join("keep").exists());
+        fs::remove_dir_all(d).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+}
