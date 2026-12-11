@@ -393,23 +393,52 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The line the `)` ending at `end` of an `@name(…)` is on, where
+    /// nothing may follow it.
+    fn alone_after(&mut self, end: usize, name: &str) -> usize {
+        let last = self.lines.partition_point(|l| l.start < end) - 1;
+        let after = &self.src[end..self.lines[last].end()];
+        let rest = after.trim();
+        if !rest.is_empty() {
+            let at = end + (after.len() - after.trim_start().len());
+            let d = Diagnostic::error(at..at + rest.len(), format!("nothing may follow a `@{name}(…)` on its line"));
+            self.report(d);
+        }
+        last
+    }
+
     /// The command block from line `i`, by its type: one the command table
     /// places as a block.
     fn command_block(&mut self, i: usize) -> Option<(Block, usize)> {
         let command = line_command(self.lines[i].text).filter(|c| c.place == Place::Block)?;
+        let src = self.src;
         Some(match command.name {
-            "chart" => {
-                self.delimited(i, "chart", ScopeKind::Chart, crate::charts::body, |opener, series, closed, out| {
+            "chart" => self.delimited(
+                i,
+                "chart",
+                ScopeKind::Chart,
+                true,
+                crate::charts::body,
+                |opener, series, closed, out| {
                     BlockKind::Chart(crate::charts::chart(opener, series.unwrap_or_default(), closed, out))
-                })
-            }
+                },
+            ),
+            "code" => self.delimited(
+                i,
+                "code",
+                ScopeKind::CodeBlock,
+                false,
+                |b| b.rest(),
+                |opener, code, _, out| crate::code::block(src, opener, code.unwrap_or(src.len()..src.len()), out),
+            ),
             name => unreachable!("the command block `@{name}` has no type"),
         })
     }
 
     /// The command block `name` from line `i`, in a scope of `kind`:
-    /// `@name(arguments) {#label}` (the arguments may take lines), the
-    /// body's lines, as `body` reads them, and a line starting
+    /// `@name(arguments)` (the arguments may take lines), then ` {#label}`
+    /// if it is `labelled`, else nothing, on that line; the body's lines,
+    /// as `body` reads them, and a line starting
     /// `@end(name)`, or the end of the document. `block` makes the block of
     /// them: of its opener, what its body read (`None` when none was), and
     /// whether it is closed, its diagnostics going to the `Vec` it is
@@ -425,6 +454,7 @@ impl<'a> Parser<'a> {
         i: usize,
         name: &'static str,
         kind: ScopeKind,
+        labelled: bool,
         body: impl FnOnce(&mut Body<'_, '_>) -> T,
         block: impl FnOnce(Opener, Option<T>, bool, &mut Vec<Diagnostic>) -> BlockKind,
     ) -> (Block, usize) {
@@ -446,7 +476,12 @@ impl<'a> Parser<'a> {
             return (Block { kind, span: line.start..self.src.len() }, self.lines.len());
         };
         self.out.scope(ScopeKind::BlockArguments, open..open + 1, open + 1..end - 1, Some(end - 1..end));
-        let (label, _, last) = self.label_after(end, name);
+        let (label, last) = if labelled {
+            let (label, _, last) = self.label_after(end, name);
+            (label, last)
+        } else {
+            (None, self.alone_after(end, name))
+        };
         let first = self.lines.get(last + 1).map_or(self.src.len() + 1, |l| l.start);
         let mark = self.out.mark();
         let mut reading = Body { src: self.src, name, next: first, out: &mut self.out, close: None };
@@ -489,14 +524,7 @@ impl<'a> Parser<'a> {
             return Some((block, self.lines.len()));
         };
         self.out.scope(ScopeKind::Source, opening.clone(), open + 1..end - 1, Some(end - 1..end));
-        // The line its `)` is on.
-        let last = self.lines.partition_point(|l| l.start < end) - 1;
-        let after = &self.src[end..self.lines[last].end()];
-        let rest = after.trim();
-        if !rest.is_empty() {
-            let at = end + (after.len() - after.trim_start().len());
-            self.report(Diagnostic::error(at..at + rest.len(), "nothing may follow a `@source(…)` on its line"));
-        }
+        let last = self.alone_after(end, "source");
         let mut args = parsed.groups.into_iter().flatten();
         let (id, id_span) = match args.next() {
             Some(Arg { key: None, value: Value { kind: ValueKind::Name(id), span }, .. }) => (id, span),
@@ -1068,6 +1096,17 @@ impl<'a> Body<'a, '_> {
         }
         self.next = end + 1;
         Some(start..end)
+    }
+
+    /// Reads the body's lines to its end, taking them as written: the span
+    /// they take, empty where the body ends when there are none.
+    pub fn rest(&mut self) -> Span {
+        let start = self.next.min(self.src.len());
+        let mut end = start;
+        while let Some(line) = self.line() {
+            end = line.end;
+        }
+        start..end
     }
 
     /// Goes on from the line after the one `at` is on: what the grammar
