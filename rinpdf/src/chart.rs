@@ -350,7 +350,7 @@ impl Drawer<'_> {
         for (i, curve) in curves.iter().enumerate() {
             let ink = Ink::Color(color(i));
             for run in &curve.runs {
-                let points: Vec<(f64, f64)> = run.iter().map(|&(vx, vy)| (x.at(vx), y.at(vy))).map(clamp).collect();
+                let points: Vec<(f64, f64)> = run.iter().map(|&(vx, vy)| (x.at(vx), y.at(vy))).map(finite).collect();
                 if let [p] = points[..] {
                     if inside_box(p) {
                         let (px, py) = page(p);
@@ -674,13 +674,10 @@ impl Axis {
 /// and bottom to top.
 type Point = (f64, f64);
 
-/// How far off a plot a point may be placed, in plot sizes, before it is
-/// drawn: far enough that a line to it is out by less than a millionth.
-const FAR: f64 = (1 << 20) as f64;
-
-/// Point `p`, in plot sizes, no farther off the plot than [`FAR`].
-fn clamp((x, y): Point) -> Point {
-    (x.clamp(-FAR, FAR), y.clamp(-FAR, FAR))
+/// Point `p`, in plot sizes, finite: one too far off the plot to place is
+/// as far off as a float goes.
+fn finite((x, y): Point) -> Point {
+    (x.clamp(-f64::MAX, f64::MAX), y.clamp(-f64::MAX, f64::MAX))
 }
 
 fn inside_box((x, y): Point) -> bool {
@@ -706,36 +703,52 @@ fn clip(points: &[Point]) -> Vec<Vec<Point>> {
     pieces
 }
 
-/// The part of the segment from `a` to `b` inside the plot, and whether
-/// each end was cut; none if it doesn't cross it. Liang–Barsky, on finite
-/// points, so every ratio has a denominator that isn't 0.
+/// The part of the segment from `a` to `b`, finite points, inside the
+/// plot, and whether each end was cut; none if it doesn't cross it.
+/// Liang–Barsky, on halves, so that no difference overflows. Where it is
+/// cut, the edge gives one coordinate, and the other is worked out from
+/// where along the segment that is: an end however far off the plot
+/// doesn't move where the segment crosses the edge.
 fn clip_segment(a: Point, b: Point) -> Option<(Point, Point, bool, bool)> {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
-    for (p, q) in [(-dx, a.0), (dx, 1.0 - a.0), (-dy, a.1), (dy, 1.0 - a.1)] {
+    let (ha, hb) = ((a.0 / 2.0, a.1 / 2.0), (b.0 / 2.0, b.1 / 2.0));
+    let (dx, dy) = (hb.0 - ha.0, hb.1 - ha.1);
+    // How far along the segment it comes in and goes out, from 0 at `a`
+    // to 1 at `b`, and the edge it crosses there, if not at an end.
+    let (mut enter, mut leave) = ((0.0_f64, None), (1.0_f64, None));
+    for (p, q, edge) in [
+        (-dx, ha.0, Edge::X(0.0)),
+        (dx, 0.5 - ha.0, Edge::X(1.0)),
+        (-dy, ha.1, Edge::Y(0.0)),
+        (dy, 0.5 - ha.1, Edge::Y(1.0)),
+    ] {
         if p == 0.0 {
             if q < 0.0 {
                 return None;
             }
         } else if p < 0.0 {
-            t0 = t0.max(q / p);
-        } else {
-            t1 = t1.min(q / p);
+            if q / p > enter.0 {
+                enter = (q / p, Some(edge));
+            }
+        } else if q / p < leave.0 {
+            leave = (q / p, Some(edge));
         }
     }
-    if t0 > t1 {
+    if enter.0 > leave.0 {
         return None;
     }
-    let at = |t: f64| {
-        if t == 0.0 {
-            a
-        } else if t == 1.0 {
-            b
-        } else {
-            (a.0 + t * dx, a.1 + t * dy)
-        }
+    let at = |(t, edge): (f64, Option<Edge>), end: Point| match edge {
+        None => end,
+        Some(Edge::X(x)) => (x, 2.0 * (ha.1 + t * dy)),
+        Some(Edge::Y(y)) => (2.0 * (ha.0 + t * dx), y),
     };
-    Some((at(t0), at(t1), t0 > 0.0, t1 < 1.0))
+    Some((at(enter, a), at(leave, b), enter.1.is_some(), leave.1.is_some()))
+}
+
+/// An edge of the plot: where `x` is, or where `y` is, in plot sizes.
+#[derive(Clone, Copy)]
+enum Edge {
+    X(f64),
+    Y(f64),
 }
 
 /// `v × 10^n`, in two steps, so that neither power overflows or vanishes
@@ -1169,9 +1182,10 @@ mod tests {
                     let at = axis.at(v);
                     assert!(at.is_finite() && (-1e-6..=1.0 + 1e-6).contains(&at), "{lo} {hi}: {v} at {at}");
                 }
-                // Values far off it are placed, if not finitely, then clamped.
+                // Values far off it are placed, if not finitely, then as
+                // far off as a float goes.
                 for v in [f64::MAX, -f64::MAX, 0.0, 5e-324] {
-                    let (x, y) = clamp((axis.at(v), 0.5));
+                    let (x, y) = super::finite((axis.at(v), 0.5));
                     assert!(x.is_finite() && y.is_finite(), "{lo} {hi}: {v}");
                 }
             }
@@ -1195,10 +1209,17 @@ mod tests {
         // Wholly outside, and passing by a corner.
         assert!(clip(&[(2.0, 2.0), (3.0, 2.0)]).is_empty());
         assert!(clip(&[(1.5, 0.0), (2.0, -1.0)]).is_empty());
-        // Clamped far off, a line still leaves the plot where it should.
-        let far = clamp((0.5, f64::INFINITY));
-        let piece = &clip(&[(0.5, 0.5), far])[0];
-        assert_eq!(piece[1], (0.5, 1.0));
+        // However far off its ends are, a line crosses the edges where it
+        // should.
+        let far = super::finite((0.5, f64::INFINITY));
+        assert_eq!(clip(&[(0.5, 0.5), far]), [[(0.5, 0.5), (0.5, 1.0)]]);
+        assert_eq!(clip(&[(0.0, -1e9), (1.0, 3e9)]), [[(0.25, 0.0), (0.25 + 1.0 / 4e9, 1.0)]]);
+        let steep = clip(&[(0.0, -f64::MAX), (1.0, f64::MAX)]);
+        assert_eq!(steep, [[(0.5, 0.0), (0.5, 1.0)]]);
+        // Far off on both axes, where along it the edges are is past a
+        // float's precision, but it stays inside.
+        let wide = clip(&[(-f64::MAX, -f64::MAX), (f64::MAX, f64::MAX)]);
+        assert!(wide.iter().flatten().all(|&p| inside_box(p)), "{wide:?}");
     }
 
     #[test]
