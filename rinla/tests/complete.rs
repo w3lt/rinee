@@ -323,7 +323,7 @@ fn every_caret_of_random_texts_completes_consistently() {
 }
 
 /// In a callout, a line's start offers what it does in the document, and
-/// the callout's title and its closer too.
+/// the callout's closer too; first in it, its title.
 #[test]
 fn a_callouts_title_and_closer() {
     let callout = "@callout(note)\n";
@@ -333,6 +333,15 @@ fn a_callouts_title_and_closer() {
     );
     assert_eq!(accept(&format!("{callout}@ti‸"), "@title"), format!("{callout}@title(‸)"));
     assert_eq!(accept(&format!("{callout}Text\n@e‸"), "@end(callout)"), format!("{callout}Text\n@end(callout)‸"));
+    // After blank lines, a title; after a title or a block, none.
+    assert!(offered(&format!("{callout}\n\n@‸")).unwrap().contains(&"@title".to_owned()));
+    assert!(offered(&format!("{callout}@ti‸tle(T)")).unwrap().contains(&"@title".to_owned()));
+    for body in ["@title(T)\n@‸", "Text\n\n@‸", "@math()\nx\n@end(math)\n@‸"] {
+        let offered = offered(&format!("{callout}{body}\n@end(callout)")).unwrap();
+        assert!(!offered.contains(&"@title".to_owned()) && offered.contains(&"@end(callout)".to_owned()), "{body:?}");
+    }
+    // A callout in another, after its content, is first in itself.
+    assert!(offered(&format!("{callout}Text\n@callout(tip)\n@‸")).unwrap().contains(&"@title".to_owned()));
     // Not within a line, nor in a title, nor after the callout.
     assert_eq!(offered(&format!("{callout}Text @‸")).unwrap(), ["@ref", "@cite"]);
     assert_eq!(offered(&format!("{callout}@title(See @‸)")).unwrap(), ["@ref", "@cite"]);

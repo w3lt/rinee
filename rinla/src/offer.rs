@@ -63,16 +63,16 @@ impl Form {
 /// What may be written at `slot`.
 pub(crate) fn candidates(a: &Analysis, slot: &Slot) -> Vec<Candidate> {
     match slot {
-        Slot::Commands { line, sources, block } => {
+        Slot::Commands { line, sources, within } => {
             let mut out = commands(|c| match c.place {
                 Place::Text => true,
                 // `@end(…)` closes a command block: it is offered in one's body.
                 Place::Line => *line && c.name != "end" && (c.syntax != Syntax::Declaration || *sources),
                 Place::Block => *line,
-                Place::Body(b) => *line && *block == Some(b),
+                Place::Body(b) => *line && within.is_some_and(|w| w.first && w.name == b),
                 Place::Field => false,
             });
-            out.extend(block.filter(|_| *line).and_then(closer));
+            out.extend(within.filter(|_| *line).and_then(|w| closer(w.name)));
             out
         }
         Slot::NameCall => commands(|c| c.place == Place::Field && matches!(c.syntax, Syntax::Keyed | Syntax::Name)),

@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use rinc::Analysis;
 use rinc::args::{self, Parsed};
-use rinc::ast::{Arg, BlockKind, SeriesKind, Value, ValueKind};
+use rinc::ast::{Arg, BlockKind, SeriesKind, Value, ValueKind, each_block};
 use rinc::commands::{self, Command, Syntax};
 use rinc::inline::is_label_byte;
 use rinc::scope::{ScopeId, ScopeKind};
@@ -29,9 +29,9 @@ pub(crate) struct Found {
 pub(crate) enum Slot {
     /// A command in text; at a line's start, those that are a block of
     /// their own too (`@source` only where sources are declared: before
-    /// any other block), and in the body of the command block `block`,
-    /// which holds blocks, its own commands and its `@end(…)`.
-    Commands { line: bool, sources: bool, block: Option<&'static str> },
+    /// any other block), and in a command block holding blocks, its
+    /// `@end(…)` and, first in it, its own commands.
+    Commands { line: bool, sources: bool, within: Option<Within> },
     /// A name in a formula.
     Math,
     /// `@ref(…)`'s label.
@@ -60,6 +60,15 @@ pub(crate) enum Slot {
     Anchor,
     /// A place in Rin where nothing may be completed.
     Nothing,
+}
+
+/// The command block holding blocks that a line is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Within {
+    pub name: &'static str,
+    /// Whether nothing but blank lines comes before the line in it: its
+    /// own commands, such as `@title(…)`, go there only.
+    pub first: bool,
 }
 
 /// The place to complete at `caret`, if it is one in Rin.
@@ -111,12 +120,15 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
                 _ => Found { slot: Slot::Nothing, ..found },
             })
         }
-        // A callout's blocks: at a line's start, its own commands too.
+        // A callout's blocks: at a line's start, its closer and, first in
+        // it, its own commands too.
         ScopeKind::Container => {
-            let block = block_name(a, id)?;
+            let name = block_name(a, id)?;
             text_slot(a, caret).map(|found| match found.slot {
                 Slot::Commands { line: true, sources, .. } => {
-                    Found { slot: Slot::Commands { line: true, sources, block: Some(block) }, ..found }
+                    let first = first_in(a, scopes[id].open.start, found.range.start);
+                    let within = Some(Within { name, first });
+                    Found { slot: Slot::Commands { line: true, sources, within }, ..found }
                 }
                 _ => found,
             })
@@ -128,6 +140,21 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
             _ => found,
         }),
     }
+}
+
+/// Whether nothing but blank lines comes before the line starting at `ls`
+/// in the callout starting at `at`: neither its title nor a block. What
+/// starts on that line is what is being written.
+fn first_in(a: &Analysis, at: usize, ls: usize) -> bool {
+    let mut first = true;
+    each_block(&a.document().blocks, &mut |b| {
+        if let BlockKind::Container { title, blocks, .. } = &b.kind
+            && b.span.start == at
+        {
+            first = title.as_ref().is_none_or(|t| t.span.start >= ls) && blocks.iter().all(|b| b.span.start >= ls);
+        }
+    });
+    first
 }
 
 /// The name of the command block whose body is scope `id`: its opener is
@@ -224,7 +251,7 @@ fn text_slot(a: &Analysis, caret: usize) -> Option<Found> {
     // one.
     let blocks = &a.document().blocks;
     let sources = blocks.iter().take_while(|b| b.span.start < ls).all(|b| matches!(b.kind, BlockKind::Source(_)));
-    Some(Found { slot: Slot::Commands { line, sources, block: None }, range: at..end, typed: at..caret })
+    Some(Found { slot: Slot::Commands { line, sources, within: None }, range: at..end, typed: at..caret })
 }
 
 /// The place in the arguments of `command`, whose `(` is at `open`, the
