@@ -722,12 +722,14 @@ fn clip(points: &[Point]) -> Vec<Vec<Point>> {
 /// Liang–Barsky, on halves, so that no difference overflows. An end is cut
 /// where it is off the plot, however close to it along the segment, and
 /// there the edge gives one coordinate: only the other is worked out, from
-/// how far along the segment that is, so an end however far off doesn't
-/// move where the segment crosses.
+/// the nearer end, so that an end however far off doesn't move where the
+/// segment crosses. Found off the plot, beyond rounding, the point shows
+/// the segment passes it by, which how far along it each edge is, rounded,
+/// may not.
 fn clip_segment(a: Point, b: Point) -> Option<(Point, Point, bool, bool)> {
     let (ha, hb) = ((a.0 / 2.0, a.1 / 2.0), (b.0 / 2.0, b.1 / 2.0));
-    // How far along the segment it comes in and goes out, from 0 at `a`
-    // to 1 at `b`, through which edge: none for an end on the plot.
+    // Where it comes in and goes out, through which edge: none for an end
+    // on the plot.
     let (mut enter, mut leave): (Option<Cut>, Option<Cut>) = (None, None);
     // Each edge, and how far each end is past it, outward, in halves.
     let edges = [
@@ -737,37 +739,44 @@ fn clip_segment(a: Point, b: Point) -> Option<(Point, Point, bool, bool)> {
         (Edge::Y(1.0), ha.1 - 0.5, hb.1 - 0.5),
     ];
     for (edge, pa, pb) in edges {
+        let cut = Cut { from_a: pa / (pa - pb), from_b: pb / (pb - pa), edge };
         match (pa > 0.0, pb > 0.0) {
             (true, true) => return None,
-            (true, false) => {
-                let t = pa / (pa - pb);
-                if enter.is_none_or(|(e, _)| t > e) {
-                    enter = Some((t, edge));
-                }
-            }
-            (false, true) => {
-                let t = pa / (pa - pb);
-                if leave.is_none_or(|(l, _)| t < l) {
-                    leave = Some((t, edge));
-                }
-            }
-            (false, false) => {}
+            (true, false) if enter.is_none_or(|e| cut.from_a > e.from_a) => enter = Some(cut),
+            (false, true) if leave.is_none_or(|l| cut.from_a < l.from_a) => leave = Some(cut),
+            _ => {}
         }
     }
-    if enter.map_or(0.0, |e| e.0) > leave.map_or(1.0, |l| l.0) {
+    if enter.map_or(0.0, |e| e.from_a) > leave.map_or(1.0, |l| l.from_a) {
         return None;
     }
     let (dx, dy) = (hb.0 - ha.0, hb.1 - ha.1);
-    let at = |cut: Option<Cut>, end: Point| match cut {
-        None => end,
-        Some((t, Edge::X(x))) => (x, 2.0 * (ha.1 + t * dy)),
-        Some((t, Edge::Y(y))) => (2.0 * (ha.0 + t * dx), y),
+    let at = |cut: Option<Cut>, end: Point| {
+        let Some(Cut { from_a, from_b, edge }) = cut else { return Some(end) };
+        let free =
+            |(a, b): (f64, f64), d: f64| if from_a <= from_b { 2.0 * (a + from_a * d) } else { 2.0 * (b - from_b * d) };
+        let p = match edge {
+            Edge::X(x) => (x, free((ha.1, hb.1), dy)),
+            Edge::Y(y) => (free((ha.0, hb.0), dx), y),
+        };
+        let near = |v: f64| (-ROUNDING..=1.0 + ROUNDING).contains(&v);
+        (near(p.0) && near(p.1)).then(|| (p.0.clamp(0.0, 1.0), p.1.clamp(0.0, 1.0)))
     };
-    Some((at(enter, a), at(leave, b), enter.is_some(), leave.is_some()))
+    Some((at(enter, a)?, at(leave, b)?, enter.is_some(), leave.is_some()))
 }
 
-/// Where a segment is cut: how far along it, from 0 to 1, and the edge.
-type Cut = (f64, Edge);
+/// How far off the plot, in plot sizes, a point where a segment crosses
+/// its edge may be found for rounding: far less than shows.
+const ROUNDING: f64 = 1e-9;
+
+/// Where a segment is cut: how far along it, from 0 at its start and from
+/// 0 at its end, and the edge it crosses there.
+#[derive(Clone, Copy)]
+struct Cut {
+    from_a: f64,
+    from_b: f64,
+    edge: Edge,
+}
 
 /// An edge of the plot: where `x` is, or where `y` is, in plot sizes.
 #[derive(Clone, Copy)]
@@ -1261,6 +1270,10 @@ mod tests {
         // Off it by a hair, along the segment, an end is still cut.
         assert_eq!(clip(&[(0.5, -1e20), (0.75, 2.0)]), [[(0.75, 0.0), (0.75, 1.0)]]);
         assert_eq!(clip(&[(0.75, 2.0), (0.5, -1e20)]), [[(0.75, 1.0), (0.75, 0.0)]]);
+        // Both ends far off, it passes the plot by, above its corner.
+        assert!(clip(&[(-1e16, -1e16), (0.5, 2.0)]).is_empty());
+        assert!(clip(&[(0.5, 2.0), (-1e16, -1e16)]).is_empty());
+        assert_eq!(clip(&[(-1e16, -1e16), (0.5, 0.75)]), [[(0.0, 0.25), (0.5, 0.75)]]);
         let steep = clip(&[(0.0, -f64::MAX), (1.0, f64::MAX)]);
         assert_eq!(steep, [[(0.5, 0.0), (0.5, 1.0)]]);
         // Far off on both axes, where along it the edges are is past a
