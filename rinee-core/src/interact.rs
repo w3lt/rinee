@@ -7,6 +7,7 @@
 //! that the editor carries out: a document edit, a selection, or something
 //! outside the document. The editor knows outcomes, not targets or actions.
 
+pub mod clicks;
 mod targets;
 
 use std::ops::Range;
