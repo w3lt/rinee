@@ -29,8 +29,9 @@ pub(crate) struct Found {
 pub(crate) enum Slot {
     /// A command in text; at a line's start, those that are a block of
     /// their own too (`@source` only where sources are declared: before
-    /// any other block).
-    Commands { line: bool, sources: bool },
+    /// any other block), and in the body of the command block `block`,
+    /// which holds blocks, its own commands and its `@end(…)`.
+    Commands { line: bool, sources: bool, block: Option<&'static str> },
     /// A name in a formula.
     Math,
     /// `@ref(…)`'s label.
@@ -104,10 +105,20 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
         }
         // A command block's body: a command at a line's start.
         ScopeKind::Chart => {
-            let block = commands::command(text.get(scopes[id].open.clone())?.strip_prefix('@')?)?.name;
+            let block = block_name(a, id)?;
             text_slot(a, caret).map(|found| match found.slot {
                 Slot::Commands { line: true, .. } => Found { slot: Slot::Body(block), ..found },
                 _ => Found { slot: Slot::Nothing, ..found },
+            })
+        }
+        // A callout's blocks: at a line's start, its own commands too.
+        ScopeKind::Container => {
+            let block = block_name(a, id)?;
+            text_slot(a, caret).map(|found| match found.slot {
+                Slot::Commands { line: true, sources, .. } => {
+                    Found { slot: Slot::Commands { line: true, sources, block: Some(block) }, ..found }
+                }
+                _ => found,
             })
         }
         // Text: the document's, a container's, a style's, a link's, or a
@@ -117,6 +128,13 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
             _ => found,
         }),
     }
+}
+
+/// The name of the command block whose body is scope `id`: its opener is
+/// `@name`.
+fn block_name(a: &Analysis, id: ScopeId) -> Option<&'static str> {
+    let opener = a.text().get(a.scopes()[id].open.clone())?;
+    Some(commands::command(opener.strip_prefix('@')?)?.name)
 }
 
 /// Whether scope `id` is a `@format(…)`'s text, at any depth of styles.
@@ -206,7 +224,7 @@ fn text_slot(a: &Analysis, caret: usize) -> Option<Found> {
     // one.
     let blocks = &a.document().blocks;
     let sources = blocks.iter().take_while(|b| b.span.start < ls).all(|b| matches!(b.kind, BlockKind::Source(_)));
-    Some(Found { slot: Slot::Commands { line, sources }, range: at..end, typed: at..caret })
+    Some(Found { slot: Slot::Commands { line, sources, block: None }, range: at..end, typed: at..caret })
 }
 
 /// The place in the arguments of `command`, whose `(` is at `open`, the

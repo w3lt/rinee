@@ -322,6 +322,26 @@ fn every_caret_of_random_texts_completes_consistently() {
     }
 }
 
+/// In a callout, a line's start offers what it does in the document, and
+/// the callout's title and its closer too.
+#[test]
+fn a_callouts_title_and_closer() {
+    let callout = "@callout(note)\n";
+    assert_eq!(
+        offered(&format!("{callout}@‸")).unwrap(),
+        ["@ref", "@cite", "@img", "@math", "@chart", "@callout", "@title", "@references", "@end(callout)"]
+    );
+    assert_eq!(accept(&format!("{callout}@ti‸"), "@title"), format!("{callout}@title(‸)"));
+    assert_eq!(accept(&format!("{callout}Text\n@e‸"), "@end(callout)"), format!("{callout}Text\n@end(callout)‸"));
+    // Not within a line, nor in a title, nor after the callout.
+    assert_eq!(offered(&format!("{callout}Text @‸")).unwrap(), ["@ref", "@cite"]);
+    assert_eq!(offered(&format!("{callout}@title(See @‸)")).unwrap(), ["@ref", "@cite"]);
+    assert_eq!(
+        offered(&format!("{callout}@end(callout)\n@‸")).unwrap(),
+        ["@ref", "@cite", "@img", "@math", "@chart", "@callout", "@references"]
+    );
+}
+
 /// A chart's keys after its path, and its body's series, each a line,
 /// and its closer; a series' keys after its column, a pie taking none.
 #[test]
