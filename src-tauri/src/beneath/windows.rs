@@ -24,7 +24,7 @@ use windows_sys::Win32::Foundation::{
     STATUS_NOT_IMPLEMENTED, STATUS_NOT_SUPPORTED, UNICODE_STRING,
 };
 use windows_sys::Win32::Security::{
-    ACL, ATTRIBUTE_SECURITY_INFORMATION, DACL_SECURITY_INFORMATION, GetSecurityDescriptorSacl, SetKernelObjectSecurity,
+    ATTRIBUTE_SECURITY_INFORMATION, DACL_SECURITY_INFORMATION, SE_SACL_PRESENT, SetKernelObjectSecurity,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, COMPRESSION_FORMAT_DEFAULT, DELETE, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_COMPRESSED,
@@ -578,15 +578,25 @@ fn security(handle: &impl AsRawHandle, what: u32) -> io::Result<Vec<u64>> {
 /// has any; most files have none, and are made with none.
 fn claims(handle: &impl AsRawHandle) -> Option<Vec<u64>> {
     let descriptor = security(handle, ATTRIBUTE_SECURITY_INFORMATION).ok()?;
-    let (mut present, mut defaulted, mut list) = (0, 0, null_mut::<ACL>());
-    // SAFETY: a self-relative descriptor, and places for the answers.
-    win32(unsafe {
-        GetSecurityDescriptorSacl(descriptor.as_ptr().cast_mut().cast(), &mut present, &mut list, &mut defaulted)
-    })
-    .ok()?;
-    // SAFETY: when present and not null, the list is within `descriptor`.
-    let any = present != 0 && !list.is_null() && unsafe { (*list).AceCount } > 0;
-    any.then_some(descriptor)
+    let bytes: Vec<u8> = descriptor.iter().flat_map(|word| word.to_ne_bytes()).collect();
+    (aces_in_sacl(&bytes)? > 0).then_some(descriptor)
+}
+
+/// How many entries the system access list of the self-relative security
+/// descriptor `bytes` holds, read from its bytes and trusting none of them:
+/// `None` if it has no list, or is malformed.
+fn aces_in_sacl(bytes: &[u8]) -> Option<u16> {
+    let u16_at = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
+    let u32_at = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    // SECURITY_DESCRIPTOR_RELATIVE: its control at 2, the SACL's offset at 12.
+    if u16_at(2)? & SE_SACL_PRESENT == 0 {
+        return None;
+    }
+    match u32_at(12)? as usize {
+        0 => None,
+        // ACL: its count of entries at 4.
+        sacl => u16_at(sacl.checked_add(4)?),
+    }
 }
 
 /// The named streams of the open `handle`, the file's own data left out.
@@ -736,5 +746,48 @@ fn read_entries(buf: &[u64], out: &mut Vec<(OsString, Kind)>) -> io::Result<()> 
             0 => return Ok(()),
             next => at += next,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::aces_in_sacl;
+
+    /// A self-relative descriptor of `control`, with a SACL of `aces`
+    /// entries at `sacl` (0 for none).
+    fn descriptor(control: u16, sacl: u32, aces: u16) -> Vec<u8> {
+        let mut bytes = vec![1, 0];
+        bytes.extend(control.to_le_bytes());
+        bytes.extend([0; 8]);
+        bytes.extend(sacl.to_le_bytes());
+        bytes.extend([0; 4]);
+        if sacl != 0 {
+            bytes.extend([2, 0, 8, 0]);
+            bytes.extend(aces.to_le_bytes());
+            bytes.extend([0, 0]);
+        }
+        bytes
+    }
+
+    #[test]
+    fn counts_the_entries_of_a_system_access_list() {
+        assert_eq!(aces_in_sacl(&descriptor(0x10, 20, 3)), Some(3));
+        assert_eq!(aces_in_sacl(&descriptor(0x10, 20, 0)), Some(0));
+        // None present, or none there.
+        assert_eq!(aces_in_sacl(&descriptor(0, 20, 3)), None);
+        assert_eq!(aces_in_sacl(&descriptor(0x10, 0, 0)), None);
+    }
+
+    #[test]
+    fn trusts_no_offset_in_a_descriptor() {
+        let mut out_of_bounds = descriptor(0x10, 20, 3);
+        out_of_bounds[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(aces_in_sacl(&out_of_bounds), None);
+        let whole = descriptor(0x10, 20, 3);
+        // Cut anywhere before the end of the count of entries, at 26.
+        for cut in 0..26 {
+            assert_eq!(aces_in_sacl(&whole[..cut]), None, "{cut}");
+        }
+        assert_eq!(aces_in_sacl(&[]), None);
     }
 }
