@@ -1,3 +1,4 @@
+mod beneath;
 mod drop;
 mod files;
 mod fonts;
@@ -340,7 +341,7 @@ fn remove_asset(state: State<'_, AppState>, doc_path: String, path: String) -> R
     if !state.stored.lock().unwrap().remove(&file) {
         return Err(format!("{path} is not an image rinee stored"));
     }
-    std::fs::remove_file(&file).map_err(|e| format!("Cannot remove {}: {e}", file.display()))
+    files::remove_asset(&files::document_root(Some(&doc_path)), &path)
 }
 
 /// Keeps the images `save_image` or `import_image` copied beside the

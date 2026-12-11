@@ -3886,6 +3886,7 @@ version = "0.5.0-dev"
 name = "rinee"
 version = "0.5.0-dev"
 dependencies = [
+ "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -3901,6 +3902,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

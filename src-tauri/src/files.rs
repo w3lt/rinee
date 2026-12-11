@@ -1,8 +1,12 @@
 //! Reading and writing documents and loading images for the editor.
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+
+use crate::beneath::{Dir, Kind};
 
 /// Documents larger than this are not opened: no hand-written document is
 /// near it, and the editor would hang on one.
@@ -24,26 +28,32 @@ pub fn not_a_document(path: &Path) -> Option<String> {
 }
 
 /// Reads a document: UTF-8 text, its line endings made `\n` and a byte
-/// order mark dropped, as rinc reads Rin.
+/// order mark dropped, as rinc reads Rin. It is opened from its folder, and
+/// only if a file: one swapped for a FIFO is not waited on.
 pub fn read_document(path: &Path) -> Result<String, String> {
     if let Some(e) = not_a_document(path) {
         return Err(e);
     }
     let target = linked_document(path)?;
-    let size = fs::metadata(target.as_deref().unwrap_or(path))
-        .map_err(|e| format!("Cannot open {}: {e}", path.display()))?
-        .len();
-    if size > MAX_DOCUMENT_BYTES {
+    let cannot = |e: std::io::Error| format!("Cannot open {}: {e}", path.display());
+    let (folder, name) = in_folder(target.as_deref().unwrap_or(path)).map_err(cannot)?;
+    let file = folder.file(name, false).map_err(cannot)?;
+    let too_large = |size: u64| {
         let mb = |n: u64| n.div_ceil(1024 * 1024);
-        return Err(format!(
+        format!(
             "{} is too large to open ({} MB; rinee opens documents up to {} MB).",
             path.display(),
             mb(size),
             mb(MAX_DOCUMENT_BYTES)
-        ));
+        )
+    };
+    let size = file.metadata().map_err(cannot)?.len();
+    if size > MAX_DOCUMENT_BYTES {
+        return Err(too_large(size));
     }
-    let bytes =
-        fs::read(target.as_deref().unwrap_or(path)).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+    // No further than the limit, should it grow since: past it, then.
+    let grown = || too_large(size.max(MAX_DOCUMENT_BYTES + 1));
+    let bytes = read_at_most(file, MAX_DOCUMENT_BYTES).map_err(cannot)?.ok_or_else(grown)?;
     let text = String::from_utf8(bytes)
         .ok()
         .filter(|t| !t.contains('\0'))
@@ -52,38 +62,51 @@ pub fn read_document(path: &Path) -> Result<String, String> {
     Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
-/// The folders and the documents in `dir`, each by name as people sort
-/// them; hidden ones are left out.
-pub fn folder_entries(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    entries(dir, true, &|ext| ext == "rin")
+/// The folder of the file at `path`, opened, and the file's name in it.
+fn in_folder(path: &Path) -> std::io::Result<(Dir, &OsStr)> {
+    let name = path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    Ok((Dir::open(folder)?, name))
 }
 
-/// The folders in `dir` and its files whose (lowercase) extension `keep`
-/// takes, each sorted by name, hidden ones left out, and symbolic links
-/// too unless `links`.
-fn entries(dir: &Path, links: bool, keep: &dyn Fn(&str) -> bool) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else { return (Vec::new(), Vec::new()) };
-    let (mut folders, mut docs) = (Vec::new(), Vec::new());
-    for e in entries.filter_map(Result::ok) {
-        let p = e.path();
-        if p.file_name().and_then(|n| n.to_str()).is_none_or(|n| n.starts_with('.')) {
-            continue;
-        }
-        if !links && e.file_type().is_ok_and(|t| t.is_symlink()) {
-            continue;
-        }
-        let ext = p.extension().and_then(|e| e.to_str()).map(str::to_lowercase);
-        if p.is_dir() {
-            folders.push(p);
-        } else if ext.as_deref().is_some_and(keep) && p.is_file() {
-            docs.push(p);
+/// The folders and the documents in `dir`, each by name as people sort
+/// them; hidden ones are left out, and a link is shown as what it leads to.
+pub fn folder_entries(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let Ok(folder) = Dir::open(dir) else { return Default::default() };
+    let Ok(listed) = folder.entries() else { return Default::default() };
+    let (folders, docs) = sorted(&folder, listed, true, &|ext| ext == "rin");
+    let paths = |names: Vec<OsString>| names.into_iter().map(|n| dir.join(n)).collect();
+    (paths(folders), paths(docs))
+}
+
+/// What is in `folder`, `listed`: its folders, and its files whose
+/// (lowercase) extension `keep` takes, each sorted by name, hidden ones and
+/// those not named in Unicode left out, and links too unless `links`, which
+/// shows each as what it leads to.
+fn sorted(
+    folder: &Dir,
+    listed: Vec<(OsString, Kind)>,
+    links: bool,
+    keep: &dyn Fn(&str) -> bool,
+) -> (Vec<OsString>, Vec<OsString>) {
+    let (mut folders, mut files) = (Vec::new(), Vec::new());
+    for (name, kind) in listed {
+        let Some(shown) = name.to_str().filter(|n| !n.starts_with('.')) else { continue };
+        let ext = Path::new(shown).extension().and_then(OsStr::to_str).map(str::to_lowercase);
+        let kind = match kind {
+            Kind::Link if links => folder.followed_kind(&name).unwrap_or(Kind::Other),
+            kind => kind,
+        };
+        match kind {
+            Kind::Dir => folders.push(name),
+            Kind::File if ext.as_deref().is_some_and(keep) => files.push(name),
+            _ => {}
         }
     }
-    let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    for list in [&mut folders, &mut docs] {
-        list.sort_by(|p, q| natural_order(&name(p), &name(q)));
+    for list in [&mut folders, &mut files] {
+        list.sort_by(|a, b| natural_order(&a.to_string_lossy(), &b.to_string_lossy()));
     }
-    (folders, docs)
+    (folders, files)
 }
 
 /// Orders names as Finder does: without regard to case, and the numbers
@@ -143,38 +166,50 @@ pub fn data_under(dir: &Path, limit: usize) -> Vec<PathBuf> {
 
 fn files_under(dir: &Path, limit: usize, keep: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    let mut level = vec![dir.to_path_buf()];
-    for _ in 0..=8 {
-        let mut next = Vec::new();
-        for d in &level {
-            let (folders, docs) = entries(d, false, keep);
-            for doc in docs {
-                if found.len() == limit {
-                    return found;
-                }
-                found.push(doc);
-            }
-            next.extend(folders);
-        }
-        if next.is_empty() {
-            break;
-        }
-        level = next;
-    }
+    each_file_under(dir, limit, keep, &mut |path, _, _| {
+        found.push(path.to_path_buf());
+        ControlFlow::Continue(())
+    });
     found
+}
+
+/// Calls `found` with each file under `dir` that [`files_under`] lists, in
+/// its order: its path, the folder it is in and its name there, to open it
+/// from that folder, never by its path. Each folder is opened from the one
+/// it is in (see [`Dir::walk`]). `found` may stop the walk.
+pub fn each_file_under(
+    dir: &Path,
+    limit: usize,
+    keep: &dyn Fn(&str) -> bool,
+    found: &mut dyn FnMut(&Path, &Dir, &OsStr) -> ControlFlow<()>,
+) {
+    let Ok(root) = Dir::open(dir) else { return };
+    let mut count = 0;
+    root.walk(8, &mut |path, folder, listed| {
+        let (folders, files) = sorted(folder, listed, false, keep);
+        for name in files {
+            if count == limit {
+                return ControlFlow::Break(());
+            }
+            count += 1;
+            found(&dir.join(path).join(&name), folder, &name)?;
+        }
+        ControlFlow::Continue(folders)
+    });
 }
 
 /// Creates an empty document in `dir`, "Untitled.rin" or the first of
 /// "Untitled 2.rin", "Untitled 3.rin", … not taken; returns its path.
 /// Never writes over a file.
 pub fn create_document(dir: &Path) -> Result<PathBuf, String> {
+    let cannot = |e: std::io::Error| format!("Cannot create a document in {}: {e}", dir.display());
+    let folder = Dir::open(dir).map_err(cannot)?;
     for n in 1..1000 {
         let name = if n == 1 { "Untitled.rin".to_owned() } else { format!("Untitled {n}.rin") };
-        let path = dir.join(name);
-        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(_) => return Ok(path),
+        match folder.create_new(name.as_ref()) {
+            Ok(_) => return Ok(dir.join(name)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("Cannot create a document in {}: {e}", dir.display())),
+            Err(e) => return Err(cannot(e)),
         }
     }
     Err(format!("{} has too many untitled documents.", dir.display()))
@@ -232,172 +267,21 @@ fn linked_document(path: &Path) -> Result<Option<PathBuf>, String> {
     }
 }
 
-/// Writes a file atomically: a crash mid-write never leaves it truncated.
-/// A file made read-only is left alone, and one replaced keeps its
-/// permissions. A symbolic link in its place is replaced, not written
+/// Writes a file atomically: a crash mid-write never leaves it truncated,
+/// but for a file in a folder that takes no new file, which is written in
+/// place. A file made read-only is left alone, and one replaced keeps its
+/// permissions (on Windows, its access list, and what else `ReplaceFileW`
+/// kept of it). A symbolic link in its place is replaced, not written
 /// through, so a link planted where a file is exported can't redirect it.
+/// Every step is taken from the handle of its folder (see
+/// [`Dir::write_atomic`]): a folder above it swapped since does not move it.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let name = path.file_name().ok_or("Invalid file name")?.to_string_lossy();
-    let old = fs::symlink_metadata(path).ok().filter(|m| !m.file_type().is_symlink());
-    if old.as_ref().is_some_and(|m| m.permissions().readonly()) {
-        return Err(format!("Cannot save {}: the file is read-only. Save As saves a copy.", path.display()));
-    }
-    // A writable file in a folder that isn't (no room for the temporary
-    // copy) is written in place, as other editors do.
-    let in_place = |old: &fs::Metadata| -> std::io::Result<()> {
-        let mut f = open_in_place(path, old)?;
-        f.set_len(0)?;
-        f.write_all(bytes)?;
-        f.sync_all()
-    };
-    let mut tmp = None;
-    let result = (|| {
-        let (made, mut f) = match (new_beside(path, &name, old.is_some()), &old) {
-            (Err(e), Some(old)) if e.kind() == std::io::ErrorKind::PermissionDenied => return in_place(old),
-            (made, _) => made?,
-        };
-        let made = tmp.insert(made);
-        if let Some(old) = &old {
-            fs::set_permissions(&*made, old.permissions())?;
-        }
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        drop(f);
-        match old {
-            Some(_) => replace(made, path),
-            None => fs::rename(&*made, path),
-        }
-    })();
-    result.map_err(|e| {
-        if let Some(tmp) = &tmp {
-            let _ = fs::remove_file(tmp);
-        }
-        format!("Cannot save {}: {e}", path.display())
+    path.file_name().ok_or("Invalid file name")?;
+    let saved = in_folder(path).and_then(|(folder, name)| folder.write_atomic(name, bytes));
+    saved.map_err(|e| match crate::beneath::is_read_only(&e) {
+        true => format!("Cannot save {}: the file is read-only. Save As saves a copy.", path.display()),
+        false => format!("Cannot save {}: {e}", path.display()),
     })
-}
-
-/// Puts the file `new` in the place of the file at `path`. On Windows, it
-/// takes that file's access control list, which a rename would leave for
-/// the one the folder hands down, so a document only its owner could read
-/// stays so. The old file is kept beside it until `new` has taken its
-/// place, so a replace that fails midway puts it back, and never leaves
-/// the place empty for a rename to fill with another list.
-#[cfg(windows)]
-fn replace(new: &Path, path: &Path) -> std::io::Result<()> {
-    use std::ffi::c_void;
-    use std::os::windows::ffi::OsStrExt;
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn ReplaceFileW(
-            replaced: *const u16,
-            replacement: *const u16,
-            backup: *const u16,
-            flags: u32,
-            exclude: *mut c_void,
-            reserved: *mut c_void,
-        ) -> i32;
-    }
-    // Named after `new`, whose name was free and can't be foreseen.
-    let mut backup = new.as_os_str().to_owned();
-    backup.push("-old");
-    let backup = PathBuf::from(backup);
-    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
-    let (replaced, replacement, kept) = (wide(path), wide(new), wide(&backup));
-    // SAFETY: the three names are NUL-terminated and outlive the call, which
-    // is given null reserved pointers.
-    let done = unsafe {
-        ReplaceFileW(
-            replaced.as_ptr(),
-            replacement.as_ptr(),
-            kept.as_ptr(),
-            0,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    if done != 0 {
-        let _ = fs::remove_file(&backup);
-        return Ok(());
-    }
-    let e = std::io::Error::last_os_error();
-    // ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the old file is the backup now, and
-    // `new` couldn't take its place. It is put back, over nothing that may
-    // have been put there since (a link fails if its name is taken).
-    if e.raw_os_error() == Some(1177) {
-        match fs::hard_link(&backup, path) {
-            Ok(()) => _ = fs::remove_file(&backup),
-            Err(r) => return Err(std::io::Error::other(format!("{e}; the file is now {}: {r}", backup.display()))),
-        }
-    }
-    Err(e)
-}
-
-/// Puts the file `new` in the place of the file at `path`.
-#[cfg(not(windows))]
-fn replace(new: &Path, path: &Path) -> std::io::Result<()> {
-    fs::rename(new, path)
-}
-
-/// Opens the file at `path`, which `old` describes, to write it in place:
-/// an error if something else is there now, such as a symbolic link put
-/// in its place since, so that nothing is written through one.
-fn open_in_place(path: &Path, old: &fs::Metadata) -> std::io::Result<fs::File> {
-    open_as_found(fs::OpenOptions::new().write(true), path, old)?
-        .ok_or_else(|| std::io::Error::other("the file was replaced while being saved"))
-}
-
-/// Opens the file at `path`, which `found` describes, with `options`:
-/// `None` if something else is there now, such as a symbolic link put in
-/// its place since, so that nothing is read or written through one.
-fn open_as_found(
-    options: &mut fs::OpenOptions,
-    path: &Path,
-    found: &fs::Metadata,
-) -> std::io::Result<Option<fs::File>> {
-    // FILE_FLAG_OPEN_REPARSE_POINT: a link is opened itself, not followed.
-    #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::custom_flags(options, 0x0020_0000);
-    let f = options.open(path)?;
-    let now = f.metadata()?;
-    #[cfg(unix)]
-    let same = {
-        use std::os::unix::fs::MetadataExt;
-        (now.dev(), now.ino()) == (found.dev(), found.ino())
-    };
-    #[cfg(not(unix))]
-    let same = found.is_file() && now.is_file();
-    Ok(same.then_some(f))
-}
-
-/// A new, hidden file beside `path`, whose name is `name`, for its next
-/// contents. Its name can't be foreseen, and it must not exist yet, so
-/// nothing put there before, such as a link to another file, is written
-/// through. One `replacing` a file is made readable by its owner alone,
-/// until it takes that file's permissions, so nobody can open it who
-/// couldn't open the file.
-fn new_beside(path: &Path, name: &str, replacing: bool) -> std::io::Result<(PathBuf, fs::File)> {
-    use std::hash::{BuildHasher, Hasher};
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    if replacing {
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    }
-    #[cfg(not(unix))]
-    let _ = replacing;
-    let mut taken = None;
-    for attempt in 0..16u32 {
-        // Seeded at random for each process, and differently each time.
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_u32(attempt);
-        let tmp = path.with_file_name(format!(".{name}.{:016x}.rinee-tmp", h.finish()));
-        match options.open(&tmp) {
-            Ok(f) => return Ok((tmp, f)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => taken = Some(e),
-            Err(e) => return Err(e),
-        }
-    }
-    Err(taken.unwrap_or_else(|| std::io::ErrorKind::AlreadyExists.into()))
 }
 
 /// The folder relative paths in a document resolve against.
@@ -453,11 +337,16 @@ pub fn read_data(doc_path: Option<&str>, path: &str) -> Result<Vec<u8>, rinee_co
 }
 
 /// The bytes of `file`, which must be a regular file, or `None` if it
-/// holds more than `limit`: the read stops past it, so a file larger, or
-/// one growing since it was found, is never read whole.
+/// holds more than `limit`: one larger is not read at all, and the read
+/// stops past the limit, so one growing since it was opened is never read
+/// whole.
 pub fn read_at_most(file: fs::File, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
-    if !file.metadata()?.is_file() {
+    let meta = file.metadata()?;
+    if !meta.is_file() {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file"));
+    }
+    if meta.len() > limit {
+        return Ok(None);
     }
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes)?;
@@ -465,52 +354,31 @@ pub fn read_at_most(file: fs::File, limit: u64) -> std::io::Result<Option<Vec<u8
 }
 
 /// The image file of its own that a document in `root` names by `image`
-/// (see [`rinee_core::rin::own_image_path`]). Its links are read one at a
-/// time and none is followed out of the folder: one that leads out of it,
-/// or names an absolute path, a drive or a share, is refused before
-/// anything there is touched, as is anything but a file. Where it was
-/// found, and the file opened there: what is opened is the file found, not
-/// one, or a link, put in its place since.
+/// (see [`rinee_core::rin::own_image_path`]), found by
+/// [`Dir::resolve`](crate::beneath::Dir::resolve): no link is followed out
+/// of the folder, and one that names an absolute path, a drive or a share
+/// is refused before anything there is touched, as is anything but a file.
+/// Where it was found, and the file opened there, never by its path.
 pub fn own_file(root: &Path, image: &str) -> Result<(PathBuf, fs::File), String> {
-    use std::path::Component;
+    use crate::beneath::Unresolved;
     let outside = || format!("{image} is not a file in the document's folder");
     let rel = rinee_core::rin::own_image_path(image).ok_or_else(outside)?;
     let shown = root.join(rel);
-    let root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
-    let parts = |p: &Path| p.components().rev().map(|c| PathBuf::from(c.as_os_str())).collect::<Vec<_>>();
-    // What is left to walk, its next part last.
-    let mut left = parts(Path::new(rel));
-    let mut path = root.clone();
-    let mut links = 0;
-    while let Some(part) = left.pop() {
-        match part.components().next() {
-            Some(Component::Normal(name)) => path.push(name),
-            Some(Component::ParentDir) => _ = path.pop(),
-            Some(Component::CurDir) | None => continue,
-            Some(Component::RootDir | Component::Prefix(_)) => return Err(outside()),
-        }
-        if !path.starts_with(&root) {
-            return Err(outside());
-        }
-        let meta = fs::symlink_metadata(&path).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => format!("{} was not found", shown.display()),
-            _ => format!("{}: {e}", shown.display()),
-        })?;
-        if meta.file_type().is_symlink() {
-            links += 1;
-            let target = fs::read_link(&path).map_err(|e| format!("{}: {e}", shown.display()))?;
-            if links > 32 || target.has_root() || target.components().any(|c| matches!(c, Component::Prefix(_))) {
-                return Err(outside());
-            }
-            path.pop();
-            left.extend(parts(&target));
-        }
-    }
-    let found = fs::symlink_metadata(&path).ok().filter(fs::Metadata::is_file).ok_or_else(outside)?;
-    let file = open_as_found(fs::OpenOptions::new().read(true), &path, &found)
-        .map_err(|e| format!("{}: {e}", shown.display()))?
-        .ok_or_else(outside)?;
-    Ok((path, file))
+    let failed = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("{} was not found", shown.display()),
+        std::io::ErrorKind::InvalidInput => outside(),
+        _ => format!("{}: {e}", shown.display()),
+    };
+    let dir = Dir::open(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let (found, parent, name) = dir.resolve(Path::new(rel)).map_err(|e| match e {
+        Unresolved::Outside => outside(),
+        Unresolved::NotFound => format!("{} was not found", shown.display()),
+        Unresolved::Io(e) => failed(e),
+    })?;
+    let file = parent.file(&name, false).map_err(failed)?;
+    // Shown from the folder as the system names it, as before.
+    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    Ok((root.join(found), file))
 }
 
 /// Where pasted and dropped images are stored, next to the document.
@@ -562,14 +430,16 @@ pub fn import_image(doc_path: &str, src: &Path) -> Result<Imported, String> {
     // the file's own or a folder's: one planted in a folder could copy any
     // file into its assets.
     let linked = fs::symlink_metadata(src).map_err(|e| format!("{}: {e}", src.display()))?.file_type().is_symlink();
-    let in_folder = src.starts_with(&root) || src.starts_with(canonical(&root));
-    if (linked || in_folder) && inside.is_none() {
+    let under_root = src.starts_with(&root) || src.starts_with(canonical(&root));
+    if (linked || under_root) && inside.is_none() {
         return Err(format!("{} leads by a link out of the document's folder", src.display()));
     }
-    if !fs::metadata(&real).is_ok_and(|m| m.is_file()) {
-        return Err(format!("{} is not a file", src.display()));
-    }
-    let file = fs::File::open(&real).map_err(|e| format!("{}: {e}", real.display()))?;
+    // Opened from its folder, and only if a file: one swapped since for a
+    // FIFO is not waited on, nor one for a link followed.
+    let file = in_folder(&real).and_then(|(folder, name)| folder.file(name, false)).map_err(|e| match e.kind() {
+        std::io::ErrorKind::InvalidInput => format!("{} is not a file", src.display()),
+        _ => format!("{}: {e}", real.display()),
+    })?;
     let bytes = read_image(&real, file)?;
     let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(Imported { path: save_asset(doc_path, &name, &bytes)?, copied: true })
@@ -577,24 +447,42 @@ pub fn import_image(doc_path: &str, src: &Path) -> Result<Imported, String> {
 
 /// Writes `bytes` into the assets folder under a free variant of `name`.
 /// The folder may be a link, but only to a folder in the document's: one
-/// planted out of it would put images elsewhere.
+/// planted out of it would put images elsewhere. It is opened once, and
+/// the image written there whatever its path leads to since.
 fn save_asset(doc_path: &str, name: &str, bytes: &[u8]) -> Result<String, String> {
     let root = document_root(Some(doc_path));
-    let dir = root.join(ASSETS_DIR);
-    match fs::create_dir(&dir) {
+    let folder = Dir::open(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    match folder.create_dir(ASSETS_DIR.as_ref()) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
-            return Err(format!("Cannot create {}: {e}", dir.display()));
+            return Err(format!("Cannot create {}: {e}", root.join(ASSETS_DIR).display()));
         }
         _ => {}
     }
-    let root = fs::canonicalize(&root).map_err(|e| format!("{}: {e}", root.display()))?;
-    let dir = fs::canonicalize(&dir)
-        .ok()
-        .filter(|d| d.starts_with(&root) && d.is_dir())
-        .ok_or_else(|| format!("{ASSETS_DIR} is not a folder in the document's folder"))?;
-    let path = unique_path(&dir, &sanitize_file_name(name));
-    write_atomic(&path, bytes)?;
-    Ok(format!("{ASSETS_DIR}/{}", path.file_name().unwrap_or_default().to_string_lossy()))
+    let assets = folder
+        .resolve_dir(Path::new(ASSETS_DIR))
+        .map_err(|_| format!("{ASSETS_DIR} is not a folder in the document's folder"))?;
+    let cannot = |e: std::io::Error| format!("Cannot save an image in {}: {e}", root.join(ASSETS_DIR).display());
+    let name = unique_name(&assets, &sanitize_file_name(name)).map_err(cannot)?;
+    assets.write_atomic(name.as_ref(), bytes).map_err(cannot)?;
+    Ok(format!("{ASSETS_DIR}/{name}"))
+}
+
+/// Removes the file at `path` in the folder `root`, an image rinee stored
+/// there: from the folder it is in, reached from `root`'s handle by links
+/// in `root` only, and only if a file, not a link put in its place.
+pub fn remove_asset(root: &Path, path: &str) -> Result<(), String> {
+    use crate::beneath::Unresolved;
+    let shown = root.join(path);
+    let cannot = |e: std::io::Error| format!("Cannot remove {}: {e}", shown.display());
+    let rel = Path::new(path);
+    let name = rel.file_name().ok_or_else(|| format!("{path} is not a file"))?;
+    let root = Dir::open(root).map_err(cannot)?;
+    let folder = root.resolve_dir(rel.parent().unwrap_or(Path::new(""))).map_err(|e| match e {
+        Unresolved::Outside => format!("{path} is not in the document's folder"),
+        Unresolved::NotFound => format!("{} was not found", shown.display()),
+        Unresolved::Io(e) => cannot(e),
+    })?;
+    folder.remove_file(name).map_err(cannot)
 }
 
 /// A file name safe in Rin links and on every platform.
@@ -618,16 +506,21 @@ fn sanitize_file_name(name: &str) -> String {
     }
 }
 
-/// `dir/name`, or `dir/stem-N.ext` for the first N that is not taken.
-fn unique_path(dir: &Path, name: &str) -> PathBuf {
-    let path = dir.join(name);
-    if !path.exists() {
-        return path;
-    }
+/// `name`, or `stem-N.ext` for the first N that nothing in `dir` has: an
+/// error if a name can't be looked up.
+fn unique_name(dir: &Dir, name: &str) -> std::io::Result<String> {
     let p = Path::new(name);
     let stem = p.file_stem().unwrap_or_default().to_string_lossy();
     let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    (1..).map(|n| dir.join(format!("{stem}-{n}{ext}"))).find(|p| !p.exists()).expect("some name is free")
+    let names = std::iter::once(name.to_owned()).chain((1..).map(|n| format!("{stem}-{n}{ext}")));
+    for name in names {
+        match dir.kind(name.as_ref()) {
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(name),
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("the names never end")
 }
 
 /// A relative path written with `/`, as Rin links use.
@@ -817,6 +710,47 @@ mod tests {
     }
 
     #[test]
+    fn files_under_a_folder_are_opened_from_theirs() {
+        let d = temp_dir("each-under");
+        fs::create_dir_all(d.join("x")).unwrap();
+        fs::write(d.join("x").join("b.rin"), "b").unwrap();
+        fs::write(d.join("a.rin"), "a").unwrap();
+        let mut read = Vec::new();
+        each_file_under(&d, 10, &|ext| ext == "rin", &mut |path, dir, name| {
+            let text = std::io::read_to_string(dir.file(name, false).unwrap()).unwrap();
+            read.push((path.to_path_buf(), text));
+            std::ops::ControlFlow::Continue(())
+        });
+        assert_eq!(read, [(d.join("a.rin"), "a".to_owned()), (d.join("x").join("b.rin"), "b".to_owned())]);
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn a_folder_swapped_for_a_link_mid_walk_is_not_listed() {
+        let (d, outside) = (temp_dir("under-swap"), temp_dir("under-swap-outside"));
+        fs::create_dir_all(d.join("x")).unwrap();
+        fs::write(d.join("a.rin"), "a").unwrap();
+        fs::write(d.join("x").join("b.rin"), "b").unwrap();
+        fs::write(outside.join("private.rin"), "private").unwrap();
+        let mut found = Vec::new();
+        let mut linked = true;
+        each_file_under(&d, 10, &|ext| ext == "rin", &mut |path, _, _| {
+            if path.ends_with("a.rin") {
+                // `x` was listed as a folder; now it is a link out.
+                fs::rename(d.join("x"), d.join("moved")).unwrap();
+                linked = crate::beneath::tests::symlink(&outside, &d.join("x"));
+            }
+            found.push(path.to_path_buf());
+            std::ops::ControlFlow::Continue(())
+        });
+        if linked {
+            assert_eq!(found, [d.join("a.rin")]);
+        }
+        fs::remove_dir_all(d).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+
+    #[test]
     fn base64_round_trips() {
         for data in [&b""[..], b"f", b"fo", b"foo", b"foob", b"fooba", b"foobar", &[0, 255, 128, 7]] {
             assert_eq!(base64_decode(&base64(data)).as_deref(), Some(data));
@@ -933,6 +867,77 @@ mod tests {
         fs::remove_dir_all(dir).ok();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn an_assets_link_to_the_documents_folder_itself_is_used() {
+        let d = temp_dir("assets-dot");
+        let doc = d.join("doc.rin").to_string_lossy().into_owned();
+        std::os::unix::fs::symlink(".", d.join("assets")).unwrap();
+        let url = format!("data:image/png;base64,{}", base64(b"png-bytes"));
+        assert_eq!(save_image_data(&doc, "image.png", &url).unwrap(), "assets/image.png");
+        assert_eq!(fs::read(d.join("image.png")).unwrap(), b"png-bytes");
+        remove_asset(&d, "assets/image.png").unwrap();
+        assert!(!d.join("image.png").exists());
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_cant_be_looked_up_is_an_error_not_taken() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp_dir("unique-denied");
+        fs::create_dir(d.join("assets")).unwrap();
+        let assets = Dir::open(&d.join("assets")).unwrap();
+        // Readable, but nothing in it can be looked up.
+        fs::set_permissions(d.join("assets"), fs::Permissions::from_mode(0o000)).unwrap();
+        let found = unique_name(&assets, "image.png");
+        fs::set_permissions(d.join("assets"), fs::Permissions::from_mode(0o755)).unwrap();
+        // An error; or, where a folder's permissions are checked only when
+        // it is opened, the name.
+        if let Ok(name) = found {
+            assert_eq!(name, "image.png");
+        }
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn assets_are_removed_only_from_the_documents_folder() {
+        let d = temp_dir("remove-asset");
+        fs::create_dir_all(d.join("doc/assets")).unwrap();
+        fs::create_dir_all(d.join("shared")).unwrap();
+        fs::write(d.join("doc/assets/a.png"), "png").unwrap();
+        remove_asset(&d.join("doc"), "assets/a.png").unwrap();
+        assert!(!d.join("doc/assets/a.png").exists());
+        // The assets folder swapped for a link out once the image was stored.
+        fs::remove_dir(d.join("doc/assets")).unwrap();
+        std::os::unix::fs::symlink("../shared", d.join("doc/assets")).unwrap();
+        fs::write(d.join("shared/a.png"), "keep").unwrap();
+        let err = remove_asset(&d.join("doc"), "assets/a.png").unwrap_err();
+        assert_eq!(err, "assets/a.png is not in the document's folder");
+        // Nor a link put in the image's place, or what it leads to.
+        fs::remove_file(d.join("doc/assets")).unwrap();
+        fs::create_dir(d.join("doc/assets")).unwrap();
+        std::os::unix::fs::symlink("../../shared/a.png", d.join("doc/assets/a.png")).unwrap();
+        assert!(remove_asset(&d.join("doc"), "assets/a.png").is_err());
+        assert_eq!(fs::read_to_string(d.join("shared/a.png")).unwrap(), "keep");
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_dropped_as_an_image_is_not_waited_on() {
+        use crate::beneath::tests::{mkfifo, within};
+        let d = temp_dir("import-fifo");
+        fs::create_dir_all(d.join("doc")).unwrap();
+        let fifo = d.join("x.png");
+        mkfifo(&fifo);
+        let (doc, src) = (d.join("doc/doc.rin").to_string_lossy().into_owned(), fifo.clone());
+        let err = within(&fifo, move || import_image(&doc, &src)).unwrap_err();
+        assert!(err.ends_with("x.png is not a file"), "{err}");
+        fs::remove_dir_all(d).ok();
+    }
+
     #[test]
     fn base64_matches_rfc4648() {
         for (input, expected) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
@@ -971,6 +976,37 @@ mod tests {
         fs::File::create(&big).unwrap().set_len(MAX_DOCUMENT_BYTES + 1).unwrap();
         let err = read_document(&big).unwrap_err();
         assert!(err.ends_with("big.rin is too large to open (21 MB; rinee opens documents up to 20 MB)."), "{err}");
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_named_as_a_document_is_not_waited_on() {
+        use crate::beneath::tests::{mkfifo, within};
+        let d = temp_dir("read-fifo");
+        let fifo = d.join("x.rin");
+        mkfifo(&fifo);
+        let at = fifo.clone();
+        let err = within(&fifo, move || read_document(&at)).unwrap_err();
+        assert!(err.ends_with("x.rin: not a file"), "{err}");
+        // Nor through a link to it.
+        std::os::unix::fs::symlink("x.rin", d.join("y.rin")).unwrap();
+        let at = d.join("y.rin");
+        assert!(within(&fifo, move || read_document(&at)).is_err());
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_document_in_a_linked_folder_is_read_and_written() {
+        let d = temp_dir("linked-folder");
+        fs::create_dir_all(d.join("real")).unwrap();
+        std::os::unix::fs::symlink("real", d.join("home")).unwrap();
+        let p = d.join("home/a.rin");
+        fs::write(&p, "old").unwrap();
+        assert_eq!(read_document(&p).unwrap(), "old");
+        write_document(&p, b"new").unwrap();
+        assert_eq!(fs::read_to_string(d.join("real/a.rin")).unwrap(), "new");
         fs::remove_dir_all(d).ok();
     }
 
@@ -1063,25 +1099,6 @@ mod tests {
         fs::remove_dir_all(d).ok();
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn a_file_written_in_place_is_not_written_through_a_link_put_there() {
-        let d = temp_dir("in-place-link");
-        let p = d.join("a.rin");
-        fs::write(&p, "old").unwrap();
-        let old = fs::symlink_metadata(&p).unwrap();
-        assert!(open_in_place(&p, &old).is_ok());
-        // Swapped for a link once it was looked at.
-        let other = d.join("other");
-        fs::write(&other, "keep").unwrap();
-        fs::remove_file(&p).unwrap();
-        std::os::unix::fs::symlink("other", &p).unwrap();
-        let err = open_in_place(&p, &old).unwrap_err();
-        assert_eq!(err.to_string(), "the file was replaced while being saved");
-        assert_eq!(fs::read_to_string(&other).unwrap(), "keep");
-        fs::remove_dir_all(d).ok();
-    }
-
     #[cfg(windows)]
     #[test]
     fn atomic_write_keeps_a_files_access_list() {
@@ -1135,9 +1152,6 @@ mod tests {
         let p = d.join("private.rin");
         fs::write(&p, "old").unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
-        let (tmp, _) = new_beside(&p, "private.rin", true).unwrap();
-        assert_eq!(fs::metadata(&tmp).unwrap().permissions().mode() & 0o777, 0o600);
-        fs::remove_file(tmp).unwrap();
         write_atomic(&p, b"new").unwrap();
         assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(fs::read_to_string(&p).unwrap(), "new");
@@ -1244,24 +1258,6 @@ mod tests {
         }
         // A device opened where a file was found is not read.
         assert!(read_at_most(fs::File::open("/dev/zero").unwrap(), 16).is_err());
-        fs::remove_dir_all(d).ok();
-        fs::remove_dir_all(outside).ok();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_file_swapped_for_a_link_once_found_is_not_read_through_it() {
-        let d = temp_dir("read-swapped");
-        let outside = temp_dir("read-swapped-outside");
-        fs::write(outside.join("secret.csv"), "a\n1\n").unwrap();
-        let p = d.join("s.csv");
-        fs::write(&p, "a\n2\n").unwrap();
-        let found = fs::symlink_metadata(&p).unwrap();
-        assert!(open_as_found(fs::OpenOptions::new().read(true), &p, &found).unwrap().is_some());
-        // Swapped for a link out of the folder once it was found.
-        fs::remove_file(&p).unwrap();
-        std::os::unix::fs::symlink(outside.join("secret.csv"), &p).unwrap();
-        assert!(open_as_found(fs::OpenOptions::new().read(true), &p, &found).unwrap().is_none());
         fs::remove_dir_all(d).ok();
         fs::remove_dir_all(outside).ok();
     }
