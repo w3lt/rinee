@@ -174,38 +174,56 @@ impl Functions {
     /// returned, its spans in `src`; it is defined all the same, so that
     /// those after it may name it, but has no value anywhere.
     pub fn define(&mut self, name: char, src: &str, body: &Expr, later: &[char]) -> Vec<Diagnostic> {
-        let mut check = Check { src, name, functions: self, later, out: Vec::new() };
+        let mut check = Check { src, name, functions: self, later, parts: 0, out: Vec::new() };
         let node = check.expr(body);
-        let mut out = check.out;
-        let cost = node.as_ref().map_or(0, |n| self.cost(n));
-        let node = if out.is_empty() && cost > MAX_COST {
-            let d = Diagnostic::error(
-                body.span.clone(),
-                format!("`{name}` takes {cost} operations to evaluate at each x, and at most {MAX_COST} may be"),
-            );
-            out.push(d.help("use the functions above it fewer times, or write it more simply"));
-            None
-        } else {
-            node.filter(|_| out.is_empty())
+        let (too_long, mut out) = (check.parts > MAX_COST, check.out);
+        let cost = match &node {
+            Some(n) if !too_long => self.operations(n),
+            _ => 0,
+        };
+        let over = match too_long {
+            true => Some(format!("more than {MAX_COST}")),
+            false => (out.is_empty() && cost > MAX_COST).then(|| cost.to_string()),
+        };
+        let node = match over {
+            Some(cost) => {
+                let d = Diagnostic::error(
+                    body.span.clone(),
+                    format!("`{name}` takes {cost} operations to evaluate at each x, and at most {MAX_COST} may be"),
+                );
+                out.push(d.help("use the functions above it fewer times, or write it more simply"));
+                None
+            }
+            None => node.filter(|_| out.is_empty()),
         };
         self.defined.push(Function { name, body: node, cost });
         out
     }
 
+    /// The operations evaluating the function defined `n`th at one `x`
+    /// takes, those of the functions it uses included; 0 for one whose
+    /// definition is invalid.
+    pub fn cost(&self, n: usize) -> u64 {
+        match self.defined[n].body {
+            Some(_) => self.defined[n].cost,
+            None => 0,
+        }
+    }
+
     /// The operations `n` takes at one `x`: one for each part, and the
     /// cost of each function it applies.
-    fn cost(&self, n: &Node) -> u64 {
+    fn operations(&self, n: &Node) -> u64 {
         match n {
             Node::Number(_) | Node::X => 1,
-            Node::Neg(a) | Node::Unary(_, a) => self.cost(a).saturating_add(1),
+            Node::Neg(a) | Node::Unary(_, a) => self.operations(a).saturating_add(1),
             Node::Add(a, b)
             | Node::Sub(a, b)
             | Node::Mul(a, b)
             | Node::Div(a, b)
             | Node::Pow(a, b)
             | Node::Log(a, b)
-            | Node::Root(a, b) => self.cost(a).saturating_add(self.cost(b)).saturating_add(1),
-            Node::Defined(f, a) => self.cost(a).saturating_add(self.defined[*f].cost).saturating_add(1),
+            | Node::Root(a, b) => self.operations(a).saturating_add(self.operations(b)).saturating_add(1),
+            Node::Defined(f, a) => self.operations(a).saturating_add(self.defined[*f].cost).saturating_add(1),
         }
     }
 
@@ -272,6 +290,12 @@ struct Check<'a> {
     name: char,
     functions: &'a Functions,
     later: &'a [char],
+    /// The parts of the formula checked so far that are operations: all
+    /// but brackets and signs, so that they are never more than its cost.
+    /// Past [`MAX_COST`] it costs more than may be, and is checked no
+    /// further: a long sum, `x + x + …`, never becomes a tree too deep to
+    /// walk.
+    parts: u64,
     out: Vec<Diagnostic>,
 }
 
@@ -302,6 +326,12 @@ impl Check<'_> {
     }
 
     fn expr(&mut self, e: &Expr) -> Option<Node> {
+        if !matches!(e.kind, ExprKind::Group(_) | ExprKind::Fenced { .. } | ExprKind::Signed { .. }) {
+            self.parts += 1;
+            if self.parts > MAX_COST {
+                return None;
+            }
+        }
         match &e.kind {
             ExprKind::Number(n) => match n.parse::<f64>().ok().filter(|v| v.is_finite()) {
                 Some(v) => Some(Node::Number(v)),
@@ -712,6 +742,18 @@ mod tests {
         let (f, _) = defined(&["f(x) = x", "g(x) = f(x)", "h(x) = g(x) + g(x)"]);
         // `g`: applying, `x`, and `f`'s 1; `h`: the sum, and `g`'s 1 + 1 + 3 twice.
         assert_eq!([f.defined[0].cost, f.defined[1].cost, f.defined[2].cost], [1, 3, 11]);
+        assert_eq!([f.cost(0), f.cost(1), f.cost(2)], [1, 3, 11]);
+        let (f, _) = defined(&["f(x) = x", "g(x) = y + f(x)"]);
+        assert_eq!(f.cost(1), 0, "an invalid definition isn't evaluated");
+        // A long sum costs too much, found before it is a tree too deep
+        // to walk.
+        let long = format!("f(x) = x{}", " + x".repeat(200_000));
+        let (f, reported) = defined(&[&long]);
+        assert_eq!(reported[0].len(), 1);
+        assert!(reported[0][0].contains(": `f` takes more than 1000 operations to evaluate at each x"));
+        assert_eq!((f.cost(0), f.evaluate(0, 1.0)), (0, None));
+        let (_, reported) = defined(&[&format!("f(x) = x{}", " + x".repeat(499))]);
+        assert!(reported[0].is_empty(), "a sum of 500 is 999 operations: {:?}", reported[0]);
         // Each function uses the one above it twice: the cost doubles.
         let names = ['a', 'b', 'c', 'd', 'g', 'h', 'k', 'm', 'n', 'p'];
         let mut lines = vec!["a(x) = x + 1".to_owned()];
