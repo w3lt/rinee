@@ -1,0 +1,23 @@
+[package]
+name = "rinee-bench"
+version = "0.4.0-dev"
+description = "Measures rinee's base and PR revisions with one benchmark suite"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "rinee-bench"
+path = "src/main.rs"
+
+[workspace]
+
+[dependencies]
+libc = "0.2.191"
+rinc = { path = "../rinc" }
+rinee-core = { path = "../rinee-core" }
+rinla = { path = "../rinla" }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
