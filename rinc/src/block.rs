@@ -305,7 +305,9 @@ impl<'a> Parser<'a> {
             self.report(d.help("put what follows on a line of its own"));
         }
         let span = line.start..close + 1;
-        if plain_text(&content).trim().is_empty() {
+        // Only blank text: a footnote's or a citation's mark is no text,
+        // yet shows.
+        if content.iter().all(|i| matches!(&i.kind, InlineKind::Text(t) if t.trim().is_empty())) {
             let d = Diagnostic::error(span.clone(), "a title holds text");
             self.report(d.help("leave `@title(…)` out for none"));
         }
@@ -1705,6 +1707,9 @@ mod tests {
         let src = "@callout(note)\n@title( )\n@end(callout)";
         assert_eq!(title(src).as_deref(), Some(" "));
         assert_eq!(errors(src), [("@title( )", "a title holds text".to_owned())]);
+        assert_eq!(errors("@callout(note)\n@title()\n@end(callout)"), [("@title()", "a title holds text".to_owned())]);
+        // A footnote's mark alone shows: it is a title.
+        assert_eq!(errors("@callout(note)\n@title([^n])\n@end(callout)\n\n[^n]: N."), []);
     }
 
     #[test]
