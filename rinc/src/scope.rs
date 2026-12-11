@@ -109,6 +109,8 @@ pub enum ScopeKind {
     Chart,
     /// `@bar(…)`, `@line(…)`, `@pie(…)` in a chart: a series' arguments.
     Series,
+    /// `@plot(…)` … `@end(plot)`: a plot's functions, a formula a line.
+    Plot,
     /// `@cite(…)`.
     Citation,
     /// `@ref(…)`.
@@ -205,7 +207,7 @@ pub enum Grammar {
 }
 
 impl ScopeKind {
-    pub const ALL: [ScopeKind; 34] = {
+    pub const ALL: [ScopeKind; 35] = {
         use ScopeKind::*;
         [
             Root,
@@ -220,6 +222,7 @@ impl ScopeKind {
             BlockArguments,
             Chart,
             Series,
+            Plot,
             Citation,
             Reference,
             String,
@@ -250,7 +253,7 @@ impl ScopeKind {
         match self {
             Root => Class::Root,
             FrontMatter | CodeBlock | MathBlock | Container | Source | Figure | BlockArguments | Chart | Series
-            | List | Call | MathBrackets | MathGroup | MathArguments => Class::Block,
+            | Plot | List | Call | MathBrackets | MathGroup | MathArguments => Class::Block,
             Title | References | Citation | Reference | String | Format | Code | Math | Emphasis | Strong | Strike
             | Highlight | Subscript | Superscript | Color | LinkText | Destination | Autolink | MathText => {
                 Class::Inline
@@ -264,7 +267,7 @@ impl ScopeKind {
         Some(match self {
             Root => return None,
             CodeBlock | MathBlock | Container | Title | Source | Figure | References | BlockArguments | Chart
-            | Series | Citation | Reference | String | List | Call | Format | Code | Math | MathText => {
+            | Series | Plot | Citation | Reference | String | List | Call | Format | Code | Math | MathText => {
                 Recognition::Eager
             }
             FrontMatter | Destination | Autolink => Recognition::Lookahead,
@@ -282,7 +285,7 @@ impl ScopeKind {
             }
             CodeBlock | Code | String | MathText => Grammar::Literal,
             FrontMatter => Grammar::FrontMatter,
-            MathBlock | Math | MathBrackets | MathGroup | MathArguments => Grammar::Math,
+            MathBlock | Plot | Math | MathBrackets | MathGroup | MathArguments => Grammar::Math,
             Source | Figure | References | BlockArguments | Series | Citation | List | Call => Grammar::Arguments,
             Chart => Grammar::Series,
             Reference => Grammar::Label,
@@ -293,7 +296,10 @@ impl ScopeKind {
     /// Whether its opener and closer are lines of their own, at the
     /// margin; the rest of those lines is metadata.
     pub const fn is_line_delimited(self) -> bool {
-        matches!(self, Self::FrontMatter | Self::CodeBlock | Self::MathBlock | Self::Container | Self::Chart)
+        matches!(
+            self,
+            Self::FrontMatter | Self::CodeBlock | Self::MathBlock | Self::Container | Self::Chart | Self::Plot
+        )
     }
 
     /// Whether a scope of this kind may hold one of `child`'s.
@@ -318,7 +324,7 @@ impl ScopeKind {
         let in_math = matches!(child, MathText | MathBrackets | MathGroup | MathArguments);
         let in_arguments = matches!(child, String | List | Call | Format);
         let blocks = matches!(child, CodeBlock | Source | Figure | References);
-        let command_block = matches!(child, BlockArguments | MathBlock | Chart | Container);
+        let command_block = matches!(child, BlockArguments | MathBlock | Chart | Plot | Container);
         match self {
             Root => in_text || blocks || command_block || matches!(child, FrontMatter),
             Container => in_text || blocks || command_block || matches!(child, Title),
@@ -329,7 +335,7 @@ impl ScopeKind {
             LinkText => in_text && !matches!(child, LinkText | Autolink),
             // A citation in a `@format(…)`'s text is an error, read as text.
             Format => in_text && !matches!(child, Citation),
-            MathBlock | Math | MathBrackets | MathGroup | MathArguments => in_math,
+            MathBlock | Plot | Math | MathBrackets | MathGroup | MathArguments => in_math,
             Source | Figure | BlockArguments | Series | Citation | List | Call => in_arguments,
             Destination => matches!(child, String),
             FrontMatter | CodeBlock | References | Reference | String | Code | Autolink | MathText => false,

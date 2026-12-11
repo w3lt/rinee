@@ -388,6 +388,7 @@ impl Renderer<'_> {
             BlockKind::PageBreak => "pagebreak".to_owned(),
             BlockKind::Source(_) => "source".to_owned(),
             BlockKind::Chart(_) => "chart".to_owned(),
+            BlockKind::Plot(_) => "plot".to_owned(),
             BlockKind::References => "references".to_owned(),
         };
         let num = self.res.number(b.span.start);
@@ -412,6 +413,7 @@ impl Renderer<'_> {
                 source_caption(caption, num.as_deref())
             }
             (BlockKind::Chart(Chart { caption, .. }), _) if chart.is_none() => source_caption(caption, num.as_deref()),
+            (BlockKind::Plot(p), _) => source_caption(&p.caption, num.as_deref()),
             _ => String::new(),
         };
         // Code and math are not prose to spell-check.
@@ -420,6 +422,7 @@ impl Renderer<'_> {
             | BlockKind::MathBlock { .. }
             | BlockKind::Source(_)
             | BlockKind::Chart(_)
+            | BlockKind::Plot(_)
             | BlockKind::References => " spellcheck=\"false\"",
             _ => "",
         };
@@ -430,6 +433,7 @@ impl Renderer<'_> {
             }
             BlockKind::Figure(f) => self.figure(f, &b.span, num.as_deref(), image),
             BlockKind::Chart(c) => self.chart(c, &b.span, num.as_deref(), chart),
+            BlockKind::Plot(_) => self.run(b.span.clone(), "src"),
             BlockKind::CodeBlock { code_span, lang, .. } => {
                 self.gap(b.span.start..code_span.start, Gap::MarkerLines);
                 let class = if lang.is_empty() { "src".to_owned() } else { format!("src lang-{}", attr_token(lang)) };

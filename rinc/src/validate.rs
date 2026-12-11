@@ -123,6 +123,25 @@ impl Tree<'_> {
     }
 
     /// A figure's or a chart's caption, inside its block's `span`.
+    /// What a plot's spans hold, in block `span`.
+    fn plot(&self, p: &crate::ast::Plot, span: &Span) -> Result<(), Invalid> {
+        let bounds = [&p.xmin, &p.xmax, &p.ymin, &p.ymax].into_iter().flatten().map(|b| &b.span);
+        let quoted = p.xlabel.iter().chain(&p.ylabel).map(|q| &q.span);
+        let sizes = p.width.iter().chain(&p.height).map(|s| &s.span);
+        for s in bounds.chain(quoted).chain(sizes) {
+            self.within(s, span)?;
+        }
+        self.caption(p.caption.as_ref(), span)?;
+        self.in_order(p.functions.iter().map(|d| &d.span), span)?;
+        for d in &p.functions {
+            if self.text[d.span.clone()] != *d.math {
+                return Err(Invalid::FormulaSource(d.span.clone()));
+            }
+            formula_spans(&d.math, &d.formula)?;
+        }
+        Ok(())
+    }
+
     fn caption(&self, caption: Option<&Caption>, span: &Span) -> Result<(), Invalid> {
         match caption {
             Some(Caption::Format { inlines, span: c }) => {
@@ -173,6 +192,8 @@ impl Tree<'_> {
                 }
                 Ok(())
             }
+            // Apart: its frame is not in every nested block's.
+            BlockKind::Plot(p) => self.plot(p, span),
             BlockKind::CodeBlock { code_span, .. } => self.within(code_span, span),
             BlockKind::MathBlock { math, content, formula, .. } => {
                 self.within(content, span)?;
@@ -346,7 +367,7 @@ fn semantics(doc: &Document, s: &Semantics) -> Result<(), Invalid> {
     for n in s.numbered() {
         let of_kind = |b: &Block| match (n.kind, &b.kind) {
             (Kind::Heading, BlockKind::Heading { .. })
-            | (Kind::Figure, BlockKind::Figure(_) | BlockKind::Chart(_))
+            | (Kind::Figure, BlockKind::Figure(_) | BlockKind::Chart(_) | BlockKind::Plot(_))
             | (Kind::Table, BlockKind::Table(_))
             | (Kind::Equation, BlockKind::MathBlock { .. }) => true,
             (Kind::Environment(k), BlockKind::Container { kind, .. }) => Some(k) == *kind,
@@ -449,6 +470,7 @@ fn block_label(b: &Block) -> Option<&str> {
         | BlockKind::Table(crate::ast::Table { label, .. }) => label.as_deref(),
         BlockKind::Figure(f) => f.label.as_deref(),
         BlockKind::Chart(c) => c.label.as_deref(),
+        BlockKind::Plot(p) => p.label.as_deref(),
         _ => None,
     }
 }

@@ -103,6 +103,7 @@ wire! {
         31 Chart,
         32 Series,
         33 Title,
+        34 Plot,
     }
 
     struct Diagnostic for diagnostic::Diagnostic { severity: Severity, span: Span, message: Str, help: Opt<Str> }
@@ -130,6 +131,7 @@ wire! {
         13 Source(source: Source),
         14 References,
         15 Chart(chart: Chart),
+        16 Plot(plot: Boxed<Plot>),
     }
     struct Title for ast::Title { content: Seq<Inline>, span: Span }
     struct Figure for ast::Figure {
@@ -161,6 +163,21 @@ wire! {
         span: Span,
     }
     enum SeriesKind for ast::SeriesKind { 0 Bar, 1 Line, 2 Pie }
+    struct Plot for ast::Plot {
+        xmin: Opt<Bound>,
+        xmax: Opt<Bound>,
+        ymin: Opt<Bound>,
+        ymax: Opt<Bound>,
+        caption: Opt<Caption>,
+        xlabel: Opt<Quoted>,
+        ylabel: Opt<Quoted>,
+        width: Opt<Size>,
+        height: Opt<Size>,
+        label: Opt<Str>,
+        functions: Seq<PlotFunction>,
+    }
+    struct Bound for ast::Bound { value: Str, span: Span }
+    struct PlotFunction for ast::PlotFunction { name: Char, math: Str, span: Span, formula: Parsed }
     struct Quoted for ast::Quoted { value: Str, span: Span }
     enum Caption for ast::Caption { 0 Text { text: Str, span: Span }, 1 Format { inlines: Seq<Inline>, span: Span } }
     struct Size for ast::Size { value: Str, span: Span }

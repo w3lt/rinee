@@ -110,6 +110,7 @@ pub mod figures;
 pub mod front_matter;
 pub mod inline;
 pub mod math;
+pub mod plots;
 mod references;
 pub mod scope;
 pub mod semantics;

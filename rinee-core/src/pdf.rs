@@ -546,6 +546,11 @@ impl Lower<'_> {
                     }
                 }
             }
+            BlockKind::Plot(_) => {
+                let d = rinc::Diagnostic::error(b.span.start..b.span.start + "@plot".len(), "plots aren't drawn yet");
+                self.diagnostics.borrow_mut().push(d);
+                return None;
+            }
             BlockKind::Source(_) => return None,
             // Each entry after an anchor its citations link to.
             BlockKind::References => pdf::Block::List {

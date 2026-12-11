@@ -74,6 +74,10 @@ pub enum BlockKind {
     /// `@chart("data.csv", …) {#label}`, its series, `@end(chart)`: a
     /// chart of a CSV file's data, as a numbered figure.
     Chart(Chart),
+    /// `@plot(xmin=…, xmax=…, …) {#label}`, a function a line,
+    /// `@end(plot)`: a plot of functions of x, as a numbered figure.
+    /// Boxed: it is the largest block, and every block would be its size.
+    Plot(Box<Plot>),
     /// `@code(lang)`, or `@code()` for plain text, its lines, `@end(code)`.
     CodeBlock {
         /// Empty for plain text.
@@ -163,6 +167,13 @@ impl Chart {
     }
 }
 
+impl Plot {
+    /// The caption's Rin text: none for a caption in a string.
+    pub fn caption_inlines(&self) -> &[Inline] {
+        self.caption.as_ref().map_or(&[], Caption::inlines)
+    }
+}
+
 /// A figure's caption.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Caption {
@@ -226,6 +237,49 @@ pub struct Chart {
     pub height: Option<Size>,
     pub label: Option<String>,
     pub series: Vec<Series>,
+}
+
+/// A plot of real functions of x, as a numbered figure:
+/// `@plot(xmin=-5, xmax=5, …) {#label}`, a function a line, then
+/// `@end(plot)`. See [`crate::plots`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plot {
+    /// The range of x drawn; `None` where not given, or not a finite
+    /// number.
+    pub xmin: Option<Bound>,
+    pub xmax: Option<Bound>,
+    /// The range of y shown, when given.
+    pub ymin: Option<Bound>,
+    pub ymax: Option<Bound>,
+    pub caption: Option<Caption>,
+    pub xlabel: Option<Quoted>,
+    pub ylabel: Option<Quoted>,
+    pub width: Option<Size>,
+    pub height: Option<Size>,
+    pub label: Option<String>,
+    /// Its functions, in the order they are defined.
+    pub functions: Vec<PlotFunction>,
+}
+
+/// A number bounding a plot's range, as written: `-5`, `0.25`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bound {
+    pub value: String,
+    pub span: Span,
+}
+
+/// A function of a plot: its line, `f(x) = x^2`, a formula.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlotFunction {
+    /// The letter naming it.
+    pub name: char,
+    /// The line as written, without the spaces around it.
+    pub math: String,
+    /// Source range of `math`.
+    pub span: Span,
+    /// The line parsed, the names defined up to it declared functions;
+    /// its spans are offsets into `math`.
+    pub formula: crate::math::Parsed,
 }
 
 /// Where a chart's categories are: along its x axis, for bars and lines;
@@ -614,6 +668,7 @@ pub fn each_inline<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Inline)) {
         | BlockKind::Container { title: Some(Title { content: i, .. }), .. } => each(i, f),
         BlockKind::Figure(fig) => each(fig.caption_inlines(), f),
         BlockKind::Chart(chart) => each(chart.caption_inlines(), f),
+        BlockKind::Plot(plot) => each(plot.caption_inlines(), f),
         BlockKind::Table(t) => {
             std::iter::once(&t.header).chain(&t.rows).flatten().for_each(|c| each(&c.content, f));
             if let Some(c) = &t.caption {
