@@ -358,6 +358,7 @@ try {
   await test("enter in code", "@code()\nx|\n@end(code)", async () => { await key("Enter"); await type("y"); }, "@code()\nx\ny|\n@end(code)");
   await test("enter closes a formula typed", "|", async () => { await type("$$\nx"); }, "$$\nx|\n$$");
   await test("enter closes a callout typed", "|", async () => { await type("::: note\nx"); }, "::: note\nx|\n:::");
+  await test("enter closes a code block typed", "|", async () => { await type("@code(py\nx"); }, "@code(py)\nx|\n@end(code)");
   await test("shift+enter after an opener closes nothing", "$$|", () => key("Enter", { shift: true }), "$$\n|");
   {
     const input = (inputType) => evaluate(`document.querySelector(".editor").dispatchEvent(new InputEvent("beforeinput", { inputType: "${inputType}", bubbles: true, cancelable: true }))`);

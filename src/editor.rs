@@ -1557,17 +1557,9 @@ impl Editor {
             })
             .or_else(|| {
                 let r = edit::code_language_prefix(st.analysis(), caret)?;
-                // A language taken steps over the `)` after it: Enter there
-                // starts the code.
-                let past = usize::from(text[r.end..].starts_with(')'));
-                let offer = |item| {
-                    let mut o = Offer::plain(item);
-                    o.caret += past;
-                    o
-                };
                 Some((
                     r.clone(),
-                    rinee_core::highlight::language_suggestions(&text[r]).into_iter().map(offer).collect(),
+                    rinee_core::highlight::language_suggestions(&text[r]).into_iter().map(Offer::plain).collect(),
                 ))
             })
             .or_else(|| {

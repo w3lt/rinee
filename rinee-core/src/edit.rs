@@ -862,7 +862,8 @@ pub fn delete_pair(st: &State) -> Option<Edit> {
 /// Enter at the end of a line opening a code block, a formula or a
 /// container of a known kind, when the closer missing is one of its kind:
 /// a line for its content, with the caret, and its closer, `@end(name)`
-/// for a command block's `@name(…)`. `None` elsewhere.
+/// for a command block's `@name(…)`, which Enter before its `)` closes
+/// as well. `None` elsewhere.
 ///
 /// The block left open need not be the one opened there: opened above a
 /// block of its kind, it takes that block's opener for its closer,
@@ -877,6 +878,12 @@ pub fn close_block(st: &State) -> Option<Edit> {
     let (a, caret) = (st.analysis(), sel.head);
     let (src, scopes) = (a.text(), a.scopes());
     let (ls, le) = (line_start(src, caret), line_end(src, caret));
+    // Before the `)` ending a command block's arguments and its line, as
+    // after it.
+    let caret = match scopes[a.scope_at(caret)].kind {
+        ScopeKind::BlockArguments if src[caret..le].trim_end() == ")" => caret + 1,
+        _ => caret,
+    };
     if !src[caret..le].trim().is_empty() {
         return None;
     }
@@ -2121,6 +2128,9 @@ x
         assert_eq!(enter_closing("$$‸"), "$$\n|\n$$");
         assert_eq!(enter_closing("::: note Title {#nt-a}‸\n\nAfter."), "::: note Title {#nt-a}\n|\n:::\n\nAfter.");
         assert_eq!(enter_closing("@code(rust)‸"), "@code(rust)\n|\n@end(code)");
+        // Before the `)` its `(` added, as after it.
+        assert_eq!(enter_closing("@code(rust‸)"), "@code(rust)\n|\n@end(code)");
+        assert_eq!(enter_closing("@code(‸)  "), "@code()\n|\n@end(code)");
         assert_eq!(enter_closing("::: note\n@code()‸\n:::"), "::: note\n@code()\n|\n@end(code)\n:::");
         // Spaces ending the line go.
         assert_eq!(enter_closing("$$‸  "), "$$\n|\n$$");
@@ -2151,8 +2161,9 @@ x
         assert!(!closes("@code(rust)‸\nx\n@end(code)"));
         // Above a code block, it holds that block's opener, to its closer.
         assert!(!closes("@code(rust)‸\n\n@code(py)\nx\n@end(code)"));
-        // Not inside the opener's parentheses.
-        assert!(!closes("@code(rust‸)"));
+        // Not inside the opener's parentheses but at their end.
+        assert!(!closes("@code(ru‸st)"));
+        assert!(!closes("@code(rust‸) x"));
         // Not an opener: an unknown or unnamed container, math in a line,
         // a marker not at the margin, the caret before the line's end.
         let not_openers =
