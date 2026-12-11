@@ -356,14 +356,14 @@ try {
   await test("shift+enter breaks a line", "a|", () => key("Enter", { shift: true }), "a\\\n|");
   await test("shift+enter in a table cell does nothing", "| a |\n|---|\n| x‸ |", () => key("Enter", { shift: true }), "| a |\n|---|\n| x‸ |");
   await test("enter in code", "@code()\nx|\n@end(code)", async () => { await key("Enter"); await type("y"); }, "@code()\nx\ny|\n@end(code)");
-  await test("enter closes a formula typed", "|", async () => { await type("$$\nx"); }, "$$\nx|\n$$");
+  await test("enter closes a formula typed", "|", async () => { await type("@math()\nx"); }, "@math()\nx|\n@end(math)");
   await test("enter closes a callout typed", "|", async () => { await type("::: note\nx"); }, "::: note\nx|\n:::");
   await test("enter closes a code block typed", "|", async () => { await type("@code(py\nx"); }, "@code(py)\nx|\n@end(code)");
-  await test("shift+enter after an opener closes nothing", "$$|", () => key("Enter", { shift: true }), "$$\n|");
+  await test("shift+enter after an opener closes nothing", "@math()|", () => key("Enter", { shift: true }), "@math()\n|");
   {
     const input = (inputType) => evaluate(`document.querySelector(".editor").dispatchEvent(new InputEvent("beforeinput", { inputType: "${inputType}", bubbles: true, cancelable: true }))`);
-    await test("a new paragraph after an opener closes it", "$$|", () => input("insertParagraph"), "$$\n|\n$$");
-    await test("a line break after an opener closes nothing", "$$|", () => input("insertLineBreak"), "$$\n|");
+    await test("a new paragraph after an opener closes it", "@math()|", () => input("insertParagraph"), "@math()\n|\n@end(math)");
+    await test("a line break after an opener closes nothing", "@math()|", () => input("insertLineBreak"), "@math()\n|");
   }
 
   console.log("lists");
@@ -524,14 +524,14 @@ try {
     await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 1);
   }, "# A {#sec-a}\n\nSee @ref(sec-a|).");
 
-  await test("blocks are numbered like the PDF", "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$\nx\n$$ {#e}\n\nend‸", async () => {
+  await test("blocks are numbered like the PDF", "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n@math() {#e}\nx\n@end(math)\n\nend‸", async () => {
     const before = (sel) => `getComputedStyle(document.querySelector(${JSON.stringify(sel)}), '::before').content`;
     await expectEq(before(".h2"), '"1.1"');
     await expectEq(before(".caption"), '"Table 1: "');
     await expectEq("getComputedStyle(document.querySelector('.mathblock'), '::after').content", '"(1)"');
-  }, "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$\nx\n$$ {#e}\n\nend‸");
+  }, "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n@math() {#e}\nx\n@end(math)\n\nend‸");
 
-  const refDoc = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n$$\nx\n$$ {#eq-t}\n\nSee ";
+  const refDoc = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n@math() {#eq-t}\nx\n@end(math)\n\nSee ";
   await test("typing @ref( suggests labels, Enter takes one", refDoc + "‸", async () => {
     await type("@ref(t");
     await sleep(80);
@@ -831,7 +831,7 @@ try {
     const deepest =
       `@source(deep, type=book, title=@format(${styles(MAX, "Title")}), year=2020)\n\n` +
       blocks(MAX, styles(MAX, `$${formula(MAX)}$ @cite(deep)[^n0]`)) +
-      `\n\n$$\n${formula(MAX)}\n$$\n\n@references()\n\n${chain}`;
+      `\n\n@math()\n${formula(MAX)}\n@end(math)\n\n@references()\n\n${chain}`;
     await test("a document nested as deep as Rin allows has no errors", deepest + "‸", () => typed(false), deepest + "y‸");
 
     for (const n of [MAX + 1, 10000]) {
@@ -839,7 +839,7 @@ try {
         blocks: blocks(n, "x"),
         styles: styles(n, "x"),
         "inline formulas": `$${formula(n)}$`,
-        "display formulas": `$$\n${formula(n)}\n$$`,
+        "display formulas": `@math()\n${formula(n)}\n@end(math)`,
         "source fields": `@source(a, type=book, title="A", note=${values(n)})\n\n@references()\n\nx @cite(a)`,
         citations: `@source(a, type=book, title="A")\n\n@references()\n\nx @cite(a, page=${values(n)})`,
         "every kind at once": blocks(n, styles(n, `$${formula(n)}$`)),
@@ -1221,10 +1221,10 @@ try {
     await evaluate("wasmBindings.rinee_select(11, 11)");
     await clickIn(".w.math", { at: (r) => [r.right - 1, r.bottom - 1] });
   }, "$drawn‸$ end");
-  await test("clicking a displayed formula edits the end of its last line", "Intro\n\n$$\ndrawn +\n  ∑ α\n$$\n\nEnd‸", async () => {
+  await test("clicking a displayed formula edits the end of its last line", "Intro\n\n@math()\ndrawn +\n  ∑ α\n@end(math)\n\nEnd‸", async () => {
     await clickIn(".w.math.display");
     await type("!");
-  }, "Intro\n\n$$\ndrawn +\n  ∑ α!‸\n$$\n\nEnd");
+  }, "Intro\n\n@math()\ndrawn +\n  ∑ α!‸\n@end(math)\n\nEnd");
   await test("clicking a labeled figure edits its source, before its closing delimiter", "@img(\"shown.png\", width=\"50%\") {#a}\n\nEnd‸", async () => {
     await clickIn(".w.img img");
     await expectEq("document.querySelectorAll('.w.img').length", 0);
@@ -1334,7 +1334,7 @@ try {
   }, "abc $drawn‸$ def");
   // Drawn at the bottom of the view, a formula whose source is much
   // taller: the caret at its end is scrolled to.
-  const tall = "p\n\n".repeat(30) + `$$\n${Array.from({ length: 40 }, (_, i) => "drawn" + i).join("\n")}\n$$\n\nEnd`;
+  const tall = "p\n\n".repeat(30) + `@math()\n${Array.from({ length: 40 }, (_, i) => "drawn" + i).join("\n")}\n@end(math)\n\nEnd`;
   await test("a formula clicked shows its source with the caret in view", tall + "‸", async () => {
     const find = await shown(".w.math.display");
     await evaluate(`(() => {
@@ -1360,17 +1360,17 @@ try {
     await sleep(50);
     await inView("document.querySelectorAll('.editor .b.blank')[1]");
   }, blanks.replace("\n\n\n\np", "\n\n‸\n\np") + "‸");
-  await test("double-clicking a formula edits it, selecting nothing", "Intro\n\n$$\ndrawn +\n  ∑ α\n$$\n\nEnd‸", async () => {
+  await test("double-clicking a formula edits it, selecting nothing", "Intro\n\n@math()\ndrawn +\n  ∑ α\n@end(math)\n\nEnd‸", async () => {
     const [x, y] = await clickIn(".w.math.display");
     const mouse = (type, buttons) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 2 });
     await mouse("mousePressed", 1);
     await sleep(30);
     await mouse("mouseReleased", 0);
     await sleep(50);
-  }, "Intro\n\n$$\ndrawn +\n  ∑ α‸\n$$\n\nEnd");
+  }, "Intro\n\n@math()\ndrawn +\n  ∑ α‸\n@end(math)\n\nEnd");
   // Only the press completing a double-click keeps the caret: a third
   // selects the source's line, as on any text.
-  await test("a triple-click on a formula is a triple-click on its source", "Intro\n\n$$\ndrawn\n$$\n\nEnd‸", async () => {
+  await test("a triple-click on a formula is a triple-click on its source", "Intro\n\n@math()\ndrawn\n@end(math)\n\nEnd‸", async () => {
     const [x] = await clickIn(".w.math.display");
     const at = await evaluate(`(() => { const r = document.querySelector('.b.mathblock').getBoundingClientRect(); return r.top + r.height / 2; })()`);
     const mouse = (type, buttons, clickCount) => send("Input.dispatchMouseEvent", { type, x, y: at, button: "left", buttons, clickCount });
@@ -1379,7 +1379,7 @@ try {
     await mouse("mousePressed", 1, 3);
     await mouse("mouseReleased", 0, 3);
     await sleep(50);
-  }, "Intro\n\n$$\n‸drawn\n‸$$\n\nEnd");
+  }, "Intro\n\n@math()\n‸drawn\n‸@end(math)\n\nEnd");
   await test("clicking a table edits its source, at its end", "| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd‸", () => clickIn(".w.table td"), "| a | b |\n|---|---|\n| 1 | 2 |‸\n\nEnd");
   await test("⌘-clicking a link in a table still opens it", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", async () => {
     await evaluate("__calls.length = 0");
@@ -1704,11 +1704,11 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
     await type(" [");
   }, "See (x [|]");
-  await test("with bracket pairing off, Enter adds no closer", "$$|", async () => {
+  await test("with bracket pairing off, Enter adds no closer", "@math()|", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
     await key("Enter");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
-  }, "$$\n|");
+  }, "@math()\n|");
 
   await test("Increase and Decrease Heading Level step a line along the heading ladder", "Plan|", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "heading_up" })`);

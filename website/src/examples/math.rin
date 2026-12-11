@@ -1,7 +1,7 @@
 The roots of $ax^2 + bx + c$ are
 
-$$
+@math() {#eq-roots}
 x = @(-b @pm @sqrt(b^2 - 4ac))/2a
-$$ {#eq-roots}
+@end(math)
 
 and @ref(eq-roots) gives a single root when $b^2 = 4ac$.

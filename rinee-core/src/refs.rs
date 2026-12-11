@@ -112,9 +112,9 @@ mod tests {
 
     const DOC: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n## Sub {#sec-sub}\n\n# Next {#sec-next}\n\n\
         | a |\n|---|\n| 1 |\n\n| b |\n|---|\n| 2 |\n: T {#tbl-a}\n\n\
-        @img(\"x.png\", caption=\"Cap\") {#fig-a}\n\n$$\nx\n$$ {#eq-a}\n\n$$\ny\n$$\n\n$$\nz\n$$ {#eq-b}\n\n\
+        @img(\"x.png\", caption=\"Cap\") {#fig-a}\n\n@math() {#eq-a}\nx\n@end(math)\n\n@math()\ny\n@end(math)\n\n@math() {#eq-b}\nz\n@end(math)\n\n\
         ::: theorem {#thm-a}\nT.\n:::\n\n::: lemma {#lem-a}\nL.\n:::\n\n\
-        ::: theorem {#thm-b}\n$$\nw\n$$ {#eq-c}\n:::\n\n::: note {#n}\nx\n:::\n\n::: proof {#p}\ny\n:::\n\n\
+        ::: theorem {#thm-b}\n@math() {#eq-c}\nw\n@end(math)\n:::\n\n::: note {#n}\nx\n:::\n\n::: proof {#p}\ny\n:::\n\n\
         ::: tip\n@img(\"y.png\") {#fig-b}\n:::\n";
 
     #[test]
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn numbers_blocks_where_they_stand() {
-        let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n$$\nx\n$$ {#e}\n\n$$\ny\n$$\n\n::: lemma\nL.\n:::\n\n@img(\"f.png\")\n";
+        let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n@math() {#e}\nx\n@end(math)\n\n@math()\ny\n@end(math)\n\n::: lemma\nL.\n:::\n\n@img(\"f.png\")\n";
         let blocks: Vec<String> = numbering(&rinc::analyze(src)).blocks.into_values().collect();
         assert_eq!(blocks, ["1", "1.1", "Table 1", "(1)", "Lemma 1", "Figure 1"]);
         let plain = numbering(&rinc::analyze("---\nnumbering: no\n---\n# A\n"));

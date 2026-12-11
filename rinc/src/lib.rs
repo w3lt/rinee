@@ -15,13 +15,13 @@
 //! | Front matter | `---`, `key: value` lines, `---`, first in the document; values are taken as written |
 //! | Headings | `#` to `######`, a space, the title, optionally `{#label}` |
 //! | Paragraphs | lines of text, ended by a blank line or a block that starts |
-//! | Math | `$$` on a line, the formula on one line or several, then a line starting `$$`: `$$`, or `$$ {#label}` |
 //! | Quotes | `> ` before each line; the lines are one paragraph's |
 //! | Lists | `- ` or `1. ` and the item's text, on one line; `[ ]` or `[x]` after the marker for tasks |
 //! | Definition lists | a term on its own line, then `: ` and a definition, on one line, under it (several may follow) |
 //! | Tables | `\|`-delimited rows, `\|` at both ends; a `---`, `:-:` or `--:` row under the header; every row as wide; a cell of `<` or `^` merges left or up; `: Caption {#label}` on the line after |
 //! | Figures | `@img("path", caption="…", width="…", height="…")` at the start of a line, every argument but the path optional, then optionally ` {#label}`: an image, numbered; the caption is a string or `@format(…)`, the sizes a number and a unit; it may run over several lines |
 //! | Command blocks | `@name(arguments)` at the start of a line, the arguments as a command's (they may take lines), then ` {#label}` if its kind takes one, then the body's lines, then `@end(name)` at the start of a line of its own: a block whose body its kind reads; only `@end(name)`, its own name, closes it, and anything after that on its line is an error |
+//! | Math | `@math() {#label}` at the start of a line, the label optional, then the formula on one line or several, then `@end(math)`: a displayed formula |
 //! | Charts | `@chart("data.csv", x="column", caption="…", xlabel="…", ylabel="…", width="…", height="…") {#label}`, or `category="column"` in place of `x` for a pie, every argument but the path and the column optional; then a series a line, `@bar("column", label="…", color="…")`, `@line(…)` alike, or one `@pie("column")`; then `@end(chart)`: a CSV file's data, as a numbered figure |
 //! | Code blocks | `@code(lang)`, the language a name (not a number or a string), or `@code()` for plain text; then the code's lines, taken as written; then `@end(code)`: a command block that takes no label, and holds no line starting `@end(code)` |
 //! | Containers | `::: kind Title {#label}` … `:::`: `note`, `tip`, `warning`, `important`, `caution`, `details`, `theorem`, `lemma`, `definition`, `proof`, `example`; they nest |
@@ -37,18 +37,17 @@
 //! hold text only: no blocks nest in them. Only containers hold blocks.
 //!
 //! A block that is opened must be closed, and a line that starts like one
-//! must be one: an unclosed `:::`, `$$`, `@source(`, `@img(` or command
-//! block (code among them), an `@end(…)` that closes nothing, a `:::` of no known
-//! kind, a table row of another width, a lone `>`, a malformed `{#label}`
-//! and containers nested more than [`MAX_NESTING`] deep are errors. The
+//! must be one: an unclosed `:::`, `@source(`, `@img(` or command block
+//! (code and math among them), an `@end(…)` that closes nothing, a `:::`
+//! of no known kind, a table row of another width, a lone `>`, a malformed
+//! `{#label}` and containers nested more than [`MAX_NESTING`] deep are errors. The
 //! parser still reads such a block as best it can, and reports what is
 //! wrong in [`Analysis::diagnostics`].
 //!
-//! Math, containers, sources, figures and command blocks are scopes: each
-//! reads its own lines to its closer, or to the end of the document when
-//! nothing closes it, and what holds it can't close before it does. In
-//! `::: note` ⏎ `@code()` ⏎ `:::`, the `:::` is code, and both run to the
-//! end.
+//! Containers, sources, figures and command blocks are scopes: each reads
+//! its own lines to its closer, or to the end of the document when nothing
+//! closes it, and what holds it can't close before it does. In `::: note`
+//! ⏎ `@code()` ⏎ `:::`, the `:::` is code, and both run to the end.
 //!
 //! A source's fields are `key=value`, separated by `,`. A value is a name
 //! (`type=book`), a string taken as written on one line

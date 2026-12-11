@@ -29,7 +29,7 @@ an image or a formula you click on shows the source to edit.
   `=` and `$` (twice for bold, strikethrough or highlight). Over a selection
   of several lines, it replaces the selection, as other characters do. Backspace in an empty pair
   removes both. **Enter** at the end of a line opening a code block, a formula
-  (`$$`) or a `::: kind` block that isn't closed adds its closing line,
+  (`@math()`) or a `::: kind` block that isn't closed adds its closing line,
   with the caret on a line between. **Edit › Pair Brackets** turns this off.
 - Pasting inserts the clipboard's text as it is, without its formatting.
   Pasting a web address over selected text links the text.

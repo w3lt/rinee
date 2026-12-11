@@ -6,7 +6,7 @@ use std::ops::Range;
 /// the caret, two of them a placeholder to type over.
 const TEMPLATES: &[(&str, &str)] = &[
     ("table", "| ‸Column‸ | Column |\n| ------ | ------ |\n| Cell   | Cell   |"),
-    ("math", "$$\n‸\n$$"),
+    ("math", "@math()\n‸\n@end(math)"),
     ("code", "@code(‸)\n\n@end(code)"),
     ("note", "::: note\n‸\n:::"),
     ("tip", "::: tip\n‸\n:::"),

@@ -21,6 +21,8 @@ pub const PIECES: &[&str] = &[
     "==",
     "$",
     "$$",
+    "\n@math()\n",
+    "\n@end(math)\n",
     "\\",
     "[",
     "]",

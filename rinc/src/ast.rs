@@ -83,11 +83,11 @@ pub enum BlockKind {
         /// `@end(code)`).
         code_span: Span,
     },
-    /// `$$ … $$ {#label}`, on one line or several.
+    /// `@math() {#label}`, the formula's lines, `@end(math)`.
     MathBlock {
         math: String,
-        /// Source range of the formula's lines (without the `$$` lines):
-        /// `math` is the source there.
+        /// Source range of the formula's lines (without the `@math()` and
+        /// `@end(math)` lines): `math` is the source there.
         content: Span,
         label: Option<String>,
         /// `math` parsed as display math. Its spans are offsets into

@@ -437,19 +437,27 @@ impl Renderer<'_> {
                 self.gap(code_span.end..b.span.end, Gap::MarkerLines);
             }
             BlockKind::MathBlock { math, content, formula, .. } => {
-                let svg = (!self.active(&b.span)).then(|| self.res.math_svg(math, formula, true)).flatten();
+                // Typeset away from the caret when nothing is wrong with its
+                // opener: an `@math(` left open holds no formula, and the text
+                // it runs over shows. What is wrong with the formula keeps it
+                // from being typeset.
+                let away = !self.active(&b.span);
+                let opener_error = away.then(|| self.res.error_at(&(b.span.start..content.start))).flatten();
+                let drawn = away && opener_error.is_none();
+                let svg = drawn.then(|| self.res.math_svg(math, formula, true)).flatten();
                 let formula = if content.is_empty() { b.span.clone() } else { content.clone() };
                 match svg {
                     Some(svg) => {
-                        // Before the closing `$$`: at the end of the formula's last
-                        // line, or, with none, at the `$$` that opens the closing
-                        // line.
+                        // Before the closing `@end(math)`: at the end of the
+                        // formula's last line, or, with none, at the start of the
+                        // closing line.
                         let caret = content.end;
                         self.widget_open("span", "math display", &b.span, caret);
                         self.out.push_str(&svg);
                         self.out.push_str("</span>");
                     }
-                    None => match (!self.active(&b.span)).then(|| self.res.error_at(&formula)).flatten() {
+                    // What is wrong with its lines, or else with its opener.
+                    None => match away.then(|| self.res.error_at(&formula)).flatten().or(opener_error) {
                         Some(error) => {
                             let _ = write!(self.out, "<span class=\"math-error\" title=\"{}\">", escape(&error));
                             self.run(b.span.clone(), "src");
@@ -1030,7 +1038,18 @@ mod tests {
         }
     }
 
-    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) @h [^1] \\* end  \nbreak\n\n@img(\"i.png\", caption=\"a\", width=\"50%\")\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n::: note Title\nInside\n\nTwo\n:::\n\n::: proof\nP\n:::\n\n@code(rs)\ncode\n@end(code)\n\n$$\ny\n$$ {#eq}\n\n---\n\n[^1]: Foot\n";
+    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) @h [^1] \\* end  \nbreak\n\n@img(\"i.png\", caption=\"a\", width=\"50%\")\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n::: note Title\nInside\n\nTwo\n:::\n\n::: proof\nP\n:::\n\n@code(rs)\ncode\n@end(code)\n\n@math() {#eq}\ny\n@end(math)\n\n---\n\n[^1]: Foot\n";
+
+    /// Draws what `All` draws, with nothing wrong anywhere.
+    struct Drawn;
+    impl Resources for Drawn {
+        fn math_svg(&self, math: &str, parsed: &rinc::math::Parsed, display: bool) -> Option<String> {
+            All.math_svg(math, parsed, display)
+        }
+        fn image(&self, path: &str) -> Option<Image> {
+            All.image(path)
+        }
+    }
 
     struct All;
     impl Resources for All {
@@ -1081,7 +1100,7 @@ mod tests {
 
     #[test]
     fn code_and_math_are_not_spell_checked() {
-        let src = "Prose `code` and $x$.\n\n@code()\nfn\n@end(code)\n\n$$\ny\n$$\n\nMore prose.";
+        let src = "Prose `code` and $x$.\n\n@code()\nfn\n@end(code)\n\n@math()\ny\n@end(math)\n\nMore prose.";
         let view = render(src, rinc::analyze(src).document(), src.len()..src.len(), &NoResources);
         let off = |text: &str| {
             let b = view.iter().find(|b| b.html.contains(text)).unwrap();
@@ -1098,17 +1117,17 @@ mod tests {
                 Some(format!("bad <{span:?}>"))
             }
         }
-        let src = "See $\\alpha$ here.\n\n$$\n\\beta\n$$";
+        let src = "See $\\alpha$ here.\n\n@math()\n\\beta\n@end(math)";
         let html: String = render(src, rinc::analyze(src).document(), src.len()..src.len(), &Broken)
             .into_iter()
             .map(|b| b.html)
             .collect();
         assert!(html.contains("class=\"i mathsrc math-error\" title=\"bad &lt;4..12&gt;\""), "{html}");
         // The block holding the caret is being edited: no complaint yet.
-        assert!(!html.contains("23..28"), "{html}");
+        assert!(!html.contains("28..33"), "{html}");
         let html: String =
             render(src, rinc::analyze(src).document(), 0..0, &Broken).into_iter().map(|b| b.html).collect();
-        assert!(html.contains("<span class=\"math-error\" title=\"bad &lt;23..28&gt;\">"), "the formula's lines");
+        assert!(html.contains("<span class=\"math-error\" title=\"bad &lt;28..33&gt;\">"), "the formula's lines");
         assert_tiles(src, 0..0, &Broken);
         // So does an image that failed to load, away from the caret.
         let src = "A\n\n@img(\"gone.png\")\n\nb";
@@ -1149,14 +1168,14 @@ mod tests {
 
     #[test]
     fn numbered_blocks_carry_their_numbers() {
-        let src = "# H\n\n@img(\"f.png\", caption=\"Cap\")\n\n| a |\n|---|\n| 1 |\n: T\n\n$$\nx\n$$ {#e}\n\n::: lemma\nL.\n:::";
+        let src = "# H\n\n@img(\"f.png\", caption=\"Cap\")\n\n| a |\n|---|\n| 1 |\n: T\n\n@math() {#e}\nx\n@end(math)\n\n::: lemma\nL.\n:::";
         let view = render(src, rinc::analyze(src).document(), 0..0, &All);
         let html: String = view.iter().map(|b| b.html.as_str()).collect();
         assert!(html.contains("<div class=\"b h h1 on\" data-num=\"N0\">"), "{html}");
         assert!(html.contains("<span class=\"caption\">N5: Cap</span>"), "{html}");
         assert!(html.contains("<span class=\"caption\" data-num=\"N35\">"));
         assert!(html.contains("<div class=\"b mathblock\" data-num=\"N58\" spellcheck=\"false\">"));
-        assert!(html.contains("<span class=\"chead untitled\" data-name=\"N72\">"));
+        assert!(html.contains("<span class=\"chead untitled\" data-name=\"N85\">"));
     }
 
     #[test]
@@ -1348,7 +1367,7 @@ mod tests {
             "# T {#sec}\n\n- a\n  b\n- [x] c\n\n3. n",
             "| a | b |\n|---|:-:|\n| `x \\| y \\|` | < |\n: Cap {#tbl-a}",
             "@code(rust)\nfn a() {\n\n  b\n}\n@end(code)\n\n- i\n\n  @code()\n  code\n  @end(code)",
-            "$$\nx^2\n$$ {#eq-a}\n\nSee @ref(eq-a), @nope and $y$.",
+            "@math() {#eq-a}\nx^2\n@end(math)\n\nSee @ref(eq-a), @nope and $y$.",
             "@source(a, type=book,\n  title=@format(*T*), year=1)\n@source(b\n\nText.",
             "Term\n: Def *one*\n: Two\n  more",
             "[^n]: A note.\n  More.\n\nText[^n] and [^gone].",
@@ -1382,7 +1401,7 @@ mod tests {
             "> ",
             "@code()",
             "@code(",
-            "$$\n",
+            "@math()\n",
             "::: note",
             "|a|\n|-|",
             "a\n\n\n\nb\n\n",
@@ -1462,13 +1481,45 @@ mod tests {
     }
 
     #[test]
+    fn a_formula_with_something_wrong_shows_its_source() {
+        /// What the analysis finds wrong, as the editor reports it.
+        struct Checked(Vec<rinc::Diagnostic>);
+        impl Resources for Checked {
+            fn error_at(&self, span: &Range<usize>) -> Option<String> {
+                let within = |d: &&rinc::Diagnostic| span.start <= d.span.start && d.span.end <= span.end;
+                self.0.iter().find(within).map(|d| d.message.clone())
+            }
+            fn math_svg(&self, _: &str, _: &rinc::math::Parsed, _: bool) -> Option<String> {
+                Some("<svg>drawn</svg>".into())
+            }
+        }
+        // The caret in the paragraph before it.
+        let html = |block: &str| -> String {
+            let src = format!("Intro\n\n{block}");
+            let a = rinc::analyze(src.as_str());
+            let res = Checked(a.diagnostics().to_vec());
+            render(&src, a.document(), 0..0, &res).into_iter().map(|b| b.html).collect()
+        };
+        assert!(html("@math()\nx\n@end(math)\n\nEnd").contains("<svg>drawn</svg>"));
+        // Its `@math(` left open, it holds no formula: what it runs over shows.
+        let open = html("@math(\nx\n\nText");
+        assert!(!open.contains("drawn"), "{open}");
+        assert!(open.contains("title=\"`@math(` isn't closed\"") && open.contains("Text"), "{open}");
+        let junk = html("@math() junk\nx\n@end(math)\n\nEnd");
+        assert!(!junk.contains("drawn") && junk.contains("junk"), "{junk}");
+        // What is wrong with its opener is said, though its lines are fine.
+        let given = html("@math(x)\ny\n@end(math)\n\nEnd");
+        assert!(given.contains("<span class=\"math-error\" title=\"`@math()` takes nothing\">"), "{given}");
+    }
+
+    #[test]
     fn widgets_are_edited_inside_their_closing_delimiter() {
-        let src = "Inline $α + β$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig}\n\n$$\nx =\n  ∑ y\n$$ {#eq}\n\n\
-                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$\n\n@img(\"q.png\")\n\n$$\n$$ {#e}\n\n::: note\n$$\n$$\n:::\n\n$$\n$$ x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
+        let src = "Inline $α + β$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig}\n\n@math() {#eq}\nx =\n  ∑ y\n@end(math)\n\n\
+                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$\n\n@img(\"q.png\")\n\n@math() {#e}\n@end(math)\n\n::: note\n@math()\n@end(math)\n:::\n\n@math()\n@end(math) x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
         // (start, caret) of each widget, nested ones too.
         let widgets = |sel: Range<usize>| {
             let mut out = Vec::new();
-            for vb in render(src, rinc::analyze(src).document(), sel, &All) {
+            for vb in render(src, rinc::analyze(src).document(), sel, &Drawn) {
                 for (i, _) in vb.html.match_indices("data-ws=\"") {
                     let tag = &vb.html[vb.html[..i].rfind('<').unwrap()..];
                     let tag = &tag[..=tag.find('>').unwrap()];
@@ -1486,8 +1537,8 @@ mod tests {
         }
         assert_eq!(
             marked,
-            "Inline $α + β‸$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig‸}\n\n$$\nx =\n  ∑ y‸\n$$ {#eq}\n\n\
-             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n$$\n‸$$ {#e}\n\n::: note\n$$\n‸$$\n:::\n\n$$\n‸$$ x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
+            "Inline $α + β‸$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig‸}\n\n@math() {#eq}\nx =\n  ∑ y‸\n@end(math)\n\n\
+             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n@math() {#e}\n‸@end(math)\n\n::: note\n@math()\n‸@end(math)\n:::\n\n@math()\n‸@end(math) x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
         );
         // The caret there shows the source in place of the widget.
         for &(start, caret) in &away {

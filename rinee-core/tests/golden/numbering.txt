@@ -23,20 +23,20 @@ number @268: "Table 1"
 number @300: "Table 2"
 number @344: "Figure 1"
 number @383: "(1)"
-number @409: "(2)"
-number @426: "Theorem 1"
-number @455: "Lemma 1"
-number @482: "Theorem 2"
-number @509: "(3)"
-number @530: "Definition 1"
-number @562: "Example 1"
-number @642: "Figure 2"
-number @711: "Figure 3"
-number @772: "Figure 4"
-number @818: "3"
+number @435: "(2)"
+number @465: "Theorem 1"
+number @494: "Lemma 1"
+number @521: "Theorem 2"
+number @548: "(3)"
+number @582: "Definition 1"
+number @614: "Example 1"
+number @694: "Figure 2"
+number @763: "Figure 3"
+number @824: "Figure 4"
+number @870: "3"
 anchor "intro" -> Some(60)
 anchor "next" -> Some(229)
-anchor "next-1" -> Some(818)
+anchor "next-1" -> Some(870)
 anchor "sec-intro" -> Some(60)
 anchor "sec-next" -> Some(229)
 anchor "sec-skip" -> Some(203)
@@ -47,18 +47,18 @@ heading id @60: "sec-intro"
 heading id @184: "sec-sub"
 heading id @203: "sec-skip"
 heading id @229: "sec-next"
-heading id @818: "sec-next"
+heading id @870: "sec-next"
 outline 1 Some("1") "Intro" @60 @62
 outline 2 Some("1.1") "Sub" @184 @187
 outline 4 Some("1.1.0.1") "Skipped" @203 @208
 outline 1 Some("2") "Next" @229 @231
-outline 1 Some("3") "Next" @818 @820
+outline 1 Some("3") "Next" @870 @872
 settings toc=true numbering=true paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("Numbering") file Some("Numbering")
 Error @168..181: nothing is labeled `missing` | Some("label what this refers to with `{#missing}`")
-Error @599..603: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
-Error @621..625: a `proof` block isn't numbered, so it can't be referred to | Some("remove the label")
-Error @825..836: `sec-next` labels something else already | Some("give each label a name of its own")
+Error @651..655: a `note` block isn't numbered, so it can't be referred to | Some("remove the label")
+Error @673..677: a `proof` block isn't numbered, so it can't be referred to | Some("remove the label")
+Error @877..888: `sec-next` labels something else already | Some("give each label a name of its own")
 view @0..59: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
 title: Numbering
 numbering: true
@@ -83,64 +83,64 @@ view @300..342: <div class="b table"><span class="w table" contenteditable="fals
 view @343..343: <div class="b blank"><span data-o="0"></span><br></div>
 view @344..381: <div class="b figure" data-cap="Cap"><span class="i imgsrc"><span data-o="0">@img(&quot;x.png&quot;, caption=&quot;Cap&quot;) {#fig-a}</span></span></div>
 view @382..382: <div class="b blank"><span data-o="0"></span><br></div>
-view @383..398: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">$$
+view @383..411: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">@math() {#eq-a}
 x
-$$ {#eq-a}</span></div>
-view @399..399: <div class="b blank"><span data-o="0"></span><br></div>
-view @400..407: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">$$
+@end(math)</span></div>
+view @412..412: <div class="b blank"><span data-o="0"></span><br></div>
+view @413..433: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">@math()
 y
-$$</span></div>
-view @408..408: <div class="b blank"><span data-o="0"></span><br></div>
-view @409..424: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">$$
+@end(math)</span></div>
+view @434..434: <div class="b blank"><span data-o="0"></span><br></div>
+view @435..463: <div class="b mathblock" spellcheck="false"><span class="src" data-o="0">@math() {#eq-b}
 z
-$$ {#eq-b}</span></div>
-view @425..425: <div class="b blank"><span data-o="0"></span><br></div>
-view @426..453: <div class="b env theorem"><span class="chead untitled" data-name="Theorem"><span class="mk" data-o="0">::: theorem {#thm-a}</span></span><span data-o="20">
+@end(math)</span></div>
+view @464..464: <div class="b blank"><span data-o="0"></span><br></div>
+view @465..492: <div class="b env theorem"><span class="chead untitled" data-name="Theorem"><span class="mk" data-o="0">::: theorem {#thm-a}</span></span><span data-o="20">
 </span><span class="nb p"><span data-o="21">T.</span></span><span class="mk" data-o="23">
 :::</span></div>
-view @454..454: <div class="b blank"><span data-o="0"></span><br></div>
-view @455..480: <div class="b env lemma"><span class="chead untitled" data-name="Lemma"><span class="mk" data-o="0">::: lemma {#lem-a}</span></span><span data-o="18">
+view @493..493: <div class="b blank"><span data-o="0"></span><br></div>
+view @494..519: <div class="b env lemma"><span class="chead untitled" data-name="Lemma"><span class="mk" data-o="0">::: lemma {#lem-a}</span></span><span data-o="18">
 </span><span class="nb p"><span data-o="19">L.</span></span><span class="mk" data-o="21">
 :::</span></div>
-view @481..481: <div class="b blank"><span data-o="0"></span><br></div>
-view @482..528: <div class="b env theorem"><span class="chead" data-name="Theorem"><span class="mk" data-o="0">::: theorem </span><span data-o="12">Named</span><span class="mk" data-o="17"> {#thm-b}</span></span><span data-o="26">
-</span><span class="nb mathblock" spellcheck="false"><span class="src" data-o="27">$$
+view @520..520: <div class="b blank"><span data-o="0"></span><br></div>
+view @521..580: <div class="b env theorem"><span class="chead" data-name="Theorem"><span class="mk" data-o="0">::: theorem </span><span data-o="12">Named</span><span class="mk" data-o="17"> {#thm-b}</span></span><span data-o="26">
+</span><span class="nb mathblock" spellcheck="false"><span class="src" data-o="27">@math() {#eq-c}
 w
-$$ {#eq-c}</span></span><span class="mk" data-o="42">
+@end(math)</span></span><span class="mk" data-o="55">
 :::</span></div>
-view @529..529: <div class="b blank"><span data-o="0"></span><br></div>
-view @530..560: <div class="b env definition"><span class="chead untitled" data-name="Definition"><span class="mk" data-o="0">::: definition {#def-a}</span></span><span data-o="23">
+view @581..581: <div class="b blank"><span data-o="0"></span><br></div>
+view @582..612: <div class="b env definition"><span class="chead untitled" data-name="Definition"><span class="mk" data-o="0">::: definition {#def-a}</span></span><span data-o="23">
 </span><span class="nb p"><span data-o="24">D.</span></span><span class="mk" data-o="26">
 :::</span></div>
-view @561..561: <div class="b blank"><span data-o="0"></span><br></div>
-view @562..588: <div class="b env example"><span class="chead untitled" data-name="Example"><span class="mk" data-o="0">::: example {#ex-a}</span></span><span data-o="19">
+view @613..613: <div class="b blank"><span data-o="0"></span><br></div>
+view @614..640: <div class="b env example"><span class="chead untitled" data-name="Example"><span class="mk" data-o="0">::: example {#ex-a}</span></span><span data-o="19">
 </span><span class="nb p"><span data-o="20">E.</span></span><span class="mk" data-o="22">
 :::</span></div>
-view @589..589: <div class="b blank"><span data-o="0"></span><br></div>
-view @590..609: <div class="b callout note"><span class="chead untitled" data-name="Note"><span class="mk" data-o="0">::: note {#n}</span></span><span data-o="13">
+view @641..641: <div class="b blank"><span data-o="0"></span><br></div>
+view @642..661: <div class="b callout note"><span class="chead untitled" data-name="Note"><span class="mk" data-o="0">::: note {#n}</span></span><span data-o="13">
 </span><span class="nb p"><span data-o="14">x</span></span><span class="mk" data-o="15">
 :::</span></div>
-view @610..610: <div class="b blank"><span data-o="0"></span><br></div>
-view @611..631: <div class="b env proof"><span class="chead untitled" data-name="Proof"><span class="mk" data-o="0">::: proof {#p}</span></span><span data-o="14">
+view @662..662: <div class="b blank"><span data-o="0"></span><br></div>
+view @663..683: <div class="b env proof"><span class="chead untitled" data-name="Proof"><span class="mk" data-o="0">::: proof {#p}</span></span><span data-o="14">
 </span><span class="nb p"><span data-o="15">y</span></span><span class="mk" data-o="16">
 :::</span></div>
-view @632..632: <div class="b blank"><span data-o="0"></span><br></div>
-view @633..692: <div class="b callout note"><span class="chead untitled" data-name="Note"><span class="mk" data-o="0">::: note</span></span><span data-o="8">
+view @684..684: <div class="b blank"><span data-o="0"></span><br></div>
+view @685..744: <div class="b callout note"><span class="chead untitled" data-name="Note"><span class="mk" data-o="0">::: note</span></span><span data-o="8">
 </span><span class="nb figure" data-cap="In a callout"><span class="i imgsrc"><span data-o="9">@img(&quot;y.png&quot;, caption=&quot;In a callout&quot;) {#fig-b}</span></span></span><span class="mk" data-o="55">
 :::</span></div>
-view @693..693: <div class="b blank"><span data-o="0"></span><br></div>
-view @694..770: <div class="b callout tip"><span class="chead untitled" data-name="Tip"><span class="mk" data-o="0">::: tip</span></span><span data-o="7">
+view @745..745: <div class="b blank"><span data-o="0"></span><br></div>
+view @746..822: <div class="b callout tip"><span class="chead untitled" data-name="Tip"><span class="mk" data-o="0">::: tip</span></span><span data-o="7">
 </span><span class="nb callout note"><span class="chead untitled" data-name="Note"><span class="mk" data-o="8">::: note</span></span><span data-o="16">
 </span><span class="nb figure" data-cap="Two callouts deep"><span class="i imgsrc"><span data-o="17">@img(&quot;z.png&quot;, caption=&quot;Two callouts deep&quot;) {#fig-c}</span></span></span><span class="mk" data-o="68">
 :::</span></span><span class="mk" data-o="72">
 :::</span></div>
-view @771..771: <div class="b blank"><span data-o="0"></span><br></div>
-view @772..816: <div class="b figure" data-cap="After them"><span class="i imgsrc"><span data-o="0">@img(&quot;w.png&quot;, caption=&quot;After them&quot;) {#fig-d}</span></span></div>
-view @817..817: <div class="b blank"><span data-o="0"></span><br></div>
-view @818..836: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Next</span><span class="mk" data-o="6"> {#sec-next}</span></div>
-view @837..837: <div class="b blank"><span data-o="0"></span><br></div>
-view @838..876: <div class="b p"><span data-o="0">Duplicate label above; the first wins.</span></div>
-view @877..877: <div class="b blank"><span data-o="0"></span><br></div>
+view @823..823: <div class="b blank"><span data-o="0"></span><br></div>
+view @824..868: <div class="b figure" data-cap="After them"><span class="i imgsrc"><span data-o="0">@img(&quot;w.png&quot;, caption=&quot;After them&quot;) {#fig-d}</span></span></div>
+view @869..869: <div class="b blank"><span data-o="0"></span><br></div>
+view @870..888: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Next</span><span class="mk" data-o="6"> {#sec-next}</span></div>
+view @889..889: <div class="b blank"><span data-o="0"></span><br></div>
+view @890..928: <div class="b p"><span data-o="0">Duplicate label above; the first wins.</span></div>
+view @929..929: <div class="b blank"><span data-o="0"></span><br></div>
 pdf Document {
     title: Some(
         "Numbering",

@@ -1,4 +1,5 @@
-//! Rin math: the formulas between `$` and `$`, or `$$` lines.
+//! Rin math: the formulas between `$` and `$`, or in a math block,
+//! between `@math()` and `@end(math)` lines.
 //!
 //! [`parse`] turns a formula's source into a [`Formula`] tree and
 //! diagnostics. The syntax, and the examples it is tested against, are in
@@ -12,6 +13,9 @@ mod parser;
 
 pub use ast::Formula;
 
+use crate::ast::BlockKind;
+use crate::block::{Body, Opener};
+use crate::commands::line_command;
 use crate::scope::{Out, ScopeKind};
 use crate::{Diagnostic, MAX_NESTING, Severity};
 use lexer::Tok;
@@ -60,7 +64,7 @@ impl Parsed {
     }
 }
 
-/// Parses a formula: the text between `$` and `$`, or between `$$` lines.
+/// Parses a formula: the text between `$` and `$`, or a math block's body.
 pub fn parse(src: &str, mode: Mode) -> Parsed {
     let parsed = parser::parse(src, mode);
     warn(src, mode, parsed)
@@ -86,6 +90,49 @@ pub(crate) fn read(doc: &str, content: Span, mode: Mode, out: &mut Out) -> Parse
     let toks = lexer::lex(src, &mut diags, &mut unclosed);
     record(&toks, &unclosed, content.start, out);
     warn(src, mode, parser::parse_tokens(src, &toks, mode, diags))
+}
+
+/// A math block's body, its lines to `@end(math)`: one display formula.
+/// Its span, and the formula parsed, what is wrong with it reported. A
+/// line opening another formula is reported as that: the `@end(math)`
+/// above it is missing.
+pub(crate) fn block_body(b: &mut Body<'_, '_>) -> (Span, Parsed) {
+    let content = b.rest();
+    let src = b.src();
+    let formula = read(src, content.clone(), Mode::Display, b.out);
+    let mut openers = Vec::new();
+    let mut at = content.start;
+    for line in src[content.clone()].split('\n') {
+        if line_command(line).is_some_and(|c| c.name == "math") {
+            let opener = at..at + "@math".len();
+            let d = Diagnostic::error(opener.clone(), "a formula can't open inside another");
+            b.out.report(d.help("end the formula above with `@end(math)` on a line of its own"));
+            openers.push(opener);
+        }
+        at += line.len() + 1;
+    }
+    // `openers` is in source order: looked up by halves, however many.
+    let is_opener = |s: &Span| openers.binary_search_by(|o| (o.start, o.end).cmp(&(s.start, s.end))).is_ok();
+    for d in &formula.diagnostics {
+        let span = d.span.start + content.start..d.span.end + content.start;
+        if !is_opener(&span) {
+            b.out.report(Diagnostic { span, ..d.clone() });
+        }
+    }
+    (content, formula)
+}
+
+/// The math block of `src` that `opener` opens, its body `read` as
+/// [`block_body`] reads it: `None` when its arguments aren't closed, so it
+/// holds nothing. `@math()` takes no arguments; what it is given goes to
+/// `out`.
+pub(crate) fn block(src: &str, opener: Opener, read: Option<(Span, Parsed)>, out: &mut Vec<Diagnostic>) -> BlockKind {
+    if let (Some(first), Some(last)) = (opener.args.first(), opener.args.last()) {
+        let d = Diagnostic::error(first.span.start..last.span.end, "`@math()` takes nothing");
+        out.push(d.help("write `@math()`, and the formula on the lines under it"));
+    }
+    let (content, formula) = read.unwrap_or_else(|| (src.len()..src.len(), parse("", Mode::Display)));
+    BlockKind::MathBlock { math: src[content.clone()].to_owned(), content, label: opener.label, formula }
 }
 
 /// Records the scopes of the formula at `content` of `doc` without parsing

@@ -77,14 +77,16 @@ fn commands_in_strings_before_the_caret_are_not_open() {
 
 #[test]
 fn block_commands_at_a_line_start_and_sources_only_first() {
-    assert_eq!(offered("@‸").unwrap(), ["@ref", "@cite", "@source", "@img", "@chart", "@code", "@references"]);
+    assert_eq!(offered("@‸").unwrap(), ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@code", "@references"]);
     assert_eq!(offered("---\ntitle: T\n---\n@s‸").unwrap(), ["@source", "@references"]);
     assert_eq!(
         offered("@source(k, type=book, title=\"T\")\n@‸").unwrap(),
-        ["@ref", "@cite", "@source", "@img", "@chart", "@code", "@references"]
+        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@code", "@references"]
     );
-    assert_eq!(offered("Text\n\n@‸").unwrap(), ["@ref", "@cite", "@img", "@chart", "@code", "@references"]);
+    assert_eq!(offered("Text\n\n@‸").unwrap(), ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@references"]);
     assert_eq!(accept("@im‸", "@img"), "@img(‸)");
+    // A formula's opener takes nothing: the caret goes after it.
+    assert_eq!(accept("@ma‸", "@math"), "@math()‸");
     assert_eq!(accept("@co‸", "@code"), "@code(‸)");
     // A code block's language is the editor's to complete.
     assert_eq!(offered("@code(ru‸)"), None);
@@ -112,7 +114,7 @@ fn a_command_is_written_whole_and_its_parenthesis_not_twice() {
 fn formulas_offer_math_names() {
     assert_eq!(offered("$@alp‸$").unwrap(), ["@alpha", "@Alpha"], "ignoring case");
     assert_eq!(accept("Area $@sq‸$", "@sqrt"), "Area $@sqrt(‸)$");
-    assert_eq!(accept("$$\nx = @be‸\n$$", "@beta"), "$$\nx = @beta‸\n$$");
+    assert_eq!(accept("@math()\nx = @be‸\n@end(math)", "@beta"), "@math()\nx = @beta‸\n@end(math)");
     // An unclosed `$` on the line opens a formula, as rinc reports it.
     assert_eq!(accept("Let $x + @sq‸", "@sqrt"), "Let $x + @sqrt(‸)");
     assert_eq!(offered("$x‸$"), None);
@@ -126,7 +128,7 @@ fn nothing_in_code_or_the_front_matter() {
     assert_eq!(offered("---\ntitle: @ci‸\n---\n"), None);
 }
 
-const LABELS: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n$$\nx\n$$ {#eq-t}\n\n";
+const LABELS: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n@math() {#eq-t}\nx\n@end(math)\n\n";
 
 #[test]
 fn references_offer_labels_in_document_order() {
@@ -231,7 +233,7 @@ fn only_where_rin_reads_the_command() {
     assert_eq!(offered("a@cite(b‸"), None);
     assert_eq!(offered("See (tbl‸"), None);
     assert_eq!(offered("See @cite(a) and b‸"), None);
-    assert_eq!(offered("$$\n@ref(x‸\n$$"), None);
+    assert_eq!(offered("@math()\n@ref(x‸\n@end(math)"), None);
     assert_eq!(offered("@code()\n@cite(x‸\n@end(code)"), None);
     assert_eq!(offered("See [it](https://x.org/#a‸"), None);
     assert_eq!(offered("See [it](#a b‸"), None);
@@ -274,7 +276,8 @@ const PIECES: &[&str] = &[
     "(",
     "[",
     "$",
-    "$$\n",
+    "@math()\n",
+    "@end(math)\n",
     "`",
     "@code(",
     "@code()\n",
@@ -346,7 +349,7 @@ fn a_charts_keys_series_and_closer() {
     assert_eq!(offered(&format!("{chart}@bar(\"v\") @‸")).unwrap_or_default(), Vec::<String>::new());
     assert_eq!(
         offered(&format!("{chart}@end(chart)\n@‸")).unwrap(),
-        ["@ref", "@cite", "@img", "@chart", "@code", "@references"]
+        ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@references"]
     );
     assert_eq!(offered(&format!("{chart}@bar(\"v\", ‸")).unwrap(), ["label", "color"]);
     assert_eq!(offered(&format!("{chart}@line(\"v\", color=\"red\", ‸")).unwrap(), ["label"]);

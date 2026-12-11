@@ -372,7 +372,9 @@ fn charts_cross_the_wire() {
 #[test]
 fn formulas_cross_the_wire() {
     use crate::math::{Mode, Standalone};
-    let a = crate::analyze("Inline $x^2 + @alpha_i$ and $(y$.\n\n$$\na &= b\n  &= @sqrt(c)\n$$\n\n$$\né = 1\n$$\n");
+    let a = crate::analyze(
+        "Inline $x^2 + @alpha_i$ and $(y$.\n\n@math()\na &= b\n  &= @sqrt(c)\n@end(math)\n\n@math()\né = 1\n@end(math)\n",
+    );
     let mut formulas = Vec::new();
     crate::ast::each_block(&a.document.blocks, &mut |b| {
         if let crate::ast::BlockKind::MathBlock { math, .. } = &b.kind {

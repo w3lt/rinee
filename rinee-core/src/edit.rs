@@ -864,14 +864,15 @@ pub fn delete_pair(st: &State) -> Option<Edit> {
 
 /// Enter at the end of a line opening a code block, a formula or a
 /// container of a known kind, when the closer missing is one of its kind:
-/// a line for its content, with the caret, and its closer, `@end(name)`
-/// for a command block's `@name(…)`; before the `)` of a `@code(…)`, as
-/// after it. `None` elsewhere.
+/// a line for its content, with the caret, and its closer: the opener
+/// again, or for a command block's `@name(…)`, `@end(name)`. Before the
+/// `)` of a `@code(…)`, as after it. `None` elsewhere.
 ///
-/// The block left open need not be the one opened there: opened above a
-/// block of its kind, it takes that block's opener for its closer,
-/// holding only blank lines, and that block's closer opens another. A
-/// closed block holding more is left as it is.
+/// The block left open need not be the one opened there: a container
+/// opened above another holds it, and is left open. A command block's
+/// opener closes nothing, so a code block or formula opened above another
+/// holds that one's opener, to its closer, and is closed. A closed block
+/// holding more is left as it is.
 pub fn close_block(st: &State) -> Option<Edit> {
     use rinc::scope::ScopeKind;
     let sel = st.selection();
@@ -900,6 +901,7 @@ pub fn close_block(st: &State) -> Option<Edit> {
     if !known || !missing || !empty_or_open {
         return None;
     }
+    // A command block's opener is `@name`, and its closer `@end(name)`.
     let opener = &src[opened.open.clone()];
     let closer = opener.strip_prefix('@').map_or_else(|| opener.to_owned(), |name| format!("@end({name})"));
     let mut buf = Scratch::new(st);
@@ -2135,7 +2137,8 @@ x
 
     #[test]
     fn enter_after_an_opener_left_open_adds_its_closer() {
-        assert_eq!(enter_closing("$$‸"), "$$\n|\n$$");
+        assert_eq!(enter_closing("@math()‸"), "@math()\n|\n@end(math)");
+        assert_eq!(enter_closing("@math() {#eq}‸"), "@math() {#eq}\n|\n@end(math)");
         assert_eq!(enter_closing("::: note Title {#nt-a}‸\n\nAfter."), "::: note Title {#nt-a}\n|\n:::\n\nAfter.");
         assert_eq!(enter_closing("@code(rust)‸"), "@code(rust)\n|\n@end(code)");
         // Before the `)` its `(` added, as after it.
@@ -2143,19 +2146,19 @@ x
         assert_eq!(enter_closing("@code(‸)  "), "@code()\n|\n@end(code)");
         assert_eq!(enter_closing("::: note\n@code()‸\n:::"), "::: note\n@code()\n|\n@end(code)\n:::");
         // Spaces ending the line go.
-        assert_eq!(enter_closing("$$‸  "), "$$\n|\n$$");
+        assert_eq!(enter_closing("@math()‸  "), "@math()\n|\n@end(math)");
         // In a container, a container nests in it, and its formula too.
         assert_eq!(enter_closing("::: theorem\n::: proof‸\n:::"), "::: theorem\n::: proof\n|\n:::\n:::");
-        assert_eq!(enter_closing("::: tip\n$$‸\n:::"), "::: tip\n$$\n|\n$$\n:::");
-        // Above a block of its kind, it pairs with that block's opener, and
-        // leaves that block's closer open.
-        assert_eq!(enter_closing("$$‸\n$$\nx\n$$"), "$$\n|\n$$\n$$\nx\n$$");
+        assert_eq!(enter_closing("::: tip\n@math()‸\n:::"), "::: tip\n@math()\n|\n@end(math)\n:::");
+        // Above a container of its kind, it holds that one: it is closed
+        // before it.
+        assert_eq!(enter_closing("::: tip‸\n\n::: tip\nx\n:::"), "::: tip\n|\n:::\n\n::: tip\nx\n:::");
         // One undo step.
-        let undone = run("$$‸", |b| {
+        let undone = run("@math()‸", |b| {
             b.op(close_block);
             b.undo();
         });
-        assert_eq!(undone, "$$|");
+        assert_eq!(undone, "@math()|");
     }
 
     #[test]
@@ -2166,7 +2169,7 @@ x
             made
         };
         // Its own closer, after it.
-        assert!(!closes("$$‸\nx\n$$"));
+        assert!(!closes("@math()‸\nx\n@end(math)"));
         assert!(!closes("::: note‸\nx\n:::"));
         assert!(!closes("@code(rust)‸\nx\n@end(code)"));
         // Above a code block, it holds that block's opener, to its closer.
@@ -2175,14 +2178,28 @@ x
         assert!(!closes("@code(ru‸st)"));
         assert!(!closes("@code(rust‸) x"));
         // Not an opener: an unknown or unnamed container, math in a line,
-        // a marker not at the margin, the caret before the line's end.
-        let not_openers =
-            ["::: nope‸", ":::‸", "$x$‸", "Text $$‸", " $$‸", "> $$‸", "- $$‸", "$‸$", "‸$$", "::: note Ti‸tle"];
+        // `$$`, which opens no block, a marker not at the margin, the caret
+        // before the line's end, or arguments left open.
+        let not_openers = [
+            "::: nope‸",
+            ":::‸",
+            "$x$‸",
+            "$$‸",
+            "Text @math()‸",
+            " @math()‸",
+            "> @math()‸",
+            "- @math()‸",
+            "@math(‸",
+            "@math‸()",
+            "::: note Ti‸tle",
+        ];
         for t in not_openers {
             assert!(!closes(t), "{t:?}");
         }
-        // In code, `$$` is code.
-        assert!(!closes("@code()\n$$‸"));
+        // In code, `@math()` is code.
+        assert!(!closes("@code()\n@math()‸"));
+        // Only a formula and code are closed among command blocks.
+        assert!(!closes("@chart(\"a.csv\", x=\"m\")‸"));
         // A block closed with content stays as it is, when another of its
         // kind is left open.
         assert!(!closes("@code(py)‸\nx\n@end(code)\n\n@code()\ny"));
@@ -2190,7 +2207,7 @@ x
         // The closer missing is the code block's, not the container's.
         assert!(!closes("::: note‸\n@code()\ncode\n:::"));
         // A selection is replaced as Enter does.
-        assert!(!closes("[$$]"));
+        assert!(!closes("[@math()]"));
     }
 
     #[test]
@@ -2355,7 +2372,7 @@ x
             enter("@chart(\"a.csv\",|)\n@bar(\"v\")\n@end(chart)"),
             "@chart(\"a.csv\",\n\n|)\n@bar(\"v\")\n@end(chart)"
         );
-        assert_eq!(enter("$$\nx|\n$$"), "$$\nx\n|\n$$");
+        assert_eq!(enter("@math()\nx|\n@end(math)"), "@math()\nx\n|\n@end(math)");
     }
 
     #[test]
@@ -2658,8 +2675,8 @@ x
     fn inserted_blocks_can_select_inside() {
         let mut buf = Ed::new("Intro|");
         buf.set_selection(Selection::caret(5));
-        buf.op(|st| insert_block_selecting(st, "$$\nx\n$$", 3..4));
-        assert_eq!(show(&buf), "Intro|\n\n$$\n[x]\n$$");
+        buf.op(|st| insert_block_selecting(st, "@math()\nx\n@end(math)", 8..9));
+        assert_eq!(show(&buf), "Intro|\n\n@math()\n[x]\n@end(math)");
     }
 
     fn format(src: &str, caret: usize) -> (bool, String, usize) {

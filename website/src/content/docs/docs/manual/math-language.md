@@ -43,9 +43,9 @@ one superscript, in either order: `x_i^2` is `x^2_i`. A prime comes before
 the scripts: `f'_i`.
 
 ```rin
-$$
+@math()
 x_@(n+1) = x_n - f(x_n)/f'(x_n)
-$$
+@end(math)
 ```
 
 ## Fractions
@@ -78,17 +78,17 @@ set below and above in a display formula. Their body is what follows, up to
 the next `+`, `-`, relation or closing bracket.
 
 ```rin
-$$
+@math()
 @sum_@(i=1)^n i = n(n+1)/2
-$$
+@end(math)
 
-$$
+@math()
 @int_0^1 x^2 @dx = 1/3
-$$
+@end(math)
 
-$$
+@math()
 @lim_@(x->0) @sin(x)/x = 1
-$$
+@end(math)
 ```
 
 `@dx` is the differential dx, set upright; `@d(@theta)` is dθ, and `@d`
@@ -113,13 +113,13 @@ commas. Their parentheses aren't drawn.
 | `@gap(1)` | a space 1 em wide |
 
 ```rin
-$$
+@math()
 @abs(x) = @cases(x, "if" x >= 0; -x, "otherwise")
-$$
+@end(math)
 
-$$
+@math()
 A = @mat(1, 2; 3, 4), @gap(1) v = @vec(x, y)
-$$
+@end(math)
 ```
 
 ## Text in a formula

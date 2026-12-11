@@ -852,7 +852,7 @@ mod tests {
     #[test]
     fn numbers_as_the_editor_does() {
         let src = "---\nnumbering: true\npaper: letter\n---\n# A\n\n## B {#b}\n\nSee @ref(b) and @ref(fig-cat).\n\n\
-                   @img(\"cat.png\", caption=\"Cat\") {#fig-cat}\n\n$$\nx\n$$ {#eq}\n\n::: theorem Big\nIt holds.\n:::\n";
+                   @img(\"cat.png\", caption=\"Cat\") {#fig-cat}\n\n@math() {#eq}\nx\n@end(math)\n\n::: theorem Big\nIt holds.\n:::\n";
         let doc = lowered(src);
         assert_eq!(doc.paper, pdf::Paper::Letter);
         assert_eq!(doc.font_size, None);

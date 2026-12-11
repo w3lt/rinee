@@ -5,9 +5,9 @@ a superscript, `x_i` a subscript, `@sqrt(x)` a root. Its rules are few and
 strict: every construct has one way to be written, nothing is guessed, and
 whitespace never changes what a formula means.
 
-Math appears inline between `$` and `$`, or as display math between `$$`
-lines (see the crate documentation). This document defines what goes
-between them.
+Math appears inline between `$` and `$`, or as display math between
+`@math()` and `@end(math)` lines (see the crate documentation). This
+document defines what goes between them.
 
 ## Principles
 
@@ -219,10 +219,10 @@ or an arrow** continues the line before and lines up under its first
 relation, as written by hand:
 
 ```text
-$$
+@math()
 (a+b)^2 = (a+b)(a+b)
         = a^2 + 2ab + b^2
-$$
+@end(math)
 ```
 
 Any other line is an equation of its own. The leading spaces don't matter.

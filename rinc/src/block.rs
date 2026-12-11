@@ -2,11 +2,11 @@
 //!
 //! The parser reads the document's lines forward, once. A block starts at
 //! the start of a line; a line starting with a space only continues a
-//! paragraph. Blocks that are scopes (front matter, math, `:::`
-//! containers, `@source(…)`, `@img(…)` and command blocks, code among
-//! them) find their own end: each reads its lines to its closer, or to the
-//! end of the document when nothing closes it, and what holds it can't
-//! close before it does.
+//! paragraph. Blocks that are scopes (front matter, `:::` containers,
+//! `@source(…)`, `@img(…)` and command blocks, code and math among them)
+//! find their own end: each reads its lines to its closer, or to the end
+//! of the document when nothing closes it, and what holds it can't close
+//! before it does.
 //! Every other block (lists, quotes, footnotes, definitions, tables) is
 //! structure: lines of text.
 //!
@@ -265,9 +265,6 @@ impl<'a> Parser<'a> {
             return self.paragraph(i);
         }
         let one_line = |b: Block| (b, i + 1);
-        if let Some(b) = self.math_block(i) {
-            return b;
-        }
         if let Some(b) = self.container(i) {
             return b;
         }
@@ -411,6 +408,14 @@ impl<'a> Parser<'a> {
         let command = line_command(self.lines[i].text).filter(|c| c.place == Place::Block)?;
         let src = self.src;
         Some(match command.name {
+            "math" => self.delimited(
+                i,
+                "math",
+                ScopeKind::MathBlock,
+                true,
+                crate::math::block_body,
+                |opener, read, _, out| crate::math::block(src, opener, read, out),
+            ),
             "chart" => self.delimited(
                 i,
                 "chart",
@@ -562,54 +567,6 @@ impl<'a> Parser<'a> {
             self.report(d.help("write `@references()` where the list goes"));
         }
         Some(Block { kind: BlockKind::References, span: line.trimmed_span() })
-    }
-
-    /// `$$` on a line, the formula's lines, and `$$` or `$$ {#label}`.
-    fn math_block(&mut self, i: usize) -> Option<(Block, usize)> {
-        let open = self.lines[i];
-        if open.marker() != "$$" {
-            return None;
-        }
-        // The first line starting with `$$` closes it; one with more than a
-        // label after the `$$` is reported, as is a formula never closed,
-        // which runs to the end of the document.
-        let close = (i + 1..self.lines.len()).find(|&j| self.lines[j].text.starts_with("$$"));
-        let content = self.between(i, close);
-        let closer = close.map(|c| self.lines[c].start..self.lines[c].start + 2);
-        self.out.scope(ScopeKind::MathBlock, open.start..open.start + 2, content.clone(), closer);
-        let formula = crate::math::read(self.src, content.clone(), crate::math::Mode::Display, &mut self.out);
-        let mut label = None;
-        match close {
-            Some(c) => {
-                let l = self.lines[c];
-                match lone_label(self.src, l.start + 2, l.start + l.marker().len()) {
-                    Some(Some((name, span))) => {
-                        self.out.labels.push(Label { name: name.clone(), span });
-                        label = Some(name);
-                    }
-                    Some(None) => {}
-                    None => {
-                        let line = l.start..l.start + l.marker().len();
-                        let d = Diagnostic::error(line, "after the closing `$$`, only a label may follow");
-                        self.report(d.help("write `$$`, or `$$ {#label}`"));
-                    }
-                }
-                for d in &formula.diagnostics {
-                    let span = d.span.start + content.start..d.span.end + content.start;
-                    self.report(Diagnostic { span, ..d.clone() });
-                }
-            }
-            // What it holds isn't checked: its diagnostics go unreported.
-            None => {
-                let d = Diagnostic::error(open.start..open.start + 2, "this formula isn't closed")
-                    .help("end it with `$$` on a line of its own");
-                self.report(d);
-            }
-        }
-        let math = self.src[content.clone()].to_owned();
-        let kind = BlockKind::MathBlock { math, content, label, formula };
-        let next = close.map_or(self.lines.len(), |c| c + 1);
-        Some((Block { kind, span: open.start..self.end_of(close) }, next))
     }
 
     /// `::: kind Title {#label}` to the `:::` that closes it, or the end
@@ -866,8 +823,7 @@ impl<'a> Parser<'a> {
 /// starts on one line.
 fn interrupts(line: Line) -> bool {
     line.at_margin()
-        && (line.marker() == "$$"
-            || line.marker().starts_with(":::")
+        && (line.marker().starts_with(":::")
             || line_command(line.text).is_some()
             || heading_level(line).is_some()
             || line.marker() == "---"
@@ -1059,8 +1015,9 @@ impl<'a> Body<'a, '_> {
         Some(start..end)
     }
 
-    /// Reads the body's lines to its end, taking them as written: the span
-    /// they take, empty where the body ends when there are none.
+    /// Reads the body's remaining lines, to its end: their span, from the
+    /// next line's start to the last one's end; empty where the closer
+    /// starts, or at the end of the text, when no line is left.
     pub fn rest(&mut self) -> Span {
         let start = self.next.min(self.src.len());
         let mut end = start;
@@ -1273,16 +1230,22 @@ mod tests {
 
     #[test]
     fn math_blocks() {
-        let b = blocks("$$\nx^2\n$$\n\n$$\na\nb\n$$ {#eq-b}");
+        let src = "@math()\nx^2\n@end(math)\n\n@math() {#eq-b}\na\nb\n@end(math)\n\n@math()\n@end(math)";
+        let b = blocks(src);
         assert!(matches!(&b[0].kind, BlockKind::MathBlock { math, label: None, .. } if math == "x^2"));
         assert!(
             matches!(&b[1].kind, BlockKind::MathBlock { math, label, .. } if math == "a\nb" && label.as_deref() == Some("eq-b"))
         );
-        assert_eq!(kinds("$$ x^2 $$"), ["p"]);
-        // Unclosed, or closed with more than a label: still a formula, and
-        // an error.
-        assert_eq!(kinds("$$\nc $$"), ["math"]);
-        assert_eq!(kinds("$$\nc\n$$ z"), ["math"]);
+        // Empty, where its closer starts.
+        let BlockKind::MathBlock { math, content, .. } = &b[2].kind else { panic!("{:?}", b[2]) };
+        assert_eq!((math.as_str(), content.start), ("", src.rfind("@end").unwrap()));
+        assert_eq!(&src[b[2].span.clone()], "@math()\n@end(math)");
+        // `$$` opens no block.
+        assert_eq!(kinds("$$\nx^2\n$$"), ["p"]);
+        // Unclosed, or given arguments: still a formula, and an error.
+        assert_eq!(kinds("@math()\nc"), ["math"]);
+        assert_eq!(kinds("@math(x)\nc\n@end(math)"), ["math"]);
+        assert_eq!(kinds("@math(\nc"), ["math"]);
     }
 
     #[test]
@@ -1623,8 +1586,15 @@ mod tests {
         };
         assert_eq!(errors("@code(rust)\nfn x"), ["@code: `@code(…)` isn't closed"]);
         assert_eq!(errors("@code()\nx\n@end(code)"), Vec::<String>::new());
-        assert_eq!(errors("$$\nx^2"), ["$$: this formula isn't closed"]);
-        assert_eq!(errors("$$\nx\n$$ junk"), ["$$ junk: after the closing `$$`, only a label may follow"]);
+        assert_eq!(errors("@math()\nx^2"), ["@math: `@math(…)` isn't closed"]);
+        assert_eq!(errors("@math()\nx\n@end(math) junk"), ["junk: nothing may follow `@end(math)` on its line"]);
+        assert_eq!(errors("@math() junk\nx\n@end(math)"), ["junk: after an `@math(…)`, only a label may follow"]);
+        assert_eq!(errors("@math(x, y=1)\nx\n@end(math)"), ["x, y=1: `@math()` takes nothing"]);
+        assert_eq!(errors("@math(\nx"), ["@math(: `@math(` isn't closed"]);
+        // Its closer forgotten, a formula holds the next one's opener.
+        let src = "@math()\nx\n\n@math()\ny\n@math()\n@end(math)";
+        let nested = "@math: a formula can't open inside another";
+        assert_eq!(errors(src), [nested, nested]);
     }
 
     #[test]
@@ -1731,7 +1701,7 @@ mod tests {
 
     #[test]
     fn every_kind_of_label_is_found_where_written() {
-        let src = "# A {#sec-a}\n\n::: theorem T {#thm}\n$$\nx\n$$ {#eq}\n:::\n\n| h |\n|---|\n| 1 |\n: Cap {#tbl}\n\n\
+        let src = "# A {#sec-a}\n\n::: theorem T {#thm}\n@math() {#eq}\nx\n@end(math)\n:::\n\n| h |\n|---|\n| 1 |\n: Cap {#tbl}\n\n\
                    @img(\"x.png\", caption=\"{#no}\") {#fig}\n\n::: note\n@img(\"y.png\",\n  width=\"5cm\") {#boxed}\n:::";
         let found = labels(src);
         let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
@@ -1769,7 +1739,7 @@ mod tests {
 
     #[test]
     fn display_formulas_report_across_lines() {
-        let src = "::: note\n$$\na = b\n+ @nope\n$$\n:::";
+        let src = "::: note\n@math()\na = b\n+ @nope\n@end(math)\n:::";
         assert_eq!(diags(src), [(crate::Severity::Error, "@nope")]);
     }
 
@@ -1788,16 +1758,13 @@ mod tests {
         let found: Vec<(&str, &str)> = d.iter().map(|d| (&src[d.span.clone()], d.message.as_str())).collect();
         assert_eq!(
             found,
-            [
-                ("$", "this `$` opens a formula that isn't closed on its line"),
-                ("$$", "display math is `$$` on a line of its own"),
-            ]
+            [("$", "this `$` opens a formula that isn't closed on its line"), ("$$", "`$$` holds no formula")]
         );
     }
 
     #[test]
     fn what_a_formula_left_open_holds_isnt_checked() {
-        assert_eq!(diags("$$\n(x\n"), [(crate::Severity::Error, "$$")]);
+        assert_eq!(diags("@math()\n(x\n"), [(crate::Severity::Error, "@math")]);
         assert_eq!(diags("a $(x"), [(crate::Severity::Error, "$")]);
     }
 
@@ -1805,7 +1772,7 @@ mod tests {
     fn each_formula_carries_its_parse() {
         use crate::ast::{BlockKind, InlineKind, each_block, each_inline};
         use crate::math::{self, Mode};
-        let a = crate::analyze("a $x^2$ b\n\n$$\n(a\n+ b\n$$");
+        let a = crate::analyze("a $x^2$ b\n\n@math()\n(a\n+ b\n@end(math)");
         let doc = a.document();
         let mut found = Vec::new();
         each_inline(&doc.blocks, &mut |i| {
