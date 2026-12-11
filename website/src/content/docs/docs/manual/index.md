@@ -42,13 +42,14 @@ Our add-in was {green}**fastest**{/} on 4 of 5 tasks (@ref(tbl-speed)).
 | Other | 2.8s  | 1.4s  |
 : Task time in seconds {#tbl-speed}
 
-::: theorem Convergence {#thm-conv}
+@callout(theorem) {#thm-conv}
+@title(Convergence)
 If $@abs(r) < 1$ then
 
 @math() {#eq-geom}
 @sum_@(n=0)^@infinity r^n = 1/@(1 - r)
 @end(math)
-:::
+@end(callout)
 
 By @ref(thm-conv) and @ref(eq-geom), the series converges.
 ```

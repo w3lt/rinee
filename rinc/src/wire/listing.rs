@@ -102,6 +102,7 @@ wire! {
         30 BlockArguments,
         31 Chart,
         32 Series,
+        33 Title,
     }
 
     struct Diagnostic for diagnostic::Diagnostic { severity: Severity, span: Span, message: Str, help: Opt<Str> }
@@ -122,7 +123,7 @@ wire! {
         6 List(list: List),
         7 DefList(items: Seq<DefItem>),
         8 Table(table: Table),
-        9 Container { kind: Opt<ContainerKind>, title: Seq<Inline>, label: Opt<Str>, blocks: Seq<Block> },
+        9 Container { kind: Opt<ContainerKind>, title: Opt<Title>, label: Opt<Str>, blocks: Seq<Block> },
         10 FootnoteDef { id: Str, blocks: Seq<Block> },
         11 ThematicBreak,
         12 PageBreak,
@@ -130,6 +131,7 @@ wire! {
         14 References,
         15 Chart(chart: Chart),
     }
+    struct Title for ast::Title { content: Seq<Inline>, span: Span }
     struct Figure for ast::Figure {
         path: Str,
         path_span: Span,

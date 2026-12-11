@@ -860,16 +860,16 @@ pub fn delete_pair(st: &State) -> Option<Edit> {
 }
 
 /// Enter at the end of a line opening a code block, a formula or a
-/// container of a known kind, when the closer missing is one of its kind:
-/// a line for its content, with the caret, and its closer: the opener
-/// again, or for a formula, `@end(math)`. `None` elsewhere.
+/// callout of a known kind, when the closer missing is one of its kind: a
+/// line for its content, with the caret, and its closer: the fence again,
+/// or for a command block, `@end(name)`. `None` elsewhere.
 ///
-/// The block left open need not be the one opened there: a code block or
-/// container opened above one of its kind takes that block's opener for
-/// its closer, holding only blank lines, and that block's closer opens
-/// another. A formula's opener closes nothing, so one opened above another
-/// holds that one's opener, and is closed. A closed block holding more is
-/// left as it is.
+/// The block left open need not be the one opened there: a code block
+/// opened above another takes that block's fence for its closer, holding
+/// only blank lines, and that block's closer opens another. A command
+/// block's opener closes nothing, so one opened above another of its kind
+/// holds that one, and is closed. A closed block holding more is left as
+/// it is.
 pub fn close_block(st: &State) -> Option<Edit> {
     use rinc::scope::ScopeKind;
     let sel = st.selection();
@@ -1208,7 +1208,9 @@ pub(crate) fn each_inlines<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a [Inlin
             BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => f(i),
             BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => each_inlines(bs, f),
             BlockKind::Container { title, blocks: bs, .. } => {
-                f(title);
+                if let Some(title) = title {
+                    f(&title.content);
+                }
                 each_inlines(bs, f);
             }
             BlockKind::List(l) => l.items.iter().for_each(|it| each_inlines(&it.blocks, f)),
@@ -2108,16 +2110,29 @@ mod tests {
     fn enter_after_an_opener_left_open_adds_its_closer() {
         assert_eq!(enter_closing("@math()‸"), "@math()\n|\n@end(math)");
         assert_eq!(enter_closing("@math() {#eq}‸"), "@math() {#eq}\n|\n@end(math)");
-        assert_eq!(enter_closing("::: note Title {#nt-a}‸\n\nAfter."), "::: note Title {#nt-a}\n|\n:::\n\nAfter.");
+        assert_eq!(
+            enter_closing("@callout(note) {#nt-a}‸\n\nAfter."),
+            "@callout(note) {#nt-a}\n|\n@end(callout)\n\nAfter."
+        );
         assert_eq!(enter_closing("````rust‸"), "````rust\n|\n````");
         // Spaces ending the line go.
         assert_eq!(enter_closing("@math()‸  "), "@math()\n|\n@end(math)");
-        // In a container, a container nests in it, and its formula too.
-        assert_eq!(enter_closing("::: theorem\n::: proof‸\n:::"), "::: theorem\n::: proof\n|\n:::\n:::");
-        assert_eq!(enter_closing("::: tip\n@math()‸\n:::"), "::: tip\n@math()\n|\n@end(math)\n:::");
-        // Above a block of its kind, it pairs with that block's opener, and
-        // leaves that block's closer open.
+        // In a callout, a callout nests in it, and its formula too.
+        assert_eq!(
+            enter_closing("@callout(theorem)\n@callout(proof)‸\n@end(callout)"),
+            "@callout(theorem)\n@callout(proof)\n|\n@end(callout)\n@end(callout)"
+        );
+        assert_eq!(
+            enter_closing("@callout(tip)\n@math()‸\n@end(callout)"),
+            "@callout(tip)\n@math()\n|\n@end(math)\n@end(callout)"
+        );
+        // Above a code block, it pairs with that block's opener, and leaves
+        // that block's closer open; above a callout, it holds it.
         assert_eq!(enter_closing("```‸\n```\nx\n```"), "```\n|\n```\n```\nx\n```");
+        assert_eq!(
+            enter_closing("@callout(note)‸\n@callout(tip)\nx\n@end(callout)"),
+            "@callout(note)\n|\n@end(callout)\n@callout(tip)\nx\n@end(callout)"
+        );
         // One undo step.
         let undone = run("@math()‸", |b| {
             b.op(close_block);
@@ -2135,13 +2150,13 @@ mod tests {
         };
         // Its own closer, after it.
         assert!(!closes("@math()‸\nx\n@end(math)"));
-        assert!(!closes("::: note‸\nx\n:::"));
-        // Not an opener: an unknown or unnamed container, math in a line,
+        assert!(!closes("@callout(note)‸\nx\n@end(callout)"));
+        // Not an opener: a callout of an unknown kind or none, math in a line,
         // `$$`, which opens no block, a marker not at the margin, the caret
         // before the line's end, or arguments left open.
         let not_openers = [
-            "::: nope‸",
-            ":::‸",
+            "@callout(nope)‸",
+            "@callout()‸",
             "$x$‸",
             "$$‸",
             "Text @math()‸",
@@ -2150,21 +2165,21 @@ mod tests {
             "- @math()‸",
             "@math(‸",
             "@math‸()",
-            "::: note Ti‸tle",
+            "@callout(no‸te)",
         ];
         for t in not_openers {
             assert!(!closes(t), "{t:?}");
         }
         // In code, `@math()` is code.
         assert!(!closes("```\n@math()‸"));
-        // Only a formula is closed among command blocks.
+        // A chart isn't closed.
         assert!(!closes("@chart(\"a.csv\", x=\"m\")‸"));
         // A block closed with content stays as it is, when another of its
         // kind is left open.
         assert!(!closes("```py‸\nx\n```\n\n```\ny"));
-        assert!(!closes("::: note\n::: tip‸\nx\n:::"));
-        // The closer missing is the fence's, not the container's.
-        assert!(!closes("::: note‸\n```\ncode\n:::"));
+        assert!(!closes("@callout(note)\n@callout(tip)‸\nx\n@end(callout)"));
+        // The closer missing is the fence's, not the callout's.
+        assert!(!closes("@callout(note)‸\n```\ncode\n@end(callout)"));
         // A selection is replaced as Enter does.
         assert!(!closes("[@math()]"));
     }

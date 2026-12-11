@@ -502,7 +502,7 @@ impl Renderer<'_> {
                 }
             }
             BlockKind::Container { kind, title, blocks, .. } => {
-                self.container(shown_kind(*kind), title, blocks, &b.span, num.as_deref())
+                self.container(shown_kind(*kind), title.as_ref(), blocks, &b.span, num.as_deref())
             }
             BlockKind::FootnoteDef { id, blocks } => {
                 let body_start = blocks.first().map_or(b.span.end, |f| f.span.start);
@@ -567,25 +567,44 @@ impl Renderer<'_> {
         self.out.push_str("</span>");
     }
 
-    /// A `:::` container: its head line, what it holds, its closing line.
-    fn container(&mut self, kind: ContainerKind, title: &[Inline], blocks: &[Block], span: &Span, num: Option<&str>) {
+    /// A callout: its head (its opener's line, and its title's), what it
+    /// holds, its closing line.
+    fn container(
+        &mut self,
+        kind: ContainerKind,
+        title: Option<&Title>,
+        blocks: &[Block],
+        span: &Span,
+        num: Option<&str>,
+    ) {
         let open_end = self.src[span.start..span.end].find('\n').map_or(span.end, |q| span.start + q);
-        // The closing `:::` line, with the newline before it.
+        // The closing `@end(callout)` line, with the newline before it.
         let close_start = self.src[span.start..span.end]
             .rfind('\n')
             .map(|p| span.start + p)
-            .filter(|&p| p >= open_end && self.src[p + 1..span.end].trim() == ":::")
+            .filter(|&p| p >= open_end && self.src[p + 1..span.end] == *"@end(callout)")
             .unwrap_or(span.end);
         let name = escape(num.unwrap_or(crate::locale::container_name(kind)));
         let _ = write!(
             self.out,
             "<span class=\"chead{}\" data-name=\"{name}\">",
-            if title.is_empty() { " untitled" } else { "" }
+            if title.is_none() { " untitled" } else { "" }
         );
-        self.inlines(title, span.start..open_end, Gap::Marker);
+        let head_end = match title {
+            Some(title) => {
+                // The opener's line, and any blank line before the title's.
+                self.gap(span.start..title.span.start, Gap::MarkerLines);
+                self.inlines(&title.content, title.span.clone(), Gap::Marker);
+                title.span.end
+            }
+            None => {
+                self.gap(span.start..open_end, Gap::Marker);
+                open_end
+            }
+        };
         self.out.push_str("</span>");
-        let body_end = blocks.last().map_or(open_end, |b| b.span.end).max(open_end).min(close_start);
-        self.blocks(blocks, open_end..body_end, Gap::Plain);
+        let body_end = blocks.last().map_or(head_end, |b| b.span.end).max(head_end).min(close_start);
+        self.blocks(blocks, head_end..body_end, Gap::Plain);
         self.gap(body_end..close_start, Gap::Plain);
         self.gap(close_start..span.end, Gap::MarkerLines);
     }
@@ -938,8 +957,8 @@ pub fn escape(s: &str) -> String {
     out
 }
 
-/// The kind a container is shown as: a note, when the word after its
-/// `:::` names no kind (an error).
+/// The kind a callout is shown as: a note, when it names no kind (an
+/// error).
 pub(crate) fn shown_kind(kind: Option<ContainerKind>) -> ContainerKind {
     kind.unwrap_or(ContainerKind::Note)
 }
@@ -1038,7 +1057,7 @@ mod tests {
         }
     }
 
-    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) @h [^1] \\* end  \nbreak\n\n@img(\"i.png\", caption=\"a\", width=\"50%\")\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n::: note Title\nInside\n\nTwo\n:::\n\n::: proof\nP\n:::\n\n```rs\ncode\n```\n\n@math() {#eq}\ny\n@end(math)\n\n---\n\n[^1]: Foot\n";
+    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) @h [^1] \\* end  \nbreak\n\n@img(\"i.png\", caption=\"a\", width=\"50%\")\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n@callout(note)\n@title(Title)\nInside\n\nTwo\n@end(callout)\n\n@callout(proof)\nP\n@end(callout)\n\n```rs\ncode\n```\n\n@math() {#eq}\ny\n@end(math)\n\n---\n\n[^1]: Foot\n";
 
     /// Draws what `All` draws, with nothing wrong anywhere.
     struct Drawn;
@@ -1165,7 +1184,7 @@ mod tests {
 
     #[test]
     fn numbered_blocks_carry_their_numbers() {
-        let src = "# H\n\n@img(\"f.png\", caption=\"Cap\")\n\n| a |\n|---|\n| 1 |\n: T\n\n@math() {#e}\nx\n@end(math)\n\n::: lemma\nL.\n:::";
+        let src = "# H\n\n@img(\"f.png\", caption=\"Cap\")\n\n| a |\n|---|\n| 1 |\n: T\n\n@math() {#e}\nx\n@end(math)\n\n@callout(lemma)\nL.\n@end(callout)";
         let view = render(src, rinc::analyze(src).document(), 0..0, &All);
         let html: String = view.iter().map(|b| b.html.as_str()).collect();
         assert!(html.contains("<div class=\"b h h1 on\" data-num=\"N0\">"), "{html}");
@@ -1355,11 +1374,14 @@ mod tests {
     }
 
     #[test]
-    fn any_text_tiles_and_containers_are_callouts() {
+    fn any_text_tiles_and_callouts_are_callouts() {
         for src in [
-            "::: details How *to*\nRun.\n:::",
-            "::: tip Better {#tip-a}\na\n:::\nafter",
-            "::: theorem T\n- a\n  - b\n:::\n\n::: tip\nopen",
+            "@callout(details)\n@title(How *to*)\nRun.\n@end(callout)",
+            "@callout(tip) {#tip-a}\n\n@title(Better)  \na\n@end(callout)\nafter",
+            "@callout(theorem)\n@title(T)\n- a\n  - b\n@end(callout)\n\n@callout(tip)\nopen",
+            // Titles left open, out of place, or followed by more.
+            "@callout(note)\n@title(*a\nb\n@title(c)\n@end(callout) x",
+            "@callout(proof)\n@title(P) q\n@title(R)\n\n@callout(nope\n",
             "> Use *this*.\n>\n> Two.\n\n>",
             "# T {#sec}\n\n- a\n  b\n- [x] c\n\n3. n",
             "| a | b |\n|---|:-:|\n| `x \\| y \\|` | < |\n: Cap {#tbl-a}",
@@ -1380,7 +1402,8 @@ mod tests {
                 assert_tiles(src, p..p, &All);
             }
         }
-        let view = render("::: tip\na\n:::", rinc::analyze("::: tip\na\n:::").document(), 0..0, &NoResources);
+        let src = "@callout(tip)\na\n@end(callout)";
+        let view = render(src, rinc::analyze(src).document(), 0..0, &NoResources);
         assert!(view[0].html.contains("callout tip"), "{}", view[0].html);
     }
 
@@ -1398,7 +1421,8 @@ mod tests {
             "> ",
             "```",
             "@math()\n",
-            "::: note",
+            "@callout(note)",
+            "@callout(note)\n@title(",
             "|a|\n|-|",
             "a\n\n\n\nb\n\n",
         ] {
@@ -1511,7 +1535,7 @@ mod tests {
     #[test]
     fn widgets_are_edited_inside_their_closing_delimiter() {
         let src = "Inline $α + β$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig}\n\n@math() {#eq}\nx =\n  ∑ y\n@end(math)\n\n\
-                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$\n\n@img(\"q.png\")\n\n@math() {#e}\n@end(math)\n\n::: note\n@math()\n@end(math)\n:::\n\n@math()\n@end(math) x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
+                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$\n\n@img(\"q.png\")\n\n@math() {#e}\n@end(math)\n\n@callout(note)\n@math()\n@end(math)\n@end(callout)\n\n@math()\n@end(math) x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
         // (start, caret) of each widget, nested ones too.
         let widgets = |sel: Range<usize>| {
             let mut out = Vec::new();
@@ -1534,7 +1558,7 @@ mod tests {
         assert_eq!(
             marked,
             "Inline $α + β‸$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig‸}\n\n@math() {#eq}\nx =\n  ∑ y‸\n@end(math)\n\n\
-             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n@math() {#e}\n‸@end(math)\n\n::: note\n@math()\n‸@end(math)\n:::\n\n@math()\n‸@end(math) x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
+             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n@math() {#e}\n‸@end(math)\n\n@callout(note)\n@math()\n‸@end(math)\n@end(callout)\n\n@math()\n‸@end(math) x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
         );
         // The caret there shows the source in place of the widget.
         for &(start, caret) in &away {

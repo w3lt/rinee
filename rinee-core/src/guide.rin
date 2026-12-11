@@ -70,17 +70,20 @@ figure too:
 Label a heading, table, figure or equation with `{#label}`, then refer to it
 with `@ref(label)`: @ref(sec-math), @ref(tbl-speed). Typing `@ref(` suggests labels.
 
-::: tip Callouts
-`::: note`, `tip`, `warning`, `important` and `caution` boxes take an optional title.
-:::
+@callout(tip)
+@title(Callouts)
+`@callout(note)`, its blocks, then `@end(callout)` make a box; `tip`, `warning`,
+`important` and `caution` too. A `@title(…)` line, first in it, titles it.
+@end(callout)
 
-::: theorem Geometric series {#thm-geom}
+@callout(theorem) {#thm-geom}
+@title(Geometric series)
 For $@abs(r) < 1$, the series in @ref(eq-geom) converges.
-:::
+@end(callout)
 
-::: proof
+@callout(proof)
 Its partial sums are $@(1 - r^@(n+1))/@(1 - r)$.
-:::
+@end(callout)
 
 @ref(thm-geom) is numbered; so are lemmas, definitions and examples.
 

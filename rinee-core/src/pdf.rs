@@ -507,9 +507,9 @@ impl Lower<'_> {
                 let kind = &crate::html::shown_kind(*kind);
                 let name = self.mark(b).unwrap_or(crate::locale::container_name(*kind));
                 let mut heading = vec![pdf::Inline::Text(name.to_owned())];
-                if !title.is_empty() {
+                if let Some(title) = title {
                     heading.push(pdf::Inline::Text(" — ".into()));
-                    heading.extend(self.inlines(title));
+                    heading.extend(self.inlines(&title.content));
                 }
                 let look = Look::of(*kind);
                 if let Some(rgb) = look.heading {
@@ -852,7 +852,7 @@ mod tests {
     #[test]
     fn numbers_as_the_editor_does() {
         let src = "---\nnumbering: true\npaper: letter\n---\n# A\n\n## B {#b}\n\nSee @ref(b) and @ref(fig-cat).\n\n\
-                   @img(\"cat.png\", caption=\"Cat\") {#fig-cat}\n\n@math() {#eq}\nx\n@end(math)\n\n::: theorem Big\nIt holds.\n:::\n";
+                   @img(\"cat.png\", caption=\"Cat\") {#fig-cat}\n\n@math() {#eq}\nx\n@end(math)\n\n@callout(theorem)\n@title(Big)\nIt holds.\n@end(callout)\n";
         let doc = lowered(src);
         assert_eq!(doc.paper, pdf::Paper::Letter);
         assert_eq!(doc.font_size, None);
@@ -883,7 +883,9 @@ mod tests {
 
     #[test]
     fn callouts_take_the_editors_colors() {
-        let doc = lowered("::: important Read\nText.\n:::\n\n::: details\nMore.\n:::\n\n::: lemma\nTrue.\n:::\n");
+        let doc = lowered(
+            "@callout(important)\n@title(Read)\nText.\n@end(callout)\n\n@callout(details)\nMore.\n@end(callout)\n\n@callout(lemma)\nTrue.\n@end(callout)\n",
+        );
         let callouts: Vec<_> = doc
             .blocks
             .iter()

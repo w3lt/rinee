@@ -357,7 +357,7 @@ try {
   await test("shift+enter in a table cell does nothing", "| a |\n|---|\n| x‸ |", () => key("Enter", { shift: true }), "| a |\n|---|\n| x‸ |");
   await test("enter in code", "```\nx|\n```", async () => { await key("Enter"); await type("y"); }, "```\nx\ny|\n```");
   await test("enter closes a formula typed", "|", async () => { await type("@math()\nx"); }, "@math()\nx|\n@end(math)");
-  await test("enter closes a callout typed", "|", async () => { await type("::: note\nx"); }, "::: note\nx|\n:::");
+  await test("enter closes a callout typed", "|", async () => { await type("@callout(note)\nx"); }, "@callout(note)\nx|\n@end(callout)");
   await test("shift+enter after an opener closes nothing", "@math()|", () => key("Enter", { shift: true }), "@math()\n|");
   {
     const input = (inputType) => evaluate(`document.querySelector(".editor").dispatchEvent(new InputEvent("beforeinput", { inputType: "${inputType}", bubbles: true, cancelable: true }))`);
@@ -395,7 +395,8 @@ try {
   await test("types in heading", "# Ti|", () => type("tle"), "# Title|");
   await test("types after math", "$x$|", () => type(" y"), "$x$ y|");
   await test("types in table source", "| a |\n|---|\n| 1‸ |", () => type("2"), "| a |\n|---|\n| 12‸ |");
-  await test("types in callout", "::: note\nab|\n:::", () => type("c"), "::: note\nabc|\n:::");
+  await test("types in callout", "@callout(note)\nab|\n@end(callout)", () => type("c"), "@callout(note)\nabc|\n@end(callout)");
+  await test("types in a callout's title", "@callout(note)\n@title(T|)\nab\n@end(callout)", () => type("i"), "@callout(note)\n@title(Ti|)\nab\n@end(callout)");
   await test("tab walks table cells and adds a row", "| a‸ | b |\n|---|---|\n| 1 | 2 |", async () => {
     await key("Tab");
     await type("B");
@@ -780,7 +781,7 @@ try {
       Array.from({ length: n }, (_, k) => kinds[(n - 1 - k) % kinds.length][1]).join(""),
     ];
     // Callouts: the only blocks that nest.
-    const blocks = (n, c) => "::: note\n".repeat(n) + c + "\n" + ":::\n".repeat(n);
+    const blocks = (n, c) => "@callout(note)\n".repeat(n) + c + "\n" + "@end(callout)\n".repeat(n);
     const styles = (n, c) => {
       const [open, close] = turn(n, [["{red}", "{/}"], ["*", "*"], ["~~", "~~"], ["==", "=="]]);
       return open + c + close;
@@ -2660,15 +2661,15 @@ try {
     // figure's container, scrolled the view up: #130.)
     await reloadApp();
     const paras = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
-    const doc = `${paras}\n\n::: note Problem\nOne.\n\n@img("shown.png", width="60%")\n\nTwo.\n:::`;
+    const doc = `${paras}\n\n@callout(note)\n@title(Problem)\nOne.\n\n@img("shown.png", width="60%")\n\nTwo.\n@end(callout)`;
     const scroller = "document.querySelector('.editor').parentElement";
-    await load(doc, Buffer.byteLength(doc) - "\n:::".length);
+    await load(doc, Buffer.byteLength(doc) - "\n@end(callout)".length);
     await sleep(100);
     await evaluate(`${scroller}.scrollTop = ${scroller}.scrollHeight`);
     const before = await evaluate(`${scroller}.scrollTop`);
     await type("x");
     const after = await evaluate(`${scroller}.scrollTop`);
-    const typed = (await state()).text.endsWith("Two.x\n:::");
+    const typed = (await state()).text.endsWith("Two.x\n@end(callout)");
     const ok = typed && before > 0 && after === before;
     results.push(ok);
     console.log(ok ? "  ok  typing at the end keeps the view where it is" : `FAIL  view kept at the end (typed ${typed}, scrollTop ${before} -> ${after})`);
@@ -2823,7 +2824,7 @@ try {
   }
 
   if (process.env.SCREENSHOT) {
-    const sample = `---\ntitle: Benchmark\n---\n# Summary\n\nOur add-in was {green}**fastest**{/} on 4 of 5 tasks (see @ref(tbl-speed)), with ==no corruption==.\n\n::: tip Recommendation\nShip it to the pilot group.\n:::\n\n| Tool | Word | Excel |\n|---|--:|--:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | 1.4s |\n: Task time {#tbl-speed}\n\nInline $x^2$ and code \`fn()\`, a [link](https://x.y).\n\n- [x] Word\n- [ ] Excel\n\n1. one\n2. two\n\n> A quote.\n\n\`\`\`rust\nfn main() {}\n\`\`\`\n\n---\n\nEnd.`;
+    const sample = `---\ntitle: Benchmark\n---\n# Summary\n\nOur add-in was {green}**fastest**{/} on 4 of 5 tasks (see @ref(tbl-speed)), with ==no corruption==.\n\n@callout(tip)\n@title(Recommendation)\nShip it to the pilot group.\n@end(callout)\n\n| Tool | Word | Excel |\n|---|--:|--:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | 1.4s |\n: Task time {#tbl-speed}\n\nInline $x^2$ and code \`fn()\`, a [link](https://x.y).\n\n- [x] Word\n- [ ] Excel\n\n1. one\n2. two\n\n> A quote.\n\n\`\`\`rust\nfn main() {}\n\`\`\`\n\n---\n\nEnd.`;
     await load(sample, sample.indexOf("fastest") + 2);
     await sleep(200);
     const shot = await send("Page.captureScreenshot", { format: "png" });

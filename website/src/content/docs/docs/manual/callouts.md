@@ -14,17 +14,18 @@ or as a theorem-like environment. The kind may be followed by a title.
 each in its own color, with an optional title.
 
 ```rin
-::: note
+@callout(note)
 The timings were taken on a laptop running on battery.
-:::
+@end(callout)
 
-::: tip Recommendation
+@callout(tip)
+@title(Recommendation)
 Run each task five times and keep the median.
-:::
+@end(callout)
 
-::: warning
+@callout(warning)
 Results from the first run are slower: caches are cold.
-:::
+@end(callout)
 ```
 
 Callouts aren't numbered, so they can't take a label.
@@ -37,17 +38,18 @@ of mathematical writing. All but proofs are numbered, and take a
 have none.
 
 ```rin
-::: definition Geometric series {#def-geom}
+@callout(definition) {#def-geom}
+@title(Geometric series)
 A series whose terms have a constant ratio $r$.
-:::
+@end(callout)
 
-::: theorem {#thm-conv}
+@callout(theorem) {#thm-conv}
 The series of @ref(def-geom) converges when $@abs(r) < 1$.
-:::
+@end(callout)
 
-::: proof
+@callout(proof)
 Its partial sums are $@(1 - r^@(n+1))/@(1 - r)$.
-:::
+@end(callout)
 
 By @ref(thm-conv), the sum is $1/@(1 - r)$.
 ```

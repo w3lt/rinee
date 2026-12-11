@@ -77,13 +77,16 @@ fn commands_in_strings_before_the_caret_are_not_open() {
 
 #[test]
 fn block_commands_at_a_line_start_and_sources_only_first() {
-    assert_eq!(offered("@‸").unwrap(), ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@references"]);
+    assert_eq!(
+        offered("@‸").unwrap(),
+        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@callout", "@references"]
+    );
     assert_eq!(offered("---\ntitle: T\n---\n@s‸").unwrap(), ["@source", "@references"]);
     assert_eq!(
         offered("@source(k, type=book, title=\"T\")\n@‸").unwrap(),
-        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@references"]
+        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@callout", "@references"]
     );
-    assert_eq!(offered("Text\n\n@‸").unwrap(), ["@ref", "@cite", "@img", "@math", "@chart", "@references"]);
+    assert_eq!(offered("Text\n\n@‸").unwrap(), ["@ref", "@cite", "@img", "@math", "@chart", "@callout", "@references"]);
     assert_eq!(accept("@im‸", "@img"), "@img(‸)");
     // A formula's opener takes nothing: the caret goes after it.
     assert_eq!(accept("@ma‸", "@math"), "@math()‸");
@@ -341,7 +344,7 @@ fn a_charts_keys_series_and_closer() {
     assert_eq!(offered(&format!("{chart}@bar(\"v\") @‸")).unwrap_or_default(), Vec::<String>::new());
     assert_eq!(
         offered(&format!("{chart}@end(chart)\n@‸")).unwrap(),
-        ["@ref", "@cite", "@img", "@math", "@chart", "@references"]
+        ["@ref", "@cite", "@img", "@math", "@chart", "@callout", "@references"]
     );
     assert_eq!(offered(&format!("{chart}@bar(\"v\", ‸")).unwrap(), ["label", "color"]);
     assert_eq!(offered(&format!("{chart}@line(\"v\", color=\"red\", ‸")).unwrap(), ["label"]);

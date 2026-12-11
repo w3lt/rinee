@@ -475,6 +475,7 @@ impl<'a> Notes<'a> {
             BlockKind::Chart(c) => vec![Part::Inlines(c.caption_inlines().iter())],
             BlockKind::Quote(inner) => vec![Part::Blocks(inner.iter())],
             BlockKind::Container { title, blocks, .. } => {
+                let title = title.as_ref().map(|t| t.content.as_slice()).unwrap_or_default();
                 vec![Part::Inlines(title.iter()), Part::Blocks(blocks.iter())]
             }
             BlockKind::List(l) => l.items.iter().map(|it| Part::Blocks(it.blocks.iter())).collect(),
@@ -531,9 +532,10 @@ mod tests {
     const DOC: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n## Sub {#sec-sub}\n\n# Next {#sec-next}\n\n\
         | a |\n|---|\n| 1 |\n\n| b |\n|---|\n| 2 |\n: T {#tbl-a}\n\n\
         @img(\"x.png\", caption=\"Cap\") {#fig-a}\n\n@math() {#eq-a}\nx\n@end(math)\n\n@math()\ny\n@end(math)\n\n@math() {#eq-b}\nz\n@end(math)\n\n\
-        ::: theorem {#thm-a}\nT.\n:::\n\n::: lemma {#lem-a}\nL.\n:::\n\n\
-        ::: theorem {#thm-b}\n@math() {#eq-c}\nw\n@end(math)\n:::\n\n::: note {#n}\nx\n:::\n\n::: proof {#p}\ny\n:::\n\n\
-        ::: tip\n@img(\"y.png\") {#fig-b}\n:::\n";
+        @callout(theorem) {#thm-a}\nT.\n@end(callout)\n\n@callout(lemma) {#lem-a}\nL.\n@end(callout)\n\n\
+        @callout(theorem) {#thm-b}\n@math() {#eq-c}\nw\n@end(math)\n@end(callout)\n\n\
+        @callout(note) {#n}\nx\n@end(callout)\n\n@callout(proof) {#p}\ny\n@end(callout)\n\n\
+        @callout(tip)\n@img(\"y.png\") {#fig-b}\n@end(callout)\n";
 
     #[test]
     fn labels_refer_to_numbered_blocks() {
@@ -569,7 +571,7 @@ mod tests {
 
     #[test]
     fn numbered_blocks_are_in_source_order() {
-        let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n@math() {#e}\nx\n@end(math)\n\n@math()\ny\n@end(math)\n\n::: lemma\nL.\n:::\n\n@img(\"f.png\")\n";
+        let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n@math() {#e}\nx\n@end(math)\n\n@math()\ny\n@end(math)\n\n@callout(lemma)\nL.\n@end(callout)\n\n@img(\"f.png\")\n";
         let s = semantics(src);
         let found: Vec<(Kind, Vec<u32>)> = s.numbered().iter().map(|n| (n.kind, n.number.clone())).collect();
         assert_eq!(

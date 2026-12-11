@@ -242,7 +242,7 @@ fn the_deepest_documents_fit_the_depth_limit_twice() {
     let list: String = (0..n).map(|i| format!("{}- a\n", "  ".repeat(i))).collect();
     let deflist: String = (0..n).map(|i| format!("{0}T\n{0}: d\n\n", "    ".repeat(i))).collect();
     let quotes = format!("{}x\n", "> ".repeat(n));
-    let containers = format!("{}x\n{}", "::: note\n".repeat(n), ":::\n".repeat(n));
+    let containers = format!("{}x\n{}", "@callout(note)\n".repeat(n), "@end(callout)\n".repeat(n));
     let styles =
         |inner: &str| format!("{}{inner}{}", "**a *b ~~c ==d [e ".repeat(n / 5), "](u) d== c~~ b* a**".repeat(n / 5));
     let mut deepest = 0;
@@ -356,9 +356,9 @@ fn figures_cross_the_wire() {
 /// its scopes too, closed or not.
 #[test]
 fn charts_cross_the_wire() {
-    let src = "::: note\n@chart(\"s.csv\", x=\"m\", caption=@format(A *b*), xlabel=\"X\", ylabel=\"Y\",\n  \
+    let src = "@callout(note)\n@title(T *u*)\n@chart(\"s.csv\", x=\"m\", caption=@format(A *b*), xlabel=\"X\", ylabel=\"Y\",\n  \
                width=\"50%\", height=\"4cm\") {#fig-s}\n@bar(\"v\", label=\"V\", color=\"#ff000080\")\n\n\
-               @line(\"w\")\n@end(chart)\n:::\n\n@chart(\"p.csv\", category=\"c\")\n@pie(\"n\")\n@end(chart) x\n\n\
+               @line(\"w\")\n@end(chart)\n@end(callout)\n\n@chart(\"p.csv\", category=\"c\")\n@pie(\"n\")\n@end(chart) x\n\n\
                @chart(\"u.csv\", x=\"m\")\n@bar(\"v\",\n";
     let a = crate::analyze(src);
     let decoded = crate::Analysis::decode(&a.encode()).unwrap();
