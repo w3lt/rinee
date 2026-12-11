@@ -864,10 +864,12 @@ pub fn delete_pair(st: &State) -> Option<Edit> {
 /// a line for its content, with the caret, and its closer: the opener
 /// again, or for a formula, `@end(math)`. `None` elsewhere.
 ///
-/// The block left open need not be the one opened there: opened above a
-/// block of its kind, it takes that block's opener for its closer,
-/// holding only blank lines, and that block's closer opens another. A
-/// closed block holding more is left as it is.
+/// The block left open need not be the one opened there: a code block or
+/// container opened above one of its kind takes that block's opener for
+/// its closer, holding only blank lines, and that block's closer opens
+/// another. A formula's opener closes nothing, so one opened above another
+/// holds that one's opener, and is closed. A closed block holding more is
+/// left as it is.
 pub fn close_block(st: &State) -> Option<Edit> {
     use rinc::scope::ScopeKind;
     let sel = st.selection();

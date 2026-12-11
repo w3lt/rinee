@@ -15,6 +15,7 @@ pub use ast::Formula;
 
 use crate::ast::BlockKind;
 use crate::block::{Body, Opener};
+use crate::commands::line_command;
 use crate::scope::{Out, ScopeKind};
 use crate::{Diagnostic, MAX_NESTING, Severity};
 use lexer::Tok;
@@ -92,13 +93,29 @@ pub(crate) fn read(doc: &str, content: Span, mode: Mode, out: &mut Out) -> Parse
 }
 
 /// A math block's body, its lines to `@end(math)`: one display formula.
-/// Its span, and the formula parsed, what is wrong with it reported.
+/// Its span, and the formula parsed, what is wrong with it reported. A
+/// line opening another formula is reported as that: the `@end(math)`
+/// above it is missing.
 pub(crate) fn block_body(b: &mut Body<'_, '_>) -> (Span, Parsed) {
     let content = b.rest();
-    let formula = read(b.src(), content.clone(), Mode::Display, b.out);
+    let src = b.src();
+    let formula = read(src, content.clone(), Mode::Display, b.out);
+    let mut openers = Vec::new();
+    let mut at = content.start;
+    for line in src[content.clone()].split('\n') {
+        if line_command(line).is_some_and(|c| c.name == "math") {
+            let opener = at..at + "@math".len();
+            let d = Diagnostic::error(opener.clone(), "a formula can't open inside another");
+            b.out.report(d.help("end the formula above with `@end(math)` on a line of its own"));
+            openers.push(opener);
+        }
+        at += line.len() + 1;
+    }
     for d in &formula.diagnostics {
         let span = d.span.start + content.start..d.span.end + content.start;
-        b.out.report(Diagnostic { span, ..d.clone() });
+        if !openers.contains(&span) {
+            b.out.report(Diagnostic { span, ..d.clone() });
+        }
     }
     (content, formula)
 }

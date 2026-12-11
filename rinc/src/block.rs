@@ -1623,6 +1623,9 @@ mod tests {
         assert_eq!(errors("@math() junk\nx\n@end(math)"), ["junk: after an `@math(…)`, only a label may follow"]);
         assert_eq!(errors("@math(x, y=1)\nx\n@end(math)"), ["x, y=1: `@math()` takes nothing"]);
         assert_eq!(errors("@math(\nx"), ["@math(: `@math(` isn't closed"]);
+        // Its closer forgotten, a formula holds the next one's opener.
+        let src = "@math()\nx\n\n@math()\ny\n@end(math)";
+        assert_eq!(errors(src), ["@math: a formula can't open inside another"]);
     }
 
     #[test]
