@@ -12,6 +12,7 @@ pub mod export;
 pub mod find;
 pub mod highlight;
 pub mod html;
+pub mod interact;
 pub mod locale;
 pub mod math;
 pub mod outline;
