@@ -318,11 +318,13 @@ impl Drawer<'_> {
         let (x_ticks, y_ticks): (Vec<_>, Vec<_>) = (x.ticks().collect(), y.ticks().collect());
         let tick_width = y_ticks.iter().map(|(_, s)| self.width_of(s)).fold(0.0, f32::max);
         let left = pad + if ylabel.is_some() { lh } else { 0.0 } + tick_width + 0.4 * t;
-        let right = self.width - pad;
         let top = pad + 0.5 * t;
         let gap = 0.3 * t;
-        let bottom = self.height - pad - legend_height - if xlabel.is_some() { lh } else { 0.0 } - lh - gap;
-        let (plot_w, plot_h) = ((right - left).max(0.0), (bottom - top).max(0.0));
+        // In too little room, the plot is a line or a point: its gridlines
+        // and axes in the same box as its curves.
+        let right = (self.width - pad).max(left);
+        let bottom = (self.height - pad - legend_height - if xlabel.is_some() { lh } else { 0.0 } - lh - gap).max(top);
+        let (plot_w, plot_h) = (right - left, bottom - top);
         let page = |(fx, fy): (f64, f64)| (left + plot_w * fx as f32, top + plot_h * (1.0 - fy as f32));
         for (at, label) in &y_ticks {
             let (_, ty) = page((0.0, *at));
@@ -1313,6 +1315,25 @@ mod tests {
         let d = lay_out(&Fonts::default(), &plot, 120.0, 100.0, 11.0);
         let numbers: Vec<&str> = super::tests::texts(&d).into_iter().filter(|t| t.ends_with("000")).collect();
         assert!(numbers.len() < 6 && !numbers.is_empty(), "{numbers:?}");
+    }
+
+    #[test]
+    fn a_function_plot_in_no_room_keeps_its_lines_in_one_box() {
+        let mut plot = functions((0.0, 1.0), (0.0, 1.0), false, &[&[vec![(0.0, 0.0), (1.0, 1.0)]]]);
+        if let Plot::Functions { xlabel, .. } = &mut plot {
+            *xlabel = Some("x".into());
+        }
+        for (w, h) in [(300.0, 10.0), (10.0, 240.0)] {
+            let d = lay_out(&Fonts::default(), &plot, w, h, 11.0);
+            // The axes start at the plot's top left; every line, the
+            // gridlines' and the curve's, is right of and under it.
+            let axes = d.items.iter().find(|i| matches!(i, Item::Stroke(p, _, Ink::Text) if p.len() == 3)).unwrap();
+            let [left, top, ..] = bounds(&axes.path()[..1]);
+            for i in d.items.iter().filter(|i| matches!(i, Item::Stroke(..))) {
+                let [l, t, ..] = bounds(i.path());
+                assert!(l >= left - 0.01 && t >= top - 0.01, "{w}×{h}: {:?} from ({left}, {top})", i.path());
+            }
+        }
     }
 
     #[test]
