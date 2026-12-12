@@ -7,6 +7,7 @@
 //! backend, which lowers from it and the [`library`].
 
 pub mod ast;
+pub mod eval;
 mod lexer;
 pub mod library;
 mod parser;
@@ -65,16 +66,24 @@ impl Parsed {
 }
 
 /// Parses a formula: the text between `$` and `$`, or a math block's body.
+/// A document's formulas declare no functions.
 pub fn parse(src: &str, mode: Mode) -> Parsed {
-    let parsed = parser::parse(src, mode);
-    warn(src, mode, parsed)
+    parse_with(src, mode, &[])
+}
+
+/// Parses a formula where the letters `functions` are declared functions,
+/// so that `f(x)` applies `f`, as `@sin(x)` applies `@sin`. The grammar
+/// is the same everywhere; only what is declared differs.
+pub fn parse_with(src: &str, mode: Mode, functions: &[char]) -> Parsed {
+    let parsed = parser::parse(src, mode, functions);
+    warn(src, mode, parsed, functions)
 }
 
 /// `parsed`, the formula `src` in `mode`, with warnings for the groups
 /// that change nothing, if it has no errors.
-fn warn(src: &str, mode: Mode, mut parsed: Parsed) -> Parsed {
+fn warn(src: &str, mode: Mode, mut parsed: Parsed, functions: &[char]) -> Parsed {
     if parsed.is_ok() {
-        let warnings = needless_groups(src, mode, &parsed.formula);
+        let warnings = needless_groups(src, mode, &parsed.formula, functions);
         parsed.diagnostics.extend(warnings);
     }
     parsed
@@ -84,12 +93,17 @@ fn warn(src: &str, mode: Mode, mut parsed: Parsed) -> Parsed {
 /// text, and its brackets, groups and structures' arguments that pair.
 /// The formula's spans are offsets into its own source, `doc[content]`.
 pub(crate) fn read(doc: &str, content: Span, mode: Mode, out: &mut Out) -> Parsed {
+    read_with(doc, content, mode, &[], out)
+}
+
+/// [`read`], where the letters `functions` are declared functions.
+pub(crate) fn read_with(doc: &str, content: Span, mode: Mode, functions: &[char], out: &mut Out) -> Parsed {
     let src = &doc[content.clone()];
     let mut diags = Vec::new();
     let mut unclosed = Vec::new();
     let toks = lexer::lex(src, &mut diags, &mut unclosed);
     record(&toks, &unclosed, content.start, out);
-    warn(src, mode, parser::parse_tokens(src, &toks, mode, diags))
+    warn(src, mode, parser::parse_tokens(src, &toks, mode, diags, functions), functions)
 }
 
 /// A math block's body, its lines to `@end(math)`: one display formula.
@@ -234,8 +248,8 @@ pub fn without_needless_groups(src: &str, mode: Mode) -> String {
 
 /// Warnings for the groups that change nothing: the formula parses the
 /// same without a group's brackets.
-fn needless_groups(src: &str, mode: Mode, formula: &Formula) -> Vec<Diagnostic> {
-    let groups = parser::needless_groups(src, mode, formula);
+fn needless_groups(src: &str, mode: Mode, formula: &Formula, functions: &[char]) -> Vec<Diagnostic> {
+    let groups = parser::needless_groups(src, mode, formula, functions);
     groups
         .into_iter()
         .map(|g| {
@@ -251,7 +265,7 @@ mod tests {
 
     /// The check as it was: each group's brackets blanked out, the formula
     /// parsed again.
-    fn reparsed(src: &str, mode: Mode, formula: &Formula) -> Vec<Span> {
+    fn reparsed(src: &str, mode: Mode, formula: &Formula, functions: &[char]) -> Vec<Span> {
         let mut groups = Vec::new();
         for line in &formula.lines {
             line.expr.walk(&mut |e| {
@@ -263,21 +277,22 @@ mod tests {
         let shape = formula.shape_with(false);
         groups.retain(|g| {
             let blanked = format!("{}  {} {}", &src[..g.start], &src[g.start + 2..g.end - 1], &src[g.end..]);
-            let other = parser::parse(&blanked, mode);
+            let other = parser::parse(&blanked, mode, functions);
             other.is_ok() && other.formula.shape_with(false) == shape
         });
         groups
     }
 
     /// Whether the check finds what parsing again finds, in `src` and with
-    /// any run of its tokens grouped. Returns how many formulas parsed.
-    fn agrees(src: &str, mode: Mode, regroup: bool) -> usize {
-        let parsed = parser::parse(src, mode);
+    /// any run of its tokens grouped, where the letters `functions` are
+    /// declared functions. Returns how many formulas parsed.
+    fn agrees(src: &str, mode: Mode, regroup: bool, functions: &[char]) -> usize {
+        let parsed = parser::parse(src, mode, functions);
         if !parsed.is_ok() {
             return 0;
         }
-        let found = parser::needless_groups(src, mode, &parsed.formula);
-        assert_eq!(found, reparsed(src, mode, &parsed.formula), "{src:?} {mode:?}");
+        let found = parser::needless_groups(src, mode, &parsed.formula, functions);
+        assert_eq!(found, reparsed(src, mode, &parsed.formula, functions), "{src:?} {mode:?} {functions:?}");
         if !regroup {
             return 1;
         }
@@ -286,7 +301,8 @@ mod tests {
         for (i, a) in toks.iter().enumerate() {
             for b in &toks[i..] {
                 let (start, end) = (a.1.start, b.1.end);
-                n += agrees(&format!("{}@({}){}", &src[..start], &src[start..end], &src[end..]), mode, false);
+                let regrouped = format!("{}@({}){}", &src[..start], &src[start..end], &src[end..]);
+                n += agrees(&regrouped, mode, false, functions);
             }
         }
         n
@@ -297,7 +313,7 @@ mod tests {
         const PIECES: &[&str] = &[
             "a", "x", "y", "2", "1.5", "@pi", "@infty", "\"t\"", "\\#", "...", "@dx", "@dy", "@d", "@sin", "@lim",
             "@sum", "@int", "+", "-", "*", "/", "=", "<=", "->", ",", ";", "@pm", "@cdot", "@in", "^", "_", "'", "!",
-            "f", "@sum_i^n", "@lim_x", "\n= ", "\n-> ", "@max",
+            "f", "@sum_i^n", "@lim_x", "\n= ", "\n-> ", "@max", "@log_2", "@cos^2", "f'", "(x)", "@e",
         ];
         const BRACKETS: &[(&str, &str)] = &[
             ("@(", ")"),
@@ -340,21 +356,59 @@ mod tests {
     }
 
     #[test]
+    fn declared_functions_apply_as_library_ones_do() {
+        let shape = |src: &str, functions: &[char]| {
+            let parsed = parse_with(src, Mode::Display, functions);
+            assert!(parsed.is_ok(), "{src}: {:?}", parsed.diagnostics);
+            parsed.formula.shape()
+        };
+        let f = &['f'][..];
+        assert_eq!(shape("f(x)^2", f), "(sup (apply f x) 2)");
+        assert_eq!(shape("f(x)^2", &[]), "(juxt f (sup (fence \"(\" \")\" x) 2))", "not declared");
+        assert_eq!(shape("g(x)^2", f), "(juxt g (sup (fence \"(\" \")\" x) 2))", "not declared");
+        assert_eq!(shape("f'(x)", f), "(apply (prime 1 f) x)");
+        assert_eq!(shape("f_1(x)", f), "(apply (sub f 1) x)");
+        assert_eq!(shape("f(x) + 1", f), "((apply f x) + 1)");
+        assert_eq!(shape("f(x+1)/2", f), "(frac (apply f (x + 1)) 2)");
+        assert_eq!(shape("2f(x)", f), "(juxt 2 (apply f x))");
+        assert_eq!(shape("f(f(x))", f), "(apply f (apply f x))");
+        assert_eq!(shape("x(x+1)", f), "(juxt x (fence \"(\" \")\" (x + 1)))", "`x` is no function");
+        assert_eq!(shape("f(x) = x^2", f), "((apply f x) = (sup x 2))");
+        assert_eq!(shape("f!(x)", f), "(juxt (fact f) (fence \"(\" \")\" x))", "a factorial isn't a function");
+    }
+
+    #[test]
+    fn applications_nest_as_far_as_brackets_do() {
+        let deep = |n: usize| format!("{}x{}", "f(".repeat(n), ")".repeat(n));
+        assert!(parse_with(&deep(MAX_NESTING), Mode::Display, &['f']).is_ok());
+        let parsed = parse_with(&deep(MAX_NESTING + 1), Mode::Display, &['f']);
+        let errors: Vec<&str> = parsed.errors().map(|d| d.message.as_str()).collect();
+        assert_eq!(errors, [format!("a formula nests at most {MAX_NESTING} deep")]);
+        // Postfix operators after an application nest one deeper each.
+        let primes = format!("@sin(x){}", "!".repeat(MAX_NESTING + 1));
+        let parsed = parse(&primes, Mode::Display);
+        assert_eq!(parsed.errors().count(), 1, "{:?}", parsed.diagnostics);
+        assert!(parse(&format!("@sin(x){}", "!".repeat(MAX_NESTING - 1)), Mode::Display).is_ok());
+    }
+
+    #[test]
     fn needless_groups_are_those_parsing_again_finds() {
         let spec = include_str!("../../spec/math.md");
         let (_, cases) = spec.split_once("## Test cases").unwrap();
         let mut parsed = 0;
         for case in cases.lines().filter_map(|l| l.split_once(" ⟶ ")).map(|(src, _)| src.replace('⏎', "\n")) {
             for mode in [Mode::Inline, Mode::Display] {
-                parsed += agrees(&case, mode, true);
+                parsed += agrees(&case, mode, true, &[]);
             }
+            parsed += agrees(&case, Mode::Display, true, &['f', 'g']);
         }
         assert!(parsed > 2_000, "only {parsed} formulas parsed");
         let (mut seed, mut parsed) = (0x9e37_79b9_7f4a_7c15u64, 0);
-        for _ in 0..20_000 {
+        for n in 0..20_000 {
             let src = random(&mut seed, 3);
+            let functions: &[char] = if n % 2 == 0 { &[] } else { &['f'] };
             for mode in [Mode::Inline, Mode::Display] {
-                parsed += agrees(&src, mode, src.len() < 24);
+                parsed += agrees(&src, mode, src.len() < 24, functions);
             }
         }
         assert!(parsed > 10_000, "only {parsed} random formulas parsed");

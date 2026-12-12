@@ -79,16 +79,16 @@ fn commands_in_strings_before_the_caret_are_not_open() {
 fn block_commands_at_a_line_start_and_sources_only_first() {
     assert_eq!(
         offered("@‸").unwrap(),
-        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@code", "@callout", "@references"]
+        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
     );
     assert_eq!(offered("---\ntitle: T\n---\n@s‸").unwrap(), ["@source", "@references"]);
     assert_eq!(
         offered("@source(k, type=book, title=\"T\")\n@‸").unwrap(),
-        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@code", "@callout", "@references"]
+        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
     );
     assert_eq!(
         offered("Text\n\n@‸").unwrap(),
-        ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@callout", "@references"]
+        ["@ref", "@cite", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
     );
     assert_eq!(accept("@im‸", "@img"), "@img(‸)");
     // A formula's opener takes nothing: the caret goes after it.
@@ -340,7 +340,19 @@ fn a_callouts_title_and_closer() {
     let callout = "@callout(note)\n";
     assert_eq!(
         offered(&format!("{callout}@‸")).unwrap(),
-        ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@callout", "@title", "@references", "@end(callout)"]
+        [
+            "@ref",
+            "@cite",
+            "@img",
+            "@math",
+            "@chart",
+            "@plot",
+            "@code",
+            "@callout",
+            "@title",
+            "@references",
+            "@end(callout)"
+        ]
     );
     assert_eq!(accept(&format!("{callout}@ti‸"), "@title"), format!("{callout}@title(‸)"));
     assert_eq!(accept(&format!("{callout}Text\n@e‸"), "@end(callout)"), format!("{callout}Text\n@end(callout)‸"));
@@ -358,7 +370,7 @@ fn a_callouts_title_and_closer() {
     assert_eq!(offered(&format!("{callout}@title(See @‸)")).unwrap(), ["@ref", "@cite"]);
     assert_eq!(
         offered(&format!("{callout}@end(callout)\n@‸")).unwrap(),
-        ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@callout", "@references"]
+        ["@ref", "@cite", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
     );
 }
 
@@ -384,9 +396,26 @@ fn a_charts_keys_series_and_closer() {
     assert_eq!(offered(&format!("{chart}@bar(\"v\") @‸")).unwrap_or_default(), Vec::<String>::new());
     assert_eq!(
         offered(&format!("{chart}@end(chart)\n@‸")).unwrap(),
-        ["@ref", "@cite", "@img", "@math", "@chart", "@code", "@callout", "@references"]
+        ["@ref", "@cite", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
     );
     assert_eq!(offered(&format!("{chart}@bar(\"v\", ‸")).unwrap(), ["label", "color"]);
     assert_eq!(offered(&format!("{chart}@line(\"v\", color=\"red\", ‸")).unwrap(), ["label"]);
     assert_eq!(offered(&format!("{chart}@pie(\"v\", ‸")).unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn a_plots_keys_its_closer_and_the_math_of_its_functions() {
+    let keys = ["xmin", "xmax", "ymin", "ymax", "caption", "xlabel", "ylabel", "width", "height"];
+    assert_eq!(offered("@plot(‸").unwrap(), keys);
+    assert_eq!(offered("@plot(xmin=-5, xmax=5, ‸").unwrap()[..2], ["ymin", "ymax"]);
+    assert_eq!(offered("@plot(xmin=-5, caption=‸").unwrap(), ["@format"]);
+    let plot = "@plot(xmin=-5, xmax=5)\n";
+    assert_eq!(offered(&format!("{plot}@‸")).unwrap(), ["@end(plot)"]);
+    assert_eq!(accept(&format!("{plot}f(x) = x\n@e‸"), "@end(plot)"), format!("{plot}f(x) = x\n@end(plot)‸"));
+    // Each function is a formula: the math library's names.
+    assert_eq!(accept(&format!("{plot}f(x) = @si‸\n@end(plot)"), "@sin"), format!("{plot}f(x) = @sin‸\n@end(plot)"));
+    assert_eq!(
+        accept(&format!("{plot}f(x) = @sqrt(@p‸)\n@end(plot)"), "@pi"),
+        format!("{plot}f(x) = @sqrt(@pi‸)\n@end(plot)")
+    );
 }

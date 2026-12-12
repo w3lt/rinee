@@ -363,12 +363,11 @@ impl Counters {
                     };
                     self.add(label, b, refers);
                 }
-                // Images and charts are figures, numbered together.
+                // Images, charts and plots are figures, numbered together.
                 BlockKind::Figure(Figure { label, .. }) | BlockKind::Chart(Chart { label, .. }) => {
-                    self.figures += 1;
-                    let refers = self.number(b, Kind::Figure, vec![self.figures]);
-                    self.add(label, b, refers);
+                    self.figure(label, b)
                 }
+                BlockKind::Plot(p) => self.figure(&p.label, b),
                 // Only captioned or labeled tables are numbered.
                 BlockKind::Table(t) if t.caption.is_some() || t.label.is_some() => {
                     self.tables += 1;
@@ -406,6 +405,13 @@ impl Counters {
     }
 
     /// The target `label` names, unless an earlier block gave it.
+    /// Figure `b`, labeled `label`: numbered with the figures before it.
+    fn figure(&mut self, label: &Option<String>, b: &Block) {
+        self.figures += 1;
+        let refers = self.number(b, Kind::Figure, vec![self.figures]);
+        self.add(label, b, refers);
+    }
+
     fn add(&mut self, label: &Option<String>, b: &Block, refers: Refers) {
         if let Some(l) = label
             && !self.targets.iter().any(|t| &t.label == l)
@@ -473,6 +479,7 @@ impl<'a> Notes<'a> {
             BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => vec![Part::Inlines(i.iter())],
             BlockKind::Figure(f) => vec![Part::Inlines(f.caption_inlines().iter())],
             BlockKind::Chart(c) => vec![Part::Inlines(c.caption_inlines().iter())],
+            BlockKind::Plot(p) => vec![Part::Inlines(p.caption_inlines().iter())],
             BlockKind::Quote(inner) => vec![Part::Blocks(inner.iter())],
             BlockKind::Container { title, blocks, .. } => {
                 let title = title.as_ref().map(|t| t.content.as_slice()).unwrap_or_default();

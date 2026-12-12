@@ -65,6 +65,15 @@ figure too:
 @end(chart)
 @end(code)
 
+A plot draws functions of x, written in math, one a line:
+
+@code(rin)
+@plot(xmin=-5, xmax=5, caption="A parabola and a sine") {#fig-plot}
+f(x) = x^2/5 - 2
+g(x) = @sin(x)
+@end(plot)
+@end(code)
+
 # Structure {#sec-structure}
 
 Label a heading, table, figure or equation with `{#label}`, then refer to it

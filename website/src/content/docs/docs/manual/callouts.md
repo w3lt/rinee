@@ -2,7 +2,7 @@
 title: Callouts and environments
 description: Note, tip and warning boxes, folding sections, and numbered theorems.
 sidebar:
-  order: 10
+  order: 11
 ---
 
 A block between `@callout(kind)` and `@end(callout)`, each on a line of its

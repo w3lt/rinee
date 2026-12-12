@@ -465,19 +465,21 @@ body {
   content: attr(data-num);
   margin-right: 0.55em;
 }
-/* A figure's number and caption: under its image or chart, or as plain
-   text under its source when it isn't drawn. */
+/* A figure's number and caption: under its image, chart or plot, or as
+   plain text under its source when it isn't drawn. */
 .w.img .caption,
 .w.chart .caption,
 .figure[data-cap]:not(.on)::after,
-.chart[data-cap]:not(.on)::after {
+.chart[data-cap]:not(.on)::after,
+.plot[data-cap]:not(.on)::after {
   display: block;
   font-size: 0.9em;
   color: var(--muted);
   margin-top: 4px;
 }
 .figure[data-cap]:not(.on)::after,
-.chart[data-cap]:not(.on)::after {
+.chart[data-cap]:not(.on)::after,
+.plot[data-cap]:not(.on)::after {
   content: attr(data-cap);
 }
 .w.table .caption[data-num]::before {
@@ -605,9 +607,11 @@ code.i {
   font-size: 0.85em;
   color: var(--muted);
 }
-/* A chart, centered as in the PDF: its drawing is as wide, in percent of
-   the column, as in the PDF's, its text and axes in the text's color. */
-.b.chart {
+/* A chart or plot, centered as in the PDF: its drawing is as wide, in
+   percent of the column, as in the PDF's, its text and axes in the text's
+   color. */
+.b.chart,
+.b.plot {
   text-align: center;
 }
 .w.chart {
@@ -619,7 +623,8 @@ code.i {
   max-width: 100%;
   height: auto;
 }
-.b.chart .src {
+.b.chart .src,
+.b.plot .src {
   display: block;
   text-align: left;
   font-family: var(--font-mono);

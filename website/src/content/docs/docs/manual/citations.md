@@ -2,7 +2,7 @@
 title: Citations and sources
 description: Declaring the works you cite, citing them, and placing the list of references.
 sidebar:
-  order: 12
+  order: 13
 ---
 
 Citing takes three parts: the works are declared at the start of the
@@ -43,7 +43,7 @@ Every source has a `type` and a `title`:
 | `type` | `article`, `book`, `chapter`, `paper`, `report`, `thesis`, `webpage` or `misc` |
 | `title` | text |
 | `authors`, `editors` | a list of names: `[@person(…), @org("…")]` |
-| `year` | a number |
+| `year` | a whole number |
 | `container` | text: the journal, book or site holding the work |
 | `publisher`, `place`, `edition`, `volume`, `issue`, `pages`, `doi`, `isbn`, `url` | strings |
 
@@ -52,7 +52,9 @@ Any other field, or a value of another kind, is an error.
 ### Values
 
 - A string is written in double quotes, as written: `"Addison-Wesley"`.
-- A number is written as is: `1984`.
+- A number is written as is: `1984`. Commands that take other numbers
+  write them the same way, with `-` for a negative one and `.` for the
+  decimal point: `-5`, `0.25`. A year is a whole number, with no sign.
 - A list is written in brackets: `[@person(…), @person(…)]`.
 - A person is `@person(given="…", middle="…", family="…")`; an organization
   is `@org("…")`.

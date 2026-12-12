@@ -25,7 +25,7 @@ mod edit_at {
         span.end - 1
     }
 
-    /// A chart's: before the closing `)` of its `@end(chart)`.
+    /// A chart's or plot's: before the closing `)` of its `@end(…)`.
     pub fn chart(span: &Span) -> usize {
         span.end.saturating_sub(1).max(span.start)
     }
@@ -70,7 +70,9 @@ fn blocks(src: &str, bs: &[Block], touches: &dyn Fn(&Range<usize>) -> bool, out:
                 out.push(Box::new(Formula { span, edit_at: edit_at::formula(content) }))
             }
             BlockKind::Figure(_) => out.push(Box::new(Figure { edit_at: edit_at::figure(&span), span })),
-            BlockKind::Chart(_) => out.push(Box::new(Chart { edit_at: edit_at::chart(&span), span })),
+            BlockKind::Chart(_) | BlockKind::Plot(_) => {
+                out.push(Box::new(Chart { edit_at: edit_at::chart(&span), span }))
+            }
             BlockKind::Table(t) => out.push(Box::new(Table { edit_at: edit_at::table(src, t, &span), span })),
             BlockKind::References => out.push(Box::new(Bibliography { edit_at: edit_at::references(&span), span })),
             BlockKind::List(list) => {
@@ -221,7 +223,7 @@ impl Target for Figure {
     }
 }
 
-/// A chart: clicked where drawn, it shows its source.
+/// A chart or plot: clicked where drawn, it shows its source.
 struct Chart {
     span: Range<usize>,
     edit_at: usize,
@@ -413,6 +415,7 @@ mod tests {
             ("@math()\na\n@end(math)", 9),
             ("@img(\"p.png\")", 12),
             ("@chart(\"d.csv\")\n@end(chart)", 26),
+            ("@plot(xmin=0, xmax=1)\nf(x) = x\n@end(plot)", 40),
             ("| a |\n|---|\n| 1 |", 17),
             ("@references()", 13),
         ] {

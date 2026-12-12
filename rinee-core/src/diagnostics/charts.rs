@@ -1,15 +1,22 @@
-//! Charts: what their source shows of their file and their size. What the
+//! Charts and plots: what a chart's source shows of its file, their sizes,
+//! and what a document's plots take to draw. What the
 //! file holds is checked when it is read (`crate::charts`).
 
 use rinc::Diagnostic;
 use rinc::ast::{BlockKind, Document, each_block};
 
 use crate::charts::MAX_SERIES;
+use crate::csv::thousands;
+use crate::plots::{MAX_DOCUMENT_COST, past_budget};
 
 /// `em` is the body text's size in points, as the PDF measures `em` sizes.
 pub(super) fn check(doc: &Document, em: f32, out: &mut Vec<Diagnostic>) {
     each_block(&doc.blocks, &mut |b| {
-        let BlockKind::Chart(c) = &b.kind else { return };
+        let c = match &b.kind {
+            BlockKind::Chart(c) => c,
+            BlockKind::Plot(p) => return super::images::sizes(&p.width, &p.height, em, out),
+            _ => return,
+        };
         super::images::sizes(&c.width, &c.height, em, out);
         if c.series.len() > MAX_SERIES {
             let opener = b.span.start..b.span.start + "@chart".len();
@@ -25,6 +32,14 @@ pub(super) fn check(doc: &Document, em: f32, out: &mut Vec<Diagnostic>) {
             out.push(Diagnostic::error(c.path_span.clone(), message).help(help));
         }
     });
+    for at in past_budget(doc) {
+        let most = thousands(MAX_DOCUMENT_COST as usize);
+        let d = Diagnostic::error(
+            at..at + "@plot".len(),
+            format!("this plot may take the document's plots past {most} operations to draw"),
+        );
+        out.push(d.help("draw fewer functions, or simpler ones, in the document's plots"));
+    }
 }
 
 /// What is wrong with a chart's path, as far as it shows: none for a CSV

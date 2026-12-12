@@ -2,7 +2,7 @@
 title: Escaping
 description: Writing a character as itself when it would otherwise be markup.
 sidebar:
-  order: 14
+  order: 15
 ---
 
 A `\` before any ASCII punctuation character writes that character as

@@ -161,12 +161,14 @@ async fn render_math(request: tauri::ipc::Request<'_>) -> Result<Option<String>,
     .await?
 }
 
-/// A chart drawn for the editor, or what is wrong with its file.
+/// A chart or plot drawn for the editor, or what is wrong with a chart's
+/// file; and a plot's sampling warnings.
 #[derive(Serialize)]
 struct ChartDrawn {
     svg: Option<String>,
-    /// Each at a byte range of the request's source.
+    /// Each at a byte range of the request's source, as warnings are.
     errors: Vec<ChartError>,
+    warnings: Vec<ChartError>,
 }
 
 #[derive(Serialize)]
@@ -177,9 +179,10 @@ struct ChartError {
     help: Option<String>,
 }
 
-/// The chart a request holds, drawn as SVG from its file beside the
-/// document as the PDF draws it; or what is wrong with the file. The file
-/// is read for each request, so the drawing shows it as it is now.
+/// The chart or plot a request holds, drawn as SVG as the PDF draws it, a
+/// chart from its file beside the document; or what is wrong with the
+/// file. The file is read for each request, so the drawing shows it as it
+/// is now.
 #[tauri::command]
 async fn render_chart(request: tauri::ipc::Request<'_>) -> Result<ChartDrawn, String> {
     let request = rinee_core::export::ChartRequest::decode(raw(&request)?).map_err(|e| e.to_string())?;
@@ -187,15 +190,14 @@ async fn render_chart(request: tauri::ipc::Request<'_>) -> Result<ChartDrawn, St
         let root = files::document_root(request.context.path());
         let family = request.font.as_deref().and_then(|name| fonts::remembered(&root, name));
         let res = resources::Beside { doc_path: request.context.path() };
+        let said = |ds: Vec<rinee_core::Diagnostic>| {
+            let said = ds.into_iter();
+            said.map(|d| ChartError { start: d.span.start, end: d.span.end, message: d.message, help: d.help })
+                .collect()
+        };
         match rinee_core::charts::svg(&request, &res, family.as_ref()) {
-            Ok(svg) => ChartDrawn { svg: Some(svg), errors: Vec::new() },
-            Err(errors) => ChartDrawn {
-                svg: None,
-                errors: errors
-                    .into_iter()
-                    .map(|d| ChartError { start: d.span.start, end: d.span.end, message: d.message, help: d.help })
-                    .collect(),
-            },
+            Ok((svg, warnings)) => ChartDrawn { svg: Some(svg), errors: Vec::new(), warnings: said(warnings) },
+            Err(errors) => ChartDrawn { svg: None, errors: said(errors), warnings: Vec::new() },
         }
     })
     .await

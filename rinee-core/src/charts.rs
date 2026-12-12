@@ -114,27 +114,34 @@ pub fn lower(chart: &Chart, data: &[u8], em: f32) -> Result<pdf::Chart, Vec<Diag
     }
 }
 
-/// The chart `request` holds drawn as SVG, as the PDF draws it, from the
-/// file `res` provides, its text in `font` (the front matter's); or what is
-/// wrong with the file, at places in the request's source. A source that
-/// isn't a chart without errors of its own has nothing to draw and nothing
+/// The chart or plot `request` holds drawn as SVG, as the PDF draws it, a
+/// chart from the file `res` provides, its text in `font` (the front
+/// matter's), with a plot's sampling warnings; or what is wrong with a
+/// chart's file, at places in the request's source. A source that isn't a
+/// chart or plot without errors of its own has nothing to draw and nothing
 /// more to say: the document's check says what is wrong with it.
 pub fn svg(
     request: &crate::export::ChartRequest,
     res: &dyn crate::pdf::PdfResources,
     font: Option<&pdf::Family>,
-) -> Result<String, Vec<Diagnostic>> {
+) -> Result<(String, Vec<Diagnostic>), Vec<Diagnostic>> {
+    use rinc::ast::{Block, BlockKind};
     let analysis = rinc::analyze(request.source.as_str());
-    let [rinc::ast::Block { kind: rinc::ast::BlockKind::Chart(chart), .. }] = &analysis.document().blocks[..] else {
-        return Err(Vec::new());
+    let (lowered, warnings) = match &analysis.document().blocks[..] {
+        [Block { kind: BlockKind::Chart(chart), .. }] => {
+            if !crate::diagnostics::chart_is_readable(&chart.path) {
+                return Err(Vec::new());
+            }
+            let data = res.data(&chart.path).map_err(|why| vec![unread(chart, why)])?;
+            (lower(chart, &data, request.em)?, Vec::new())
+        }
+        [Block { kind: BlockKind::Plot(plot), .. }] => crate::plots::lower(plot, request.em).ok_or_else(Vec::new)?,
+        _ => return Err(Vec::new()),
     };
-    if !crate::diagnostics::chart_is_readable(&chart.path) {
-        return Err(Vec::new());
-    }
-    let data = res.data(&chart.path).map_err(|why| vec![unread(chart, why)])?;
-    let lowered = lower(chart, &data, request.em)?;
-    rinpdf::chart_svg(&lowered, request.paper, Some(request.em), font)
-        .map_err(|e| vec![Diagnostic::error(0.."@chart".len(), e.to_string())])
+    let opener = request.source.find('(').unwrap_or(0);
+    let svg = rinpdf::chart_svg(&lowered, request.paper, Some(request.em), font)
+        .map_err(|e| vec![Diagnostic::error(0..opener, e.to_string())])?;
+    Ok((svg, warnings))
 }
 
 /// A chart's file, read.
@@ -402,7 +409,8 @@ mod tests {
             source: source.to_owned(),
         };
         let chart = "@chart(\"s.csv\", x=\"month\", caption=@format(See @ref(fig-x).)) {#fig-s}\n@bar(\"revenue\")\n@end(chart)\n";
-        let drawn = svg(&request(chart), &Sales, None).unwrap();
+        let (drawn, warnings) = svg(&request(chart), &Sales, None).unwrap();
+        assert!(warnings.is_empty());
         assert!(drawn.starts_with("<svg ") && drawn.contains("fill=\"#2a7fe0\""), "{drawn}");
         let gone = "@chart(\"t.csv\", x=\"month\")\n@bar(\"revenue\")\n@end(chart)\n";
         let errors = svg(&request(gone), &Sales, None).unwrap_err();
@@ -418,6 +426,14 @@ mod tests {
         ] {
             assert_eq!(svg(&request(source), &Sales, None), Err(Vec::new()), "{source}");
         }
+        // A plot reads no file, and says what sampling found.
+        let plot = "@plot(xmin=-1, xmax=1)\nf(x) = x\ng(x) = @ln(-1 - x^2)\n@end(plot)\n";
+        let (drawn, warnings) = svg(&request(plot), &Sales, None).unwrap();
+        assert!(drawn.starts_with("<svg ") && drawn.contains("stroke=\"#2a7fe0\""), "{drawn}");
+        let said: Vec<_> = warnings.iter().map(|d| (&plot[d.span.clone()], d.message.as_str())).collect();
+        assert_eq!(said, [("g", "no sampled x between -1 and 1 gives `g` a real value")]);
+        let wrong = "@plot(xmin=-1, xmax=1)\nf(x) = y\n@end(plot)\n";
+        assert_eq!(svg(&request(wrong), &Sales, None), Err(Vec::new()));
     }
 
     #[test]

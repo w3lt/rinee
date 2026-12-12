@@ -45,6 +45,8 @@ pub enum Syntax {
     Chart,
     /// A column, then `key=value`s: `("revenue", color="red")`.
     Series,
+    /// `key=value`s: `(xmin=-5, xmax=5)`.
+    Plot,
     /// A language's name, or nothing: `(rust)`, `()`.
     Language,
 }
@@ -136,6 +138,14 @@ pub const COMMANDS: &[Command] = &[
         usage: "@pie(\"column\")",
         placement: "write it on a line of its own, in a chart",
         summary: "the column's values as a pie's slices",
+    },
+    Command {
+        name: "plot",
+        place: Place::Block,
+        syntax: Syntax::Plot,
+        usage: "@plot(xmin=-5, xmax=5)",
+        placement: "start a line with it, where the figure goes, and end it with `@end(plot)`",
+        summary: "a plot of functions of x, one a line, as a numbered figure",
     },
     Command {
         name: "code",
@@ -262,6 +272,7 @@ mod tests {
                 Place::Line => c.usage.to_owned(),
                 Place::Block if c.name == "math" => block_with(c.name, "x^2"),
                 Place::Block if c.name == "callout" => block_with(c.name, "Text."),
+                Place::Block if c.name == "plot" => block_with(c.name, "f(x) = x^2"),
                 Place::Block => block_with(c.name, "@bar(\"column\")"),
                 Place::Body(block) => block_with(block, c.usage),
                 Place::Field => {
@@ -285,6 +296,7 @@ mod tests {
                 (Place::Line, BlockKind::Chart(_)) if c.name == "end" => Some(Syntax::Label),
                 (Place::Block, BlockKind::MathBlock { .. }) => Some(Syntax::Nothing),
                 (Place::Block, BlockKind::Chart(_)) => Some(Syntax::Chart),
+                (Place::Block, BlockKind::Plot(_)) => Some(Syntax::Plot),
                 (Place::Block, BlockKind::CodeBlock { .. }) => Some(Syntax::Language),
                 (Place::Block, BlockKind::Container { kind: Some(_), title: None, .. }) => Some(Syntax::Kind),
                 (Place::Body("callout"), BlockKind::Container { title: Some(_), .. }) => Some(Syntax::Text),

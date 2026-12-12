@@ -480,6 +480,16 @@ impl<'a> Parser<'a> {
                     BlockKind::Chart(crate::charts::chart(opener, series.unwrap_or_default(), closed, out))
                 },
             ),
+            "plot" => self.delimited(
+                i,
+                "plot",
+                ScopeKind::Plot,
+                true,
+                |p, first| p.by_lines(first, "plot", crate::plots::body),
+                |opener, functions, closed, out| {
+                    BlockKind::Plot(Box::new(crate::plots::plot(opener, functions.unwrap_or_default(), closed, out)))
+                },
+            ),
             "code" => self.delimited(
                 i,
                 "code",
@@ -1115,6 +1125,7 @@ mod tests {
                 BlockKind::Heading { .. } => "h",
                 BlockKind::Figure { .. } => "fig",
                 BlockKind::Chart(_) => "chart",
+                BlockKind::Plot(_) => "plot",
                 BlockKind::CodeBlock { .. } => "code",
                 BlockKind::MathBlock { .. } => "math",
                 BlockKind::Quote(_) => "quote",
