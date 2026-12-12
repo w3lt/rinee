@@ -1348,7 +1348,8 @@ impl Editor {
                     Err(why) => (None, vec![rinee_core::Diagnostic::error(0.."@chart".len(), why)]),
                 };
                 // Past the budget, once old drawings are let go, it shows
-                // as written until its files are read again.
+                // as written until its files are read again; a plot, which
+                // reads none, until it changes, not sampled over and over.
                 if svg.as_ref().is_some_and(|svg| svg.len() > ed.chart_room(&request)) {
                     ed.let_go_old_charts();
                     svg = svg.filter(|svg| svg.len() <= ed.chart_room(&request));
