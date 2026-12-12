@@ -425,10 +425,31 @@ try {
   await test("pasted formatting pastes as its text", "Notes\n\n‸", async () => {
     await pasteHtml("<h2>Plan</h2><p>Ship <b>today</b>.</p>", "Plan\nShip today.");
   }, "Notes\n\nPlan\nShip today.‸");
-  const cmdClick = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent("click", { metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }))`);
+  // A real ⌘-click (Ctrl elsewhere), held a moment, on the middle of the
+  // element matching `sel`.
+  const cmdClick = async (sel) => {
+    const [x, y] = await evaluate(`(() => { const r = document.querySelector(${literal(sel)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    const modifiers = process.platform === "darwin" ? 4 : 2;
+    const mouse = (type, buttons) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1, modifiers });
+    await mouse("mousePressed", 1);
+    await sleep(30);
+    await mouse("mouseReleased", 0);
+  };
   await test("cmd-clicking a #link goes to its heading", "See [the plan](#next-steps).\n\n# Intro\n\n## Next steps\n\nDo it.‸", async () => {
     await cmdClick('[data-href="#next-steps"]');
   }, "See [the plan](#next-steps).\n\n# Intro\n\n## ‸Next steps\n\nDo it.");
+  // Text after the heading too, so the view can take it to the top.
+  const far = "See [it](#far).\n\n" + "p\n\n".repeat(60) + "# Far\n\n" + "q\n\n".repeat(60) + "End";
+  await test("cmd-clicking a #link scrolls its heading near the top", far + "‸", async () => {
+    await evaluate("document.querySelector('.editor').parentElement.scrollTop = 0");
+    await cmdClick('[data-href="#far"]');
+    await sleep(50);
+    const top = await evaluate(`(() => {
+      const h = [...document.querySelectorAll('.editor .b')].find(b => b.textContent.includes('Far'));
+      return h.getBoundingClientRect().top - document.querySelector('.editor').parentElement.getBoundingClientRect().top;
+    })()`);
+    if (!(top >= 0 && top <= 48)) throw new Error(`heading at ${top}px from the top`);
+  }, far.replace("# Far", "# ‸Far"));
   await test("a #link to no heading goes nowhere", "See [x](#nowhere).\n\nEnd‸", async () => {
     await cmdClick('[data-href="#nowhere"]');
   }, "See [x](#nowhere).\n\nEnd‸");
@@ -1195,21 +1216,28 @@ try {
     })()`);
     if (!ok) throw new Error(`out of view: ${find}`);
   };
-  // A real press and release at the viewport point `at(r)` gives for the
-  // rect `r` of the `i`th element matching `sel`, once it is shown;
-  // returns the point.
-  const clickIn = async (sel, { i = 0, at = (r) => [r.left + r.width / 2, r.top + r.height / 2], modifiers = 0 } = {}) => {
+  // The viewport point `at(r)` gives for the rect `r` of the `i`th element
+  // matching `sel`, once it is shown.
+  const pointIn = async (sel, { i = 0, at = (r) => [r.left + r.width / 2, r.top + r.height / 2] } = {}) => {
     const find = await shown(sel, i);
     const r = await evaluate(`(() => { const r = ${find}.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; })()`);
-    const [x, y] = at(r);
-    const mouse = (type, buttons) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1, modifiers });
-    // Held a moment, as a hand does: what the press did is seen before the release.
-    await mouse("mousePressed", 1);
-    await sleep(30);
-    await mouse("mouseReleased", 0);
-    await sleep(50);
-    return [x, y];
+    return at(r);
   };
+  // A press (`mousePressed`) or release (`mouseReleased`) at the viewport
+  // point `[x, y]`.
+  const mouseAt = (type, [x, y], { clickCount = 1, modifiers = 0 } = {}) =>
+    send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount, modifiers });
+  // A real press and release at the point `pointIn` gives; returns it.
+  const clickIn = async (sel, { i, at, modifiers = 0, clickCount = 1 } = {}) => {
+    const p = await pointIn(sel, { i, at });
+    // Held a moment, as a hand does: what the press did is seen before the release.
+    await mouseAt("mousePressed", p, { modifiers, clickCount });
+    await sleep(30);
+    await mouseAt("mouseReleased", p, { modifiers, clickCount });
+    await sleep(50);
+    return p;
+  };
+  const cmd = process.platform === "darwin" ? 4 : 2;
   const selection = "Array.from(wasmBindings.rinee_selection()).join()";
   await test("clicking a formula edits it, before its closing $", "Ở đây $drawn$ và 😀.‸", async () => {
     await clickIn(".w.math");
@@ -1387,11 +1415,174 @@ try {
     await clickIn(".w.table [data-href]", { modifiers: process.platform === "darwin" ? 4 : 2 });
     await expectEq(calls("open_url"), "open_url");
   }, "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸");
+  await test("a press on a formula released off it changes nothing", "$drawn$ and text‸", async () => {
+    await mouseAt("mousePressed", await pointIn(".w.math"));
+    await sleep(30);
+    await mouseAt("mouseReleased", await pointIn(".editor .b", { at: (r) => [r.right - 2, r.top + r.height / 2] }));
+    await sleep(50);
+    await expectEq("document.querySelectorAll('.w.math').length", 1);
+  }, "$drawn$ and text‸");
+  await test("a plain click on a link in a table edits the table", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", () => clickIn(".w.table [data-href]"), "| [x](https://x.org/a) |\n|---|\n| 1 |‸\n\nEnd");
+  await test("⌘-clicking a link opens it, leaving the caret", "See [x](https://x.org/a) now‸", async () => {
+    await evaluate("__calls.length = 0");
+    await clickIn("[data-href]", { modifiers: cmd });
+    await expectEq(calls("open_url"), "open_url");
+  }, "See [x](https://x.org/a) now‸");
+  await test("⌘-clicking a link to a heading goes to it", "# Plan {#plan}\n\nSee [p](#plan)‸", () => clickIn("[data-href='#plan']", { modifiers: cmd }), "# ‸Plan {#plan}\n\nSee [p](#plan)");
   await test("clicking text beside a formula still goes where it is clicked", "$drawn$ tail\n\nEnd‸", async () => {
     await shown(".w.math");
     await clickIn(".editor .b", { at: (r) => [r.right - 2, r.top + r.height / 2] });
     await expectEq("document.querySelectorAll('.w.math').length", 1);
   }, "$drawn$ tail‸\n\nEnd");
+
+  console.log("task boxes");
+  const boxes = "document.querySelectorAll('.w.lm.task').length";
+  // A press on the `i`th task box, then a release there; a count-`n`
+  // click as the `n`th of a multi-click.
+  const clickBox = (i = 0, clickCount = 1) => clickIn(".w.lm.task", { i, clickCount });
+  await test("clicking a task box checks it, leaving the caret", "- [ ] write\n\nEnd‸", async () => {
+    await clickBox();
+    await expectEq(boxes, 1);
+  }, "- [x] write\n\nEnd‸");
+  await test("clicking a checked box unchecks it", "- [x] write\n\nEnd‸", () => clickBox(), "- [ ] write\n\nEnd‸");
+  await test("clicking a task box keeps the caret in its own text", "- [ ] wr‸ite", () => clickBox(), "- [x] wr‸ite");
+  await test("clicking a task box keeps a selection elsewhere", "- [ ] a\n\n|some| text", () => clickBox(), "- [x] a\n\n|some| text");
+  await test("clicking a task box only toggles its own item", "- [ ] a\n- [ ] b\n\nEnd‸", () => clickBox(1), "- [ ] a\n- [x] b\n\nEnd‸");
+  const long = "- [ ] a\n\n" + "p\n\n".repeat(60) + "End";
+  await test("clicking a task box in an unfocused editor focuses it without scrolling", long + "‸", async () => {
+    await evaluate("document.querySelector('.editor').parentElement.scrollTop = 0; document.activeElement.blur()");
+    const top = () => evaluate("document.querySelector('.w.lm.task').getBoundingClientRect().top");
+    const before = await top();
+    await clickBox();
+    await expectEq("document.activeElement === document.querySelector('.editor')", true);
+    const after = await top();
+    if (Math.abs(after - before) > 1) throw new Error(`the box moved from ${before} to ${after}`);
+  }, long.replace("[ ]", "[x]") + "‸");
+  await test("a press on a task box released on its text changes nothing", "- [ ] write\n\nEnd‸", async () => {
+    await mouseAt("mousePressed", await pointIn(".w.lm.task"));
+    await sleep(30);
+    await mouseAt("mouseReleased", await pointIn(".li .nb"));
+    await sleep(50);
+  }, "- [ ] write\n\nEnd‸");
+  await test("text typed while a task box is pressed cancels the click", "- [ ] a\n\nb‸", async () => {
+    const p = await pointIn(".w.lm.task");
+    await mouseAt("mousePressed", p);
+    await send("Input.insertText", { text: "z" });
+    await sleep(30);
+    await mouseAt("mouseReleased", p);
+    await sleep(50);
+  }, "- [ ] a\n\nbz‸");
+  await test("composing while a task box is pressed cancels the click", "- [ ] a\n\nb‸", async () => {
+    const p = await pointIn(".w.lm.task");
+    await mouseAt("mousePressed", p);
+    await send("Input.imeSetComposition", { text: "a", selectionStart: 1, selectionEnd: 1 });
+    await sleep(20);
+    await mouseAt("mouseReleased", p);
+    await send("Input.insertText", { text: "a" });
+    await sleep(50);
+  }, "- [ ] a\n\nba‸");
+  await test("another button's release does not complete a task box click", "- [ ] a\n\nb‸", async () => {
+    const p = await pointIn(".w.lm.task");
+    const right = (type, buttons) => send("Input.dispatchMouseEvent", { type, x: p[0], y: p[1], button: "right", buttons, clickCount: 1 });
+    await right("mousePressed", 2);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: p[0], y: p[1], button: "left", buttons: 3, clickCount: 1 });
+    await sleep(30);
+    await right("mouseReleased", 1);
+    await sleep(30);
+    await expectEq("wasmBindings.rinee_text()", "- [ ] a\n\nb");
+    await mouseAt("mouseReleased", p);
+    await sleep(50);
+  }, "- [x] a\n\nb‸");
+  await test("a task box pressed while the caret moves still toggles", "- [ ] a\n\nb‸", async () => {
+    const p = await pointIn(".w.lm.task");
+    await mouseAt("mousePressed", p);
+    await evaluate("wasmBindings.rinee_select(9, 9)");
+    await sleep(30);
+    await mouseAt("mouseReleased", p);
+    await sleep(50);
+  }, "- [x] a\n\n‸b");
+  await test("double-clicking a task box toggles it once", "- [ ] a\n\nb‸", async () => {
+    await clickBox(0, 1);
+    await clickBox(0, 2);
+  }, "- [x] a\n\nb‸");
+  await test("triple-clicking a task box toggles it once", "- [ ] a\n\nb‸", async () => {
+    await clickBox(0, 1);
+    await clickBox(0, 2);
+    await clickBox(0, 3);
+  }, "- [x] a\n\nb‸");
+  await test("after a task box click, a double-click on a word selects it", "- [ ] a\n\nsome words‸", async () => {
+    await clickBox();
+    const word = (r) => [r.left + 5, r.top + r.height / 2];
+    await clickIn(".editor .b.p", { at: word, clickCount: 1 });
+    await clickIn(".editor .b.p", { at: word, clickCount: 2 });
+  }, "- [x] a\n\n|some| words");
+  await test("after a task box click and a key, a second press is the browser's", "- [ ] a\n\nsome words‸", async () => {
+    await clickBox();
+    await key("ArrowLeft");
+    await clickIn(".editor .b.p", { at: (r) => [r.left + 5, r.top + r.height / 2], clickCount: 2 });
+  }, "- [x] a\n\n|some| words");
+  await test("undoing a task box click puts back the box and the caret", "- [ ] a\n\nb‸", async () => {
+    await clickBox();
+    await evaluate(`__listeners["menu"][0]({ payload: "undo" })`);
+  }, "- [ ] a\n\nb‸");
+  await test("redoing a task box click checks it again, the caret kept", "- [ ] a\n\nb‸", async () => {
+    await clickBox();
+    await evaluate(`__listeners["menu"][0]({ payload: "undo" })`);
+    await evaluate(`__listeners["menu"][0]({ payload: "redo" })`);
+  }, "- [x] a\n\nb‸");
+  await test("shift-clicking a task box selects its marker", "- [ ] a\n\nb‸", () => clickIn(".w.lm.task", { modifiers: 8 }), "|- [ ] a\n\nb|");
+  // Home goes to the start of the item's content, after the box; one more
+  // step left enters the marker, which then shows as text.
+  await test("Home in a task item leaves the box, and left from there shows the marker", "- [ ] wr‸ite", async () => {
+    await key("Home");
+    await sleep(30);
+    await expectEq(boxes, 1);
+    await key("ArrowLeft");
+    await sleep(30);
+    await expectEq(boxes, 0);
+  }, "‸- [ ] write");
+  await test("the caret at the start of a task's text leaves the box drawn", "- [ ] ‸write", async () => {
+    await expectEq(boxes, 1);
+    await key("ArrowLeft");
+    await sleep(30);
+    await expectEq(boxes, 1);
+  }, "- [ ]‸ write");
+  await test("the marker is edited as text, checking the box by hand", "- [ ] write‸", async () => {
+    await evaluate("wasmBindings.rinee_select(3, 4)");
+    await sleep(30);
+    await expectEq(boxes, 0);
+    await type("x");
+  }, "- [x‸] write");
+
+  console.log("acting on what the caret is in");
+  await test("⌘Enter in a task item toggles it", "- [ ] wr‸ite", () => key("Enter", { cmd: true }), "- [x] wr‸ite");
+  await test("⌘Enter in a link to a heading goes to it", "# Plan {#plan}\n\nSee [p‸](#plan)", () => key("Enter", { cmd: true }), "# ‸Plan {#plan}\n\nSee [p](#plan)");
+  await test("⌘Enter in a web link opens it", "See [x‸](https://x.org/a)", async () => {
+    await evaluate("__calls.length = 0");
+    await key("Enter", { cmd: true });
+    await sleep(50);
+    await expectEq(calls("open_url"), "open_url");
+  }, "See [x‸](https://x.org/a)");
+  await test("⌘Enter in a link in a task item follows the link", "- [ ] see [x‸](https://x.org/a)", async () => {
+    await evaluate("__calls.length = 0");
+    await key("Enter", { cmd: true });
+    await sleep(50);
+    await expectEq(calls("open_url"), "open_url");
+  }, "- [ ] see [x‸](https://x.org/a)");
+  await test("a held ⌘Enter acts once", "- [ ] wr‸ite", async () => {
+    const modifiers = process.platform === "darwin" ? 4 : 2;
+    const enter = (type, autoRepeat) => send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers, autoRepeat });
+    await enter("keyDown", false);
+    await enter("keyDown", true);
+    await enter("keyUp", false);
+  }, "- [x] wr‸ite");
+  await test("⌘Enter elsewhere does nothing", "pla‸in", () => key("Enter", { cmd: true }), "pla‸in");
+  await test("⌘Enter with a suggestion open acts, taking no suggestion", "- [ ] done ‸", async () => {
+    await type(":tad");
+    await sleep(80);
+    await expectEq("document.querySelectorAll('.completion').length", 1);
+    await key("Enter", { cmd: true });
+  }, "- [x] done :tad‸");
 
   console.log("recovery");
   await test("unsaved work is copied for recovery after a pause", "draft|", async () => {

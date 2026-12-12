@@ -610,6 +610,20 @@ pub fn toggle_line_marker(st: &State, marker: LineMarker) -> Edit {
     buf.edit(st)
 }
 
+/// Checks the task box in `marker` (a list item's marker), or unchecks it
+/// if checked. The selection is kept, mapped through the change.
+pub fn toggle_task(st: &State, marker: Range<usize>) -> Option<Edit> {
+    let text = st.text().get(marker.clone())?;
+    let at = marker.start + text.find('[')? + 1;
+    let mark = match st.text().as_bytes().get(at)? {
+        b' ' => "x",
+        b'x' => " ",
+        _ => return None,
+    };
+    let change = Change::keeping(st, vec![Replace { range: at..at + 1, text: mark.to_owned() }]).ok()?;
+    Some(Edit { change, kind: EditKind::Other })
+}
+
 /// `src[range]` with each of `lines`' old prefix, `(start, old length,
 /// new prefix)`, in order, replaced by its new one.
 fn reprefixed(src: &str, range: Range<usize>, lines: &[(usize, usize, String)]) -> String {
@@ -2574,6 +2588,33 @@ x
         assert_eq!(word_range(src, 14), Some(8..14));
         assert_eq!(word_range("a  b", 2), None);
         assert_eq!(word_range("x **naïve_ok** y", 6), Some(4..13));
+    }
+
+    #[test]
+    fn toggle_task_checks_and_unchecks() {
+        let marker = |t: &str| t.find("- [").unwrap()..t.find("] ").unwrap() + 2;
+        for (from, to) in [("- [ ] a", "- [x] a"), ("- [x] a", "- [ ] a")] {
+            let mut ed = Ed::new(from);
+            assert!(ed.op(|st| toggle_task(st, marker(from))));
+            assert_eq!(ed.text(), to);
+        }
+        assert!(toggle_task(&Ed::new("- a").state, 0..2).is_none());
+        // Only `[ ]` and `[x]` are task boxes.
+        assert!(toggle_task(&Ed::new("- [X] a").state, 0..5).is_none());
+    }
+
+    #[test]
+    fn toggle_task_keeps_the_selection_and_undoes_in_one_step() {
+        let text = "intro\n- [ ] a\n- [ ] b";
+        let mut ed = Ed::new(text);
+        ed.set_selection(Selection::new(1, 3));
+        assert!(ed.op(|st| toggle_task(st, 6..12)));
+        assert_eq!(ed.text(), "intro\n- [x] a\n- [ ] b");
+        assert_eq!(ed.selection(), Selection::new(1, 3));
+        ed.undo();
+        assert_eq!(ed.text(), text);
+        assert_eq!(ed.selection(), Selection::new(1, 3));
+        assert!(!ed.can_undo());
     }
 
     #[test]

@@ -3,9 +3,10 @@
 //! The view (see `rinee_core::html`) puts every source byte in a leaf run
 //! `<span data-o>` (offset relative to its block) inside a top-level block
 //! `<div class="b">`, and
-//! replaces some ranges with widgets carrying `data-ws`/`data-we`, and
-//! `data-wc` where the caret goes to edit one. DOM offsets count UTF-16
-//! code units; source offsets count UTF-8 bytes.
+//! replaces some ranges with widgets carrying `data-ws`/`data-we`. DOM
+//! offsets count UTF-16 code units; source offsets count UTF-8 bytes.
+
+use std::ops::Range;
 
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
@@ -29,6 +30,9 @@ export function caret_at_point(x, y) {
   }
   return null;
 }
+export function focus_without_scroll(el) {
+  el.focus({ preventScroll: true });
+}
 export function read_data_url(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -45,6 +49,8 @@ extern "C" {
     fn caret_at_point(x: f64, y: f64) -> JsValue;
     /// Reads a file as a `data:` URL (a promise of a string).
     fn read_data_url(file: &web_sys::File) -> js_sys::Promise;
+    /// Focuses `el` without scrolling to it.
+    pub fn focus_without_scroll(el: &web_sys::HtmlElement);
 }
 
 /// The DOM position under a viewport point.
@@ -123,15 +129,30 @@ impl Map<'_> {
         self.root.contains(Some(&w)).then_some(w)
     }
 
-    /// The widget `node` is in, if any (with `outer`, the outermost, as a
-    /// table holding a formula): the source range it stands for, and where
-    /// in it the caret goes to edit it.
-    pub fn widget(&self, node: &Node, outer: bool) -> Option<((usize, usize), usize)> {
-        let mut w = self.widget_of(node)?;
-        while outer && let Some(o) = w.parent_node().and_then(|p| self.widget_of(&p)) {
-            w = o;
+    /// Where a press on `node` is in the source: the start of the run it is
+    /// on, exact inside a widget too (a table's cell), or else the start of
+    /// the widget it is in (a formula's drawing). `None` on neither (a
+    /// block's margin, beside its text).
+    pub fn press_point(&self, node: &Node) -> Option<usize> {
+        if !self.root.contains(Some(node)) {
+            return None;
         }
-        Some((self.element_range(&w)?, self.block_base(&w)? + attr_usize(&w, "data-wc")?))
+        let el = if let Some(e) = node.dyn_ref::<Element>() { e.clone() } else { node.parent_element()? };
+        let on = el.closest("[data-o]").ok().flatten().or_else(|| self.widget_of(node))?;
+        self.element_range(&on).map(|(start, _)| start)
+    }
+
+    /// The source ranges of the widgets `node` is in, innermost first.
+    pub fn drawn_at(&self, node: &Node) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        let mut w = self.widget_of(node);
+        while let Some(el) = w {
+            if let Some((start, end)) = self.element_range(&el) {
+                out.push(start..end);
+            }
+            w = el.parent_node().and_then(|p| self.widget_of(&p));
+        }
+        out
     }
 
     /// Maps a DOM position inside the editor to a source offset.

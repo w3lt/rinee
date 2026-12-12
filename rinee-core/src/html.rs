@@ -8,11 +8,9 @@
 //! touches the selection. That is how syntax appears around the caret only.
 //!
 //! A few constructs are replaced by *widgets* while the caret is outside them
-//! (rendered math, images, tables). Widgets are `contenteditable=false` and
-//! carry `data-ws`/`data-we`: the source range they stand for, and `data-wc`:
-//! where in it the caret goes to edit it: just inside a formula's or an
-//! image's closing delimiter, at the end of a table's last row or of the
-//! reference list.
+//! (rendered math, images, tables, a task's box). Widgets are
+//! `contenteditable=false` and carry `data-ws`/`data-we`: the source range
+//! they stand for. What clicking one does is the element's (see `interact`).
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -196,6 +194,14 @@ pub fn selection_key(piece: &Piece, sel: &Range<usize>) -> Option<(usize, usize)
     })
 }
 
+/// Whether a task's marker (`- [ ]`) shows as source, not as a box: when
+/// the selection touches it, but not when the caret is just after it, at
+/// the start of the item's content, which it edits. The line's start, or
+/// anywhere in the marker, shows it, to be edited as text.
+pub(crate) fn task_marker_revealed(marker: &Range<usize>, sel: &Range<usize>) -> bool {
+    sel.start < marker.end && sel.end >= marker.start
+}
+
 /// Renders the document for the editor, given the current selection.
 pub fn render(src: &str, doc: &Document, sel: Range<usize>, res: &dyn Resources) -> Vec<ViewBlock> {
     layout(src, doc)
@@ -315,14 +321,14 @@ impl Renderer<'_> {
         }
     }
 
-    /// Opens a widget standing for `span`, edited with the caret at `caret`.
-    fn widget_open(&mut self, tag: &str, class: &str, span: &Span, caret: usize) {
+    /// Opens a widget standing for `span`, with the attributes `attrs`
+    /// besides (each with a space before it).
+    fn widget_open(&mut self, tag: &str, class: &str, span: &Span, attrs: &str) {
         let _ = write!(
             self.out,
-            "<{tag} class=\"w {class}\" contenteditable=\"false\" data-ws=\"{}\" data-we=\"{}\" data-wc=\"{}\">",
+            "<{tag} class=\"w {class}\" contenteditable=\"false\" data-ws=\"{}\" data-we=\"{}\"{attrs}>",
             self.rel(span.start),
-            self.rel(span.end),
-            self.rel(caret)
+            self.rel(span.end)
         );
     }
 
@@ -448,11 +454,7 @@ impl Renderer<'_> {
                 let formula = if content.is_empty() { b.span.clone() } else { content.clone() };
                 match svg {
                     Some(svg) => {
-                        // Before the closing `@end(math)`: at the end of the
-                        // formula's last line, or, with none, at the start of the
-                        // closing line.
-                        let caret = content.end;
-                        self.widget_open("span", "math display", &b.span, caret);
+                        self.widget_open("span", "math display", &b.span, "");
                         self.out.push_str(&svg);
                         self.out.push_str("</span>");
                     }
@@ -527,7 +529,7 @@ impl Renderer<'_> {
                 if self.active(&b.span) || entries.is_empty() {
                     self.run(b.span.clone(), "src");
                 } else {
-                    self.widget_open("span", "biblio", &b.span, b.span.end);
+                    self.widget_open("span", "biblio", &b.span, "");
                     for e in entries {
                         let text = self.text_html(&e.text);
                         let _ = write!(
@@ -562,8 +564,16 @@ impl Renderer<'_> {
             None if ordered => "lm num",
             None => "lm bullet",
         };
-        self.run(item.marker.clone(), class);
-        self.blocks(&item.blocks, item.marker.end..item.span.end, Gap::Plain);
+        let marker = &item.marker;
+        match item.task {
+            // A task's box, drawn, to be clicked, unless its marker shows.
+            Some(done) if !task_marker_revealed(marker, &self.sel) => {
+                self.widget_open("span", class, marker, &format!(" role=\"checkbox\" aria-checked=\"{done}\""));
+                self.out.push_str("</span>");
+            }
+            _ => self.run(marker.clone(), class),
+        }
+        self.blocks(&item.blocks, marker.end..item.span.end, Gap::Plain);
         self.out.push_str("</span>");
     }
 
@@ -617,8 +627,7 @@ impl Renderer<'_> {
     /// drawn, if there is one; at it, or with no image to show, its source.
     fn figure(&mut self, f: &Figure, span: &Span, num: Option<&str>, image: Option<Image>) {
         if let Some(image) = image {
-            // Before the closing `)`, or the `}` of its label.
-            self.widget_open("span", "img", span, span.end - 1);
+            self.widget_open("span", "img", span, "");
             let style = figure_style(f, image.size, self.res.em());
             let style = if style.is_empty() { style } else { format!(" style=\"{style}\"") };
             let alt = f.caption.as_ref().map(Caption::plain_text).unwrap_or_default();
@@ -644,8 +653,7 @@ impl Renderer<'_> {
     /// its source, saying, away from the caret, what is wrong with it.
     fn chart(&mut self, c: &Chart, span: &Span, num: Option<&str>, svg: Option<String>) {
         if let Some(svg) = svg {
-            // Before the closing `)` of its `@end(chart)`.
-            self.widget_open("span", "chart", span, span.end.saturating_sub(1).max(span.start));
+            self.widget_open("span", "chart", span, "");
             self.out.push_str(&svg);
             self.figure_caption(c.caption.as_ref(), num);
             self.out.push_str("</span>");
@@ -678,10 +686,7 @@ impl Renderer<'_> {
     }
 
     fn table(&mut self, t: &Table, span: &Span, num: Option<&str>) {
-        // At the end of its last row, before any caption.
-        let last = t.rows.last().unwrap_or(&t.header).last().map_or(span.end, |c| c.span.end);
-        let caret = self.src[last..span.end].find('\n').map_or(span.end, |n| last + n);
-        self.widget_open("span", "table", span, caret);
+        self.widget_open("span", "table", span, "");
         self.out.push_str("<table>");
         let mut rows: Vec<&[Cell]> = vec![&t.header];
         rows.extend(t.rows.iter().map(Vec::as_slice));
@@ -772,7 +777,7 @@ impl Renderer<'_> {
             InlineKind::Math { math, content, formula } => {
                 let svg = (!self.active(&span)).then(|| self.res.math_svg(math, formula, false)).flatten();
                 if let Some(svg) = svg {
-                    self.widget_open("span", "math", &span, content.end);
+                    self.widget_open("span", "math", &span, "");
                     self.out.push_str(&svg);
                     self.out.push_str("</span>");
                 } else if let Some(error) = (!self.active(&span)).then(|| self.res.error_at(&span)).flatten() {
@@ -970,6 +975,8 @@ pub(crate) fn shown_kind(kind: Option<ContainerKind>) -> ContainerKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interact::{Effect, Gesture, GestureKind, dispatch, targets_at};
+    use crate::session::{Session, SessionId};
 
     fn unescape(s: &str) -> String {
         s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
@@ -1505,9 +1512,6 @@ mod tests {
         let away = html(src.len()..src.len());
         assert_eq!(away.matches("<svg>drawn</svg>").count(), 1, "{away}");
         assert!(away.contains("class=\"w chart\"") && away.contains("<span class=\"caption\">Figure 1: Sales</span>"));
-        // Before the closing `)` of its `@end(chart)`.
-        let wc = src.find("@end(chart)").unwrap() + "@end(chart".len();
-        assert!(away.contains(&format!("data-wc=\"{wc}\"")), "{away}");
         // One not drawn yet shows its source, its number under it.
         assert!(away.contains("data-cap=\"Figure 1\""), "{away}");
         assert!(away.contains("<span class=\"chart-error\" title=\"can't read the file `bad.csv`\">"), "{away}");
@@ -1548,23 +1552,68 @@ mod tests {
     }
 
     #[test]
-    fn widgets_are_edited_inside_their_closing_delimiter() {
+    fn the_task_box_is_drawn_unless_the_selection_touches_its_marker() {
+        let src = "- [x] done\n- [ ] todo";
+        let analysis = rinc::analyze(src);
+        let BlockKind::List(list) = &analysis.document().blocks[0].kind else { panic!("a list") };
+        let marker = list.items[0].marker.clone();
+        // Whether the first (checked) item's box is drawn, the selection
+        // over `sel`.
+        let drawn = |sel: Range<usize>| {
+            render(src, analysis.document(), sel, &Drawn).iter().any(|v| {
+                v.html.contains(
+                    "<span class=\"w lm task done\" contenteditable=\"false\" data-ws=\"0\" data-we=\"5\" role=\"checkbox\" aria-checked=\"true\">",
+                )
+            })
+        };
+        // At the start of its content, the caret edits the content.
+        assert!(drawn(marker.end..marker.end));
+        // At the start of its line, or in it, the marker shows.
+        assert!(!drawn(marker.start..marker.start));
+        assert!(!drawn(marker.start + 3..marker.start + 3));
+        assert!(drawn(src.len()..src.len()));
+        for p in 0..=src.len() {
+            assert_eq!(drawn(p..p), !task_marker_revealed(&marker, &(p..p)), "at {p}");
+        }
+        // A selection crossing it shows it too.
+        assert!(!drawn(0..marker.end + 2));
+        // The other item's box, unchecked.
+        assert!(
+            render(src, analysis.document(), 0..0, &Drawn).iter().any(|v| v.html.contains("aria-checked=\"false\""))
+        );
+    }
+
+    #[test]
+    fn clicked_widgets_are_edited_inside_their_closing_delimiter() {
         let src = "Inline $α + β$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig}\n\n@math() {#eq}\nx =\n  ∑ y\n@end(math)\n\n\
                    | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$\n\n@img(\"q.png\")\n\n@math() {#e}\n@end(math)\n\n@callout(note)\n@math()\n@end(math)\n@end(callout)\n\n@math()\n@end(math) x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
-        // (start, caret) of each widget, nested ones too.
+        // The source range of each widget, nested ones too.
         let widgets = |sel: Range<usize>| {
             let mut out = Vec::new();
             for vb in render(src, rinc::analyze(src).document(), sel, &Drawn) {
                 for (i, _) in vb.html.match_indices("data-ws=\"") {
                     let tag = &vb.html[vb.html[..i].rfind('<').unwrap()..];
                     let tag = &tag[..=tag.find('>').unwrap()];
-                    out.push((vb.span.start + num_attr(tag, "data-ws"), vb.span.start + num_attr(tag, "data-wc")));
+                    out.push(vb.span.start + num_attr(tag, "data-ws")..vb.span.start + num_attr(tag, "data-we"));
                 }
             }
             out
         };
         let away = widgets(src.len()..src.len());
-        let mut carets: Vec<usize> = away.iter().map(|&(_, c)| c).collect();
+        // Where a click on each, at its start, puts the caret: the widgets
+        // it is in drawn, innermost first.
+        let st = Session::new(SessionId(1), src.to_owned()).state();
+        let caret = |w: &Range<usize>| {
+            let mut drawn: Vec<_> = away.iter().filter(|o| o.start <= w.start && w.end <= o.end).cloned().collect();
+            drawn.sort_by_key(|r| r.len());
+            let g = Gesture { at: w.start, kind: GestureKind::Click { shift: false, command: false, count: 1, drawn } };
+            let outcome = dispatch(&targets_at(&st, &g), &g, &st).and_then(|i| i.action.perform(&st));
+            match outcome.map(|o| o.effect) {
+                Some(Effect::Select(sel)) if sel.is_empty() => sel.head,
+                other => panic!("a click on {w:?} gave {other:?}"),
+            }
+        };
+        let mut carets: Vec<usize> = away.iter().map(caret).collect();
         carets.sort();
         let mut marked = src.to_owned();
         for &caret in carets.iter().rev() {
@@ -1576,8 +1625,9 @@ mod tests {
              | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n@math() {#e}\n‸@end(math)\n\n@callout(note)\n@math()\n‸@end(math)\n@end(callout)\n\n@math()\n‸@end(math) x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
         );
         // The caret there shows the source in place of the widget.
-        for &(start, caret) in &away {
-            assert!(widgets(caret..caret).iter().all(|&(s, _)| s != start), "widget at {start} still shown");
+        for w in &away {
+            let at = caret(w);
+            assert!(widgets(at..at).iter().all(|s| s.start != w.start), "widget at {w:?} still shown");
         }
     }
 

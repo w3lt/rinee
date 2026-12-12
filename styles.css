@@ -684,21 +684,21 @@ code.i {
   position: absolute;
   left: 0;
 }
-.li:not(.on) > .lm.task {
-  font-size: 0;
+/* A task's box, drawn unless the caret is on its marker. */
+.w.lm.task {
+  cursor: pointer;
 }
-.li:not(.on) > .lm.task::before {
+.w.lm.task::before {
   content: "☐";
   font-size: calc(1rem * var(--zoom, 1));
   font-family: var(--font-ui);
   margin-right: 0.35em;
-  cursor: pointer;
 }
-.li:not(.on) > .lm.task.done::before {
+.w.lm.task.done::before {
   content: "☑";
   color: var(--tip);
 }
-.li:not(.on) > .lm.task.done ~ .nb {
+.w.lm.task.done ~ .nb {
   color: var(--muted);
   text-decoration: line-through;
 }
