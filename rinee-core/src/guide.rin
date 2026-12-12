@@ -30,9 +30,9 @@ Formulas read the way they look: `x^2` is $x^2$, `a/b` is $a/b$ and
 `@(…)` groups without being drawn: $e^@(i@pi) = -1$. A labeled block is
 numbered:
 
-$$
+@math() {#eq-geom}
 @sum_@(n=0)^@infinity r^n = 1/@(1 - r)
-$$ {#eq-geom}
+@end(math)
 
 @ref(eq-geom) holds when $@abs(r) < 1$.
 
@@ -51,26 +51,48 @@ only `<` joins the cell on its left; one holding only `^` joins the one above.
 An image is a numbered figure, `@img(` at the start of a line; paste or
 drop one, or use Insert › Image:
 
-```rin
+@code(rin)
 @img("assets/chart.png", caption="Throughput by tool", width="60%") {#fig-chart}
-```
+@end(code)
+
+A chart draws a CSV file's columns as bars, lines or a pie, a numbered
+figure too:
+
+@code(rin)
+@chart("data/sales.csv", x="month", caption="Sales by month") {#fig-sales}
+@bar("revenue", label="Revenue")
+@line("target", label="Target")
+@end(chart)
+@end(code)
+
+A plot draws functions of x, written in math, one a line:
+
+@code(rin)
+@plot(xmin=-5, xmax=5, caption="A parabola and a sine") {#fig-plot}
+f(x) = x^2/5 - 2
+g(x) = @sin(x)
+@end(plot)
+@end(code)
 
 # Structure {#sec-structure}
 
 Label a heading, table, figure or equation with `{#label}`, then refer to it
 with `@ref(label)`: @ref(sec-math), @ref(tbl-speed). Typing `@ref(` suggests labels.
 
-::: tip Callouts
-`::: note`, `tip`, `warning`, `important` and `caution` boxes take an optional title.
-:::
+@callout(tip)
+@title(Callouts)
+`@callout(note)`, its blocks, then `@end(callout)` make a box; `tip`, `warning`,
+`important` and `caution` too. A `@title(…)` line, first in it, titles it.
+@end(callout)
 
-::: theorem Geometric series {#thm-geom}
+@callout(theorem) {#thm-geom}
+@title(Geometric series)
 For $@abs(r) < 1$, the series in @ref(eq-geom) converges.
-:::
+@end(callout)
 
-::: proof
+@callout(proof)
 Its partial sums are $@(1 - r^@(n+1))/@(1 - r)$.
-:::
+@end(callout)
 
 @ref(thm-geom) is numbered; so are lemmas, definitions and examples.
 
@@ -91,11 +113,11 @@ Front matter between `---` lines sets `title`, `subtitle`, `author`,
 
 \newpage
 
-```rust
+@code(rust)
 fn main() {
     println!("Code blocks are highlighted.");
 }
-```
+@end(code)
 
 ⇧⌘E exports to PDF, and the Insert menu adds tables, math, callouts and
 more. **Help › Documentation** opens the full manual and the editor guide.

@@ -15,14 +15,16 @@
 //! | Front matter | `---`, `key: value` lines, `---`, first in the document; values are taken as written |
 //! | Headings | `#` to `######`, a space, the title, optionally `{#label}` |
 //! | Paragraphs | lines of text, ended by a blank line or a block that starts |
-//! | Code | ```` ```lang ```` … ```` ``` ````: three or more backticks and the language (one word, optional), closed by as many |
-//! | Math | `$$` on a line, the formula on one line or several, then a line starting `$$`: `$$`, or `$$ {#label}` |
 //! | Quotes | `> ` before each line; the lines are one paragraph's |
 //! | Lists | `- ` or `1. ` and the item's text, on one line; `[ ]` or `[x]` after the marker for tasks |
 //! | Definition lists | a term on its own line, then `: ` and a definition, on one line, under it (several may follow) |
 //! | Tables | `\|`-delimited rows, `\|` at both ends; a `---`, `:-:` or `--:` row under the header; every row as wide; a cell of `<` or `^` merges left or up; `: Caption {#label}` on the line after |
 //! | Figures | `@img("path", caption="…", width="…", height="…")` at the start of a line, every argument but the path optional, then optionally ` {#label}`: an image, numbered; the caption is a string or `@format(…)`, the sizes a number and a unit; it may run over several lines |
-//! | Containers | `::: kind Title {#label}` … `:::`: `note`, `tip`, `warning`, `important`, `caution`, `details`, `theorem`, `lemma`, `definition`, `proof`, `example`; they nest |
+//! | Command blocks | `@name(arguments)` at the start of a line, the arguments as a command's (they may take lines), then ` {#label}` if its kind takes one, then the body's lines, then `@end(name)` at the start of a line of its own: a block whose body its kind reads; only `@end(name)`, its own name, closes it, and anything after that on its line is an error |
+//! | Math | `@math() {#label}` at the start of a line, the label optional, then the formula on one line or several, then `@end(math)`: a displayed formula |
+//! | Charts | `@chart("data.csv", x="column", caption="…", xlabel="…", ylabel="…", width="…", height="…") {#label}`, or `category="column"` in place of `x` for a pie, every argument but the path and the column optional; then a series a line, `@bar("column", label="…", color="…")`, `@line(…)` alike, or one `@pie("column")`; then `@end(chart)`: a CSV file's data, as a numbered figure |
+//! | Code blocks | `@code(lang)`, the language a name (not a number or a string), or `@code()` for plain text; then the code's lines, taken as written; then `@end(code)`: a command block that takes no label, and holds no line starting `@end(code)` |
+//! | Callouts | `@callout(kind) {#label}` at the start of a line, the kind `note`, `tip`, `warning`, `important`, `caution`, `details`, `theorem`, `lemma`, `definition`, `proof` or `example`, the label optional; then optionally `@title(text)`, on the next line that isn't blank, the title as Rin text to the `)` closing it on its line; then blocks; then `@end(callout)`: a box, or a math environment; they nest |
 //! | Footnotes | `[^id]: text`, on one line |
 //! | Rules | `---` |
 //! | Page breaks | `\newpage` on a line of its own |
@@ -32,25 +34,27 @@
 //! A block starts at the start of a line. A line starting with a space
 //! continues a paragraph; anywhere else it is an error, read as a
 //! paragraph. Quotes, list items, definitions, footnotes and table cells
-//! hold text only: no blocks nest in them. Only containers hold blocks.
+//! hold text only: no blocks nest in them. Only callouts hold blocks.
 //!
 //! A block that is opened must be closed, and a line that starts like one
-//! must be one: an unclosed code block, `:::`, `$$`, `@source(` or
-//! `@img(`, a `:::` of no known kind, a table row of another width, a lone `>`, a malformed
-//! `{#label}` and containers nested more than [`MAX_NESTING`] deep are
-//! errors. The parser still reads such a block as best it can, and reports
-//! what is wrong in [`Analysis::diagnostics`].
+//! must be one: an unclosed `@source(`, `@img(` or command block (code,
+//! math and callouts among them), an `@end(…)` that closes nothing, a
+//! callout of no known kind, a `@title(…)` that isn't first in its
+//! callout, a table row of another width, a lone `>`, a malformed
+//! `{#label}` and callouts nested more than [`MAX_NESTING`] deep are
+//! errors. The parser still reads such a block as best it can, and
+//! reports what is wrong in [`Analysis::diagnostics`].
 //!
-//! Code, math, containers, sources and figures are scopes: each reads its own lines
-//! to its closer, or to the end of the document when nothing closes it,
-//! and what holds it can't close before it does. In
-//! ```` ::: note ```` ⏎ ```` ``` ```` ⏎ `:::`, the `:::` is code, and both
+//! Sources, figures and command blocks are scopes: each reads its own
+//! lines to its closer, or to the end of the document when nothing closes
+//! it, and what holds it can't close before it does. In `@callout(note)`
+//! ⏎ `@code()` ⏎ `@end(callout)`, the `@end(callout)` is code, and both
 //! run to the end.
 //!
 //! A source's fields are `key=value`, separated by `,`. A value is a name
 //! (`type=book`), a string taken as written on one line
 //! (`publisher="AMS"`; `\"` and `\\` write a quote and a backslash), a
-//! number (`year=1984`), a list (`authors=[…]`), a call
+//! number (`year=1984`, `-0.5`), a list (`authors=[…]`), a call
 //! (`@person(given="Ada", family="Lovelace")`, `@org("AMS")`), or
 //! `@format(…)`, Rin text with its markup, on one line, to the first `)`
 //! outside its code, math and commands (`\)` writes one):
@@ -96,6 +100,9 @@ mod analysis;
 pub mod args;
 pub mod ast;
 mod block;
+mod callouts;
+pub mod charts;
+mod code;
 pub mod color;
 pub mod commands;
 mod diagnostic;
@@ -103,6 +110,7 @@ pub mod figures;
 pub mod front_matter;
 pub mod inline;
 pub mod math;
+pub mod plots;
 mod references;
 pub mod scope;
 pub mod semantics;

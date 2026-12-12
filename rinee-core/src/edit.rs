@@ -169,7 +169,10 @@ pub fn next_boundary(src: &str, pos: usize) -> usize {
 pub fn newline(st: &State, soft: bool) -> Edit {
     let mut buf = Scratch::new(st);
     let doc = st.analysis().document();
-    let sel = buf.selection();
+    let sel = match buf.selection() {
+        s if s.is_empty() && !soft => Selection::caret(past_code_opener(st.analysis(), s.head)),
+        s => s,
+    };
     let caret = sel.range().start;
     let src = buf.text();
     let ls = line_start(src, caret);
@@ -422,11 +425,12 @@ pub fn shift_heading(st: &State, up: bool) -> Option<Edit> {
 
 /// Takes the markers off every styled text and code span the selection
 /// touches (or the caret is inside), keeping links, formulas and the like.
-/// Code whose text would turn into markup without its backticks stays.
+/// Code whose text would turn into markup without its backticks stays: in
+/// a callout's title, a `)` too, which would end it.
 pub fn clear_formatting(st: &State) -> Edit {
     let mut buf = Scratch::new(st);
     let doc = st.analysis().document();
-    fn visit(inlines: &[Inline], r: &Range<usize>, cuts: &mut Vec<Range<usize>>) {
+    fn visit(inlines: &[Inline], r: &Range<usize>, in_title: bool, cuts: &mut Vec<Range<usize>>) {
         for i in inlines {
             let touched = if r.is_empty() {
                 i.span.start < r.start && r.start < i.span.end
@@ -438,7 +442,8 @@ pub fn clear_formatting(st: &State) -> Edit {
             }
             match &i.kind {
                 InlineKind::Code { code, content } => {
-                    if !code.contains(['*', '_', '~', '^', '=', '[', '{', '\\', '$', '<', '@', '#', '`']) {
+                    let markup = code.contains(['*', '_', '~', '^', '=', '[', '{', '\\', '$', '<', '@', '#', '`']);
+                    if !markup && !(in_title && code.contains(')')) {
                         cuts.push(i.span.start..content.start);
                         cuts.push(content.end..i.span.end);
                     }
@@ -457,17 +462,26 @@ pub fn clear_formatting(st: &State) -> Edit {
                         }
                         _ => cuts.push(i.span.clone()),
                     }
-                    visit(c, r, cuts);
+                    visit(c, r, in_title, cuts);
                 }
-                InlineKind::Link { children, .. } => visit(children, r, cuts),
+                InlineKind::Link { children, .. } => visit(children, r, in_title, cuts),
                 _ => {}
             }
         }
     }
     let sel = buf.selection();
     let r = sel.range();
+    let mut titles = Vec::new();
+    each_block(&doc.blocks, &mut |b| {
+        if let BlockKind::Container { title: Some(t), .. } = &b.kind {
+            titles.push(t.span.clone());
+        }
+    });
     let mut cuts = Vec::new();
-    each_inlines(&doc.blocks, &mut |inlines| visit(inlines, &r, &mut cuts));
+    each_inlines(&doc.blocks, &mut |inlines| {
+        let in_title = inlines.first().is_some_and(|i| titles.iter().any(|t| t.contains(&i.span.start)));
+        visit(inlines, &r, in_title, &mut cuts)
+    });
     cuts.retain(|c| !c.is_empty());
     if cuts.is_empty() {
         return buf.edit(st);
@@ -594,6 +608,20 @@ pub fn toggle_line_marker(st: &State, marker: LineMarker) -> Edit {
     let new_sel = Selection::new(moved(&lines, sel.anchor), moved(&lines, sel.head));
     buf.replace_with_selection(start..end, &out, new_sel, EditKind::Other);
     buf.edit(st)
+}
+
+/// Checks the task box in `marker` (a list item's marker), or unchecks it
+/// if checked. The selection is kept, mapped through the change.
+pub fn toggle_task(st: &State, marker: Range<usize>) -> Option<Edit> {
+    let text = st.text().get(marker.clone())?;
+    let at = marker.start + text.find('[')? + 1;
+    let mark = match st.text().as_bytes().get(at)? {
+        b' ' => "x",
+        b'x' => " ",
+        _ => return None,
+    };
+    let change = Change::keeping(st, vec![Replace { range: at..at + 1, text: mark.to_owned() }]).ok()?;
+    Some(Edit { change, kind: EditKind::Other })
 }
 
 /// `src[range]` with each of `lines`' old prefix, `(start, old length,
@@ -860,14 +888,15 @@ pub fn delete_pair(st: &State) -> Option<Edit> {
 }
 
 /// Enter at the end of a line opening a code block, a formula or a
-/// container of a known kind, when the closer missing is one of its kind:
-/// a line for its content, with the caret, and its closer. `None`
+/// callout of a known kind, when the closer missing is one of its kind: a
+/// line for its content, with the caret, and its closer, `@end(name)` for
+/// its `@name(…)`. Before the `)` of a `@code(…)`, as after it. `None`
 /// elsewhere.
 ///
-/// The block left open need not be the one opened there: opened above a
-/// block of its kind, it takes that block's opener for its closer,
-/// holding only blank lines, and that block's closer opens another. A
-/// closed block holding more is left as it is.
+/// The block left open need not be the one opened there: a command
+/// block's opener closes nothing, so one opened above another of its kind
+/// holds that one's opener, to its closer, and is closed. A closed block
+/// holding more is left as it is.
 pub fn close_block(st: &State) -> Option<Edit> {
     use rinc::scope::ScopeKind;
     let sel = st.selection();
@@ -877,6 +906,7 @@ pub fn close_block(st: &State) -> Option<Edit> {
     let (a, caret) = (st.analysis(), sel.head);
     let (src, scopes) = (a.text(), a.scopes());
     let (ls, le) = (line_start(src, caret), line_end(src, caret));
+    let caret = past_code_opener(a, caret);
     if !src[caret..le].trim().is_empty() {
         return None;
     }
@@ -895,10 +925,24 @@ pub fn close_block(st: &State) -> Option<Edit> {
     if !known || !missing || !empty_or_open {
         return None;
     }
+    // Its opener is `@name`, and its closer `@end(name)`.
+    let closer = format!("@end({})", &src[opened.open.start + 1..opened.open.end]);
     let mut buf = Scratch::new(st);
-    let closed = format!("\n\n{}", &src[opened.open.clone()]);
+    let closed = format!("\n\n{closer}");
     buf.replace_with_selection(caret..le, &closed, Selection::caret(caret + 1), EditKind::Other);
     Some(buf.edit(st))
+}
+
+/// Where Enter at `caret` goes on from: after the `)` ending a code
+/// block's `@code(…)` and its line, from just before it, where Insert,
+/// completion and a typed `(` leave the caret; else `caret`.
+fn past_code_opener(a: &rinc::Analysis, caret: usize) -> usize {
+    use rinc::commands::{Syntax, line_command};
+    let src = a.text();
+    let (ls, le) = (line_start(src, caret), line_end(src, caret));
+    let in_args = a.scopes()[a.scope_at(caret)].kind == rinc::scope::ScopeKind::BlockArguments;
+    let code = line_command(&src[ls..]).is_some_and(|c| c.syntax == Syntax::Language);
+    if in_args && code && src[caret..le].trim_end() == ")" { caret + 1 } else { caret }
 }
 
 /// Whether the container starting at `at` is of a kind Rin has.
@@ -1203,7 +1247,9 @@ pub(crate) fn each_inlines<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a [Inlin
             BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => f(i),
             BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => each_inlines(bs, f),
             BlockKind::Container { title, blocks: bs, .. } => {
-                f(title);
+                if let Some(title) = title {
+                    f(&title.content);
+                }
                 each_inlines(bs, f);
             }
             BlockKind::List(l) => l.items.iter().for_each(|it| each_inlines(&it.blocks, f)),
@@ -1366,20 +1412,22 @@ pub fn kill_line(st: &State) -> (Edit, String) {
     (buf.edit(st), killed)
 }
 
-/// The language being named after a code fence that ends at `caret`, at
-/// the end of its line: letters typed so far. A fence is three or more
-/// backticks starting a line, outside what is taken as written.
-pub fn fence_language_prefix(a: &rinc::Analysis, caret: usize) -> Option<Range<usize>> {
+/// The language being named in the `@code(…)` opening a code block, as
+/// far as `caret`, which ends it: what is typed of it so far.
+pub fn code_language_prefix(a: &rinc::Analysis, caret: usize) -> Option<Range<usize>> {
+    use rinc::commands::{Syntax, line_command};
+    use rinc::inline::is_label_byte;
     let src = a.text();
-    let ls = line_start(src, caret);
-    if !src[caret..line_end(src, caret)].trim().is_empty() || in_literal(a, caret) {
+    let args = &a.scopes()[a.scope_at(caret)];
+    if args.kind != rinc::scope::ScopeKind::BlockArguments {
         return None;
     }
-    let line = &src[ls..caret];
-    let n = line.bytes().take_while(|&c| c == b'`').count();
-    let typed = &line[n..];
-    (n >= 3 && !typed.is_empty() && typed.chars().all(|c| c.is_ascii_alphanumeric() || "+#-".contains(c)))
-        .then(|| caret - typed.len()..caret)
+    let ls = line_start(src, args.open.start);
+    let command = line_command(&src[ls..]).filter(|c| c.syntax == Syntax::Language)?;
+    let start = caret - src[args.content.start..caret].bytes().rev().take_while(|&c| is_label_byte(c)).count();
+    let ends = !src[caret..].bytes().next().is_some_and(is_label_byte);
+    let only_space = src[args.content.start..start].bytes().all(|c| matches!(c, b' ' | b'\t' | b'\n'));
+    (args.open.start == ls + 1 + command.name.len() && start < caret && ends && only_space).then_some(start..caret)
 }
 
 /// Whether `caret` is in code, math or the front matter: text taken as
@@ -1392,10 +1440,22 @@ fn in_literal(a: &rinc::Analysis, caret: usize) -> bool {
     )
 }
 
+/// What a path being typed names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathKind {
+    /// A link's destination: a document.
+    Document,
+    /// An image's.
+    Image,
+    /// A chart's data file.
+    Data,
+}
+
 /// The path being typed as a link's destination, right after `](`, or as
-/// an image's, in the string first in its `@img(…)`, up to `caret` (empty
-/// there), outside code and math; and whether it is an image's.
-pub fn path_prefix(a: &rinc::Analysis, caret: usize) -> Option<(Range<usize>, bool)> {
+/// an image's or a chart's, in the string first in its `@img(…)` or
+/// `@chart(…)`, up to `caret` (empty there), outside code and math; and
+/// what it names.
+pub fn path_prefix(a: &rinc::Analysis, caret: usize) -> Option<(Range<usize>, PathKind)> {
     use rinc::scope::ScopeKind;
     if in_literal(a, caret) {
         return None;
@@ -1403,14 +1463,25 @@ pub fn path_prefix(a: &rinc::Analysis, caret: usize) -> Option<(Range<usize>, bo
     let (src, scopes) = (a.text(), a.scopes());
     let s = &scopes[a.scope_at(caret)];
     if s.kind == ScopeKind::String
-        && let Some(figure) = s.parent.map(|p| &scopes[p]).filter(|p| p.kind == ScopeKind::Figure)
+        && let Some(command) = s.parent.map(|p| &scopes[p])
     {
-        let first = src[figure.content.start..s.open.start].trim().is_empty();
-        return first.then_some((s.content.start..caret, true));
+        let kind = match command.kind {
+            ScopeKind::Figure => PathKind::Image,
+            // A command block's arguments, from its `(`.
+            ScopeKind::BlockArguments
+                if src[..command.open.start].rsplit('@').next().and_then(rinc::commands::command).map(|c| c.syntax)
+                    == Some(rinc::commands::Syntax::Chart) =>
+            {
+                PathKind::Data
+            }
+            _ => return None,
+        };
+        let first = src[command.content.start..s.open.start].trim().is_empty();
+        return first.then_some((s.content.start..caret, kind));
     }
     let typed = src[..caret].bytes().rev().take_while(|c| !b" \t\n()[]#<>".contains(c)).count();
     let start = caret - typed;
-    src[..start].ends_with("](").then_some((start..caret, false))
+    src[..start].ends_with("](").then_some((start..caret, PathKind::Document))
 }
 
 /// Where the string `caret` is in closes, at its `"`, if it does on its
@@ -1898,8 +1969,8 @@ mod tests {
         let top = "Intro‸\n\n# A\n\na";
         assert_eq!(run(top, |b| assert!(!b.op(|st| move_section(st, false)))), top.replace('‸', "|"));
         // A heading-like line in code is not a heading.
-        let code = "# A\n\n```\n# not\n```\n\n# B‸\n";
-        assert_eq!(up(code), "# B|\n\n# A\n\n```\n# not\n```\n");
+        let code = "# A\n\n@code()\n# not\n@end(code)\n\n# B‸\n";
+        assert_eq!(up(code), "# B|\n\n# A\n\n@code()\n# not\n@end(code)\n");
         // A caret on a blank line the move takes away stays at its section's
         // end, inside the text (once past it, a crash).
         assert_eq!(down("# A\n‸\n# B é"), "# B é\n\n# A|");
@@ -1985,23 +2056,36 @@ mod tests {
     }
 
     #[test]
-    fn languages_after_fences() {
+    fn languages_in_code_openers() {
         let at = |s: &str| {
             let caret = s.find('‸').unwrap();
             let src = s.replace('‸', "");
-            fence_language_prefix(&rinc::analyze(src.as_str()), caret).map(|r| src[r].to_owned())
+            code_language_prefix(&rinc::analyze(src.as_str()), caret).map(|r| src[r].to_owned())
         };
-        assert_eq!(at("```ru‸").as_deref(), Some("ru"));
-        assert_eq!(at("text\n````c+‸\nmore").as_deref(), Some("c+"));
-        // Only where rinc reads a fence: not indented, not `~~~`, not in
-        // a code block.
-        assert_eq!(at("text\n  ```c+‸\nmore"), None);
-        assert_eq!(at("~~~c‸"), None);
-        assert_eq!(at("```\n```ru‸\n```"), None);
-        assert_eq!(at("```‸"), None);
-        assert_eq!(at("```ru‸st"), None);
-        assert_eq!(at("``ru‸"), None);
-        assert_eq!(at("a ```ru‸"), None);
+        assert_eq!(at("@code(ru‸)").as_deref(), Some("ru"));
+        assert_eq!(at("@code(ru‸").as_deref(), Some("ru"));
+        assert_eq!(
+            at("text
+
+@callout(note)
+@code(c‸)
+x
+@end(code)
+@end(callout)")
+            .as_deref(),
+            Some("c")
+        );
+        // Only a code block's language, to its end, as typed.
+        assert_eq!(at("@code(‸)"), None);
+        assert_eq!(at("@code(ru‸st)"), None);
+        assert_eq!(at("@code(rust, p‸)"), None);
+        assert_eq!(at("@code(\"ru‸\")"), None);
+        assert_eq!(at("@chart(ru‸)"), None);
+        assert_eq!(at("@code()\n@code(ru‸)\n@end(code)"), None);
+        assert_eq!(at("text @code(ru‸)"), None);
+        assert_eq!(at("@code( ru‸)").as_deref(), Some("ru"));
+        assert_eq!(at("@code(\n  ru‸)\nx\n@end(code)").as_deref(), Some("ru"));
+        assert_eq!(at("@code( ‸)"), None);
     }
 
     #[test]
@@ -2017,13 +2101,22 @@ mod tests {
     }
 
     #[test]
-    fn paths_in_link_destinations_and_images() {
+    fn paths_in_link_destinations_images_and_charts() {
         let at = |s: &str| {
             let caret = s.find('‸').unwrap();
             let src = s.replace('‸', "");
-            path_prefix(&rinc::analyze(src.as_str()), caret)
-                .map(|(r, image)| format!("{}{}", src[r].to_owned(), if image { " (image)" } else { "" }))
+            path_prefix(&rinc::analyze(src.as_str()), caret).map(|(r, kind)| {
+                let kind = match kind {
+                    PathKind::Document => "",
+                    PathKind::Image => " (image)",
+                    PathKind::Data => " (data)",
+                };
+                format!("{}{kind}", &src[r])
+            })
         };
+        assert_eq!(at("@chart(\"da‸").as_deref(), Some("da (data)"));
+        assert_eq!(at("@chart(\"s.csv\", x=\"m‸").as_deref(), None);
+        assert_eq!(at("@chart(\"s.csv\", x=\"m\")\n@bar(\"v‸").as_deref(), None);
         assert_eq!(at("See [a](‸)").as_deref(), Some(""));
         assert_eq!(at("See [a](notes/id‸)").as_deref(), Some("notes/id"));
         assert_eq!(at("@img(\"img‸").as_deref(), Some("img (image)"));
@@ -2069,23 +2162,42 @@ mod tests {
 
     #[test]
     fn enter_after_an_opener_left_open_adds_its_closer() {
-        assert_eq!(enter_closing("$$‸"), "$$\n|\n$$");
-        assert_eq!(enter_closing("::: note Title {#nt-a}‸\n\nAfter."), "::: note Title {#nt-a}\n|\n:::\n\nAfter.");
-        assert_eq!(enter_closing("````rust‸"), "````rust\n|\n````");
+        assert_eq!(enter_closing("@math()‸"), "@math()\n|\n@end(math)");
+        assert_eq!(enter_closing("@math() {#eq}‸"), "@math() {#eq}\n|\n@end(math)");
+        assert_eq!(
+            enter_closing("@callout(note) {#nt-a}‸\n\nAfter."),
+            "@callout(note) {#nt-a}\n|\n@end(callout)\n\nAfter."
+        );
+        assert_eq!(enter_closing("@code(rust)‸"), "@code(rust)\n|\n@end(code)");
+        // Before the `)` its `(` added, as after it.
+        assert_eq!(enter_closing("@code(rust‸)"), "@code(rust)\n|\n@end(code)");
+        assert_eq!(enter_closing("@code(‸)  "), "@code()\n|\n@end(code)");
+        assert_eq!(
+            enter_closing("@callout(note)\n@code()‸\n@end(callout)"),
+            "@callout(note)\n@code()\n|\n@end(code)\n@end(callout)"
+        );
         // Spaces ending the line go.
-        assert_eq!(enter_closing("$$‸  "), "$$\n|\n$$");
-        // In a container, a container nests in it, and its formula too.
-        assert_eq!(enter_closing("::: theorem\n::: proof‸\n:::"), "::: theorem\n::: proof\n|\n:::\n:::");
-        assert_eq!(enter_closing("::: tip\n$$‸\n:::"), "::: tip\n$$\n|\n$$\n:::");
-        // Above a block of its kind, it pairs with that block's opener, and
-        // leaves that block's closer open.
-        assert_eq!(enter_closing("$$‸\n$$\nx\n$$"), "$$\n|\n$$\n$$\nx\n$$");
+        assert_eq!(enter_closing("@math()‸  "), "@math()\n|\n@end(math)");
+        // In a callout, a callout nests in it, and its formula too.
+        assert_eq!(
+            enter_closing("@callout(theorem)\n@callout(proof)‸\n@end(callout)"),
+            "@callout(theorem)\n@callout(proof)\n|\n@end(callout)\n@end(callout)"
+        );
+        assert_eq!(
+            enter_closing("@callout(tip)\n@math()‸\n@end(callout)"),
+            "@callout(tip)\n@math()\n|\n@end(math)\n@end(callout)"
+        );
+        // Above a callout, it holds that one: it is closed before it.
+        assert_eq!(
+            enter_closing("@callout(note)‸\n@callout(tip)\nx\n@end(callout)"),
+            "@callout(note)\n|\n@end(callout)\n@callout(tip)\nx\n@end(callout)"
+        );
         // One undo step.
-        let undone = run("$$‸", |b| {
+        let undone = run("@math()‸", |b| {
             b.op(close_block);
             b.undo();
         });
-        assert_eq!(undone, "$$|");
+        assert_eq!(undone, "@math()|");
     }
 
     #[test]
@@ -2096,25 +2208,45 @@ mod tests {
             made
         };
         // Its own closer, after it.
-        assert!(!closes("$$‸\nx\n$$"));
-        assert!(!closes("::: note‸\nx\n:::"));
-        // Not an opener: an unknown or unnamed container, math in a line,
-        // a marker not at the margin, the caret before the line's end.
-        let not_openers =
-            ["::: nope‸", ":::‸", "$x$‸", "Text $$‸", " $$‸", "> $$‸", "- $$‸", "$‸$", "‸$$", "::: note Ti‸tle"];
+        assert!(!closes("@math()‸\nx\n@end(math)"));
+        assert!(!closes("@callout(note)‸\nx\n@end(callout)"));
+        assert!(!closes("@code(rust)‸\nx\n@end(code)"));
+        // Above a code block, it holds that block's opener, to its closer.
+        assert!(!closes("@code(rust)‸\n\n@code(py)\nx\n@end(code)"));
+        // Not inside the opener's parentheses but at their end.
+        assert!(!closes("@code(ru‸st)"));
+        assert!(!closes("@code(rust‸) x"));
+        // Not an opener: a callout of an unknown kind or none, math in a line,
+        // `$$`, which opens no block, a marker not at the margin, the caret
+        // before the line's end, or arguments left open.
+        let not_openers = [
+            "@callout(nope)‸",
+            "@callout()‸",
+            "$x$‸",
+            "$$‸",
+            "Text @math()‸",
+            " @math()‸",
+            "> @math()‸",
+            "- @math()‸",
+            "@math(‸",
+            "@math‸()",
+            "@callout(no‸te)",
+        ];
         for t in not_openers {
             assert!(!closes(t), "{t:?}");
         }
-        // In code, `$$` is code.
-        assert!(!closes("```\n$$‸"));
+        // In code, `@math()` is code.
+        assert!(!closes("@code()\n@math()‸"));
+        // A chart isn't closed.
+        assert!(!closes("@chart(\"a.csv\", x=\"m\")‸"));
         // A block closed with content stays as it is, when another of its
         // kind is left open.
-        assert!(!closes("```py‸\nx\n```\n\n```\ny"));
-        assert!(!closes("::: note\n::: tip‸\nx\n:::"));
-        // The closer missing is the fence's, not the container's.
-        assert!(!closes("::: note‸\n```\ncode\n:::"));
+        assert!(!closes("@code(py)‸\nx\n@end(code)\n\n@code()\ny"));
+        assert!(!closes("@callout(note)\n@callout(tip)‸\nx\n@end(callout)"));
+        // The closer missing is the code block's, not the callout's.
+        assert!(!closes("@callout(note)‸\n@code()\ncode\n@end(callout)"));
         // A selection is replaced as Enter does.
-        assert!(!closes("[$$]"));
+        assert!(!closes("[@math()]"));
     }
 
     #[test]
@@ -2271,8 +2403,15 @@ mod tests {
 
     #[test]
     fn enter_in_code_keeps_indentation() {
-        assert_eq!(enter("```\n    x|\n```"), "```\n    x\n    |\n```");
-        assert_eq!(enter("$$\nx|\n$$"), "$$\nx\n|\n$$");
+        assert_eq!(enter("@code()\n    x|\n@end(code)"), "@code()\n    x\n    |\n@end(code)");
+        // Before the `)` of a code block's opener, it goes on after it; a
+        // chart's arguments may take lines.
+        assert_eq!(enter("@code(rust|)\nx\n@end(code)"), "@code(rust)\n|\nx\n@end(code)");
+        assert_eq!(
+            enter("@chart(\"a.csv\",|)\n@bar(\"v\")\n@end(chart)"),
+            "@chart(\"a.csv\",\n\n|)\n@bar(\"v\")\n@end(chart)"
+        );
+        assert_eq!(enter("@math()\nx|\n@end(math)"), "@math()\nx\n|\n@end(math)");
     }
 
     #[test]
@@ -2335,13 +2474,16 @@ mod tests {
 
     #[test]
     fn tab_in_code_inserts_spaces() {
-        assert_eq!(run("```\n|x\n```", |b| assert!(b.op(|st| indent(st, false)))), "```\n    |x\n```");
+        assert_eq!(
+            run("@code()\n|x\n@end(code)", |b| assert!(b.op(|st| indent(st, false)))),
+            "@code()\n    |x\n@end(code)"
+        );
         // Shift+Tab: a selection ending in the spaces taken off its line stays
         // at that line's start, not back in the line above (once inside its
         // "é", a crash).
         let back = |t: &str| run(t, |b| assert!(b.op(|st| indent(st, true))));
-        assert_eq!(back("```\n    [aé\n  ] b\n```"), "```\n[aé\n]b\n```");
-        assert_eq!(back("```\n    a[é\n      b]\n```"), "```\na[é\n  b]\n```");
+        assert_eq!(back("@code()\n    [aé\n  ] b\n@end(code)"), "@code()\n[aé\n]b\n@end(code)");
+        assert_eq!(back("@code()\n    a[é\n      b]\n@end(code)"), "@code()\na[é\n  b]\n@end(code)");
     }
 
     #[test]
@@ -2419,6 +2561,16 @@ mod tests {
         // Code loses its backticks unless its text is markup.
         assert_eq!(clear("run `l‸s` or `*x*`"), "run l|s or `*x*`");
         assert_eq!(clear("`*x*‸`"), "`*x*|`");
+        // In a callout's title, code holding a `)`, which would end it, too.
+        assert_eq!(
+            clear("@callout(note)\n@title(`f(x‸)` and `g`)\n@end(callout)"),
+            "@callout(note)\n@title(`f(x|)` and `g`)\n@end(callout)"
+        );
+        assert_eq!(
+            clear("@callout(note)\n@title(`f(x)` and `g‸`)\n@end(callout)"),
+            "@callout(note)\n@title(`f(x)` and g|)\n@end(callout)"
+        );
+        assert_eq!(clear("text `f(x‸)`"), "text f(x|)");
         assert_eq!(clear("plain ‸text"), "plain |text");
     }
 
@@ -2436,6 +2588,33 @@ mod tests {
         assert_eq!(word_range(src, 14), Some(8..14));
         assert_eq!(word_range("a  b", 2), None);
         assert_eq!(word_range("x **naïve_ok** y", 6), Some(4..13));
+    }
+
+    #[test]
+    fn toggle_task_checks_and_unchecks() {
+        let marker = |t: &str| t.find("- [").unwrap()..t.find("] ").unwrap() + 2;
+        for (from, to) in [("- [ ] a", "- [x] a"), ("- [x] a", "- [ ] a")] {
+            let mut ed = Ed::new(from);
+            assert!(ed.op(|st| toggle_task(st, marker(from))));
+            assert_eq!(ed.text(), to);
+        }
+        assert!(toggle_task(&Ed::new("- a").state, 0..2).is_none());
+        // Only `[ ]` and `[x]` are task boxes.
+        assert!(toggle_task(&Ed::new("- [X] a").state, 0..5).is_none());
+    }
+
+    #[test]
+    fn toggle_task_keeps_the_selection_and_undoes_in_one_step() {
+        let text = "intro\n- [ ] a\n- [ ] b";
+        let mut ed = Ed::new(text);
+        ed.set_selection(Selection::new(1, 3));
+        assert!(ed.op(|st| toggle_task(st, 6..12)));
+        assert_eq!(ed.text(), "intro\n- [x] a\n- [ ] b");
+        assert_eq!(ed.selection(), Selection::new(1, 3));
+        ed.undo();
+        assert_eq!(ed.text(), text);
+        assert_eq!(ed.selection(), Selection::new(1, 3));
+        assert!(!ed.can_undo());
     }
 
     #[test]
@@ -2572,8 +2751,8 @@ mod tests {
     fn inserted_blocks_can_select_inside() {
         let mut buf = Ed::new("Intro|");
         buf.set_selection(Selection::caret(5));
-        buf.op(|st| insert_block_selecting(st, "$$\nx\n$$", 3..4));
-        assert_eq!(show(&buf), "Intro|\n\n$$\n[x]\n$$");
+        buf.op(|st| insert_block_selecting(st, "@math()\nx\n@end(math)", 8..9));
+        assert_eq!(show(&buf), "Intro|\n\n@math()\n[x]\n@end(math)");
     }
 
     fn format(src: &str, caret: usize) -> (bool, String, usize) {

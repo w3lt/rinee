@@ -2,7 +2,7 @@
 title: Labels and references
 description: Labeling headings, tables, figures, equations and environments, and referring to them.
 sidebar:
-  order: 8
+  order: 10
 ---
 
 A label names something so the text can refer to it. It is `{#` and a name,
@@ -14,8 +14,8 @@ and reads as what it points to: “Table 1”, “Equation 2”, “Section 3”
 | A heading | after its title: `# Results {#sec-results}` |
 | A table | after its caption: `: Task time {#tbl-speed}` |
 | A figure | after its closing `)`: `@img("chart.png") {#fig-chart}` |
-| A formula | after its closing `$$`: `$$ {#eq-geom}` |
-| A theorem, lemma, definition or example | after its title: `::: theorem Convergence {#thm-conv}` |
+| A formula | after its opener: `@math() {#eq-geom}` |
+| A theorem, lemma, definition or example | after its opener: `@callout(theorem) {#thm-conv}` |
 
 ```rin
 # Results {#sec-results}
@@ -25,9 +25,9 @@ and reads as what it points to: “Table 1”, “Equation 2”, “Section 3”
 | Ours  | 1.2s |
 : Task time {#tbl-speed}
 
-$$
+@math() {#eq-time}
 t = d/v
-$$ {#eq-time}
+@end(math)
 
 @ref(tbl-speed) lists the times, which follow @ref(eq-time).
 See @ref(sec-results).

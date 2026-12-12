@@ -2,7 +2,7 @@
 //! what each of its arguments holds, and what is wrong with them.
 
 use crate::Diagnostic;
-use crate::ast::{Arg, Caption, Figure, Size, Span, ValueKind, plain_text};
+use crate::ast::{Arg, Caption, Figure, Size, Span, Value, ValueKind, plain_text};
 
 /// What an image takes after its path, each with how it is written.
 pub const KEYS: &[(&str, &str)] = &[
@@ -48,35 +48,31 @@ pub(crate) fn figure(args: Vec<Arg>, opening: &Span, label: Option<String>, out:
             continue;
         }
         set.push(key.clone());
-        let span = arg.value.span;
-        match (key.as_str(), arg.value.kind) {
-            ("caption", ValueKind::Str(text)) => figure.caption = caption(Caption::Text { text, span }, out),
-            ("caption", ValueKind::Format(inlines)) => {
-                crate::sources::formatted(&inlines, "a caption refers to nothing", out);
-                figure.caption = caption(Caption::Format { inlines, span }, out);
-            }
-            ("caption", _) => out.push(
-                Diagnostic::error(span, "a caption is a string or `@format(…)`")
-                    .help("write `caption=\"…\"`, or `caption=@format(…)` for text with markup"),
-            ),
-            (_, ValueKind::Str(value)) => {
-                let size = Some(Size { value, span });
-                if key == "width" { figure.width = size } else { figure.height = size }
-            }
-            _ => out.push(
-                Diagnostic::error(span, format!("`{key}` is a string"))
-                    .help(format!("write a number and a unit in quotes: `{key}=\"5cm\"`")),
-            ),
+        match key.as_str() {
+            "caption" => figure.caption = caption(arg.value, out),
+            "width" => figure.width = size(&key, arg.value, out),
+            _ => figure.height = size(&key, arg.value, out),
         }
     }
     figure
 }
 
-/// How an image is written, for help.
-const USAGE: &str = "write `@img(\"path\")`, the path from the document to the file in quotes";
-
-/// `caption`, unless it holds no text: an error.
-fn caption(caption: Caption, out: &mut Vec<Diagnostic>) -> Option<Caption> {
+/// The caption `value` writes, a string or `@format(…)`, unless it holds
+/// no text; what is wrong with it goes to `out`.
+pub(crate) fn caption(value: Value, out: &mut Vec<Diagnostic>) -> Option<Caption> {
+    let span = value.span;
+    let caption = match value.kind {
+        ValueKind::Str(text) => Caption::Text { text, span },
+        ValueKind::Format(inlines) => {
+            crate::sources::formatted(&inlines, "a caption refers to nothing", out);
+            Caption::Format { inlines, span }
+        }
+        _ => {
+            let d = Diagnostic::error(span, "a caption is a string or `@format(…)`");
+            out.push(d.help("write `caption=\"…\"`, or `caption=@format(…)` for text with markup"));
+            return None;
+        }
+    };
     let empty = match &caption {
         Caption::Text { text, .. } => text.trim().is_empty(),
         Caption::Format { inlines, .. } => plain_text(inlines).trim().is_empty(),
@@ -89,3 +85,19 @@ fn caption(caption: Caption, out: &mut Vec<Diagnostic>) -> Option<Caption> {
     }
     Some(caption)
 }
+
+/// The size `value`, the value of `key`, writes: a string, which what
+/// sets the figure reads; what is wrong with it goes to `out`.
+pub(crate) fn size(key: &str, value: Value, out: &mut Vec<Diagnostic>) -> Option<Size> {
+    match value.kind {
+        ValueKind::Str(text) => Some(Size { value: text, span: value.span }),
+        _ => {
+            let d = Diagnostic::error(value.span, format!("`{key}` is a string"));
+            out.push(d.help(format!("write a number and a unit in quotes: `{key}=\"5cm\"`")));
+            None
+        }
+    }
+}
+
+/// How an image is written, for help.
+const USAGE: &str = "write `@img(\"path\")`, the path from the document to the file in quotes";

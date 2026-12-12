@@ -3,11 +3,14 @@
 //! among the fonts installed on this computer.
 
 use std::collections::HashMap;
-use std::io::Read;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use rinee_core::pdf::Family;
+
+use crate::beneath::{Dir, Kind};
 
 /// The faces of `family` in `root`'s `fonts` folder, if any are there;
 /// otherwise those installed.
@@ -18,10 +21,10 @@ pub fn find(root: &Path, family: &str) -> Option<Family> {
     // Files named for the family first, which spares reading all the rest
     // unless the family is incomplete without them.
     let key = squash(family);
-    let (named, rest): (Vec<PathBuf>, Vec<PathBuf>) = installed_dirs()
+    let (named, rest): (Vec<Font>, Vec<Font>) = installed_dirs()
         .iter()
         .flat_map(|dir| font_files(dir))
-        .partition(|p| p.file_stem().is_some_and(|s| squash(&s.to_string_lossy()).contains(&key)));
+        .partition(|f| f.rel.file_stem().is_some_and(|s| squash(&s.to_string_lossy()).contains(&key)));
     let found = Family::find(family, read(named.clone()));
     let complete = found.as_ref().is_some_and(|f| f.bold.is_some() && f.italic.is_some() && f.bold_italic.is_some());
     if complete { found } else { Family::find(family, read(named.into_iter().chain(rest))).or(found) }
@@ -48,64 +51,70 @@ fn squash(name: &str) -> String {
 /// Color Emoji at 190 MB.
 const MAX_FONT_BYTES: u64 = 256 << 20;
 
-/// The files at `paths`, read one at a time as they are needed: only
-/// files, so a font linked to a device such as /dev/zero, or a pipe, isn't
-/// read without end, and none larger than [`MAX_FONT_BYTES`].
-fn read(paths: impl IntoIterator<Item = PathBuf>) -> impl Iterator<Item = Arc<Vec<u8>>> {
-    paths
-        .into_iter()
-        .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= MAX_FONT_BYTES))
-        .filter_map(|p| {
-            // No further than the limit, should the file grow.
-            let mut bytes = Vec::new();
-            std::fs::File::open(p).and_then(|f| f.take(MAX_FONT_BYTES + 1).read_to_end(&mut bytes)).ok()?;
-            (bytes.len() as u64 <= MAX_FONT_BYTES).then(|| Arc::new(bytes))
-        })
+/// A font file found, read only once it is needed: the folder it was found
+/// under, its path from there, and whether a link as its last part may be
+/// followed.
+#[derive(Clone)]
+struct Font {
+    under: Rc<(PathBuf, Dir)>,
+    rel: PathBuf,
+    follow: bool,
+}
+
+/// The fonts `fonts`, read one at a time as they are needed, each opened
+/// from the folder it was found under, never by its path: only files, so a
+/// font that is a device such as /dev/zero, or a FIFO, is neither read
+/// without end nor waited on, and none larger than [`MAX_FONT_BYTES`].
+fn read(fonts: impl IntoIterator<Item = Font>) -> impl Iterator<Item = Arc<Vec<u8>>> {
+    fonts.into_iter().filter_map(|font| {
+        let file = font.under.1.walked_file(&font.rel, font.follow).ok()?;
+        crate::files::read_at_most(file, MAX_FONT_BYTES).ok().flatten().map(Arc::new)
+    })
 }
 
 /// The fonts in `root`'s `fonts` folder, as [`font_files`] finds them but
 /// with no link followed, the folder's own included: a document's folder
 /// lends only fonts it holds, as one link could lead anywhere, and many to
 /// one large font would have it read again and again.
-fn own_fonts(root: &Path) -> Vec<PathBuf> {
-    let dir = root.join("fonts");
-    let mut out = Vec::new();
-    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
-        walk(&dir, 0, false, &mut out);
+fn own_fonts(root: &Path) -> Vec<Font> {
+    match Dir::open(root).and_then(|r| r.dir("fonts".as_ref())) {
+        Ok(fonts) => walk(root.join("fonts"), fonts, false),
+        Err(_) => Vec::new(),
     }
-    out
 }
 
 /// The TrueType and OpenType fonts and collections in `dir` and the
 /// folders in it, in order. Links to fonts are kept, as macOS installs
 /// some, but no linked folder is walked: a few links to a folder holding
 /// them would have the walk read it more times than it could.
-fn font_files(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    walk(dir, 0, true, &mut out);
-    out
+fn font_files(dir: &Path) -> Vec<Font> {
+    Dir::open(dir).map(|d| walk(dir.to_path_buf(), d, true)).unwrap_or_default()
 }
 
-/// The fonts in `dir` and the folders in it, as [`font_files`] finds them;
-/// links to fonts only if `links`.
-fn walk(dir: &Path, depth: usize, links: bool, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut entries: Vec<(PathBuf, std::fs::FileType)> =
-        entries.filter_map(Result::ok).filter_map(|e| Some((e.path(), e.file_type().ok()?))).collect();
-    entries.sort_by(|(p, _), (q, _)| p.cmp(q));
-    for (path, kind) in entries {
-        if kind.is_dir() {
-            if depth < 6 {
-                walk(&path, depth + 1, links, out);
-            }
-        } else if (links || !kind.is_symlink())
-            && path
+/// The fonts in `dir`, at `path`, and the folders in it, six deep at most,
+/// in the order of their paths; links to fonts only if `links`.
+fn walk(path: PathBuf, dir: Dir, links: bool) -> Vec<Font> {
+    let mut found = Vec::new();
+    dir.walk(6, &mut |folder, _, listed| {
+        let mut folders = Vec::new();
+        for (name, kind) in listed {
+            let font = Path::new(&name)
                 .extension()
-                .is_some_and(|e| matches!(e.to_ascii_lowercase().to_str(), Some("ttf" | "otf" | "ttc" | "otc")))
-        {
-            out.push(path);
+                .is_some_and(|e| matches!(e.to_ascii_lowercase().to_str(), Some("ttf" | "otf" | "ttc" | "otc")));
+            match kind {
+                Kind::Dir => folders.push(name),
+                Kind::File if font => found.push(folder.join(name)),
+                Kind::Link if font && links => found.push(folder.join(name)),
+                _ => {}
+            }
         }
-    }
+        ControlFlow::Continue(folders)
+    });
+    // In the order of their paths, as a walk into each folder in turn,
+    // names sorted, would find them.
+    found.sort();
+    let under = Rc::new((path, dir));
+    found.into_iter().map(|rel| Font { under: under.clone(), rel, follow: links }).collect()
 }
 
 /// Where this system keeps the fonts installed: the user's, then everyone's.
@@ -130,6 +139,12 @@ fn installed_dirs() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where `font` was found.
+    #[cfg(unix)]
+    fn path(font: &Font) -> PathBuf {
+        font.under.0.join(&font.rel)
+    }
 
     #[test]
     fn finds_a_family_in_the_documents_fonts_folder_first() {
@@ -158,6 +173,20 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_font_that_is_a_fifo_is_not_waited_on() {
+        use crate::beneath::tests::{mkfifo, temp_dir, within};
+        let fonts = temp_dir("fonts-fifo");
+        mkfifo(&fonts.join("A.ttf"));
+        std::os::unix::fs::symlink("A.ttf", fonts.join("B.ttf")).unwrap();
+        std::fs::write(fonts.join("C.ttf"), b"x").unwrap();
+        let fifo = fonts.join("A.ttf");
+        let read = within(&fifo, move || read(font_files(&fonts)).map(|f| f.len()).collect::<Vec<_>>());
+        assert_eq!(read, [1]);
+        std::fs::remove_dir_all(fifo.parent().unwrap()).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn walks_into_no_linked_folders() {
         let fonts = std::env::temp_dir().join(format!("rinee-fonts-loops-{}", std::process::id()));
         std::fs::create_dir_all(&fonts).unwrap();
@@ -166,7 +195,7 @@ mod tests {
         for n in 0..3 {
             std::os::unix::fs::symlink(".", fonts.join(format!("loop{n}"))).unwrap();
         }
-        assert_eq!(font_files(&fonts), [fonts.join("Mono.ttf")]);
+        assert_eq!(font_files(&fonts).iter().map(path).collect::<Vec<_>>(), [fonts.join("Mono.ttf")]);
         std::fs::remove_dir_all(fonts).ok();
     }
 
@@ -183,11 +212,12 @@ mod tests {
         for n in 0..3 {
             symlink(elsewhere.join("Large.ttf"), fonts.join(format!("Copy{n}.ttf"))).unwrap();
         }
-        assert_eq!(own_fonts(&root.join("doc")), [fonts.join("Own.ttf")]);
+        let own = |root: &Path| own_fonts(root).iter().map(path).collect::<Vec<_>>();
+        assert_eq!(own(&root.join("doc")), [fonts.join("Own.ttf")]);
         // Nor a fonts folder that is a link.
         std::fs::create_dir_all(root.join("other")).unwrap();
         symlink(&elsewhere, root.join("other/fonts")).unwrap();
-        assert_eq!(own_fonts(&root.join("other")), Vec::<PathBuf>::new());
+        assert_eq!(own(&root.join("other")), Vec::<PathBuf>::new());
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -199,7 +229,7 @@ mod tests {
         // Its size set, not written.
         std::fs::File::create(&large).unwrap().set_len(MAX_FONT_BYTES + 1).unwrap();
         std::fs::write(&small, b"x").unwrap();
-        assert_eq!(read([large, small]).map(|f| f.len()).collect::<Vec<_>>(), [1]);
+        assert_eq!(read(font_files(&dir)).map(|f| f.len()).collect::<Vec<_>>(), [1]);
         std::fs::remove_dir_all(dir).ok();
     }
 

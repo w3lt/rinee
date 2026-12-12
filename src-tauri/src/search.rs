@@ -1,6 +1,7 @@
 //! Find in Folder: the lines of the documents under a folder that hold
 //! some text.
 
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use serde::Serialize;
@@ -34,11 +35,13 @@ pub fn search(dir: &Path, query: &str) -> Vec<Hit> {
     }
     let q = query.to_lowercase();
     let mut hits = Vec::new();
-    for path in files::documents_under(dir, 5000) {
-        if path.metadata().map_or(true, |m| m.len() > LARGEST) {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+    files::each_file_under(dir, 5000, &|ext| ext == "rin", &mut |path, folder, name| {
+        // Opened from its folder, never by its path, and read no further
+        // than the largest searched.
+        let read = folder.file(name, false).and_then(|f| files::read_at_most(f, LARGEST));
+        let Some(text) = read.ok().flatten().and_then(|b| String::from_utf8(b).ok()) else {
+            return ControlFlow::Continue(());
+        };
         let found = text.lines().enumerate().filter_map(|(i, line)| {
             let at = line.to_lowercase().find(&q)?;
             Some(Hit { path: path.to_string_lossy().into_owned(), line: i + 1, text: around(line, at) })
@@ -46,10 +49,11 @@ pub fn search(dir: &Path, query: &str) -> Vec<Hit> {
         for hit in found.take(MOST_IN_ONE) {
             hits.push(hit);
             if hits.len() == MOST {
-                return hits;
+                return ControlFlow::Break(());
             }
         }
-    }
+        ControlFlow::Continue(())
+    });
     hits
 }
 
@@ -97,6 +101,23 @@ mod tests {
         assert_eq!(found, want.map(|(p, l, t)| (p.to_owned(), l, t.to_owned())));
         assert!(search(&d, "  ").is_empty());
         std::fs::remove_dir_all(d).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_no_fifo_and_no_document_out_of_the_folder() {
+        use crate::beneath::tests::{mkfifo, temp_dir, within};
+        let (d, outside) = (temp_dir("search-odd"), temp_dir("search-odd-outside"));
+        std::fs::write(d.join("a.rin"), "budget inside").unwrap();
+        std::fs::write(outside.join("private.rin"), "budget outside").unwrap();
+        std::os::unix::fs::symlink(outside.join("private.rin"), d.join("peek.rin")).unwrap();
+        std::os::unix::fs::symlink(&outside, d.join("shared")).unwrap();
+        mkfifo(&d.join("pipe.rin"));
+        let fifo = d.join("pipe.rin");
+        let found = within(&fifo, move || search(&d, "budget"));
+        assert_eq!(found.iter().map(|h| h.text.as_str()).collect::<Vec<_>>(), ["budget inside"]);
+        std::fs::remove_dir_all(fifo.parent().unwrap()).ok();
+        std::fs::remove_dir_all(outside).ok();
     }
 
     #[test]

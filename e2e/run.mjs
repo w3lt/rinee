@@ -355,14 +355,15 @@ try {
   await test("enter numbers items", "1. a|", async () => { await key("Enter"); await type("b"); }, "1. a\n2. b|");
   await test("shift+enter breaks a line", "a|", () => key("Enter", { shift: true }), "a\\\n|");
   await test("shift+enter in a table cell does nothing", "| a |\n|---|\n| x‸ |", () => key("Enter", { shift: true }), "| a |\n|---|\n| x‸ |");
-  await test("enter in code", "```\nx|\n```", async () => { await key("Enter"); await type("y"); }, "```\nx\ny|\n```");
-  await test("enter closes a formula typed", "|", async () => { await type("$$\nx"); }, "$$\nx|\n$$");
-  await test("enter closes a callout typed", "|", async () => { await type("::: note\nx"); }, "::: note\nx|\n:::");
-  await test("shift+enter after an opener closes nothing", "$$|", () => key("Enter", { shift: true }), "$$\n|");
+  await test("enter in code", "@code()\nx|\n@end(code)", async () => { await key("Enter"); await type("y"); }, "@code()\nx\ny|\n@end(code)");
+  await test("enter closes a formula typed", "|", async () => { await type("@math()\nx"); }, "@math()\nx|\n@end(math)");
+  await test("enter closes a callout typed", "|", async () => { await type("@callout(note)\nx"); }, "@callout(note)\nx|\n@end(callout)");
+  await test("enter closes a code block typed", "|", async () => { await type("@code(py\nx"); }, "@code(py)\nx|\n@end(code)");
+  await test("shift+enter after an opener closes nothing", "@math()|", () => key("Enter", { shift: true }), "@math()\n|");
   {
     const input = (inputType) => evaluate(`document.querySelector(".editor").dispatchEvent(new InputEvent("beforeinput", { inputType: "${inputType}", bubbles: true, cancelable: true }))`);
-    await test("a new paragraph after an opener closes it", "$$|", () => input("insertParagraph"), "$$\n|\n$$");
-    await test("a line break after an opener closes nothing", "$$|", () => input("insertLineBreak"), "$$\n|");
+    await test("a new paragraph after an opener closes it", "@math()|", () => input("insertParagraph"), "@math()\n|\n@end(math)");
+    await test("a line break after an opener closes nothing", "@math()|", () => input("insertLineBreak"), "@math()\n|");
   }
 
   console.log("lists");
@@ -395,7 +396,8 @@ try {
   await test("types in heading", "# Ti|", () => type("tle"), "# Title|");
   await test("types after math", "$x$|", () => type(" y"), "$x$ y|");
   await test("types in table source", "| a |\n|---|\n| 1‸ |", () => type("2"), "| a |\n|---|\n| 12‸ |");
-  await test("types in callout", "::: note\nab|\n:::", () => type("c"), "::: note\nabc|\n:::");
+  await test("types in callout", "@callout(note)\nab|\n@end(callout)", () => type("c"), "@callout(note)\nabc|\n@end(callout)");
+  await test("types in a callout's title", "@callout(note)\n@title(T|)\nab\n@end(callout)", () => type("i"), "@callout(note)\n@title(Ti|)\nab\n@end(callout)");
   await test("tab walks table cells and adds a row", "| a‸ | b |\n|---|---|\n| 1 | 2 |", async () => {
     await key("Tab");
     await type("B");
@@ -423,10 +425,31 @@ try {
   await test("pasted formatting pastes as its text", "Notes\n\n‸", async () => {
     await pasteHtml("<h2>Plan</h2><p>Ship <b>today</b>.</p>", "Plan\nShip today.");
   }, "Notes\n\nPlan\nShip today.‸");
-  const cmdClick = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent("click", { metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }))`);
+  // A real ⌘-click (Ctrl elsewhere), held a moment, on the middle of the
+  // element matching `sel`.
+  const cmdClick = async (sel) => {
+    const [x, y] = await evaluate(`(() => { const r = document.querySelector(${literal(sel)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    const modifiers = process.platform === "darwin" ? 4 : 2;
+    const mouse = (type, buttons) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1, modifiers });
+    await mouse("mousePressed", 1);
+    await sleep(30);
+    await mouse("mouseReleased", 0);
+  };
   await test("cmd-clicking a #link goes to its heading", "See [the plan](#next-steps).\n\n# Intro\n\n## Next steps\n\nDo it.‸", async () => {
     await cmdClick('[data-href="#next-steps"]');
   }, "See [the plan](#next-steps).\n\n# Intro\n\n## ‸Next steps\n\nDo it.");
+  // Text after the heading too, so the view can take it to the top.
+  const far = "See [it](#far).\n\n" + "p\n\n".repeat(60) + "# Far\n\n" + "q\n\n".repeat(60) + "End";
+  await test("cmd-clicking a #link scrolls its heading near the top", far + "‸", async () => {
+    await evaluate("document.querySelector('.editor').parentElement.scrollTop = 0");
+    await cmdClick('[data-href="#far"]');
+    await sleep(50);
+    const top = await evaluate(`(() => {
+      const h = [...document.querySelectorAll('.editor .b')].find(b => b.textContent.includes('Far'));
+      return h.getBoundingClientRect().top - document.querySelector('.editor').parentElement.getBoundingClientRect().top;
+    })()`);
+    if (!(top >= 0 && top <= 48)) throw new Error(`heading at ${top}px from the top`);
+  }, far.replace("# Far", "# ‸Far"));
   await test("a #link to no heading goes nowhere", "See [x](#nowhere).\n\nEnd‸", async () => {
     await cmdClick('[data-href="#nowhere"]');
   }, "See [x](#nowhere).\n\nEnd‸");
@@ -480,14 +503,14 @@ try {
     results.push(ok);
     console.log(ok ? "  ok  outside the app, formulas show as source, not as errors" : `FAIL  math flagged without a backend (${flagged})`);
   }
-  await test("types across highlighted code", "```js\nlet a| = \"s\";\n```", async () => {
+  await test("types across highlighted code", "@code(js)\nlet a| = \"s\";\n@end(code)", async () => {
     await type("b");
     for (let i = 0; i < 3; i++) await key("ArrowRight");
     await type("t");
     for (let i = 0; i < 2; i++) await key("ArrowRight");
     await type("!");
     if ((await evaluate("document.querySelectorAll('.tk-kw, .tk-str').length")) !== 2) throw new Error("not highlighted");
-  }, "```js\nlet ab = t\"s!|\";\n```");
+  }, "@code(js)\nlet ab = t\"s!|\";\n@end(code)");
 
   const expectEq = async (expr, want) => {
     const got = await evaluate(expr);
@@ -523,14 +546,14 @@ try {
     await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 1);
   }, "# A {#sec-a}\n\nSee @ref(sec-a|).");
 
-  await test("blocks are numbered like the PDF", "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$\nx\n$$ {#e}\n\nend‸", async () => {
+  await test("blocks are numbered like the PDF", "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n@math() {#e}\nx\n@end(math)\n\nend‸", async () => {
     const before = (sel) => `getComputedStyle(document.querySelector(${JSON.stringify(sel)}), '::before').content`;
     await expectEq(before(".h2"), '"1.1"');
     await expectEq(before(".caption"), '"Table 1: "');
     await expectEq("getComputedStyle(document.querySelector('.mathblock'), '::after').content", '"(1)"');
-  }, "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n$$\nx\n$$ {#e}\n\nend‸");
+  }, "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n@math() {#e}\nx\n@end(math)\n\nend‸");
 
-  const refDoc = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n$$\nx\n$$ {#eq-t}\n\nSee ";
+  const refDoc = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n@math() {#eq-t}\nx\n@end(math)\n\nSee ";
   await test("typing @ref( suggests labels, Enter takes one", refDoc + "‸", async () => {
     await type("@ref(t");
     await sleep(80);
@@ -620,16 +643,25 @@ try {
     await expectEq("document.querySelectorAll('.completion').length", 0);
   }, linkDoc + "[the plan](#next-steps‸)");
 
-  await test("a code fence suggests languages; a known one lets Enter start the code", "Code:\n\n‸", async () => {
-    await type("```merm");
+  await test("@code( suggests languages; one taken lets Enter start the code", "Code:\n\n‸", async () => {
+    await type("@code(merm");
     await sleep(30);
     await expectEq("document.querySelector('.completion li')?.textContent", "mermaidMermaid");
     await key("Enter");
     await key("Enter");
-    await type("```py");
+    await type("@code(py");
     await sleep(30);
     await expectEq("document.querySelectorAll('.completion').length", 0);
-  }, "Code:\n\n```mermaid\n```py‸\n```");
+  }, "Code:\n\n@code(mermaid)\n@code(py‸)\n@end(code)");
+
+  await test("a language taken in a closed code block, Enter goes on in its code", "@code(ru‸)\nx\n@end(code)", async () => {
+    await type("s");
+    await sleep(30);
+    await expectEq("document.querySelector('.completion li')?.textContent", "rustRust");
+    await key("Enter");
+    await key("Enter");
+    await type("y");
+  }, "@code(rust)\ny‸\nx\n@end(code)");
 
   await test("typing :shortcode suggests emoji, Enter takes one", "Done ‸", async () => {
     await type(":tad");
@@ -780,7 +812,7 @@ try {
       Array.from({ length: n }, (_, k) => kinds[(n - 1 - k) % kinds.length][1]).join(""),
     ];
     // Callouts: the only blocks that nest.
-    const blocks = (n, c) => "::: note\n".repeat(n) + c + "\n" + ":::\n".repeat(n);
+    const blocks = (n, c) => "@callout(note)\n".repeat(n) + c + "\n" + "@end(callout)\n".repeat(n);
     const styles = (n, c) => {
       const [open, close] = turn(n, [["{red}", "{/}"], ["*", "*"], ["~~", "~~"], ["==", "=="]]);
       return open + c + close;
@@ -821,7 +853,7 @@ try {
     const deepest =
       `@source(deep, type=book, title=@format(${styles(MAX, "Title")}), year=2020)\n\n` +
       blocks(MAX, styles(MAX, `$${formula(MAX)}$ @cite(deep)[^n0]`)) +
-      `\n\n$$\n${formula(MAX)}\n$$\n\n@references()\n\n${chain}`;
+      `\n\n@math()\n${formula(MAX)}\n@end(math)\n\n@references()\n\n${chain}`;
     await test("a document nested as deep as Rin allows has no errors", deepest + "‸", () => typed(false), deepest + "y‸");
 
     for (const n of [MAX + 1, 10000]) {
@@ -829,7 +861,7 @@ try {
         blocks: blocks(n, "x"),
         styles: styles(n, "x"),
         "inline formulas": `$${formula(n)}$`,
-        "display formulas": `$$\n${formula(n)}\n$$`,
+        "display formulas": `@math()\n${formula(n)}\n@end(math)`,
         "source fields": `@source(a, type=book, title="A", note=${values(n)})\n\n@references()\n\nx @cite(a)`,
         citations: `@source(a, type=book, title="A")\n\n@references()\n\nx @cite(a, page=${values(n)})`,
         "every kind at once": blocks(n, styles(n, `$${formula(n)}$`)),
@@ -985,6 +1017,25 @@ try {
         if (cmd === "export_pdf") return exported(__args[cmd], []);
         // The request's frame holds the formula's source as it is.
         if (cmd === "render_math") return new TextDecoder().decode(args).includes("drawn") ? '<svg class="drawn"></svg>' : null;
+        // A chart or plot request ends in its source; errors are at places in it.
+        if (cmd === "render_chart") {
+          const text = new TextDecoder().decode(args);
+          const source = text.slice(text.search(/@(chart|plot)\\(/));
+          // A test can hold a plot's drawing, as long sampling would.
+          if (source.startsWith("@plot(")) await window.__plotHeld;
+          // A plot whose g has no real value, as sampling would find.
+          const g = source.indexOf("g(x) = @sqrt(-1");
+          if (source.startsWith("@plot(") && g >= 0) {
+            const warnings = [{ start: g, end: g + 1, message: "no sampled x between -1 and 1 gives \\u0060g\\u0060 a real value", help: null }];
+            return { svg: '<svg class="chart-drawn" viewBox="0 0 100 60" width="50%"></svg>', errors: [], warnings };
+          }
+          if (window.__chartBroken) return { svg: null, errors: [{ start: 0, end: 6, message: "s.csv has no column v", help: null }] };
+          const at = source.indexOf('"missing.csv"');
+          if (at >= 0) return { svg: null, errors: [{ start: at, end: at + 13, message: "can't read the file \\u0060missing.csv\\u0060", help: null }] };
+          // A test can ask for drawings of 40 MiB, two past the budget.
+          const filler = window.__chartHuge ? "<!--" + "x".repeat(40 * 1024 * 1024) + "-->" : "";
+          return { svg: '<svg class="chart-drawn" data-n="' + (window.__chartData ?? 1) + '" viewBox="0 0 100 60" width="50%">' + filler + '</svg>', errors: [] };
+        }
         if (cmd === "print_pdf") {
           // A test can hold the answer, as a slow print would.
           await window.__printHeld;
@@ -992,6 +1043,7 @@ try {
         }
         if (cmd === "documents_under") return window.__under ?? [];
         if (cmd === "images_under") return window.__images ?? [];
+        if (cmd === "data_under") return window.__data ?? [];
         if (cmd === "search_folder") return window.__hits ?? [];
         if (cmd === "create_document") return args.dir + "/Untitled.rin";
         if (cmd === "rename_document" || cmd === "rename_file") {
@@ -1172,21 +1224,28 @@ try {
     })()`);
     if (!ok) throw new Error(`out of view: ${find}`);
   };
-  // A real press and release at the viewport point `at(r)` gives for the
-  // rect `r` of the `i`th element matching `sel`, once it is shown;
-  // returns the point.
-  const clickIn = async (sel, { i = 0, at = (r) => [r.left + r.width / 2, r.top + r.height / 2], modifiers = 0 } = {}) => {
+  // The viewport point `at(r)` gives for the rect `r` of the `i`th element
+  // matching `sel`, once it is shown.
+  const pointIn = async (sel, { i = 0, at = (r) => [r.left + r.width / 2, r.top + r.height / 2] } = {}) => {
     const find = await shown(sel, i);
     const r = await evaluate(`(() => { const r = ${find}.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; })()`);
-    const [x, y] = at(r);
-    const mouse = (type, buttons) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1, modifiers });
-    // Held a moment, as a hand does: what the press did is seen before the release.
-    await mouse("mousePressed", 1);
-    await sleep(30);
-    await mouse("mouseReleased", 0);
-    await sleep(50);
-    return [x, y];
+    return at(r);
   };
+  // A press (`mousePressed`) or release (`mouseReleased`) at the viewport
+  // point `[x, y]`.
+  const mouseAt = (type, [x, y], { clickCount = 1, modifiers = 0 } = {}) =>
+    send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount, modifiers });
+  // A real press and release at the point `pointIn` gives; returns it.
+  const clickIn = async (sel, { i, at, modifiers = 0, clickCount = 1 } = {}) => {
+    const p = await pointIn(sel, { i, at });
+    // Held a moment, as a hand does: what the press did is seen before the release.
+    await mouseAt("mousePressed", p, { modifiers, clickCount });
+    await sleep(30);
+    await mouseAt("mouseReleased", p, { modifiers, clickCount });
+    await sleep(50);
+    return p;
+  };
+  const cmd = process.platform === "darwin" ? 4 : 2;
   const selection = "Array.from(wasmBindings.rinee_selection()).join()";
   await test("clicking a formula edits it, before its closing $", "Ở đây $drawn$ và 😀.‸", async () => {
     await clickIn(".w.math");
@@ -1199,10 +1258,10 @@ try {
     await evaluate("wasmBindings.rinee_select(11, 11)");
     await clickIn(".w.math", { at: (r) => [r.right - 1, r.bottom - 1] });
   }, "$drawn‸$ end");
-  await test("clicking a displayed formula edits the end of its last line", "Intro\n\n$$\ndrawn +\n  ∑ α\n$$\n\nEnd‸", async () => {
+  await test("clicking a displayed formula edits the end of its last line", "Intro\n\n@math()\ndrawn +\n  ∑ α\n@end(math)\n\nEnd‸", async () => {
     await clickIn(".w.math.display");
     await type("!");
-  }, "Intro\n\n$$\ndrawn +\n  ∑ α!‸\n$$\n\nEnd");
+  }, "Intro\n\n@math()\ndrawn +\n  ∑ α!‸\n@end(math)\n\nEnd");
   await test("clicking a labeled figure edits its source, before its closing delimiter", "@img(\"shown.png\", width=\"50%\") {#a}\n\nEnd‸", async () => {
     await clickIn(".w.img img");
     await expectEq("document.querySelectorAll('.w.img').length", 0);
@@ -1227,6 +1286,121 @@ try {
     await expectEq(width, 59);
   }, "---\nfontsize: 22pt\n---\n@img(\"shown.png\", width=\"2em\")\n\nEnd‸");
   await test("clicking a figure edits its source", "@img(\"shown.png\", caption=\"Ảnh\")\n\nEnd‸", () => clickIn(".w.img img"), "@img(\"shown.png\", caption=\"Ảnh\"‸)\n\nEnd");
+  const chart = "@chart(\"s.csv\", x=\"m\", caption=\"Sales\") {#fig-s}\n@bar(\"v\")\n@end(chart)";
+  await test("a chart is drawn away from the caret, numbered as a figure", `@img("shown.png")\n\n${chart}\n\nSee @ref(fig-s).‸`, async () => {
+    await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 1);
+    await expectEq("document.querySelector('.w.chart .caption').textContent", "Figure 2: Sales");
+    await expectEq("document.querySelector('.ref[data-ref]').dataset.ref", "Figure 2");
+  }, `@img("shown.png")\n\n${chart}\n\nSee @ref(fig-s).‸`);
+  await test("clicking a chart edits its source, before its closer's parenthesis", `${chart}\n\nEnd‸`, async () => {
+    await clickIn(".w.chart svg");
+    await expectEq("document.querySelectorAll('.w.chart').length", 0);
+  }, `${chart.slice(0, -1)}‸)\n\nEnd`);
+  const plot = "@plot(xmin=-1, xmax=1, caption=\"Lines\") {#fig-p}\nf(x) = x\n@end(plot)";
+  await test("a plot is drawn away from the caret, numbered as a figure", `@img("shown.png")\n\n${plot}\n\nSee @ref(fig-p).‸`, async () => {
+    await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 1);
+    await expectEq("document.querySelector('.w.chart .caption').textContent", "Figure 2: Lines");
+    await expectEq("document.querySelector('.ref[data-ref]').dataset.ref", "Figure 2");
+  }, `@img("shown.png")\n\n${plot}\n\nSee @ref(fig-p).‸`);
+  await test("clicking a plot edits its source, before its closer's parenthesis", `${plot}\n\nEnd‸`, async () => {
+    await clickIn(".w.chart svg");
+    await expectEq("document.querySelectorAll('.w.chart').length", 0);
+  }, `${plot.slice(0, -1)}‸)\n\nEnd`);
+  const nowhere = "@plot(xmin=-1, xmax=1)\nf(x) = x\ng(x) = @sqrt(-1 - x^2)\n@end(plot)";
+  await test("a plot's sampling warnings are counted, and it is drawn", `${nowhere}\n\nEnd‸`, async () => {
+    await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 1);
+    await expectEq("document.querySelector('.status-problems')?.textContent ?? 'none'", "1 warning");
+    await evaluate("document.querySelector('.status-problems').click()");
+    await sleep(30);
+    await expectEq("document.querySelector('.status-msg').textContent", "Line 3: no sampled x between -1 and 1 gives `g` a real value");
+  }, `${nowhere.slice(0, nowhere.indexOf("g(x)"))}|g|${nowhere.slice(nowhere.indexOf("g(x)") + 1)}\n\nEnd`);
+  const wrong = "@plot(xmin=-1, xmax=1, caption=\"Lines\")\nf(x) = y\n@end(plot)\n\nEnd‸";
+  await test("a plot with an error shows its source, saying why, and its caption under it", wrong, async () => {
+    await sleep(30);
+    await expectEq("document.querySelectorAll('.w.chart').length", 0);
+    await expectEq("document.querySelector('.chart-error')?.title.split(';')[0]", "`y` isn't defined");
+    await expectEq("getComputedStyle(document.querySelector('.b.plot'), '::after').content", '"Figure 1: Lines"');
+    await expectEq("getComputedStyle(document.querySelector('.b.plot .src')).textAlign", "left");
+  }, wrong);
+  await test("a chart whose file can't be read shows its source, saying why", "@chart(\"missing.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n\nEnd‸", async () => {
+    await sleep(50);
+    await expectEq("document.querySelectorAll('.w.chart').length", 0);
+    await expectEq("document.querySelector('.chart-error').title", "can't read the file `missing.csv`");
+  }, "@chart(\"missing.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n\nEnd‸");
+  await test("a chart is drawn again from its file when the window is back in front, shown meanwhile", `${chart}\n\nEnd‸`, async () => {
+    const asked = () => evaluate("__calls.filter(c => c === 'render_chart').length");
+    await expectEq("document.querySelector('.w.chart svg').dataset.n", "1");
+    const before = await asked();
+    await evaluate("window.__chartData = 2; window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await expectEq("document.querySelector('.w.chart svg').dataset.n", "2");
+    if ((await asked()) !== before + 1) throw new Error(`asked ${await asked() - before} times`);
+    await evaluate("window.__chartData = 1");
+  }, `${chart}\n\nEnd‸`);
+  await test("a plot isn't drawn again when the window is back in front, reading no file", `${chart}\n\n${plot}\n\nEnd‸`, async () => {
+    const asked = () => evaluate("__calls.filter(c => c === 'render_chart').length");
+    await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 2);
+    const before = await asked();
+    await evaluate("window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    if ((await asked()) !== before + 1) throw new Error(`asked ${await asked() - before} times`);
+    await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 2);
+  }, `${chart}\n\n${plot}\n\nEnd‸`);
+  const wider = plot.replace("xmax=1", "xmax=2");
+  await test("a plot on its way isn't asked for again when the window is back in front", `${plot}\n\nEnd‸`, async () => {
+    const asked = () => evaluate("__calls.filter(c => c === 'render_chart').length");
+    await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 1);
+    await evaluate("window.__plotHeld = new Promise(r => window.__letPlotGo = r); undefined");
+    const before = await asked();
+    const at = plot.indexOf("xmax=1") + 5;
+    await evaluate(`document.querySelector('.editor').focus(); wasmBindings.rinee_select(${at}, ${at + 1})`);
+    await type("2");
+    await evaluate(`wasmBindings.rinee_select(${wider.length + 5}, ${wider.length + 5})`);
+    await sleep(80);
+    await evaluate("window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await evaluate("window.__letPlotGo(); window.__plotHeld = undefined");
+    await sleep(80);
+    if ((await asked()) !== before + 1) throw new Error(`asked ${await asked() - before} times`);
+    await expectEq("document.querySelectorAll('.w.chart svg.chart-drawn').length", 1);
+  }, `${wider}\n\nEnd‸`);
+  const onLetter = "---\npaper: letter\n---\n" + chart + "\n\nEnd";
+  await test("a chart is drawn again on the paper the front matter changes to", `---\npaper: a4\n---\n${chart}\n\nEnd‸`, async () => {
+    const asked = () => evaluate("__calls.filter(c => c === 'render_chart').length");
+    await expectEq("document.querySelectorAll('.w.chart svg').length", 1);
+    const before = await asked();
+    await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(11, 13)");
+    await type("letter");
+    await evaluate(`wasmBindings.rinee_select(${onLetter.length}, ${onLetter.length})`);
+    await sleep(80);
+    if ((await asked()) !== before + 1) throw new Error(`asked ${await asked() - before} times`);
+    await expectEq("document.querySelectorAll('.w.chart svg').length", 1);
+  }, onLetter + "‸");
+  await test("a chart's file's errors are counted until the file is fixed", `${chart}\n\nEnd‸`, async () => {
+    const problems = "document.querySelector('.status-problems')?.textContent ?? 'none'";
+    await expectEq("document.querySelectorAll('.w.chart svg').length", 1);
+    await evaluate("window.__chartBroken = true; window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await expectEq(problems, "1 error");
+    await expectEq("document.querySelectorAll('.chart-error').length", 1);
+    await evaluate("window.__chartBroken = false; window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await expectEq(problems, "none");
+    await expectEq("document.querySelectorAll('.w.chart svg').length", 1);
+  }, `${chart}\n\nEnd‸`);
+  const two = `${chart}\n\n@chart("s.csv", x="m", caption="Costs")\n@bar("v")\n@end(chart)\n\nEnd‸`;
+  await test("a chart past the drawings' budget shows as written, until drawn smaller", two, async () => {
+    const drawn = "document.querySelectorAll('.w.chart svg.chart-drawn').length";
+    await expectEq(drawn, 2);
+    await evaluate("window.__chartHuge = true; window.dispatchEvent(new Event('focus'))");
+    await sleep(300);
+    await evaluate("window.__chartHuge = false");
+    await expectEq(drawn, 1);
+    await expectEq("document.querySelectorAll('.w.chart').length", 1);
+    await evaluate("window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await expectEq(drawn, 2);
+  }, two);
   await test("of adjacent rendered elements, the one clicked is edited", "$drawn$\n@img(\"shown.png\")\n$drawn$‸", async () => {
     await clickIn(".w.img img");
     await expectEq(selection, "24,24");
@@ -1250,7 +1424,7 @@ try {
   }, "abc $drawn‸$ def");
   // Drawn at the bottom of the view, a formula whose source is much
   // taller: the caret at its end is scrolled to.
-  const tall = "p\n\n".repeat(30) + `$$\n${Array.from({ length: 40 }, (_, i) => "drawn" + i).join("\n")}\n$$\n\nEnd`;
+  const tall = "p\n\n".repeat(30) + `@math()\n${Array.from({ length: 40 }, (_, i) => "drawn" + i).join("\n")}\n@end(math)\n\nEnd`;
   await test("a formula clicked shows its source with the caret in view", tall + "‸", async () => {
     const find = await shown(".w.math.display");
     await evaluate(`(() => {
@@ -1276,17 +1450,17 @@ try {
     await sleep(50);
     await inView("document.querySelectorAll('.editor .b.blank')[1]");
   }, blanks.replace("\n\n\n\np", "\n\n‸\n\np") + "‸");
-  await test("double-clicking a formula edits it, selecting nothing", "Intro\n\n$$\ndrawn +\n  ∑ α\n$$\n\nEnd‸", async () => {
+  await test("double-clicking a formula edits it, selecting nothing", "Intro\n\n@math()\ndrawn +\n  ∑ α\n@end(math)\n\nEnd‸", async () => {
     const [x, y] = await clickIn(".w.math.display");
     const mouse = (type, buttons) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 2 });
     await mouse("mousePressed", 1);
     await sleep(30);
     await mouse("mouseReleased", 0);
     await sleep(50);
-  }, "Intro\n\n$$\ndrawn +\n  ∑ α‸\n$$\n\nEnd");
+  }, "Intro\n\n@math()\ndrawn +\n  ∑ α‸\n@end(math)\n\nEnd");
   // Only the press completing a double-click keeps the caret: a third
   // selects the source's line, as on any text.
-  await test("a triple-click on a formula is a triple-click on its source", "Intro\n\n$$\ndrawn\n$$\n\nEnd‸", async () => {
+  await test("a triple-click on a formula is a triple-click on its source", "Intro\n\n@math()\ndrawn\n@end(math)\n\nEnd‸", async () => {
     const [x] = await clickIn(".w.math.display");
     const at = await evaluate(`(() => { const r = document.querySelector('.b.mathblock').getBoundingClientRect(); return r.top + r.height / 2; })()`);
     const mouse = (type, buttons, clickCount) => send("Input.dispatchMouseEvent", { type, x, y: at, button: "left", buttons, clickCount });
@@ -1295,18 +1469,181 @@ try {
     await mouse("mousePressed", 1, 3);
     await mouse("mouseReleased", 0, 3);
     await sleep(50);
-  }, "Intro\n\n$$\n‸drawn\n‸$$\n\nEnd");
+  }, "Intro\n\n@math()\n‸drawn\n‸@end(math)\n\nEnd");
   await test("clicking a table edits its source, at its end", "| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd‸", () => clickIn(".w.table td"), "| a | b |\n|---|---|\n| 1 | 2 |‸\n\nEnd");
   await test("⌘-clicking a link in a table still opens it", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", async () => {
     await evaluate("__calls.length = 0");
     await clickIn(".w.table [data-href]", { modifiers: process.platform === "darwin" ? 4 : 2 });
     await expectEq(calls("open_url"), "open_url");
   }, "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸");
+  await test("a press on a formula released off it changes nothing", "$drawn$ and text‸", async () => {
+    await mouseAt("mousePressed", await pointIn(".w.math"));
+    await sleep(30);
+    await mouseAt("mouseReleased", await pointIn(".editor .b", { at: (r) => [r.right - 2, r.top + r.height / 2] }));
+    await sleep(50);
+    await expectEq("document.querySelectorAll('.w.math').length", 1);
+  }, "$drawn$ and text‸");
+  await test("a plain click on a link in a table edits the table", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", () => clickIn(".w.table [data-href]"), "| [x](https://x.org/a) |\n|---|\n| 1 |‸\n\nEnd");
+  await test("⌘-clicking a link opens it, leaving the caret", "See [x](https://x.org/a) now‸", async () => {
+    await evaluate("__calls.length = 0");
+    await clickIn("[data-href]", { modifiers: cmd });
+    await expectEq(calls("open_url"), "open_url");
+  }, "See [x](https://x.org/a) now‸");
+  await test("⌘-clicking a link to a heading goes to it", "# Plan {#plan}\n\nSee [p](#plan)‸", () => clickIn("[data-href='#plan']", { modifiers: cmd }), "# ‸Plan {#plan}\n\nSee [p](#plan)");
   await test("clicking text beside a formula still goes where it is clicked", "$drawn$ tail\n\nEnd‸", async () => {
     await shown(".w.math");
     await clickIn(".editor .b", { at: (r) => [r.right - 2, r.top + r.height / 2] });
     await expectEq("document.querySelectorAll('.w.math').length", 1);
   }, "$drawn$ tail‸\n\nEnd");
+
+  console.log("task boxes");
+  const boxes = "document.querySelectorAll('.w.lm.task').length";
+  // A press on the `i`th task box, then a release there; a count-`n`
+  // click as the `n`th of a multi-click.
+  const clickBox = (i = 0, clickCount = 1) => clickIn(".w.lm.task", { i, clickCount });
+  await test("clicking a task box checks it, leaving the caret", "- [ ] write\n\nEnd‸", async () => {
+    await clickBox();
+    await expectEq(boxes, 1);
+  }, "- [x] write\n\nEnd‸");
+  await test("clicking a checked box unchecks it", "- [x] write\n\nEnd‸", () => clickBox(), "- [ ] write\n\nEnd‸");
+  await test("clicking a task box keeps the caret in its own text", "- [ ] wr‸ite", () => clickBox(), "- [x] wr‸ite");
+  await test("clicking a task box keeps a selection elsewhere", "- [ ] a\n\n|some| text", () => clickBox(), "- [x] a\n\n|some| text");
+  await test("clicking a task box only toggles its own item", "- [ ] a\n- [ ] b\n\nEnd‸", () => clickBox(1), "- [ ] a\n- [x] b\n\nEnd‸");
+  const long = "- [ ] a\n\n" + "p\n\n".repeat(60) + "End";
+  await test("clicking a task box in an unfocused editor focuses it without scrolling", long + "‸", async () => {
+    await evaluate("document.querySelector('.editor').parentElement.scrollTop = 0; document.activeElement.blur()");
+    const top = () => evaluate("document.querySelector('.w.lm.task').getBoundingClientRect().top");
+    const before = await top();
+    await clickBox();
+    await expectEq("document.activeElement === document.querySelector('.editor')", true);
+    const after = await top();
+    if (Math.abs(after - before) > 1) throw new Error(`the box moved from ${before} to ${after}`);
+  }, long.replace("[ ]", "[x]") + "‸");
+  await test("a press on a task box released on its text changes nothing", "- [ ] write\n\nEnd‸", async () => {
+    await mouseAt("mousePressed", await pointIn(".w.lm.task"));
+    await sleep(30);
+    await mouseAt("mouseReleased", await pointIn(".li .nb"));
+    await sleep(50);
+  }, "- [ ] write\n\nEnd‸");
+  await test("text typed while a task box is pressed cancels the click", "- [ ] a\n\nb‸", async () => {
+    const p = await pointIn(".w.lm.task");
+    await mouseAt("mousePressed", p);
+    await send("Input.insertText", { text: "z" });
+    await sleep(30);
+    await mouseAt("mouseReleased", p);
+    await sleep(50);
+  }, "- [ ] a\n\nbz‸");
+  await test("composing while a task box is pressed cancels the click", "- [ ] a\n\nb‸", async () => {
+    const p = await pointIn(".w.lm.task");
+    await mouseAt("mousePressed", p);
+    await send("Input.imeSetComposition", { text: "a", selectionStart: 1, selectionEnd: 1 });
+    await sleep(20);
+    await mouseAt("mouseReleased", p);
+    await send("Input.insertText", { text: "a" });
+    await sleep(50);
+  }, "- [ ] a\n\nba‸");
+  await test("another button's release does not complete a task box click", "- [ ] a\n\nb‸", async () => {
+    const p = await pointIn(".w.lm.task");
+    const right = (type, buttons) => send("Input.dispatchMouseEvent", { type, x: p[0], y: p[1], button: "right", buttons, clickCount: 1 });
+    await right("mousePressed", 2);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: p[0], y: p[1], button: "left", buttons: 3, clickCount: 1 });
+    await sleep(30);
+    await right("mouseReleased", 1);
+    await sleep(30);
+    await expectEq("wasmBindings.rinee_text()", "- [ ] a\n\nb");
+    await mouseAt("mouseReleased", p);
+    await sleep(50);
+  }, "- [x] a\n\nb‸");
+  await test("a task box pressed while the caret moves still toggles", "- [ ] a\n\nb‸", async () => {
+    const p = await pointIn(".w.lm.task");
+    await mouseAt("mousePressed", p);
+    await evaluate("wasmBindings.rinee_select(9, 9)");
+    await sleep(30);
+    await mouseAt("mouseReleased", p);
+    await sleep(50);
+  }, "- [x] a\n\n‸b");
+  await test("double-clicking a task box toggles it once", "- [ ] a\n\nb‸", async () => {
+    await clickBox(0, 1);
+    await clickBox(0, 2);
+  }, "- [x] a\n\nb‸");
+  await test("triple-clicking a task box toggles it once", "- [ ] a\n\nb‸", async () => {
+    await clickBox(0, 1);
+    await clickBox(0, 2);
+    await clickBox(0, 3);
+  }, "- [x] a\n\nb‸");
+  await test("after a task box click, a double-click on a word selects it", "- [ ] a\n\nsome words‸", async () => {
+    await clickBox();
+    const word = (r) => [r.left + 5, r.top + r.height / 2];
+    await clickIn(".editor .b.p", { at: word, clickCount: 1 });
+    await clickIn(".editor .b.p", { at: word, clickCount: 2 });
+  }, "- [x] a\n\n|some| words");
+  await test("after a task box click and a key, a second press is the browser's", "- [ ] a\n\nsome words‸", async () => {
+    await clickBox();
+    await key("ArrowLeft");
+    await clickIn(".editor .b.p", { at: (r) => [r.left + 5, r.top + r.height / 2], clickCount: 2 });
+  }, "- [x] a\n\n|some| words");
+  await test("undoing a task box click puts back the box and the caret", "- [ ] a\n\nb‸", async () => {
+    await clickBox();
+    await evaluate(`__listeners["menu"][0]({ payload: "undo" })`);
+  }, "- [ ] a\n\nb‸");
+  await test("redoing a task box click checks it again, the caret kept", "- [ ] a\n\nb‸", async () => {
+    await clickBox();
+    await evaluate(`__listeners["menu"][0]({ payload: "undo" })`);
+    await evaluate(`__listeners["menu"][0]({ payload: "redo" })`);
+  }, "- [x] a\n\nb‸");
+  await test("shift-clicking a task box selects its marker", "- [ ] a\n\nb‸", () => clickIn(".w.lm.task", { modifiers: 8 }), "|- [ ] a\n\nb|");
+  // Home goes to the start of the item's content, after the box; one more
+  // step left enters the marker, which then shows as text.
+  await test("Home in a task item leaves the box, and left from there shows the marker", "- [ ] wr‸ite", async () => {
+    await key("Home");
+    await sleep(30);
+    await expectEq(boxes, 1);
+    await key("ArrowLeft");
+    await sleep(30);
+    await expectEq(boxes, 0);
+  }, "‸- [ ] write");
+  await test("the caret at the start of a task's text leaves the box drawn", "- [ ] ‸write", async () => {
+    await expectEq(boxes, 1);
+    await key("ArrowLeft");
+    await sleep(30);
+    await expectEq(boxes, 1);
+  }, "- [ ]‸ write");
+  await test("the marker is edited as text, checking the box by hand", "- [ ] write‸", async () => {
+    await evaluate("wasmBindings.rinee_select(3, 4)");
+    await sleep(30);
+    await expectEq(boxes, 0);
+    await type("x");
+  }, "- [x‸] write");
+
+  console.log("acting on what the caret is in");
+  await test("⌘Enter in a task item toggles it", "- [ ] wr‸ite", () => key("Enter", { cmd: true }), "- [x] wr‸ite");
+  await test("⌘Enter in a link to a heading goes to it", "# Plan {#plan}\n\nSee [p‸](#plan)", () => key("Enter", { cmd: true }), "# ‸Plan {#plan}\n\nSee [p](#plan)");
+  await test("⌘Enter in a web link opens it", "See [x‸](https://x.org/a)", async () => {
+    await evaluate("__calls.length = 0");
+    await key("Enter", { cmd: true });
+    await sleep(50);
+    await expectEq(calls("open_url"), "open_url");
+  }, "See [x‸](https://x.org/a)");
+  await test("⌘Enter in a link in a task item follows the link", "- [ ] see [x‸](https://x.org/a)", async () => {
+    await evaluate("__calls.length = 0");
+    await key("Enter", { cmd: true });
+    await sleep(50);
+    await expectEq(calls("open_url"), "open_url");
+  }, "- [ ] see [x‸](https://x.org/a)");
+  await test("a held ⌘Enter acts once", "- [ ] wr‸ite", async () => {
+    const modifiers = process.platform === "darwin" ? 4 : 2;
+    const enter = (type, autoRepeat) => send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers, autoRepeat });
+    await enter("keyDown", false);
+    await enter("keyDown", true);
+    await enter("keyUp", false);
+  }, "- [x] wr‸ite");
+  await test("⌘Enter elsewhere does nothing", "pla‸in", () => key("Enter", { cmd: true }), "pla‸in");
+  await test("⌘Enter with a suggestion open acts, taking no suggestion", "- [ ] done ‸", async () => {
+    await type(":tad");
+    await sleep(80);
+    await expectEq("document.querySelectorAll('.completion').length", 1);
+    await key("Enter", { cmd: true });
+  }, "- [x] done :tad‸");
 
   console.log("recovery");
   await test("unsaved work is copied for recovery after a pause", "draft|", async () => {
@@ -1620,11 +1957,11 @@ try {
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
     await type(" [");
   }, "See (x [|]");
-  await test("with bracket pairing off, Enter adds no closer", "$$|", async () => {
+  await test("with bracket pairing off, Enter adds no closer", "@math()|", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
     await key("Enter");
     await evaluate(`__listeners["menu"][0]({ payload: "toggle_pair_brackets" })`);
-  }, "$$\n|");
+  }, "@math()\n|");
 
   await test("Increase and Decrease Heading Level step a line along the heading ladder", "Plan|", async () => {
     await evaluate(`__listeners["menu"][0]({ payload: "heading_up" })`);
@@ -1691,6 +2028,22 @@ try {
     const ok = shown === "my shots/chart 1.png" && s.text === "A chart:\n\n@img(\"my shots/chart 1.png\")" && s.sel[0] === 37;
     results.push(ok);
     console.log(ok ? "  ok  an image's path suggests the pictures nearby" : `FAIL  image paths (${shown} | ${JSON.stringify(s)})`);
+  }
+
+  {
+    await reloadApp({ disk: "Sales:\n\n@chart" });
+    await openFile("/docs/notes/plan.rin");
+    await evaluate(`window.__images = ["/docs/notes/sales.png"]; window.__data = ["/docs/notes/data/sales 2026.csv"]`);
+    await evaluate("document.querySelector('.editor').focus(); wasmBindings.rinee_select(15, 15)");
+    await type("(\"sal");
+    await sleep(80);
+    const shown = await evaluate("[...document.querySelectorAll('.completion li .completion-label')].map(l => l.textContent).join(' / ')");
+    await key("Enter");
+    const s = await state();
+    await evaluate("window.__images = null; window.__data = null");
+    const ok = shown === "data/sales 2026.csv" && s.text === "Sales:\n\n@chart(\"data/sales 2026.csv\")" && s.sel[0] === 36;
+    results.push(ok);
+    console.log(ok ? "  ok  a chart's path suggests the CSV files nearby" : `FAIL  chart paths (${shown} | ${JSON.stringify(s)})`);
   }
 
   {
@@ -1815,7 +2168,7 @@ try {
   }
   {
     await reloadApp();
-    await load("```mermaid\nflowchart LR\n  A --> B\n```\n\nnext");
+    await load("@code(mermaid)\nflowchart LR\n  A --> B\n@end(code)\n\nnext");
     await sleep(150);
     const shown = await evaluate("document.querySelector('.editor .src.lang-mermaid')?.textContent");
     const ok = shown === "flowchart LR\n  A --> B";
@@ -2570,15 +2923,15 @@ try {
     // figure's container, scrolled the view up: #130.)
     await reloadApp();
     const paras = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
-    const doc = `${paras}\n\n::: note Problem\nOne.\n\n@img("shown.png", width="60%")\n\nTwo.\n:::`;
+    const doc = `${paras}\n\n@callout(note)\n@title(Problem)\nOne.\n\n@img("shown.png", width="60%")\n\nTwo.\n@end(callout)`;
     const scroller = "document.querySelector('.editor').parentElement";
-    await load(doc, Buffer.byteLength(doc) - "\n:::".length);
+    await load(doc, Buffer.byteLength(doc) - "\n@end(callout)".length);
     await sleep(100);
     await evaluate(`${scroller}.scrollTop = ${scroller}.scrollHeight`);
     const before = await evaluate(`${scroller}.scrollTop`);
     await type("x");
     const after = await evaluate(`${scroller}.scrollTop`);
-    const typed = (await state()).text.endsWith("Two.x\n:::");
+    const typed = (await state()).text.endsWith("Two.x\n@end(callout)");
     const ok = typed && before > 0 && after === before;
     results.push(ok);
     console.log(ok ? "  ok  typing at the end keeps the view where it is" : `FAIL  view kept at the end (typed ${typed}, scrollTop ${before} -> ${after})`);
@@ -2733,7 +3086,7 @@ try {
   }
 
   if (process.env.SCREENSHOT) {
-    const sample = `---\ntitle: Benchmark\n---\n# Summary\n\nOur add-in was {green}**fastest**{/} on 4 of 5 tasks (see @ref(tbl-speed)), with ==no corruption==.\n\n::: tip Recommendation\nShip it to the pilot group.\n:::\n\n| Tool | Word | Excel |\n|---|--:|--:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | 1.4s |\n: Task time {#tbl-speed}\n\nInline $x^2$ and code \`fn()\`, a [link](https://x.y).\n\n- [x] Word\n- [ ] Excel\n\n1. one\n2. two\n\n> A quote.\n\n\`\`\`rust\nfn main() {}\n\`\`\`\n\n---\n\nEnd.`;
+    const sample = `---\ntitle: Benchmark\n---\n# Summary\n\nOur add-in was {green}**fastest**{/} on 4 of 5 tasks (see @ref(tbl-speed)), with ==no corruption==.\n\n@callout(tip)\n@title(Recommendation)\nShip it to the pilot group.\n@end(callout)\n\n| Tool | Word | Excel |\n|---|--:|--:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | 1.4s |\n: Task time {#tbl-speed}\n\nInline $x^2$ and code \`fn()\`, a [link](https://x.y).\n\n- [x] Word\n- [ ] Excel\n\n1. one\n2. two\n\n> A quote.\n\n@code(rust)\nfn main() {}\n@end(code)\n\n---\n\nEnd.`;
     await load(sample, sample.indexOf("fastest") + 2);
     await sleep(200);
     const shot = await send("Page.captureScreenshot", { format: "png" });

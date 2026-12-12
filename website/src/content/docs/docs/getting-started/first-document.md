@@ -79,8 +79,8 @@ rinee shows the reference as “Table 1”, as it will read in the PDF. Typing
 
 ## 6. Write a formula
 
-Math goes between `$` signs in a line, or between `$$` lines for a formula
-of its own. Add a result section:
+Math goes between `$` signs in a line, or between `@math()` and
+`@end(math)` lines for a formula of its own. Add a result section:
 
 ```rin nocheck
 # Result

@@ -58,6 +58,74 @@ impl std::fmt::Debug for FaceFile {
     }
 }
 
+/// A data chart, its data read and checked. It is as wide as the page's
+/// column, and 3/5 as high, unless `width` or `height` says otherwise
+/// (one alone keeps its proportions); it is made smaller to fit the
+/// column and a page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chart {
+    pub plot: Plot,
+    pub width: Option<Length>,
+    pub height: Option<Length>,
+}
+
+/// What a chart draws.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Plot {
+    /// Bars and lines over categories along x, in a slot each, on one y
+    /// axis that includes 0. A legend lists the series if there are two or
+    /// more.
+    Cartesian { categories: Vec<String>, series: Vec<Series>, xlabel: Option<String>, ylabel: Option<String> },
+    /// A slice for each category whose value is above 0, clockwise from
+    /// twelve o'clock, and a legend listing every category. Values are
+    /// finite and not negative, and their sum is above 0.
+    Pie { categories: Vec<String>, values: Vec<f64> },
+    /// Curves over a numeric x axis running exactly from `x.0` to `x.1`,
+    /// and a y axis from `y.0` to `y.1`, or rounded out to ticks around it
+    /// if `fit_y`; neither made to include 0. Each range is finite, from
+    /// the lower end to the higher, at least 2¹² steps from one `f64` to
+    /// the next apart, so that its ticks are distinct; a plot with a range
+    /// that isn't is left empty. Curve n takes color n; a legend lists the
+    /// curves if there are two or more. What lies outside the plot is cut
+    /// off.
+    Functions {
+        x: (f64, f64),
+        y: (f64, f64),
+        fit_y: bool,
+        curves: Vec<Curve>,
+        xlabel: Option<String>,
+        ylabel: Option<String>,
+    },
+}
+
+/// A curve of a function plot: its runs of points, in data units, each
+/// joined by straight lines; a run of one point is a dot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Curve {
+    pub label: String,
+    pub runs: Vec<Vec<(f64, f64)>>,
+}
+
+/// A series of values, one for each category, or none where it is missing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Series {
+    pub mark: Mark,
+    pub label: String,
+    /// Its own color, or the next of the chart's sequence.
+    pub color: Option<[u8; 3]>,
+    pub values: Vec<Option<f64>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// The series' bars stand side by side with the other series' in
+    /// each slot.
+    Bar,
+    /// A line joins the series' points, at the middle of each slot; it
+    /// breaks where a value is missing, and a point alone is a dot.
+    Line,
+}
+
 /// A length on the page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Length {
@@ -92,6 +160,11 @@ pub enum Block {
         image: Option<Vec<u8>>,
         width: Option<Length>,
         height: Option<Length>,
+        caption: Vec<Inline>,
+    },
+    /// A data chart and its caption, drawn with vectors and text.
+    Chart {
+        chart: Chart,
         caption: Vec<Inline>,
     },
     Code(String),

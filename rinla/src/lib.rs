@@ -1,7 +1,9 @@
 //! rinla: Rin language assistance. [`complete`] says what may be written
 //! at a caret in an analyzed document: commands where they are valid, math
 //! names in formulas, a source's unused fields and its `type`s, a person's
-//! names, locators, labels, declared sources and anchors. It reads rinc's
+//! names, locators, labels, declared sources, anchors, an image's and a
+//! chart's keys, a chart's series and closer, and a callout's title and
+//! closer. It reads rinc's
 //! own tables and semantics, so it offers only what Rin accepts there.
 //!
 //! [`complete`] is a pure function of an [`Analysis`] and a caret: rinla
@@ -78,7 +80,7 @@ pub enum CaretError {
 ///
 /// - `Err`: `caret` isn't in the text.
 /// - `Ok(None)`: no place in Rin to complete; an editor may try its own
-///   (paths, emoji, a code fence's language).
+///   (paths, emoji, a code block's language).
 /// - `Ok(Some(c))`: a place in Rin, with what may be written there. With
 ///   no items, there is nothing to offer, and nothing else should be.
 pub fn complete(a: &Analysis, caret: usize) -> Result<Option<Completion>, CaretError> {

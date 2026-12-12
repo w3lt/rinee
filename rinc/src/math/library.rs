@@ -181,6 +181,7 @@ pub const NAMED: &[Entry] = entries![
     "Psi" "Ψ" Ordinary,
     "Omega" "Ω" Ordinary,
     // Other letters.
+    "e" "e" Ordinary,
     "aleph" "ℵ" Ordinary,
     "hbar" "ℏ" Ordinary,
     "ell" "ℓ" Ordinary,

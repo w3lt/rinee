@@ -21,9 +21,10 @@ Missing[^x].
 [^t2]: Row note.
 [^cap]: Caption note.
 
-::: tip Title[^title]
+@callout(tip)
+@title(Title[^title])
 Body[^body].
-:::
+@end(callout)
 
 [^title]: Title note.
 [^body]: Body note.

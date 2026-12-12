@@ -29,8 +29,8 @@ an image or a formula you click on shows the source to edit.
   `=` and `$` (twice for bold, strikethrough or highlight). Over a selection
   of several lines, it replaces the selection, as other characters do. Backspace in an empty pair
   removes both. **Enter** at the end of a line opening a code block, a formula
-  (`$$`) or a `::: kind` block that isn't closed adds its closing line,
-  with the caret on a line between. **Edit › Pair Brackets** turns this off.
+  (`@math()`) or a callout (`@callout(kind)`) that isn't closed adds its
+  closing line, with the caret on a line between. **Edit › Pair Brackets** turns this off.
 - Pasting inserts the clipboard's text as it is, without its formatting.
   Pasting a web address over selected text links the text.
 - Spelling is checked as you type, but not in code, math or front matter.
@@ -49,7 +49,7 @@ As you type, rinee suggests what can come next. **↑** and **↓** pick one, an
 | `[text](` | the documents in this one's folder and below |
 | `@img("` | the pictures in this one's folder and below |
 | `,` in an `@img(…)` | the image's `caption`, `width` and `height` not yet given |
-| ```` ``` ```` and a few letters | the languages rinee highlights |
+| `@code(` and a few letters | the languages rinee highlights |
 | `:` and a few letters, as in `:tada` | emoji, by their GitHub shortcode; Enter puts the emoji itself in the text |
 
 ## Selecting
@@ -78,4 +78,8 @@ back, as in other Mac apps.
 
 - **⌘-click** opens a link in your browser, or goes to the heading a `#`
   link names.
-- Clicking a task's box checks or unchecks it.
+- Clicking a task's box checks or unchecks it, leaving the caret where it
+  was. To edit the `[ ]` by hand, move the caret into it, from the start of
+  the line or with ← from the task's text.
+- **⌘Enter** does the same from the keyboard: it follows the link the caret
+  is in, or else checks or unchecks the task.

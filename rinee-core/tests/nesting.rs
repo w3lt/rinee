@@ -36,7 +36,7 @@ const MIB: usize = 1 << 20;
 
 /// Blocks `n` deep: callouts, the only blocks that nest.
 fn blocks(n: usize, content: &str) -> String {
-    format!("{}{content}\n{}", "::: note\n".repeat(n), ":::\n".repeat(n))
+    format!("{}{content}\n{}", "@callout(note)\n".repeat(n), "@end(callout)\n".repeat(n))
 }
 
 /// `content` in `n` styles: colors, emphasis, strike and highlight in turn.
@@ -75,7 +75,7 @@ fn edit(src: &str) -> Vec<rinee_core::Diagnostic> {
 fn deepest_allowed() -> String {
     let n = MAX_NESTING;
     format!(
-        "@source(deep, type=book, title=@format({}), year=2020)\n\n{}\n\n$$\n{}\n$$\n\n@references()\n\n[^n0]: A note.\n",
+        "@source(deep, type=book, title=@format({}), year=2020)\n\n{}\n\n@math()\n{}\n@end(math)\n\n@references()\n\n[^n0]: A note.\n",
         styles(n, "Title"),
         blocks(n, &styles(n, &format!("${}$ @cite(deep)[^n0]", formula(n)))),
         formula(n),
@@ -106,7 +106,7 @@ fn too_deep(n: usize) -> Vec<String> {
         blocks(n, "x"),
         styles(n, "x"),
         format!("${}$", formula(n)),
-        format!("$$\n{}\n$$", formula(n)),
+        format!("@math()\n{}\n@end(math)", formula(n)),
         format!("@source(a, type=book, title=\"A\", note={})\n\nx", values(n)),
         format!("@source(a, type=book, title=\"A\")\n\nx @cite(a, page={})", values(n)),
         blocks(n, &styles(n, &format!("${}$", formula(n)))),

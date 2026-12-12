@@ -8,11 +8,9 @@
 //! touches the selection. That is how syntax appears around the caret only.
 //!
 //! A few constructs are replaced by *widgets* while the caret is outside them
-//! (rendered math, images, tables). Widgets are `contenteditable=false` and
-//! carry `data-ws`/`data-we`: the source range they stand for, and `data-wc`:
-//! where in it the caret goes to edit it: just inside a formula's or an
-//! image's closing delimiter, at the end of a table's last row or of the
-//! reference list.
+//! (rendered math, images, tables, a task's box). Widgets are
+//! `contenteditable=false` and carry `data-ws`/`data-we`: the source range
+//! they stand for. What clicking one does is the element's (see `interact`).
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -46,6 +44,12 @@ pub trait Resources {
 
     /// The image at `path`, as an image writes it, if available.
     fn image(&self, _path: &str) -> Option<Image> {
+        None
+    }
+
+    /// The chart whose block's source is `source`, drawn as SVG as the PDF
+    /// draws it, if available.
+    fn chart(&self, _source: &str) -> Option<String> {
         None
     }
 
@@ -190,6 +194,14 @@ pub fn selection_key(piece: &Piece, sel: &Range<usize>) -> Option<(usize, usize)
     })
 }
 
+/// Whether a task's marker (`- [ ]`) shows as source, not as a box: when
+/// the selection touches it, but not when the caret is just after it, at
+/// the start of the item's content, which it edits. The line's start, or
+/// anywhere in the marker, shows it, to be edited as text.
+pub(crate) fn task_marker_revealed(marker: &Range<usize>, sel: &Range<usize>) -> bool {
+    sel.start < marker.end && sel.end >= marker.start
+}
+
 /// Renders the document for the editor, given the current selection.
 pub fn render(src: &str, doc: &Document, sel: Range<usize>, res: &dyn Resources) -> Vec<ViewBlock> {
     layout(src, doc)
@@ -235,7 +247,7 @@ struct Renderer<'a> {
 enum Gap {
     /// Syntax, hidden unless the parent is active; newlines stay visible.
     Marker,
-    /// Syntax including any newlines (whole fence lines).
+    /// Syntax including any newlines (whole delimiter lines).
     MarkerLines,
     /// Visible text (indentation, newlines).
     Plain,
@@ -309,14 +321,14 @@ impl Renderer<'_> {
         }
     }
 
-    /// Opens a widget standing for `span`, edited with the caret at `caret`.
-    fn widget_open(&mut self, tag: &str, class: &str, span: &Span, caret: usize) {
+    /// Opens a widget standing for `span`, with the attributes `attrs`
+    /// besides (each with a space before it).
+    fn widget_open(&mut self, tag: &str, class: &str, span: &Span, attrs: &str) {
         let _ = write!(
             self.out,
-            "<{tag} class=\"w {class}\" contenteditable=\"false\" data-ws=\"{}\" data-we=\"{}\" data-wc=\"{}\">",
+            "<{tag} class=\"w {class}\" contenteditable=\"false\" data-ws=\"{}\" data-we=\"{}\"{attrs}>",
             self.rel(span.start),
-            self.rel(span.end),
-            self.rel(caret)
+            self.rel(span.end)
         );
     }
 
@@ -381,12 +393,23 @@ impl Renderer<'_> {
             BlockKind::ThematicBreak => "hr".to_owned(),
             BlockKind::PageBreak => "pagebreak".to_owned(),
             BlockKind::Source(_) => "source".to_owned(),
+            BlockKind::Chart(_) => "chart".to_owned(),
+            BlockKind::Plot(_) => "plot".to_owned(),
             BlockKind::References => "references".to_owned(),
         };
         let num = self.res.number(b.span.start);
-        // A figure's image, when drawn, with its caption under it.
+        // A figure's image, when drawn, with its caption under it; a chart's
+        // drawing, when drawn and its source has nothing wrong.
         let image = match &b.kind {
             BlockKind::Figure(f) if !self.active(&b.span) => self.res.image(&f.path),
+            _ => None,
+        };
+        let chart = match &b.kind {
+            BlockKind::Chart(_) | BlockKind::Plot(_)
+                if !self.active(&b.span) && self.res.error_at(&b.span).is_none() =>
+            {
+                self.res.chart(&self.src[b.span.clone()])
+            }
             _ => None,
         };
         let extra = match (&b.kind, &num) {
@@ -394,14 +417,11 @@ impl Renderer<'_> {
                 format!(" data-num=\"{}\"", escape(n))
             }
             // Under its source, its number, then its caption, as plain text.
-            (BlockKind::Figure(f), _) if image.is_none() => {
-                let caption = f.caption.as_ref().map(|c| c.plain_text().trim().to_owned());
-                match (num.as_deref(), caption.as_deref()) {
-                    (Some(n), Some(c)) => format!(" data-cap=\"{}: {}\"", escape(n), escape(c)),
-                    (Some(only), None) | (None, Some(only)) => format!(" data-cap=\"{}\"", escape(only)),
-                    (None, None) => String::new(),
-                }
+            (BlockKind::Figure(Figure { caption, .. }), _) if image.is_none() => {
+                source_caption(caption, num.as_deref())
             }
+            (BlockKind::Chart(Chart { caption, .. }), _) if chart.is_none() => source_caption(caption, num.as_deref()),
+            (BlockKind::Plot(p), _) if chart.is_none() => source_caption(&p.caption, num.as_deref()),
             _ => String::new(),
         };
         // Code and math are not prose to spell-check.
@@ -409,6 +429,8 @@ impl Renderer<'_> {
             BlockKind::CodeBlock { .. }
             | BlockKind::MathBlock { .. }
             | BlockKind::Source(_)
+            | BlockKind::Chart(_)
+            | BlockKind::Plot(_)
             | BlockKind::References => " spellcheck=\"false\"",
             _ => "",
         };
@@ -418,6 +440,8 @@ impl Renderer<'_> {
                 self.inlines(inl, b.span.clone(), Gap::Marker);
             }
             BlockKind::Figure(f) => self.figure(f, &b.span, num.as_deref(), image),
+            BlockKind::Chart(c) => self.chart(c.caption.as_ref(), &b.span, num.as_deref(), chart),
+            BlockKind::Plot(p) => self.chart(p.caption.as_ref(), &b.span, num.as_deref(), chart),
             BlockKind::CodeBlock { code_span, lang, .. } => {
                 self.gap(b.span.start..code_span.start, Gap::MarkerLines);
                 let class = if lang.is_empty() { "src".to_owned() } else { format!("src lang-{}", attr_token(lang)) };
@@ -425,19 +449,23 @@ impl Renderer<'_> {
                 self.gap(code_span.end..b.span.end, Gap::MarkerLines);
             }
             BlockKind::MathBlock { math, content, formula, .. } => {
-                let svg = (!self.active(&b.span)).then(|| self.res.math_svg(math, formula, true)).flatten();
+                // Typeset away from the caret when nothing is wrong with its
+                // opener: an `@math(` left open holds no formula, and the text
+                // it runs over shows. What is wrong with the formula keeps it
+                // from being typeset.
+                let away = !self.active(&b.span);
+                let opener_error = away.then(|| self.res.error_at(&(b.span.start..content.start))).flatten();
+                let drawn = away && opener_error.is_none();
+                let svg = drawn.then(|| self.res.math_svg(math, formula, true)).flatten();
                 let formula = if content.is_empty() { b.span.clone() } else { content.clone() };
                 match svg {
                     Some(svg) => {
-                        // Before the closing `$$`: at the end of the formula's last
-                        // line, or, with none, at the `$$` that opens the closing
-                        // line.
-                        let caret = content.end;
-                        self.widget_open("span", "math display", &b.span, caret);
+                        self.widget_open("span", "math display", &b.span, "");
                         self.out.push_str(&svg);
                         self.out.push_str("</span>");
                     }
-                    None => match (!self.active(&b.span)).then(|| self.res.error_at(&formula)).flatten() {
+                    // What is wrong with its lines, or else with its opener.
+                    None => match away.then(|| self.res.error_at(&formula)).flatten().or(opener_error) {
                         Some(error) => {
                             let _ = write!(self.out, "<span class=\"math-error\" title=\"{}\">", escape(&error));
                             self.run(b.span.clone(), "src");
@@ -482,7 +510,7 @@ impl Renderer<'_> {
                 }
             }
             BlockKind::Container { kind, title, blocks, .. } => {
-                self.container(shown_kind(*kind), title, blocks, &b.span, num.as_deref())
+                self.container(shown_kind(*kind), title.as_ref(), blocks, &b.span, num.as_deref())
             }
             BlockKind::FootnoteDef { id, blocks } => {
                 let body_start = blocks.first().map_or(b.span.end, |f| f.span.start);
@@ -507,7 +535,7 @@ impl Renderer<'_> {
                 if self.active(&b.span) || entries.is_empty() {
                     self.run(b.span.clone(), "src");
                 } else {
-                    self.widget_open("span", "biblio", &b.span, b.span.end);
+                    self.widget_open("span", "biblio", &b.span, "");
                     for e in entries {
                         let text = self.text_html(&e.text);
                         let _ = write!(
@@ -542,30 +570,61 @@ impl Renderer<'_> {
             None if ordered => "lm num",
             None => "lm bullet",
         };
-        self.run(item.marker.clone(), class);
-        self.blocks(&item.blocks, item.marker.end..item.span.end, Gap::Plain);
+        let marker = &item.marker;
+        match item.task {
+            // A task's box, drawn, to be clicked, unless its marker shows.
+            Some(done) if !task_marker_revealed(marker, &self.sel) => {
+                self.widget_open("span", class, marker, &format!(" role=\"checkbox\" aria-checked=\"{done}\""));
+                self.out.push_str("</span>");
+            }
+            _ => self.run(marker.clone(), class),
+        }
+        self.blocks(&item.blocks, marker.end..item.span.end, Gap::Plain);
         self.out.push_str("</span>");
     }
 
-    /// A `:::` container: its head line, what it holds, its closing line.
-    fn container(&mut self, kind: ContainerKind, title: &[Inline], blocks: &[Block], span: &Span, num: Option<&str>) {
+    /// A callout: its head (its opener's line, and its title's), what it
+    /// holds, its closing line.
+    fn container(
+        &mut self,
+        kind: ContainerKind,
+        title: Option<&Title>,
+        blocks: &[Block],
+        span: &Span,
+        num: Option<&str>,
+    ) {
         let open_end = self.src[span.start..span.end].find('\n').map_or(span.end, |q| span.start + q);
-        // The closing `:::` line, with the newline before it.
+        // The closing `@end(callout)` line, with the newline before it.
         let close_start = self.src[span.start..span.end]
             .rfind('\n')
             .map(|p| span.start + p)
-            .filter(|&p| p >= open_end && self.src[p + 1..span.end].trim() == ":::")
+            .filter(|&p| p >= open_end && self.src[p + 1..span.end] == *"@end(callout)")
             .unwrap_or(span.end);
         let name = escape(num.unwrap_or(crate::locale::container_name(kind)));
         let _ = write!(
             self.out,
             "<span class=\"chead{}\" data-name=\"{name}\">",
-            if title.is_empty() { " untitled" } else { "" }
+            if title.is_none() { " untitled" } else { "" }
         );
-        self.inlines(title, span.start..open_end, Gap::Marker);
+        // The opener's lines (its arguments may take several), and the
+        // blank lines after them, are syntax; then comes the title's line.
+        let head_end = match title {
+            Some(title) => {
+                self.gap(span.start..title.span.start, Gap::MarkerLines);
+                self.inlines(&title.content, title.span.clone(), Gap::Marker);
+                title.span.end
+            }
+            None => {
+                // To the line break before the first block's line.
+                let first = blocks.first().map_or(close_start, |b| b.span.start).max(open_end);
+                let end = self.src[open_end..first].rfind('\n').map_or(open_end, |n| open_end + n);
+                self.gap(span.start..end, Gap::MarkerLines);
+                end
+            }
+        };
         self.out.push_str("</span>");
-        let body_end = blocks.last().map_or(open_end, |b| b.span.end).max(open_end).min(close_start);
-        self.blocks(blocks, open_end..body_end, Gap::Plain);
+        let body_end = blocks.last().map_or(head_end, |b| b.span.end).max(head_end).min(close_start);
+        self.blocks(blocks, head_end..body_end, Gap::Plain);
         self.gap(body_end..close_start, Gap::Plain);
         self.gap(close_start..span.end, Gap::MarkerLines);
     }
@@ -574,13 +633,12 @@ impl Renderer<'_> {
     /// drawn, if there is one; at it, or with no image to show, its source.
     fn figure(&mut self, f: &Figure, span: &Span, num: Option<&str>, image: Option<Image>) {
         if let Some(image) = image {
-            // Before the closing `)`, or the `}` of its label.
-            self.widget_open("span", "img", span, span.end - 1);
+            self.widget_open("span", "img", span, "");
             let style = figure_style(f, image.size, self.res.em());
             let style = if style.is_empty() { style } else { format!(" style=\"{style}\"") };
             let alt = f.caption.as_ref().map(Caption::plain_text).unwrap_or_default();
             let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{style}>", escape(&image.src), escape(&alt));
-            self.figure_caption(f, num);
+            self.figure_caption(f.caption.as_ref(), num);
             self.out.push_str("</span>");
             return;
         }
@@ -597,10 +655,31 @@ impl Renderer<'_> {
         self.out.push_str("</span>");
     }
 
-    /// Under a drawn figure, as the PDF sets it: its number, then its
-    /// caption, markup kept.
-    fn figure_caption(&mut self, f: &Figure, num: Option<&str>) {
-        let caption = f.caption.as_ref().map(|c| match c {
+    /// A chart or plot: drawn, as the PDF draws it, with its caption under
+    /// it; or its source, saying, away from the caret, what is wrong with
+    /// it.
+    fn chart(&mut self, caption: Option<&Caption>, span: &Span, num: Option<&str>, svg: Option<String>) {
+        if let Some(svg) = svg {
+            self.widget_open("span", "chart", span, "");
+            self.out.push_str(&svg);
+            self.figure_caption(caption, num);
+            self.out.push_str("</span>");
+            return;
+        }
+        match (!self.active(span)).then(|| self.res.error_at(span)).flatten() {
+            Some(error) => {
+                let _ = write!(self.out, "<span class=\"chart-error\" title=\"{}\">", escape(&error));
+                self.run(span.clone(), "src");
+                self.out.push_str("</span>");
+            }
+            None => self.run(span.clone(), "src"),
+        }
+    }
+
+    /// Under a drawn figure or chart, as the PDF sets it: its number, then
+    /// its caption, markup kept.
+    fn figure_caption(&mut self, caption: Option<&Caption>, num: Option<&str>) {
+        let caption = caption.map(|c| match c {
             Caption::Text { text, .. } => escape(text),
             Caption::Format { inlines, .. } => self.text_html(inlines),
         });
@@ -614,10 +693,7 @@ impl Renderer<'_> {
     }
 
     fn table(&mut self, t: &Table, span: &Span, num: Option<&str>) {
-        // At the end of its last row, before any caption.
-        let last = t.rows.last().unwrap_or(&t.header).last().map_or(span.end, |c| c.span.end);
-        let caret = self.src[last..span.end].find('\n').map_or(span.end, |n| last + n);
-        self.widget_open("span", "table", span, caret);
+        self.widget_open("span", "table", span, "");
         self.out.push_str("<table>");
         let mut rows: Vec<&[Cell]> = vec![&t.header];
         rows.extend(t.rows.iter().map(Vec::as_slice));
@@ -708,7 +784,7 @@ impl Renderer<'_> {
             InlineKind::Math { math, content, formula } => {
                 let svg = (!self.active(&span)).then(|| self.res.math_svg(math, formula, false)).flatten();
                 if let Some(svg) = svg {
-                    self.widget_open("span", "math", &span, content.end);
+                    self.widget_open("span", "math", &span, "");
                     self.out.push_str(&svg);
                     self.out.push_str("</span>");
                 } else if let Some(error) = (!self.active(&span)).then(|| self.res.error_at(&span)).flatten() {
@@ -822,6 +898,17 @@ impl Renderer<'_> {
 
 /// The CSS of text in `color`, or with it behind (`background`): an opaque
 /// background brings its own text color, to read on it in either theme.
+/// Under a figure's or a chart's source, its number, then its caption, as
+/// plain text: the attribute that shows them.
+fn source_caption(caption: &Option<Caption>, num: Option<&str>) -> String {
+    let caption = caption.as_ref().map(|c| c.plain_text().trim().to_owned());
+    match (num, caption.as_deref()) {
+        (Some(n), Some(c)) => format!(" data-cap=\"{}: {}\"", escape(n), escape(c)),
+        (Some(only), None) | (None, Some(only)) => format!(" data-cap=\"{}\"", escape(only)),
+        (None, None) => String::new(),
+    }
+}
+
 fn color_style(color: rinc::color::Color, background: bool) -> String {
     if background {
         let text = crate::color::text_on(color).map_or(String::new(), |c| format!(";color:{c}"));
@@ -886,8 +973,8 @@ pub fn escape(s: &str) -> String {
     out
 }
 
-/// The kind a container is shown as: a note, when the word after its
-/// `:::` names no kind (an error).
+/// The kind a callout is shown as: a note, when it names no kind (an
+/// error).
 pub(crate) fn shown_kind(kind: Option<ContainerKind>) -> ContainerKind {
     kind.unwrap_or(ContainerKind::Note)
 }
@@ -895,6 +982,8 @@ pub(crate) fn shown_kind(kind: Option<ContainerKind>) -> ContainerKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interact::{Effect, Gesture, GestureKind, dispatch, targets_at};
+    use crate::session::{Session, SessionId};
 
     fn unescape(s: &str) -> String {
         s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
@@ -986,7 +1075,18 @@ mod tests {
         }
     }
 
-    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) @h [^1] \\* end  \nbreak\n\n@img(\"i.png\", caption=\"a\", width=\"50%\")\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n::: note Title\nInside\n\nTwo\n:::\n\n::: proof\nP\n:::\n\n```rs\ncode\n```\n\n$$\ny\n$$ {#eq}\n\n---\n\n[^1]: Foot\n";
+    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) @h [^1] \\* end  \nbreak\n\n@img(\"i.png\", caption=\"a\", width=\"50%\")\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n@callout(note)\n@title(Title)\nInside\n\nTwo\n@end(callout)\n\n@callout(proof)\nP\n@end(callout)\n\n@code(rs)\ncode\n@end(code)\n\n@math() {#eq}\ny\n@end(math)\n\n---\n\n[^1]: Foot\n";
+
+    /// Draws what `All` draws, with nothing wrong anywhere.
+    struct Drawn;
+    impl Resources for Drawn {
+        fn math_svg(&self, math: &str, parsed: &rinc::math::Parsed, display: bool) -> Option<String> {
+            All.math_svg(math, parsed, display)
+        }
+        fn image(&self, path: &str) -> Option<Image> {
+            All.image(path)
+        }
+    }
 
     struct All;
     impl Resources for All {
@@ -1037,7 +1137,7 @@ mod tests {
 
     #[test]
     fn code_and_math_are_not_spell_checked() {
-        let src = "Prose `code` and $x$.\n\n```\nfn\n```\n\n$$\ny\n$$\n\nMore prose.";
+        let src = "Prose `code` and $x$.\n\n@code()\nfn\n@end(code)\n\n@math()\ny\n@end(math)\n\nMore prose.";
         let view = render(src, rinc::analyze(src).document(), src.len()..src.len(), &NoResources);
         let off = |text: &str| {
             let b = view.iter().find(|b| b.html.contains(text)).unwrap();
@@ -1054,17 +1154,17 @@ mod tests {
                 Some(format!("bad <{span:?}>"))
             }
         }
-        let src = "See $\\alpha$ here.\n\n$$\n\\beta\n$$";
+        let src = "See $\\alpha$ here.\n\n@math()\n\\beta\n@end(math)";
         let html: String = render(src, rinc::analyze(src).document(), src.len()..src.len(), &Broken)
             .into_iter()
             .map(|b| b.html)
             .collect();
         assert!(html.contains("class=\"i mathsrc math-error\" title=\"bad &lt;4..12&gt;\""), "{html}");
         // The block holding the caret is being edited: no complaint yet.
-        assert!(!html.contains("23..28"), "{html}");
+        assert!(!html.contains("28..33"), "{html}");
         let html: String =
             render(src, rinc::analyze(src).document(), 0..0, &Broken).into_iter().map(|b| b.html).collect();
-        assert!(html.contains("<span class=\"math-error\" title=\"bad &lt;23..28&gt;\">"), "the formula's lines");
+        assert!(html.contains("<span class=\"math-error\" title=\"bad &lt;28..33&gt;\">"), "the formula's lines");
         assert_tiles(src, 0..0, &Broken);
         // So does an image that failed to load, away from the caret.
         let src = "A\n\n@img(\"gone.png\")\n\nb";
@@ -1079,37 +1179,40 @@ mod tests {
 
     #[test]
     fn code_blocks_are_highlighted() {
-        let src = "```rust\nlet x = \"é\"; // hi\n```";
+        let src = "@code(rust)\nlet x = \"é\"; // hi\n@end(code)";
         let html: String =
             render(src, rinc::analyze(src).document(), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
-        assert!(html.contains("<span class=\"src lang-rust\"><span class=\"tk-kw\" data-o=\"8\">let</span>"), "{html}");
-        assert!(html.contains("<span class=\"tk-str\" data-o=\"16\">&quot;é&quot;</span>"), "{html}");
-        assert!(html.contains("<span class=\"tk-com\" data-o=\"22\">// hi</span>"), "{html}");
+        assert!(
+            html.contains("<span class=\"src lang-rust\"><span class=\"tk-kw\" data-o=\"12\">let</span>"),
+            "{html}"
+        );
+        assert!(html.contains("<span class=\"tk-str\" data-o=\"20\">&quot;é&quot;</span>"), "{html}");
+        assert!(html.contains("<span class=\"tk-com\" data-o=\"26\">// hi</span>"), "{html}");
         assert_tiles(src, 0..0, &NoResources);
-        assert_tiles(src, 10..10, &NoResources);
+        assert_tiles(src, 14..14, &NoResources);
     }
 
     #[test]
     fn code_keeps_its_indentation() {
-        let src = "```\na\n  b\n```";
+        let src = "@code()\na\n  b\n@end(code)";
         let html: String =
             render(src, rinc::analyze(src).document(), 0..0, &NoResources).into_iter().map(|b| b.html).collect();
-        assert!(html.contains("<span data-o=\"4\">a\n  b</span>"), "{html}");
-        for at in [0, 4, 9, src.len()] {
+        assert!(html.contains("<span data-o=\"8\">a\n  b</span>"), "{html}");
+        for at in [0, 8, 13, src.len()] {
             assert_tiles(src, at..at, &NoResources);
         }
     }
 
     #[test]
     fn numbered_blocks_carry_their_numbers() {
-        let src = "# H\n\n@img(\"f.png\", caption=\"Cap\")\n\n| a |\n|---|\n| 1 |\n: T\n\n$$\nx\n$$ {#e}\n\n::: lemma\nL.\n:::";
+        let src = "# H\n\n@img(\"f.png\", caption=\"Cap\")\n\n| a |\n|---|\n| 1 |\n: T\n\n@math() {#e}\nx\n@end(math)\n\n@callout(lemma)\nL.\n@end(callout)";
         let view = render(src, rinc::analyze(src).document(), 0..0, &All);
         let html: String = view.iter().map(|b| b.html.as_str()).collect();
         assert!(html.contains("<div class=\"b h h1 on\" data-num=\"N0\">"), "{html}");
         assert!(html.contains("<span class=\"caption\">N5: Cap</span>"), "{html}");
         assert!(html.contains("<span class=\"caption\" data-num=\"N35\">"));
         assert!(html.contains("<div class=\"b mathblock\" data-num=\"N58\" spellcheck=\"false\">"));
-        assert!(html.contains("<span class=\"chead untitled\" data-name=\"N72\">"));
+        assert!(html.contains("<span class=\"chead untitled\" data-name=\"N85\">"));
     }
 
     #[test]
@@ -1292,16 +1395,21 @@ mod tests {
     }
 
     #[test]
-    fn any_text_tiles_and_containers_are_callouts() {
+    fn any_text_tiles_and_callouts_are_callouts() {
         for src in [
-            "::: details How *to*\nRun.\n:::",
-            "::: tip Better {#tip-a}\na\n:::\nafter",
-            "::: theorem T\n- a\n  - b\n:::\n\n::: tip\nopen",
+            "@callout(details)\n@title(How *to*)\nRun.\n@end(callout)",
+            "@callout(tip) {#tip-a}\n\n@title(Better)  \na\n@end(callout)\nafter",
+            "@callout(theorem)\n@title(T)\n- a\n  - b\n@end(callout)\n\n@callout(tip)\nopen",
+            // Titles left open, out of place, or followed by more.
+            "@callout(note)\n@title(*a\nb\n@title(c)\n@end(callout) x",
+            "@callout(proof)\n@title(P) q\n@title(R)\n\n@callout(nope\n",
+            // An opener over several lines, blank lines after it.
+            "@callout(\n  note\n)\n\nBody\n@end(callout)\n@callout(\ntip)\n@end(callout)",
             "> Use *this*.\n>\n> Two.\n\n>",
             "# T {#sec}\n\n- a\n  b\n- [x] c\n\n3. n",
             "| a | b |\n|---|:-:|\n| `x \\| y \\|` | < |\n: Cap {#tbl-a}",
-            "```rust\nfn a() {\n\n  b\n}\n```\n\n- i\n\n  ```\n  code\n  ```",
-            "$$\nx^2\n$$ {#eq-a}\n\nSee @ref(eq-a), @nope and $y$.",
+            "@code(rust)\nfn a() {\n\n  b\n}\n@end(code)\n\n- i\n\n  @code()\n  code\n  @end(code)",
+            "@math() {#eq-a}\nx^2\n@end(math)\n\nSee @ref(eq-a), @nope and $y$.",
             "@source(a, type=book,\n  title=@format(*T*), year=1)\n@source(b\n\nText.",
             "Term\n: Def *one*\n: Two\n  more",
             "[^n]: A note.\n  More.\n\nText[^n] and [^gone].",
@@ -1317,8 +1425,14 @@ mod tests {
                 assert_tiles(src, p..p, &All);
             }
         }
-        let view = render("::: tip\na\n:::", rinc::analyze("::: tip\na\n:::").document(), 0..0, &NoResources);
+        let src = "@callout(tip)\na\n@end(callout)";
+        let view = render(src, rinc::analyze(src).document(), 0..0, &NoResources);
         assert!(view[0].html.contains("callout tip"), "{}", view[0].html);
+        // Away from the caret, an opener over several lines is hidden whole.
+        let src = "x\n\n@callout(\n  note\n)\n\nBody\n@end(callout)";
+        let view = render(src, rinc::analyze(src).document(), 0..0, &NoResources);
+        let head = "<span class=\"chead untitled\" data-name=\"Note\"><span class=\"mk\" data-o=\"0\">@callout(\n  note\n)\n</span></span><span data-o=\"19\">\n</span>";
+        assert!(view[2].html.contains(head), "{}", view[2].html);
     }
 
     #[test]
@@ -1333,9 +1447,11 @@ mod tests {
             "# ",
             "- ",
             "> ",
-            "```",
-            "$$\n",
-            "::: note",
+            "@code()",
+            "@code(",
+            "@math()\n",
+            "@callout(note)",
+            "@callout(note)\n@title(",
             "|a|\n|-|",
             "a\n\n\n\nb\n\n",
         ] {
@@ -1378,23 +1494,161 @@ mod tests {
     }
 
     #[test]
-    fn widgets_are_edited_inside_their_closing_delimiter() {
-        let src = "Inline $α + β$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig}\n\n$$\nx =\n  ∑ y\n$$ {#eq}\n\n\
-                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$\n\n@img(\"q.png\")\n\n$$\n$$ {#e}\n\n::: note\n$$\n$$\n:::\n\n$$\n$$ x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
-        // (start, caret) of each widget, nested ones too.
+    fn charts_are_drawn_away_from_the_caret_unless_something_is_wrong() {
+        /// Draws every chart but `gone.csv`'s, and finds `bad.csv`'s wrong.
+        struct Drawn(usize);
+        impl Resources for Drawn {
+            fn chart(&self, source: &str) -> Option<String> {
+                (!source.contains("gone")).then(|| "<svg>drawn</svg>".into())
+            }
+            fn error_at(&self, span: &Range<usize>) -> Option<String> {
+                (span.start == self.0).then(|| "can't read the file `bad.csv`".into())
+            }
+            fn number(&self, _: usize) -> Option<String> {
+                Some("Figure 1".into())
+            }
+        }
+        let src = "@chart(\"s.csv\", x=\"m\", caption=\"Sales\")\n@bar(\"v\")\n@end(chart)\n\n\
+                   @chart(\"gone.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n\n\
+                   @chart(\"bad.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n\nEnd";
+        let res = Drawn(src.find("@chart(\"bad").unwrap());
+        let html = |sel: Range<usize>| {
+            let doc = rinc::analyze(src);
+            render(src, doc.document(), sel, &res).into_iter().map(|b| b.html).collect::<Vec<_>>().join("\n")
+        };
+        let away = html(src.len()..src.len());
+        assert_eq!(away.matches("<svg>drawn</svg>").count(), 1, "{away}");
+        assert!(away.contains("class=\"w chart\"") && away.contains("<span class=\"caption\">Figure 1: Sales</span>"));
+        // One not drawn yet shows its source, its number under it.
+        assert!(away.contains("data-cap=\"Figure 1\""), "{away}");
+        assert!(away.contains("<span class=\"chart-error\" title=\"can't read the file `bad.csv`\">"), "{away}");
+        // With the caret in it, its source.
+        assert!(!html(3..3).contains("<svg>drawn</svg>"));
+    }
+
+    #[test]
+    fn plots_are_drawn_as_charts_are() {
+        struct Drawn(usize);
+        impl Resources for Drawn {
+            fn chart(&self, source: &str) -> Option<String> {
+                source.starts_with("@plot(").then(|| "<svg>plotted</svg>".into())
+            }
+            fn error_at(&self, span: &Range<usize>) -> Option<String> {
+                (span.start == self.0).then(|| "`y` isn't defined".into())
+            }
+            fn number(&self, _: usize) -> Option<String> {
+                Some("Figure 2".into())
+            }
+        }
+        let src = "@plot(xmin=0, xmax=1, caption=\"Lines\")\nf(x) = x\n@end(plot)\n\n\
+                   @plot(xmin=0, xmax=1)\nf(x) = y\n@end(plot)\n\nEnd";
+        let res = Drawn(src.rfind("@plot(").unwrap());
+        let html = |sel: Range<usize>| {
+            let doc = rinc::analyze(src);
+            render(src, doc.document(), sel, &res).into_iter().map(|b| b.html).collect::<Vec<_>>().join("\n")
+        };
+        let away = html(src.len()..src.len());
+        assert_eq!(away.matches("<svg>plotted</svg>").count(), 1, "the one with an error isn't: {away}");
+        assert!(away.contains("class=\"w chart\"") && away.contains("<span class=\"caption\">Figure 2: Lines</span>"));
+        assert!(away.contains("<span class=\"chart-error\" title=\"`y` isn't defined\">"), "{away}");
+        assert!(!html(3..3).contains("<svg>plotted</svg>"), "the caret in it shows its source");
+    }
+
+    #[test]
+    fn a_formula_with_something_wrong_shows_its_source() {
+        /// What the analysis finds wrong, as the editor reports it.
+        struct Checked(Vec<rinc::Diagnostic>);
+        impl Resources for Checked {
+            fn error_at(&self, span: &Range<usize>) -> Option<String> {
+                let within = |d: &&rinc::Diagnostic| span.start <= d.span.start && d.span.end <= span.end;
+                self.0.iter().find(within).map(|d| d.message.clone())
+            }
+            fn math_svg(&self, _: &str, _: &rinc::math::Parsed, _: bool) -> Option<String> {
+                Some("<svg>drawn</svg>".into())
+            }
+        }
+        // The caret in the paragraph before it.
+        let html = |block: &str| -> String {
+            let src = format!("Intro\n\n{block}");
+            let a = rinc::analyze(src.as_str());
+            let res = Checked(a.diagnostics().to_vec());
+            render(&src, a.document(), 0..0, &res).into_iter().map(|b| b.html).collect()
+        };
+        assert!(html("@math()\nx\n@end(math)\n\nEnd").contains("<svg>drawn</svg>"));
+        // Its `@math(` left open, it holds no formula: what it runs over shows.
+        let open = html("@math(\nx\n\nText");
+        assert!(!open.contains("drawn"), "{open}");
+        assert!(open.contains("title=\"`@math(` isn't closed\"") && open.contains("Text"), "{open}");
+        let junk = html("@math() junk\nx\n@end(math)\n\nEnd");
+        assert!(!junk.contains("drawn") && junk.contains("junk"), "{junk}");
+        // What is wrong with its opener is said, though its lines are fine.
+        let given = html("@math(x)\ny\n@end(math)\n\nEnd");
+        assert!(given.contains("<span class=\"math-error\" title=\"`@math()` takes nothing\">"), "{given}");
+    }
+
+    #[test]
+    fn the_task_box_is_drawn_unless_the_selection_touches_its_marker() {
+        let src = "- [x] done\n- [ ] todo";
+        let analysis = rinc::analyze(src);
+        let BlockKind::List(list) = &analysis.document().blocks[0].kind else { panic!("a list") };
+        let marker = list.items[0].marker.clone();
+        // Whether the first (checked) item's box is drawn, the selection
+        // over `sel`.
+        let drawn = |sel: Range<usize>| {
+            render(src, analysis.document(), sel, &Drawn).iter().any(|v| {
+                v.html.contains(
+                    "<span class=\"w lm task done\" contenteditable=\"false\" data-ws=\"0\" data-we=\"5\" role=\"checkbox\" aria-checked=\"true\">",
+                )
+            })
+        };
+        // At the start of its content, the caret edits the content.
+        assert!(drawn(marker.end..marker.end));
+        // At the start of its line, or in it, the marker shows.
+        assert!(!drawn(marker.start..marker.start));
+        assert!(!drawn(marker.start + 3..marker.start + 3));
+        assert!(drawn(src.len()..src.len()));
+        for p in 0..=src.len() {
+            assert_eq!(drawn(p..p), !task_marker_revealed(&marker, &(p..p)), "at {p}");
+        }
+        // A selection crossing it shows it too.
+        assert!(!drawn(0..marker.end + 2));
+        // The other item's box, unchecked.
+        assert!(
+            render(src, analysis.document(), 0..0, &Drawn).iter().any(|v| v.html.contains("aria-checked=\"false\""))
+        );
+    }
+
+    #[test]
+    fn clicked_widgets_are_edited_inside_their_closing_delimiter() {
+        let src = "Inline $α + β$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig}\n\n@math() {#eq}\nx =\n  ∑ y\n@end(math)\n\n\
+                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$\n\n@img(\"q.png\")\n\n@math() {#e}\n@end(math)\n\n@callout(note)\n@math()\n@end(math)\n@end(callout)\n\n@math()\n@end(math) x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
+        // The source range of each widget, nested ones too.
         let widgets = |sel: Range<usize>| {
             let mut out = Vec::new();
-            for vb in render(src, rinc::analyze(src).document(), sel, &All) {
+            for vb in render(src, rinc::analyze(src).document(), sel, &Drawn) {
                 for (i, _) in vb.html.match_indices("data-ws=\"") {
                     let tag = &vb.html[vb.html[..i].rfind('<').unwrap()..];
                     let tag = &tag[..=tag.find('>').unwrap()];
-                    out.push((vb.span.start + num_attr(tag, "data-ws"), vb.span.start + num_attr(tag, "data-wc")));
+                    out.push(vb.span.start + num_attr(tag, "data-ws")..vb.span.start + num_attr(tag, "data-we"));
                 }
             }
             out
         };
         let away = widgets(src.len()..src.len());
-        let mut carets: Vec<usize> = away.iter().map(|&(_, c)| c).collect();
+        // Where a click on each, at its start, puts the caret: the widgets
+        // it is in drawn, innermost first.
+        let st = Session::new(SessionId(1), src.to_owned()).state();
+        let caret = |w: &Range<usize>| {
+            let mut drawn: Vec<_> = away.iter().filter(|o| o.start <= w.start && w.end <= o.end).cloned().collect();
+            drawn.sort_by_key(|r| r.len());
+            let g = Gesture { at: w.start, kind: GestureKind::Click { shift: false, command: false, count: 1, drawn } };
+            let outcome = dispatch(&targets_at(&st, &g), &g, &st).and_then(|i| i.action.perform(&st));
+            match outcome.map(|o| o.effect) {
+                Some(Effect::Select(sel)) if sel.is_empty() => sel.head,
+                other => panic!("a click on {w:?} gave {other:?}"),
+            }
+        };
+        let mut carets: Vec<usize> = away.iter().map(caret).collect();
         carets.sort();
         let mut marked = src.to_owned();
         for &caret in carets.iter().rev() {
@@ -1402,12 +1656,13 @@ mod tests {
         }
         assert_eq!(
             marked,
-            "Inline $α + β‸$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig‸}\n\n$$\nx =\n  ∑ y‸\n$$ {#eq}\n\n\
-             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n$$\n‸$$ {#e}\n\n::: note\n$$\n‸$$\n:::\n\n$$\n‸$$ x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
+            "Inline $α + β‸$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig‸}\n\n@math() {#eq}\nx =\n  ∑ y‸\n@end(math)\n\n\
+             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n@math() {#e}\n‸@end(math)\n\n@callout(note)\n@math()\n‸@end(math)\n@end(callout)\n\n@math()\n‸@end(math) x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
         );
         // The caret there shows the source in place of the widget.
-        for &(start, caret) in &away {
-            assert!(widgets(caret..caret).iter().all(|&(s, _)| s != start), "widget at {start} still shown");
+        for w in &away {
+            let at = caret(w);
+            assert!(widgets(at..at).iter().all(|s| s.start != w.start), "widget at {w:?} still shown");
         }
     }
 

@@ -6,7 +6,8 @@
 //! the language the document is shown in, and are the presenter's.
 
 use crate::ast::{
-    Block, BlockKind, ContainerKind, DefItem, Document, Inline, InlineKind, Span, each_block, each_inline, plain_text,
+    Block, BlockKind, Chart, ContainerKind, DefItem, Document, Figure, Inline, InlineKind, Span, each_block,
+    each_inline, plain_text,
 };
 use crate::front_matter::Settings;
 use crate::sources::{CitationStyle, Locator};
@@ -362,11 +363,11 @@ impl Counters {
                     };
                     self.add(label, b, refers);
                 }
-                BlockKind::Figure(f) => {
-                    self.figures += 1;
-                    let refers = self.number(b, Kind::Figure, vec![self.figures]);
-                    self.add(&f.label, b, refers);
+                // Images, charts and plots are figures, numbered together.
+                BlockKind::Figure(Figure { label, .. }) | BlockKind::Chart(Chart { label, .. }) => {
+                    self.figure(label, b)
                 }
+                BlockKind::Plot(p) => self.figure(&p.label, b),
                 // Only captioned or labeled tables are numbered.
                 BlockKind::Table(t) if t.caption.is_some() || t.label.is_some() => {
                     self.tables += 1;
@@ -404,6 +405,13 @@ impl Counters {
     }
 
     /// The target `label` names, unless an earlier block gave it.
+    /// Figure `b`, labeled `label`: numbered with the figures before it.
+    fn figure(&mut self, label: &Option<String>, b: &Block) {
+        self.figures += 1;
+        let refers = self.number(b, Kind::Figure, vec![self.figures]);
+        self.add(label, b, refers);
+    }
+
     fn add(&mut self, label: &Option<String>, b: &Block, refers: Refers) {
         if let Some(l) = label
             && !self.targets.iter().any(|t| &t.label == l)
@@ -470,8 +478,11 @@ impl<'a> Notes<'a> {
         match &b.kind {
             BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => vec![Part::Inlines(i.iter())],
             BlockKind::Figure(f) => vec![Part::Inlines(f.caption_inlines().iter())],
+            BlockKind::Chart(c) => vec![Part::Inlines(c.caption_inlines().iter())],
+            BlockKind::Plot(p) => vec![Part::Inlines(p.caption_inlines().iter())],
             BlockKind::Quote(inner) => vec![Part::Blocks(inner.iter())],
             BlockKind::Container { title, blocks, .. } => {
+                let title = title.as_ref().map(|t| t.content.as_slice()).unwrap_or_default();
                 vec![Part::Inlines(title.iter()), Part::Blocks(blocks.iter())]
             }
             BlockKind::List(l) => l.items.iter().map(|it| Part::Blocks(it.blocks.iter())).collect(),
@@ -527,10 +538,11 @@ mod tests {
 
     const DOC: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n## Sub {#sec-sub}\n\n# Next {#sec-next}\n\n\
         | a |\n|---|\n| 1 |\n\n| b |\n|---|\n| 2 |\n: T {#tbl-a}\n\n\
-        @img(\"x.png\", caption=\"Cap\") {#fig-a}\n\n$$\nx\n$$ {#eq-a}\n\n$$\ny\n$$\n\n$$\nz\n$$ {#eq-b}\n\n\
-        ::: theorem {#thm-a}\nT.\n:::\n\n::: lemma {#lem-a}\nL.\n:::\n\n\
-        ::: theorem {#thm-b}\n$$\nw\n$$ {#eq-c}\n:::\n\n::: note {#n}\nx\n:::\n\n::: proof {#p}\ny\n:::\n\n\
-        ::: tip\n@img(\"y.png\") {#fig-b}\n:::\n";
+        @img(\"x.png\", caption=\"Cap\") {#fig-a}\n\n@math() {#eq-a}\nx\n@end(math)\n\n@math()\ny\n@end(math)\n\n@math() {#eq-b}\nz\n@end(math)\n\n\
+        @callout(theorem) {#thm-a}\nT.\n@end(callout)\n\n@callout(lemma) {#lem-a}\nL.\n@end(callout)\n\n\
+        @callout(theorem) {#thm-b}\n@math() {#eq-c}\nw\n@end(math)\n@end(callout)\n\n\
+        @callout(note) {#n}\nx\n@end(callout)\n\n@callout(proof) {#p}\ny\n@end(callout)\n\n\
+        @callout(tip)\n@img(\"y.png\") {#fig-b}\n@end(callout)\n";
 
     #[test]
     fn labels_refer_to_numbered_blocks() {
@@ -554,8 +566,19 @@ mod tests {
     }
 
     #[test]
+    fn charts_are_figures_numbered_with_images() {
+        let src = "@img(\"a.png\") {#fig-a}\n\n@chart(\"s.csv\", x=\"m\") {#fig-s}\n@bar(\"v\")\n@end(chart)\n\n\
+                   @img(\"b.png\") {#fig-b}\n";
+        let s = semantics(src);
+        assert_eq!(refers(&s, "fig-a"), number(Kind::Figure, &[1]));
+        assert_eq!(refers(&s, "fig-s"), number(Kind::Figure, &[2]));
+        assert_eq!(refers(&s, "fig-b"), number(Kind::Figure, &[3]));
+        assert_eq!(s.number_at(src.find("@chart").unwrap()).map(|n| n.kind), Some(Kind::Figure));
+    }
+
+    #[test]
     fn numbered_blocks_are_in_source_order() {
-        let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n$$\nx\n$$ {#e}\n\n$$\ny\n$$\n\n::: lemma\nL.\n:::\n\n@img(\"f.png\")\n";
+        let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n@math() {#e}\nx\n@end(math)\n\n@math()\ny\n@end(math)\n\n@callout(lemma)\nL.\n@end(callout)\n\n@img(\"f.png\")\n";
         let s = semantics(src);
         let found: Vec<(Kind, Vec<u32>)> = s.numbered().iter().map(|n| (n.kind, n.number.clone())).collect();
         assert_eq!(

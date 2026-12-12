@@ -77,14 +77,28 @@ fn commands_in_strings_before_the_caret_are_not_open() {
 
 #[test]
 fn block_commands_at_a_line_start_and_sources_only_first() {
-    assert_eq!(offered("@‸").unwrap(), ["@ref", "@cite", "@source", "@img", "@references"]);
+    assert_eq!(
+        offered("@‸").unwrap(),
+        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
+    );
     assert_eq!(offered("---\ntitle: T\n---\n@s‸").unwrap(), ["@source", "@references"]);
     assert_eq!(
         offered("@source(k, type=book, title=\"T\")\n@‸").unwrap(),
-        ["@ref", "@cite", "@source", "@img", "@references"]
+        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
     );
-    assert_eq!(offered("Text\n\n@‸").unwrap(), ["@ref", "@cite", "@img", "@references"]);
+    assert_eq!(
+        offered("Text\n\n@‸").unwrap(),
+        ["@ref", "@cite", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
+    );
     assert_eq!(accept("@im‸", "@img"), "@img(‸)");
+    // A formula's opener takes nothing: the caret goes after it.
+    assert_eq!(accept("@ma‸", "@math"), "@math()‸");
+    assert_eq!(accept("@co‸", "@code"), "@code(‸)");
+    // A code block's language is the editor's to complete.
+    assert_eq!(offered("@code(ru‸)"), None);
+    assert_eq!(offered("@code(‸"), None);
+    // A string there is no path, and nothing is offered in it.
+    assert_eq!(offered("@code(\"ru‸\")"), Some(Vec::new()));
     // On the line after text, in its paragraph, a source isn't first.
     assert_eq!(offered("Text\n@s‸").unwrap(), ["@references"]);
     // Not after other text on the line.
@@ -106,7 +120,7 @@ fn a_command_is_written_whole_and_its_parenthesis_not_twice() {
 fn formulas_offer_math_names() {
     assert_eq!(offered("$@alp‸$").unwrap(), ["@alpha", "@Alpha"], "ignoring case");
     assert_eq!(accept("Area $@sq‸$", "@sqrt"), "Area $@sqrt(‸)$");
-    assert_eq!(accept("$$\nx = @be‸\n$$", "@beta"), "$$\nx = @beta‸\n$$");
+    assert_eq!(accept("@math()\nx = @be‸\n@end(math)", "@beta"), "@math()\nx = @beta‸\n@end(math)");
     // An unclosed `$` on the line opens a formula, as rinc reports it.
     assert_eq!(accept("Let $x + @sq‸", "@sqrt"), "Let $x + @sqrt(‸)");
     assert_eq!(offered("$x‸$"), None);
@@ -116,11 +130,11 @@ fn formulas_offer_math_names() {
 #[test]
 fn nothing_in_code_or_the_front_matter() {
     assert_eq!(offered("`@ci‸`"), None);
-    assert_eq!(offered("```\n@ci‸\n```"), None);
+    assert_eq!(offered("@code()\n@ci‸\n@end(code)"), None);
     assert_eq!(offered("---\ntitle: @ci‸\n---\n"), None);
 }
 
-const LABELS: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n$$\nx\n$$ {#eq-t}\n\n";
+const LABELS: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n@math() {#eq-t}\nx\n@end(math)\n\n";
 
 #[test]
 fn references_offer_labels_in_document_order() {
@@ -225,11 +239,11 @@ fn only_where_rin_reads_the_command() {
     assert_eq!(offered("a@cite(b‸"), None);
     assert_eq!(offered("See (tbl‸"), None);
     assert_eq!(offered("See @cite(a) and b‸"), None);
-    assert_eq!(offered("$$\n@ref(x‸\n$$"), None);
-    assert_eq!(offered("```\n@cite(x‸\n```"), None);
+    assert_eq!(offered("@math()\n@ref(x‸\n@end(math)"), None);
+    assert_eq!(offered("@code()\n@cite(x‸\n@end(code)"), None);
     assert_eq!(offered("See [it](https://x.org/#a‸"), None);
     assert_eq!(offered("See [it](#a b‸"), None);
-    assert_eq!(offered("```\n[a](#x‸\n```"), None);
+    assert_eq!(offered("@code()\n[a](#x‸\n@end(code)"), None);
 }
 
 #[test]
@@ -268,9 +282,12 @@ const PIECES: &[&str] = &[
     "(",
     "[",
     "$",
-    "$$\n",
+    "@math()\n",
+    "@end(math)\n",
     "`",
-    "```\n",
+    "@code(",
+    "@code()\n",
+    "@end(code)",
     "\n",
     "\n\n",
     " ",
@@ -314,4 +331,91 @@ fn every_caret_of_random_texts_completes_consistently() {
             }
         }
     }
+}
+
+/// In a callout, a line's start offers what it does in the document, and
+/// the callout's closer too; first in it, its title.
+#[test]
+fn a_callouts_title_and_closer() {
+    let callout = "@callout(note)\n";
+    assert_eq!(
+        offered(&format!("{callout}@‸")).unwrap(),
+        [
+            "@ref",
+            "@cite",
+            "@img",
+            "@math",
+            "@chart",
+            "@plot",
+            "@code",
+            "@callout",
+            "@title",
+            "@references",
+            "@end(callout)"
+        ]
+    );
+    assert_eq!(accept(&format!("{callout}@ti‸"), "@title"), format!("{callout}@title(‸)"));
+    assert_eq!(accept(&format!("{callout}Text\n@e‸"), "@end(callout)"), format!("{callout}Text\n@end(callout)‸"));
+    // After blank lines, a title; after a title or a block, none.
+    assert!(offered(&format!("{callout}\n\n@‸")).unwrap().contains(&"@title".to_owned()));
+    assert!(offered(&format!("{callout}@ti‸tle(T)")).unwrap().contains(&"@title".to_owned()));
+    for body in ["@title(T)\n@‸", "Text\n\n@‸", "@math()\nx\n@end(math)\n@‸"] {
+        let offered = offered(&format!("{callout}{body}\n@end(callout)")).unwrap();
+        assert!(!offered.contains(&"@title".to_owned()) && offered.contains(&"@end(callout)".to_owned()), "{body:?}");
+    }
+    // A callout in another, after its content, is first in itself.
+    assert!(offered(&format!("{callout}Text\n@callout(tip)\n@‸")).unwrap().contains(&"@title".to_owned()));
+    // Not within a line, nor in a title, nor after the callout.
+    assert_eq!(offered(&format!("{callout}Text @‸")).unwrap(), ["@ref", "@cite"]);
+    assert_eq!(offered(&format!("{callout}@title(See @‸)")).unwrap(), ["@ref", "@cite"]);
+    assert_eq!(
+        offered(&format!("{callout}@end(callout)\n@‸")).unwrap(),
+        ["@ref", "@cite", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
+    );
+}
+
+/// A chart's keys after its path, and its body's series, each a line,
+/// and its closer; a series' keys after its column, a pie taking none.
+#[test]
+fn a_charts_keys_series_and_closer() {
+    let chart = "@chart(\"s.csv\", x=\"m\")\n";
+    assert_eq!(
+        offered("@chart(\"s.csv\", ‸").unwrap(),
+        ["x", "category", "caption", "xlabel", "ylabel", "width", "height"]
+    );
+    assert_eq!(offered("@chart(\"s.csv\", x=\"m\", width=\"50%\", ‸").unwrap()[..2], ["category", "caption"]);
+    assert_eq!(offered("@chart(\"s.csv\", caption=‸").unwrap(), ["@format"]);
+    // Its path is a path, which the editor completes.
+    assert_eq!(offered("@chart(\"da‸"), None);
+    assert_eq!(offered(&format!("{chart}@‸")).unwrap(), ["@bar", "@line", "@pie", "@end(chart)"]);
+    assert_eq!(accept(&format!("{chart}@bar(\"v\")\n@e‸"), "@end(chart)"), format!("{chart}@bar(\"v\")\n@end(chart)‸"));
+    assert_eq!(accept(&format!("{chart}@l‸"), "@line"), format!("{chart}@line(‸)"));
+    // What it closes, written already, is kept.
+    assert_eq!(accept(&format!("{chart}@en‸(chart)"), "@end(chart)"), format!("{chart}@end(‸chart)"));
+    // Not within a line, nor in text after the chart.
+    assert_eq!(offered(&format!("{chart}@bar(\"v\") @‸")).unwrap_or_default(), Vec::<String>::new());
+    assert_eq!(
+        offered(&format!("{chart}@end(chart)\n@‸")).unwrap(),
+        ["@ref", "@cite", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
+    );
+    assert_eq!(offered(&format!("{chart}@bar(\"v\", ‸")).unwrap(), ["label", "color"]);
+    assert_eq!(offered(&format!("{chart}@line(\"v\", color=\"red\", ‸")).unwrap(), ["label"]);
+    assert_eq!(offered(&format!("{chart}@pie(\"v\", ‸")).unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn a_plots_keys_its_closer_and_the_math_of_its_functions() {
+    let keys = ["xmin", "xmax", "ymin", "ymax", "caption", "xlabel", "ylabel", "width", "height"];
+    assert_eq!(offered("@plot(‸").unwrap(), keys);
+    assert_eq!(offered("@plot(xmin=-5, xmax=5, ‸").unwrap()[..2], ["ymin", "ymax"]);
+    assert_eq!(offered("@plot(xmin=-5, caption=‸").unwrap(), ["@format"]);
+    let plot = "@plot(xmin=-5, xmax=5)\n";
+    assert_eq!(offered(&format!("{plot}@‸")).unwrap(), ["@end(plot)"]);
+    assert_eq!(accept(&format!("{plot}f(x) = x\n@e‸"), "@end(plot)"), format!("{plot}f(x) = x\n@end(plot)‸"));
+    // Each function is a formula: the math library's names.
+    assert_eq!(accept(&format!("{plot}f(x) = @si‸\n@end(plot)"), "@sin"), format!("{plot}f(x) = @sin‸\n@end(plot)"));
+    assert_eq!(
+        accept(&format!("{plot}f(x) = @sqrt(@p‸)\n@end(plot)"), "@pi"),
+        format!("{plot}f(x) = @sqrt(@pi‸)\n@end(plot)")
+    );
 }

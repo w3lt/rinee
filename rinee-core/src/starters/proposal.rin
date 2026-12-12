@@ -10,9 +10,10 @@ date: 2026-01-01
 What you propose, what it costs and what it gains, in two or three
 sentences.
 
-::: important Decision needed
+@callout(important)
+@title(Decision needed)
 What you are asking for, and by when.
-:::
+@end(callout)
 
 # The problem {#sec-problem}
 
@@ -34,9 +35,9 @@ What would change, and how.
 
 # Risks {#sec-risks}
 
-::: warning
+@callout(warning)
 The main risk, and how it is contained.
-:::
+@end(callout)
 
 # Alternatives {#sec-alternatives}
 

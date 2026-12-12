@@ -10,6 +10,11 @@ pub enum Place {
     Text,
     /// At the start of a line: a block of its own.
     Line,
+    /// At the start of a line, opening a command block: its body follows,
+    /// to `@end(name)`.
+    Block,
+    /// At the start of a line in the body of the command block named.
+    Body(&'static str),
     /// In a source's field.
     Field,
 }
@@ -28,12 +33,22 @@ pub enum Syntax {
     Figure,
     /// Nothing: `()`.
     Nothing,
+    /// A kind, one word: `(note)`.
+    Kind,
     /// `key=value`s: `(given="Ada", family="Lovelace")`.
     Keyed,
     /// One string: `("Royal Society")`.
     Name,
     /// Rin text, its markup kept: `(*The* TeXbook)`.
     Text,
+    /// A data file's path, then `key=value`s: `("sales.csv", x="month")`.
+    Chart,
+    /// A column, then `key=value`s: `("revenue", color="red")`.
+    Series,
+    /// `key=value`s: `(xmin=-5, xmax=5)`.
+    Plot,
+    /// A language's name, or nothing: `(rust)`, `()`.
+    Language,
 }
 
 /// A command.
@@ -85,6 +100,86 @@ pub const COMMANDS: &[Command] = &[
         summary: "an image, as a numbered figure",
     },
     Command {
+        name: "math",
+        place: Place::Block,
+        syntax: Syntax::Nothing,
+        usage: "@math()",
+        placement: "start a line with it, where the formula goes, and end it with `@end(math)`",
+        summary: "a formula, displayed on lines of its own",
+    },
+    Command {
+        name: "chart",
+        place: Place::Block,
+        syntax: Syntax::Chart,
+        usage: "@chart(\"data.csv\", x=\"column\")",
+        placement: "start a line with it, where the figure goes, and end it with `@end(chart)`",
+        summary: "a chart of a CSV file's data, as a numbered figure",
+    },
+    Command {
+        name: "bar",
+        place: Place::Body("chart"),
+        syntax: Syntax::Series,
+        usage: "@bar(\"column\")",
+        placement: "write it on a line of its own, in a chart",
+        summary: "the column's values as bars",
+    },
+    Command {
+        name: "line",
+        place: Place::Body("chart"),
+        syntax: Syntax::Series,
+        usage: "@line(\"column\")",
+        placement: "write it on a line of its own, in a chart",
+        summary: "the column's values as a line",
+    },
+    Command {
+        name: "pie",
+        place: Place::Body("chart"),
+        syntax: Syntax::Series,
+        usage: "@pie(\"column\")",
+        placement: "write it on a line of its own, in a chart",
+        summary: "the column's values as a pie's slices",
+    },
+    Command {
+        name: "plot",
+        place: Place::Block,
+        syntax: Syntax::Plot,
+        usage: "@plot(xmin=-5, xmax=5)",
+        placement: "start a line with it, where the figure goes, and end it with `@end(plot)`",
+        summary: "a plot of functions of x, one a line, as a numbered figure",
+    },
+    Command {
+        name: "code",
+        place: Place::Block,
+        syntax: Syntax::Language,
+        usage: "@code(lang)",
+        placement: "start a line with it, where the code goes, and end it with `@end(code)`",
+        summary: "code, taken as written, highlighted in its language",
+    },
+    Command {
+        name: "callout",
+        place: Place::Block,
+        syntax: Syntax::Kind,
+        usage: "@callout(note)",
+        placement: "start a line with it, where the box goes, and end it with `@end(callout)`",
+        summary: "a callout or a math environment, holding blocks",
+    },
+    Command {
+        name: "title",
+        place: Place::Body("callout"),
+        syntax: Syntax::Text,
+        usage: "@title(text)",
+        placement: "write it on a line of its own, first in a callout",
+        summary: "the callout's title",
+    },
+    Command {
+        name: "end",
+        place: Place::Line,
+        syntax: Syntax::Label,
+        usage: "@end(name)",
+        placement: "write it on a line of its own, where the block it names ends",
+        summary: "ends the command block it names",
+    },
+    Command {
         name: "references",
         place: Place::Line,
         syntax: Syntax::Nothing,
@@ -123,11 +218,24 @@ pub fn command(name: &str) -> Option<&'static Command> {
     COMMANDS.iter().find(|c| c.name == name)
 }
 
-/// The command `text` starts with, as a line starts a block: `@name(`.
+/// The command `text` starts with, as a line starts a block, or a command
+/// block: `@name(`.
 pub fn line_command(text: &str) -> Option<&'static Command> {
+    starting(text, |p| matches!(p, Place::Line | Place::Block))
+}
+
+/// The command `text` starts with, as a line of the body of the command
+/// block `block` starts: `@name(`.
+pub fn body_command(text: &str, block: &str) -> Option<&'static Command> {
+    starting(text, |p| matches!(p, Place::Body(b) if b == block))
+}
+
+/// The command of a place `wanted` keeps that `text` starts with: `@name(`.
+fn starting(text: &str, wanted: impl Fn(Place) -> bool) -> Option<&'static Command> {
     let rest = text.strip_prefix('@')?;
-    let c = COMMANDS.iter().find(|c| c.place == Place::Line && rest.starts_with(c.name))?;
-    rest[c.name.len()..].starts_with('(').then_some(c)
+    let len = rest.bytes().take_while(u8::is_ascii_alphanumeric).count();
+    let c = COMMANDS.iter().find(|c| wanted(c.place) && c.name == &rest[..len])?;
+    rest[len..].starts_with('(').then_some(c)
 }
 
 /// The commands text holds, for help: `` `@ref(label)` and `@cite(source)` ``.
@@ -146,12 +254,27 @@ mod tests {
     use super::*;
     use crate::ast::{BlockKind, InlineKind, ValueKind, each_inline};
 
+    /// A command block `block` holding `body`, as its usage writes it.
+    fn block_with(block: &str, body: &str) -> String {
+        // A pie names its slices; bars and lines go along x.
+        let opener =
+            command(block).unwrap().usage.replace("x=", if body.starts_with("@pie") { "category=" } else { "x=" });
+        format!("{opener}\n{body}\n@end({block})")
+    }
+
     #[test]
     fn the_parser_reads_each_command_where_the_table_places_it() {
         for c in COMMANDS {
             let src = match c.place {
                 Place::Text => format!("See {}.", c.usage),
+                // It closes the first command block.
+                Place::Line if c.name == "end" => block_with("chart", "@bar(\"column\")"),
                 Place::Line => c.usage.to_owned(),
+                Place::Block if c.name == "math" => block_with(c.name, "x^2"),
+                Place::Block if c.name == "callout" => block_with(c.name, "Text."),
+                Place::Block if c.name == "plot" => block_with(c.name, "f(x) = x^2"),
+                Place::Block => block_with(c.name, "@bar(\"column\")"),
+                Place::Body(block) => block_with(block, c.usage),
                 Place::Field => {
                     let field = if c.syntax == Syntax::Text { "container" } else { "authors" };
                     let value = if c.syntax == Syntax::Text { c.usage.to_owned() } else { format!("[{}]", c.usage) };
@@ -170,6 +293,16 @@ mod tests {
                 (Place::Line, BlockKind::Source(_)) => Some(Syntax::Declaration),
                 (Place::Line, BlockKind::Figure(_)) => Some(Syntax::Figure),
                 (Place::Line, BlockKind::References) => Some(Syntax::Nothing),
+                (Place::Line, BlockKind::Chart(_)) if c.name == "end" => Some(Syntax::Label),
+                (Place::Block, BlockKind::MathBlock { .. }) => Some(Syntax::Nothing),
+                (Place::Block, BlockKind::Chart(_)) => Some(Syntax::Chart),
+                (Place::Block, BlockKind::Plot(_)) => Some(Syntax::Plot),
+                (Place::Block, BlockKind::CodeBlock { .. }) => Some(Syntax::Language),
+                (Place::Block, BlockKind::Container { kind: Some(_), title: None, .. }) => Some(Syntax::Kind),
+                (Place::Body("callout"), BlockKind::Container { title: Some(_), .. }) => Some(Syntax::Text),
+                (Place::Body(_), BlockKind::Chart(chart)) => {
+                    chart.series.iter().any(|s| s.kind.name() == c.name).then_some(Syntax::Series)
+                }
                 (Place::Field, BlockKind::Source(s)) => match s.fields.last().map(|f| &f.value.kind) {
                     Some(ValueKind::Format(_)) => Some(Syntax::Text),
                     Some(ValueKind::List(v)) => match v.first().map(|v| &v.kind) {

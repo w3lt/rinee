@@ -1,8 +1,10 @@
 //! rinee-core: the document model, editing engine and PDF export. Documents
 //! are written in Rin, which rinc parses.
 
+pub mod charts;
 pub mod cite;
 pub mod color;
+pub mod csv;
 pub mod diagnostics;
 pub mod edit;
 pub mod emoji;
@@ -10,10 +12,12 @@ pub mod export;
 pub mod find;
 pub mod highlight;
 pub mod html;
+pub mod interact;
 pub mod locale;
 pub mod math;
 pub mod outline;
 pub mod pdf;
+pub mod plots;
 pub mod quick_open;
 pub mod quotes;
 pub mod readable;
@@ -49,7 +53,9 @@ mod guide_tests {
                 BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => inl(i, out),
                 BlockKind::Quote(bs) | BlockKind::FootnoteDef { blocks: bs, .. } => refs(bs, out),
                 BlockKind::Container { title, blocks, .. } => {
-                    inl(title, out);
+                    if let Some(title) = title {
+                        inl(&title.content, out);
+                    }
                     refs(blocks, out);
                 }
                 BlockKind::List(l) => l.items.iter().for_each(|it| refs(&it.blocks, out)),

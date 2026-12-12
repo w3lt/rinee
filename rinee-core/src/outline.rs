@@ -83,7 +83,7 @@ mod tests {
 
     #[test]
     fn lists_headings_with_numbers() {
-        let src = "---\nnumbering: true\n---\n# Intro {#i}\n\ntext\n\n## The *Plan*\n\n::: note\n# Not here\n:::\n";
+        let src = "---\nnumbering: true\n---\n# Intro {#i}\n\ntext\n\n## The *Plan*\n\n@callout(note)\n# Not here\n@end(callout)\n";
         let analysis = rinc::analyze(src);
         let doc = analysis.document();
         let o = outline(doc, &numbering(&analysis));

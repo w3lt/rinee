@@ -1,6 +1,7 @@
-::: warning Cold caches
+@callout(warning)
+@title(Cold caches)
 The {red}first run{/} is slower: discard it.
-:::
+@end(callout)
 
 - [x] Collect the timings
 - [ ] Draft the summary

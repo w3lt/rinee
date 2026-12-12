@@ -13,7 +13,7 @@
 
 use crate::ast::{Arg, Cited, Inline, InlineKind, Label, Span, Value, ValueKind, plain_text};
 use crate::color::Color;
-use crate::commands::{Place, Syntax};
+use crate::commands::{Command, Place, Syntax};
 use crate::scope::{Out, ScopeKind};
 use crate::{Diagnostic, MAX_NESTING};
 
@@ -71,7 +71,20 @@ pub(crate) fn lines(src: &str, lines: &[(Span, usize)], out: &mut Out) -> Vec<In
 /// `)` closing it, or `end`, the end of its line: its inlines, and where
 /// the `)` is.
 pub(crate) fn format(src: &str, open: usize, end: usize, out: &mut Out) -> (Vec<Inline>, Option<usize>) {
-    let mut p = Parser::new(src, open + 1..end, true, out);
+    enclosed(src, open, end, true, out)
+}
+
+/// The Rin text of a `@title(…)` whose `(` is at `open` of `src`, read as
+/// any text is, to the `)` closing it, or `end`, the end of its line: its
+/// inlines, and where the `)` is.
+pub(crate) fn title(src: &str, open: usize, end: usize, out: &mut Out) -> (Vec<Inline>, Option<usize>) {
+    enclosed(src, open, end, false, out)
+}
+
+/// The Rin text in the `(…)` whose `(` is at `open` of `src`, to the `)`
+/// closing it, or `end`; a `@format(…)`'s when `formatted`.
+fn enclosed(src: &str, open: usize, end: usize, formatted: bool, out: &mut Out) -> (Vec<Inline>, Option<usize>) {
+    let mut p = Parser::new(src, open + 1..end, formatted, out);
     p.close_paren = true;
     let close = p.run();
     let inlines = p.finish();
@@ -263,7 +276,7 @@ struct Parser<'a, 'o> {
     scopes_from: usize,
     /// Whether the text is a `@format(…)`'s.
     formatted: bool,
-    /// Whether a `)` ends the text: a `@format(…)`'s.
+    /// Whether a `)` ends the text: a `@format(…)`'s or a `@title(…)`'s.
     close_paren: bool,
     /// Whether a `\` ending the text breaks the line.
     breaks: bool,
@@ -473,12 +486,12 @@ impl<'a, 'o> Parser<'a, 'o> {
     }
 
     /// `$math$` on one line, to the next `$` outside its text; `\$` is a
-    /// dollar, and `$$`, which only display math starts, is text.
+    /// dollar, and `$$`, which holds no formula, is text.
     fn math(&mut self, i: usize) -> usize {
         let b = self.v.as_bytes();
         if b.get(i + 1) == Some(&b'$') {
-            let d = Diagnostic::error(i..i + 2, "display math is `$$` on a line of its own")
-                .help("write `\\$` for each dollar sign");
+            let d = Diagnostic::error(i..i + 2, "`$$` holds no formula")
+                .help("write `\\$` for each dollar sign, or display math between `@math()` and `@end(math)` lines");
             self.out.report(d);
             self.text(i..i + 2);
             return i + 2;
@@ -719,6 +732,9 @@ impl<'a, 'o> Parser<'a, 'o> {
             }
             (Some(c), _) if c.place == Place::Text => {
                 Diagnostic::error(i..open, format!("`@{name}` is written `{}`", c.usage))
+            }
+            (Some(c @ Command { place: Place::Body(block), .. }), _) => {
+                Diagnostic::error(i..open, format!("`@{name}(…)` goes in a {block}")).help(c.placement)
             }
             (Some(c), _) => {
                 let written = if c.syntax == Syntax::Nothing { "()" } else { "(…)" };

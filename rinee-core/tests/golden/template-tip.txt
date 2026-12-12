@@ -1,8 +1,8 @@
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-view @0..12: <div class="b callout tip on"><span class="chead untitled" data-name="Tip"><span class="mk" data-o="0">::: tip</span></span><span data-o="7">
-</span><span class="mk" data-o="8">
-:::</span></div>
+view @0..28: <div class="b callout tip on"><span class="chead untitled" data-name="Tip"><span class="mk" data-o="0">@callout(tip)</span></span><span data-o="13">
+</span><span class="mk" data-o="14">
+@end(callout)</span></div>
 pdf Document {
     title: None,
     subtitle: None,

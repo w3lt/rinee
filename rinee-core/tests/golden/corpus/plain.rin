@@ -17,8 +17,8 @@ Refs: @ref(d), @ref(b), @ref(i), @ref(tbl), @ref(fig).
 
 @img("f.png", caption="F") {#fig}
 
-::: theorem
+@callout(theorem)
 Unlabeled theorem.
-:::
+@end(callout)
 
 [Jump](#the-intro) and [bad](#nowhere) and [label](#i).

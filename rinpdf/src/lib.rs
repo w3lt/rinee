@@ -8,10 +8,11 @@
 //! character no font has shows as a box, and [`Pdf::missing`] says which.
 //! rinpdf finds no fonts itself: the
 //! caller reads the files.
-//! Figures draw JPEG and PNG images. Formulas are typeset in STIX Two Math,
+//! Figures draw JPEG and PNG images, and charts their data as vectors. Formulas are typeset in STIX Two Math,
 //! from their structure ([`doc::Math`]); one that couldn't be read is set
 //! as written.
 
+mod chart;
 pub mod doc;
 mod font;
 mod image;
@@ -54,6 +55,21 @@ pub fn image_size(data: &[u8]) -> Option<(u32, u32)> {
 /// would.
 pub fn formula_svg(math: &doc::Math, display: bool, font: Option<&doc::Family>) -> Result<String, FontError> {
     svg::formula(math, display, font)
+}
+
+/// `chart` as SVG, laid out and drawn as in a PDF on `paper` with body
+/// text `font_size` points high (11 if none), the same paths and glyphs.
+/// It is as wide, in percent of what holds it, as it is of the page's
+/// column, and its text and axes take the color of the text around it.
+/// Its text is set in `font`, the document's family, or else in STIX Two
+/// Text; it fails only on that font, as a PDF would.
+pub fn chart_svg(
+    chart: &doc::Chart,
+    paper: doc::Paper,
+    font_size: Option<f32>,
+    font: Option<&doc::Family>,
+) -> Result<String, FontError> {
+    svg::chart(chart, paper, font_size, font)
 }
 
 #[cfg(test)]
@@ -109,6 +125,7 @@ mod tests {
                 height: None,
                 caption: text("Figure 1: A cat"),
             },
+            Block::Chart { chart: sales(Some(Length::Points(100.0))), caption: text("Figure 2: Sales") },
             Block::Code("fn main() {}".into()),
             Block::Math { formula: Formula::Written("x^2".into()), number: Some("(1)".into()) },
             Block::Quote(vec![Block::Paragraph(text("quoted"))]),
@@ -136,6 +153,64 @@ mod tests {
         assert!(text.contains("/MediaBox [0 0 612 792]"));
         assert!(text.contains("/Count 2"), "the page break starts a second page");
         assert!(text.contains("/URI <68747470"), "the link is clickable");
+    }
+
+    fn sales(width: Option<Length>) -> Chart {
+        let series = |mark, label: &str, color, values: &[Option<f64>]| Series {
+            mark,
+            label: label.into(),
+            color,
+            values: values.to_vec(),
+        };
+        Chart {
+            plot: Plot::Cartesian {
+                categories: vec!["Jan".into(), "Feb".into()],
+                series: vec![
+                    series(Mark::Bar, "Revenue", None, &[Some(3.0), Some(5.0)]),
+                    series(Mark::Line, "Costs", Some([200, 0, 0]), &[Some(2.0), None]),
+                ],
+                xlabel: Some("Month".into()),
+                ylabel: Some("EUR".into()),
+            },
+            width,
+            height: None,
+        }
+    }
+
+    #[test]
+    fn a_chart_is_drawn_with_vectors_and_text() {
+        let chart = Block::Chart { chart: sales(None), caption: text("Figure 1: Sales") };
+        let out = pdf(&Document { blocks: vec![chart], ..Document::default() }).unwrap();
+        let content = streams(&out.bytes);
+        assert!(content.contains("0.16 0.5 0.88 rg"), "the bars in the first color: {content}");
+        // The line's one point is a dot, a circle of curves, in its own color.
+        assert!(content.contains("0.78 0 0 rg") && content.contains(" c "), "{content}");
+        assert!(content.contains("0.85 0.85 0.85 RG"), "the grid's lines");
+        assert!(content.contains("q 0 1 -1 0 "), "the y axis' title reads upwards");
+        assert!(out.missing.is_empty());
+    }
+
+    #[test]
+    fn a_charts_svg_is_its_layouts_paths_and_glyphs() {
+        let svg = chart_svg(&sales(None), Paper::A4, None, None).unwrap();
+        assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100%\""), "{svg}");
+        // A path for each of the layout's, and each glyph of its text.
+        let fonts = font::Fonts::default();
+        let drawing = chart::draw(&fonts, &sales(None), (595.28, 841.89), 11.0);
+        let glyphs: usize = drawing
+            .items
+            .iter()
+            .map(|i| match i {
+                chart::Item::Text { text, .. } => text.chars().filter(|c| !c.is_whitespace()).count(),
+                _ => 1,
+            })
+            .sum();
+        assert_eq!(svg.matches("<path ").count(), glyphs, "{svg}");
+        assert!(svg.contains("fill=\"#2a7fe0\"") && svg.contains("fill=\"#c80000\""), "{svg}");
+        assert!(svg.contains("stroke=\"currentColor\" stroke-width=\"0.5\" stroke-opacity=\"0.15\""), "{svg}");
+        assert!(svg.contains("<g transform=\"rotate(-90 "), "the y axis' title reads upwards");
+        let half = chart_svg(&sales(Some(Length::Percent(50.0))), Paper::A4, None, None).unwrap();
+        assert!(half.contains(" width=\"50%\""), "{half}");
     }
 
     #[test]

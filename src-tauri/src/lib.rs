@@ -1,3 +1,4 @@
+mod beneath;
 mod drop;
 mod files;
 mod fonts;
@@ -105,6 +106,13 @@ async fn images_under(dir: String) -> Vec<String> {
     found.await.unwrap_or_default().into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
 }
 
+/// The CSV files under `dir`, nearer ones first, for a chart's data file.
+#[tauri::command]
+async fn data_under(dir: String) -> Vec<String> {
+    let found = tauri::async_runtime::spawn_blocking(move || files::data_under(Path::new(&dir), 5000));
+    found.await.unwrap_or_default().into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
+}
+
 /// The folders and documents in `dir`, for the Files panel.
 #[tauri::command]
 async fn list_folder(dir: String) -> Folder {
@@ -151,6 +159,48 @@ async fn render_math(request: tauri::ipc::Request<'_>) -> Result<Option<String>,
         Ok(rinee_core::math::to_svg(&formula, family.as_ref()))
     })
     .await?
+}
+
+/// A chart or plot drawn for the editor, or what is wrong with a chart's
+/// file; and a plot's sampling warnings.
+#[derive(Serialize)]
+struct ChartDrawn {
+    svg: Option<String>,
+    /// Each at a byte range of the request's source, as warnings are.
+    errors: Vec<ChartError>,
+    warnings: Vec<ChartError>,
+}
+
+#[derive(Serialize)]
+struct ChartError {
+    start: usize,
+    end: usize,
+    message: String,
+    help: Option<String>,
+}
+
+/// The chart or plot a request holds, drawn as SVG as the PDF draws it, a
+/// chart from its file beside the document; or what is wrong with the
+/// file. The file is read for each request, so the drawing shows it as it
+/// is now.
+#[tauri::command]
+async fn render_chart(request: tauri::ipc::Request<'_>) -> Result<ChartDrawn, String> {
+    let request = rinee_core::export::ChartRequest::decode(raw(&request)?).map_err(|e| e.to_string())?;
+    on_request_stack(move || {
+        let root = files::document_root(request.context.path());
+        let family = request.font.as_deref().and_then(|name| fonts::remembered(&root, name));
+        let res = resources::Beside { doc_path: request.context.path() };
+        let said = |ds: Vec<rinee_core::Diagnostic>| {
+            let said = ds.into_iter();
+            said.map(|d| ChartError { start: d.span.start, end: d.span.end, message: d.message, help: d.help })
+                .collect()
+        };
+        match rinee_core::charts::svg(&request, &res, family.as_ref()) {
+            Ok((svg, warnings)) => ChartDrawn { svg: Some(svg), errors: Vec::new(), warnings: said(warnings) },
+            Err(errors) => ChartDrawn { svg: None, errors: said(errors), warnings: Vec::new() },
+        }
+    })
+    .await
 }
 
 /// The bytes of a raw request: what the frontend sends as a `Uint8Array`.
@@ -293,7 +343,7 @@ fn remove_asset(state: State<'_, AppState>, doc_path: String, path: String) -> R
     if !state.stored.lock().unwrap().remove(&file) {
         return Err(format!("{path} is not an image rinee stored"));
     }
-    std::fs::remove_file(&file).map_err(|e| format!("Cannot remove {}: {e}", file.display()))
+    files::remove_asset(&files::document_root(Some(&doc_path)), &path)
 }
 
 /// Keeps the images `save_image` or `import_image` copied beside the
@@ -778,7 +828,9 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         print_pdf,
         export_pdf,
         render_math,
+        render_chart,
         images_under,
+        data_under,
         image_src,
         save_image,
         import_image,

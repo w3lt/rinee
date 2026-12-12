@@ -1,0 +1,301 @@
+//! CSV files as charts read them (RFC 4180): fields between commas, `"…"`
+//! quoting a field with `""` for a quote, lines ending in LF or CRLF,
+//! UTF-8 with any byte order mark first skipped, and a header naming the
+//! columns, with every row as many fields as it has.
+//!
+//! The limits are checked as the file is read, so a file past one is never
+//! held whole: no more than [`MAX_COLUMNS`] fields of a row, nor more than
+//! [`MAX_ROWS`] rows.
+
+/// The most bytes a chart's file may have. The backend's read stops past
+/// it; [`parse`] checks it too.
+pub const MAX_BYTES: usize = 4 << 20;
+/// The most rows a file may have after its header.
+pub const MAX_ROWS: usize = 10_000;
+/// The most columns a file may have.
+pub const MAX_COLUMNS: usize = 256;
+
+/// A file's header and rows, every row as long as the header.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Table {
+    pub header: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
+/// `bytes` as a table; or what is wrong with them, in words that follow
+/// "in `file.csv`, " and name the row, counting the header as row 1.
+pub fn parse(bytes: &[u8]) -> Result<Table, String> {
+    if bytes.len() > MAX_BYTES {
+        return Err("the file is larger than 4 MiB, the most a chart reads".to_owned());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|e| format!("byte {} isn't UTF-8 text", e.valid_up_to() + 1))?;
+    let mut records = Records { text: text.strip_prefix('\u{feff}').unwrap_or(text), at: 0, row: 0 };
+    let Some(header) = records.next(MAX_COLUMNS)? else {
+        return Err("the file is empty: its first row names the columns".to_owned());
+    };
+    let mut rows = Vec::new();
+    while let Some(row) = records.next(header.len())? {
+        if rows.len() == MAX_ROWS {
+            return Err(format!("there are more than {} rows, the most a chart reads", thousands(MAX_ROWS)));
+        }
+        if row.len() != header.len() {
+            let (n, h) = (row.len(), header.len());
+            return Err(format!("row {} has {n} {}; the header has {h}", records.row, fields(n)));
+        }
+        rows.push(row);
+    }
+    if rows.is_empty() {
+        return Err("there are no rows after the header".to_owned());
+    }
+    Ok(Table { header, rows })
+}
+
+/// The number a cell holds, or `None` if it is empty: an optional sign,
+/// digits with an optional fraction after a `.`, and an optional exponent.
+/// Any other text is an error, and so is a number too large for a float;
+/// one too small to tell from 0 is 0.
+pub fn number(cell: &str) -> Result<Option<f64>, NotANumber> {
+    if cell.is_empty() {
+        return Ok(None);
+    }
+    if !written_as_number(cell.as_bytes()) {
+        return Err(NotANumber::Text);
+    }
+    match cell.parse::<f64>() {
+        Ok(v) if v.is_finite() => Ok(Some(v)),
+        _ => Err(NotANumber::TooLarge),
+    }
+}
+
+/// Why a cell isn't a number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotANumber {
+    Text,
+    /// Written as one, but past the largest float.
+    TooLarge,
+}
+
+fn written_as_number(b: &[u8]) -> bool {
+    let digits = |from: usize| b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+    let whole = digits(i);
+    i += whole;
+    let mut fraction = 0;
+    if b.get(i) == Some(&b'.') {
+        fraction = digits(i + 1);
+        i += 1 + fraction;
+    }
+    if whole + fraction == 0 {
+        return false;
+    }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        i += usize::from(matches!(b.get(i), Some(b'+' | b'-')));
+        let exponent = digits(i);
+        if exponent == 0 {
+            return false;
+        }
+        i += exponent;
+    }
+    i == b.len()
+}
+
+/// The records of a file's text, read one at a time.
+struct Records<'a> {
+    text: &'a str,
+    /// The byte the next record starts at.
+    at: usize,
+    /// The last record read, counting from 1.
+    row: usize,
+}
+
+impl Records<'_> {
+    /// The next record, of at most `most` fields, or `None` past the last.
+    fn next(&mut self, most: usize) -> Result<Option<Vec<String>>, String> {
+        let (text, b) = (self.text, self.text.as_bytes());
+        if self.at >= b.len() {
+            return Ok(None);
+        }
+        self.row += 1;
+        let row = self.row;
+        let mut fields = Vec::new();
+        loop {
+            let field = if b[self.at..].first() == Some(&b'"') {
+                // Quoted: up to the quote not doubled.
+                let mut field = String::new();
+                let mut at = self.at + 1;
+                loop {
+                    let Some(q) = text[at..].find('"').map(|q| at + q) else {
+                        return Err(format!("row {row} has a quoted field that isn't closed"));
+                    };
+                    field.push_str(&text[at..q]);
+                    if b.get(q + 1) == Some(&b'"') {
+                        field.push('"');
+                        at = q + 2;
+                    } else {
+                        at = q + 1;
+                        break;
+                    }
+                }
+                self.at = at;
+                field
+            } else {
+                let end = b[self.at..]
+                    .iter()
+                    .position(|c| matches!(c, b',' | b'\r' | b'\n'))
+                    .map_or(b.len(), |e| self.at + e);
+                let field = &text[self.at..end];
+                if field.contains('"') {
+                    return Err(format!(
+                        "row {row} has a quote in a field that isn't quoted; quote the field and double the quote"
+                    ));
+                }
+                self.at = end;
+                field.to_owned()
+            };
+            if fields.len() == most {
+                return Err(if row == 1 {
+                    format!("there are more than {MAX_COLUMNS} columns, the most a chart reads")
+                } else {
+                    format!("row {row} has more fields than the header's {most}")
+                });
+            }
+            fields.push(field);
+            match b.get(self.at) {
+                Some(b',') => self.at += 1,
+                Some(b'\n') => {
+                    self.at += 1;
+                    break;
+                }
+                Some(b'\r') if b.get(self.at + 1) == Some(&b'\n') => {
+                    self.at += 2;
+                    break;
+                }
+                None => break,
+                Some(b'\r') => return Err(format!("row {row} ends in a carriage return without a line feed")),
+                Some(_) => return Err(format!("row {row} has text after a quoted field's closing quote")),
+            }
+        }
+        Ok(Some(fields))
+    }
+}
+
+fn fields(n: usize) -> &'static str {
+    if n == 1 { "field" } else { "fields" }
+}
+
+/// `n` with a comma between thousands, as limits are written.
+pub(crate) fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table(text: &str) -> Table {
+        parse(text.as_bytes()).unwrap()
+    }
+
+    fn error(text: &str) -> String {
+        parse(text.as_bytes()).unwrap_err()
+    }
+
+    fn row(fields: &[&str]) -> Vec<String> {
+        fields.iter().map(|f| (*f).to_owned()).collect()
+    }
+
+    #[test]
+    fn reads_a_header_and_rows() {
+        let t = table("month,revenue\nJan,10\nFeb,12.5\n");
+        assert_eq!(t.header, row(&["month", "revenue"]));
+        assert_eq!(t.rows, [row(&["Jan", "10"]), row(&["Feb", "12.5"])]);
+        // The last line break is optional; CRLF is a line's end too.
+        assert_eq!(table("a,b\r\n1,2"), table("a,b\n1,2\n"));
+        // Empty fields are fields.
+        assert_eq!(table("a,b,c\n,,\n").rows, [row(&["", "", ""])]);
+    }
+
+    #[test]
+    fn quoted_fields_hold_commas_quotes_and_line_breaks() {
+        let t = table("name,note\n\"Smith, J.\",\"said \"\"hi\"\"\nand left\"\n\"\",x\n");
+        assert_eq!(t.rows, [row(&["Smith, J.", "said \"hi\"\nand left"]), row(&["", "x"])]);
+    }
+
+    #[test]
+    fn utf8_with_its_byte_order_mark_skipped() {
+        assert_eq!(table("\u{feff}tháng,giá\nMột,1\n").header, row(&["tháng", "giá"]));
+        assert_eq!(parse(b"a\n\xff\n").unwrap_err(), "byte 3 isn't UTF-8 text");
+    }
+
+    #[test]
+    fn malformed_files_say_where() {
+        assert_eq!(error(""), "the file is empty: its first row names the columns");
+        assert_eq!(error("\u{feff}"), "the file is empty: its first row names the columns");
+        assert_eq!(error("a,b\n"), "there are no rows after the header");
+        assert_eq!(error("a,b\n1,2\n3\n"), "row 3 has 1 field; the header has 2");
+        assert_eq!(error("a,b\n1,2\n3,4,5\n"), "row 3 has more fields than the header's 2");
+        // A blank line is a row of one empty field.
+        assert_eq!(error("a,b\n1,2\n\n"), "row 3 has 1 field; the header has 2");
+        assert_eq!(error("a\n\"x\n"), "row 2 has a quoted field that isn't closed");
+        assert_eq!(error("a\n\"x\"y\n"), "row 2 has text after a quoted field's closing quote");
+        assert!(error("a\nx\"y\n").starts_with("row 2 has a quote in a field that isn't quoted"));
+        assert_eq!(error("a\nx\ry\n"), "row 2 ends in a carriage return without a line feed");
+    }
+
+    #[test]
+    fn limits_are_checked_while_reading() {
+        let wide = vec!["c"; MAX_COLUMNS + 1].join(",");
+        assert_eq!(error(&wide), "there are more than 256 columns, the most a chart reads");
+        let widest = vec!["c"; MAX_COLUMNS].join(",");
+        assert_eq!(table(&format!("{widest}\n{widest}\n")).header.len(), MAX_COLUMNS);
+        let long = |rows| format!("a\n{}", "1\n".repeat(rows));
+        assert_eq!(table(&long(MAX_ROWS)).rows.len(), MAX_ROWS);
+        assert_eq!(error(&long(MAX_ROWS + 1)), "there are more than 10,000 rows, the most a chart reads");
+        let large = vec![b'a'; MAX_BYTES + 1];
+        assert_eq!(parse(&large).unwrap_err(), "the file is larger than 4 MiB, the most a chart reads");
+    }
+
+    #[test]
+    fn numbers_are_decimal_with_an_optional_exponent() {
+        for (cell, v) in [
+            ("12", 12.0),
+            ("-12.5", -12.5),
+            ("+3", 3.0),
+            (".5", 0.5),
+            ("12.", 12.0),
+            ("1e6", 1e6),
+            ("2.5E-3", 2.5e-3),
+            ("-0", 0.0),
+            ("1e-400", 0.0),
+        ] {
+            assert_eq!(number(cell), Ok(Some(v)), "{cell}");
+        }
+        assert_eq!(number(""), Ok(None), "missing");
+        for cell in
+            [" 1", "1 ", "1,000", "12,5", "1_000", "inf", "NaN", "0x1f", ".", "-", "e5", "1e", "1e+", "1.2.3", "€5"]
+        {
+            assert_eq!(number(cell), Err(NotANumber::Text), "{cell}");
+        }
+        assert_eq!(number("1e400"), Err(NotANumber::TooLarge));
+        assert_eq!(number("-1e400"), Err(NotANumber::TooLarge));
+        assert_eq!(number("1.7976931348623157e308"), Ok(Some(f64::MAX)));
+        assert_eq!(number("5e-324"), Ok(Some(5e-324)));
+    }
+
+    #[test]
+    fn limits_are_written_with_thousands() {
+        assert_eq!(
+            (thousands(64), thousands(10_000), thousands(1_234_567)),
+            ("64".into(), "10,000".into(), "1,234,567".into())
+        );
+    }
+}

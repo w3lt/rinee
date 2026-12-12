@@ -30,57 +30,58 @@ See @ref(sec-sub), @ref(tbl-a), @ref(fig-a), @ref(eq-a), @ref(thm-a), @ref(lem-a
 
 @img("x.png", caption="Cap") {#fig-a}
 
-$$
+@math() {#eq-a}
 x
-$$ {#eq-a}
+@end(math)
 
-$$
+@math()
 y
-$$
+@end(math)
 
-$$
+@math() {#eq-b}
 z
-$$ {#eq-b}
+@end(math)
 
-::: theorem {#thm-a}
+@callout(theorem) {#thm-a}
 T.
-:::
+@end(callout)
 
-::: lemma {#lem-a}
+@callout(lemma) {#lem-a}
 L.
-:::
+@end(callout)
 
-::: theorem Named {#thm-b}
-$$
+@callout(theorem) {#thm-b}
+@title(Named)
+@math() {#eq-c}
 w
-$$ {#eq-c}
-:::
+@end(math)
+@end(callout)
 
-::: definition {#def-a}
+@callout(definition) {#def-a}
 D.
-:::
+@end(callout)
 
-::: example {#ex-a}
+@callout(example) {#ex-a}
 E.
-:::
+@end(callout)
 
-::: note {#n}
+@callout(note) {#n}
 x
-:::
+@end(callout)
 
-::: proof {#p}
+@callout(proof) {#p}
 y
-:::
+@end(callout)
 
-::: note
+@callout(note)
 @img("y.png", caption="In a callout") {#fig-b}
-:::
+@end(callout)
 
-::: tip
-::: note
+@callout(tip)
+@callout(note)
 @img("z.png", caption="Two callouts deep") {#fig-c}
-:::
-:::
+@end(callout)
+@end(callout)
 
 @img("w.png", caption="After them") {#fig-d}
 

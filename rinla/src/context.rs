@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use rinc::Analysis;
 use rinc::args::{self, Parsed};
-use rinc::ast::{Arg, BlockKind, Value, ValueKind};
+use rinc::ast::{Arg, BlockKind, SeriesKind, Value, ValueKind, each_block};
 use rinc::commands::{self, Command, Syntax};
 use rinc::inline::is_label_byte;
 use rinc::scope::{ScopeId, ScopeKind};
@@ -29,8 +29,9 @@ pub(crate) struct Found {
 pub(crate) enum Slot {
     /// A command in text; at a line's start, those that are a block of
     /// their own too (`@source` only where sources are declared: before
-    /// any other block).
-    Commands { line: bool, sources: bool },
+    /// any other block), and in a command block holding blocks, its
+    /// `@end(…)` and, first in it, its own commands.
+    Commands { line: bool, sources: bool, within: Option<Within> },
     /// A name in a formula.
     Math,
     /// `@ref(…)`'s label.
@@ -49,12 +50,25 @@ pub(crate) enum Slot {
     Format,
     /// A person's names, but those `used`.
     PersonKey(Vec<String>),
-    /// An image's keys, but those `used`.
-    FigureKey(Vec<String>),
+    /// A command's keys, of `keys`, but those `used`: an image's, a
+    /// chart's, a series'.
+    Keys(&'static [(&'static str, &'static str)], Vec<String>),
+    /// A line of the body of the command block named: what it holds, and
+    /// its `@end(…)`.
+    Body(&'static str),
     /// A heading, after `](#`.
     Anchor,
     /// A place in Rin where nothing may be completed.
     Nothing,
+}
+
+/// The command block holding blocks that a line is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Within {
+    pub name: &'static str,
+    /// Whether nothing but blank lines comes before the line in it: its
+    /// own commands, such as `@title(…)`, go there only.
+    pub first: bool,
 }
 
 /// The place to complete at `caret`, if it is one in Rin.
@@ -83,13 +97,54 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
             token(if start == open && !call { Slot::Label } else { Slot::Nothing })
         }
         ScopeKind::References => token(Slot::Nothing),
-        // An image's path: a path, which the editor completes.
-        ScopeKind::String if image_path(a, id) => None,
+        // An image's or a chart's path: a path, which the editor
+        // completes.
+        ScopeKind::String if file_path(a, id) => None,
+        // A code block's language: a name, which the editor completes, as
+        // it knows the languages it highlights.
+        ScopeKind::BlockArguments if command_of(a, id).is_some_and(|(c, _)| c.syntax == Syntax::Language) => None,
         // A string of a command's arguments; a link's title.
         ScopeKind::String => command_of(a, id).and_then(|_| token(Slot::Nothing)),
-        ScopeKind::Source | ScopeKind::Figure | ScopeKind::Citation | ScopeKind::List | ScopeKind::Call => {
+        ScopeKind::Source
+        | ScopeKind::Figure
+        | ScopeKind::BlockArguments
+        | ScopeKind::Series
+        | ScopeKind::Citation
+        | ScopeKind::List
+        | ScopeKind::Call => {
             let (command, open) = command_of(a, id)?;
             token(arguments_slot(text, command, open, start, call))
+        }
+        // A plot's functions: formulas, and its closer at a line's start.
+        ScopeKind::Plot => {
+            let block = block_name(a, id)?;
+            match text_slot(a, caret) {
+                Some(found @ Found { slot: Slot::Commands { line: true, .. }, .. }) => {
+                    Some(Found { slot: Slot::Body(block), ..found })
+                }
+                _ => math_name(text, caret),
+            }
+        }
+        // A command block's body: a command at a line's start.
+        ScopeKind::Chart => {
+            let block = block_name(a, id)?;
+            text_slot(a, caret).map(|found| match found.slot {
+                Slot::Commands { line: true, .. } => Found { slot: Slot::Body(block), ..found },
+                _ => Found { slot: Slot::Nothing, ..found },
+            })
+        }
+        // A callout's blocks: at a line's start, its closer and, first in
+        // it, its own commands too.
+        ScopeKind::Container => {
+            let name = block_name(a, id)?;
+            text_slot(a, caret).map(|found| match found.slot {
+                Slot::Commands { line: true, sources, .. } => {
+                    let first = first_in(a, scopes[id].open.start, found.range.start);
+                    let within = Some(Within { name, first });
+                    Found { slot: Slot::Commands { line: true, sources, within }, ..found }
+                }
+                _ => found,
+            })
         }
         // Text: the document's, a container's, a style's, a link's, or a
         // `@format(…)`'s, which refers to nothing: no `@ref` or `@cite`.
@@ -100,6 +155,28 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
     }
 }
 
+/// Whether nothing but blank lines comes before the line starting at `ls`
+/// in the callout starting at `at`: neither its title nor a block. What
+/// starts on that line is what is being written.
+fn first_in(a: &Analysis, at: usize, ls: usize) -> bool {
+    let mut first = true;
+    each_block(&a.document().blocks, &mut |b| {
+        if let BlockKind::Container { title, blocks, .. } = &b.kind
+            && b.span.start == at
+        {
+            first = title.as_ref().is_none_or(|t| t.span.start >= ls) && blocks.iter().all(|b| b.span.start >= ls);
+        }
+    });
+    first
+}
+
+/// The name of the command block whose body is scope `id`: its opener is
+/// `@name`.
+fn block_name(a: &Analysis, id: ScopeId) -> Option<&'static str> {
+    let opener = a.text().get(a.scopes()[id].open.clone())?;
+    Some(commands::command(opener.strip_prefix('@')?)?.name)
+}
+
 /// Whether scope `id` is a `@format(…)`'s text, at any depth of styles.
 fn in_format(a: &Analysis, id: ScopeId) -> bool {
     let scopes = a.scopes();
@@ -107,17 +184,24 @@ fn in_format(a: &Analysis, id: ScopeId) -> bool {
 }
 
 /// The command whose arguments hold scope `id`, and its `(`: a citation's,
-/// a source's or an image's.
+/// a source's, an image's, a chart's or a series'.
 fn command_of(a: &Analysis, mut id: ScopeId) -> Option<(&'static Command, usize)> {
     let scopes = a.scopes();
     loop {
         let s = &scopes[id];
         match s.kind {
-            ScopeKind::Citation | ScopeKind::Source | ScopeKind::Figure => {
-                // `@name(`, as the parser writes it; a decoded table may
-                // say otherwise.
-                let name = a.text().get(s.open.clone())?.strip_prefix('@')?.strip_suffix('(')?;
-                return Some((commands::command(name)?, s.open.end - 1));
+            ScopeKind::Citation
+            | ScopeKind::Source
+            | ScopeKind::Figure
+            | ScopeKind::BlockArguments
+            | ScopeKind::Series => {
+                // `@name(`, as the parser writes it, the scope opening at
+                // its `@` or, a command block's, at its `(`; a decoded
+                // table may say otherwise.
+                let open = s.open.end.checked_sub(1)?;
+                let before = a.text().get(..open).filter(|_| a.text().get(open..s.open.end) == Some("("))?;
+                let name = &before[before.rfind('@')? + 1..];
+                return Some((commands::command(name)?, open));
             }
             ScopeKind::String | ScopeKind::List | ScopeKind::Call => id = s.parent?,
             _ => return None,
@@ -125,13 +209,17 @@ fn command_of(a: &Analysis, mut id: ScopeId) -> Option<(&'static Command, usize)
     }
 }
 
-/// Whether string `id` is an image's path: the first of its arguments.
-fn image_path(a: &Analysis, id: ScopeId) -> bool {
+/// Whether string `id` is an image's or a chart's path: the first of its
+/// arguments.
+fn file_path(a: &Analysis, id: ScopeId) -> bool {
     let s = &a.scopes()[id];
-    let Some(figure) = s.parent.map(|p| &a.scopes()[p]).filter(|p| p.kind == ScopeKind::Figure) else {
+    let Some(command) =
+        s.parent.map(|p| &a.scopes()[p]).filter(|p| matches!(p.kind, ScopeKind::Figure | ScopeKind::BlockArguments))
+    else {
         return false;
     };
-    a.text()[figure.content.start..s.open.start].trim().is_empty()
+    let takes_path = command_of(a, id).is_some_and(|(c, _)| matches!(c.syntax, Syntax::Figure | Syntax::Chart));
+    takes_path && a.text()[command.content.start..s.open.start].trim().is_empty()
 }
 
 /// A name in a formula: `@` and letters.
@@ -177,7 +265,7 @@ fn text_slot(a: &Analysis, caret: usize) -> Option<Found> {
     // one.
     let blocks = &a.document().blocks;
     let sources = blocks.iter().take_while(|b| b.span.start < ls).all(|b| matches!(b.kind, BlockKind::Source(_)));
-    Some(Found { slot: Slot::Commands { line, sources }, range: at..end, typed: at..caret })
+    Some(Found { slot: Slot::Commands { line, sources, within: None }, range: at..end, typed: at..caret })
 }
 
 /// The place in the arguments of `command`, whose `(` is at `open`, the
@@ -232,13 +320,29 @@ fn slot(parsed: &Parsed, prefix: &str, command: &Command, call: bool) -> Slot {
                 Some(FieldKind::Text) => Slot::Format,
                 _ => Slot::Nothing,
             },
-            (Syntax::Figure, Some(b',')) => {
+            (Syntax::Plot, Some(b'(' | b',')) => {
                 let args: Vec<Arg> = parsed.groups.iter().flatten().cloned().collect();
-                only(Slot::FigureKey(used(&args)), false)
+                only(Slot::Keys(keys(command), used(&args)), false)
             }
-            (Syntax::Figure, Some(b'=')) if key_before() == "caption" => Slot::Format,
+            (Syntax::Plot, Some(b'=')) if key_before() == "caption" => Slot::Format,
+            (Syntax::Figure | Syntax::Chart | Syntax::Series, Some(b',')) => {
+                let args: Vec<Arg> = parsed.groups.iter().flatten().cloned().collect();
+                only(Slot::Keys(keys(command), used(&args)), false)
+            }
+            (Syntax::Figure | Syntax::Chart, Some(b'=')) if key_before() == "caption" => Slot::Format,
             _ => Slot::Nothing,
         },
+    }
+}
+
+/// The keys `command` takes after its first argument.
+fn keys(command: &Command) -> &'static [(&'static str, &'static str)] {
+    match command.syntax {
+        Syntax::Figure => rinc::figures::KEYS,
+        Syntax::Chart => rinc::charts::KEYS,
+        Syntax::Plot => rinc::plots::KEYS,
+        Syntax::Series => SeriesKind::from_name(command.name).map_or(&[], rinc::charts::series_keys),
+        _ => &[],
     }
 }
 

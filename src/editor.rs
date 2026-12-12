@@ -4,12 +4,15 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::{Rc, Weak};
 
-use rinee_core::edit;
-use rinee_core::export::FormulaRequest;
+use rinee_core::edit::{self, PathKind};
+use rinee_core::export::{ChartRequest, FormulaRequest};
 use rinee_core::find::{self, FindOptions};
 use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
+use rinee_core::interact::clicks::{Clicks, Press};
+use rinee_core::interact::{self, Effect, Gesture, GestureKind, Outcome, Scroll};
 use rinee_core::rinc::Color;
 use rinee_core::rinc::ast::BlockKind;
 use rinee_core::rinc::math::{Mode, Standalone};
@@ -131,6 +134,31 @@ const MATH_CACHE_LIMIT: usize = 2000;
 /// document of long formulas would otherwise take gigabytes.
 const MATH_SVG_BUDGET: usize = 64 * 1024 * 1024;
 
+/// How many charts' drawings the editor keeps before it lets go those of
+/// charts no longer in the document (edited since).
+const CHART_CACHE_LIMIT: usize = 64;
+/// How many bytes of charts' drawings the editor keeps at most: a chart
+/// past it shows as written, as a formula past [`MATH_SVG_BUDGET`] does.
+const CHART_SVG_BUDGET: usize = 64 * 1024 * 1024;
+
+/// A chart, as last asked of the backend by its request's bytes: at
+/// which generation of the data files, and what came back.
+#[derive(Clone, Debug, Default)]
+struct ChartEntry {
+    generation: u64,
+    /// Whether its drawing for that generation is on its way.
+    pending: bool,
+    /// Which asking that drawing answers: an answer to an earlier one,
+    /// asked again since, is dropped.
+    asked: u64,
+    /// The drawing last made: shown until the next comes, so a chart
+    /// drawn again keeps its place.
+    svg: Option<String>,
+    /// What is wrong with its file, at places in its source: said, as its
+    /// drawing is shown, until the next comes.
+    wrong: Vec<rinee_core::Diagnostic>,
+}
+
 /// How many bytes of typeset formulas `math` holds.
 fn math_bytes(math: &HashMap<MathKey, Res>) -> usize {
     math.values().map(|r| if let Res::Ready(svg) = r { svg.len() } else { 0 }).sum()
@@ -211,6 +239,13 @@ pub struct Editor {
     /// them be let go again.
     math_freed: Option<rinee_core::session::Version>,
     images: HashMap<ImageKey, Res<html::Image>>,
+    /// Charts drawn, by the request that draws them.
+    charts: HashMap<Vec<u8>, ChartEntry>,
+    /// The generation of the data files charts read: a chart of an older
+    /// one is drawn again, the file read afresh.
+    data_generation: u64,
+    /// How many times a chart's drawing was asked for.
+    chart_asks: u64,
     /// The generations of the data rendered pieces read (its `context` is
     /// set when a piece is keyed).
     inputs: Inputs,
@@ -224,14 +259,15 @@ pub struct Editor {
     /// The documents (or, for an image, the pictures) under this one's
     /// folder, for an address being typed: the folder, whether pictures,
     /// and the files once listed. Dropped when no address is.
-    nearby: Option<(String, bool, Option<Vec<String>>)>,
+    nearby: Option<(String, PathKind, Option<Vec<String>>)>,
     saved_text: String,
     /// The state when an IME composition started: its text is committed,
     /// once, as a change of that state.
     composing: Option<State>,
     pointer_down: bool,
-    /// The last press was on a widget, and put the caret in its source.
-    widget_pressed: bool,
+    /// The click pressed and not yet released, or the presses a completed
+    /// one absorbs.
+    clicks: Clicks,
     /// The last selection sync moved a position across hidden syntax, so
     /// the DOM caret must be put back where the buffer says.
     selection_resolved: bool,
@@ -280,6 +316,9 @@ impl Editor {
                 math_freed: None,
                 inputs: Inputs::default(),
                 images: HashMap::new(),
+                charts: HashMap::new(),
+                data_generation: 0,
+                chart_asks: 0,
                 piece_cache: HashMap::new(),
                 section: Default::default(),
                 selected_words: Default::default(),
@@ -288,7 +327,7 @@ impl Editor {
                 saved_text: String::new(),
                 composing: None,
                 pointer_down: false,
-                widget_pressed: false,
+                clicks: Clicks::default(),
                 selection_resolved: false,
                 key_moved: false,
                 dom_selection: Default::default(),
@@ -335,25 +374,44 @@ impl Editor {
         self.session.set_selection(Selection::caret(pos));
         self.render();
         self.focus();
+        self.scroll_block_to_top(pos);
+        self.notify();
+    }
+
+    /// Scrolls the block holding `pos` near the top of the view, as going
+    /// to a place does.
+    fn scroll_block_to_top(&self, pos: usize) {
         let i = self.view.partition_point(|b| b.span.start <= pos).saturating_sub(1);
         if let (Some(el), Some(scroller)) = (self.elems.get(i), self.root.parent_element()) {
             let top = el.get_bounding_client_rect().top() - scroller.get_bounding_client_rect().top();
             scroller.set_scroll_top(scroller.scroll_top() + top as i32 - 24);
         }
-        self.notify();
     }
 
-    /// The document's diagnostics, and an error for each image that
-    /// couldn't be loaded, in source order.
+    /// The document's diagnostics, an error for each image that couldn't
+    /// be loaded, and what is wrong with charts' files, in source order.
     fn all_diagnostics(&self) -> Vec<rinee_core::Diagnostic> {
         let st = self.state();
         let mut out = st.snapshot().diagnostics().to_vec();
-        rinee_core::rinc::ast::each_block(&st.analysis().document().blocks, &mut |b| {
-            if let BlockKind::Figure(f) = &b.kind
-                && let Some(Res::Failed(why)) = self.images.get(&(self.session.resources().id(), f.path.clone()))
-            {
-                out.push(rinee_core::Diagnostic::error(b.span.clone(), why.clone()));
+        let page = ChartPage::of(st.snapshot(), self.resources());
+        rinee_core::rinc::ast::each_block(&st.analysis().document().blocks, &mut |b| match &b.kind {
+            BlockKind::Figure(f) => {
+                if let Some(Res::Failed(why)) = self.images.get(&(self.session.resources().id(), f.path.clone())) {
+                    out.push(rinee_core::Diagnostic::error(b.span.clone(), why.clone()));
+                }
             }
+            // As its file last read: while it is read again, as its old
+            // drawing is shown. A plot's, as it was last sampled.
+            BlockKind::Chart(_) | BlockKind::Plot(_) => {
+                let request = page.request(&st.text()[b.span.clone()]);
+                if let Some(e) = self.charts.get(&request) {
+                    out.extend(e.wrong.iter().map(|d| {
+                        let span = b.span.start + d.span.start..b.span.start + d.span.end;
+                        rinee_core::Diagnostic { span, ..d.clone() }
+                    }));
+                }
+            }
+            _ => {}
         });
         rinee_core::diagnostics::sort(&mut out);
         out
@@ -453,6 +511,30 @@ impl Editor {
         let id = self.session.resources().id();
         self.images.retain(|k, _| k.0 == id);
         self.math.retain(|k, _| k.3 == id);
+        // Each is of the context it was asked in.
+        self.charts.clear();
+    }
+
+    /// The data files charts read may have changed (the window is back in
+    /// front): the charts shown are drawn again, from the files as they
+    /// are, each kept on screen until its new drawing comes. Plots read no
+    /// file, and stay as drawn.
+    pub fn revisit_data(&mut self) {
+        if self.charts.is_empty() {
+            return;
+        }
+        self.data_generation += 1;
+        // A plot's drawing stands, or the one on its way.
+        let plots = self.requests(|k| matches!(k, BlockKind::Plot(_)));
+        for (_, e) in self.charts.iter_mut().filter(|(k, _)| plots.contains(*k)) {
+            e.generation = self.data_generation;
+        }
+        // Those whose files were found wrong show their source, not asking
+        // to be drawn: every chart asked for before is asked for again.
+        let current = self.requests(|k| matches!(k, BlockKind::Chart(_)));
+        let known = current.into_iter().filter(|r| self.charts.contains_key(r)).collect();
+        self.fetch_charts(known);
+        self.refresh();
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -952,13 +1034,14 @@ impl Editor {
         let (n, o) = (&is.footnotes, &was.footnotes);
         let renumbered = n.len() != o.len() || n.iter().any(|(k, v)| o.get(k).map(|o| o.0) != Some(v.0));
         // A heading renamed anywhere changes which links reach one,
-        // formulas are set in the font the front matter names, and figures
-        // are sized in its `em`.
+        // formulas are set in the font the front matter names, figures
+        // are sized in its `em`, and charts drawn on its paper.
         if is.targets != was.targets
             || renumbered
             || outline::anchor_names(new.analysis()) != outline::anchor_names(old.analysis())
             || math_font(new) != math_font(old)
             || em(new) != em(old)
+            || paper(new) != paper(old)
         {
             self.inputs.text += 1;
         } else if is.footnotes != was.footnotes {
@@ -990,6 +1073,10 @@ impl Editor {
             bibliography: &presentation.bibliography,
             missing_math: Default::default(),
             missing_images: Default::default(),
+            charts: &self.charts,
+            data_generation: self.data_generation,
+            chart_page: ChartPage::of(st.snapshot(), self.resources()),
+            missing_charts: Default::default(),
             semantics: st.analysis().semantics(),
             anchors: Default::default(),
         };
@@ -1034,11 +1121,13 @@ impl Editor {
         self.piece_cache = cache;
         let missing_math = lookup.missing_math.into_inner();
         let missing_images = lookup.missing_images.into_inner();
+        let missing_charts = lookup.missing_charts.into_inner();
 
         let changed = self.patch_view(new_view);
         // An empty document shows a placeholder.
         let _ = self.root.toggle_attribute_with_force("data-empty", st.text().is_empty());
         self.fetch(missing_math, missing_images);
+        self.fetch_charts(missing_charts);
         self.paint_search();
         changed
     }
@@ -1192,6 +1281,125 @@ impl Editor {
         }
     }
 
+    /// Asks the backend to draw `charts`, each a request's bytes, from
+    /// their files as they are now, unless already asked at this
+    /// generation of the data.
+    fn fetch_charts(&mut self, charts: Vec<Vec<u8>>) {
+        if !tauri::available() {
+            return;
+        }
+        let generation = self.data_generation;
+        for request in charts {
+            if self.charts.get(&request).is_some_and(|e| e.generation == generation) {
+                continue;
+            }
+            self.chart_asks += 1;
+            let asked = self.chart_asks;
+            match self.charts.get_mut(&request) {
+                Some(e) => (e.generation, e.pending, e.asked) = (generation, true, asked),
+                None => {
+                    if self.charts.len() >= CHART_CACHE_LIMIT {
+                        self.let_go_old_charts();
+                    }
+                    let e = ChartEntry { generation, pending: true, asked, ..Default::default() };
+                    self.charts.insert(request.clone(), e);
+                }
+            }
+            let me = self.me.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                /// What the backend says of a chart.
+                #[derive(Deserialize)]
+                struct Drawn {
+                    svg: Option<String>,
+                    errors: Vec<Wrong>,
+                    #[serde(default)]
+                    warnings: Vec<Wrong>,
+                }
+                #[derive(Deserialize)]
+                struct Wrong {
+                    start: usize,
+                    end: usize,
+                    message: String,
+                    help: Option<String>,
+                }
+                let r: Result<Drawn, String> = tauri::invoke_bytes("render_chart", &request).await;
+                let Some(ed) = me.upgrade() else { return };
+                let mut ed = ed.borrow_mut();
+                // Not let go, nor asked again since.
+                if !ed.charts.get(&request).is_some_and(|e| e.asked == asked) {
+                    return;
+                }
+                let (mut svg, wrong) = match r {
+                    Ok(Drawn { svg, errors, warnings }) => {
+                        let said = |w: Wrong, error: bool| {
+                            let d = match error {
+                                true => rinee_core::Diagnostic::error(w.start..w.end, w.message),
+                                false => rinee_core::Diagnostic::warning(w.start..w.end, w.message),
+                            };
+                            match w.help {
+                                Some(help) => d.help(help),
+                                None => d,
+                            }
+                        };
+                        let errors = errors.into_iter().map(|w| said(w, true));
+                        (svg, errors.chain(warnings.into_iter().map(|w| said(w, false))).collect())
+                    }
+                    // Said of the whole chart: its opener.
+                    Err(why) => (None, vec![rinee_core::Diagnostic::error(0.."@chart".len(), why)]),
+                };
+                // Past the budget, once old drawings are let go, it shows
+                // as written until its files are read again; a plot, which
+                // reads none, until it changes, not sampled over and over.
+                if svg.as_ref().is_some_and(|svg| svg.len() > ed.chart_room(&request)) {
+                    ed.let_go_old_charts();
+                    svg = svg.filter(|svg| svg.len() <= ed.chart_room(&request));
+                }
+                let Some(e) = ed.charts.get_mut(&request) else { return };
+                e.pending = false;
+                let was_wrong = !e.wrong.is_empty();
+                (e.svg, e.wrong) = (svg, wrong);
+                let wrong = was_wrong || !e.wrong.is_empty();
+                ed.refresh();
+                if wrong {
+                    // Errors to count again.
+                    ed.notify();
+                }
+            });
+        }
+    }
+
+    /// Lets go the drawings of charts no longer in the document, but for
+    /// those on their way.
+    fn let_go_old_charts(&mut self) {
+        let current = self.chart_requests();
+        self.charts.retain(|k, e| e.pending || current.contains(k));
+    }
+
+    /// How many bytes the drawing of the chart `request` may take, with
+    /// the other charts' drawings kept.
+    fn chart_room(&self, request: &[u8]) -> usize {
+        let others = self.charts.iter().filter(|(k, _)| k.as_slice() != request);
+        CHART_SVG_BUDGET.saturating_sub(others.filter_map(|(_, e)| e.svg.as_ref()).map(String::len).sum())
+    }
+
+    /// The requests drawing the charts the document holds now.
+    fn chart_requests(&self) -> std::collections::HashSet<Vec<u8>> {
+        self.requests(|k| matches!(k, BlockKind::Chart(_) | BlockKind::Plot(_)))
+    }
+
+    /// The requests drawing the blocks of the kinds `of` picks.
+    fn requests(&self, of: impl Fn(&BlockKind) -> bool) -> std::collections::HashSet<Vec<u8>> {
+        let st = self.state();
+        let page = ChartPage::of(st.snapshot(), self.resources());
+        let mut out = std::collections::HashSet::new();
+        rinee_core::rinc::ast::each_block(&st.analysis().document().blocks, &mut |b| {
+            if of(&b.kind) {
+                out.insert(page.request(&st.text()[b.span.clone()]));
+            }
+        });
+        out
+    }
+
     /// Re-renders after a resource arrived, keeping the caret.
     fn refresh(&mut self) {
         // Pieces showing the resource were rendered without it.
@@ -1310,7 +1518,7 @@ impl Editor {
         let typed = sel.is_empty().then(|| edit::path_prefix(st.analysis(), sel.head)).flatten();
         let dir = self.path().and_then(|p| p.rsplit_once(['/', '\\'])).map(|(d, _)| d.to_owned());
         match (dir, typed) {
-            (Some(dir), Some((_, images))) => self.fetch_nearby(dir, images),
+            (Some(dir), Some((_, kind))) => self.fetch_nearby(dir, kind),
             _ => self.nearby = None,
         }
         if !sel.is_empty() {
@@ -1349,25 +1557,26 @@ impl Editor {
     }
 
     /// Rinee's own completion, where Rin has none: an address's path, a
-    /// code fence's language, an emoji's shortcode. Nothing once what is
+    /// code block's language, an emoji's shortcode. Nothing once what is
     /// typed is complete.
     fn own_completion(&self, st: &State) -> Option<(std::ops::Range<usize>, Vec<Offer>)> {
         let (text, caret) = (st.text(), st.selection().head);
         let found = edit::path_prefix(st.analysis(), caret)
-            .and_then(|(r, images)| {
+            .and_then(|(r, kind)| {
                 let (dir, listed, Some(paths)) = self.nearby.as_ref()? else { return None };
-                if *listed != images {
+                if *listed != kind {
                     return None;
                 }
                 let others: Vec<String> = paths.iter().filter(|p| Some(p.as_str()) != self.path()).cloned().collect();
-                let suggest = if images {
-                    rinee_core::quick_open::image_suggestions
+                let quoted = kind != PathKind::Document;
+                let suggest = if quoted {
+                    rinee_core::quick_open::quoted_suggestions
                 } else {
                     rinee_core::quick_open::link_suggestions
                 };
-                // An image's path taken replaces the rest of its string, or
+                // A path taken in its string replaces the rest of it, or
                 // closes it.
-                let (range, close) = match images.then(|| edit::string_close(text, r.end)) {
+                let (range, close) = match quoted.then(|| edit::string_close(text, r.end)) {
                     Some(Some(q)) => (r.start..q, false),
                     Some(None) => (r.clone(), true),
                     None => (r.clone(), false),
@@ -1383,7 +1592,7 @@ impl Editor {
                 Some((range, suggest(&text[r], &others, dir).into_iter().map(offer).collect()))
             })
             .or_else(|| {
-                let r = edit::fence_language_prefix(st.analysis(), caret)?;
+                let r = edit::code_language_prefix(st.analysis(), caret)?;
                 Some((
                     r.clone(),
                     rinee_core::highlight::language_suggestions(&text[r]).into_iter().map(Offer::plain).collect(),
@@ -1404,26 +1613,30 @@ impl Editor {
         Some((range, items))
     }
 
-    /// Lists the documents (or pictures) under `dir` for address
-    /// completion, unless listed (or being listed) already.
-    fn fetch_nearby(&mut self, dir: String, images: bool) {
-        if !tauri::available() || self.nearby.as_ref().is_some_and(|(d, i, _)| *d == dir && *i == images) {
+    /// Lists the files of `kind` under `dir` for path completion, unless
+    /// listed (or being listed) already.
+    fn fetch_nearby(&mut self, dir: String, kind: PathKind) {
+        if !tauri::available() || self.nearby.as_ref().is_some_and(|(d, k, _)| *d == dir && *k == kind) {
             return;
         }
-        self.nearby = Some((dir.clone(), images, None));
+        self.nearby = Some((dir.clone(), kind, None));
         let me = self.me.clone();
         wasm_bindgen_futures::spawn_local(async move {
             #[derive(Serialize)]
             struct Args<'a> {
                 dir: &'a str,
             }
-            let command = if images { "images_under" } else { "documents_under" };
+            let command = match kind {
+                PathKind::Document => "documents_under",
+                PathKind::Image => "images_under",
+                PathKind::Data => "data_under",
+            };
             let paths: Vec<String> = tauri::invoke(command, &Args { dir: &dir }).await.unwrap_or_default();
             if let Some(ed) = me.upgrade() {
                 let mut ed = ed.borrow_mut();
                 // Still wanted: the address is still being typed.
-                if ed.nearby.as_ref().is_some_and(|(d, i, _)| *d == dir && *i == images) {
-                    ed.nearby = Some((dir, images, Some(paths)));
+                if ed.nearby.as_ref().is_some_and(|(d, k, _)| *d == dir && *k == kind) {
+                    ed.nearby = Some((dir, kind, Some(paths)));
                     ed.update_completion();
                     ed.notify();
                 }
@@ -1478,6 +1691,8 @@ impl Editor {
         match e.key().as_str() {
             "ArrowDown" => c.selected = (c.selected + 1) % n,
             "ArrowUp" => c.selected = (c.selected + n - 1) % n,
+            // ⌘Enter acts on what the caret is in instead.
+            "Enter" if e.meta_key() || e.ctrl_key() => return false,
             "Enter" | "Tab" => {
                 let i = c.selected;
                 e.prevent_default();
@@ -1618,6 +1833,8 @@ impl Editor {
     }
 
     fn on_composition_start(&mut self) {
+        // A click pressed before it is not completed by its release.
+        self.clicks.cancel();
         self.sync_selection();
         self.composing = Some(self.state());
     }
@@ -1649,6 +1866,8 @@ impl Editor {
     }
 
     fn on_keydown(&mut self, e: &KeyboardEvent) {
+        // A key between presses ends the click they would continue.
+        self.clicks.cancel();
         if e.is_composing() {
             return;
         }
@@ -1665,6 +1884,16 @@ impl Editor {
         }
         self.key_moved = navigation;
         let cmd = e.meta_key() || e.ctrl_key();
+        // ⌘Enter acts on what the caret is in, as clicking it would: once
+        // a press, not again as the key repeats.
+        if key == "Enter" && cmd && !e.shift_key() && !e.alt_key() {
+            e.prevent_default();
+            if !e.repeat() {
+                self.sync_selection();
+                self.act();
+            }
+            return;
+        }
         if key == "Tab" && !cmd && !e.alt_key() {
             e.prevent_default();
             self.sync_selection();
@@ -1778,54 +2007,63 @@ impl Editor {
         }
     }
 
+    /// A press: offered to what it is on, as a click starting, unless it
+    /// continues a click that absorbs it. Claimed, the browser does nothing
+    /// with it; else the editor's default applies, which is the browser's
+    /// but for a shift-press on a drawn element.
     fn on_pointer_down(&mut self, e: &MouseEvent) {
         self.pointer_down = true;
         self.key_moved = false;
         self.dragging = None;
-        // The browser puts no caret in a widget (a formula, an image, a
-        // table). A plain press on one puts the caret where its source is
-        // edited, which shows that source, and keeps it in view (the source
-        // can be taller); with shift, the editor's selection, if it has the
-        // focus, extends over all of the widget's source, so as not to split
-        // its delimiters. ⌘-click keeps its meaning (it follows a link in a
-        // table), and text being composed stays where it is.
-        let after_widget = std::mem::take(&mut self.widget_pressed);
-        if e.button() != 0 || e.meta_key() || e.ctrl_key() || self.composing.is_some() {
-            return;
-        }
-        // A double-click's second press lands on the source the first
-        // showed, maybe on a word moved under it: the caret stays put.
-        if after_widget && e.detail() == 2 {
-            e.prevent_default();
+        // Other buttons aren't clicks, and text being composed stays where
+        // it is.
+        if e.button() != 0 || self.composing.is_some() {
+            self.clicks.cancel();
             return;
         }
         let Some(target) = e.target().and_then(|t| t.dyn_into::<Node>().ok()) else { return };
-        let (starts, root) = self.map();
-        let extend = e.shift_key() && self.has_focus();
-        // Extending takes all of what shows, a table with the formula in it.
-        let map = dom::Map { root, blocks: &self.elems, starts: &starts };
-        let Some(((start, end), caret)) = map.widget(&target, extend) else { return };
-        e.prevent_default();
-        self.widget_pressed = true;
-        let sel = if extend {
-            let anchor = self.state().selection().anchor;
-            Selection::new(anchor, if anchor <= start { end } else { start })
-        } else {
-            Selection::caret(caret)
-        };
-        self.session.set_selection(sel);
-        self.close_stale_completion();
-        self.render();
-        // The press's own focusing was prevented. Placed first, the
-        // selection is what focusing keeps, with no old caret to scroll to.
-        self.apply_selection();
-        let _ = self.root.focus();
-        if let Some(rect) = caret_rect() {
-            self.scroll_into_view(rect);
+        // Where it is, if on any text or drawn element, and in what drawn.
+        let (at, drawn) = self.with_map(|map| (map.press_point(&target), map.drawn_at(&target)));
+        let outermost = drawn.last().cloned();
+        // Shift extends the editor's selection, so only while it has one:
+        // with the focus.
+        let shift = e.shift_key() && self.has_focus();
+        let command = e.meta_key() || e.ctrl_key();
+        let count = u32::try_from(e.detail()).unwrap_or(1);
+        let st = self.state();
+        let press = self.clicks.press(count, st.version(), || {
+            let gesture = Gesture { at: at?, kind: GestureKind::Click { shift, command, count, drawn } };
+            interact::dispatch(&interact::targets_at(&st, &gesture), &gesture, &st)
+        });
+        match press {
+            Press::Absorbed | Press::Claimed => e.prevent_default(),
+            Press::Unclaimed => {
+                // The browser puts no caret in a drawn element: a
+                // shift-press on one extends the selection over all of
+                // what shows, the outermost (a table, with the formula in
+                // it), so as not to split its source.
+                if shift && let Some(drawn) = outermost {
+                    e.prevent_default();
+                    self.extend_over(drawn);
+                }
+            }
         }
     }
 
-    fn on_pointer_up(&mut self) {
+    /// Extends the selection over `range`, from its anchor.
+    fn extend_over(&mut self, range: Range<usize>) {
+        let anchor = self.state().selection().anchor;
+        let sel = Selection::new(anchor, if anchor <= range.start { range.end } else { range.start });
+        self.execute(Outcome { effect: Effect::Select(sel), focus: false, scroll: Scroll::ToCaret });
+    }
+
+    /// `f` of the map between this view's DOM and the source.
+    fn with_map<R>(&self, f: impl FnOnce(&dom::Map) -> R) -> R {
+        let (starts, root) = self.map();
+        f(&dom::Map { root, blocks: &self.elems, starts: &starts })
+    }
+
+    fn on_pointer_up(&mut self, e: &MouseEvent) {
         self.pointer_down = false;
         // Text being composed keeps the selection it started from, which
         // its commit is bound to.
@@ -1838,49 +2076,77 @@ impl Editor {
         // Selection changes while pressed left it open.
         self.close_stale_completion();
         self.notify_selection();
-    }
-
-    fn on_click(&mut self, e: &MouseEvent) {
-        let Some(target) = e.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
-        // Cmd/Ctrl+click follows links.
-        if (e.meta_key() || e.ctrl_key())
-            && let Some(link) = target.closest("[data-href]").ok().flatten()
-            && let Some(url) = link.get_attribute("data-href")
-        {
-            e.prevent_default();
-            if url.starts_with('#') {
-                // A link within the document goes to its heading's text.
-                let st = self.state();
-                if let Some(start) =
-                    url.strip_prefix('#').and_then(|n| st.analysis().semantics().anchor_index().get(n)).map(|a| a.at)
-                {
-                    self.go_to(start + heading_marks(&self.state().text()[start..]));
-                }
-                return;
-            }
-            wasm_bindgen_futures::spawn_local(async move { tauri::open_url(&url).await });
+        // A release of the primary button completing a click performs what
+        // claimed its press.
+        if e.button() != 0 {
             return;
         }
-        // Clicking a task box toggles it.
-        if target.class_list().contains("task")
-            && let Some(o) = target.get_attribute("data-o").and_then(|v| v.parse::<usize>().ok())
-            && let Some(base) = {
-                let (starts, root) = self.map();
-                dom::Map { root, blocks: &self.elems, starts: &starts }.block_base(&target)
+        let at =
+            e.target().and_then(|t| t.dyn_into::<Node>().ok()).and_then(|n| self.with_map(|map| map.press_point(&n)));
+        if let Some(done) = self.clicks.release(at, self.state().version()) {
+            if let Some(outcome) = done.action.perform(&self.state()) {
+                self.execute(outcome);
             }
-        {
-            let start = base + o;
-            let marker = target.text_content().unwrap_or_default();
-            if let Some(p) = marker.find('[') {
-                let at = start + p + 1;
-                let done = marker[p + 1..].starts_with(['x', 'X']);
-                let st = self.state();
-                let mark = Replace { range: at..at + 1, text: (if done { " " } else { "x" }).to_owned() };
-                if let Ok(change) = Change::keeping(&st, vec![mark]) {
-                    self.apply(Edit { change, kind: EditKind::Other });
+            self.clicks.performed(done.absorbs, done.count, self.state().version());
+        }
+    }
+
+    /// Acts on the innermost element the caret is in that does something
+    /// when acted on: checks a task, follows a link.
+    fn act(&mut self) {
+        let st = self.state();
+        let gesture = Gesture { at: st.selection().head, kind: GestureKind::Act };
+        let interaction = interact::dispatch(&interact::targets_at(&st, &gesture), &gesture, &st);
+        if let Some(outcome) = interaction.and_then(|i| i.action.perform(&st)) {
+            self.execute(outcome);
+        }
+    }
+
+    /// Carries out what an interaction's action gave: its effect, then the
+    /// focus and the scrolling it asks for.
+    fn execute(&mut self, o: Outcome) {
+        // What changed: the document (`Some(true)`), only the selection
+        // (`Some(false)`), or neither (`None`).
+        let edited = match o.effect {
+            Effect::Edit(edit) => {
+                if !self.apply(edit) {
+                    return;
                 }
-                self.after_edit();
+                Some(true)
             }
+            Effect::Select(sel) => {
+                self.session.set_selection(sel);
+                Some(false)
+            }
+            Effect::OpenUrl(url) => {
+                wasm_bindgen_futures::spawn_local(async move { tauri::open_url(&url).await });
+                None
+            }
+        };
+        if edited.is_some() {
+            self.render();
+            // Rendering may have replaced the nodes the DOM selection was in.
+            self.apply_selection();
+        }
+        // After the selection is placed, so focusing keeps it.
+        if o.focus && !self.has_focus() {
+            dom::focus_without_scroll(&self.root);
+        }
+        match o.scroll {
+            Scroll::Still => {}
+            Scroll::ToCaret => self.scroll_to_caret(),
+            Scroll::BlockToTop => self.scroll_block_to_top(self.state().selection().head),
+        }
+        match edited {
+            Some(true) => {
+                self.update_completion();
+                self.notify();
+            }
+            Some(false) => {
+                self.close_stale_completion();
+                self.notify_selection();
+            }
+            None => {}
         }
     }
 
@@ -1969,6 +2235,14 @@ impl Editor {
 /// Looks up rendered resources, noting which are missing.
 /// The font family the front matter names, which formulas set their text
 /// in; `None` for the bundled STIX Two Text.
+/// The paper the front matter sets, which charts are drawn on.
+fn paper(snapshot: &Snapshot) -> rinee_core::pdf::Paper {
+    match snapshot.analysis().semantics().settings().paper {
+        rinee_core::rinc::front_matter::Paper::A4 => rinee_core::pdf::Paper::A4,
+        rinee_core::rinc::front_matter::Paper::Letter => rinee_core::pdf::Paper::Letter,
+    }
+}
+
 fn math_font(snapshot: &Snapshot) -> Option<String> {
     rinee_core::pdf::text_font(snapshot.analysis().document()).map(str::to_owned)
 }
@@ -2003,6 +2277,33 @@ struct Lookup<'a> {
     /// Formulas to typeset, each with what the backend is sent of it.
     missing_math: RefCell<Vec<(MathKey, Standalone)>>,
     missing_images: RefCell<Vec<ImageKey>>,
+    charts: &'a HashMap<Vec<u8>, ChartEntry>,
+    data_generation: u64,
+    chart_page: ChartPage,
+    /// Charts to draw: the requests' bytes.
+    missing_charts: RefCell<Vec<Vec<u8>>>,
+}
+
+/// What a chart is drawn on, besides its source: the resource context its
+/// file is found in, and the page the front matter sets.
+struct ChartPage {
+    context: ResourceContext,
+    font: Option<String>,
+    paper: rinee_core::pdf::Paper,
+    em: f32,
+}
+
+impl ChartPage {
+    fn of(snapshot: &Snapshot, context: ResourceContext) -> Self {
+        Self { context, font: math_font(snapshot), paper: paper(snapshot), em: em(snapshot) }
+    }
+
+    /// The bytes of the request drawing the chart `source` holds.
+    fn request(&self, source: &str) -> Vec<u8> {
+        let ChartPage { context, font, paper, em } = self;
+        ChartRequest { context: context.clone(), font: font.clone(), paper: *paper, em: *em, source: source.to_owned() }
+            .encode()
+    }
 }
 
 impl Resources for Lookup<'_> {
@@ -2061,6 +2362,18 @@ impl Resources for Lookup<'_> {
         let first = self.errors.partition_point(|d| d.span.start < span.start);
         let mut within = self.errors[first..].iter().take_while(|d| d.span.start <= span.end);
         within.find(|d| d.span.end <= span.end).map(ToString::to_string)
+    }
+
+    /// A chart drawn as the PDF draws it, once the backend has: the
+    /// drawing last made, while it is drawn again from files that may have
+    /// changed.
+    fn chart(&self, source: &str) -> Option<String> {
+        let request = self.chart_page.request(source);
+        let entry = self.charts.get(&request);
+        if !entry.is_some_and(|e| e.generation == self.data_generation) {
+            self.missing_charts.borrow_mut().push(request);
+        }
+        entry?.svg.clone()
     }
 
     /// The document's own images, from the backend, and `data:` URLs as
@@ -2179,11 +2492,15 @@ fn install_listeners(ed: &Handle) {
     let me = w.clone();
     listen(&root, "mousedown", move |e: MouseEvent| with(&me, |ed| ed.on_pointer_down(&e)));
     let me = w.clone();
-    listen(&doc, "mouseup", move |_: MouseEvent| with(&me, |ed| ed.on_pointer_up()));
-    let me = w.clone();
-    listen(&root, "click", move |e: MouseEvent| with(&me, |ed| ed.on_click(&e)));
+    listen(&doc, "mouseup", move |e: MouseEvent| with(&me, |ed| ed.on_pointer_up(&e)));
     let me = w.clone();
     listen(&doc, "selectionchange", move |_: Event| with(&me, |ed| ed.on_selection_change()));
+    // Focus lost, to the page or the window, ends the click in progress.
+    let me = w.clone();
+    listen(&root, "blur", move |_: Event| with(&me, |ed| ed.clicks.cancel()));
+    let me = w.clone();
+    let window: EventTarget = web_sys::window().unwrap().into();
+    listen(&window, "blur", move |_: Event| with(&me, |ed| ed.clicks.cancel()));
     let me = w.clone();
     listen(&root, "copy", move |e: ClipboardEvent| with(&me, |ed| ed.on_copy(&e, false)));
     let me = w.clone();
@@ -2234,9 +2551,4 @@ pub fn caret_rect() -> Option<web_sys::DomRect> {
         rect = el.get_bounding_client_rect();
     }
     Some(rect)
-}
-
-/// The length of the `#` marks and spaces opening a heading's `line`.
-fn heading_marks(line: &str) -> usize {
-    line.len() - line.trim_start_matches('#').trim_start_matches([' ', '\t']).len()
 }

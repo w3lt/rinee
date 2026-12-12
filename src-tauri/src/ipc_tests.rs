@@ -212,6 +212,42 @@ fn render_math_takes_only_a_valid_request() {
 }
 
 #[test]
+fn charts_are_drawn_from_their_file_beside_the_document() {
+    let (_app, w) = app();
+    let dir = temp_dir("charts");
+    std::fs::write(dir.join("s.csv"), "m,v\nJan,3\nFeb,5\n").unwrap();
+    let doc = dir.join("doc.rin").to_string_lossy().into_owned();
+    let request = |source: &str, doc: Option<&str>| {
+        let r = rinee_core::export::ChartRequest {
+            context: ResourceContext::new(doc.map(str::to_owned)),
+            font: None,
+            paper: rinee_core::pdf::Paper::A4,
+            em: 11.0,
+            source: source.to_owned(),
+        };
+        call_bytes(&w, "render_chart", r.encode()).unwrap()
+    };
+    let chart = "@chart(\"s.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n";
+    let drawn = request(chart, Some(&doc));
+    assert!(drawn["svg"].as_str().unwrap().starts_with("<svg "), "{drawn}");
+    assert_eq!(drawn["errors"], json!([]));
+    // A change to the file shows at the next request.
+    std::fs::write(dir.join("s.csv"), "m,w\nJan,3\n").unwrap();
+    let changed = request(chart, Some(&doc));
+    assert_eq!(changed["svg"], Value::Null);
+    // At the column's string in the source.
+    let at = chart.find("\"v\"").unwrap();
+    assert_eq!(
+        changed["errors"],
+        json!([{ "start": at, "end": at + 3, "message": "`s.csv` has no column `v`", "help": "its header names `m`, `w`" }])
+    );
+    let unsaved = request(chart, None);
+    assert_eq!(unsaved["errors"][0]["message"], "can't read the file `s.csv`");
+    assert!(call_bytes(&w, "render_chart", vec![0; 3]).unwrap_err().to_string().contains("malformed"));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn a_formulas_text_is_set_in_the_font_beside_the_document() {
     let (_app, w) = app();
     let dir = temp_dir("math-font");
@@ -309,6 +345,22 @@ fn export_pdf_draws_the_images_beside_the_document() {
     .unwrap();
     let pdf = String::from_utf8_lossy(&std::fs::read(&out).unwrap()).into_owned();
     assert!(pdf.contains("/Subtype /Image /Width 1 /Height 1"), "the image is drawn");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn export_pdf_draws_the_charts_beside_the_document() {
+    let (_app, w) = app();
+    let dir = temp_dir("pdf-chart");
+    std::fs::write(dir.join("s.csv"), "m,v\nJan,3\n").unwrap();
+    let doc = dir.join("doc.rin").to_string_lossy().into_owned();
+    let out = dir.join("out.pdf").to_string_lossy().into_owned();
+    let export =
+        |source: &str| call_bytes(&w, "export_pdf", export_request(source, Some(&doc), Target::File(out.clone())));
+    export("@chart(\"s.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n").unwrap();
+    assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF"));
+    let refused = export("@chart(\"gone.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n").unwrap_err().to_string();
+    assert!(refused.contains("Line 1: can't read the file `gone.csv`"), "{refused}");
     std::fs::remove_dir_all(dir).ok();
 }
 

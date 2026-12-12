@@ -2023,6 +2023,10 @@ pub fn App() -> impl IntoView {
     let _focus = window_event_listener(leptos::ev::focus, move |_| {
         show_sidebars();
         spawn_local(check_disk(ui));
+        // Charts' files may have changed while the window was away.
+        if let Some(Ok(mut ed)) = editor().as_ref().map(|ed| ed.try_borrow_mut()) {
+            ed.revisit_data();
+        }
         files_stale.update(|n| *n += 1);
         spawn_local(load_custom_css());
     });

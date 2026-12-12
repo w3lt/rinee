@@ -125,7 +125,10 @@ mod tests {
 
     #[test]
     fn a_label_must_be_reachable() {
-        let d = found("::: note N {#n}\nx\n:::\n\n::: theorem T {#t}\ny\n:::\n\nSee @ref(t).");
+        let d = found(
+            "@callout(note) {#n}\n@title(N)\nx\n@end(callout)\n\n@callout(theorem) {#t}\n@title(T)\ny\n@end(callout)\n\n\
+             See @ref(t).",
+        );
         let spans: Vec<&str> = d.iter().map(|(_, s, _)| s.as_str()).collect();
         assert_eq!(spans, ["{#n}"], "{d:?}");
     }

@@ -13,7 +13,7 @@ use crate::pdf::{self, FontFile, ImageFile, Info, Link, Mark, Page, Target, hex,
 const A4: (f32, f32) = (595.28, 841.89);
 const US_LETTER: (f32, f32) = (612.0, 792.0);
 /// The margins: 2.2 cm at the sides, 2.4 cm at the top and bottom.
-const MARGIN_X: f32 = 62.36;
+pub(crate) const MARGIN_X: f32 = 62.36;
 const MARGIN_Y: f32 = 68.03;
 const BODY: f32 = 11.0;
 const CODE: f32 = 9.0;
@@ -28,17 +28,34 @@ const CALLOUT_PAD: f32 = 12.0;
 const LINK: [u8; 3] = [26, 86, 168];
 const HIGHLIGHT: [u8; 3] = [255, 236, 128];
 
-/// The PDF of `doc`.
-pub fn document(doc: &Document) -> Result<crate::Pdf, FontError> {
-    let size = match doc.paper {
+/// A page of `paper`, in points.
+pub(crate) fn page_size(paper: Paper) -> (f32, f32) {
+    match paper {
         Paper::A4 => A4,
         Paper::Letter => US_LETTER,
-    };
+    }
+}
+
+/// The size of body text: `font_size`, if it is one, or 11 points.
+pub(crate) fn body_size(font_size: Option<f32>) -> f32 {
+    font_size.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(BODY)
+}
+
+/// How high a figure may be on a page `page` points large, with body text
+/// `body` points high: as high as the page's text, less two lines for its
+/// caption.
+pub(crate) fn room(page: (f32, f32), body: f32) -> f32 {
+    page.1 - 2.0 * MARGIN_Y - 2.0 * body * LEADING
+}
+
+/// The PDF of `doc`.
+pub fn document(doc: &Document) -> Result<crate::Pdf, FontError> {
+    let size = page_size(doc.paper);
     let mut l = Layout::new(size);
     if let Some(family) = &doc.font {
         l.fonts = Fonts::with_text(family)?;
     }
-    let body = doc.font_size.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(BODY);
+    let body = body_size(doc.font_size);
     (l.body, l.mono) = (body, body * CODE / BODY);
     let scale = body / BODY;
     if let Some(title) = &doc.title {
@@ -582,6 +599,11 @@ impl Layout {
                 self.paragraph(caption, &Style::new(Font::Regular, self.body), Align::Center);
                 self.gap(GAP);
             }
+            Block::Chart { chart, caption } => {
+                self.chart(chart);
+                self.paragraph(caption, &Style::new(Font::Regular, self.body), Align::Center);
+                self.gap(GAP);
+            }
             Block::Code(code) => self.code(code),
             Block::Math { formula: Formula::Set(math), number } => self.display(math, number.as_deref()),
             Block::Math { formula: Formula::Written(source), number } => {
@@ -773,7 +795,7 @@ impl Layout {
             (None, Some(sh)) => (w * sh / h, sh),
             (None, None) => (w, h),
         };
-        let room = f64::from(self.top() - MARGIN_Y - 2.0 * self.body * LEADING);
+        let room = f64::from(room(self.size, self.body));
         let scale = (column / w).min(room / h).min(1.0);
         let (w, h) = ((w * scale) as f32, (h * scale) as f32);
         let top = self.advance(h);
@@ -781,6 +803,65 @@ impl Layout {
         self.images.push(file);
         let n = self.images.len();
         let _ = writeln!(self.page.content, "q {} 0 0 {} {} {} cm /Im{n} Do Q", num(w), num(h), num(x), num(top - h));
+        self.gap(GAP / 2.0);
+    }
+
+    /// A chart, laid out as on the page, and made smaller as a whole, text
+    /// and all, in a column narrower than the page's (a callout's): by as
+    /// much as the column is, so that it is the same part of its column,
+    /// as the editor shows it.
+    fn chart(&mut self, chart: &crate::doc::Chart) {
+        use crate::chart::{Ink, Item, Seg};
+        let drawing = crate::chart::draw(&self.fonts, chart, self.size, self.body);
+        let (w, h) = (drawing.width, drawing.height);
+        let (column, page_column) = ((self.right - self.left).max(0.0), self.size.0 - 2.0 * MARGIN_X);
+        let s = if page_column > 0.0 { (column / page_column).min(1.0) } else { 0.0 };
+        let top = self.advance(h * s);
+        let left = (self.left + self.right - w * s) / 2.0;
+        // The drawing's points are down from its top left.
+        let at = |x: f32, y: f32| format!("{} {}", num(left + x * s), num(top - y * s));
+        let path = |segs: &[Seg]| {
+            let mut out = String::new();
+            for seg in segs {
+                let _ = match *seg {
+                    Seg::Move(x, y) => write!(out, "{} m ", at(x, y)),
+                    Seg::Line(x, y) => write!(out, "{} l ", at(x, y)),
+                    Seg::Curve([x1, y1, x2, y2, x, y]) => write!(out, "{} {} {} c ", at(x1, y1), at(x2, y2), at(x, y)),
+                    Seg::Close => write!(out, "h "),
+                };
+            }
+            out
+        };
+        let ink = |ink: Ink| match ink {
+            Ink::Text => [0; 3],
+            Ink::Grid => [217; 3],
+            Ink::Color(c) => c,
+        };
+        self.page.content.push_str("q 1 j 1 J\n");
+        for item in &drawing.items {
+            match item {
+                Item::Fill(segs, i) => {
+                    let _ = writeln!(self.page.content, "{} rg {}f", rgb(ink(*i)), path(segs));
+                }
+                Item::Stroke(segs, width, i) => {
+                    let (color, width) = (rgb(ink(*i)), num(width * s));
+                    let _ = writeln!(self.page.content, "{color} RG {width} w {}S", path(segs));
+                }
+                Item::Text { x, y, size, text, up } => {
+                    let word = word(&self.fonts, text, Style::new(Font::Regular, size * s));
+                    if *up {
+                        let _ = writeln!(self.page.content, "q 0 1 -1 0 {} cm", at(*x, *y));
+                        self.draw_words(&[word], 0.0, 0.0);
+                        self.page.content.push_str("\nQ\n");
+                    } else {
+                        let (px, py) = (left + x * s, top - y * s);
+                        self.draw_words(&[word], px, py);
+                        self.page.content.push('\n');
+                    }
+                }
+            }
+        }
+        self.page.content.push_str("Q\n");
         self.gap(GAP / 2.0);
     }
 
@@ -1399,6 +1480,41 @@ mod tests {
         assert_eq!(tinted.matches(&fill).count(), tinted.matches(&bar).count(), "the bar as tall as the background");
         let plain = drawn(None);
         assert!(plain.contains(&bar) && !plain.contains(&fill));
+    }
+
+    #[test]
+    fn a_chart_in_a_callout_is_the_same_part_of_its_column_as_on_the_page() {
+        let half = Block::Chart {
+            chart: crate::doc::Chart {
+                plot: crate::doc::Plot::Cartesian {
+                    categories: vec!["a".into(), "b".into()],
+                    series: vec![crate::doc::Series {
+                        mark: crate::doc::Mark::Bar,
+                        label: "v".into(),
+                        color: None,
+                        values: vec![Some(1.0), Some(2.0)],
+                    }],
+                    xlabel: None,
+                    ylabel: None,
+                },
+                width: Some(Length::Percent(50.0)),
+                height: None,
+            },
+            caption: Vec::new(),
+        };
+        // How wide its grid's first line is: "… RG w x1 y1 m x2 y2 l S".
+        let grid = |blocks: &[Block]| {
+            let content = laid_out(blocks, 0, 40.0).pages.remove(0).content;
+            let line = content.lines().find(|l| l.starts_with("0.85 0.85 0.85 RG")).expect("a grid line").to_owned();
+            let n: Vec<f32> = line.split(' ').filter_map(|t| t.parse().ok()).collect();
+            n[6] - n[4]
+        };
+        let on_page = grid(std::slice::from_ref(&half));
+        let in_callout = grid(&[tinted("Note", vec![half])]);
+        // A tinted callout's column is padded on both sides.
+        let page_column = A4.0 - 2.0 * MARGIN_X;
+        let column = page_column - 2.0 * CALLOUT_PAD;
+        assert!((in_callout / on_page - column / page_column).abs() < 1e-3, "{in_callout} of {on_page}");
     }
 
     const TINT: [u8; 3] = [238, 243, 253];

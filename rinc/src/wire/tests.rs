@@ -242,7 +242,7 @@ fn the_deepest_documents_fit_the_depth_limit_twice() {
     let list: String = (0..n).map(|i| format!("{}- a\n", "  ".repeat(i))).collect();
     let deflist: String = (0..n).map(|i| format!("{0}T\n{0}: d\n\n", "    ".repeat(i))).collect();
     let quotes = format!("{}x\n", "> ".repeat(n));
-    let containers = format!("{}x\n{}", "::: note\n".repeat(n), ":::\n".repeat(n));
+    let containers = format!("{}x\n{}", "@callout(note)\n".repeat(n), "@end(callout)\n".repeat(n));
     let styles =
         |inner: &str| format!("{}{inner}{}", "**a *b ~~c ==d [e ".repeat(n / 5), "](u) d== c~~ b* a**".repeat(n / 5));
     let mut deepest = 0;
@@ -352,12 +352,29 @@ fn figures_cross_the_wire() {
     assert_eq!(decoded.diagnostics(), a.diagnostics());
 }
 
+/// A chart crosses the wire with every argument and series it may have,
+/// its scopes too, closed or not.
+#[test]
+fn charts_cross_the_wire() {
+    let src = "@callout(note)\n@title(T *u*)\n@chart(\"s.csv\", x=\"m\", caption=@format(A *b*), xlabel=\"X\", ylabel=\"Y\",\n  \
+               width=\"50%\", height=\"4cm\") {#fig-s}\n@bar(\"v\", label=\"V\", color=\"#ff000080\")\n\n\
+               @line(\"w\")\n@end(chart)\n@end(callout)\n\n@chart(\"p.csv\", category=\"c\")\n@pie(\"n\")\n@end(chart) x\n\n\
+               @chart(\"u.csv\", x=\"m\")\n@bar(\"v\",\n";
+    let a = crate::analyze(src);
+    let decoded = crate::Analysis::decode(&a.encode()).unwrap();
+    assert_eq!(decoded.document(), a.document());
+    assert_eq!(decoded.diagnostics(), a.diagnostics());
+    assert_eq!(decoded.scopes(), a.scopes());
+}
+
 /// Every formula of the corpus, on its own, crosses the wire in a frame
 /// whose root text is its source.
 #[test]
 fn formulas_cross_the_wire() {
     use crate::math::{Mode, Standalone};
-    let a = crate::analyze("Inline $x^2 + @alpha_i$ and $(y$.\n\n$$\na &= b\n  &= @sqrt(c)\n$$\n\n$$\né = 1\n$$\n");
+    let a = crate::analyze(
+        "Inline $x^2 + @alpha_i$ and $(y$.\n\n@math()\na &= b\n  &= @sqrt(c)\n@end(math)\n\n@math()\né = 1\n@end(math)\n",
+    );
     let mut formulas = Vec::new();
     crate::ast::each_block(&a.document.blocks, &mut |b| {
         if let crate::ast::BlockKind::MathBlock { math, .. } = &b.kind {

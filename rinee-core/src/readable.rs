@@ -16,6 +16,8 @@ pub fn of_blocks(bs: &[Block]) -> String {
             match &b.kind {
                 BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => out.push(plain_text(i)),
                 BlockKind::Figure(f) => out.extend(f.caption.as_ref().map(Caption::plain_text)),
+                BlockKind::Chart(c) => out.extend(c.caption.as_ref().map(Caption::plain_text)),
+                BlockKind::Plot(p) => out.extend(p.caption.as_ref().map(Caption::plain_text)),
                 BlockKind::CodeBlock { code, .. } => out.push(code.trim_end().to_owned()),
                 BlockKind::Quote(inner) | BlockKind::FootnoteDef { blocks: inner, .. } => blocks(inner, out),
                 BlockKind::List(l) => l.items.iter().for_each(|it| blocks(&it.blocks, out)),
@@ -28,7 +30,7 @@ pub fn of_blocks(bs: &[Block]) -> String {
                     out.extend(t.caption.as_deref().map(plain_text));
                 }
                 BlockKind::Container { title, blocks: inner, .. } => {
-                    out.push(plain_text(title));
+                    out.extend(title.as_ref().map(|t| plain_text(&t.content)));
                     blocks(inner, out);
                 }
                 BlockKind::MathBlock { .. }
@@ -96,7 +98,7 @@ mod tests {
 
     #[test]
     fn readable_text_leaves_the_markup_out() {
-        let src = "---\ntitle: T\n---\n# Cover\n\n\\newpage\n\n- **Bold** [link](x.md) and `code`\n- [x] done\n\n> quoted\n\n| a | b |\n|---|---|\n| 1 | < |\n: Speeds\n\n::: tip Hint\nSay $x$.[^n]\n:::\n\n[^n]: A note.\n\n$$\nx^2\n$$\n\n```\nfn f()\n```\n";
+        let src = "---\ntitle: T\n---\n# Cover\n\n\\newpage\n\n- **Bold** [link](x.md) and `code`\n- [x] done\n\n> quoted\n\n| a | b |\n|---|---|\n| 1 | < |\n: Speeds\n\n@callout(tip)\n@title(Hint)\nSay $x$.[^n]\n@end(callout)\n\n[^n]: A note.\n\n@math()\nx^2\n@end(math)\n\n@code()\nfn f()\n@end(code)\n";
         assert_eq!(
             text(rinc::analyze(src).document()),
             "Cover\nBold link and code\ndone\nquoted\na b\n1\nSpeeds\nHint\nSay x.\nA note.\nfn f()"
