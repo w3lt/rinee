@@ -190,7 +190,7 @@
       ]
     },
     "call": {
-      "begin": "(@(?:ref|cite|references|source|img|chart|bar|line|pie|callout|title|end|person|org|format))(\\()",
+      "begin": "(@(?:ref|cite|references|source|img|chart|bar|line|scatter|pie|callout|title|end|person|org|format))(\\()",
       "end": "\\)",
       "beginCaptures": {
         "1": { "name": "entity.name.function.rin" },
