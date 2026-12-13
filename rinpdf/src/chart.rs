@@ -210,6 +210,23 @@ struct Drawer<'f> {
     items: Vec<Item>,
 }
 
+/// Where a plot over numeric axes is drawn: its top left corner and its
+/// size, in points.
+#[derive(Clone, Copy)]
+struct Frame {
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+}
+
+impl Frame {
+    /// Where point `p`, in plot sizes, is drawn.
+    fn at(&self, (fx, fy): Point) -> (f32, f32) {
+        (self.left + self.width * fx as f32, self.top + self.height * (1.0 - fy as f32))
+    }
+}
+
 /// A legend entry's mark: a bar's square or a line's stroke.
 type Key = (Mark, [u8; 3]);
 
@@ -301,9 +318,7 @@ impl Drawer<'_> {
         }
     }
 
-    /// Curves over the axes `x` and `y`: gridlines and numbers at each's
-    /// ticks, the axes along the plot's bottom and left, and each curve
-    /// cut off at the plot's edges.
+    /// Curves over the axes `x` and `y`, each cut off at the plot's edges.
     fn functions(
         &mut self,
         x: Axis,
@@ -313,6 +328,43 @@ impl Drawer<'_> {
         ylabel: Option<&str>,
         legend: Vec<(Key, &str)>,
     ) {
+        self.numeric(x, y, xlabel, ylabel, legend, |d, frame| {
+            for (i, curve) in curves.iter().enumerate() {
+                let ink = Ink::Color(color(i));
+                for run in &curve.runs {
+                    let points: Vec<Point> = run.iter().map(|&(vx, vy)| (x.at(vx), y.at(vy))).map(finite).collect();
+                    if let [p] = points[..] {
+                        if inside_box(p) {
+                            let (px, py) = frame.at(p);
+                            d.items.push(Item::Fill(circle(px, py, 2.0), ink));
+                        }
+                        continue;
+                    }
+                    for piece in clip(&points) {
+                        let mut path = vec![{
+                            let (px, py) = frame.at(piece[0]);
+                            Seg::Move(px, py)
+                        }];
+                        path.extend(piece[1..].iter().map(|&p| frame.at(p)).map(|(px, py)| Seg::Line(px, py)));
+                        d.items.push(Item::Stroke(path, 1.5, ink));
+                    }
+                }
+            }
+        });
+    }
+
+    /// A plot over the numeric axes `x` and `y`: gridlines and numbers at
+    /// each's ticks, what `marks` draws in the plot's frame, then the axes
+    /// along the plot's bottom and left, and their titles.
+    fn numeric(
+        &mut self,
+        x: Axis,
+        y: Axis,
+        xlabel: Option<&str>,
+        ylabel: Option<&str>,
+        legend: Vec<(Key, &str)>,
+        marks: impl FnOnce(&mut Self, Frame),
+    ) {
         let (t, pad, lh) = (self.t, self.pad(), self.line_height());
         let legend_height = self.legend(legend);
         let (x_ticks, y_ticks): (Vec<_>, Vec<_>) = (x.ticks().collect(), y.ticks().collect());
@@ -321,25 +373,24 @@ impl Drawer<'_> {
         let top = pad + 0.5 * t;
         let gap = 0.3 * t;
         // In too little room, the plot is a line or a point: its gridlines
-        // and axes in the same box as its curves.
+        // and axes in the same box as its marks.
         let right = (self.width - pad).max(left);
         let bottom = (self.height - pad - legend_height - if xlabel.is_some() { lh } else { 0.0 } - lh - gap).max(top);
-        let (plot_w, plot_h) = (right - left, bottom - top);
-        let page = |(fx, fy): (f64, f64)| (left + plot_w * fx as f32, top + plot_h * (1.0 - fy as f32));
+        let frame = Frame { left, top, width: right - left, height: bottom - top };
         for (at, label) in &y_ticks {
-            let (_, ty) = page((0.0, *at));
+            let (_, ty) = frame.at((0.0, *at));
             self.items.push(Item::Stroke(vec![Seg::Move(left, ty), Seg::Line(right, ty)], 0.5, Ink::Grid));
             self.text(left - 0.4 * t - self.width_of(label), ty + 0.35 * t, label, false);
         }
         // Numbers too close for their width are written every so many ticks.
         let (widest, apart_min) = (x_ticks.iter().map(|(_, s)| self.width_of(s)).fold(0.0, f32::max), 0.6 * t);
-        let apart = if x_ticks.len() >= 2 { plot_w * (x_ticks[1].0 - x_ticks[0].0) as f32 } else { plot_w };
+        let apart = if x_ticks.len() >= 2 { frame.width * (x_ticks[1].0 - x_ticks[0].0) as f32 } else { frame.width };
         let every =
             if apart > 0.0 { ((widest + apart_min) / apart).ceil().clamp(1.0, 1e9) as usize } else { usize::MAX };
         // Where the next number may start: past the last one written.
         let mut free = f32::NEG_INFINITY;
         for (k, (at, label)) in x_ticks.iter().enumerate() {
-            let (tx, _) = page((*at, 0.0));
+            let (tx, _) = frame.at((*at, 0.0));
             self.items.push(Item::Stroke(vec![Seg::Move(tx, top), Seg::Line(tx, bottom)], 0.5, Ink::Grid));
             // Centered on its tick, moved in from the chart's edge, unless
             // that puts it over the one before.
@@ -350,36 +401,16 @@ impl Drawer<'_> {
                 free = from + w + apart_min;
             }
         }
-        for (i, curve) in curves.iter().enumerate() {
-            let ink = Ink::Color(color(i));
-            for run in &curve.runs {
-                let points: Vec<(f64, f64)> = run.iter().map(|&(vx, vy)| (x.at(vx), y.at(vy))).map(finite).collect();
-                if let [p] = points[..] {
-                    if inside_box(p) {
-                        let (px, py) = page(p);
-                        self.items.push(Item::Fill(circle(px, py, 2.0), ink));
-                    }
-                    continue;
-                }
-                for piece in clip(&points) {
-                    let mut path = vec![{
-                        let (px, py) = page(piece[0]);
-                        Seg::Move(px, py)
-                    }];
-                    path.extend(piece[1..].iter().map(|&p| page(p)).map(|(px, py)| Seg::Line(px, py)));
-                    self.items.push(Item::Stroke(path, 1.5, ink));
-                }
-            }
-        }
+        marks(self, frame);
         let axes = vec![Seg::Move(left, top), Seg::Line(left, bottom), Seg::Line(right, bottom)];
         self.items.push(Item::Stroke(axes, 0.75, Ink::Text));
         if let Some(label) = xlabel {
-            self.centered(label, left + plot_w / 2.0, bottom + gap + lh + t);
+            self.centered(label, left + frame.width / 2.0, bottom + gap + lh + t);
         }
         if let Some(label) = ylabel {
-            let label = self.fit(label, plot_h);
+            let label = self.fit(label, frame.height);
             let w = self.width_of(&label);
-            self.text(pad + t, top + plot_h / 2.0 + w / 2.0, &label, true);
+            self.text(pad + t, top + frame.height / 2.0 + w / 2.0, &label, true);
         }
     }
 
