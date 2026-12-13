@@ -767,6 +767,7 @@ mod tests {
                 "sales.csv" => Ok(b"month,revenue\nJan,3\nFeb,5\n".to_vec()),
                 "big.csv" => Err(crate::charts::Unread::TooLarge),
                 "crab.csv" => Ok("m,🦀,v\nJan,1,2\n".as_bytes().to_vec()),
+                "bench.csv" => Ok(b"size,ms\n10,1.5\n1000,40\n".to_vec()),
                 _ => Err(crate::charts::Unread::Missing),
             }
         }
@@ -786,6 +787,22 @@ mod tests {
         let pdf::Plot::Cartesian { categories, .. } = &chart.plot else { panic!("{chart:?}") };
         assert_eq!(categories, &["Jan", "Feb"]);
         assert!(doc.blocks.contains(&B::Anchor("fig-s".into())), "its label is a place to go");
+        assert!(to_pdf_with(&rinc::analyze(src), &data).is_ok());
+    }
+
+    #[test]
+    fn a_scatter_chart_is_a_figure_of_points() {
+        let src = "@chart(\"bench.csv\", x=\"size\", caption=\"Timings\") {#fig-t}\n@scatter(\"ms\")\n@end(chart)\n\n\
+                   See @ref(fig-t).\n";
+        let data = Data(cell::Cell::new(0));
+        let doc = lower_with(&rinc::analyze(src), &data);
+        let Some(B::Chart { chart, caption }) = doc.blocks.iter().find(|b| matches!(b, B::Chart { .. })) else {
+            panic!("{:?}", doc.blocks)
+        };
+        assert_eq!(caption, &[I::Text("Figure 1".into()), I::Text(": ".into()), I::Text("Timings".into())]);
+        let pdf::Plot::Scatter { series, .. } = &chart.plot else { panic!("{chart:?}") };
+        assert_eq!(series[0].points, [(10.0, 1.5), (1000.0, 40.0)]);
+        assert!(doc.blocks.contains(&B::Anchor("fig-t".into())), "its label is a place to go");
         assert!(to_pdf_with(&rinc::analyze(src), &data).is_ok());
     }
 

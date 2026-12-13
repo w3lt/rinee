@@ -8,7 +8,7 @@
 //! one with a column at the string naming it.
 
 use rinc::Diagnostic;
-use rinc::ast::{Axis, Chart, Quoted, SeriesKind};
+use rinc::ast::{Axis, Chart, Quoted, Series, SeriesKind};
 use rinpdf::doc as pdf;
 
 use crate::csv::{self, NotANumber, Table, thousands};
@@ -48,11 +48,14 @@ pub fn unread(chart: &Chart, why: Unread) -> Diagnostic {
 pub fn lower(chart: &Chart, data: &[u8], em: f32) -> Result<pdf::Chart, Vec<Diagnostic>> {
     let Some(axis) = &chart.axis else { return Err(Vec::new()) };
     let pie = matches!(axis, Axis::Category(_));
+    let points = chart.series.first().is_some_and(|s| s.kind == SeriesKind::Scatter);
     let written = !chart.series.is_empty()
         && !axis.column().value.is_empty()
-        && chart.series.iter().all(|s| (s.kind == SeriesKind::Pie) == pie && !s.column.value.is_empty())
-        // Points aren't drawn yet.
-        && chart.series.iter().all(|s| s.kind != SeriesKind::Scatter)
+        && chart.series.iter().all(|s| {
+            (s.kind == SeriesKind::Pie) == pie
+                && (s.kind == SeriesKind::Scatter) == points
+                && !s.column.value.is_empty()
+        })
         && (!pie || chart.series.len() == 1);
     if !written {
         return Err(Vec::new());
@@ -82,29 +85,48 @@ pub fn lower(chart: &Chart, data: &[u8], em: f32) -> Result<pdf::Chart, Vec<Diag
     let mut column = |q: &Quoted| file.column(q).map_err(|d| errors.push(d)).ok();
     let x = column(axis.column());
     let columns: Vec<Option<usize>> = chart.series.iter().map(|s| column(&s.column)).collect();
-    let categories = x.and_then(|x| file.categories(axis.column(), x).map_err(|d| errors.push(d)).ok());
+    let text = |q: &Option<Quoted>| q.as_ref().map(|q| q.value.clone());
+    let (xlabel, ylabel) = (text(&chart.xlabel), text(&chart.ylabel));
+    // A series' name in the legend, its column's by default, and its own
+    // color if it has one.
+    let label = |s: &Series| s.label.as_ref().unwrap_or(&s.column).value.clone();
+    let color = |s: &Series| s.color.as_ref().map(|(c, _)| [c.r, c.g, c.b]);
     let plot = if pie {
+        let categories = x.and_then(|x| file.categories(axis.column(), x).map_err(|d| errors.push(d)).ok());
         let values = columns[0].and_then(|c| file.slices(&chart.series[0].column, c).map_err(|d| errors.push(d)).ok());
         categories.zip(values).map(|(categories, values)| pdf::Plot::Pie { categories, values })
+    } else if points {
+        let xs = x.and_then(|x| file.numbers(axis.column(), x).map_err(|d| errors.push(d)).ok());
+        let series = file.series(&columns, &mut errors);
+        xs.map(|xs| pdf::Plot::Scatter {
+            series: series
+                .into_iter()
+                .map(|(s, values)| pdf::Points {
+                    label: label(s),
+                    color: color(s),
+                    // A point for each row with a value.
+                    points: xs.iter().zip(values).filter_map(|(&x, y)| Some((x, y?))).collect(),
+                })
+                .collect(),
+            xlabel,
+            ylabel,
+        })
     } else {
-        let mut series = Vec::new();
-        for (s, c) in chart.series.iter().zip(&columns) {
-            let Some(values) = c.and_then(|c| file.values(&s.column, c).map_err(|d| errors.push(d)).ok()) else {
-                continue;
-            };
-            series.push(pdf::Series {
-                mark: if s.kind == SeriesKind::Bar { pdf::Mark::Bar } else { pdf::Mark::Line },
-                label: s.label.as_ref().unwrap_or(&s.column).value.clone(),
-                color: s.color.as_ref().map(|(c, _)| [c.r, c.g, c.b]),
-                values,
-            });
-        }
-        let text = |q: &Option<Quoted>| q.as_ref().map(|q| q.value.clone());
+        let categories = x.and_then(|x| file.categories(axis.column(), x).map_err(|d| errors.push(d)).ok());
+        let series = file.series(&columns, &mut errors);
         categories.map(|categories| pdf::Plot::Cartesian {
             categories,
-            series,
-            xlabel: text(&chart.xlabel),
-            ylabel: text(&chart.ylabel),
+            series: series
+                .into_iter()
+                .map(|(s, values)| pdf::Series {
+                    mark: if s.kind == SeriesKind::Bar { pdf::Mark::Bar } else { pdf::Mark::Line },
+                    label: label(s),
+                    color: color(s),
+                    values,
+                })
+                .collect(),
+            xlabel,
+            ylabel,
         })
     };
     match plot {
@@ -193,6 +215,29 @@ impl File<'_> {
             Some(i) => Err(self.at_row(name, i, format!("has no `{}`", name.value)).help("name each row's category")),
             None => Ok(categories),
         }
+    }
+
+    /// Points' numbers along x, in column `c`: a number in each row.
+    fn numbers(&self, name: &Quoted, c: usize) -> Result<Vec<f64>, Diagnostic> {
+        let mut numbers = Vec::with_capacity(self.table.rows.len());
+        for (i, row) in self.table.rows.iter().enumerate() {
+            match csv::number(&row[c]).map_err(|e| self.not_a_number(name, i, &row[c], e))? {
+                Some(n) => numbers.push(n),
+                None => {
+                    let d = self.at_row(name, i, format!("has no `{}`", name.value));
+                    return Err(d.help("give each row a number in it, where its points stand"));
+                }
+            }
+        }
+        Ok(numbers)
+    }
+
+    /// The values of each of the chart's series whose column, `columns`
+    /// in order, was found; what is wrong with one goes to `errors`, and
+    /// it is left out.
+    fn series(&self, columns: &[Option<usize>], errors: &mut Vec<Diagnostic>) -> Vec<(&Series, Vec<Option<f64>>)> {
+        let found = self.chart.series.iter().zip(columns).filter_map(|(s, c)| Some((s, (*c)?)));
+        found.filter_map(|(s, c)| self.values(&s.column, c).map_err(|d| errors.push(d)).ok().map(|v| (s, v))).collect()
     }
 
     /// A Cartesian series' values, in column `c`: a number, or none.
@@ -296,6 +341,45 @@ mod tests {
         assert_eq!((series[1].label.as_str(), series[1].mark), ("Costs", pdf::Mark::Line));
         assert_eq!(series[1].color, Some([255, 0, 0]));
         assert_eq!((chart.width, chart.height), (Some(pdf::Length::Percent(50.0)), None));
+    }
+
+    const BENCH: &str = "size,fast,slow\n100,1.5,\n1e3,2,30\n10,,4\n";
+
+    #[test]
+    fn a_scatter_chart_takes_points_at_the_numbers_in_x() {
+        let src = "@chart(\"b.csv\", x=\"size\", xlabel=\"Size\", ylabel=\"ms\")\n\
+                   @scatter(\"fast\")\n@scatter(\"slow\", label=\"Slow\", color=\"red\")\n@end(chart)\n";
+        let chart = lowered(src, BENCH).unwrap();
+        let pdf::Plot::Scatter { series, xlabel, ylabel } = chart.plot else { panic!("{:?}", chart.plot) };
+        assert_eq!((xlabel.as_deref(), ylabel.as_deref()), (Some("Size"), Some("ms")));
+        assert_eq!((series[0].label.as_str(), series[0].color), ("fast", None));
+        assert_eq!(series[0].points, [(100.0, 1.5), (1000.0, 2.0)], "a point for each row with a value");
+        assert_eq!((series[1].label.as_str(), series[1].color), ("Slow", Some([255, 0, 0])));
+        assert_eq!(series[1].points, [(1000.0, 30.0), (10.0, 4.0)], "in the file's order");
+    }
+
+    #[test]
+    fn points_stand_at_a_number_in_every_row() {
+        let src = "@chart(\"b.csv\", x=\"size\")\n@scatter(\"fast\")\n@scatter(\"slow\")\n@end(chart)\n";
+        assert_eq!(
+            located(src, "size,fast,slow\n1,2,3\n,4,5\nten,6,x\n"),
+            [
+                ("\"size\"".into(), "row 3 of `b.csv` has no `size`".into()),
+                ("\"slow\"".into(), "row 4 of `b.csv` has `x` in `slow`, which isn't a number".into()),
+            ]
+        );
+        assert_eq!(
+            lowered(src, "size,fast,slow\n1,2,3\nten,4,5\n").unwrap_err(),
+            ["row 3 of `b.csv` has `ten` in `size`, which isn't a number"]
+        );
+        assert_eq!(lowered(src, "size,fast,slow\n1,2,\n2,3,\n").unwrap_err(), ["`slow` has no values in `b.csv`"]);
+        let three = "@chart(\"b.csv\", x=\"n\")\n@scatter(\"a\")\n@scatter(\"b\")\n@scatter(\"c\")\n@end(chart)\n";
+        let rows = |n: usize| format!("n,a,b,c\n{}", (0..n).map(|i| format!("{i},1,2,3\n")).collect::<String>());
+        assert!(lowered(three, &rows(MAX_MARKS / 3)).is_ok());
+        assert_eq!(
+            lowered(three, &rows(MAX_MARKS / 3 + 1)).unwrap_err(),
+            ["`b.csv` has 6,667 rows: the chart would draw 20,001 marks, and it draws at most 20,000"]
+        );
     }
 
     #[test]
@@ -446,6 +530,9 @@ mod tests {
             "@chart(\"s.csv\", x=\"m\")\n@pie(\"v\")\n@end(chart)\n",
             "@chart(\"s.csv\", category=\"m\")\n@pie(\"v\")\n@pie(\"w\")\n@end(chart)\n",
             "@chart(\"s.csv\", x=\"m\")\n@bar()\n@end(chart)\n",
+            "@chart(\"s.csv\", x=\"m\")\n@scatter(\"v\")\n@bar(\"w\")\n@end(chart)\n",
+            "@chart(\"s.csv\", x=\"m\")\n@line(\"v\")\n@scatter(\"w\")\n@end(chart)\n",
+            "@chart(\"s.csv\", category=\"m\")\n@scatter(\"v\")\n@end(chart)\n",
         ] {
             assert_eq!(lowered(src, "garbage\""), Err(Vec::new()), "{src}");
         }
