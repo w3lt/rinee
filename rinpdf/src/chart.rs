@@ -206,7 +206,8 @@ pub(crate) fn text_width(fonts: &Fonts, text: &str, size: f32) -> f32 {
     fonts.segments(Font::Regular, text).into_iter().map(|(t, f)| fonts.width(f, t, size)).sum()
 }
 
-/// The radius of a point drawn alone, in points.
+/// The radius of a dot, in points: a scatter's point, or a line's or a
+/// curve's point drawn alone.
 const DOT: f32 = 2.0;
 
 /// The space between a legend's entries in a row, in text heights.
