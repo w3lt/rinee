@@ -292,8 +292,8 @@ fn combinations(
     }
     let mut pies = 0;
     let mut drawn = std::collections::HashSet::new();
-    // Whether the chart's points are what its first bar, line or points
-    // make them: categories or numbers along x.
+    // Whether the chart stands at numbers along x, or at categories: as
+    // its first bar, line or points do.
     let numbers = chart.series.iter().find(|s| s.kind != SeriesKind::Pie).map(|s| s.kind == SeriesKind::Scatter);
     for s in &chart.series {
         let at = s.span.start..s.span.start + 1 + s.kind.name().len();
