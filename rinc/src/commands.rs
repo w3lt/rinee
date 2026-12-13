@@ -132,6 +132,14 @@ pub const COMMANDS: &[Command] = &[
         summary: "the column's values as a line",
     },
     Command {
+        name: "scatter",
+        place: Place::Body("chart"),
+        syntax: Syntax::Series,
+        usage: "@scatter(\"column\")",
+        placement: "write it on a line of its own, in a chart",
+        summary: "the column's values as points, over the numbers in `x`",
+    },
+    Command {
         name: "pie",
         place: Place::Body("chart"),
         syntax: Syntax::Series,

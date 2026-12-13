@@ -282,8 +282,8 @@ pub struct PlotFunction {
     pub formula: crate::math::Parsed,
 }
 
-/// Where a chart's categories are: along its x axis, for bars and lines;
-/// or the slices of a pie.
+/// What a chart's data is along: its x axis, categories for bars and
+/// lines or numbers for points; or the slices of a pie.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Axis {
     /// `x="column"`.
@@ -302,7 +302,8 @@ impl Axis {
 }
 
 /// A series of a chart: `@bar("column", label="…", color="…")`, or a
-/// `@line(…)` or `@pie(…)`, on its own line in the chart's body.
+/// `@line(…)`, `@scatter(…)` or `@pie(…)`, on its own line in the chart's
+/// body.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Series {
     pub kind: SeriesKind,
@@ -320,17 +321,20 @@ pub struct Series {
 pub enum SeriesKind {
     Bar,
     Line,
+    /// Points, each at its row's x and its value.
+    Scatter,
     Pie,
 }
 
 impl SeriesKind {
-    pub const ALL: [SeriesKind; 3] = [SeriesKind::Bar, SeriesKind::Line, SeriesKind::Pie];
+    pub const ALL: [SeriesKind; 4] = [SeriesKind::Bar, SeriesKind::Line, SeriesKind::Scatter, SeriesKind::Pie];
 
     /// Its command's name.
     pub fn name(self) -> &'static str {
         match self {
             SeriesKind::Bar => "bar",
             SeriesKind::Line => "line",
+            SeriesKind::Scatter => "scatter",
             SeriesKind::Pie => "pie",
         }
     }

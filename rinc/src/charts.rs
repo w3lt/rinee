@@ -1,6 +1,6 @@
 //! Charts, the first command block: `@chart("data.csv", x="month", …)
-//! {#label}`, a series a line (`@bar(…)`, `@line(…)`, `@pie(…)`), then
-//! `@end(chart)`. What its arguments and series hold, and how they
+//! {#label}`, a series a line (`@bar(…)`, `@line(…)`, `@scatter(…)`,
+//! `@pie(…)`), then `@end(chart)`. What its arguments and series hold, and how they
 //! combine; the data itself is read where files are.
 
 use crate::Diagnostic;
@@ -12,7 +12,7 @@ use crate::scope::ScopeKind;
 
 /// What a chart takes after its path, each with how it is written.
 pub const KEYS: &[(&str, &str)] = &[
-    ("x", "x=\"column\": the categories along the x axis, for bars and lines"),
+    ("x", "x=\"column\": along the x axis, the categories of bars and lines or the numbers of points"),
     ("category", "category=\"column\": the names of a pie's slices"),
     ("caption", "caption=\"…\", or caption=@format(…) for text with markup"),
     ("xlabel", "xlabel=\"…\": the x axis' title"),
@@ -21,8 +21,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("height", "height=\"5cm\": a number and a unit"),
 ];
 
-/// What a bar or a line takes after its column, each with how it is
-/// written; a pie takes nothing more.
+/// What a bar, a line or points take after their column, each with how it
+/// is written; a pie takes nothing more.
 pub const SERIES_KEYS: &[(&str, &str)] = &[
     ("label", "label=\"…\": the series' name in the legend"),
     ("color", "color=\"teal\": a color name, #rrggbb or #rrggbbaa"),
@@ -31,7 +31,7 @@ pub const SERIES_KEYS: &[(&str, &str)] = &[
 /// The keys a series of `kind` takes after its column.
 pub fn series_keys(kind: SeriesKind) -> &'static [(&'static str, &'static str)] {
     match kind {
-        SeriesKind::Bar | SeriesKind::Line => SERIES_KEYS,
+        SeriesKind::Bar | SeriesKind::Line | SeriesKind::Scatter => SERIES_KEYS,
         SeriesKind::Pie => &[],
     }
 }
@@ -40,11 +40,16 @@ pub fn series_keys(kind: SeriesKind) -> &'static [(&'static str, &'static str)] 
 const USAGE: &str = "write `@chart(\"data.csv\", x=\"column\")`, the path from the document to the file in quotes";
 
 /// How a chart's body is written, for help.
-const BODY: &str = "write a series a line, `@bar(\"column\")`, `@line(\"column\")` or `@pie(\"column\")`, \
-                    and end the chart with `@end(chart)`";
+const BODY: &str = "write a series a line, `@bar(\"column\")`, `@line(\"column\")`, `@scatter(\"column\")` \
+                    or `@pie(\"column\")`, and end the chart with `@end(chart)`";
+
+/// Why points and bars or lines aren't drawn together, for help.
+const MIXED: &str = "points stand at the numbers in `x`, and bars and lines at its categories: \
+                     draw them in charts of their own";
 
 /// The series a chart's body holds, read a line at a time: blank lines,
-/// and `@bar(…)`, `@line(…)` or `@pie(…)` each on lines of its own.
+/// and `@bar(…)`, `@line(…)`, `@scatter(…)` or `@pie(…)` each on lines of
+/// its own.
 /// Anything else is an error, and opens nothing.
 pub(crate) fn body(b: &mut Body<'_, '_>) -> Vec<Series> {
     let src = b.src();
@@ -275,7 +280,7 @@ fn combinations(
     let pie = matches!(chart.axis, Some(Axis::Category(_)));
     if !named {
         let d = Diagnostic::error(name.clone(), "a chart names the column of its categories");
-        out.push(d.help("write `x=\"column\"` for bars and lines, or `category=\"column\"` for a pie"));
+        out.push(d.help("write `x=\"column\"` for bars, lines and points, or `category=\"column\"` for a pie"));
     }
     if pie {
         for at in labels {
@@ -287,6 +292,9 @@ fn combinations(
     }
     let mut pies = 0;
     let mut drawn = std::collections::HashSet::new();
+    // Whether the chart's points are what its first bar, line or points
+    // make them: categories or numbers along x.
+    let numbers = chart.series.iter().find(|s| s.kind != SeriesKind::Pie).map(|s| s.kind == SeriesKind::Scatter);
     for s in &chart.series {
         let at = s.span.start..s.span.start + 1 + s.kind.name().len();
         match (s.kind, &chart.axis) {
@@ -294,9 +302,17 @@ fn combinations(
                 let d = Diagnostic::error(at.clone(), "a pie chart names its slices with `category=`");
                 out.push(d.help("write `category=\"column\"` in place of `x`"));
             }
-            (SeriesKind::Bar | SeriesKind::Line, Some(Axis::Category(_))) => {
-                let d = Diagnostic::error(at.clone(), "bars and lines go along `x=`");
+            (SeriesKind::Bar | SeriesKind::Line | SeriesKind::Scatter, Some(Axis::Category(_))) => {
+                let d = Diagnostic::error(at.clone(), "bars, lines and points go along `x=`");
                 out.push(d.help("write `x=\"column\"` in place of `category`, or draw a `@pie(…)`"));
+            }
+            (SeriesKind::Bar | SeriesKind::Line, _) if numbers == Some(true) => {
+                let d = Diagnostic::error(at.clone(), format!("`@{}(…)` doesn't go with points", s.kind.name()));
+                out.push(d.help(MIXED));
+            }
+            (SeriesKind::Scatter, _) if numbers == Some(false) => {
+                let d = Diagnostic::error(at.clone(), "`@scatter(…)` doesn't go with bars or lines");
+                out.push(d.help(MIXED));
             }
             _ => {}
         }
@@ -359,6 +375,38 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert!(matches!(chart.axis, Some(Axis::Category(_))));
         assert_eq!(chart.series.len(), 1);
+    }
+
+    #[test]
+    fn points_are_series_along_x_with_a_label_and_a_color() {
+        let src = "@chart(\"b.csv\", x=\"size\", xlabel=\"Size\", ylabel=\"ms\")\n\
+                   @scatter(\"fast\")\n@scatter(\"slow\", label=\"Slow\", color=\"#aa0000\")\n@end(chart)";
+        let (chart, errors) = read(src);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(matches!(&chart.axis, Some(Axis::X(c)) if c.value == "size"));
+        let series: Vec<_> = chart.series.iter().map(|s| (s.kind, s.column.value.as_str())).collect();
+        assert_eq!(series, [(SeriesKind::Scatter, "fast"), (SeriesKind::Scatter, "slow")]);
+        assert_eq!(chart.series[1].label.as_ref().map(|q| q.value.as_str()), Some("Slow"));
+        assert_eq!(chart.series[1].color.as_ref().map(|c| c.0), Some(Color::rgb(0xaa, 0, 0)));
+        assert_eq!(series_keys(SeriesKind::Scatter), SERIES_KEYS);
+    }
+
+    #[test]
+    fn points_and_bars_or_lines_are_charted_apart() {
+        let chart = |series: &str| errors(&format!("@chart(\"a.csv\", x=\"m\")\n{series}\n@end(chart)"));
+        let at = |series: &str| {
+            let src = format!("@chart(\"a.csv\", x=\"m\")\n{series}\n@end(chart)");
+            let a = crate::analyze(src.as_str());
+            a.diagnostics().iter().map(|d| src[d.span.clone()].to_owned()).collect::<Vec<_>>()
+        };
+        // The first of them says which the chart is.
+        assert_eq!(chart("@scatter(\"v\")\n@bar(\"w\")"), ["`@bar(…)` doesn't go with points"]);
+        assert_eq!(chart("@scatter(\"v\")\n@line(\"w\")"), ["`@line(…)` doesn't go with points"]);
+        assert_eq!(chart("@line(\"v\")\n@scatter(\"w\")"), ["`@scatter(…)` doesn't go with bars or lines"]);
+        assert_eq!(at("@bar(\"v\")\n@scatter(\"w\")\n@scatter(\"z\")"), ["@scatter", "@scatter"]);
+        assert_eq!(chart("@scatter(\"v\")\n@scatter(\"v\")"), ["`@scatter(\"v\")` is drawn already"]);
+        assert_eq!(chart("@scatter(\"v\")\n@pie(\"w\")"), ["a pie chart names its slices with `category=`"]);
+        assert!(chart("@scatter(\"v\")\n\n@scatter(\"w\")").is_empty());
     }
 
     #[test]
@@ -473,6 +521,7 @@ mod tests {
             |src: &str| crate::analyze(src).diagnostics().iter().map(|d| d.message.clone()).collect::<Vec<_>>();
         assert_eq!(errors("See @bar(\"x\")."), ["`@bar(…)` goes in a chart"]);
         assert_eq!(errors("@bar(\"x\")"), ["`@bar(…)` goes in a chart"]);
+        assert_eq!(errors("@scatter(\"x\")"), ["`@scatter(…)` goes in a chart"]);
         assert_eq!(errors("See @chart(\"a.csv\")."), ["`@chart(…)` is a block of its own"]);
     }
 
@@ -506,8 +555,9 @@ mod tests {
         assert_eq!(chart(", x=\"m\", category=\"c\"", "@bar(\"v\")"), ["a chart has `x` or `category`, not both"]);
         assert_eq!(chart("", "@bar(\"v\")"), ["a chart names the column of its categories"]);
         assert_eq!(chart(", x=\"m\"", "@pie(\"v\")"), ["a pie chart names its slices with `category=`"]);
-        assert_eq!(chart(", category=\"m\"", "@bar(\"v\")"), ["bars and lines go along `x=`"]);
-        assert_eq!(chart(", category=\"m\"", "@line(\"v\")"), ["bars and lines go along `x=`"]);
+        assert_eq!(chart(", category=\"m\"", "@bar(\"v\")"), ["bars, lines and points go along `x=`"]);
+        assert_eq!(chart(", category=\"m\"", "@line(\"v\")"), ["bars, lines and points go along `x=`"]);
+        assert_eq!(chart(", category=\"m\"", "@scatter(\"v\")"), ["bars, lines and points go along `x=`"]);
         assert_eq!(chart(", category=\"m\"", "@pie(\"v\")\n@pie(\"w\")"), ["a pie chart has one series"]);
         assert_eq!(chart(", category=\"m\", xlabel=\"X\"", "@pie(\"v\")"), ["a pie has no axes"]);
         assert_eq!(chart(", category=\"m\", ylabel=\"Y\"", "@pie(\"v\")"), ["a pie has no axes"]);

@@ -51,6 +51,8 @@ pub fn lower(chart: &Chart, data: &[u8], em: f32) -> Result<pdf::Chart, Vec<Diag
     let written = !chart.series.is_empty()
         && !axis.column().value.is_empty()
         && chart.series.iter().all(|s| (s.kind == SeriesKind::Pie) == pie && !s.column.value.is_empty())
+        // Points aren't drawn yet.
+        && chart.series.iter().all(|s| s.kind != SeriesKind::Scatter)
         && (!pie || chart.series.len() == 1);
     if !written {
         return Err(Vec::new());
