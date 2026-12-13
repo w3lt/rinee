@@ -198,11 +198,12 @@ jobs:
           rustup default stable
 
       # Checked against its digest: a release's files can be replaced.
+      # Extracted with PowerShell: the Windows image has no unzip.
       - name: Install trunk
         run: |
           curl --proto "=https" -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/trunk.zip" https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-pc-windows-msvc.zip
           echo "d8bb35a396c6bc3df97ce108b945cb4b2f15f71b8be0972efd48b5e02664bcef  $RUNNER_TEMP/trunk.zip" | sha256sum --check
-          unzip -o "$RUNNER_TEMP/trunk.zip" -d "$RUNNER_TEMP/trunk"
+          powershell.exe -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath "$env:RUNNER_TEMP/trunk.zip" -DestinationPath "$env:RUNNER_TEMP/trunk" -Force -ErrorAction Stop'
           echo "$RUNNER_TEMP/trunk" >> "$GITHUB_PATH"
 
       # There is no certificate to sign with, so SmartScreen warns on first run.
