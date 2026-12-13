@@ -192,7 +192,9 @@ fn lay_out(fonts: &Fonts, plot: &Plot, width: f32, height: f32, body: f32) -> Dr
             d.functions(Axis::exact(x.0, x.1), y, curves, xlabel.as_deref(), ylabel.as_deref(), legend);
         }
         Plot::Scatter { series, xlabel, ylabel } => {
-            let points = || series.iter().flat_map(|s| s.points.iter().copied());
+            // The points drawn: those finite in both coordinates.
+            let points =
+                || series.iter().flat_map(|s| s.points.iter().copied()).filter(|p| p.0.is_finite() && p.1.is_finite());
             let (x, y) = (Axis::fitted(points().map(|p| p.0)), Axis::fitted(points().map(|p| p.1)));
             d.numeric(x, y, xlabel.as_deref(), ylabel.as_deref(), legend, |d, frame| d.dots(x, y, series, frame));
         }
@@ -1504,6 +1506,10 @@ mod tests {
         assert_eq!(dots(&d, color(0)).len(), 2);
         assert!(texts(&d).contains(&"3.0"), "the axes fit the finite points: {:?}", texts(&d));
         assert!(finite(&d) && inside(&d));
+        // A point with one coordinate finite moves neither axis.
+        let d = drawn(&scatter(&[&[(1.0, 1.0), (3.0, 3.0), (1e300, f64::NAN), (f64::NAN, 1e300)]]));
+        let texts = texts(&d);
+        assert!(texts.contains(&"1.0") && texts.contains(&"3.0") && texts.len() == 10, "{texts:?}");
     }
 
     #[test]
