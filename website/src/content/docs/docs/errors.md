@@ -47,7 +47,7 @@ are.
 | a caption holds text | Write the caption, or leave `caption` out for none. |
 | `width=…` isn't a size | Write a number and a unit, as `width="60%"` or `height="5cm"`. |
 | rinee doesn't fetch images from the web | Save the image beside the document and give its path. |
-| a chart holds its series, one a line | Write `@bar("column")`, `@line("column")` or `@pie("column")` on lines of their own, and end the [chart](../manual/charts/) with `@end(chart)`. |
+| a chart holds its series, one a line | Write `@bar("column")`, `@line("column")`, `@scatter("column")` or `@pie("column")` on lines of their own, and end the [chart](../manual/charts/) with `@end(chart)`. |
 | `s.csv` has no column `x` | Name a column as the file's first line does. |
 | a plot holds its functions, one a line | Write `f(x) = …` on lines of their own, and end the [plot](../manual/plots/) with `@end(plot)`. |
 | `y` isn't defined | In a plot, a function uses `x`, `@pi`, `@e` and the functions defined above it. |

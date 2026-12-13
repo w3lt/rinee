@@ -1,6 +1,6 @@
 ---
 title: Charts
-description: Bar, line and pie charts of a CSV file's data, as numbered figures.
+description: Bar, line, scatter and pie charts of a CSV file's data, as numbered figures.
 sidebar:
   order: 8
 ---
@@ -35,7 +35,7 @@ any order, each `key=value`:
 
 | Argument | What it is |
 |---|---|
-| `x` | the column of the categories along the x axis, for bars and lines |
+| `x` | the column along the x axis: categories for bars and lines, numbers for points |
 | `category` | the column naming a pie's slices |
 | `caption` | the text under the chart: a string, `"…"`, or `@format(…)` for text with markup |
 | `xlabel` | the x axis' title, as a string |
@@ -43,9 +43,10 @@ any order, each `key=value`:
 | `width` | how wide the chart is set, as a string: a number and a unit |
 | `height` | how tall the chart is set, as a string: a number and a unit |
 
-A chart of bars and lines names its categories with `x`; a pie names its
-slices with `category`. One of them is required, never both. The x axis
-lists the categories as they are, in the file's order.
+A chart of bars, lines or points names its x axis' column with `x`; a pie
+names its slices with `category`. One of them is required, never both. For
+bars and lines, the x axis lists the categories as they are, in the file's
+order; for points, it is a [number line](#points).
 
 `width` and `height` are written as an [image's](../figures/#size-and-label).
 By default a chart is as wide as the text, and 0.6 times as tall. A legend
@@ -65,9 +66,10 @@ blank:
 |---|---|
 | `@bar("column")` | the column's values as bars, side by side with the other series' |
 | `@line("column")` | the column's values as points joined by a line |
+| `@scatter("column")` | the column's values as points at the numbers in `x`, not joined |
 | `@pie("column")` | the column's values as a pie's slices |
 
-A bar or a line takes, after its column:
+A bar, a line or points take, after their column:
 
 | Argument | What it is |
 |---|---|
@@ -80,9 +82,39 @@ series without `color` takes the next color of a sequence that reads well
 in print and on screen; one with `color` doesn't use one up. A color's
 transparency is not drawn yet: it is drawn opaque.
 
+Bars and lines don't go in a chart of points, nor points in a chart of bars
+and lines: they stand at categories, and points at numbers.
+
 A pie is a chart's only series and takes nothing after its column. Its
 slices go clockwise from twelve o'clock, in the file's order, each with its
 own color, and its legend lists every category.
+
+## Points
+
+A chart of points plots each series' column against the numbers in `x`, a
+point for each row, without joining them:
+
+```rin
+@chart("bench.csv", x="size", xlabel="Input size", ylabel="Time (ms)") {#fig-bench}
+@scatter("parse", label="Parse")
+@scatter("render", label="Render")
+@end(chart)
+```
+
+with `bench.csv` holding:
+
+```text
+size,parse,render
+1000,1.2,3.5
+5000,5.8,
+20000,24.1,61.0
+```
+
+Every row has a number in `x`; a series' empty cell is a row without its
+point, so series measured at different sizes share one file. Both axes are
+numbers, spaced as they are: each runs from the least of its values to the
+greatest, rounded out to round ticks, and doesn't have to include 0. Up to
+16 series share them, each in its own color, with a legend for two or more.
 
 ## The data file
 
@@ -92,10 +124,10 @@ for a quote in it. Its first line names the columns; every other line is a
 row, with as many values as the first. It is UTF-8 text.
 
 A value is a number written with `.` for the decimal point and no thousands
-separators: `12`, `-0.5`, `1e6`, `2.5E-3`. In bars and lines, an empty cell
-is a missing value: its bar isn't drawn, and the line breaks there. In a
-pie, every value is a number of 0 or more, and they add up to more than 0;
-a slice of 0 has no wedge, but is listed in the legend.
+separators: `12`, `-0.5`, `1e6`, `2.5E-3`. In bars, lines and points, an
+empty cell is a missing value: its bar or point isn't drawn, and the line
+breaks there. In a pie, every value is a number of 0 or more, and they add
+up to more than 0; a slice of 0 has no wedge, but is listed in the legend.
 
 A chart reads at most 4 MiB, 10,000 rows and 256 columns, and draws at most
 20,000 bars and points; a pie lists at most 64 categories. Like an image,
@@ -120,10 +152,11 @@ These are errors, which keep the document from being exported:
 - a column the chart names that the file doesn't have, or has twice;
 - an empty category;
 - a value that isn't a number, or, in a pie, one that is negative or
-  missing;
+  missing; in a chart of points, a row without a number in `x`;
 - a series with no values at all;
-- `x` and `category` both, or neither; bars or lines with `category`, or a
-  pie with `x`; more than one pie, or a pie with bars;
+- `x` and `category` both, or neither; bars, lines or points with
+  `category`, or a pie with `x`; more than one pie, or a pie with bars;
+  points with bars or lines;
 - a line in the chart that isn't a series, or `@end(…)` naming something
   else;
 - a chart left open: one without `@end(chart)` runs to the end of the

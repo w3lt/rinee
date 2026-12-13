@@ -55,8 +55,8 @@ drop one, or use Insert › Image:
 @img("assets/chart.png", caption="Throughput by tool", width="60%") {#fig-chart}
 @end(code)
 
-A chart draws a CSV file's columns as bars, lines or a pie, a numbered
-figure too:
+A chart draws a CSV file's columns as bars, lines, points or a pie, a
+numbered figure too:
 
 @code(rin)
 @chart("data/sales.csv", x="month", caption="Sales by month") {#fig-sales}

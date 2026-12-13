@@ -162,7 +162,7 @@ wire! {
         color: Opt<Pair<Color, Span>>,
         span: Span,
     }
-    enum SeriesKind for ast::SeriesKind { 0 Bar, 1 Line, 2 Pie }
+    enum SeriesKind for ast::SeriesKind { 0 Bar, 1 Line, 2 Pie, 3 Scatter }
     struct Plot for ast::Plot {
         xmin: Opt<Bound>,
         xmax: Opt<Bound>,

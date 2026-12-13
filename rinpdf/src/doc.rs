@@ -96,6 +96,21 @@ pub enum Plot {
         xlabel: Option<String>,
         ylabel: Option<String>,
     },
+    /// A dot at each point of each series, over numeric axes. Each axis
+    /// runs from the least to the greatest of its values, rounded out to
+    /// ticks, and is not made to include 0; values too close together to
+    /// tell apart are given room around them. A point that isn't finite
+    /// isn't drawn. A legend lists the series if there are two or more.
+    Scatter { series: Vec<Points>, xlabel: Option<String>, ylabel: Option<String> },
+}
+
+/// A series of a scatter chart: its points, `(x, y)` in data units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Points {
+    pub label: String,
+    /// Its own color, or the next of the chart's sequence.
+    pub color: Option<[u8; 3]>,
+    pub points: Vec<(f64, f64)>,
 }
 
 /// A curve of a function plot: its runs of points, in data units, each
