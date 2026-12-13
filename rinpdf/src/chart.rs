@@ -6,7 +6,7 @@
 //! nothing it draws is ever a product of two values, so no length
 //! overflows or is not a number.
 
-use crate::doc::{Chart, Curve, Length, Mark, Plot};
+use crate::doc::{Chart, Curve, Length, Mark, Plot, Points};
 use crate::font::{Font, Fonts};
 
 /// How high a chart is for its width, unless it is given both.
@@ -140,19 +140,17 @@ pub(crate) fn draw(fonts: &Fonts, chart: &Chart, page: (f32, f32), body: f32) ->
     lay_out(fonts, &chart.plot, w * scale, tall * scale, body * scale)
 }
 
-/// The colors of `series`: the nth without a color of its own takes the
-/// nth color.
-fn series_colors(series: &[crate::doc::Series]) -> Vec<[u8; 3]> {
+/// The colors of series that have colors of their `own` or not: the nth
+/// without one takes the nth color.
+fn series_colors(own: impl Iterator<Item = Option<[u8; 3]>>) -> Vec<[u8; 3]> {
     let mut next = 0;
-    series
-        .iter()
-        .map(|s| {
-            s.color.unwrap_or_else(|| {
-                next += 1;
-                color(next - 1)
-            })
+    own.map(|c| {
+        c.unwrap_or_else(|| {
+            next += 1;
+            color(next - 1)
         })
-        .collect()
+    })
+    .collect()
 }
 
 /// What the legend of `plot` lists: every series of two or more, or a
@@ -160,16 +158,21 @@ fn series_colors(series: &[crate::doc::Series]) -> Vec<[u8; 3]> {
 fn legend_entries(plot: &Plot) -> Vec<(Key, &str)> {
     match plot {
         Plot::Cartesian { series, .. } if series.len() >= 2 => {
-            series.iter().zip(series_colors(series)).map(|(s, c)| ((s.mark, c), s.label.as_str())).collect()
+            let colors = series_colors(series.iter().map(|s| s.color));
+            let swatch = |mark| if mark == Mark::Bar { Swatch::Square } else { Swatch::Stroke };
+            series.iter().zip(colors).map(|(s, c)| ((swatch(s.mark), c), s.label.as_str())).collect()
         }
-        Plot::Cartesian { .. } => Vec::new(),
         Plot::Pie { categories, .. } => {
-            categories.iter().enumerate().map(|(i, name)| ((Mark::Bar, color(i)), name.as_str())).collect()
+            categories.iter().enumerate().map(|(i, name)| ((Swatch::Square, color(i)), name.as_str())).collect()
         }
         Plot::Functions { curves, .. } if curves.len() >= 2 => {
-            curves.iter().enumerate().map(|(i, c)| ((Mark::Line, color(i)), c.label.as_str())).collect()
+            curves.iter().enumerate().map(|(i, c)| ((Swatch::Stroke, color(i)), c.label.as_str())).collect()
         }
-        Plot::Functions { .. } => Vec::new(),
+        Plot::Scatter { series, .. } if series.len() >= 2 => {
+            let colors = series_colors(series.iter().map(|s| s.color));
+            series.iter().zip(colors).map(|(s, c)| ((Swatch::Dot, c), s.label.as_str())).collect()
+        }
+        Plot::Cartesian { .. } | Plot::Functions { .. } | Plot::Scatter { .. } => Vec::new(),
     }
 }
 
@@ -188,6 +191,11 @@ fn lay_out(fonts: &Fonts, plot: &Plot, width: f32, height: f32, body: f32) -> Dr
             let y = if *fit_y { Axis::rounded(y.0, y.1) } else { Axis::exact(y.0, y.1) };
             d.functions(Axis::exact(x.0, x.1), y, curves, xlabel.as_deref(), ylabel.as_deref(), legend);
         }
+        Plot::Scatter { series, xlabel, ylabel } => {
+            let points = || series.iter().flat_map(|s| s.points.iter().copied());
+            let (x, y) = (Axis::fitted(points().map(|p| p.0)), Axis::fitted(points().map(|p| p.1)));
+            d.numeric(x, y, xlabel.as_deref(), ylabel.as_deref(), legend, |d, frame| d.dots(x, y, series, frame));
+        }
     }
     Drawing { width, height, items: d.items }
 }
@@ -197,6 +205,9 @@ fn lay_out(fonts: &Fonts, plot: &Plot, width: f32, height: f32, body: f32) -> Dr
 pub(crate) fn text_width(fonts: &Fonts, text: &str, size: f32) -> f32 {
     fonts.segments(Font::Regular, text).into_iter().map(|(t, f)| fonts.width(f, t, size)).sum()
 }
+
+/// The radius of a point drawn alone, in points.
+const DOT: f32 = 2.0;
 
 /// The space between a legend's entries in a row, in text heights.
 const LEGEND_APART: f32 = 1.2;
@@ -227,8 +238,17 @@ impl Frame {
     }
 }
 
-/// A legend entry's mark: a bar's square or a line's stroke.
-type Key = (Mark, [u8; 3]);
+/// What a legend entry shows of its series: a bar's or a slice's square,
+/// a line's stroke, or a point's dot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Swatch {
+    Square,
+    Stroke,
+    Dot,
+}
+
+/// A legend entry's mark, in its color.
+type Key = (Swatch, [u8; 3]);
 
 /// A legend entry as set: its key, its label cut to fit, and its width.
 type Entry = (Key, String, f32);
@@ -251,7 +271,7 @@ impl Drawer<'_> {
         legend: Vec<(Key, &str)>,
     ) {
         let (t, pad, lh) = (self.t, self.pad(), self.line_height());
-        let colors = series_colors(series);
+        let colors = series_colors(series.iter().map(|s| s.color));
         let legend_height = self.legend(legend);
         let axis = Axis::new(series.iter().flat_map(|s| s.values.iter().flatten().copied()));
         let ticks: Vec<(f64, String)> = axis.ticks().collect();
@@ -298,7 +318,7 @@ impl Drawer<'_> {
             for run in points.split(Option::is_none).filter(|r| !r.is_empty()) {
                 let run: Vec<(f32, f32)> = run.iter().flatten().copied().collect();
                 if let [(x, y)] = run[..] {
-                    self.items.push(Item::Fill(circle(x, y, 2.0), Ink::Color(colors[i])));
+                    self.items.push(Item::Fill(circle(x, y, DOT), Ink::Color(colors[i])));
                 } else {
                     let mut path = vec![Seg::Move(run[0].0, run[0].1)];
                     path.extend(run[1..].iter().map(|&(x, y)| Seg::Line(x, y)));
@@ -336,7 +356,7 @@ impl Drawer<'_> {
                     if let [p] = points[..] {
                         if inside_box(p) {
                             let (px, py) = frame.at(p);
-                            d.items.push(Item::Fill(circle(px, py, 2.0), ink));
+                            d.items.push(Item::Fill(circle(px, py, DOT), ink));
                         }
                         continue;
                     }
@@ -351,6 +371,18 @@ impl Drawer<'_> {
                 }
             }
         });
+    }
+
+    /// A dot at each finite point of each of `series`, over the axes `x`
+    /// and `y`, in its color.
+    fn dots(&mut self, x: Axis, y: Axis, series: &[Points], frame: Frame) {
+        let colors = series_colors(series.iter().map(|s| s.color));
+        for (s, c) in series.iter().zip(colors) {
+            for &(vx, vy) in s.points.iter().filter(|(vx, vy)| vx.is_finite() && vy.is_finite()) {
+                let (px, py) = frame.at(finite((x.at(vx), y.at(vy))));
+                self.items.push(Item::Fill(circle(px, py, DOT), Ink::Color(c)));
+            }
+        }
     }
 
     /// A plot over the numeric axes `x` and `y`: gridlines and numbers at
@@ -523,10 +555,11 @@ impl Drawer<'_> {
                 let ((mark, c), label, w) = &entries[i];
                 let middle = baseline - 0.35 * t;
                 self.items.push(match mark {
-                    Mark::Bar => Item::Fill(rect(x, middle - key / 2.0, key, key), Ink::Color(*c)),
-                    Mark::Line => {
+                    Swatch::Square => Item::Fill(rect(x, middle - key / 2.0, key, key), Ink::Color(*c)),
+                    Swatch::Stroke => {
                         Item::Stroke(vec![Seg::Move(x, middle), Seg::Line(x + key, middle)], 1.5, Ink::Color(*c))
                     }
+                    Swatch::Dot => Item::Fill(circle(x + key / 2.0, middle, DOT), Ink::Color(*c)),
                 });
                 self.text(x + key + 0.4 * t, baseline, label, false);
                 x += w + apart;
@@ -651,6 +684,24 @@ impl Axis {
         Self::rounded(lo, hi)
     }
 
+    /// An axis for `values`, from the least finite one to the greatest,
+    /// rounded out to ticks; from -1 to 1 for none. A range too narrow to
+    /// tell its ends apart is widened around its middle.
+    fn fitted(values: impl Iterator<Item = f64>) -> Self {
+        let (lo, hi) = values
+            .filter(|v| v.is_finite())
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        if lo > hi {
+            return Self::rounded(-1.0, 1.0);
+        }
+        if wide_enough((lo, hi)) {
+            return Self::rounded(lo, hi);
+        }
+        let c = lo / 2.0 + hi / 2.0;
+        let w = (c.abs() / 8.0).max(1.0);
+        Self::rounded((c - w).max(-f64::MAX), (c + w).min(f64::MAX))
+    }
+
     /// The axis from `lo` to `hi`, finite and apart, rounded out to ticks.
     fn rounded(lo: f64, hi: f64) -> Self {
         let mut a = Self::exact(lo, hi);
@@ -704,10 +755,10 @@ impl Axis {
     }
 }
 
-/// Whether a function plot's axis may run over `range`: finite, from the
-/// lower end to the higher, at least 2¹² steps from one `f64` to the next
-/// apart. Scaled for its axis, so narrow a range would leave no room
-/// between its ticks.
+/// Whether a numeric axis may run over `range`: finite, from the lower end
+/// to the higher, at least 2¹² steps from one `f64` to the next apart.
+/// Scaled for its axis, so narrow a range would leave no room between its
+/// ticks.
 fn wide_enough((lo, hi): (f64, f64)) -> bool {
     // `f64`s in order, neighbors 1 apart, both zeros 0.
     let ordered = |v: f64| {
@@ -1377,6 +1428,83 @@ mod tests {
         let empty = Plot::Cartesian { categories: vec![], series: vec![], xlabel: None, ylabel: None };
         assert!(finite(&drawn(&empty)));
     }
+    fn scatter(series: &[&[(f64, f64)]]) -> Plot {
+        let series = series.iter().enumerate();
+        let series = series.map(|(i, p)| Points { label: format!("s{i}"), color: None, points: p.to_vec() });
+        Plot::Scatter { series: series.collect(), xlabel: None, ylabel: None }
+    }
+
+    /// Where each dot of color `c` is, left to right.
+    fn dots(d: &Drawing, c: [u8; 3]) -> Vec<(f32, f32)> {
+        let mut at: Vec<(f32, f32)> =
+            fills(d, c).into_iter().map(bounds).map(|[l, t, r, b]| ((l + r) / 2.0, (t + b) / 2.0)).collect();
+        at.sort_by(|a, b| a.0.total_cmp(&b.0));
+        at
+    }
+
+    #[test]
+    fn a_scatter_is_a_dot_at_each_point_on_axes_fitted_to_them() {
+        let d = drawn(&scatter(&[&[(104.0, 2.0), (101.0, 1.5), (109.0, 3.0)]]));
+        let at = dots(&d, color(0));
+        assert_eq!(at.len(), 3);
+        // Placed by their values, not their order: x 101, 104, 109 on an
+        // axis from 100 to 110.
+        let (step, from) = ((at[2].0 - at[0].0) / 8.0, at[0].0);
+        assert!((at[1].0 - from - 3.0 * step).abs() < 0.01, "{at:?}");
+        assert!(at[0].1 > at[1].1 && at[1].1 > at[2].1, "higher values higher up: {at:?}");
+        let texts = texts(&d);
+        for n in ["100", "110", "1.5", "3.0"] {
+            assert!(texts.contains(&n), "{n} in {texts:?}");
+        }
+        assert!(!texts.contains(&"0"), "neither axis is made to include 0: {texts:?}");
+        assert!(!texts.contains(&"s0"), "no legend for one series");
+        assert!(finite(&d) && inside(&d));
+    }
+
+    #[test]
+    fn scatter_series_take_colors_in_turn_and_a_legend_of_dots() {
+        let mut plot = scatter(&[&[(1.0, 1.0), (2.0, 2.0)], &[(1.5, 3.0)], &[(3.0, 0.5)]]);
+        if let Plot::Scatter { series, .. } = &mut plot {
+            series[1].color = Some([200, 0, 0]);
+        }
+        let d = drawn(&plot);
+        // Each series' dots, and its legend's key.
+        assert_eq!(fills(&d, color(0)).len(), 3);
+        assert_eq!(fills(&d, [200, 0, 0]).len(), 2);
+        assert_eq!(fills(&d, color(1)).len(), 2, "a series with its own color uses none up");
+        assert!(["s0", "s1", "s2"].iter().all(|s| texts(&d).contains(s)), "{:?}", texts(&d));
+        assert!(strokes(&d, color(0)).is_empty(), "points are never joined");
+        assert!(inside(&d));
+    }
+
+    #[test]
+    fn a_scatter_of_one_value_or_at_the_floats_extremes_is_finite() {
+        let tiny = 5e-324;
+        for points in [
+            vec![(3.0, 3.0)],
+            vec![(0.0, 0.0), (0.0, 0.0)],
+            vec![(1.0, 1.0), (1.0 + f64::EPSILON, 1.0)],
+            vec![(-f64::MAX, f64::MAX), (f64::MAX, -f64::MAX)],
+            vec![(f64::MAX, f64::MAX)],
+            vec![(tiny, -tiny), (0.0, tiny)],
+            vec![(-1e300, 1e-300), (1e300, -1e-300)],
+        ] {
+            let d = drawn(&scatter(&[&points]));
+            assert_eq!(dots(&d, color(0)).len(), points.len(), "{points:?}");
+            assert!(finite(&d) && inside(&d), "{points:?}");
+            let numbers = texts(&d).len();
+            assert!(numbers >= 4, "at least two ticks on each axis: {points:?} {:?}", texts(&d));
+        }
+    }
+
+    #[test]
+    fn a_point_that_isnt_finite_isnt_drawn() {
+        let d = drawn(&scatter(&[&[(1.0, 1.0), (f64::NAN, 2.0), (2.0, f64::INFINITY), (3.0, 3.0)]]));
+        assert_eq!(dots(&d, color(0)).len(), 2);
+        assert!(texts(&d).contains(&"3.0"), "the axes fit the finite points: {:?}", texts(&d));
+        assert!(finite(&d) && inside(&d));
+    }
+
     #[test]
     fn a_plots_numbers_under_its_x_axis_never_overlap() {
         let fonts = Fonts::default();
