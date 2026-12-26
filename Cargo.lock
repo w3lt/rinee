@@ -3910,7 +3910,6 @@ name = "rinee-core"
 version = "0.6.0-dev"
 dependencies = [
  "emojis",
- "miniz_oxide 0.9.1",
  "regex-lite",
  "rinc",
  "rinpdf",
