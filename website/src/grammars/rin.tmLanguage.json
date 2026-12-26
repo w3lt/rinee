@@ -213,6 +213,8 @@
         },
         { "match": "\\b\\d+\\b", "name": "constant.numeric.rin" },
         { "include": "#escape" },
+        { "include": "#inline-code" },
+        { "include": "#inline-math" },
         { "include": "#call" },
         { "include": "#parentheses" }
       ]
@@ -222,6 +224,8 @@
       "end": "\\)",
       "patterns": [
         { "include": "#escape" },
+        { "include": "#inline-code" },
+        { "include": "#inline-math" },
         { "include": "#call" },
         { "include": "#parentheses" }
       ]
