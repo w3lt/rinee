@@ -160,7 +160,7 @@ These are errors, which keep the document from being exported:
 - a line in the chart that isn't a series, or `@end(…)` naming something
   else;
 - a chart left open: one without `@end(chart)` runs to the end of the
-  document.
+  callout it is in, or of the document.
 
 What is wrong with a chart's file shows as the chart is drawn: the chart
 then shows its text, underlined, with what is wrong in its tooltip.

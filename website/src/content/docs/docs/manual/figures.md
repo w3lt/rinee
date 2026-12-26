@@ -54,7 +54,8 @@ As @ref(fig-chart) shows, ours is faster.
 ```
 
 An image may run over several lines, as the last one does: it ends at the
-`)` closing it. One left open runs to the end of the document.
+`)` closing it. One left open runs to the end of the callout it is in, or
+of the document.
 
 ## Image files
 

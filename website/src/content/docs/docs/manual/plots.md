@@ -133,7 +133,7 @@ These are errors, which keep the document from being exported:
   is counted at the most points sampling may take, 2,048, though most
   take fewer;
 - a plot left open: one without `@end(plot)` runs to the end of the
-  document.
+  callout it is in, or of the document.
 
 These are warnings: the plot is drawn, and the PDF made.
 

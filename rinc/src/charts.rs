@@ -71,14 +71,19 @@ pub(crate) fn body(b: &mut Body<'_, '_>) -> Vec<Series> {
         };
         let opening = line.start..line.start + 1 + command.name.len() + 1;
         let open = opening.end - 1;
-        let parsed = crate::args::read(src, open, false, 0, b.out);
+        let kind = SeriesKind::from_name(command.name).expect("a series command names a kind of series");
+        let mark = b.out.mark();
+        let parsed = crate::args::read_in(src, open, &b.open_blocks(), b.out);
         let Some(end) = parsed.end else {
-            // It runs to the end: the chart can't close.
-            b.out.scope(ScopeKind::Series, opening.clone(), open + 1..src.len(), None);
+            // It runs to the chart's end. What it holds isn't checked.
+            b.out.forget_diagnostics(mark);
+            b.out.scope(ScopeKind::Series, opening.clone(), open + 1..parsed.stop, None);
             let d = Diagnostic::error(opening, format!("`@{}(` isn't closed", command.name)).help("end it with `)`");
             b.out.report(d);
-            b.resume_after(src.len());
-            break;
+            let args = parsed.groups.into_iter().flatten().take(1);
+            series.push(one(kind, args, line.start..parsed.stop, &mut Vec::new()));
+            b.resume_after(parsed.stop);
+            continue;
         };
         b.out.scope(ScopeKind::Series, opening.clone(), open + 1..end - 1, Some(end - 1..end));
         let line_end = src[end..].find('\n').map_or(src.len(), |n| end + n);
@@ -91,7 +96,6 @@ pub(crate) fn body(b: &mut Body<'_, '_>) -> Vec<Series> {
             );
             b.out.report(d.help("put a series on a line of its own"));
         }
-        let kind = SeriesKind::from_name(command.name).expect("a series command names a kind of series");
         let mut diagnostics = Vec::new();
         series.push(one(kind, parsed.groups.into_iter().flatten(), line.start..end, &mut diagnostics));
         diagnostics.into_iter().for_each(|d| b.out.report(d));
@@ -463,10 +467,10 @@ mod tests {
 
     #[test]
     fn a_body_holds_series_only_and_opens_nothing() {
-        let src = "@callout(note)\n@chart(\"a.csv\", x=\"m\")\n@bar(\"v\")\n@end(callout)\n@code()\n@chart(\"b.csv\", x=\"m\")\n\
-                   Text\n@end(chart)\n@end(callout)";
+        let src = "@chart(\"a.csv\", x=\"m\")\n@bar(\"v\")\n@end(callout)\n@code()\n@chart(\"b.csv\", x=\"m\")\n\
+                   Text\n@end(chart)";
         let a = crate::analyze(src);
-        let BlockKind::Container { blocks, .. } = &a.document().blocks[0].kind else { panic!() };
+        let blocks = &a.document().blocks;
         assert!(matches!(blocks[..], [crate::ast::Block { kind: BlockKind::Chart(_), .. }]), "{blocks:?}");
         let messages: Vec<_> = a.diagnostics().iter().map(|d| (d.message.as_str(), &src[d.span.clone()])).collect();
         let stray = "a chart holds its series, one a line";
@@ -479,20 +483,25 @@ mod tests {
     }
 
     #[test]
-    fn an_unclosed_series_keeps_the_chart_open() {
-        let src = "@chart(\"a.csv\", x=\"m\")\n@bar(\"v\",\n@end(chart)\nAfter";
+    fn an_unclosed_series_runs_to_the_charts_end() {
+        let src = "@chart(\"a.csv\", x=\"m\")\n@bar(\"v\",\n@line(\"w\")\n";
         let a = crate::analyze(src);
-        assert_eq!(a.document().blocks.len(), 1);
         let messages: Vec<_> = a.diagnostics().iter().map(|d| d.message.as_str()).collect();
         assert_eq!(messages, ["`@chart(…)` isn't closed"]);
-        crate::scope::check(src, a.scopes()).unwrap();
         assert_eq!(a.scopes()[a.scope_at(src.len())].kind, ScopeKind::Series);
+        let closed = format!("{src}@end(chart)\nAfter");
+        let a = crate::analyze(closed.as_str());
+        assert_eq!(a.document().blocks.len(), 2);
+        let messages: Vec<_> = a.diagnostics().iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, ["`@bar(` isn't closed"]);
+        crate::scope::check(&closed, a.scopes()).unwrap();
+        assert_eq!(a.scopes()[a.scope_at(closed.find("@line").unwrap())].kind, ScopeKind::Series);
     }
 
     #[test]
     fn unclosed_arguments_run_to_the_end_unchecked() {
         // Nothing after its path is checked, nor referred to.
-        let src = "@chart(\"a.csv\", caption=@format(See @ref(nothing)), nope=1,\n@bar(\"v\")\n@end(chart)";
+        let src = "@chart(\"a.csv\", caption=@format(See @ref(nothing)), nope=1,\n@bar(\"v\")\n";
         let a = crate::analyze(src);
         let messages: Vec<_> = a.diagnostics().iter().map(|d| d.message.as_str()).collect();
         assert_eq!(messages, ["`@chart(` isn't closed"]);

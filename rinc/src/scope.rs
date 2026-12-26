@@ -12,10 +12,11 @@
 //!   reading what it holds. A scope's delimiters, and the metadata written
 //!   with them (a label), belong to the scope around it.
 //! - **Boundaries.** An inline scope ends at its closer or at the end of
-//!   its line; a block scope at its closer or at the end of the document.
-//!   A scope that isn't closed runs to that boundary (an inline one past
-//!   the spaces ending the line), and while it is open the scope around it
-//!   can't close.
+//!   its line; a block scope at its closer, or before the line closing a
+//!   block around it, or at the end of the document. A scope that isn't
+//!   closed runs to that boundary (an inline one past the spaces ending the
+//!   line), and until then the scope around it can't close. In code only
+//!   its own closer is a boundary: a line closing another block is code.
 //! - **Recognition.** An eager opener opens a scope by itself. A lookahead
 //!   opener is one only when the whole construct follows; paired
 //!   delimiters (styles, colors, a link's brackets, a formula's brackets)
@@ -612,7 +613,39 @@ mod tests {
     }
 
     #[test]
-    fn a_child_left_open_keeps_its_parent_open() {
+    fn a_child_left_open_ends_where_its_parent_does() {
+        assert_eq!(
+            scopes("@callout(note)\n@math() {#e}\n(a\n@end(callout)\nx"),
+            [
+                (BlockArguments, "note", true),
+                (Container, "@math() {#e}\n(a", true),
+                (BlockArguments, "", true),
+                (MathBlock, "(a", false)
+            ]
+        );
+        assert_eq!(
+            scopes("@callout(note)\n@img(\"a\", [\"b\n@end(callout)"),
+            [
+                (BlockArguments, "note", true),
+                (Container, "@img(\"a\", [\"b", true),
+                (Figure, "\"a\", [\"b", false),
+                (String, "a", true),
+                (List, "\"b", false),
+                (String, "b", false)
+            ]
+        );
+        // Without lines of its own, it holds nothing.
+        assert_eq!(at_carets("@callout(note)\n@math()‸\n‸@end(callout)\n‸"), [Container, Root, Root]);
+        assert_eq!(at_carets("@callout(note)\n@math()\n‸\n@end(callout)"), [MathBlock]);
+        // A block closed past its own arguments holds nothing more.
+        assert_eq!(
+            scopes("@chart(\"a\",\n@end(chart)\nx"),
+            [(BlockArguments, "\"a\",", false), (String, "a", true), (Chart, "", true)]
+        );
+    }
+
+    #[test]
+    fn code_left_open_keeps_its_parent_open() {
         assert_eq!(
             scopes("@callout(note)\n@code()\n@end(callout)\nx"),
             [
@@ -842,7 +875,15 @@ mod tests {
                             && !src[s.end()..span.end].contains('\n')))
                     && content.as_ref().is_none_or(|c| *c == s.content)
             });
-            assert!(found, "{src:?}: no {kind:?} scope for {span:?} {content:?}: {table:?}");
+            // One whose arguments are left open may have no body.
+            let no_body = kind.is_line_delimited()
+                && table.iter().any(|s| {
+                    s.kind == BlockArguments
+                        && s.is_unclosed()
+                        && s.end() == span.end
+                        && src[span.start..].find('(').is_some_and(|open| s.open.start == span.start + open)
+                });
+            assert!(found || no_body, "{src:?}: no {kind:?} scope for {span:?} {content:?}: {table:?}");
         }
         // Whether scope `id` has its node.
         let has_node =
@@ -963,6 +1004,16 @@ mod tests {
             "\n@end(math)\n",
             "\n@callout(note)\n",
             "\n@callout(x) {#c}\n",
+            "\n@chart(\"a\", x=\"b\")\n",
+            "\n@chart(\"a\",",
+            "\n@bar(\"c\")\n",
+            "\n@bar(\"c\",",
+            "\n@end(chart)\n",
+            "\n@plot(xmin=0, xmax=1)\n",
+            "\nf(x) = (x\n",
+            "\n@end(plot)\n",
+            "\n@math(",
+            "\n@callout(note",
             "\n@title(T *u*)\n",
             "\n@title(",
             "\n@end(callout)\n",

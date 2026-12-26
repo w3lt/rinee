@@ -46,10 +46,12 @@
 //! reports what is wrong in [`Analysis::diagnostics`].
 //!
 //! Sources, figures and command blocks are scopes: each reads its own
-//! lines to its closer, or to the end of the document when nothing closes
-//! it, and what holds it can't close before it does. In `@callout(note)`
-//! ⏎ `@code()` ⏎ `@end(callout)`, the `@end(callout)` is code, and both
-//! run to the end.
+//! lines to its closer. A line starting `@end(name)` closes the nearest
+//! open block of that name, with what is left open in it, its own
+//! arguments too: in `@callout(note)` ⏎ `@math()` ⏎ `@end(callout)`, the
+//! callout is closed and the formula isn't. In code it is code: with
+//! `@code()` for `@math()`, both run to the end of the document, as does
+//! all that nothing closes.
 //!
 //! A source's fields are `key=value`, separated by `,`. A value is a name
 //! (`type=book`), a string taken as written on one line
@@ -59,7 +61,7 @@
 //! `@format(…)`, Rin text with its markup, on one line, to the `)` that
 //! closes it: `title=@format(On *E. coli*)`. Lists and calls nest at most
 //! [`MAX_NESTING`] deep, and may take lines. A string, list, call or
-//! `@format(…)` left open keeps the source open: it runs to the end.
+//! `@format(…)` left open keeps the source open.
 //!
 //! # Inlines
 //!

@@ -137,15 +137,18 @@ pub(crate) fn block_body(b: &mut Body<'_, '_>) -> (Span, Parsed) {
 }
 
 /// The math block of `src` that `opener` opens, its body `read` as
-/// [`block_body`] reads it: `None` when its arguments aren't closed, so it
-/// holds nothing. `@math()` takes no arguments; what it is given goes to
+/// [`block_body`] reads it. `@math()` takes no arguments; what it is given goes to
 /// `out`.
-pub(crate) fn block(src: &str, opener: Opener, read: Option<(Span, Parsed)>, out: &mut Vec<Diagnostic>) -> BlockKind {
+pub(crate) fn block(
+    src: &str,
+    opener: Opener,
+    (content, formula): (Span, Parsed),
+    out: &mut Vec<Diagnostic>,
+) -> BlockKind {
     if let (Some(first), Some(last)) = (opener.args.first(), opener.args.last()) {
         let d = Diagnostic::error(first.span.start..last.span.end, "`@math()` takes nothing");
         out.push(d.help("write `@math()`, and the formula on the lines under it"));
     }
-    let (content, formula) = read.unwrap_or_else(|| (src.len()..src.len(), parse("", Mode::Display)));
     BlockKind::MathBlock { math: src[content.clone()].to_owned(), content, label: opener.label, formula }
 }
 
