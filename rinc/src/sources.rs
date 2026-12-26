@@ -314,6 +314,14 @@ mod tests {
     }
 
     #[test]
+    fn a_sources_text_refers_to_nothing() {
+        let src =
+            "@source(a, type=book, title=@format(A *@cite(a, page=\"2\")* @ref(x)[^n]), container=@format(@cite(a)))";
+        let refused = |at: &str| (at.to_owned(), "a source's text refers to nothing".to_owned());
+        assert_eq!(errors(src), ["@cite(a, page=\"2\")", "@ref(x)", "[^n]", "@cite(a)"].map(refused));
+    }
+
+    #[test]
     fn names_are_people_or_organizations() {
         let src = "@source(a, type=book, title=@format(See @ref(x)),\n  \
                    authors=[@person(given=\"A\"), @person(family=\"B\", nick=\"b\"), @org(name=\"C\"), \"D\"])";

@@ -257,8 +257,8 @@ fn the_deepest_documents_fit_the_depth_limit_twice() {
     assert!(deepest > 1200 && 2 * deepest <= limit, "{deepest}");
 }
 
-/// Citations in `@format(…)` text, each with styles and a formula around
-/// the next, are errors that add no depth: text and arguments don't nest
+/// A citation in `@format(…)` text holds no `@format(…)` of its own: ones
+/// nested so are errors that add no depth, as text and arguments don't nest
 /// in turn.
 #[test]
 fn citations_in_formatted_text_fit_the_depth_limit_twice() {
@@ -271,8 +271,8 @@ fn citations_in_formatted_text_fit_the_depth_limit_twice() {
         cited = format!("@cite(a, page=@format({}))", styles(&format!("{cited} {formula}")));
     }
     let text = format!("@source(a, type=book, title=\"A\")\n\n{}{}\n", "> ".repeat(n), styles(&cited));
-    let cited = |d: &crate::Diagnostic| d.is_error() && d.message == "a citation can't be in `@format(…)`";
-    assert!(crate::analyze(text.as_str()).diagnostics().iter().any(cited));
+    let too_deep = format!("lists and calls nest at most {n} deep");
+    assert!(crate::analyze(text.as_str()).diagnostics().iter().any(|d| d.is_error() && d.message == too_deep));
     let limit = super::listing::AnalysisRoot::LIMITS.depth;
     assert!(2 * depth_needed(&text) <= limit, "{}", depth_needed(&text));
 }
