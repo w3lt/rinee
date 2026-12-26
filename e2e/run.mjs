@@ -1267,8 +1267,17 @@ try {
     await expectEq("document.querySelectorAll('.w.img').length", 0);
   }, "@img(\"shown.png\", width=\"50%\") {#a‸}\n\nEnd");
   await test("a figure shows its number and caption under its image, markup kept", "@img(\"shown.png\", caption=@format(A *cat*))\n\nEnd‸", async () => {
-    await expectEq("document.querySelector('.w.img .caption').innerHTML", "Figure 1: A <em>cat</em>");
+    await expectEq("document.querySelector('.w.img .caption').innerText", "Figure 1: A cat");
+    await expectEq("document.querySelector('.w.img .caption em').innerText", "cat");
   }, "@img(\"shown.png\", caption=@format(A *cat*))\n\nEnd‸");
+  const refers = (between) => `@img("shown.png", caption=@format(As @ref(b)[^n]))\n\n${between}‸\n\n@img("shown.png") {#b}\n\n[^n]: Note`;
+  await test("a figure's caption shows what it refers to, and follows its number", refers(""), async () => {
+    const shown = "[...document.querySelectorAll('.w.img .caption [data-ref]')].map((e) => e.dataset.ref).join()";
+    await expectEq(shown, "Figure 2,1");
+    await type("@img(\"shown.png\")");
+    await expectEq(shown, "Figure 3,1");
+  }, refers("@img(\"shown.png\")"));
+  await test("clicking a figure's caption edits its source", "@img(\"shown.png\", caption=@format(A *cat*))\n\nEnd‸", () => clickIn(".w.img .caption em"), "@img(\"shown.png\", caption=@format(A *cat*)‸)\n\nEnd");
   await test("a figure set by its height is as wide as its shape makes it, and smaller as a whole to fit", "@img(\"shown.png\", height=\"1in\")\n\n@img(\"shown.png\", height=\"40in\")\n\nEnd‸", async () => {
     const box = (i) => `(() => { const r = document.querySelectorAll('.w.img img')[${i}].getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)].join(); })()`;
     await expectEq(box(0), "96,96");
