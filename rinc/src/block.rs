@@ -1460,7 +1460,6 @@ mod tests {
             ("@img(\"a.png\", caption=b)", &[("b", "a caption is a string or `@format(…)`")]),
             ("@img(\"a.png\", caption=\" \")", &[("\" \"", "a caption holds text")]),
             ("@img(\"a.png\", caption=@format( ))", &[("@format( )", "a caption holds text")]),
-            ("@img(\"a.png\", caption=@format(See @ref(x)))", &[("@ref(x)", "a caption refers to nothing")]),
             ("@img(\"a.png\"){#a}", &[("{#a}", "after an `@img(…)`, only a label may follow")]),
             ("@img(\"a.png\") and more", &[("and more", "after an `@img(…)`, only a label may follow")]),
             ("@img(\"a.png\") { #a}", &[("{ #a}", "after an `@img(…)`, only a label may follow")]),
@@ -1474,13 +1473,46 @@ mod tests {
             // Still a figure, numbered while it is written.
             assert_eq!(kinds(src)[0], "fig", "{src}");
         }
-        // A caption, of one left open, refers to nothing yet, first or not.
+        // What a caption holds, of one left open, isn't checked, first or not.
         for src in
             ["@img(\"a.png\", caption=@format(See @ref(nothing)),\n", "@img(caption=@format(See @ref(nothing)),\n"]
         {
             let found: Vec<String> = crate::analyze(src).diagnostics().iter().map(|d| d.message.clone()).collect();
             assert_eq!(found, ["`@img(` isn't closed"], "{src}");
         }
+    }
+
+    #[test]
+    fn a_caption_holds_references_citations_and_footnotes() {
+        let end = "\n\n[^n]: Note.";
+        let source = "@source(a, type=book, title=\"A\")\n\n";
+        for block in [
+            "@img(\"a.png\", caption=CAPTION) {#x}",
+            "@chart(\"a.csv\", x=\"m\", caption=CAPTION) {#x}\n@bar(\"v\")\n@end(chart)",
+            "@plot(xmin=0, xmax=1, caption=CAPTION) {#x}\nf(x) = x\n@end(plot)",
+        ] {
+            for (caption, marks) in [
+                ("@format(See *@ref(x)*, @cite(a, page=\"2\") and[^n])", 3),
+                // A mark alone shows, so it is a caption.
+                ("@format(@cite(a))", 1),
+                ("@format([^n])", 1),
+            ] {
+                let src = format!("{source}{}{end}", block.replace("CAPTION", caption));
+                let a = crate::analyze(src.as_str());
+                assert_eq!(a.validate(), Ok(()), "{src}");
+                let errors: Vec<_> = a.diagnostics().iter().filter(|d| d.is_error()).collect();
+                assert!(errors.is_empty(), "{src}: {errors:?}");
+                let mut found = 0;
+                crate::ast::each_inline(&a.document().blocks, &mut |i| {
+                    let mark = matches!(i.kind, InlineKind::Ref(_) | InlineKind::Cite(_) | InlineKind::FootnoteRef(_));
+                    found += usize::from(mark);
+                });
+                assert_eq!(found, marks, "{src}");
+            }
+        }
+        // One that refers to nothing is told as in any text.
+        let src = "@img(\"a.png\", caption=@format(@ref(gone) @cite(gone)[^gone]))";
+        assert_eq!(crate::analyze(src).diagnostics().iter().filter(|d| d.is_error()).count(), 3);
     }
 
     fn list(b: &Block) -> &List {
