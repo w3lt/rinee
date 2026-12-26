@@ -147,9 +147,9 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
             })
         }
         // Text: the document's, a container's, a style's, a link's, or a
-        // `@format(…)`'s, which refers to nothing: no `@ref` or `@cite`.
+        // `@format(…)`'s. A source's refers to nothing: no `@ref` or `@cite`.
         _ => text_slot(a, caret).map(|found| match found.slot {
-            Slot::Commands { .. } if in_format(a, id) => Found { slot: Slot::Nothing, ..found },
+            Slot::Commands { .. } if in_source(a, id) => Found { slot: Slot::Nothing, ..found },
             _ => found,
         }),
     }
@@ -177,10 +177,10 @@ fn block_name(a: &Analysis, id: ScopeId) -> Option<&'static str> {
     Some(commands::command(opener.strip_prefix('@')?)?.name)
 }
 
-/// Whether scope `id` is a `@format(…)`'s text, at any depth of styles.
-fn in_format(a: &Analysis, id: ScopeId) -> bool {
+/// Whether scope `id` is in a `@source(…)`, at any depth.
+fn in_source(a: &Analysis, id: ScopeId) -> bool {
     let scopes = a.scopes();
-    std::iter::successors(Some(id), |&id| scopes[id].parent).any(|id| scopes[id].kind == ScopeKind::Format)
+    std::iter::successors(Some(id), |&id| scopes[id].parent).any(|id| scopes[id].kind == ScopeKind::Source)
 }
 
 /// The command whose arguments hold scope `id`, and its `(`: a citation's,
