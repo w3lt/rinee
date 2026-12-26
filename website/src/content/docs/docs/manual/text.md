@@ -50,6 +50,9 @@ Write to <team@example.org>, or read <https://example.org/news>.
   hover.
 - `<https://…>` and `<name@example.com>` link an address shown as itself.
 - An address written without these is text.
+- Parentheses in an address come in pairs, as in
+  `[Rust](https://en.wikipedia.org/wiki/Rust_(programming_language))`, or are
+  [escaped](../escaping/#parentheses).
 
 ### Links to headings
 

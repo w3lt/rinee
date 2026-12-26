@@ -996,10 +996,12 @@ pub fn paste(st: &State, text: &str) -> Edit {
     buf.edit(st)
 }
 
-/// A single web or mail address.
+/// A single web or mail address that a link holds as it is.
 fn is_url(s: &str) -> bool {
     let rest = ["https://", "http://", "mailto:"].iter().find_map(|p| s.strip_prefix(p));
-    rest.is_some_and(|r| !r.is_empty() && !r.contains(char::is_whitespace) && !r.contains(['(', ')', '<', '>']))
+    rest.is_some_and(|r| {
+        !r.is_empty() && !r.contains(char::is_whitespace) && !r.contains(['\\', '<', '>']) && parentheses_pair_up(r)
+    })
 }
 
 /// Inserts `text` as a block of its own: on the caret's line when that line
@@ -2715,6 +2717,11 @@ x
         assert_eq!(run("[a]", |b| b.op(|st| paste(st, "see https://x.io"))), "see https://x.io|");
         assert_eq!(run("[a\nb]", |b| b.op(|st| paste(st, "https://x.io"))), "https://x.io|");
         assert_eq!(run("[a]", |b| b.op(|st| paste(st, "https://"))), "https://|");
+        // An address holds parentheses in pairs, and `\` escapes in one.
+        assert_eq!(run("[a]", |b| b.op(|st| paste(st, "https://x.io/R_(b)"))), "[a](https://x.io/R_(b))|");
+        for text in ["https://x.io/R_(b", "https://x.io/)R(", "https://x.io/\\(b)"] {
+            assert_eq!(run("[a]", |b| b.op(|st| paste(st, text))), format!("{text}|"));
+        }
     }
 
     #[test]

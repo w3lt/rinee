@@ -71,7 +71,7 @@
 //! | Code | `` `code` ``, or between runs of more backticks to hold one: ``` `` a`b `` ``` |
 //! | Math | `$x^2$`, in Rin math (see [`math`] and `spec/math.md`); `\$` for a dollar sign |
 //! | Color | `{red}text{/}` (a CSS color name) or `{#e03e3e}…{/}` (`#rrggbb`, or `#rrggbbaa`); `{bg:yellow}…{/}` for a background |
-//! | Links | `[text](url)` or `[text](url "title")`, the address without spaces, ended by `)` (`\)` writes one); `<https://…>` or `<name@domain>` for an address as its own text |
+//! | Links | `[text](url)` or `[text](url "title")`, the address without spaces, its parentheses balanced; `<https://…>` or `<name@domain>` for an address as its own text |
 //! | References | `@ref(label)` to a label |
 //! | Citations | `@cite(source)`; several separated by `;`, each with what it adds after a `,`: `@cite(a, page="12"; b)`; on one line |
 //! | Footnote references | `[^id]` |
@@ -95,10 +95,10 @@
 //! Styles, colors and links nest at most [`MAX_NESTING`] deep; one nested
 //! deeper is an error, read as text.
 //!
-//! Parentheses balance in the text of a `@title(…)` or `@format(…)`: each
-//! `(` needs a `)` of its own, and the first `)` that closes none ends the
-//! text. `\(` and `\)` are text and aren't counted, and neither is what
-//! code, math, a command or a link's destination holds.
+//! Parentheses balance in the text of a `@title(…)` or `@format(…)` and in
+//! a link's address: each `(` needs a `)` of its own, and the first `)`
+//! that closes none ends it. `\(` and `\)` are text and aren't counted, and
+//! neither is what code, math, a command or a link's destination holds.
 
 mod analysis;
 pub mod args;

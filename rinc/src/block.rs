@@ -1679,7 +1679,7 @@ mod tests {
         assert_eq!(title(src).as_deref(), Some("A f(x) @r (b)"));
         assert_eq!(errors(src), []);
         // A link's address's `)` is the link's; one in its text is escaped.
-        let src = "@callout(note)\n@title([site](https://example.com))\n@end(callout)";
+        let src = "@callout(note)\n@title([site](https://example.com/a_(b)))\n@end(callout)";
         assert_eq!(title(src).as_deref(), Some("site"));
         assert_eq!(errors(src), []);
         let src = "@callout(note)\n@title([a\\)b](https://example.com))\n@end(callout)";

@@ -309,9 +309,8 @@ struct Parser<'a, 'o> {
     cells: Option<Vec<(Span, Vec<Inline>)>>,
     cell_start: usize,
     last_separator: Option<usize>,
-    /// The `(` of the last destination that failed, and where its scan
-    /// stopped.
-    failed_destination: Option<(usize, usize)>,
+    /// The parentheses last paired, for destinations.
+    parens: Parens,
 }
 
 /// Bytes that may start something other than text.
@@ -344,7 +343,7 @@ impl<'a, 'o> Parser<'a, 'o> {
             cells: None,
             cell_start: 0,
             last_separator: None,
-            failed_destination: None,
+            parens: Parens::default(),
         }
     }
 
@@ -662,15 +661,17 @@ impl<'a, 'o> Parser<'a, 'o> {
         };
         let Tok::BracketOpen { span: open, .. } = &self.toks[o] else { unreachable!() };
         let open = open.clone();
+        // A link here can't be, as one holds it; Markdown's image is told.
+        let image = self.markdown_image(o, open.start);
+        if !active && image.is_none() {
+            return self.unpaired(o, open, i..i + 1);
+        }
         let Some(dest) = self.destination(i + 1) else {
-            return self.unpaired(o, open, i);
+            return self.unpaired(o, open, i..i + 1);
         };
-        if !active {
-            // A link here can't be, as one holds it; Markdown's image is told.
-            if let Some(bang) = self.markdown_image(o, open.start) {
-                self.markdown_image_error(bang..dest.end, &dest.url, "");
-            }
-            return self.unpaired(o, open, i);
+        if let Some(bang) = image.filter(|_| !active) {
+            self.markdown_image_error(bang..dest.end, &dest.url, "");
+            return self.unpaired(o, open, i..dest.end);
         }
         let end = dest.end;
         self.out.scope(ScopeKind::LinkText, open.clone(), open.end..i, Some(i..i + 1));
@@ -685,7 +686,7 @@ impl<'a, 'o> Parser<'a, 'o> {
         emphasis(&mut self.toks, o + 1, self.v, self.out);
         let children = to_inlines(self.toks.drain(o + 1..).collect(), self.v);
         self.toks.pop();
-        if let Some(bang) = self.markdown_image(o, open.start) {
+        if let Some(bang) = image {
             self.markdown_image_error(bang..end, &dest.url, &plain_text(&children));
         }
         self.closed_over = self.brackets.len();
@@ -693,12 +694,13 @@ impl<'a, 'o> Parser<'a, 'o> {
         end
     }
 
-    /// The `[` at `open`, `toks[o]`, and the `]` at `i` that close no
-    /// link: text.
-    fn unpaired(&mut self, o: usize, open: Span, i: usize) -> usize {
+    /// The `[` at `open`, `toks[o]`, and `close`, from its `]`, that make
+    /// no link: text.
+    fn unpaired(&mut self, o: usize, open: Span, close: Span) -> usize {
         self.toks[o] = Tok::Text(open);
-        self.text(i..i + 1);
-        i + 1
+        let end = close.end;
+        self.text(close);
+        end
     }
 
     /// The error Markdown's image `at` gets, of `url`, its text `caption`:
@@ -724,26 +726,42 @@ impl<'a, 'o> Parser<'a, 'o> {
         (written && starts_word).then_some(bang)
     }
 
-    /// The destination at `i`, if one is: [`destination`], but a scan
-    /// that failed isn't made again from inside it. Each such scan stops
-    /// where the one before it did, and fails the same way, so `](`
-    /// repeated over a line takes as long as the line. No `(` at `i` is no
-    /// scan: it says nothing of a `(` after it.
+    /// `(url)` or `(url "title")` at `i`, whole on its line: the address
+    /// has no spaces, and ends at the `)` that closes the `(` before it,
+    /// each `(` in it needing its own (`\(` and `\)` write one); the title
+    /// is a string.
     fn destination(&mut self, i: usize) -> Option<Destination> {
-        if self.v.as_bytes().get(i) != Some(&b'(') {
+        let b = self.v.as_bytes();
+        if b.get(i) != Some(&b'(') {
             return None;
         }
-        if let Some((from, to)) = self.failed_destination
-            && from < i
-            && i < to
-        {
+        if !self.parens.span.contains(&i) {
+            self.parens = Parens::read(b, i);
+        }
+        let url = |end: usize| unescape(&self.v[i + 1..end]);
+        if let Some(&close) = self.parens.close.get(&i) {
+            return Some(Destination { url: url(close), title: None, title_span: None, end: close + 1 });
+        }
+        // A space ends the address, so only its last `(` left open can be
+        // this one, which the `)` after a title closes.
+        let stop = self.parens.span.end;
+        if self.parens.left_open != Some(i) || b.get(stop) != Some(&b' ') {
             return None;
         }
-        let found = destination(self.v, i);
-        if found.is_none() {
-            self.failed_destination = Some((i, destination_stop(self.v.as_bytes(), i + 1)));
+        let q = stop + b[stop..].iter().take_while(|&&c| c == b' ').count();
+        if b.get(q) != Some(&b'"') {
+            return None;
         }
-        found
+        let mut k = q + 1;
+        while *b.get(k)? != b'"' {
+            k += if b[k] == b'\\' { 2 } else { 1 };
+        }
+        (b.get(k + 1) == Some(&b')')).then(|| Destination {
+            url: url(stop),
+            title: Some(unescape(&self.v[q + 1..k])),
+            title_span: Some(q..k + 1),
+            end: k + 2,
+        })
     }
 
     /// `@name(…)`, a command, where a word starts: `me@example.org` is
@@ -952,47 +970,41 @@ struct Destination {
     end: usize,
 }
 
-/// `(url)` or `(url "title")` at `i`, whole on its line: the address has no
-/// spaces, and `)` ends it (`\)` writes one); the title is a string.
-fn destination(v: &str, i: usize) -> Option<Destination> {
-    let b = v.as_bytes();
-    if b.get(i) != Some(&b'(') {
-        return None;
-    }
-    let start = i + 1;
-    let mut j = destination_stop(b, start);
-    let url_end = j;
-    let (mut title, mut title_span) = (None, None);
-    if b.get(j) == Some(&b' ') {
-        let q = j + 1 + b[j + 1..].iter().take_while(|&&c| c == b' ').count();
-        if b.get(q) != Some(&b'"') {
-            return None;
-        }
-        let mut k = q + 1;
-        while *b.get(k)? != b'"' {
-            k += if b[k] == b'\\' { 2 } else { 1 };
-        }
-        title = Some(unescape(&v[q + 1..k]));
-        title_span = Some(q..k + 1);
-        j = k + 1;
-    }
-    (b.get(j) == Some(&b')')).then(|| Destination { url: unescape(&v[start..url_end]), title, title_span, end: j + 1 })
+/// The parentheses of a stretch of text without spaces, paired. The `](`s
+/// in it share one reading: how a `(` pairs depends only on what follows
+/// it, so many of them take no longer than the text.
+#[derive(Default)]
+struct Parens {
+    span: Span,
+    /// Where the `)` of each `(` that has one is.
+    close: std::collections::HashMap<usize, usize>,
+    /// The last `(` that has none.
+    left_open: Option<usize>,
 }
 
-/// Where an address from `start` of `b` stops: at `)` or a space, `\x`
-/// passed over.
-fn destination_stop(b: &[u8], start: usize) -> usize {
-    let mut j = start;
-    while j < b.len() {
-        match b[j] {
-            b'\\' if b.get(j + 1).is_some_and(u8::is_ascii_punctuation) => j += 1,
-            b')' => break,
-            c if c.is_ascii_whitespace() => break,
-            _ => {}
+impl Parens {
+    /// From the `(` at `from` of `b` to the `)` closing it, or to a space
+    /// or the end; `\x` is passed over.
+    fn read(b: &[u8], from: usize) -> Parens {
+        let mut close = std::collections::HashMap::new();
+        let mut open = Vec::new();
+        let mut j = from;
+        while j < b.len() && !b[j].is_ascii_whitespace() {
+            match b[j] {
+                b'\\' if b.get(j + 1).is_some_and(u8::is_ascii_punctuation) => j += 1,
+                b'(' => open.push(j),
+                b')' => {
+                    close.extend(open.pop().map(|o| (o, j)));
+                    if open.is_empty() {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
         }
-        j += 1;
+        Parens { span: from..j, close, left_open: open.pop() }
     }
-    j.min(b.len())
 }
 
 /// Pairs the delimiters after `bottom` into styles: each closer with the
@@ -1232,13 +1244,51 @@ mod tests {
     #[test]
     fn links() {
         assert_eq!(p("[a *b*](x.rin \"T\")"), "<a x.rin \"T\" a <em b>>");
-        // `)` ends an address: write `\)` for one in it.
-        assert_eq!(p("[b](u(1\\)) [c](a\\)b) [d](u(1))"), "<a u(1) b> <a a)b c> <a u(1 d>)");
         assert_eq!(p("[a] [b](no [c](x 'T') [d](<x>)"), "[a] [b](no [c](x 'T') <a <x> d>");
         assert_eq!(p("[a](x\ny)"), "[a](x<sb>y)");
         assert_eq!(p("[[a](x)](y)"), "[<a x a>](y)");
         // A `]` with no `(` after it leaves the next link be.
         assert_eq!(p("[a]x[b](u) [c] [d](v)"), "[a]x<a u b> [c] <a v d>");
+    }
+
+    #[test]
+    fn addresses_hold_balanced_parentheses() {
+        assert_eq!(p("[w](https://e.x/R_(lang)) [d](f(g(1))(2))."), "<a https://e.x/R_(lang) w> <a f(g(1))(2) d>.");
+        assert_eq!(p("[a](u(1) \"T (x\")) [b](())"), "<a u(1) \"T (x\" a>) <a () b>");
+        assert_eq!(p("[a](u) [b](u))"), "<a u a> <a u b>)");
+        // Escaped, neither counts.
+        assert_eq!(p("[a](a\\)b) [b](a\\(b) [c](\\(a\\)(b))"), "<a a)b a> <a a(b b> <a (a)(b) c>");
+        // One left open leaves no link, and what it holds may be one.
+        assert_eq!(p("[w](https://e.x/R_(lang) x"), "[w](https://e.x/R_(lang) x");
+        assert_eq!(p("[w](u(1\\)) x"), "[w](u(1\\)) x");
+        assert_eq!(p("[w](u(1 \"T\")"), "[w](u(1 \"T\")");
+        assert_eq!(p("[x](a[y](b)"), "[x](a<a b y>");
+        assert_eq!(p("[x](a[y](b \"T\")"), "[x](a<a b \"T\" y>");
+        assert_eq!(p("[x](a[y](b)c"), "[x](a<a b y>c");
+        // Other text's have no say in an address, nor an address's in it.
+        assert_eq!(p("([a](u)) (see [b](v(1)))"), "(<a u a>) (see <a v(1) b>)");
+    }
+
+    #[test]
+    fn addresses_are_read_once_however_they_nest() {
+        let n = 50_000;
+        for (s, links) in [
+            (format!("[a]{}{}", "(".repeat(n), ")".repeat(n)), 1),
+            (format!("{}{}", "[a](".repeat(n), ")".repeat(n)), 1),
+            ("[a](".repeat(n), 0),
+            (format!("{}[x](u){}{}", "[".repeat(n), "](".repeat(n), ")".repeat(n)), 1),
+            (format!("{}{}", "[".repeat(n), "](u(1))".repeat(n)), 1),
+            ("[a](u(1)) ".repeat(n), n),
+            ("[a](u(1".repeat(n), 0),
+            ("[a](u \"T".repeat(n), 0),
+            (format!("{}[x](u){}{}", "![".repeat(n), "](".repeat(n), ")".repeat(n)), 1),
+        ] {
+            let t = std::time::Instant::now();
+            let read = parse(&s).0;
+            assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}: {}", t.elapsed(), &s[..12]);
+            let found = read.iter().filter(|i| matches!(i.kind, Link { .. })).count();
+            assert_eq!(found, links, "{}", &s[..12]);
+        }
     }
 
     #[test]
