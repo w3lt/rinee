@@ -56,9 +56,8 @@
 //! (`publisher="AMS"`; `\"` and `\\` write a quote and a backslash), a
 //! number (`year=1984`, `-0.5`), a list (`authors=[…]`), a call
 //! (`@person(given="Ada", family="Lovelace")`, `@org("AMS")`), or
-//! `@format(…)`, Rin text with its markup, on one line, to the first `)`
-//! outside its code, math and commands (`\)` writes one):
-//! `title=@format(On *E. coli*)`. Lists and calls nest at most
+//! `@format(…)`, Rin text with its markup, on one line, to the `)` that
+//! closes it: `title=@format(On *E. coli*)`. Lists and calls nest at most
 //! [`MAX_NESTING`] deep, and may take lines. A string, list, call or
 //! `@format(…)` left open keeps the source open: it runs to the end.
 //!
@@ -95,6 +94,11 @@
 //! bare URLs and braces that hold no color (`{hello}`) are text.
 //! Styles, colors and links nest at most [`MAX_NESTING`] deep; one nested
 //! deeper is an error, read as text.
+//!
+//! Parentheses balance in the text of a `@title(…)` or `@format(…)`: each
+//! `(` needs a `)` of its own, and the first `)` that closes none ends the
+//! text. `\(` and `\)` are text and aren't counted, and neither is what
+//! code, math, a command or a link's destination holds.
 
 mod analysis;
 pub mod args;

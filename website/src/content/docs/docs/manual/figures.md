@@ -24,7 +24,8 @@ any order, each `key=value`:
 ## Caption
 
 A caption in quotes is taken as written. `@format(…)` keeps its markup:
-emphasis, code, math and the rest, on one line.
+emphasis, code, math and the rest, on one line. Parentheses in it come in
+pairs, or are [escaped](../escaping/#parentheses).
 
 ```rin
 @img("assets/speed.png", caption=@format(Speed of *our* tool for $n = 10$))

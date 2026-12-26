@@ -12,7 +12,8 @@
 //!   read by [`finite`] or [`whole`];
 //! - a list, `[a, b]`;
 //! - a call, `@person(given="Ada", family="Lovelace")`; `@format(…)` holds
-//!   Rin text, its markup kept, to the `)` that closes it.
+//!   Rin text, its markup kept, to the `)` that closes it: the first that
+//!   closes no `(` of the text.
 //!
 //! What a command makes of its arguments is up to it.
 //!
@@ -105,6 +106,9 @@ pub struct Parsed {
     /// When the text ends inside a list or call, the argument that holds
     /// it, as far as it goes; not in `groups`.
     pub unclosed: Option<Arg>,
+    /// Whether the text of a `@format(…)` in them holds a `(`, which needs
+    /// a `)` of its own.
+    pub has_parens: bool,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -121,9 +125,9 @@ pub fn parse(text: &str, open: usize, grouped: bool) -> Parsed {
 /// [`parse`], for arguments `depth` lists and calls deep, recording their
 /// scopes and diagnostics in `out`: the diagnostics returned are none.
 pub(crate) fn read(text: &str, open: usize, grouped: bool, depth: usize, out: &mut Out) -> Parsed {
-    let mut p = P { t: text, pos: open + 1, out, depth, line: (1, 0), ended: None };
+    let mut p = P { t: text, pos: open + 1, out, depth, line: (1, 0), ended: None, has_parens: false };
     let (groups, end, unclosed) = p.args(grouped);
-    Parsed { groups, end, unclosed, diagnostics: Vec::new() }
+    Parsed { groups, end, unclosed, has_parens: p.has_parens, diagnostics: Vec::new() }
 }
 
 struct P<'a, 'o> {
@@ -138,6 +142,7 @@ struct P<'a, 'o> {
     /// else the list or call, it ended in, as far as it went (`None` when
     /// it is no list or call).
     ended: Option<Option<Partial>>,
+    has_parens: bool,
 }
 
 /// What the text ended inside.
@@ -487,8 +492,9 @@ impl P<'_, '_> {
         if crate::commands::command(name).is_some_and(|c| c.place == Place::Field && c.syntax == Syntax::Text) {
             let line_end = self.line_end(open);
             let mark = self.out.mark();
-            let (inlines, close) = crate::inline::format(self.t, open, line_end, self.out);
-            let Some(close) = close else {
+            let text = crate::inline::format(self.t, open, line_end, self.out);
+            self.has_parens |= text.has_parens;
+            let Some(close) = text.close else {
                 self.out.forget_diagnostics(mark);
                 self.out.scope(ScopeKind::Format, start..open + 1, open + 1..line_end, None);
                 self.left_open();
@@ -496,7 +502,7 @@ impl P<'_, '_> {
             };
             self.out.scope(ScopeKind::Format, start..open + 1, open + 1..close, Some(close..close + 1));
             self.pos = close + 1;
-            return Ok(ValueKind::Format(inlines));
+            return Ok(ValueKind::Format(text.inlines));
         }
         self.pos = open + 1;
         self.depth += 1;
@@ -593,13 +599,13 @@ mod tests {
 
     #[test]
     fn format_holds_rin_text() {
-        // `)` ends it, unless in code, math or a command, or written `\)`.
-        let (shown, errors) = args("title=@format(A *study* of (E. `)` coli\\) and $f(x)$ @ref(a)))");
-        assert_eq!(shown, "title=@format(A study of (E. ) coli) and f(x) @a)");
+        // The first `)` that closes no `(` of its text ends it: those in
+        // code, math or a command, or written `\(` and `\)`, don't count.
+        let (shown, errors) = args("title=@format(A *study* of (E. `)` coli) and $f(x)$ @ref(a) \\) \\(), year=1984)");
+        assert_eq!(shown, "title=@format(A study of (E. ) coli) and f(x) @a ) () | year=#1984");
         assert!(errors.is_empty(), "{errors:?}");
-        // No parentheses pair up: the first `)` ends it.
-        let (shown, errors) = args("title=@format(of (E. coli) here)");
-        assert_eq!(shown, "title=@format(of (E. coli)");
+        let (shown, errors) = args("title=@format(of (E. coli)) here)");
+        assert_eq!(shown, "title=@format(of (E. coli))");
         assert_eq!(errors, ["h: expected `,` between arguments, or `)` after them, not `h`"]);
         let text = "@x(t=@format(See *it*))";
         let Some(arg) = parse(text, 2, false).groups.concat().pop() else { panic!() };

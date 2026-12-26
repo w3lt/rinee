@@ -426,7 +426,8 @@ pub fn shift_heading(st: &State, up: bool) -> Option<Edit> {
 /// Takes the markers off every styled text and code span the selection
 /// touches (or the caret is inside), keeping links, formulas and the like.
 /// Code whose text would turn into markup without its backticks stays: in
-/// a callout's title, a `)` too, which would end it.
+/// a callout's title, a `(` or `)` without its pair too, which would leave
+/// it open or end it.
 pub fn clear_formatting(st: &State) -> Edit {
     let mut buf = Scratch::new(st);
     let doc = st.analysis().document();
@@ -443,7 +444,7 @@ pub fn clear_formatting(st: &State) -> Edit {
             match &i.kind {
                 InlineKind::Code { code, content } => {
                     let markup = code.contains(['*', '_', '~', '^', '=', '[', '{', '\\', '$', '<', '@', '#', '`']);
-                    if !markup && !(in_title && code.contains(')')) {
+                    if !markup && !(in_title && !parentheses_pair_up(code)) {
                         cuts.push(i.span.start..content.start);
                         cuts.push(content.end..i.span.end);
                     }
@@ -813,6 +814,19 @@ fn is_delimiter_row(line: &str) -> bool {
             let c = c.trim();
             c.chars().all(|ch| matches!(ch, '-' | ':')) && (c.is_empty() || c.contains('-'))
         })
+}
+
+fn parentheses_pair_up(s: &str) -> bool {
+    let mut open = 0_usize;
+    for c in s.bytes() {
+        match c {
+            b'(' => open += 1,
+            b')' if open == 0 => return false,
+            b')' => open -= 1,
+            _ => {}
+        }
+    }
+    open == 0
 }
 
 /// Brackets typed in pairs.
@@ -2561,11 +2575,16 @@ x
         // Code loses its backticks unless its text is markup.
         assert_eq!(clear("run `l‸s` or `*x*`"), "run l|s or `*x*`");
         assert_eq!(clear("`*x*‸`"), "`*x*|`");
-        // In a callout's title, code holding a `)`, which would end it, too.
+        // In a callout's title, code holding half a pair of parentheses too.
         assert_eq!(
             clear("@callout(note)\n@title(`f(x‸)` and `g`)\n@end(callout)"),
-            "@callout(note)\n@title(`f(x|)` and `g`)\n@end(callout)"
+            "@callout(note)\n@title(f(x|) and `g`)\n@end(callout)"
         );
+        for code in ["a)‸", "‸(a", "a)‸(b"] {
+            let kept = format!("@callout(note)\n@title(`{code}`)\n@end(callout)");
+            assert_eq!(clear(&kept), kept.replace('‸', "|"));
+        }
+        assert_eq!(clear("`a‸)` b"), "a|) b");
         assert_eq!(
             clear("@callout(note)\n@title(`f(x)` and `g‸`)\n@end(callout)"),
             "@callout(note)\n@title(`f(x)` and g|)\n@end(callout)"

@@ -212,7 +212,18 @@
           }
         },
         { "match": "\\b\\d+\\b", "name": "constant.numeric.rin" },
-        { "include": "#call" }
+        { "include": "#escape" },
+        { "include": "#call" },
+        { "include": "#parentheses" }
+      ]
+    },
+    "parentheses": {
+      "begin": "\\(",
+      "end": "\\)",
+      "patterns": [
+        { "include": "#escape" },
+        { "include": "#call" },
+        { "include": "#parentheses" }
       ]
     },
     "link": {

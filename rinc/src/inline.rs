@@ -67,28 +67,45 @@ pub(crate) fn lines(src: &str, lines: &[(Span, usize)], out: &mut Out) -> Vec<In
     inlines
 }
 
+/// The Rin text in an `@name(…)`.
+pub(crate) struct Enclosed {
+    pub inlines: Vec<Inline>,
+    /// Where the `)` closing it is, if one does.
+    pub close: Option<usize>,
+    /// Whether its text holds a `(`, which needs a `)` of its own.
+    pub has_parens: bool,
+}
+
 /// The Rin text of a `@format(…)` whose `(` is at `open` of `src`, to the
-/// `)` closing it, or `end`, the end of its line: its inlines, and where
-/// the `)` is.
-pub(crate) fn format(src: &str, open: usize, end: usize, out: &mut Out) -> (Vec<Inline>, Option<usize>) {
+/// `)` closing it, or `end`, the end of its line.
+pub(crate) fn format(src: &str, open: usize, end: usize, out: &mut Out) -> Enclosed {
     enclosed(src, open, end, true, out)
 }
 
 /// The Rin text of a `@title(…)` whose `(` is at `open` of `src`, read as
-/// any text is, to the `)` closing it, or `end`, the end of its line: its
-/// inlines, and where the `)` is.
-pub(crate) fn title(src: &str, open: usize, end: usize, out: &mut Out) -> (Vec<Inline>, Option<usize>) {
+/// any text is, to the `)` closing it, or `end`, the end of its line.
+pub(crate) fn title(src: &str, open: usize, end: usize, out: &mut Out) -> Enclosed {
     enclosed(src, open, end, false, out)
 }
 
 /// The Rin text in the `(…)` whose `(` is at `open` of `src`, to the `)`
 /// closing it, or `end`; a `@format(…)`'s when `formatted`.
-fn enclosed(src: &str, open: usize, end: usize, formatted: bool, out: &mut Out) -> (Vec<Inline>, Option<usize>) {
+fn enclosed(src: &str, open: usize, end: usize, formatted: bool, out: &mut Out) -> Enclosed {
     let mut p = Parser::new(src, open + 1..end, formatted, out);
     p.close_paren = true;
     let close = p.run();
     let inlines = p.finish();
-    (inlines, close)
+    Enclosed { inlines, close, has_parens: p.has_parens }
+}
+
+/// What to do about an `@name(` left open, whose text holds a `(` when
+/// `has_parens`: that one may have taken its `)`.
+pub(crate) fn closing_help(has_parens: bool) -> &'static str {
+    if has_parens {
+        "end it with `)`; a `(` in its text needs a `)` of its own, or is written `\\(`"
+    } else {
+        "end it with `)`"
+    }
 }
 
 /// The cells of the table row `span` of `src` (a line without the spaces
@@ -278,6 +295,10 @@ struct Parser<'a, 'o> {
     formatted: bool,
     /// Whether a `)` ends the text: a `@format(…)`'s or a `@title(…)`'s.
     close_paren: bool,
+    /// How many `(` of the text await their `)`, when one ends it, and
+    /// whether it holds any.
+    open_parens: usize,
+    has_parens: bool,
     /// Whether a `\` ending the text breaks the line.
     breaks: bool,
     hard_break: Option<usize>,
@@ -294,7 +315,7 @@ struct Parser<'a, 'o> {
 }
 
 /// Bytes that may start something other than text.
-const SPECIAL: &[u8] = b"\\`$*~=^{[]@<|)";
+const SPECIAL: &[u8] = b"\\`$*~=^{[]@<|()";
 
 impl<'a, 'o> Parser<'a, 'o> {
     fn new(src: &'a str, span: Span, formatted: bool, out: &'o mut Out) -> Self {
@@ -314,6 +335,8 @@ impl<'a, 'o> Parser<'a, 'o> {
             scopes_from,
             formatted,
             close_paren: false,
+            open_parens: 0,
+            has_parens: false,
             breaks: false,
             hard_break: None,
             label_at: None,
@@ -325,8 +348,8 @@ impl<'a, 'o> Parser<'a, 'o> {
         }
     }
 
-    /// Reads the text, to its end or the `)` that ends it, and returns
-    /// where that `)` is.
+    /// Reads the text, to its end or the `)` that ends it, the first that
+    /// closes no `(` of the text, and returns where that `)` is.
     fn run(&mut self) -> Option<usize> {
         let b = self.v.as_bytes();
         let mut i = self.lo;
@@ -342,7 +365,20 @@ impl<'a, 'o> Parser<'a, 'o> {
                 b'@' => self.command(i),
                 b'<' => self.autolink(i),
                 b'|' if self.cells.is_some() => self.separator(i),
-                b')' if self.close_paren => return Some(i),
+                b'(' if self.close_paren => {
+                    self.open_parens += 1;
+                    self.has_parens = true;
+                    self.text(i..i + 1);
+                    i + 1
+                }
+                b')' if self.close_paren => {
+                    if self.open_parens == 0 {
+                        return Some(i);
+                    }
+                    self.open_parens -= 1;
+                    self.text(i..i + 1);
+                    i + 1
+                }
                 _ => {
                     let end =
                         b[i + 1..self.end].iter().position(|c| SPECIAL.contains(c)).map_or(self.end, |p| i + 1 + p);
@@ -784,7 +820,7 @@ impl<'a, 'o> Parser<'a, 'o> {
         }
         let parsed = crate::args::read(&self.src[..self.line_end], open, true, 0, self.out);
         let Some(end) = parsed.end else {
-            let d = Diagnostic::error(i..open + 1, "`@cite(` isn't closed").help("end it with `)`");
+            let d = Diagnostic::error(i..open + 1, "`@cite(` isn't closed").help(closing_help(parsed.has_parens));
             return self.unclosed(ScopeKind::Citation, i..open + 1, mark, d);
         };
         self.out.scope(ScopeKind::Citation, i..open + 1, open + 1..end - 1, Some(end - 1..end));

@@ -285,11 +285,12 @@ impl<'a> Parser<'a> {
         let open = line.start + "@title".len();
         let opening = line.start..open + 1;
         let mark = self.out.mark();
-        let (content, close) = inline::title(self.src, open, line.end(), &mut self.out);
-        let Some(close) = close else {
+        let text = inline::title(self.src, open, line.end(), &mut self.out);
+        let Some(close) = text.close else {
             self.out.forget_diagnostics(mark);
             self.out.scope(ScopeKind::Title, opening.clone(), open + 1..line.end(), None);
-            self.report(Diagnostic::error(opening, "`@title(` isn't closed on its line").help("end it with `)`"));
+            let d = Diagnostic::error(opening, "`@title(` isn't closed on its line");
+            self.report(d.help(inline::closing_help(text.has_parens)));
             return None;
         };
         self.out.scope(ScopeKind::Title, opening, open + 1..close, Some(close..close + 1));
@@ -303,11 +304,11 @@ impl<'a> Parser<'a> {
         let span = line.start..close + 1;
         // Only blank text: a footnote's or a citation's mark is no text,
         // yet shows.
-        if content.iter().all(|i| matches!(&i.kind, InlineKind::Text(t) if t.trim().is_empty())) {
+        if text.inlines.iter().all(|i| matches!(&i.kind, InlineKind::Text(t) if t.trim().is_empty())) {
             let d = Diagnostic::error(span.clone(), "a title holds text");
             self.report(d.help("leave `@title(…)` out for none"));
         }
-        Some(Title { content, span })
+        Some(Title { content: text.inlines, span })
     }
 
     /// The block starting at line `i`, and the line after it.
@@ -405,7 +406,8 @@ impl<'a> Parser<'a> {
             // What it holds isn't checked: it runs to the end.
             self.out.forget_diagnostics(mark);
             self.out.scope(ScopeKind::Figure, opening.clone(), open + 1..self.src.len(), None);
-            let d = Diagnostic::error(opening.clone(), "`@img(` isn't closed").help("end it with `)`");
+            let d = Diagnostic::error(opening.clone(), "`@img(` isn't closed");
+            let d = d.help(inline::closing_help(parsed.has_parens));
             self.report(d);
             let path = args.take(1).filter(|a| a.key.is_none());
             let figure = crate::figures::figure(path.collect(), &opening, None, &mut Vec::new());
@@ -542,7 +544,8 @@ impl<'a> Parser<'a> {
         let Some(end) = parsed.end else {
             self.out.forget_diagnostics(mark);
             self.out.scope(ScopeKind::BlockArguments, open..open + 1, open + 1..self.src.len(), None);
-            let d = Diagnostic::error(opening.clone(), format!("`@{name}(` isn't closed")).help("end it with `)`");
+            let d = Diagnostic::error(opening.clone(), format!("`@{name}(` isn't closed"));
+            let d = d.help(inline::closing_help(parsed.has_parens));
             self.report(d);
             // Its path only, as an image's: what follows it isn't checked,
             // nor referred to.
@@ -604,7 +607,8 @@ impl<'a> Parser<'a> {
             // What it holds isn't checked: it runs to the end.
             self.out.forget_diagnostics(mark);
             self.out.scope(ScopeKind::Source, opening.clone(), open + 1..self.src.len(), None);
-            let d = Diagnostic::error(opening.clone(), "`@source(` isn't closed").help("end it with `)`");
+            let d = Diagnostic::error(opening.clone(), "`@source(` isn't closed");
+            let d = d.help(inline::closing_help(parsed.has_parens));
             self.report(d);
             let source = Source { id: String::new(), id_span: open + 1..open + 1, fields: Vec::new() };
             let block = Block { kind: BlockKind::Source(source), span: line.start..self.src.len() };
@@ -1670,8 +1674,8 @@ mod tests {
         assert_eq!(title(src).as_deref(), Some("T"));
         assert_eq!(errors(src), [("x", "nothing may follow `@title(…)` on its line".to_owned())]);
         // Its first `)` outside code, math, commands and links' addresses
-        // ends it; `\)` writes one.
-        let src = "@callout(note)\n@title(A $f(x)$ @ref(r) (b\\))\n@end(callout)";
+        // that closes no `(` there ends it.
+        let src = "@callout(note)\n@title(A $f(x)$ @ref(r) (b))\n@end(callout)";
         assert_eq!(title(src).as_deref(), Some("A f(x) @r (b)"));
         assert_eq!(errors(src), []);
         // A link's address's `)` is the link's; one in its text is escaped.
@@ -1691,6 +1695,76 @@ mod tests {
         assert_eq!(errors("@callout(note)\n@title()\n@end(callout)"), [("@title()", "a title holds text".to_owned())]);
         // A footnote's mark alone shows: it is a title.
         assert_eq!(errors("@callout(note)\n@title([^n])\n@end(callout)\n\n[^n]: N."), []);
+    }
+
+    #[test]
+    fn parentheses_balance_in_a_title() {
+        let title = |t: &str| {
+            let src = format!("@callout(note)\n@title({t}\n@end(callout)");
+            let (doc, _, diagnostics) = parse(&src);
+            let BlockKind::Container { title, .. } = &doc.blocks[0].kind else { panic!() };
+            let found = diagnostics.iter().map(|d| (src[d.span.clone()].to_owned(), d.message.clone())).collect();
+            (title.as_ref().map(|t| text(&t.content)), found)
+        };
+        let read = |t: &str| {
+            let (read, found): (_, Vec<(String, String)>) = title(t);
+            assert_eq!(found, [], "{t}");
+            read.unwrap()
+        };
+        assert_eq!(read("Time (ms))"), "Time (ms)");
+        assert_eq!(read("f(g(x), (y)) and ())"), "f(g(x), (y)) and ()");
+        // Escaped, neither opens nor closes; a pair is escaped whole.
+        assert_eq!(read("a\\) b\\( (c\\)))"), "a) b( (c))");
+        // Styles, brackets and what is no link hold none apart.
+        assert_eq!(read("*(a* b) [c (d](e f)) {red}(g{/}))"), "(a b) [c (d](e f)) (g)");
+        // What a scope of its own holds isn't counted.
+        assert_eq!(read("`(` $\"(\"$ [a](b\\)c) \\@x(y))"), "( \"(\" a @x(y)");
+        let unclosed = |t: &str| {
+            let (read, found) = title(t);
+            assert_eq!(read, None, "{t}");
+            assert_eq!(found, [("@title(".to_owned(), "`@title(` isn't closed on its line".to_owned())], "{t}");
+        };
+        unclosed("Range (0, 1])");
+        unclosed("Results (draft\\))");
+        unclosed("((((");
+        let (read, found) = title("a) b)");
+        assert_eq!(read.as_deref(), Some("a"));
+        assert_eq!(found, [("b)".to_owned(), "nothing may follow `@title(…)` on its line".to_owned())]);
+    }
+
+    #[test]
+    fn a_parenthesis_left_open_is_explained() {
+        let help = |src: &str| -> Vec<(String, String)> {
+            let found = parse(src).2.into_iter();
+            found.map(|d| (src[d.span].to_owned(), d.help.unwrap_or_default())).collect()
+        };
+        let explained = "end it with `)`; a `(` in its text needs a `)` of its own, or is written `\\(`";
+        assert_eq!(help("@callout(note)\n@title(a (b)\n@end(callout)"), [("@title(".into(), explained.into())]);
+        for src in ["@img(\"a\", caption=@format((0, 1]))", "@img(\"a\", caption=@format((0, 1])"] {
+            assert_eq!(help(src), [("@img(".into(), explained.into())], "{src}");
+        }
+        assert_eq!(
+            help("@chart(\"a\", x=\"b\", caption=@format((a)\n@end(chart)"),
+            [("@chart(".into(), explained.into())]
+        );
+        assert_eq!(help("@cite(a, page=@format((1))"), [("@cite(".into(), explained.into())]);
+        assert_eq!(help("@img(\"a (b\""), [("@img(".into(), "end it with `)`".into())]);
+    }
+
+    #[test]
+    fn parentheses_are_read_once_however_they_nest() {
+        let n = 200_000;
+        for (inside, closed) in [
+            (format!("{}{}", "(".repeat(n), ")".repeat(n)), true),
+            ("(".repeat(n), false),
+            ("()".repeat(n), true),
+            ("[(".repeat(n), false),
+        ] {
+            let src = format!("@callout(note)\n@title({inside})\n@end(callout)");
+            let t = std::time::Instant::now();
+            assert_eq!(parse(&src).2.is_empty(), closed);
+            assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
+        }
     }
 
     #[test]
