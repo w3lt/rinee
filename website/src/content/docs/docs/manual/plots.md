@@ -29,7 +29,7 @@ optional, in any order, each `key=value`:
 |---|---|
 | `xmin`, `xmax` | the least and greatest x drawn, as numbers: `-5`, `0.25` |
 | `ymin`, `ymax` | the least and greatest y shown, as numbers; both or neither |
-| `caption` | the text under the plot: a string, `"…"`, or `@format(…)` for text with markup |
+| `caption` | the text under the plot, as [a figure's](../figures/#caption): a string, `"…"`, or `@format(…)` for text with markup |
 | `xlabel` | the x axis' title, as a string |
 | `ylabel` | the y axis' title, as a string |
 | `width` | how wide the plot is set, as a string: a number and a unit |

@@ -189,8 +189,16 @@ fn images_offer_unused_keys_and_a_formatted_caption() {
     assert_eq!(accept("@img(\"a.png\", he‸", "height"), "@img(\"a.png\", height=‸");
     assert_eq!(offered("@img(\"a.png\", caption=‸").unwrap(), ["@format"]);
     assert_eq!(accept("@img(\"a.png\",\n  caption=@fo‸", "@format"), "@img(\"a.png\",\n  caption=@format(‸)");
-    // A formatted text refers to nothing: no `@ref` or `@cite` in it.
-    for src in ["@img(\"a.png\", caption=@format(@c‸))", "@source(s, title=@format(A *@r‸*))"] {
+    // A caption refers to others, as any text does; a source's text doesn't.
+    for src in [
+        "@img(\"a.png\", caption=@format(@c‸))",
+        "@img(\"a.png\", caption=@format(A *@c‸",
+        "@chart(\"a.csv\", x=\"m\", caption=@format(@c‸))\n@end(chart)",
+        "@plot(xmin=0, xmax=1, caption=@format(@c‸))\n@end(plot)",
+    ] {
+        assert_eq!(offered(src).unwrap(), ["@cite"], "{src}");
+    }
+    for src in ["@source(s, title=@format(@c‸))", "@source(s, title=@format(A *@r‸*))"] {
         assert_eq!(offered(src).unwrap(), Vec::<String>::new(), "{src}");
     }
     assert_eq!(offered("See *@c‸*").unwrap(), ["@cite"]);

@@ -679,17 +679,24 @@ impl Renderer<'_> {
     /// Under a drawn figure or chart, as the PDF sets it: its number, then
     /// its caption, markup kept.
     fn figure_caption(&mut self, caption: Option<&Caption>, num: Option<&str>) {
-        let caption = caption.map(|c| match c {
-            Caption::Text { text, .. } => escape(text),
-            Caption::Format { inlines, .. } => self.text_html(inlines),
-        });
-        let html = match (num, caption) {
-            (Some(n), Some(c)) => format!("{}: {c}", escape(n)),
-            (Some(n), None) => escape(n),
-            (None, Some(c)) => c,
-            (None, None) => return,
-        };
-        let _ = write!(self.out, "<span class=\"caption\">{html}</span>");
+        if caption.is_none() && num.is_none() {
+            return;
+        }
+        let after = if caption.is_some() && num.is_some() { ": " } else { "" };
+        let _ = write!(self.out, "<span class=\"caption\">{}{after}", num.map(escape).unwrap_or_default());
+        match caption {
+            Some(Caption::Text { text, .. }) => self.out.push_str(&escape(text)),
+            Some(Caption::Format { inlines, .. }) => self.caption_text(inlines),
+            None => {}
+        }
+        self.out.push_str("</span>");
+    }
+
+    /// A caption's Rin text.
+    fn caption_text(&mut self, inlines: &[Inline]) {
+        if let (Some(first), Some(last)) = (inlines.first(), inlines.last()) {
+            self.inlines(inlines, first.span.start..last.span.end, Gap::Marker);
+        }
     }
 
     fn table(&mut self, t: &Table, span: &Span, num: Option<&str>) {
@@ -733,8 +740,7 @@ impl Renderer<'_> {
                 }
                 None => self.out.push_str("<span class=\"caption\">"),
             }
-            let cap_span = cap.first().map_or(0..0, |f| f.span.start..cap.last().unwrap().span.end);
-            self.inlines(cap, cap_span, Gap::Marker);
+            self.caption_text(cap);
             self.out.push_str("</span>");
         }
         self.out.push_str("</span>");
@@ -901,7 +907,7 @@ impl Renderer<'_> {
 /// Under a figure's or a chart's source, its number, then its caption, as
 /// plain text: the attribute that shows them.
 fn source_caption(caption: &Option<Caption>, num: Option<&str>) -> String {
-    let caption = caption.as_ref().map(|c| c.plain_text().trim().to_owned());
+    let caption = caption.as_ref().map(|c| c.plain_text().trim().to_owned()).filter(|c| !c.is_empty());
     match (num, caption.as_deref()) {
         (Some(n), Some(c)) => format!(" data-cap=\"{}: {}\"", escape(n), escape(c)),
         (Some(only), None) | (None, Some(only)) => format!(" data-cap=\"{}\"", escape(only)),
@@ -1253,20 +1259,18 @@ mod tests {
         let src = "x\n\n@img(\"f.png\")";
         assert!(html(src, &All).contains("<div class=\"b figure\"><span class=\"w img\""), "{}", html(src, &All));
         assert!(html(src, &All).contains("alt=\"\"><span class=\"caption\">N3</span></span>"));
-        let src = "x\n\n@img(\"f.png\", caption=@format(a *b* $x$ <c>))";
+        let src = "x\n\n@img(\"f.png\", caption=@format(a *b* <c>))";
         let away = html(src, &All);
-        assert!(
-            away.contains(
-                "alt=\"a b x &lt;c&gt;\"><span class=\"caption\">N3: a <em>b</em> <svg></svg> &lt;c&gt;</span>"
-            ),
-            "{away}"
-        );
+        let drawn = "alt=\"a b &lt;c&gt;\"><span class=\"caption\">N3: <span data-o=\"30\">a </span>\
+                     <em class=\"i\"><span class=\"mk\" data-o=\"32\">*</span><span data-o=\"33\">b</span>\
+                     <span class=\"mk\" data-o=\"34\">*</span></em><span data-o=\"35\"> &lt;c&gt;</span></span>";
+        assert!(away.contains(drawn), "{away}");
         let src = "x\n\n@img(\"f.png\", caption=\"a *b*\")";
         assert!(html(src, &All).contains("<span class=\"caption\">N3: a *b*</span>"), "a string is taken as written");
         // Its colors, as the PDF sets them.
         let src = "x\n\n@img(\"f.png\", caption=@format(a b {red}c{/}))";
         let away = html(src, &All);
-        assert!(away.contains("<span class=\"caption\">N3: a b <span style=\"color:#"), "{away}");
+        assert!(away.contains("<span class=\"i color\" style=\"color:#"), "{away}");
         // With no image drawn, under its source, as plain text; unnumbered,
         // as the PDF sets it, its caption alone.
         let src = "x\n\n@img(\"f.png\", caption=@format(a *b*))";
@@ -1275,6 +1279,59 @@ mod tests {
             "{}",
             html(src, &NoResources)
         );
+        // One of a citation alone has no plain text: its number alone.
+        struct Numbered;
+        impl Resources for Numbered {
+            fn number(&self, _: usize) -> Option<String> {
+                Some("Figure 1".into())
+            }
+        }
+        let away = html("x\n\n@img(\"f.png\", caption=@format(@cite(a)))", &Numbered);
+        assert!(away.contains(" data-cap=\"Figure 1\">"), "{away}");
+    }
+
+    #[test]
+    fn a_drawn_caption_shows_what_it_refers_to() {
+        struct Drawn;
+        impl Resources for Drawn {
+            fn image(&self, path: &str) -> Option<Image> {
+                All.image(path)
+            }
+            fn chart(&self, _: &str) -> Option<String> {
+                Some("<svg>drawn</svg>".into())
+            }
+            fn math_svg(&self, math: &str, parsed: &rinc::math::Parsed, display: bool) -> Option<String> {
+                All.math_svg(math, parsed, display)
+            }
+            fn reference(&self, label: &str) -> RefTarget {
+                All.reference(label)
+            }
+            fn footnote(&self, id: &str) -> NoteTarget {
+                All.footnote(id)
+            }
+            fn citation(&self, _: usize) -> Option<String> {
+                Some("[1]".into())
+            }
+        }
+        let caption = "caption=@format($x$, @ref(h) @cite(a)[^1] @ref(none))";
+        for block in [
+            format!("@img(\"f.png\", {caption})"),
+            format!("@chart(\"s.csv\", x=\"m\", {caption})\n@bar(\"v\")\n@end(chart)"),
+            format!("@plot(xmin=0, xmax=1, {caption})\nf(x) = x\n@end(plot)"),
+        ] {
+            let src = format!("{block}\n\nEnd");
+            let html = &render(&src, rinc::analyze(src.as_str()).document(), src.len()..src.len(), &Drawn)[0].html;
+            let caption = &html[html.find("<span class=\"caption\">").expect("it has a caption")..];
+            for shown in [
+                "<svg></svg>",
+                "<span class=\"i ref\" data-ref=\"Section 1\">",
+                "<span class=\"i cite\" data-ref=\"[1]\">",
+                "<span class=\"i fnref\" data-ref=\"1\"",
+                "<span class=\"i ref missing\">",
+            ] {
+                assert!(caption.contains(shown), "{shown}: {html}");
+            }
+        }
     }
 
     #[test]

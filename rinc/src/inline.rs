@@ -820,23 +820,11 @@ impl<'a, 'o> Parser<'a, 'o> {
     /// each with its `key=value`s after a `,`.
     fn citation(&mut self, i: usize, open: usize) -> usize {
         let mark = self.out.mark();
-        if self.formatted {
-            // A citation in a `@format(…)`'s text is an error, read as
-            // text: to its `)`, so that it ends where a citation would. What
-            // it adds is read as already nested as deep as allowed, so it
-            // holds no `@format(…)`, and text and arguments don't nest in
-            // turn.
-            let line = &self.src[..self.line_end];
-            let end =
-                crate::args::read(line, open, true, MAX_NESTING, self.out).end.map_or(self.end, |e| e.min(self.end));
-            self.out.rollback(mark);
-            let d = Diagnostic::error(i..open, "a citation can't be in `@format(…)`")
-                .help("cite the source in the text instead");
-            self.out.report(d);
-            self.text(i..end);
-            return end;
-        }
-        let parsed = crate::args::read(&self.src[..self.line_end], open, true, 0, self.out);
+        // In a `@format(…)`'s text, what it adds is read as already nested as
+        // deep as allowed, so it holds no `@format(…)`: text and arguments
+        // don't nest in turn.
+        let depth = if self.formatted { MAX_NESTING } else { 0 };
+        let parsed = crate::args::read(&self.src[..self.line_end], open, true, depth, self.out);
         let Some(end) = parsed.end else {
             let d = Diagnostic::error(i..open + 1, "`@cite(` isn't closed").help(closing_help(parsed.has_parens));
             return self.unclosed(ScopeKind::Citation, i..open + 1, mark, d);

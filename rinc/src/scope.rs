@@ -329,13 +329,11 @@ impl ScopeKind {
         match self {
             Root => in_text || blocks || command_block || matches!(child, FrontMatter),
             Container => in_text || blocks || command_block || matches!(child, Title),
-            Title => in_text,
+            Title | Format => in_text,
             Chart => matches!(child, Series),
             Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color => in_text,
             // Links hold no links.
             LinkText => in_text && !matches!(child, LinkText | Autolink),
-            // A citation in a `@format(…)`'s text is an error, read as text.
-            Format => in_text && !matches!(child, Citation),
             MathBlock | Plot | Math | MathBrackets | MathGroup | MathArguments => in_math,
             Source | Figure | BlockArguments | Series | Citation | List | Call => in_arguments,
             Destination => matches!(child, String),
