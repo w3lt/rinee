@@ -431,7 +431,7 @@ pub fn shift_heading(st: &State, up: bool) -> Option<Edit> {
 pub fn clear_formatting(st: &State) -> Edit {
     let mut buf = Scratch::new(st);
     let doc = st.analysis().document();
-    fn visit(inlines: &[Inline], r: &Range<usize>, in_title: bool, cuts: &mut Vec<Range<usize>>) {
+    fn visit(src: &str, inlines: &[Inline], r: &Range<usize>, in_title: bool, cuts: &mut Vec<Range<usize>>) {
         for i in inlines {
             let touched = if r.is_empty() {
                 i.span.start < r.start && r.start < i.span.end
@@ -444,7 +444,8 @@ pub fn clear_formatting(st: &State) -> Edit {
             match &i.kind {
                 InlineKind::Code { code, content } => {
                     let markup = code.contains(['*', '_', '~', '^', '=', '[', ']', '{', '\\', '$', '<', '@', '#', '`']);
-                    if !markup && !(in_title && !parentheses_pair_up(code)) {
+                    let address = code.starts_with('(') && src[..i.span.start].ends_with(']');
+                    if !markup && !address && !(in_title && !parentheses_pair_up(code)) {
                         cuts.push(i.span.start..content.start);
                         cuts.push(content.end..i.span.end);
                     }
@@ -463,9 +464,9 @@ pub fn clear_formatting(st: &State) -> Edit {
                         }
                         _ => cuts.push(i.span.clone()),
                     }
-                    visit(c, r, in_title, cuts);
+                    visit(src, c, r, in_title, cuts);
                 }
-                InlineKind::Link { children, .. } => visit(children, r, in_title, cuts),
+                InlineKind::Link { children, .. } => visit(src, children, r, in_title, cuts),
                 _ => {}
             }
         }
@@ -481,7 +482,7 @@ pub fn clear_formatting(st: &State) -> Edit {
     let mut cuts = Vec::new();
     each_inlines(&doc.blocks, &mut |inlines| {
         let in_title = inlines.first().is_some_and(|i| titles.iter().any(|t| t.contains(&i.span.start)));
-        visit(inlines, &r, in_title, &mut cuts)
+        visit(st.text(), inlines, &r, in_title, &mut cuts)
     });
     cuts.retain(|c| !c.is_empty());
     if cuts.is_empty() {
@@ -2599,6 +2600,11 @@ x
         for kept in ["[`f(x)‸](u)`](v)", "@callout(note)\n@title([`f(x)‸](u)`](v))\n@end(callout)"] {
             assert_eq!(clear(kept), kept.replace('‸', "|"));
         }
+        // So does code after a `]` that would be a link's address.
+        for kept in ["[a]`(u‸)`", "@callout(note)\n@title([a]`(u‸)`)\n@end(callout)"] {
+            assert_eq!(clear(kept), kept.replace('‸', "|"));
+        }
+        assert_eq!(clear("[a] `(u‸)`"), "[a] (u|)");
         assert_eq!(
             clear("@callout(note)\n@title(`f(x)` and `g‸`)\n@end(callout)"),
             "@callout(note)\n@title(`f(x)` and g|)\n@end(callout)"
