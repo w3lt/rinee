@@ -443,7 +443,7 @@ pub fn clear_formatting(st: &State) -> Edit {
             }
             match &i.kind {
                 InlineKind::Code { code, content } => {
-                    let markup = code.contains(['*', '_', '~', '^', '=', '[', '{', '\\', '$', '<', '@', '#', '`']);
+                    let markup = code.contains(['*', '_', '~', '^', '=', '[', ']', '{', '\\', '$', '<', '@', '#', '`']);
                     if !markup && !(in_title && !parentheses_pair_up(code)) {
                         cuts.push(i.span.start..content.start);
                         cuts.push(content.end..i.span.end);
@@ -2595,6 +2595,10 @@ x
             assert_eq!(clear(&kept), kept.replace('‸', "|"));
         }
         assert_eq!(clear("`a‸)` b"), "a|) b");
+        // Code in a link's text that holds its `]` stays, so its address does.
+        for kept in ["[`f(x)‸](u)`](v)", "@callout(note)\n@title([`f(x)‸](u)`](v))\n@end(callout)"] {
+            assert_eq!(clear(kept), kept.replace('‸', "|"));
+        }
         assert_eq!(
             clear("@callout(note)\n@title(`f(x)` and `g‸`)\n@end(callout)"),
             "@callout(note)\n@title(`f(x)` and g|)\n@end(callout)"
