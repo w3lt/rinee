@@ -1,5 +1,5 @@
 //! The limits on CSV data, in one place. In a release build, a document at
-//! the limits on tables exports in 0.5 s, or 2.2 s with all its text in one
+//! the limits on tables exports in 0.5 s, or 1.3 s with all its text in one
 //! cell. Nothing is ever cut short to fit a limit: what is past one is an
 //! error.
 

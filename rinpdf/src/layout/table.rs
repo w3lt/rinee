@@ -524,13 +524,14 @@ impl Layout {
 }
 
 /// `words` on lines no wider than `width`, one at least.
-fn lines(mut words: Vec<Word>, width: f32, size: f32) -> Vec<Line> {
+fn lines(words: Vec<Word>, width: f32, size: f32) -> Vec<Line> {
     let mut counts: Vec<usize> = wrap(&words, width).iter().map(|l| l.len()).collect();
     if counts.is_empty() {
         counts.push(0);
     }
+    let mut words = words.into_iter();
     let line = |count| {
-        let words: Vec<Word> = words.drain(..count).collect();
+        let words: Vec<Word> = words.by_ref().take(count).collect();
         let (height, below) = line_height(&words, size);
         Line { words, height, below }
     };
