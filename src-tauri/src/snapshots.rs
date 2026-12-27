@@ -286,11 +286,28 @@ mod tests {
         assert!(s.windows.lock().unwrap().is_empty());
     }
 
+    /// What each version of a file held, by its page, version and path.
+    type Contents = HashMap<(u64, u64, String), String>;
+
+    /// Checks that `data`, held for `request`, has each file it asked for,
+    /// of its document, read at `since` or later, with one content a version.
+    fn check(data: &Snapshot, request: &DataRequest, since: u64, contents: &mut Contents) {
+        for path in &request.paths {
+            let source = data.get(path).expect("every file asked for");
+            let text = source.table.as_ref().unwrap().cell(0, 0);
+            let [document, name, read_at] = text.split(' ').collect::<Vec<_>>()[..] else { panic!("{text}") };
+            assert_eq!((document, name), (request.context.id().to_string().as_str(), path.as_str()));
+            assert!(read_at.parse::<u64>().unwrap() >= since, "read before the refresh it is for");
+            let key = (request.page, source.version, path.clone());
+            assert_eq!(contents.entry(key).or_insert_with(|| text.to_owned()), text, "one content a version");
+        }
+    }
+
     /// Requests of two windows arriving, reading and finishing in any
     /// order, among edits, refreshes, other documents, reloads and closes.
     #[test]
     fn random_interleavings_never_mix_versions_documents_or_pages() {
-        use std::collections::{HashMap, HashSet};
+        use std::collections::HashSet;
         const PATHS: [&str; 3] = ["a.csv", "b.csv", "c.csv"];
         #[derive(Clone)]
         struct Page {
@@ -320,8 +337,7 @@ mod tests {
         for _ in 0..3_000 {
             let s = Snapshots::default();
             let mut clock = 1_u64;
-            // When each file read was last saved, and what each version held.
-            let mut contents: HashMap<(u64, u64, String), String> = HashMap::new();
+            let mut contents = Contents::new();
             let mut pages: Vec<Page> = Vec::new();
             let mut readings: Vec<Reading> = Vec::new();
             let mut closed: HashSet<u64> = HashSet::new();
@@ -398,21 +414,7 @@ mod tests {
                         }
                         let windows = s.windows.lock().unwrap();
                         let held = &windows[r.window];
-                        for path in &r.request.paths {
-                            let source = held.data.get(path).expect("every file asked for");
-                            let text = source.table.as_ref().unwrap().cell(0, 0).to_owned();
-                            let mut parts = text.split(' ');
-                            assert_eq!(parts.next().unwrap(), r.request.context.id().to_string(), "its document's");
-                            assert_eq!(parts.next().unwrap(), path);
-                            let read_at: u64 = parts.next().unwrap().parse().unwrap();
-                            assert!(read_at >= r.since, "read before the refresh it is for");
-                            let key = (r.request.page, source.version, path.clone());
-                            assert_eq!(
-                                contents.entry(key).or_insert_with(|| text.clone()),
-                                &text,
-                                "one content a version"
-                            );
-                        }
+                        check(&held.data, &r.request, r.since, &mut contents);
                     }
                     _ => {}
                 }
