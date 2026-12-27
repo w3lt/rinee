@@ -1,6 +1,6 @@
 ---
 title: Tables
-description: Rows and cells, headers, alignment, merged cells and captions.
+description: Rows and cells, headers, alignment, merged cells, CSV files and captions.
 sidebar:
   order: 6
 ---
@@ -90,6 +90,35 @@ joins the cell above:
 Merged cells form a rectangle, in the header or in the rows, not across both:
 write `<` or `^` in each cell of it but the first. They take the alignment of
 their first column. For a cell of only that character, write `\<` or `\^`.
+
+## Tables from a CSV file
+
+A table can draw the rows of a CSV file beside the document. Its path comes
+first; it has no rows of its own, and no `@end(table)`:
+
+```rin nocheck
+@table("data/sales.csv", caption="Sales by month") {#tbl-sales}
+```
+
+The file's first row is the header. `columns` picks the columns to draw, in
+order, by their names in it, and `align` then has one word for each:
+
+```rin nocheck
+@table("data/sales.csv", columns=["month", "revenue"], align=[left, right])
+```
+
+A name is written as the file has it, spaces and capitals too, and is that of
+one column.
+
+- Cells are text as it is: `**`, `<` and `@` in the file mean nothing.
+- The file is [as a chart's](../charts/#the-data-file): commas between columns, in
+  the document's folder or a folder under it. It is read again when rinee's
+  window comes back to the front.
+- A table draws at most 20,000 cells of a file, the header's included.
+
+With the caret outside it, the table is drawn; clicking it puts the caret in
+its arguments. Typing its path suggests the CSV files near the document. The
+words in the file aren't counted, nor found by a search.
 
 ## Captions and labels
 

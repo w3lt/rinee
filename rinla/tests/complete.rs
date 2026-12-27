@@ -440,6 +440,10 @@ fn a_tables_keys_rows_and_closer() {
     assert_eq!(offered("@table(‸").unwrap(), ["caption", "align"]);
     assert_eq!(offered("@table(caption=\"A\", ‸").unwrap(), ["align"]);
     assert_eq!(offered("@table(caption=‸").unwrap(), ["@format"]);
+    // One drawing a file takes its columns too.
+    assert_eq!(offered("@table(\"a.csv\", ‸").unwrap(), ["caption", "columns", "align"]);
+    assert_eq!(offered("@table(\"a.csv\", columns=[\"a\"], ‸").unwrap(), ["caption", "align"]);
+    assert_eq!(offered("@table(\"a‸"), None, "a path, which the editor completes");
     let table = "@table()\n@header(a; b)\n";
     assert_eq!(offered(&format!("{table}@‸")).unwrap(), ["@header", "@row", "@end(table)"]);
     assert_eq!(accept(&format!("{table}@r‸"), "@row"), format!("{table}@row(‸)"));

@@ -1,20 +1,34 @@
 //! Tables: `@table(caption=…, align=[…]) {#label}`, its rows, `@header(…)`
-//! then `@row(…)`, each of cells separated by `;`, then `@end(table)`.
-//! What its arguments and rows hold, and which cells join, found once for
-//! all that draws them.
+//! then `@row(…)`, each of cells separated by `;`, then `@end(table)`; or
+//! `@table("data.csv", columns=[…], …) {#label}` alone, its rows those of
+//! the file, read where files are. What its arguments and rows hold, and
+//! which cells join, found once for all that draws them.
 
 use crate::Diagnostic;
-use crate::ast::{Align, Arg, Cell, CellPlace, Grid, GridRow, Span, Table, Value, ValueKind};
+use crate::ast::{
+    Align, Arg, Cell, CellPlace, Grid, GridRow, Quoted, Span, Table, TableContent, TableFile, Value, ValueKind,
+};
 use crate::block::{Body, Opener};
 use crate::commands::{body_command, line_command};
 use crate::inline::{Cells, closing_help};
 use crate::scope::ScopeKind;
 
-/// What a table takes, each with how it is written.
+/// What a table drawing a file takes after its path, each with how it is
+/// written.
+pub const FILE_KEYS: &[(&str, &str)] = &[
+    ("caption", "caption=\"…\", or caption=@format(…) for text with markup"),
+    ("columns", "columns=[\"name\", \"price\"]: the file's columns to draw, in order"),
+    ("align", "align=[left, right]: how each column aligns, `left`, `center` or `right`"),
+];
+
+/// What a table with rows of its own takes, each with how it is written.
 pub const KEYS: &[(&str, &str)] = &[
     ("caption", "caption=\"…\", or caption=@format(…) for text with markup"),
     ("align", "align=[left, right]: how each column aligns, `left`, `center` or `right`"),
 ];
+
+/// How a table drawing a file is written, for help.
+const FILE: &str = "write `@table(\"data.csv\")`, the path from the document to the file in quotes";
 
 /// How a table's body is written, for help.
 const BODY: &str = "write its header, `@header(a; b)`, then a row a line, `@row(1; 2)`, \
@@ -35,9 +49,16 @@ struct Row {
 }
 
 /// What a table's body holds: its rows, and the lines that are none.
+#[derive(Default)]
 pub(crate) struct Written {
     rows: Vec<Row>,
     others: Vec<Span>,
+}
+
+/// Whether a table of the arguments `args` draws a file: it starts with
+/// its path, and has no body.
+pub(crate) fn draws_file(args: &[Arg]) -> bool {
+    args.first().is_some_and(|a| a.key.is_none())
 }
 
 /// The rows a table's body holds, each a `@header(…)` or a `@row(…)` that
@@ -123,51 +144,131 @@ fn row(b: &mut Body<'_, '_>, line: Span, name: &str) -> Row {
 /// `src`; what is wrong goes to `out`. How its rows fit is checked only
 /// when `closed`: what an unclosed body holds isn't checked.
 pub(crate) fn table(src: &str, opener: Opener, written: Written, closed: bool, out: &mut Vec<Diagnostic>) -> Table {
+    let Opener { opening, mut args, label } = opener;
     let mut wrong = Vec::new();
-    let name = opener.opening.start..opener.opening.end - 1;
-    let grid = grid(src, &name, written, &mut wrong);
-    let mut table = Table { grid, aligns: Vec::new(), caption: None, label: opener.label };
+    let mut content = if draws_file(&args) {
+        TableContent::File(file(args.remove(0), out))
+    } else {
+        TableContent::Rows(grid(src, &(opening.start..opening.end - 1), written, &mut wrong))
+    };
+    let from_file = matches!(content, TableContent::File(_));
+    let keys = if from_file { FILE_KEYS } else { KEYS };
+    let (mut aligns, mut align_span, mut caption) = (Vec::new(), None, None);
     let mut set: Vec<String> = Vec::new();
-    for arg in opener.args {
+    for arg in args {
         let Some(key) = arg.key.clone() else {
-            let d = Diagnostic::error(arg.span, "a table takes `key=value`");
-            out.push(d.help("write `@table()`, then its rows"));
+            let d = Diagnostic::error(arg.span, "after its path, a table takes `key=value`");
+            out.push(d.help(FILE));
             continue;
         };
-        if !KEYS.iter().any(|(k, _)| *k == key) {
-            let keys: Vec<String> = KEYS.iter().map(|(k, _)| format!("`{k}`")).collect();
+        if !from_file && key == "columns" {
+            let d = Diagnostic::error(arg.span, "`columns` picks from a file, and this table has none");
+            out.push(
+                d.help("write the file's path first, `@table(\"data.csv\", columns=[\"name\"])`, or leave it out"),
+            );
+            continue;
+        }
+        if !keys.iter().any(|(k, _)| *k == key) {
+            let keys: Vec<String> = keys.iter().map(|(k, _)| format!("`{k}`")).collect();
             let d = Diagnostic::error(arg.span, format!("a table has no `{key}`"));
-            out.push(d.help(format!("it takes {}", keys.join(" and "))));
+            out.push(d.help(format!("it takes {}", keys.join(", "))));
             continue;
         }
         if set.contains(&key) {
             out.push(Diagnostic::error(arg.span, format!("`{key}` is set twice")).help("set each once"));
             continue;
         }
-        set.push(key);
-        match arg {
-            Arg { key: Some(key), value, .. } if key == "caption" => {
-                table.caption = crate::figures::caption(value, out);
-            }
-            Arg { value, .. } => {
+        let value = arg.value;
+        match (key.as_str(), &mut content) {
+            ("caption", _) => caption = crate::figures::caption(value, out),
+            ("columns", TableContent::File(file)) => file.columns = columns(value, out),
+            _ => {
                 let at = value.span.clone();
-                let Some(aligns) = aligns(value, out) else { continue };
-                let (given, columns) = (aligns.len(), table.grid.columns);
-                if given != columns && columns > 0 {
-                    let entries = if given == 1 { "entry" } else { "entries" };
-                    let columns = counted(columns, "column");
-                    let d = Diagnostic::error(at, format!("`align` has {given} {entries}; the table has {columns}"));
-                    wrong.push(d.help("write one for each column, or leave `align` out: all are `left` then"));
+                if let Some(given) = self::aligns(value, out) {
+                    (aligns, align_span) = (given, Some(at));
                 }
-                table.aligns = aligns;
             }
         }
+        set.push(key);
     }
-    table.aligns.resize(table.grid.columns, Align::default());
+    // How many columns it has, as far as its source shows.
+    let columns = match &content {
+        TableContent::Rows(grid) => Some(grid.columns),
+        TableContent::File(file) => file.columns.as_ref().map(Vec::len),
+    };
+    if let Some(columns) = columns {
+        if let Some(at) = &align_span
+            && columns > 0
+        {
+            wrong.extend(misaligned(&aligns, columns, at));
+        }
+        aligns.resize(columns, Align::default());
+    }
     if closed {
         out.append(&mut wrong);
     }
-    table
+    Table { content, aligns, align_span, caption, label }
+}
+
+/// The error of `align`'s list at `at` having another length than the
+/// table's `columns`, if it has.
+pub fn misaligned(aligns: &[Align], columns: usize, at: &Span) -> Option<Diagnostic> {
+    let given = aligns.len();
+    let entries = if given == 1 { "entry" } else { "entries" };
+    let wrong = format!("`align` has {given} {entries}; the table has {}", counted(columns, "column"));
+    (given != columns).then(|| {
+        Diagnostic::error(at.clone(), wrong)
+            .help("write one for each column, or leave `align` out: all are `left` then")
+    })
+}
+
+/// The file the unkeyed argument `arg` names; what is wrong with it goes to
+/// `out`.
+fn file(arg: Arg, out: &mut Vec<Diagnostic>) -> TableFile {
+    let path_span = arg.value.span;
+    let path = match arg.value.kind {
+        ValueKind::Str(path) => {
+            if path.trim().is_empty() {
+                let d = Diagnostic::error(path_span.clone(), "a table's path names its data file");
+                out.push(d.help(FILE));
+            }
+            path
+        }
+        _ => {
+            out.push(Diagnostic::error(path_span.clone(), "a table's file is a string").help(FILE));
+            String::new()
+        }
+    };
+    TableFile { path, path_span, columns: None }
+}
+
+/// The names of columns the list `value` holds, but those that aren't
+/// strings; what is wrong with it goes to `out`. `None` if it is no list.
+fn columns(value: Value, out: &mut Vec<Diagnostic>) -> Option<Vec<Quoted>> {
+    const HELP: &str = "write `columns=[\"name\", \"price\"]`, each as the file's first row has it";
+    let ValueKind::List(entries) = value.kind else {
+        out.push(Diagnostic::error(value.span, "`columns` is a list").help(HELP));
+        return None;
+    };
+    if entries.is_empty() {
+        out.push(Diagnostic::error(value.span, "`columns` names a column or more").help(HELP));
+    }
+    let mut names: Vec<Quoted> = Vec::with_capacity(entries.len());
+    let mut seen = std::collections::HashSet::new();
+    for Value { kind, span } in entries {
+        let ValueKind::Str(value) = kind else {
+            out.push(Diagnostic::error(span, "a column's name is a string").help(HELP));
+            continue;
+        };
+        if value.is_empty() {
+            out.push(Diagnostic::error(span.clone(), "a column's name isn't empty").help(HELP));
+        } else if !seen.insert(value.clone()) {
+            let d = Diagnostic::error(span.clone(), format!("the column `{value}` is drawn already"));
+            out.push(d.help("name each column once"));
+        }
+        names.push(Quoted { value, span });
+    }
+    Some(names)
 }
 
 /// `2 cells`, `1 cell`.
@@ -386,6 +487,83 @@ mod tests {
         (t.clone(), wrong)
     }
 
+    /// The file the table of `args` and nothing else draws, how its columns
+    /// align, and what is wrong with it.
+    fn file(args: &str) -> (TableFile, Vec<Align>, Vec<(String, String)>) {
+        let (t, wrong) = read(&format!("@table({args})"));
+        let TableContent::File(file) = t.content else { panic!("{args}: {:?}", t.content) };
+        (file, t.aligns, wrong)
+    }
+
+    #[test]
+    fn a_table_that_names_a_file_first_draws_it_and_has_no_body() {
+        let src =
+            "@table(\"data/a.csv\", columns=[\"b\", \"a\"], align=[right, left], caption=\"C\") {#t}\nText\n\n# After";
+        let (t, wrong) = read(src);
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!((t.label.as_deref(), &t.aligns[..]), (Some("t"), &[Align::Right, Align::Left][..]));
+        let drawn = t.file().unwrap();
+        assert_eq!((drawn.path.as_str(), &src[drawn.path_span.clone()]), ("data/a.csv", "\"data/a.csv\""));
+        let columns: Vec<&str> = drawn.columns.iter().flatten().map(|c| c.value.as_str()).collect();
+        assert_eq!(columns, ["b", "a"]);
+        let blocks = crate::analyze(src).document().blocks.clone();
+        assert_eq!((blocks.len(), &src[blocks[0].span.clone()]), (3, src.lines().next().unwrap()));
+        // Its arguments may take lines, and it may end the document or a callout.
+        let (alone, aligns, wrong) = file("\n  \"a.csv\",\n  align=[right]\n");
+        assert_eq!((alone.columns, aligns, wrong), (None, vec![Align::Right], vec![]));
+        let a = crate::analyze("@callout(note)\n@table(\"a.csv\")\n@end(callout)");
+        assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    }
+
+    #[test]
+    fn a_files_table_is_checked_as_far_as_its_source_shows() {
+        let one = |at: &str, message: &str| vec![(at.to_owned(), message.to_owned())];
+        for (args, at, message) in [
+            ("a.csv", "a.csv", "a table's file is a string"),
+            ("\" \"", "\" \"", "a table's path names its data file"),
+            ("\"a.csv\", 3", "3", "after its path, a table takes `key=value`"),
+            ("\"a.csv\", rows=3", "rows=3", "a table has no `rows`"),
+            ("\"a.csv\", columns=\"b\"", "\"b\"", "`columns` is a list"),
+            ("\"a.csv\", columns=[]", "[]", "`columns` names a column or more"),
+            ("\"a.csv\", columns=[b]", "b", "a column's name is a string"),
+            ("\"a.csv\", columns=[\"b\", \"\"]", "\"\"", "a column's name isn't empty"),
+            ("\"a.csv\", columns=[\"b\", \"c\", \"b\"]", "\"b\"", "the column `b` is drawn already"),
+            (
+                "\"a.csv\", columns=[\"b\"], align=[left, right]",
+                "[left, right]",
+                "`align` has 2 entries; the table has 1 column",
+            ),
+            // Before what it is checked against, too.
+            (
+                "\"a.csv\", align=[left], columns=[\"b\", \"c\"]",
+                "[left]",
+                "`align` has 1 entry; the table has 2 columns",
+            ),
+        ] {
+            assert_eq!(file(args).2, one(at, message), "{args}");
+        }
+        // How many columns the file has isn't known here.
+        assert_eq!(file("\"a.csv\", align=[left, right, left]").2, []);
+        let (_, wrong) = read("@table(columns=[\"a\"])\n@header(a)\n@end(table)");
+        assert_eq!(wrong, one("columns=[\"a\"]", "`columns` picks from a file, and this table has none"));
+    }
+
+    #[test]
+    fn a_files_table_has_no_end() {
+        let end = ("@end(table)".to_owned(), "a table with a file has no `@end(table)`".to_owned());
+        assert_eq!(read("@table(\"a.csv\")\n@end(table)").1, std::slice::from_ref(&end));
+        assert_eq!(read("@table(\"a.csv\")\n\n@end(table)\n\nText").1, std::slice::from_ref(&end));
+        let row = ("@row".to_owned(), "`@row(…)` goes in a table".to_owned());
+        assert_eq!(read("@table(\"a.csv\")\n@row(1)\n@end(table)").1, [row, end.clone()]);
+        // Another's isn't its own.
+        let closes = ("@end(table)".to_owned(), "`@end(table)` closes nothing".to_owned());
+        assert_eq!(read("@table(\"a.csv\")\n\nText\n\n@end(table)").1, [closes]);
+        // Left open, it takes the document's rest and draws its file.
+        let (t, wrong) = read("@table(\"a.csv\", align=[left\n\nText");
+        assert_eq!(wrong, [("@table(".to_owned(), "`@table(` isn't closed".to_owned())]);
+        assert!(matches!(t.content, TableContent::File(f) if f.path == "a.csv"));
+    }
+
     /// The text of each row's cells, of a table with nothing wrong.
     fn cells(rows: &str) -> Vec<Vec<String>> {
         let (t, wrong) = read(&format!("@table()\n{rows}\n@end(table)"));
@@ -393,8 +571,13 @@ mod tests {
         texts(&t)
     }
 
+    /// The rows of `t`, which has them.
+    fn grid_of(t: &Table) -> &Grid {
+        t.grid().unwrap_or_else(|| panic!("{:?}", t.content))
+    }
+
     fn texts(t: &Table) -> Vec<Vec<String>> {
-        t.grid.rows.iter().map(|r| r.cells.iter().map(|c| plain_text(&c.content)).collect()).collect()
+        grid_of(t).rows.iter().map(|r| r.cells.iter().map(|c| plain_text(&c.content)).collect()).collect()
     }
 
     fn row_of(cells: &str) -> Vec<String> {
@@ -407,13 +590,13 @@ mod tests {
                    @header(^; C; D)\n@row(x; 1; 2)\n@end(table)\nafter";
         let (t, wrong) = read(src);
         assert!(wrong.is_empty(), "{wrong:?}");
-        assert_eq!((t.grid.columns, t.grid.headers, t.grid.rows.len()), (3, 2, 3));
+        assert_eq!((grid_of(&t).columns, grid_of(&t).headers, grid_of(&t).rows.len()), (3, 2, 3));
         assert_eq!(t.aligns, [Align::Left, Align::Center, Align::Right]);
         assert_eq!((plain_text(t.caption_inlines()), t.label.as_deref()), ("Speeds".into(), Some("tbl-a")));
-        assert_eq!(&src[t.grid.rows[2].span.clone()], "@row(x; 1; 2)");
-        let cell = &t.grid.rows[2].cells[1];
+        assert_eq!(&src[grid_of(&t).rows[2].span.clone()], "@row(x; 1; 2)");
+        let cell = &grid_of(&t).rows[2].cells[1];
         assert_eq!((&src[cell.extent.clone()], &src[cell.span.clone()]), (" 1", "1"));
-        assert_eq!(t.grid.rows[0].cells[0].place, CellPlace::Own { columns: 1, rows: 2 });
+        assert_eq!(grid_of(&t).rows[0].cells[0].place, CellPlace::Own { columns: 1, rows: 2 });
         // Every column is left unless told; a header is enough.
         assert_eq!(read("@table()\n@header(a; b)\n@end(table)").0.aligns, [Align::Left; 2]);
         // In a callout too.
@@ -438,7 +621,7 @@ mod tests {
         assert_eq!(row_of("a | b; @"), ["a | b", "@"]);
         // Styles are each cell's own.
         let (t, _) = read("@table()\n@header(*a*; ==b==)\n@end(table)");
-        let kinds: Vec<_> = t.grid.cells().map(|c| &c.content[0].kind).collect();
+        let kinds: Vec<_> = grid_of(&t).cells().map(|c| &c.content[0].kind).collect();
         assert!(matches!(kinds[..], [InlineKind::Emph(_), InlineKind::Highlight(_)]), "{kinds:?}");
     }
 
@@ -452,7 +635,7 @@ mod tests {
         assert_eq!(row_of("*a\nb*; c"), ["*a b*", "c"]);
         let src = "@table()\n@header(a\n  b; c)\n@end(table)";
         let (t, _) = read(src);
-        let spans: Vec<_> = t.grid.rows[0].cells[0].content.iter().map(|i| &src[i.span.clone()]).collect();
+        let spans: Vec<_> = grid_of(&t).rows[0].cells[0].content.iter().map(|i| &src[i.span.clone()]).collect();
         assert_eq!(spans, ["a", "\n  ", "b"]);
     }
 
@@ -478,7 +661,7 @@ mod tests {
         assert_eq!(wrong("@header(a)\n@row(1;)").1, one(";", "this row has 2 cells; the table has 1"));
         assert_eq!(wrong("@header(a; b)\n@row()").1, one(")", "this row has 1 cell; the table has 2"));
         let src = "@table()\n@header(a)\n@row(1; 2 ;)\nnot a row\n@row(3)\n@end(table)";
-        let omitted: Vec<_> = read(src).0.grid.omitted.iter().map(|o| &src[o.clone()]).collect();
+        let omitted: Vec<_> = grid_of(&read(src).0).omitted.iter().map(|o| &src[o.clone()]).collect();
         assert_eq!(omitted, ["; 2", ";", "not a row"]);
     }
 
@@ -562,7 +745,6 @@ mod tests {
         for (args, at, message) in [
             ("width=\"5cm\"", "width=\"5cm\"", "a table has no `width`"),
             ("caption=\"a\", caption=\"b\"", "caption=\"b\"", "`caption` is set twice"),
-            ("\"a\"", "\"a\"", "a table takes `key=value`"),
         ] {
             assert_eq!(read(&format!("@table({args})\n@header(a)\n@end(table)")).1, one(at, message));
         }
@@ -576,7 +758,7 @@ mod tests {
         for (end, _) in src.char_indices() {
             crate::analyze(&src[..end]).validate().unwrap_or_else(|e| panic!("{:?}: {e:?}", &src[..end]));
         }
-        assert_eq!(read("@table()").0.grid, Grid::default());
+        assert_eq!(*grid_of(&read("@table()").0), Grid::default());
         assert_eq!(read("@table()\n@header(a; b)").1, [("@table".into(), "`@table(…)` isn't closed".into())]);
     }
 
@@ -586,11 +768,11 @@ mod tests {
         let src = format!("@table()\n@header({})\n{}@end(table)", ";".repeat(200_000), "@row()\n".repeat(rows));
         let start = std::time::Instant::now();
         let (t, wrong) = read(&src);
-        assert!(!wrong.is_empty() && t.grid.columns * rows <= MOST * src.len(), "{}", t.grid.columns);
+        assert!(!wrong.is_empty() && grid_of(&t).columns * rows <= MOST * src.len(), "{}", grid_of(&t).columns);
         assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
         // One typed row by row is as wide as its header.
         let src = format!("@table()\n@header({})\n{}@end(table)", "a; ".repeat(20), "@row()\n".repeat(100));
-        assert_eq!(read(&src).0.grid.columns, 21);
+        assert_eq!(grid_of(&read(&src).0).columns, 21);
     }
 
     #[test]
@@ -609,7 +791,7 @@ mod tests {
             let src = format!("@table()\n@header(a; b)\n@row({row}\n@row(3; 4)\n@end(table)");
             let (t, _) = read(&src);
             assert_eq!(texts(&t).last().unwrap(), &["3", "4"], "{row:?}");
-            assert_eq!((t.grid.headers, t.grid.rows.len()), (1, 3), "{row:?}");
+            assert_eq!((grid_of(&t).headers, grid_of(&t).rows.len()), (1, 3), "{row:?}");
         }
     }
 
@@ -617,7 +799,7 @@ mod tests {
     fn a_cells_text_has_no_spaces_around_it() {
         let (t, _) = read("@table()\n@header(  a *b* ; $x$ ;\n c \n)\n@end(table)");
         let content: Vec<Vec<&InlineKind>> =
-            t.grid.cells().map(|c| c.content.iter().map(|i: &Inline| &i.kind).collect()).collect();
+            grid_of(&t).cells().map(|c| c.content.iter().map(|i: &Inline| &i.kind).collect()).collect();
         assert!(matches!(&content[0][..], [InlineKind::Text(a), InlineKind::Emph(_)] if a == "a "), "{content:?}");
         assert!(matches!(&content[1][..], [InlineKind::Math { .. }]), "{content:?}");
         assert!(matches!(&content[2][..], [InlineKind::Text(c)] if c == "c"), "{content:?}");

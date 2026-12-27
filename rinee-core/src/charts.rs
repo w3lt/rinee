@@ -13,7 +13,7 @@ use rinpdf::doc as pdf;
 
 use std::sync::Arc;
 
-use crate::csv::{self, NoColumn, NotANumber, Snapshot, Source, Table, Unread, thousands};
+use crate::csv::{self, NotANumber, Snapshot, Source, Table, Unread, shortened, thousands};
 
 /// The most series a chart draws.
 pub const MAX_SERIES: usize = 16;
@@ -67,7 +67,7 @@ pub fn lower(chart: &Chart, data: &Result<Table, Unread>, em: f32) -> Result<pdf
         ))]);
     }
     let mut errors = Vec::new();
-    let mut column = |q: &Quoted| file.column(q).map_err(|d| errors.push(d)).ok();
+    let mut column = |q: &Quoted| table.find(q, &chart.path).map_err(|d| errors.push(d)).ok();
     let x = column(axis.column());
     let columns: Vec<Option<usize>> = chart.series.iter().map(|s| column(&s.column)).collect();
     let text = |q: &Option<Quoted>| q.as_ref().map(|q| q.value.clone());
@@ -132,17 +132,18 @@ pub(crate) fn category_has(chart: &Chart, data: &Snapshot, c: char) -> bool {
     table.column(&axis.column().value).is_ok_and(|x| (0..table.rows()).any(|row| table.cell(row, x).contains(c)))
 }
 
-/// An SVG and what to warn of; or what keeps it from being drawn.
+/// The HTML of a drawing and what to warn of; or what keeps it from being
+/// drawn.
 pub type Drawn = Result<(String, Vec<Diagnostic>), Vec<Diagnostic>>;
 
-/// The chart or plot `request` holds drawn as SVG, as the PDF draws it, a
-/// chart from its file as `held` has it, its text in `font` (the front
-/// matter's), with a plot's sampling warnings; or what is wrong with a
-/// chart's file, at places in the request's source. `None` if `held`
-/// hasn't the file. A source that isn't a
-/// chart or plot without errors of its own has nothing to draw and nothing
-/// more to say: the document's check says what is wrong with it.
-pub fn svg(
+/// The chart or plot `request` holds drawn as SVG, as the PDF draws it, its
+/// text in `font` (the front matter's), or the rows of the table it holds,
+/// a chart or table from its file as `held` has it; with a plot's sampling
+/// warnings. Or what is wrong with the file, at places in the request's
+/// source. `None` if `held` hasn't the file. Any other source, or one with
+/// errors of its own, has nothing to draw and nothing more to say: the
+/// document's check says what is wrong with it.
+pub fn draw(
     request: &crate::export::ChartRequest,
     held: impl FnOnce(&str) -> Option<Arc<Source>>,
     font: Option<&pdf::Family>,
@@ -151,10 +152,15 @@ pub fn svg(
     let analysis = rinc::analyze(request.source.as_str());
     let lowered = match &analysis.document().blocks[..] {
         [Block { kind: BlockKind::Chart(chart), .. }] => {
-            if !crate::diagnostics::chart_is_readable(&chart.path) {
+            if !crate::diagnostics::data_is_readable(&chart.path) {
                 return Some(Err(Vec::new()));
             }
             lower(chart, &held(&chart.path)?.table, request.em).map(|chart| (chart, Vec::new()))
+        }
+        [Block { kind: BlockKind::Table(table), .. }] => {
+            let file = table.file().filter(|f| crate::diagnostics::data_is_readable(&f.path));
+            let Some(file) = file else { return Some(Err(Vec::new())) };
+            return Some(crate::tables::html(table, file, &held(&file.path)?.table));
         }
         [Block { kind: BlockKind::Plot(plot), .. }] => crate::plots::lower(plot, request.em).ok_or_else(Vec::new),
         _ => Err(Vec::new()),
@@ -181,26 +187,6 @@ impl File<'_> {
     /// An error with the file, at its path.
     fn error(&self, message: String) -> Diagnostic {
         Diagnostic::error(self.chart.path_span.clone(), message)
-    }
-
-    /// The index of the column `name` names: the one header field that is
-    /// its name.
-    fn column(&self, name: &Quoted) -> Result<usize, Diagnostic> {
-        let (path, column) = (self.path(), &name.value);
-        self.table.column(column).map_err(|why| match why {
-            NoColumn::Repeated => Diagnostic::error(name.span.clone(), format!("`{path}` has two columns `{column}`"))
-                .help("name each column once in the file's header"),
-            NoColumn::Missing => {
-                let columns = self.table.columns();
-                let mut names: Vec<String> =
-                    (0..columns.min(8)).map(|c| format!("`{}`", cell(self.table.header(c)))).collect();
-                if columns > 8 {
-                    names.push("…".to_owned());
-                }
-                Diagnostic::error(name.span.clone(), format!("`{path}` has no column `{column}`"))
-                    .help(format!("its header names {}", names.join(", ")))
-            }
-        })
     }
 
     /// The cells of column `c`, one a row.
@@ -261,7 +247,7 @@ impl File<'_> {
             let value = match csv::number(text).map_err(|e| self.not_a_number(name, i, text, e))? {
                 None => return Err(self.at_row(name, i, format!("has no `{}`", name.value)).help(slice)),
                 Some(v) if v < 0.0 => {
-                    let message = format!("has `{}` in `{}`, below 0", cell(text), name.value);
+                    let message = format!("has `{}` in `{}`, below 0", shortened(text), name.value);
                     return Err(self.at_row(name, i, message).help(slice));
                 }
                 Some(v) => v,
@@ -279,10 +265,10 @@ impl File<'_> {
         let column = &name.value;
         match why {
             NotANumber::Text => self
-                .at_row(name, i, format!("has `{}` in `{column}`, which isn't a number", cell(text)))
+                .at_row(name, i, format!("has `{}` in `{column}`, which isn't a number", shortened(text)))
                 .help("write a number as `12`, `-3.5` or `2.5e6`: no spaces, separators or `,` for the point"),
             NotANumber::TooLarge => {
-                self.at_row(name, i, format!("has `{}` in `{column}`, too large a number", cell(text)))
+                self.at_row(name, i, format!("has `{}` in `{column}`, too large a number", shortened(text)))
             }
         }
     }
@@ -291,15 +277,6 @@ impl File<'_> {
     /// naming the column.
     fn at_row(&self, name: &Quoted, i: usize, says: String) -> Diagnostic {
         Diagnostic::error(name.span.clone(), format!("row {} of `{}` {says}", i + 2, self.path()))
-    }
-}
-
-/// A cell as an error quotes it: cut short if long.
-fn cell(text: &str) -> String {
-    const MOST: usize = 24;
-    match text.char_indices().nth(MOST) {
-        Some((at, _)) => format!("{}…", &text[..at]),
-        None => text.to_owned(),
     }
 }
 
@@ -487,7 +464,7 @@ mod tests {
         let open = |path: &str, _| if path == "s.csv" { Ok(SALES.into()) } else { Err(Unread::Missing) };
         let read = Snapshot::read(["s.csv", "t.csv"], &Snapshot::default(), 1, open, || true).unwrap();
         let svg =
-            |request: &ChartRequest| svg(request, |path| read.get(path).cloned(), None).expect("its file is held");
+            |request: &ChartRequest| draw(request, |path| read.get(path).cloned(), None).expect("its file is held");
         let request = |source: &str| ChartRequest {
             context: crate::session::ResourceContext::new(None),
             font: None,
@@ -515,7 +492,16 @@ mod tests {
         }
         // A file that isn't held says nothing: another version is coming.
         let other = "@chart(\"u.csv\", x=\"month\")\n@bar(\"revenue\")\n@end(chart)\n";
-        assert_eq!(super::svg(&request(other), |path| read.get(path).cloned(), None), None);
+        assert_eq!(super::draw(&request(other), |path| read.get(path).cloned(), None), None);
+        // A table's rows, and what is wrong with its file.
+        let table = "@table(\"s.csv\", columns=[\"costs\", \"month\"], align=[right, left], caption=\"C\") {#t}";
+        let (drawn, _) = svg(&request(table)).unwrap();
+        let row = "<tr><td style=\"text-align:right\">4</td><td style=\"text-align:left\">Jan</td></tr>";
+        assert!(drawn.starts_with("<span class=\"scroll\"><table><thead>") && drawn.contains(row), "{drawn}");
+        assert_eq!(svg(&request("@table(\"t.csv\")")).unwrap_err()[0].message, "can't read the file `t.csv`");
+        for source in ["@table()\n@header(a)\n@end(table)", "@table(\"../s.csv\")"] {
+            assert_eq!(svg(&request(source)), Err(Vec::new()), "{source}");
+        }
         // A plot reads no file, and says what sampling found.
         let plot = "@plot(xmin=-1, xmax=1)\nf(x) = x\ng(x) = @ln(-1 - x^2)\n@end(plot)\n";
         let (drawn, warnings) = svg(&request(plot)).unwrap();

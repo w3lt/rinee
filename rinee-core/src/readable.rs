@@ -24,7 +24,8 @@ pub fn of_blocks(bs: &[Block]) -> String {
                 BlockKind::DefList(items) => items.iter().flat_map(DefItem::parts).for_each(|bs| blocks(bs, out)),
                 BlockKind::Table(t) => {
                     out.extend(t.caption.as_ref().map(Caption::plain_text));
-                    for row in &t.grid.rows {
+                    // What a file holds isn't the document's text.
+                    for row in t.grid().into_iter().flat_map(|g| &g.rows) {
                         let cells = row
                             .cells
                             .iter()

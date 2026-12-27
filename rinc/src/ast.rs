@@ -463,12 +463,15 @@ pub enum Align {
 }
 
 /// `@table(caption=…, align=[…]) {#label}`, a `@header(…)` or `@row(…)` a
-/// line, then `@end(table)`.
+/// line, then `@end(table)`; or `@table("data.csv", …) {#label}` alone.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Table {
-    pub grid: Grid,
-    /// How each column aligns.
+    pub content: TableContent,
+    /// How each column aligns; as `align` has them when only the file says
+    /// how many columns there are.
     pub aligns: Vec<Align>,
+    /// Where `align`'s list is written.
+    pub align_span: Option<Span>,
     /// Shown above it.
     pub caption: Option<Caption>,
     pub label: Option<String>,
@@ -479,6 +482,41 @@ impl Table {
     pub fn caption_inlines(&self) -> &[Inline] {
         self.caption.as_ref().map_or(&[], Caption::inlines)
     }
+
+    /// Its rows, if they are its own.
+    pub fn grid(&self) -> Option<&Grid> {
+        match &self.content {
+            TableContent::Rows(grid) => Some(grid),
+            TableContent::File(_) => None,
+        }
+    }
+
+    /// The file it draws, if it draws one.
+    pub fn file(&self) -> Option<&TableFile> {
+        match &self.content {
+            TableContent::Rows(_) => None,
+            TableContent::File(file) => Some(file),
+        }
+    }
+}
+
+/// Where a table's rows are.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TableContent {
+    /// In its body.
+    Rows(Grid),
+    /// In a data file, the first the header.
+    File(TableFile),
+}
+
+/// The data file a table draws: `"data.csv", columns=["name", …]`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableFile {
+    /// The path as written, empty when it isn't a string.
+    pub path: String,
+    pub path_span: Span,
+    /// The columns drawn, in order; `None` for all.
+    pub columns: Option<Vec<Quoted>>,
 }
 
 /// A table's rows, each of as many cells. How its merged cells and rows
@@ -725,7 +763,7 @@ pub fn each_inline<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Inline)) {
         BlockKind::Plot(plot) => each(plot.caption_inlines(), f),
         BlockKind::Table(t) => {
             each(t.caption_inlines(), f);
-            t.grid.cells().for_each(|c| each(&c.content, f));
+            t.grid().into_iter().flat_map(Grid::cells).for_each(|c| each(&c.content, f));
         }
         _ => {}
     });

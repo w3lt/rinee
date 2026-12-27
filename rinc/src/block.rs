@@ -252,6 +252,9 @@ impl<'a> Parser<'a> {
     /// they stop.
     fn blocks(&mut self, mut i: usize) -> (Contents, Stop) {
         let mut read = Contents::default();
+        // Whether the last block is a table drawing a file, or what looks
+        // like its rows after it.
+        let mut after_file = false;
         while i < self.lines.len() {
             let line = self.lines[i];
             if line.is_blank() {
@@ -274,11 +277,15 @@ impl<'a> Parser<'a> {
             }
             if line_command(line.text).is_some_and(|c| c.name == "end") {
                 // A closer outside any command block: no block.
-                self.report(stray_end(line));
+                self.report(stray_end(line, after_file));
                 i += 1;
                 continue;
             }
             let (block, next) = self.block(i);
+            after_file = match &block.kind {
+                BlockKind::Table(t) => t.file().is_some(),
+                _ => after_file && body_command(line.text, "table").is_some(),
+            };
             read.blocks.push(block);
             i = next.max(i + 1);
         }
@@ -287,13 +294,13 @@ impl<'a> Parser<'a> {
 
     /// The blocks of the command block `name`, from line `first` to the
     /// line closing it: what they hold, and where they stop.
-    fn holding_blocks(&mut self, first: usize, name: &'static str) -> (Contents, Stop) {
+    fn holding_blocks(&mut self, first: usize, name: &'static str) -> (Contents, Option<Stop>) {
         let around = self.within.replace(name);
         self.depth += 1;
         let read = self.blocks(first);
         self.depth -= 1;
         self.within = around;
-        read
+        (read.0, Some(read.1))
     }
 
     /// `@title(text)` on `line`: its text, read as any text is, to the `)`
@@ -500,7 +507,11 @@ impl<'a> Parser<'a> {
                 "table",
                 ScopeKind::Table,
                 true,
-                |p, first, _| p.by_lines(first, "table", p.within, crate::tables::body),
+                // One drawing a file ends with its arguments.
+                |p, first, args| match args {
+                    Some(args) if crate::tables::draws_file(args) => (Default::default(), None),
+                    _ => p.by_lines(first, "table", p.within, crate::tables::body),
+                },
                 |opener, rows, closed, out| BlockKind::Table(crate::tables::table(src, opener, rows, closed, out)),
             ),
             "plot" => self.delimited(
@@ -519,7 +530,7 @@ impl<'a> Parser<'a> {
                 ScopeKind::CodeBlock,
                 false,
                 // Its lines are code, whatever they close, once it is open.
-                |p, first, open| p.by_lines(first, "code", p.within.filter(|_| !open), |b| b.rest()),
+                |p, first, args| p.by_lines(first, "code", p.within.filter(|_| args.is_none()), |b| b.rest()),
                 |opener, code, _, out| crate::code::block(src, opener, code, out),
             ),
             "callout" if self.depth >= MAX_NESTING => self.too_deep(i),
@@ -540,10 +551,11 @@ impl<'a> Parser<'a> {
     /// if it is `labelled`, else nothing, on that line; the body's lines,
     /// as `body` reads them from the first, to the line starting
     /// `@end(name)` that it finds, or to where it stops without one: a line
-    /// closing the block around it, or the end of the document. It is told
-    /// whether the arguments are closed. `block`
-    /// makes the block of them: of its opener, what its body read, and
-    /// whether it is closed, its diagnostics going to the `Vec` it is given.
+    /// closing the block around it, or the end of the document. It is given
+    /// the arguments, if they are closed, and may say that a block of them
+    /// has no body: that ends where they do. `block` makes the block: of
+    /// its opener, what its body read, and whether it is closed, its
+    /// diagnostics going to the `Vec` it is given.
     ///
     /// Arguments that aren't closed run to such a line too: only the first
     /// is kept, unchecked (what `block` finds wrong goes), and no body is
@@ -555,7 +567,7 @@ impl<'a> Parser<'a> {
         name: &'static str,
         kind: ScopeKind,
         labelled: bool,
-        body: impl FnOnce(&mut Self, usize, bool) -> (T, Stop),
+        body: impl FnOnce(&mut Self, usize, Option<&[Arg]>) -> (T, Option<Stop>),
         block: impl FnOnce(Opener, T, bool, &mut Vec<Diagnostic>) -> BlockKind,
     ) -> (Block, usize) {
         let line = self.lines[i];
@@ -564,16 +576,12 @@ impl<'a> Parser<'a> {
         let mark = self.out.mark();
         let parsed = crate::args::read_in(self.src, open, &self.open_blocks(Some(name)), &mut self.out);
         let args = parsed.groups.into_iter().flatten();
-        let (args, label, last) = match parsed.end {
+        let (args, label, head_end, last): (Vec<Arg>, _, _, _) = match parsed.end {
             Some(end) => {
                 self.out.scope(ScopeKind::BlockArguments, open..open + 1, open + 1..end - 1, Some(end - 1..end));
-                let (label, last) = if labelled {
-                    let (label, _, last) = self.label_after(end, name);
-                    (label, last)
-                } else {
-                    (None, self.alone_after(end, name))
-                };
-                (args.collect(), label, last)
+                let (label, head_end, last) =
+                    if labelled { self.label_after(end, name) } else { (None, end, self.alone_after(end, name)) };
+                (args.collect(), label, head_end, last)
             }
             None => {
                 self.out.forget_diagnostics(mark);
@@ -583,11 +591,17 @@ impl<'a> Parser<'a> {
                 // Its path only, as an image's: what follows it isn't checked,
                 // nor referred to.
                 let first = args.chain(parsed.unclosed).take(1).filter(|a| a.key.is_none());
-                (first.collect(), None, self.line_after(parsed.stop) - 1)
+                (first.collect(), None, parsed.stop, self.line_after(parsed.stop) - 1)
             }
         };
         let mark = self.out.mark();
-        let (content, stop) = body(self, last + 1, parsed.end.is_some());
+        let (content, stop) = body(self, last + 1, parsed.end.map(|_| &args[..]));
+        let Some(stop) = stop else {
+            let mut diagnostics = Vec::new();
+            let kind = block(Opener { opening, args, label }, content, true, &mut diagnostics);
+            diagnostics.into_iter().for_each(|d| self.report(d));
+            return (Block { kind, span: line.start..head_end }, last + 1);
+        };
         let closed = stop.close.is_some();
         if parsed.end.is_some() || closed {
             self.out.scope(kind, line.start..open, self.between(last, stop.line, closed), stop.close.clone());
@@ -618,12 +632,12 @@ impl<'a> Parser<'a> {
         name: &'static str,
         around: Option<&'static str>,
         read: impl FnOnce(&mut Body) -> T,
-    ) -> (T, Stop) {
+    ) -> (T, Option<Stop>) {
         let next = self.lines.get(first).map_or(self.src.len() + 1, |l| l.start);
         let mut body = Body { src: self.src, name, around, next, out: &mut self.out, close: None };
         let content = read(&mut body);
         let stop = Stop { line: self.lines.partition_point(|l| l.start < body.next), close: body.close };
-        (content, stop)
+        (content, Some(stop))
     }
 
     /// `@source(id, key=value, …)` from line `i` to the `)` closing it, or
@@ -1069,9 +1083,14 @@ fn misplaced_title(line: Line, name: &str, titled: bool) -> Diagnostic {
         .help(format!("move it to the line after `@{name}(…)`"))
 }
 
-/// The error for a line starting `@end(…)` outside any command block.
-fn stray_end(line: Line) -> Diagnostic {
+/// The error for a line starting `@end(…)` outside any command block;
+/// `after_file`, what it follows is a table drawing a file.
+fn stray_end(line: Line, after_file: bool) -> Diagnostic {
     let span = line.trimmed_span();
+    if after_file && line.marker() == "@end(table)" {
+        return Diagnostic::error(span, "a table with a file has no `@end(table)`")
+            .help("remove it: the table's rows are the file's");
+    }
     Diagnostic::error(span, format!("`{}` closes nothing", line.marker()))
         .help("a command block starts with `@name(…)` and ends with `@end(name)`")
 }

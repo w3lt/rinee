@@ -12,6 +12,12 @@ its rows, a command each.
 @end(table)
 ```
 
+Or it draws a CSV file, and is one command:
+
+```rin
+@table("data/memory.csv", columns=["language", "idle"], align=[left, right])
+```
+
 This document defines what a table is and how it is drawn: by rinc, which
 reads it, and by the editor and the PDF, which draw it. The words *error* and
 *warning* are those of `Analysis::diagnostics`; a document with an error isn't
@@ -20,9 +26,12 @@ exported.
 ## Grammar
 
 ```ebnf
-table      = "@table(" [ option { "," option } ] ")" [ label ] EOL
+table      = rows-table | file-table ;
+rows-table = "@table(" [ option { "," option } ] ")" [ label ] EOL
              { blank } header-row { blank | header-row } { blank | body-row }
              "@end(table)" ;
+file-table = "@table(" string { "," ( option | columns ) } ")" [ label ] EOL ;
+columns    = "columns" "=" "[" string { "," string } "]" ;
 option     = "caption" "=" ( string | "@format(" text ")" )
            | "align"   "=" "[" align { "," align } "]" ;
 align      = "left" | "center" | "right" ;
@@ -39,6 +48,8 @@ many cells, and merged cells must form rectangles, as below. What is read of
 any other table is [recovery](#recovery), always with an error.
 
 - `@table`, `@header`, `@row` and `@end(table)` each start a line.
+- A first argument without a key is the file's path. Such a table has no body
+  and no `@end(table)`.
 - Options come in any order, each once, and may take several lines.
 - Nothing follows a row's `)` on its line.
 - A table may stand wherever a command block may: in the document or in a
@@ -90,6 +101,22 @@ any other table is [recovery](#recovery), always with an error.
 
 rinc finds which cells are merged (`CellPlace`), once for all that draws them.
 
+## Tables from files
+
+- The path is relative to the document's folder, stays in it, and ends in
+  `.csv`, in any case. The file is read as a chart's is, once for all that
+  draws it.
+- The file's first record is the header, one row. Its cells are text as it is:
+  no markup, no merged cells, straight quotes. A line break in one is kept;
+  spaces around its text and repeated ones aren't drawn.
+- `columns` names the columns drawn, in order, exactly as the file's header
+  does. Each names one column of the file. Without it, all are drawn.
+- `align` has a word for each of `columns`, or, without it, each of the
+  file's.
+- A table draws at most 20,000 cells of a file, its header's included. Nothing
+  is cut short to fit: a table past it is an error.
+- A file with only a header is drawn, with a warning.
+
 ## Caption, label and number
 
 - `caption="…"` is taken as written; `caption=@format(…)` is Rin text, which
@@ -119,6 +146,8 @@ letter at a time.
   What isn't drawn isn't part of the document: a footnote it refers to has no
   number for it.
 - A table has at most 4 times as many cells as its rows have bytes.
+- What a file's table can't draw, for its file or its arguments, shows its
+  source in the editor.
 - A word of `align` that isn't one is `left`. Columns past its end are `left`.
 
 ## Drawing
@@ -208,4 +237,14 @@ Each is an error, found when exporting, and no file is written:
 | merged over the header's end | the cell | a header cell can't join a row's |
 | `align` of another length | the list | `align` has 2 entries; the table has 3 columns |
 | another word in `align` | the word | an alignment is `left`, `center` or `right` |
+| `@end(table)` after a file's table | the line | a table with a file has no `@end(table)` |
+| a path that isn't a string | the argument | a table's file is a string |
+| a path that can't be read | the path | as a chart's |
+| `columns` without a file | the argument | `columns` picks from a file, and this table has none |
+| `columns` with nothing, or an empty name | the list; the name | `columns` names a column or more; a column's name isn't empty |
+| a column named twice | the second name | the column `a` is drawn already |
+| a column the file hasn't, or has twice | the name | `s.csv` has no column `a`; `s.csv` has two columns `a` |
+| too many cells in a file | the path | `s.csv` makes a table of 20,100 cells, and a table draws at most 20,000 |
+| a file with only a header (warning) | the path | `s.csv` has no rows after its header |
+| a character no font has, in a file (warning) | the path | as anywhere |
 | an option a table doesn't have, or has already | the argument | a table has no `width`; `caption` is set twice |

@@ -777,9 +777,11 @@ mod tests {
                     }
                 }
                 BlockKind::Table(t) => {
-                    out.push((Table, s, None));
                     inline_nodes(t.caption_inlines(), out);
-                    for row in &t.grid.rows {
+                    // One drawing a file is its arguments only.
+                    let Some(grid) = t.grid() else { continue };
+                    out.push((Table, s, None));
+                    for row in &grid.rows {
                         out.push((Row, row.span.clone(), None));
                         row.cells.iter().for_each(|c| inline_nodes(&c.content, out));
                     }

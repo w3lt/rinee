@@ -131,9 +131,9 @@ up to more than 0; a slice of 0 has no wedge, but is listed in the legend.
 
 A chart reads at most 4 MiB, 10,000 rows and 256 columns, and draws at most
 20,000 bars and points; a pie lists at most 64 categories. A document's
-charts draw from at most 256 files, of at most 32 MiB in all; several charts
-of one file count it once. Like an image,
-the file is in the document's folder or a folder under it, written as its
+charts and [tables](../tables/#tables-from-a-csv-file) draw from at most 256
+files, of at most 32 MiB in all; a file several draw counts once. Like an
+image, the file is in the document's folder or a folder under it, written as its
 path from the document: no `/` first, no `..` and no `:`.
 
 ## In the editor
@@ -144,7 +144,7 @@ chart's path suggests the CSV files near the document.
 
 Files are read again when rinee's window comes back to the front, so one
 changed in a spreadsheet shows when you return. Editing a chart doesn't read
-its file again. All the charts of a file change together: two versions of it
+its file again. All that draws a file changes together: two versions of it
 never show at once. An export reads the files afresh.
 
 ## Errors

@@ -165,7 +165,7 @@ pub const COMMANDS: &[Command] = &[
         syntax: Syntax::Table,
         usage: "@table()",
         placement: "start a line with it, where the table goes, and end it with `@end(table)`",
-        summary: "a table, its rows between it and `@end(table)`",
+        summary: "a table: its rows, to `@end(table)`, or those of a CSV file it names",
     },
     Command {
         name: "header",
@@ -337,7 +337,8 @@ mod tests {
                 (Place::Block, BlockKind::Plot(_)) => Some(Syntax::Plot),
                 (Place::Block, BlockKind::Table(_)) => Some(Syntax::Table),
                 (Place::Body("table"), BlockKind::Table(t)) => {
-                    (t.grid.rows.len() == if c.name == "row" { 2 } else { 1 }).then_some(Syntax::Cells)
+                    (t.grid().is_some_and(|g| g.rows.len() == if c.name == "row" { 2 } else { 1 }))
+                        .then_some(Syntax::Cells)
                 }
                 (Place::Block, BlockKind::CodeBlock { .. }) => Some(Syntax::Language),
                 (Place::Block, BlockKind::Container { kind: Some(_), title: None, .. }) => Some(Syntax::Kind),

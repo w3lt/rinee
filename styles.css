@@ -709,7 +709,7 @@ code.i {
 .b.table {
   margin: 4px 0;
 }
-.b.table.on > .src {
+.b.table .src {
   font-family: var(--font-mono);
   font-size: 0.82em;
   line-height: 1.55;

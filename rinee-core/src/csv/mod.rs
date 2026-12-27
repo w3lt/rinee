@@ -14,6 +14,8 @@ mod snapshot;
 pub use snapshot::{Snapshot, Source, Unread, name, paths};
 
 use limits::{MAX_BYTES, MAX_COLUMNS, MAX_ROWS};
+use rinc::Diagnostic;
+use rinc::ast::Quoted;
 
 /// A file's header and rows, every row as long as the header. Held as one
 /// text and where each cell ends in it, so a table takes at most 4 bytes
@@ -26,6 +28,9 @@ pub struct Table {
     ends: Vec<u32>,
     columns: usize,
 }
+
+/// The help when a file may not have the columns its writer thinks.
+pub const COMMAS: &str = "rinee reads commas between columns, and this file's header has none";
 
 /// Why a name isn't that of one column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +77,34 @@ impl Table {
             (Some(_), Some(_)) => Err(NoColumn::Repeated),
             (None, _) => Err(NoColumn::Missing),
         }
+    }
+
+    /// The index of the column `name` names in this table, the file
+    /// `path`'s; or what is wrong with it, at the name.
+    pub fn find(&self, name: &Quoted, path: &str) -> Result<usize, Diagnostic> {
+        let column = &name.value;
+        self.column(column).map_err(|why| match why {
+            NoColumn::Repeated => Diagnostic::error(name.span.clone(), format!("`{path}` has two columns `{column}`"))
+                .help("name each column once in the file's header"),
+            NoColumn::Missing => {
+                let mut names: Vec<String> =
+                    (0..self.columns.min(8)).map(|c| format!("`{}`", shortened(self.header(c)))).collect();
+                if self.columns > 8 {
+                    names.push("…".to_owned());
+                }
+                let d = Diagnostic::error(name.span.clone(), format!("`{path}` has no column `{column}`"));
+                match self.may_be_split_otherwise() {
+                    true => d.help(COMMAS),
+                    false => d.help(format!("its header names {}", names.join(", "))),
+                }
+            }
+        })
+    }
+
+    /// Whether the file may separate its columns by something else than
+    /// commas: it has one, whose name holds a `;` or a tab.
+    pub fn may_be_split_otherwise(&self) -> bool {
+        self.columns == 1 && self.header(0).contains([';', '\t'])
     }
 }
 
@@ -233,6 +266,15 @@ impl Records<'_> {
             }
         }
         Ok(Some(fields))
+    }
+}
+
+/// A cell as an error quotes it: cut short if long.
+pub(crate) fn shortened(text: &str) -> String {
+    const MOST: usize = 24;
+    match text.char_indices().nth(MOST) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_owned(),
     }
 }
 

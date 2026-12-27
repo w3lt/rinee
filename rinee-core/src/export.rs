@@ -49,9 +49,9 @@ pub struct FormulaRequest {
     pub formula: Vec<u8>,
 }
 
-/// A chart to draw for the editor, as the PDF would: in which resource
-/// context, on what page (the front matter's paper, text size and font),
-/// and its source, the chart's block from `@chart(` to `@end(chart)`. A
+/// A chart, a plot or a table with a file to draw for the editor, as the
+/// PDF would: in which resource context, on what page (the front matter's
+/// paper, text size and font), and its block's source. A
 /// command block reads alone as it does in its document.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartRequest {

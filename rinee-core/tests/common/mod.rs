@@ -49,6 +49,7 @@ pub const PIECES: &[&str] = &[
     "-->",
     ";",
     "@table()\n@header(a; b)\n",
+    "\n@table(\"a.csv\", columns=[\"b\"]) {#f}\n",
     "@row(",
     ")\n@end(table)\n",
     ":",

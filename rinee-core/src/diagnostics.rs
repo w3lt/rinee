@@ -27,7 +27,7 @@ pub fn check(analysis: &Analysis) -> Vec<Diagnostic> {
     out
 }
 
-pub use charts::readable as chart_is_readable;
+pub use charts::readable as data_is_readable;
 pub use images::drawable as figure_is_drawable;
 
 /// Puts diagnostics in source order.

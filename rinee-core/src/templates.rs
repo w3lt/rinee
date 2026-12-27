@@ -54,7 +54,9 @@ mod tests {
             let doc = analysis.document();
             assert_eq!(doc.blocks.len(), 1, "{name}: {text:?}");
             let ok = match (&doc.blocks[0].kind, name) {
-                (BlockKind::Table(t), "table") => (t.grid.columns, t.grid.headers, t.grid.rows.len()) == (2, 1, 2),
+                (BlockKind::Table(t), "table") => {
+                    t.grid().is_some_and(|g| (g.columns, g.headers, g.rows.len()) == (2, 1, 2))
+                }
                 (BlockKind::MathBlock { .. }, "math") | (BlockKind::CodeBlock { .. }, "code") => true,
                 (BlockKind::ThematicBreak, "rule") => true,
                 (BlockKind::Container { kind, .. }, _) => ContainerKind::from_name(name) == *kind,

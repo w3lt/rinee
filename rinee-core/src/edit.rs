@@ -1178,7 +1178,7 @@ pub(crate) fn each_inlines<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a [Inlin
             }
             BlockKind::Table(t) => {
                 f(t.caption_inlines());
-                t.grid.cells().for_each(|c| f(&c.content));
+                t.grid().into_iter().flat_map(rinc::ast::Grid::cells).for_each(|c| f(&c.content));
             }
             _ => {}
         }
@@ -1365,15 +1365,16 @@ pub enum PathKind {
     Document,
     /// An image's.
     Image,
-    /// A chart's data file.
+    /// A chart's or a table's data file.
     Data,
 }
 
 /// The path being typed as a link's destination, right after `](`, or as
-/// an image's or a chart's, in the string first in its `@img(…)` or
-/// `@chart(…)`, up to `caret` (empty there), outside code and math; and
+/// an image's, a chart's or a table's, in the string first in its
+/// `@img(…)`, `@chart(…)` or `@table(…)`, up to `caret` (empty there), outside code and math; and
 /// what it names.
 pub fn path_prefix(a: &rinc::Analysis, caret: usize) -> Option<(Range<usize>, PathKind)> {
+    use rinc::commands::Syntax;
     use rinc::scope::ScopeKind;
     if in_literal(a, caret) {
         return None;
@@ -1387,8 +1388,10 @@ pub fn path_prefix(a: &rinc::Analysis, caret: usize) -> Option<(Range<usize>, Pa
             ScopeKind::Figure => PathKind::Image,
             // A command block's arguments, from its `(`.
             ScopeKind::BlockArguments
-                if src[..command.open.start].rsplit('@').next().and_then(rinc::commands::command).map(|c| c.syntax)
-                    == Some(rinc::commands::Syntax::Chart) =>
+                if matches!(
+                    src[..command.open.start].rsplit('@').next().and_then(rinc::commands::command).map(|c| c.syntax),
+                    Some(Syntax::Chart | Syntax::Table)
+                ) =>
             {
                 PathKind::Data
             }
@@ -1703,6 +1706,9 @@ x
         };
         assert_eq!(at("@chart(\"da‸").as_deref(), Some("da (data)"));
         assert_eq!(at("@chart(\"s.csv\", x=\"m‸").as_deref(), None);
+        assert_eq!(at("@table(\"da‸\")\n\nText").as_deref(), Some("da (data)"));
+        assert_eq!(at("@table(\"s.csv\", columns=[\"m‸").as_deref(), None);
+        assert_eq!(at("@table(caption=\"m‸").as_deref(), None);
         assert_eq!(at("@chart(\"s.csv\", x=\"m\")\n@bar(\"v‸").as_deref(), None);
         assert_eq!(at("See [a](‸)").as_deref(), Some(""));
         assert_eq!(at("See [a](notes/id‸)").as_deref(), Some("notes/id"));

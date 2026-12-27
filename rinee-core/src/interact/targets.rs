@@ -11,7 +11,7 @@ use crate::session::{Selection, State};
 /// Where the caret goes to edit what an element draws, which shows its
 /// source: clicking where it is drawn puts the caret there.
 mod edit_at {
-    use rinc::ast::{Span, Table};
+    use rinc::ast::{Span, Table, TableContent};
 
     /// A formula's, inline or displayed: before its closing `$` or
     /// `@end(math)` (at the end of its last line, or, with none, at the
@@ -30,9 +30,13 @@ mod edit_at {
         span.end.saturating_sub(1).max(span.start)
     }
 
-    /// A table's: at the end of its last row, or its own without one.
+    /// A table's: at the end of its last row, or its own without one; of
+    /// one drawing a file, before its closing `)`, or the `}` of its label.
     pub fn table(t: &Table, span: &Span) -> usize {
-        t.grid.rows.last().map_or(span.end, |r| r.span.end)
+        match &t.content {
+            TableContent::Rows(grid) => grid.rows.last().map_or(span.end, |r| r.span.end),
+            TableContent::File(_) => figure(span),
+        }
     }
 
     /// The reference list's: at the end of `@references()`.
@@ -75,7 +79,7 @@ fn blocks(bs: &[Block], touches: &dyn Fn(&Range<usize>) -> bool, out: &mut Vec<B
             BlockKind::Table(t) => {
                 out.push(Box::new(Table { edit_at: edit_at::table(t, &span), span }));
                 // What is said of it under the table stands for its first.
-                if let Some(first) = t.grid.omitted.first().filter(|o| touches(o)) {
+                if let Some(first) = t.grid().and_then(|g| g.omitted.first()).filter(|o| touches(o)) {
                     out.push(Box::new(Table { edit_at: first.start, span: first.clone() }));
                 }
             }
@@ -442,6 +446,13 @@ mod tests {
         assert_eq!(opened_formula, caret_at(b + 1));
         let opened_table = opened(text, text.find('x').unwrap(), vec![table]).unwrap().0;
         assert_eq!(opened_table, caret_at(text.find("\n@end").unwrap()));
+    }
+
+    #[test]
+    fn a_files_table_opens_at_the_end_of_its_arguments() {
+        let text = "@table(\"a.csv\", align=[left])\n\nText";
+        let table = 0..text.find('\n').unwrap();
+        assert_eq!(opened(text, 0, vec![table.clone()]).unwrap().0, caret_at(table.end - 1));
     }
 
     #[test]

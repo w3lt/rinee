@@ -150,7 +150,7 @@ struct DataFiles {
     asked: Option<DataWanted>,
     /// Whether the last one is on its way.
     reading: bool,
-    /// Why the last one failed, said of every chart.
+    /// Why the last one failed, said of all that draws a file.
     failed: Option<String>,
 }
 
@@ -231,7 +231,7 @@ pub struct Editor {
     /// them be let go again.
     math_freed: Option<rinee_core::session::Version>,
     images: HashMap<ImageKey, Res<html::Image>>,
-    /// The charts and plots drawn.
+    /// The charts, plots and files' tables drawn.
     drawings: Drawings,
     data: DataFiles,
     /// The generations of the data rendered pieces read (its `context` is
@@ -376,7 +376,7 @@ impl Editor {
     }
 
     /// The document's diagnostics, an error for each image that couldn't
-    /// be loaded, and what is wrong with charts' files, in source order.
+    /// be loaded, and what is wrong with data files, in source order.
     fn all_diagnostics(&self) -> Vec<rinee_core::Diagnostic> {
         let st = self.state();
         let mut out = st.snapshot().diagnostics().to_vec();
@@ -389,7 +389,7 @@ impl Editor {
             }
             // As the file it is drawn from was read; a plot's, as it was
             // sampled.
-            BlockKind::Chart(_) | BlockKind::Plot(_) => {
+            BlockKind::Chart(_) | BlockKind::Plot(_) | BlockKind::Table(_) => {
                 let Some(need) = page.need(st.text(), b) else { return };
                 if let Some(drawing) = self.drawings.shown(&need) {
                     out.extend(drawing.wrong.iter().map(|d| {
@@ -397,10 +397,15 @@ impl Editor {
                         rinee_core::Diagnostic { span, ..d.clone() }
                     }));
                 }
-                if let (BlockKind::Chart(c), Some(why)) = (&b.kind, &self.data.failed)
-                    && rinee_core::diagnostics::chart_is_readable(&c.path)
+                let file = match &b.kind {
+                    BlockKind::Chart(c) => Some((&c.path, &c.path_span)),
+                    BlockKind::Table(t) => t.file().map(|f| (&f.path, &f.path_span)),
+                    _ => None,
+                };
+                if let (Some((path, span)), Some(why)) = (file, &self.data.failed)
+                    && rinee_core::diagnostics::data_is_readable(path)
                 {
-                    out.push(rinee_core::Diagnostic::error(c.path_span.clone(), why.clone()));
+                    out.push(rinee_core::Diagnostic::error(span.clone(), why.clone()));
                 }
             }
             _ => {}
@@ -509,8 +514,8 @@ impl Editor {
         (self.data.reading, self.data.failed) = (false, None);
     }
 
-    /// The data files charts are drawn from may have changed (the window is
-    /// back in front): they are read again, and the charts drawn anew, each
+    /// The data files may have changed (the window is back in front): they
+    /// are read again, and what they draw is drawn anew, each
     /// kept on screen until then.
     pub fn revisit_data(&mut self) {
         self.data.generation += 1;
@@ -1333,7 +1338,7 @@ impl Editor {
                 /// What the backend says of a chart.
                 #[derive(Deserialize)]
                 struct Drawn {
-                    svg: Option<String>,
+                    html: Option<String>,
                     errors: Vec<Wrong>,
                     #[serde(default)]
                     warnings: Vec<Wrong>,
@@ -1351,7 +1356,7 @@ impl Editor {
                 let mut ed = ed.borrow_mut();
                 let drawing = match r {
                     Ok(None) => None,
-                    Ok(Some(Drawn { svg, errors, warnings })) => {
+                    Ok(Some(Drawn { html, errors, warnings })) => {
                         let said = |w: Wrong, error: bool| {
                             let d = match error {
                                 true => rinee_core::Diagnostic::error(w.start..w.end, w.message),
@@ -1364,12 +1369,12 @@ impl Editor {
                         };
                         let errors = errors.into_iter().map(|w| said(w, true));
                         let wrong = errors.chain(warnings.into_iter().map(|w| said(w, false))).collect();
-                        Some(Drawing { svg, wrong })
+                        Some(Drawing { html, wrong })
                     }
                     // Said of the whole chart: its opener.
                     Err(why) => {
                         let wrong = vec![rinee_core::Diagnostic::error(0.."@chart".len(), why)];
-                        Some(Drawing { svg: None, wrong })
+                        Some(Drawing { html: None, wrong })
                     }
                 };
                 // Past the budget it shows as written until its file is
@@ -1388,7 +1393,7 @@ impl Editor {
         }
     }
 
-    /// What draws the charts and plots the document holds now.
+    /// What draws the charts, plots and files' tables the document holds now.
     fn needs(&self) -> Vec<Need> {
         let st = self.state();
         let page = ChartPage::of(st.snapshot(), self.resources());
@@ -2278,7 +2283,7 @@ struct Lookup<'a> {
     missing_images: RefCell<Vec<ImageKey>>,
     drawings: &'a Drawings,
     chart_page: ChartPage,
-    /// Charts and plots to draw.
+    /// Charts, plots and files' tables to draw.
     missing_charts: RefCell<Vec<Need>>,
 }
 
@@ -2296,7 +2301,7 @@ impl ChartPage {
         Self { context, font: math_font(snapshot), paper: paper(snapshot), em: em(snapshot) }
     }
 
-    /// What draws the chart or plot `source` holds, a chart from the data
+    /// What draws the block `source` holds, a chart or table from the data
     /// file `path`.
     fn of_source(&self, source: &str, path: Option<&str>) -> Need {
         let ChartPage { context, font, paper, em } = self;
@@ -2310,10 +2315,12 @@ impl ChartPage {
         Need::new(request.encode(), path)
     }
 
-    /// What draws the block `b` of `text`, if it is a chart or a plot.
+    /// What draws the block `b` of `text`, if it is a chart, a plot or a
+    /// table with a file.
     fn need(&self, text: &str, b: &rinee_core::rinc::ast::Block) -> Option<Need> {
         let path = match &b.kind {
             BlockKind::Chart(c) => Some(c.path.as_str()),
+            BlockKind::Table(t) => Some(t.file()?.path.as_str()),
             BlockKind::Plot(_) => None,
             _ => return None,
         };
@@ -2383,7 +2390,7 @@ impl Resources for Lookup<'_> {
     /// version of its file that everything from it shows.
     fn chart(&self, source: &str, path: Option<&str>) -> Option<String> {
         let need = self.chart_page.of_source(source, path);
-        let shown = self.drawings.shown(&need).and_then(|d| d.svg.clone());
+        let shown = self.drawings.shown(&need).and_then(|d| d.html.clone());
         self.missing_charts.borrow_mut().push(need);
         shown
     }

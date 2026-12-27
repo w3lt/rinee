@@ -14,7 +14,7 @@ use crate::refs::{self, Numbering};
 use rinc::Analysis;
 use rinc::ast::{
     Align, Block, BlockKind, Caption, Cell, CellPlace, ContainerKind, DefItem, Document, Figure, Inline, InlineKind,
-    Size, Span, Table, each_block, each_inline,
+    Size, Span, Table, TableContent, each_block, each_inline,
 };
 use rinc::math::Parsed;
 
@@ -112,7 +112,8 @@ fn problem(analysis: &Analysis, problem: &rinpdf::Problem) -> Diagnostic {
                 if let BlockKind::Table(t) = &b.kind
                     && b.span.start == table
                 {
-                    cell = t.grid.rows.get(row).and_then(|r| r.cells.get(column)).map(|c| c.span.clone());
+                    let row = t.grid().and_then(|g| g.rows.get(row));
+                    cell = row.and_then(|r| r.cells.get(column)).map(|c| c.span.clone());
                 }
             });
             let (need, room) = (need.ceil(), room.floor());
@@ -178,6 +179,13 @@ fn first_place(doc: &Document, data: &Snapshot, c: char) -> Span {
                 // A series' label, its column by default.
                 .chain(chart.series.iter().map(|s| s.label.as_ref().unwrap_or(&s.column)));
             for (text, span) in caption.into_iter().chain(quoted.map(|q| (&q.value, &q.span))) {
+                places.extend(text.contains(c).then(|| span.clone()));
+            }
+        }
+        BlockKind::Table(Table { content: TableContent::File(file), caption, .. }) => {
+            let BlockKind::Table(t) = &b.kind else { return };
+            places.extend(crate::tables::has(t, data, c).then(|| file.path_span.clone()));
+            if let Some(Caption::Text { text, span }) = caption {
                 places.extend(text.contains(c).then(|| span.clone()));
             }
         }
@@ -551,17 +559,44 @@ impl Lower<'_> {
                     }
                     CellPlace::Joined { .. } => pdf::Cell::Joined,
                 };
-                let aligns = t.aligns.iter().map(|a| match a {
+                let align = |a: &Align| match a {
                     Align::Left => pdf::Align::Left,
                     Align::Center => pdf::Align::Center,
                     Align::Right => pdf::Align::Right,
-                });
+                };
+                let (aligns, headers, rows) = match &t.content {
+                    TableContent::Rows(grid) => {
+                        let rows = grid.rows.iter().map(|r| r.cells.iter().map(cell).collect()).collect();
+                        (t.aligns.iter().map(align).collect(), grid.headers, rows)
+                    }
+                    TableContent::File(file) => {
+                        // Read only if the document's check passes its path.
+                        let source = self.data.get(&file.path)?;
+                        match crate::tables::resolve(t, file, &source.table) {
+                            Ok((table, warnings)) => {
+                                self.diagnostics.borrow_mut().extend(warnings);
+                                // Text as it is: its quotes stay straight.
+                                let cell = |text: &str| pdf::Cell::Own {
+                                    content: vec![pdf::Inline::Text(text.to_owned())],
+                                    columns: 1,
+                                    rows: 1,
+                                };
+                                let rows = table.rows().map(|row| row.map(cell).collect()).collect();
+                                (table.aligns().iter().map(align).collect(), 1, rows)
+                            }
+                            Err(errors) => {
+                                self.diagnostics.borrow_mut().extend(errors);
+                                return None;
+                            }
+                        }
+                    }
+                };
                 pdf::Block::Table(pdf::Table {
                     // Where it is, for what is wrong with its layout.
                     id: b.span.start,
-                    aligns: aligns.collect(),
-                    headers: t.grid.headers,
-                    rows: t.grid.rows.iter().map(|r| r.cells.iter().map(cell).collect()).collect(),
+                    aligns,
+                    headers,
+                    rows,
                     caption: self.figure_caption(b, t.caption.as_ref()),
                 })
             }
@@ -804,6 +839,9 @@ mod tests {
                 "big.csv" => Err(Unread::TooLarge),
                 "crab.csv" => Ok("m,🦀,v\nJan,1,2\n".as_bytes().to_vec()),
                 "crabs.csv" => Ok("m,n,v\n🦀,1,2\n🐙,2,3\n".as_bytes().to_vec()),
+                "empty.csv" => Ok(b"a,b\n".to_vec()),
+                "quotes.csv" => Ok(b"a,b\n\"\"\"**x**\"\" isn't\",^\n".to_vec()),
+                "wide.csv" => Ok(format!("{}\n", vec!["wwwwwwwwwwww"; 100].join(",")).repeat(2).into_bytes()),
                 "bench.csv" => Ok(b"size,ms\n10,1.5\n1000,40\n".to_vec()),
                 _ => Err(Unread::Missing),
             }
@@ -850,6 +888,51 @@ mod tests {
         assert_eq!(series[0].values, [Some(1.5), Some(40.0)]);
         assert_eq!(values, &[1.5, 40.0]);
         assert_eq!(points[0].points, [(10.0, 1.5), (1000.0, 40.0)]);
+    }
+
+    #[test]
+    fn a_files_table_is_its_header_and_rows_as_they_are() {
+        let table = "@table(\"quotes.csv\", columns=[\"b\", \"a\"], align=[right, left], caption=\"Q\") {#t}";
+        let src = format!("\"He said\"\n\n{table}\n\n@table(\"./quotes.csv\")\n\nSee @ref(t).\n");
+        let data = Data(cell::Cell::new(0));
+        let analysis = rinc::analyze(src.as_str());
+        let doc = lower_with(&analysis, &data);
+        assert_eq!(data.0.get(), 1, "read once for both");
+        let tables: Vec<_> =
+            doc.blocks.iter().filter_map(|b| if let B::Table(t) = b { Some(t) } else { None }).collect();
+        assert_eq!((tables.len(), tables[0].headers), (2, 1));
+        assert_eq!(tables[0].aligns, [pdf::Align::Right, pdf::Align::Left]);
+        assert_eq!(tables[0].caption, [t("Table 1"), t(": "), t("Q")]);
+        let own = |text: &str| pdf::Cell::Own { content: vec![t(text)], columns: 1, rows: 1 };
+        // Its quotes stay straight, and nothing in it is markup.
+        assert_eq!(tables[0].rows, [[own("b"), own("a")], [own("^"), own("\"**x**\" isn't")]]);
+        assert!(to_pdf_with(&analysis, &data).is_ok());
+    }
+
+    #[test]
+    fn a_files_table_that_cant_be_drawn_stops_the_export_and_a_character_no_font_has_doesnt() {
+        let said = |src: &str| -> Vec<(String, String)> {
+            let found = match to_pdf_with(&rinc::analyze(src), &Data(cell::Cell::new(0))) {
+                Ok(exported) => exported.warnings,
+                Err(errors) => errors,
+            };
+            found.into_iter().map(|d| (src[d.span].to_owned(), d.message)).collect()
+        };
+        let one = |at: &str, message: &str| vec![(at.to_owned(), message.to_owned())];
+        assert_eq!(said("@table(\"gone.csv\")"), one("\"gone.csv\"", "can't read the file `gone.csv`"));
+        assert_eq!(
+            said("@table(\"../a.csv\")"),
+            one("\"../a.csv\"", "a table's data is a file in the document's folder")
+        );
+        assert_eq!(said("@table(\"sales.csv\", columns=[\"x\"])"), one("\"x\"", "`sales.csv` has no column `x`"));
+        let crab = "no font has “🦀” (U+1F980); the PDF shows a box";
+        assert_eq!(said("Text\n\n@table(\"crab.csv\")"), one("\"crab.csv\"", crab));
+        // A column that isn't drawn has none.
+        assert_eq!(said("@table(\"crab.csv\", columns=[\"m\", \"v\"])"), []);
+        let empty = "`empty.csv` has no rows after its header";
+        assert_eq!(said("@table(\"empty.csv\")"), one("\"empty.csv\"", empty));
+        let wide = said("@table(\"wide.csv\")");
+        assert!(wide.len() == 1 && wide[0].0 == "@table(\"wide.csv\")" && wide[0].1.starts_with("the columns need"));
     }
 
     #[test]

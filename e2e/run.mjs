@@ -1027,11 +1027,11 @@ try {
           (window.__reads ??= []).push(paths);
           return paths.map((p) => files[p].number);
         }
-        // A chart or plot request ends in its source; errors are at places in it.
+        // A request to draw ends in its source; errors are at places in it.
         if (cmd === "render_chart") {
           const text = new TextDecoder().decode(args);
           const version = Number(new DataView(args.buffer, args.byteOffset, args.byteLength).getBigUint64(8, true));
-          const source = text.slice(text.search(/@(chart|plot)\\(/));
+          const source = text.slice(text.search(/@(chart|plot|table)\\(/));
           // A test can hold a plot's drawing, as long sampling would.
           if (source.startsWith("@plot(")) await window.__plotHeld;
           // Or a chart's, by its caption.
@@ -1042,14 +1042,17 @@ try {
           const g = source.indexOf("g(x) = @sqrt(-1");
           if (source.startsWith("@plot(") && g >= 0) {
             const warnings = [{ start: g, end: g + 1, message: "no sampled x between -1 and 1 gives \\u0060g\\u0060 a real value", help: null }];
-            return { svg: '<svg class="chart-drawn" viewBox="0 0 100 60" width="50%"></svg>', errors: [], warnings };
+            return { html: '<svg class="chart-drawn" viewBox="0 0 100 60" width="50%"></svg>', errors: [], warnings };
           }
-          if (file.broken) return { svg: null, errors: [{ start: 0, end: 6, message: "s.csv has no column v", help: null }] };
+          if (file.broken) return { html: null, errors: [{ start: 0, end: 6, message: "s.csv has no column v", help: null }] };
           const at = source.indexOf('"missing.csv"');
-          if (at >= 0) return { svg: null, errors: [{ start: at, end: at + 13, message: "can't read the file \\u0060missing.csv\\u0060", help: null }] };
+          if (at >= 0) return { html: null, errors: [{ start: at, end: at + 13, message: "can't read the file \\u0060missing.csv\\u0060", help: null }] };
+          if (source.startsWith("@table(")) {
+            return { html: '<span class="scroll"><table data-n="' + file.data + '"><thead><tr><th>m</th></tr></thead><tbody><tr><td>**1**</td></tr></tbody></table></span>', errors: [] };
+          }
           // A test can ask for drawings of 40 MiB, two past the budget.
           const filler = file.huge ? "<!--" + "x".repeat(40 * 1024 * 1024) + "-->" : "";
-          return { svg: '<svg class="chart-drawn" data-n="' + file.data + '" viewBox="0 0 100 60" width="50%">' + filler + '</svg>', errors: [] };
+          return { html: '<svg class="chart-drawn" data-n="' + file.data + '" viewBox="0 0 100 60" width="50%">' + filler + '</svg>', errors: [] };
         }
         if (cmd === "print_pdf") {
           // A test can hold the answer, as a slow print would.
@@ -1396,6 +1399,29 @@ try {
     await sleep(80);
     await expectEq(numbers, "2,2");
   }, `${chart}\n\n${costs}\n\nEnd‸`);
+  const data = "@table(\"s.csv\", caption=@format(The *numbers*)) {#tbl-s}";
+  await test("a file's table is drawn under its caption, and changes with the charts of its file", `${chart}\n\n${data}\n\nSee @ref(tbl-s).‸`, async () => {
+    await fresh();
+    await expectEq("document.querySelector('.w.table .caption').innerText", "Table 1: The numbers");
+    await expectEq("document.querySelector('.w.table td').textContent", "**1**");
+    await expectEq("document.querySelector('.ref[data-ref]').dataset.ref", "Table 1");
+    const shown = "document.querySelector('.w.chart svg').dataset.n + document.querySelector('.w.table table').dataset.n";
+    await expectEq(shown, "11");
+    await evaluate("window.__chartData = 2; window.__chartHeld = { caption: 'numbers', until: new Promise(r => window.__letGo = r) }; window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await expectEq(shown, "11");
+    await evaluate("window.__letGo(); window.__chartHeld = undefined; window.__chartData = 1");
+    await sleep(80);
+    await expectEq(shown, "22");
+    await expectEq("__reads.at(-1).join()", "s.csv");
+  }, `${chart}\n\n${data}\n\nSee @ref(tbl-s).‸`);
+  await test("clicking a file's table edits its arguments", `${data}\n\nEnd‸`, () => clickIn(".w.table td"), `${data.slice(0, -1)}‸}\n\nEnd`);
+  const absent = "@table(\"missing.csv\")";
+  await test("a table whose file can't be read shows its source, saying why", `${absent}\n\nEnd‸`, async () => {
+    await sleep(50);
+    await expectEq("document.querySelectorAll('.w.table').length", 0);
+    await expectEq("document.querySelector('.b.table .chart-error').title", "can't read the file `missing.csv`");
+  }, `${absent}\n\nEnd‸`);
   // The one put back asks for no drawing itself: it shows what is wrong.
   await test("a chart put back is drawn from the file as it is now, with the others", `${chart}\n\n${costs}\n\nEnd‸`, async () => {
     await evaluate("window.__chartBroken = true");

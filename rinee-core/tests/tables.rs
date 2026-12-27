@@ -6,15 +6,29 @@ mod read;
 use std::collections::{HashMap, HashSet};
 
 use read::Page;
-use rinee_core::pdf::to_pdf;
+use rinee_core::csv::Unread;
+use rinee_core::pdf::{PdfResources, to_pdf, to_pdf_with};
 use rinpdf::doc::{Align, Block, Cell, Class, Document, Formula, Inline, Math, Table, Variant};
 
 /// The column and the lines' room of an A4 page, in points.
 const COLUMN: (f32, f32) = (62.36, 595.28 - 62.36);
 const LINES: (f32, f32) = (68.03, 841.89 - 68.03);
 
+/// The bytes of every data file.
+struct Data(String);
+impl PdfResources for Data {
+    fn data(&self, _: &str, _: usize) -> Result<Vec<u8>, Unread> {
+        Ok(self.0.clone().into_bytes())
+    }
+}
+
 fn export(src: &str) -> Vec<Page> {
-    let exported = to_pdf(&rinc::analyze(src)).unwrap_or_else(|e| panic!("{e:?}"));
+    export_with(src, "")
+}
+
+/// The pages of `src`, every data file it draws holding `data`.
+fn export_with(src: &str, data: &str) -> Vec<Page> {
+    let exported = to_pdf_with(&rinc::analyze(src), &Data(data.to_owned())).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(exported.warnings.is_empty(), "{:?}", exported.warnings);
     let pages = read::pages(&exported.pdf);
     for (n, page) in pages.iter().enumerate() {
@@ -244,6 +258,20 @@ fn the_header_repeats_on_each_page_and_nothing_else_does() {
         assert!(at(page, "H0").y > at(page, "w").y);
         assert_eq!(page.shown.iter().filter(|s| s.text == "H1").count(), 1);
     }
+}
+
+/// The rows of a file go on over pages as a table's own do, its cells' text
+/// as it is, line breaks and all.
+#[test]
+fn a_files_rows_go_on_under_its_header_with_nothing_lost() {
+    let words = marked("w", 300);
+    let rows: String = words.chunks(3).map(|r| format!("{},\"**{}**\n{}\"\n", r[0], r[1], r[2])).collect();
+    let pages = export_with("@table(\"a.csv\", align=[left, right])", &format!("Key,Value\n{rows}"));
+    assert!(pages.len() > 2, "{}", pages.len());
+    once_in_order(&pages, &words);
+    assert_eq!(pages_with(&pages, "Key"), (0..pages.len()).collect::<Vec<_>>());
+    assert_eq!(text(&pages).matches("**").count(), 200);
+    assert!(at(&pages[0], "w0002").y < at(&pages[0], "**w0001**").y, "on a line of its own");
 }
 
 #[test]

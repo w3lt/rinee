@@ -109,7 +109,8 @@ async fn images_under(dir: String) -> Vec<String> {
     found.await.unwrap_or_default().into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
 }
 
-/// The CSV files under `dir`, nearer ones first, for a chart's data file.
+/// The CSV files under `dir`, nearer ones first, for a chart's or a
+/// table's data file.
 #[tauri::command]
 async fn data_under(dir: String) -> Vec<String> {
     let found = tauri::async_runtime::spawn_blocking(move || files::data_under(Path::new(&dir), 5000));
@@ -164,11 +165,11 @@ async fn render_math(request: tauri::ipc::Request<'_>) -> Result<Option<String>,
     .await?
 }
 
-/// A chart or plot drawn for the editor, or what is wrong with a chart's
-/// file; and a plot's sampling warnings.
+/// A chart, a plot or a table's rows drawn for the editor, or what is wrong
+/// with their file; and what to warn of.
 #[derive(Serialize)]
 struct ChartDrawn {
-    svg: Option<String>,
+    html: Option<String>,
     /// Each at a byte range of the request's source, as warnings are.
     errors: Vec<ChartError>,
     warnings: Vec<ChartError>,
@@ -182,9 +183,9 @@ struct ChartError {
     help: Option<String>,
 }
 
-/// The chart or plot a request holds, drawn as SVG as the PDF draws it, a
-/// chart from the version of its file the request names; or what is wrong
-/// with the file. Nothing if the window no longer holds that version: a
+/// The chart or plot a request holds, drawn as SVG as the PDF draws it, or
+/// its table's rows; a chart or table from the version of its file the
+/// request names. Or what is wrong with the file. Nothing if the window no longer holds that version: a
 /// newer one is on its way to it.
 #[tauri::command]
 async fn render_chart<R: Runtime>(
@@ -205,9 +206,9 @@ async fn render_chart<R: Runtime>(
             said.map(|d| ChartError { start: d.span.start, end: d.span.end, message: d.message, help: d.help })
                 .collect()
         };
-        rinee_core::charts::svg(&chart, held, family.as_ref()).map(|drawn| match drawn {
-            Ok((svg, warnings)) => ChartDrawn { svg: Some(svg), errors: Vec::new(), warnings: said(warnings) },
-            Err(errors) => ChartDrawn { svg: None, errors: said(errors), warnings: Vec::new() },
+        rinee_core::charts::draw(&chart, held, family.as_ref()).map(|drawn| match drawn {
+            Ok((html, warnings)) => ChartDrawn { html: Some(html), errors: Vec::new(), warnings: said(warnings) },
+            Err(errors) => ChartDrawn { html: None, errors: said(errors), warnings: Vec::new() },
         })
     })
     .await

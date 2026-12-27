@@ -491,7 +491,8 @@ impl<'a> Notes<'a> {
             }
             BlockKind::Table(t) => {
                 // Its caption is above it.
-                let cells = t.grid.cells().map(|c| Part::Inlines(c.content.iter()));
+                let cells =
+                    t.grid().into_iter().flat_map(crate::ast::Grid::cells).map(|c| Part::Inlines(c.content.iter()));
                 std::iter::once(Part::Inlines(t.caption_inlines().iter())).chain(cells).collect()
             }
             BlockKind::FootnoteDef { .. }

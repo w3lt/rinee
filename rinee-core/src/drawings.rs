@@ -37,7 +37,7 @@ impl Need {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Drawing {
     /// `None` when there is nothing to show but the source.
-    pub svg: Option<String>,
+    pub html: Option<String>,
     /// What is wrong with it, at places in its source.
     pub wrong: Vec<Diagnostic>,
 }
@@ -61,7 +61,7 @@ impl Entry {
 
     /// How many bytes its newest drawing takes.
     fn bytes(&self) -> usize {
-        self.made.last().and_then(|(_, d)| d.svg.as_ref()).map_or(0, String::len)
+        self.made.last().and_then(|(_, d)| d.html.as_ref()).map_or(0, String::len)
     }
 }
 
@@ -117,7 +117,7 @@ impl Drawings {
         if !self.entries.get(request).is_some_and(|e| e.pending && e.version == version) {
             return;
         }
-        let bytes = drawing.as_ref().and_then(|d| d.svg.as_ref()).map_or(0, String::len);
+        let bytes = drawing.as_ref().and_then(|d| d.html.as_ref()).map_or(0, String::len);
         if bytes > self.room(request) {
             self.let_go(current);
         }
@@ -125,7 +125,7 @@ impl Drawings {
         let Some(entry) = self.entries.get_mut(request) else { return };
         entry.pending = false;
         if let Some(mut drawing) = drawing {
-            drawing.svg = drawing.svg.filter(|_| fits);
+            drawing.html = drawing.html.filter(|_| fits);
             // Versions made while others of its file weren't never show.
             let shown = entry.file.as_ref().and_then(|file| self.shown.get(file));
             entry.made.retain(|(v, _)| *v != version && Some(v) == shown);
@@ -200,7 +200,7 @@ mod tests {
     }
 
     fn drawn(svg: &str) -> Option<Drawing> {
-        Some(Drawing { svg: Some(svg.to_owned()), wrong: Vec::new() })
+        Some(Drawing { html: Some(svg.to_owned()), wrong: Vec::new() })
     }
 
     /// Holds `versions` and asks for what `document` needs anew.
@@ -223,7 +223,7 @@ mod tests {
     }
 
     fn svg<'d>(d: &'d Drawings, need: &Need) -> Option<&'d str> {
-        d.shown(need)?.svg.as_deref()
+        d.shown(need)?.html.as_deref()
     }
 
     #[test]
@@ -324,7 +324,7 @@ mod tests {
         let mut d = Drawings::default();
         let doc = [chart("a", "s.csv"), chart("b", "s.csv")];
         hold(&mut d, &[("s.csv", 1)], &doc);
-        let wrong = Drawing { svg: None, wrong: vec![Diagnostic::error(0..6, "no column")] };
+        let wrong = Drawing { html: None, wrong: vec![Diagnostic::error(0..6, "no column")] };
         d.answer(&doc[0].request, 1, Some(wrong.clone()), &doc);
         assert_eq!(d.shown(&doc[0]), None);
         answer(&mut d, &doc[1], 1, "b", &doc);

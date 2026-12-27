@@ -236,16 +236,21 @@ fn charts_are_drawn_from_the_version_of_their_file_the_window_holds() {
     read(1);
     for source in [chart, &points, pie] {
         let drawn = draw(source, &context, 1);
-        assert!(drawn["svg"].as_str().unwrap().starts_with("<svg "), "{drawn}");
+        assert!(drawn["html"].as_str().unwrap().starts_with("<svg "), "{drawn}");
         assert_eq!(drawn["errors"], json!([]));
     }
+    let table = draw("@table(\"s.csv\", columns=[\"v\"])", &context, 1);
+    assert!(
+        table["html"].as_str().unwrap().contains("<tbody><tr><td style=\"text-align:left\">3</td></tr>"),
+        "{table}"
+    );
     // A change to the file shows once it is read again, not before.
     std::fs::write(dir.join("s.csv"), "m,w\n1,3\n").unwrap();
-    assert!(draw(chart, &context, 1)["svg"].is_string());
+    assert!(draw(chart, &context, 1)["html"].is_string());
     read(2);
     assert_eq!(draw(chart, &context, 1), Value::Null, "version 1 is held no more");
     let changed = draw(chart, &context, 2);
-    assert_eq!(changed["svg"], Value::Null);
+    assert_eq!(changed["html"], Value::Null);
     // At the column's string in the source.
     let at = chart.find("\"v\"").unwrap();
     assert_eq!(

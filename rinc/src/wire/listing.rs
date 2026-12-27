@@ -200,7 +200,15 @@ wire! {
     struct DefItem for ast::DefItem { term: Block, defs: Seq<Definition> }
     struct Definition for ast::Definition { span: Span, marker: Span, blocks: Seq<Block> }
     enum Align for ast::Align { 0 Left, 1 Center, 2 Right }
-    struct Table for ast::Table { grid: Grid, aligns: Seq<Align>, caption: Opt<Caption>, label: Opt<Str> }
+    struct Table for ast::Table {
+        content: TableContent,
+        aligns: Seq<Align>,
+        align_span: Opt<Span>,
+        caption: Opt<Caption>,
+        label: Opt<Str>,
+    }
+    enum TableContent for ast::TableContent { 0 Rows(grid: Grid), 1 File(file: TableFile) }
+    struct TableFile for ast::TableFile { path: Str, path_span: Span, columns: Opt<Seq<Quoted>> }
     struct Grid for ast::Grid { columns: Nat<usize>, headers: Nat<usize>, rows: Seq<GridRow>, omitted: Seq<Span> }
     struct GridRow for ast::GridRow { span: Span, cells: Seq<Cell> }
     struct Cell for ast::Cell { extent: Span, span: Span, content: Seq<Inline>, place: CellPlace }

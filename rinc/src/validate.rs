@@ -10,8 +10,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::analysis::Analysis;
 use crate::ast::{
-    Arg, Block, BlockKind, Caption, Document, Inline, InlineKind, Span, Table, Value, ValueKind, each_block,
-    each_inline,
+    Arg, Block, BlockKind, Caption, Document, Inline, InlineKind, Span, Table, TableContent, Value, ValueKind,
+    each_block, each_inline,
 };
 use crate::front_matter::FONT_SIZES;
 use crate::math::ast::{Expr, ExprKind};
@@ -253,11 +253,22 @@ impl Tree<'_> {
     }
 
     fn table(&self, t: &Table, span: &Span) -> Result<(), Invalid> {
-        let grid = &t.grid;
+        self.caption(t.caption.as_ref(), span)?;
+        t.align_span.iter().try_for_each(|s| self.within(s, span))?;
+        let grid = match &t.content {
+            TableContent::Rows(grid) => grid,
+            TableContent::File(file) => {
+                self.within(&file.path_span, span)?;
+                let Some(columns) = &file.columns else { return Ok(()) };
+                if t.aligns.len() != columns.len() {
+                    return Err(Invalid::Grid(span.clone()));
+                }
+                return self.in_order(columns.iter().map(|c| &c.span), span);
+            }
+        };
         if !grid.check() || t.aligns.len() != grid.columns {
             return Err(Invalid::Grid(span.clone()));
         }
-        self.caption(t.caption.as_ref(), span)?;
         self.in_order(grid.rows.iter().map(|r| &r.span), span)?;
         for row in &grid.rows {
             self.in_order(row.cells.iter().map(|c| &c.extent), &row.span)?;
@@ -504,7 +515,7 @@ fn block_label(b: &Block) -> Option<&str> {
 mod tests {
     use super::*;
     use crate::analyze;
-    use crate::ast::{CellPlace, Table};
+    use crate::ast::{CellPlace, Table, TableFile};
 
     const DOC: &str = "---\nnumbering: true\nfontsize: 11pt\n---\n@source(k, type=book, title=\"K\")\n\n\
 # Intro {#sec}\n\nSee @ref(sec), @cite(k, page=\"2\") and $x^2$[^1].\n\n- item\n\n\
@@ -521,6 +532,31 @@ mod tests {
     /// `DOC`'s first top-level block of the kind `of` picks.
     fn block(a: &mut Analysis, of: fn(&BlockKind) -> bool) -> &mut Block {
         a.document.blocks.iter_mut().find(|b| of(&b.kind)).unwrap()
+    }
+
+    /// The rows of `t`, which has them.
+    fn rows_of(t: &mut Table) -> &mut crate::ast::Grid {
+        let TableContent::Rows(grid) = &mut t.content else { unreachable!() };
+        grid
+    }
+
+    #[test]
+    fn a_files_table_keeps_its_parts_inside_it() {
+        let broken = |f: fn(&mut Table, &mut TableFile)| {
+            let mut a = analyze("Text\n\n@table(\"a.csv\", columns=[\"x\", \"y\"], align=[left, right])");
+            assert_eq!(a.validate(), Ok(()));
+            let BlockKind::Table(t) = &mut a.document.blocks[1].kind else { unreachable!() };
+            let mut file = t.file().unwrap().clone();
+            f(t, &mut file);
+            t.content = TableContent::File(file);
+            a.validate()
+        };
+        assert_eq!(broken(|_, _| ()), Ok(()));
+        assert_eq!(broken(|_, f| f.columns = None), Ok(()), "how many the file has isn't known");
+        assert!(matches!(broken(|t, _| t.aligns.truncate(1)), Err(Invalid::Grid(_))));
+        assert!(matches!(broken(|_, f| f.path_span = 0..1), Err(Invalid::Span(_))));
+        assert!(matches!(broken(|t, _| t.align_span = Some(0..1)), Err(Invalid::Span(_))));
+        assert!(matches!(broken(|_, f| f.columns.as_mut().unwrap().swap(0, 1)), Err(Invalid::Order(_))));
     }
 
     fn heading(k: &BlockKind) -> bool {
@@ -601,16 +637,16 @@ mod tests {
         let got = broken(|a| {
             let b = block(a, |k| matches!(k, BlockKind::Table(_)));
             want = b.span.clone();
-            let BlockKind::Table(Table { grid, .. }) = &mut b.kind else { unreachable!() };
-            grid.rows[0].cells.pop();
+            let BlockKind::Table(t) = &mut b.kind else { unreachable!() };
+            rows_of(t).rows[0].cells.pop();
         });
         assert_eq!(got, Err(Invalid::Grid(want)), "a row narrower than the others");
         let mut want = 0..0;
         let got = broken(|a| {
             let b = block(a, |k| matches!(k, BlockKind::Table(_)));
             want = b.span.clone();
-            let BlockKind::Table(Table { grid, .. }) = &mut b.kind else { unreachable!() };
-            grid.rows[0].cells[0].place = CellPlace::Joined { row: 7, column: 7 };
+            let BlockKind::Table(t) = &mut b.kind else { unreachable!() };
+            rows_of(t).rows[0].cells[0].place = CellPlace::Joined { row: 7, column: 7 };
         });
         assert_eq!(got, Err(Invalid::Grid(want)), "a cell joined to none");
         // Changes a table so; returns its span and what validation says.
@@ -626,13 +662,19 @@ mod tests {
         };
         let (got, span) = table(|t| t.aligns.truncate(1));
         assert_eq!(got, Err(Invalid::Grid(span)), "a column without an alignment");
-        let (got, _) = table(|t| t.grid.omitted[0] = t.grid.rows[1].cells[1].span.clone());
+        let (got, _) = table(|t| {
+            let cell = rows_of(t).rows[1].cells[1].span.clone();
+            rows_of(t).omitted[0] = cell;
+        });
         assert!(matches!(got, Err(Invalid::Omitted(_))), "{got:?}: left out, and a cell's");
-        let (got, _) = table(|t| t.grid.omitted.insert(0, t.grid.rows[1].span.end..t.grid.rows[1].span.end));
+        let (got, _) = table(|t| {
+            let end = rows_of(t).rows[1].span.end;
+            rows_of(t).omitted.insert(0, end..end);
+        });
         assert!(matches!(got, Err(Invalid::Order(_))), "{got:?}: left out, and out of order");
-        let (got, _) = table(|t| t.grid.rows[1].cells.swap(0, 1));
+        let (got, _) = table(|t| rows_of(t).rows[1].cells.swap(0, 1));
         assert!(matches!(got, Err(Invalid::Order(_))), "{got:?}: cells out of order");
-        let (got, _) = table(|t| t.grid.rows[1].cells[0].span.end += 1);
+        let (got, _) = table(|t| rows_of(t).rows[1].cells[0].span.end += 1);
         assert!(matches!(got, Err(Invalid::Span(_))), "{got:?}: a cell's text outside it");
         let mut want = 0..0;
         let got = broken(|a| {

@@ -159,7 +159,7 @@ pub fn images_under(dir: &Path, limit: usize) -> Vec<PathBuf> {
 }
 
 /// The CSV files in `dir` and the folders under it, as `documents_under`
-/// finds documents, for a chart's data file.
+/// finds documents, for a chart's or a table's data file.
 pub fn data_under(dir: &Path, limit: usize) -> Vec<PathBuf> {
     files_under(dir, limit, &|ext| ext == "csv")
 }
