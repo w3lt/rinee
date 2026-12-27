@@ -1417,7 +1417,7 @@ try {
   }, `${chart}\n\n${data}\n\nSee @ref(tbl-s).‸`);
   await test("clicking a file's table edits its arguments", `${data}\n\nEnd‸`, () => clickIn(".w.table td"), `${data.slice(0, -1)}‸}\n\nEnd`);
   // Seven of 20,000 cells: the document's tables draw 100,000 in all.
-  const many = Array(6).fill('@table("s.csv")').join("\n\n");
+  const many = new Array(6).fill('@table("s.csv")').join("\n\n");
   await test("a table past what a document's tables may draw shows its source, until it fits", `${many}\n\n@table("s.csv", align=[left])\n\nEnd‸`, async () => {
     await evaluate("window.__cells = 20000");
     await fresh();
@@ -1628,6 +1628,9 @@ try {
     await expectEq("getComputedStyle(document.querySelector('.w.table tbody td')).verticalAlign", "top");
     await expectEq("document.querySelector('.w.table .omitted').textContent", "Not shown: 2 extra cells, 1 line that isn't a row");
   }, wide);
+  await test("code in a cell keeps its spaces", "@table()\n@header(`a  b`)\n@end(table)\n\n`a  b`\n\nEnd‸", async () => {
+    await expectEq("(() => { const [cell, text] = [...document.querySelectorAll('code.i')].map((c) => c.getBoundingClientRect().width / parseFloat(getComputedStyle(c).fontSize)); return Math.abs(cell - text) < 0.1; })()", true);
+  }, "@table()\n@header(`a  b`)\n@end(table)\n\n`a  b`\n\nEnd‸");
   await test("clicking what a table doesn't show goes to the first of it", wide, () => clickIn(".w.table .omitted"), wide.replace("End‸", "End").replace("; 4;", "‸; 4;"));
   const columns = Array.from({ length: 40 }, (_, i) => `column${i}`).join("; ");
   await test("a table wider than the page scrolls in its own box", `@table()\n@header(${columns})\n@end(table)\n\nEnd‸`, async () => {

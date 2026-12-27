@@ -749,6 +749,10 @@ code.i {
   padding: 4px 12px;
   vertical-align: top;
 }
+/* As anywhere, unlike the text around it. */
+.w.table code.i {
+  white-space: pre-wrap;
+}
 .w.table .long {
   min-width: 6em;
   overflow-wrap: anywhere;
