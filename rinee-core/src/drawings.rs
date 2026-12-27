@@ -1,0 +1,332 @@
+//! The drawings of a document's charts and plots, as the backend made
+//! them, and which of them to show.
+//!
+//! What is drawn from a data file is drawn from one version of it (see
+//! [`crate::csv::Snapshot`]). When a file is read again the old drawings
+//! stay until every one from it is made anew, and then change together:
+//! two versions of a file never show side by side.
+
+use std::collections::HashMap;
+
+use rinc::Diagnostic;
+
+use crate::csv;
+
+/// How many drawings are kept before those of charts no longer in the
+/// document (edited since) are let go.
+const MOST: usize = 64;
+/// How many bytes the drawings may take, the newest of each chart: one
+/// past it isn't kept, and its chart shows as written.
+const BUDGET: usize = 64 * 1024 * 1024;
+
+/// What draws a chart or a plot: the bytes of its request, and by
+/// [`csv::name`] the data file a chart draws from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Need {
+    pub request: Vec<u8>,
+    file: Option<String>,
+}
+
+impl Need {
+    pub fn new(request: Vec<u8>, path: Option<&str>) -> Need {
+        Need { request, file: path.map(csv::name) }
+    }
+}
+
+/// What the backend made of a request.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drawing {
+    /// `None` when there is nothing to show but the source.
+    pub svg: Option<String>,
+    /// What is wrong with it, at places in its source.
+    pub wrong: Vec<Diagnostic>,
+}
+
+/// One request's drawings.
+#[derive(Debug, Default)]
+struct Entry {
+    /// The version last asked for, and whether its drawing is on its way.
+    version: u64,
+    pending: bool,
+    /// By version: the one shown, and the newest.
+    made: Vec<(u64, Drawing)>,
+}
+
+impl Entry {
+    fn made(&self, version: u64) -> Option<&Drawing> {
+        self.made.iter().find(|(v, _)| *v == version).map(|(_, d)| d)
+    }
+
+    /// How many bytes its newest drawing takes.
+    fn bytes(&self) -> usize {
+        self.made.last().and_then(|(_, d)| d.svg.as_ref()).map_or(0, String::len)
+    }
+}
+
+/// The version of what reads no file.
+const PLOT: u64 = 0;
+
+#[derive(Debug, Default)]
+pub struct Drawings {
+    entries: HashMap<Vec<u8>, Entry>,
+    /// The version of each data file the backend holds, by its name.
+    held: HashMap<String, u64>,
+    /// The version of each the document shows.
+    shown: HashMap<String, u64>,
+}
+
+impl Drawings {
+    /// The backend now holds these versions of the data files, by path,
+    /// and no others.
+    pub fn hold(&mut self, versions: impl IntoIterator<Item = (String, u64)>) {
+        self.held = versions.into_iter().map(|(path, version)| (csv::name(&path), version)).collect();
+    }
+
+    /// Whether `need` was ever asked for.
+    pub fn knows(&self, need: &Need) -> bool {
+        self.entries.contains_key(&need.request)
+    }
+
+    /// The version to ask the backend for `need` at, unless it was asked
+    /// for already, or its file hasn't been read.
+    pub fn to_ask(&self, need: &Need) -> Option<u64> {
+        let version = match &need.file {
+            Some(file) => *self.held.get(file)?,
+            None => PLOT,
+        };
+        self.entries.get(&need.request).is_none_or(|e| e.version != version).then_some(version)
+    }
+
+    /// Notes that `need` was asked for at `version`. `current` is what the
+    /// document holds, looked at when old drawings must go.
+    pub fn asked(&mut self, need: &Need, version: u64, current: &[Need]) {
+        if !self.knows(need) && self.entries.len() >= MOST {
+            self.let_go(current);
+        }
+        let entry = self.entries.entry(need.request.clone()).or_default();
+        (entry.version, entry.pending) = (version, true);
+    }
+
+    /// Takes the answer to `request` at `version`; `None` if the backend no
+    /// longer holds that version, and a newer one is on its way. An answer
+    /// no longer waited for is dropped. [`Self::settle`] says what shows.
+    pub fn answer(&mut self, request: &[u8], version: u64, drawing: Option<Drawing>, current: &[Need]) {
+        if !self.entries.get(request).is_some_and(|e| e.pending && e.version == version) {
+            return;
+        }
+        let bytes = drawing.as_ref().and_then(|d| d.svg.as_ref()).map_or(0, String::len);
+        if bytes > self.room(request) {
+            self.let_go(current);
+        }
+        let fits = bytes <= self.room(request);
+        let Some(entry) = self.entries.get_mut(request) else { return };
+        entry.pending = false;
+        if let Some(mut drawing) = drawing {
+            drawing.svg = drawing.svg.filter(|_| fits);
+            entry.made.retain(|(v, _)| *v != version);
+            entry.made.push((version, drawing));
+        }
+    }
+
+    /// Shows a file's version once everything `current`, the document,
+    /// draws from it is made: whether anything else shows now.
+    pub fn settle(&mut self, current: &[Need]) -> bool {
+        let mut waiting: Vec<&str> = Vec::new();
+        for need in current {
+            if let (Some(file), Some(entry)) = (&need.file, self.entries.get(&need.request))
+                && self.held.get(file).is_some_and(|v| entry.made(*v).is_none())
+            {
+                waiting.push(file);
+            }
+        }
+        let mut changed = false;
+        for (file, version) in &self.held {
+            if self.shown.get(file) != Some(version) && !waiting.contains(&file.as_str()) {
+                self.shown.insert(file.clone(), *version);
+                changed = true;
+            }
+        }
+        if changed {
+            for need in current {
+                let shown = self.version_shown(need);
+                if let Some(entry) = self.entries.get_mut(&need.request) {
+                    let newest = entry.version;
+                    entry.made.retain(|(v, _)| *v == newest || Some(*v) == shown);
+                }
+            }
+        }
+        changed
+    }
+
+    /// What to show of `need`.
+    pub fn shown(&self, need: &Need) -> Option<&Drawing> {
+        self.entries.get(&need.request)?.made(self.version_shown(need)?)
+    }
+
+    /// Whether something is wrong with a drawing `current` shows.
+    pub fn any_wrong(&self, current: &[Need]) -> bool {
+        current.iter().filter_map(|n| self.shown(n)).any(|d| !d.wrong.is_empty())
+    }
+
+    fn version_shown(&self, need: &Need) -> Option<u64> {
+        need.file.as_ref().map_or(Some(PLOT), |file| self.shown.get(file).copied())
+    }
+
+    /// Lets go the drawings of what isn't in `current`, but for those on
+    /// their way.
+    fn let_go(&mut self, current: &[Need]) {
+        let current: std::collections::HashSet<&[u8]> = current.iter().map(|n| n.request.as_slice()).collect();
+        self.entries.retain(|request, e| e.pending || current.contains(request.as_slice()));
+    }
+
+    /// How many bytes `request`'s drawing may take beside the others'.
+    fn room(&self, request: &[u8]) -> usize {
+        let others = self.entries.iter().filter(|(r, _)| r.as_slice() != request);
+        BUDGET.saturating_sub(others.map(|(_, e)| e.bytes()).sum())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chart(name: &str, path: &str) -> Need {
+        Need::new(name.as_bytes().to_vec(), Some(path))
+    }
+
+    fn drawn(svg: &str) -> Option<Drawing> {
+        Some(Drawing { svg: Some(svg.to_owned()), wrong: Vec::new() })
+    }
+
+    /// Holds `versions` and asks for what `document` needs anew.
+    fn hold(d: &mut Drawings, versions: &[(&str, u64)], document: &[Need]) {
+        d.hold(versions.iter().map(|(p, v)| ((*p).to_owned(), *v)));
+        ask(d, document);
+    }
+
+    fn ask(d: &mut Drawings, document: &[Need]) {
+        for need in document {
+            if let Some(v) = d.to_ask(need) {
+                d.asked(need, v, document);
+            }
+        }
+    }
+
+    fn answer(d: &mut Drawings, need: &Need, version: u64, svg: &str, document: &[Need]) -> bool {
+        d.answer(&need.request, version, drawn(svg), document);
+        d.settle(document)
+    }
+
+    fn svg<'d>(d: &'d Drawings, need: &Need) -> Option<&'d str> {
+        d.shown(need)?.svg.as_deref()
+    }
+
+    #[test]
+    fn whats_drawn_from_a_file_changes_together() {
+        let mut d = Drawings::default();
+        let doc = [chart("bars", "s.csv"), chart("points", "./s.csv"), chart("other", "t.csv")];
+        ask(&mut d, &doc);
+        assert!(!d.knows(&doc[0]), "its file hasn't been read");
+        hold(&mut d, &[("s.csv", 1), ("t.csv", 1)], &doc);
+        assert!(!answer(&mut d, &doc[0], 1, "bars 1", &doc), "the points are on their way");
+        assert!(answer(&mut d, &doc[1], 1, "points 1", &doc));
+        answer(&mut d, &doc[2], 1, "other 1", &doc);
+        // Read again: `t.csv` is kept, and drawn from no more.
+        hold(&mut d, &[("s.csv", 2), ("t.csv", 1)], &doc);
+        assert_eq!(d.to_ask(&doc[2]), None);
+        assert!(!answer(&mut d, &doc[1], 2, "points 2", &doc));
+        assert_eq!([svg(&d, &doc[0]), svg(&d, &doc[1])], [Some("bars 1"), Some("points 1")]);
+        assert!(answer(&mut d, &doc[0], 2, "bars 2", &doc));
+        assert_eq!([svg(&d, &doc[0]), svg(&d, &doc[1])], [Some("bars 2"), Some("points 2")]);
+        assert_eq!(svg(&d, &doc[2]), Some("other 1"));
+        assert!(d.entries.values().all(|e| e.made.len() == 1), "the old ones are let go");
+    }
+
+    #[test]
+    fn a_chart_taken_out_isnt_waited_for() {
+        let mut d = Drawings::default();
+        let doc = [chart("a", "s.csv"), chart("b", "s.csv")];
+        hold(&mut d, &[("s.csv", 1)], &doc);
+        assert!(!answer(&mut d, &doc[0], 1, "a", &doc));
+        assert!(d.settle(&doc[..1]));
+        assert_eq!(svg(&d, &doc[0]), Some("a"));
+    }
+
+    #[test]
+    fn a_chart_put_back_shows_no_version_older_than_the_others() {
+        let mut d = Drawings::default();
+        let doc = [chart("a", "s.csv"), chart("b", "s.csv")];
+        hold(&mut d, &[("s.csv", 1)], &doc);
+        for need in &doc {
+            answer(&mut d, need, 1, "1", &doc);
+        }
+        // Read again while `b` is out of the document.
+        hold(&mut d, &[("s.csv", 2)], &doc[..1]);
+        answer(&mut d, &doc[0], 2, "2", &doc[..1]);
+        d.settle(&doc);
+        assert_eq!([svg(&d, &doc[0]), svg(&d, &doc[1])], [Some("2"), None]);
+        ask(&mut d, &doc);
+        // Drawn at the version already shown, it shows at once.
+        d.answer(&doc[1].request, 2, drawn("b 2"), &doc);
+        assert_eq!(svg(&d, &doc[1]), Some("b 2"));
+    }
+
+    #[test]
+    fn late_and_refused_answers_change_nothing() {
+        let mut d = Drawings::default();
+        let doc = [chart("a", "s.csv")];
+        hold(&mut d, &[("s.csv", 1)], &doc);
+        answer(&mut d, &doc[0], 1, "1", &doc);
+        hold(&mut d, &[("s.csv", 2)], &doc);
+        d.answer(&doc[0].request, 2, None, &doc);
+        assert!(!d.settle(&doc), "version 2 is no longer held");
+        hold(&mut d, &[("s.csv", 3)], &doc);
+        assert!(!answer(&mut d, &doc[0], 2, "late", &doc));
+        assert_eq!(svg(&d, &doc[0]), Some("1"));
+        assert!(answer(&mut d, &doc[0], 3, "3", &doc));
+        assert_eq!(svg(&d, &doc[0]), Some("3"));
+    }
+
+    #[test]
+    fn a_plot_reads_no_file_and_is_asked_for_once() {
+        let mut d = Drawings::default();
+        let plot = [Need::new(b"plot".to_vec(), None)];
+        ask(&mut d, &plot);
+        d.answer(&plot[0].request, 0, drawn("plot"), &plot);
+        assert_eq!(svg(&d, &plot[0]), Some("plot"));
+        hold(&mut d, &[("s.csv", 9)], &plot);
+        assert_eq!(d.to_ask(&plot[0]), None);
+    }
+
+    #[test]
+    fn whats_wrong_shows_with_its_version() {
+        let mut d = Drawings::default();
+        let doc = [chart("a", "s.csv"), chart("b", "s.csv")];
+        hold(&mut d, &[("s.csv", 1)], &doc);
+        let wrong = Drawing { svg: None, wrong: vec![Diagnostic::error(0..6, "no column")] };
+        d.answer(&doc[0].request, 1, Some(wrong.clone()), &doc);
+        assert_eq!(d.shown(&doc[0]), None);
+        answer(&mut d, &doc[1], 1, "b", &doc);
+        assert_eq!(d.shown(&doc[0]), Some(&wrong));
+    }
+
+    #[test]
+    fn drawings_past_the_budget_arent_kept_and_old_ones_go_first() {
+        let mut d = Drawings::default();
+        let large = "x".repeat(BUDGET / 2 + 1);
+        let doc = [chart("a", "s.csv"), chart("b", "s.csv")];
+        for version in [1, 2] {
+            hold(&mut d, &[("s.csv", version)], &doc);
+            answer(&mut d, &doc[0], version, &large, &doc);
+            assert!(answer(&mut d, &doc[1], version, &large, &doc));
+            // One already shown doesn't count against its own next version.
+            assert!(svg(&d, &doc[0]).is_some() && svg(&d, &doc[1]).is_none());
+        }
+        // `a` was edited into `c`: its drawing makes room.
+        let doc = [chart("c", "s.csv")];
+        ask(&mut d, &doc);
+        answer(&mut d, &doc[0], 2, &large, &doc);
+        assert!(svg(&d, &doc[0]).is_some());
+        assert_eq!(d.entries.len(), 1);
+    }
+}

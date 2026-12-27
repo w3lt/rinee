@@ -101,7 +101,6 @@ impl Snapshots {
 
     /// The file `path` as `window` holds it for `page`, in `context`, if
     /// it is that `version`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "charts are drawn from it in the next commit"))]
     pub fn get(
         &self,
         window: &str,

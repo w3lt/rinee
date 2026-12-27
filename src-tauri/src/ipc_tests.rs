@@ -212,28 +212,39 @@ fn render_math_takes_only_a_valid_request() {
 }
 
 #[test]
-fn charts_are_drawn_from_their_file_beside_the_document() {
+fn charts_are_drawn_from_the_version_of_their_file_the_window_holds() {
+    use rinee_core::export::{ChartRequest, DataRequest, DrawRequest};
     let (_app, w) = app();
     let dir = temp_dir("charts");
-    std::fs::write(dir.join("s.csv"), "m,v\nJan,3\nFeb,5\n").unwrap();
-    let doc = dir.join("doc.rin").to_string_lossy().into_owned();
-    let request = |source: &str, doc: Option<&str>| {
-        let r = rinee_core::export::ChartRequest {
-            context: ResourceContext::new(doc.map(str::to_owned)),
-            font: None,
-            paper: rinee_core::pdf::Paper::A4,
-            em: 11.0,
-            source: source.to_owned(),
-        };
-        call_bytes(&w, "render_chart", r.encode()).unwrap()
+    std::fs::write(dir.join("s.csv"), "m,v\n1,3\n2,5\n").unwrap();
+    let context = ResourceContext::new(Some(dir.join("doc.rin").to_string_lossy().into_owned()));
+    let page = call(&w, "open_data", json!({})).unwrap().as_u64().unwrap();
+    let read = |number: u64| {
+        let paths = vec!["s.csv".to_owned(), "gone.csv".to_owned()];
+        let r = DataRequest { page, number, generation: number, context: context.clone(), paths };
+        call_bytes(&w, "read_data_files", r.encode()).unwrap()
+    };
+    let draw = |source: &str, context: &ResourceContext, version: u64| {
+        let (font, source) = (None, source.to_owned());
+        let r = ChartRequest { context: context.clone(), font, paper: rinee_core::pdf::Paper::A4, em: 11.0, source };
+        call_bytes(&w, "render_chart", DrawRequest::encode(page, version, &r.encode())).unwrap()
     };
     let chart = "@chart(\"s.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n";
-    let drawn = request(chart, Some(&doc));
-    assert!(drawn["svg"].as_str().unwrap().starts_with("<svg "), "{drawn}");
-    assert_eq!(drawn["errors"], json!([]));
-    // A change to the file shows at the next request.
-    std::fs::write(dir.join("s.csv"), "m,w\nJan,3\n").unwrap();
-    let changed = request(chart, Some(&doc));
+    let points = chart.replace("bar", "scatter");
+    let pie = "@chart(\"s.csv\", category=\"m\")\n@pie(\"v\")\n@end(chart)\n";
+    assert_eq!(draw(chart, &context, 1), Value::Null, "not read yet");
+    read(1);
+    for source in [chart, &points, pie] {
+        let drawn = draw(source, &context, 1);
+        assert!(drawn["svg"].as_str().unwrap().starts_with("<svg "), "{drawn}");
+        assert_eq!(drawn["errors"], json!([]));
+    }
+    // A change to the file shows once it is read again, not before.
+    std::fs::write(dir.join("s.csv"), "m,w\n1,3\n").unwrap();
+    assert!(draw(chart, &context, 1)["svg"].is_string());
+    read(2);
+    assert_eq!(draw(chart, &context, 1), Value::Null, "version 1 is held no more");
+    let changed = draw(chart, &context, 2);
     assert_eq!(changed["svg"], Value::Null);
     // At the column's string in the source.
     let at = chart.find("\"v\"").unwrap();
@@ -241,8 +252,10 @@ fn charts_are_drawn_from_their_file_beside_the_document() {
         changed["errors"],
         json!([{ "start": at, "end": at + 3, "message": "`s.csv` has no column `v`", "help": "its header names `m`, `w`" }])
     );
-    let unsaved = request(chart, None);
-    assert_eq!(unsaved["errors"][0]["message"], "can't read the file `s.csv`");
+    let gone = draw(&chart.replace("s.csv", "gone.csv"), &context, 2);
+    assert_eq!(gone["errors"][0]["message"], "can't read the file `gone.csv`");
+    // Another document's request draws nothing from this one's files.
+    assert_eq!(draw(chart, &ResourceContext::new(None), 2), Value::Null);
     assert!(call_bytes(&w, "render_chart", vec![0; 3]).unwrap_err().to_string().contains("malformed"));
     std::fs::remove_dir_all(dir).ok();
 }

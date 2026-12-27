@@ -11,7 +11,9 @@ use rinc::Diagnostic;
 use rinc::ast::{Axis, Chart, Quoted, Series, SeriesKind};
 use rinpdf::doc as pdf;
 
-use crate::csv::{self, NoColumn, NotANumber, Snapshot, Table, Unread, thousands};
+use std::sync::Arc;
+
+use crate::csv::{self, NoColumn, NotANumber, Snapshot, Source, Table, Unread, thousands};
 
 /// The most series a chart draws.
 pub const MAX_SERIES: usize = 16;
@@ -130,37 +132,39 @@ pub(crate) fn category_has(chart: &Chart, data: &Snapshot, c: char) -> bool {
     table.column(&axis.column().value).is_ok_and(|x| (0..table.rows()).any(|row| table.cell(row, x).contains(c)))
 }
 
+/// An SVG and what to warn of; or what keeps it from being drawn.
+pub type Drawn = Result<(String, Vec<Diagnostic>), Vec<Diagnostic>>;
+
 /// The chart or plot `request` holds drawn as SVG, as the PDF draws it, a
-/// chart from the file `res` provides, its text in `font` (the front
+/// chart from its file as `held` has it, its text in `font` (the front
 /// matter's), with a plot's sampling warnings; or what is wrong with a
-/// chart's file, at places in the request's source. A source that isn't a
+/// chart's file, at places in the request's source. `None` if `held`
+/// hasn't the file. A source that isn't a
 /// chart or plot without errors of its own has nothing to draw and nothing
 /// more to say: the document's check says what is wrong with it.
 pub fn svg(
     request: &crate::export::ChartRequest,
-    res: &dyn crate::pdf::PdfResources,
+    held: impl FnOnce(&str) -> Option<Arc<Source>>,
     font: Option<&pdf::Family>,
-) -> Result<(String, Vec<Diagnostic>), Vec<Diagnostic>> {
+) -> Option<Drawn> {
     use rinc::ast::{Block, BlockKind};
     let analysis = rinc::analyze(request.source.as_str());
-    let (lowered, warnings) = match &analysis.document().blocks[..] {
+    let lowered = match &analysis.document().blocks[..] {
         [Block { kind: BlockKind::Chart(chart), .. }] => {
             if !crate::diagnostics::chart_is_readable(&chart.path) {
-                return Err(Vec::new());
+                return Some(Err(Vec::new()));
             }
-            let read = |path: &str, most| res.data(path, most);
-            let snapshot = Snapshot::read([chart.path.as_str()], &Snapshot::default(), 0, read, || true);
-            let snapshot = snapshot.unwrap_or_default();
-            let source = snapshot.get(&chart.path).ok_or_else(Vec::new)?;
-            (lower(chart, &source.table, request.em)?, Vec::new())
+            lower(chart, &held(&chart.path)?.table, request.em).map(|chart| (chart, Vec::new()))
         }
-        [Block { kind: BlockKind::Plot(plot), .. }] => crate::plots::lower(plot, request.em).ok_or_else(Vec::new)?,
-        _ => return Err(Vec::new()),
+        [Block { kind: BlockKind::Plot(plot), .. }] => crate::plots::lower(plot, request.em).ok_or_else(Vec::new),
+        _ => Err(Vec::new()),
     };
     let opener = request.source.find('(').unwrap_or(0);
-    let svg = rinpdf::chart_svg(&lowered, request.paper, Some(request.em), font)
-        .map_err(|e| vec![Diagnostic::error(0..opener, e.to_string())])?;
-    Ok((svg, warnings))
+    Some(lowered.and_then(|(chart, warnings)| {
+        rinpdf::chart_svg(&chart, request.paper, Some(request.em), font)
+            .map(|svg| (svg, warnings))
+            .map_err(|e| vec![Diagnostic::error(0..opener, e.to_string())])
+    }))
 }
 
 /// A chart's file, read.
@@ -480,15 +484,10 @@ mod tests {
     #[test]
     fn a_chart_request_is_drawn_from_its_file() {
         use crate::export::ChartRequest;
-        struct Sales;
-        impl crate::pdf::PdfResources for Sales {
-            fn data(&self, path: &str, _: usize) -> Result<Vec<u8>, Unread> {
-                match path {
-                    "s.csv" => Ok(SALES.as_bytes().to_vec()),
-                    _ => Err(Unread::Missing),
-                }
-            }
-        }
+        let open = |path: &str, _| if path == "s.csv" { Ok(SALES.into()) } else { Err(Unread::Missing) };
+        let read = Snapshot::read(["s.csv", "t.csv"], &Snapshot::default(), 1, open, || true).unwrap();
+        let svg =
+            |request: &ChartRequest| svg(request, |path| read.get(path).cloned(), None).expect("its file is held");
         let request = |source: &str| ChartRequest {
             context: crate::session::ResourceContext::new(None),
             font: None,
@@ -497,11 +496,11 @@ mod tests {
             source: source.to_owned(),
         };
         let chart = "@chart(\"s.csv\", x=\"month\", caption=@format(See @ref(fig-x).)) {#fig-s}\n@bar(\"revenue\")\n@end(chart)\n";
-        let (drawn, warnings) = svg(&request(chart), &Sales, None).unwrap();
+        let (drawn, warnings) = svg(&request(chart)).unwrap();
         assert!(warnings.is_empty());
         assert!(drawn.starts_with("<svg ") && drawn.contains("fill=\"#2a7fe0\""), "{drawn}");
         let gone = "@chart(\"t.csv\", x=\"month\")\n@bar(\"revenue\")\n@end(chart)\n";
-        let errors = svg(&request(gone), &Sales, None).unwrap_err();
+        let errors = svg(&request(gone)).unwrap_err();
         assert_eq!(
             errors.iter().map(|d| (&gone[d.span.clone()], d.message.as_str())).collect::<Vec<_>>(),
             [("\"t.csv\"", "can't read the file `t.csv`")]
@@ -512,16 +511,19 @@ mod tests {
             "@chart(\"s.csv\")\n@bar(\"revenue\")\n@end(chart)\n",
             "@chart(\"../s.csv\", x=\"month\")\n@bar(\"revenue\")\n@end(chart)\n",
         ] {
-            assert_eq!(svg(&request(source), &Sales, None), Err(Vec::new()), "{source}");
+            assert_eq!(svg(&request(source)), Err(Vec::new()), "{source}");
         }
+        // A file that isn't held says nothing: another version is coming.
+        let other = "@chart(\"u.csv\", x=\"month\")\n@bar(\"revenue\")\n@end(chart)\n";
+        assert_eq!(super::svg(&request(other), |path| read.get(path).cloned(), None), None);
         // A plot reads no file, and says what sampling found.
         let plot = "@plot(xmin=-1, xmax=1)\nf(x) = x\ng(x) = @ln(-1 - x^2)\n@end(plot)\n";
-        let (drawn, warnings) = svg(&request(plot), &Sales, None).unwrap();
+        let (drawn, warnings) = svg(&request(plot)).unwrap();
         assert!(drawn.starts_with("<svg ") && drawn.contains("stroke=\"#2a7fe0\""), "{drawn}");
         let said: Vec<_> = warnings.iter().map(|d| (&plot[d.span.clone()], d.message.as_str())).collect();
         assert_eq!(said, [("g", "no sampled x between -1 and 1 gives `g` a real value")]);
         let wrong = "@plot(xmin=-1, xmax=1)\nf(x) = y\n@end(plot)\n";
-        assert_eq!(svg(&request(wrong), &Sales, None), Err(Vec::new()));
+        assert_eq!(svg(&request(wrong)), Err(Vec::new()));
     }
 
     #[test]

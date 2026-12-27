@@ -7,8 +7,9 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
 
+use rinee_core::drawings::{Drawing, Drawings, Need};
 use rinee_core::edit::{self, PathKind};
-use rinee_core::export::{ChartRequest, FormulaRequest};
+use rinee_core::export::{ChartRequest, DataRequest, DrawRequest, FormulaRequest};
 use rinee_core::find::{self, FindOptions};
 use rinee_core::html::{self, RefTarget, Resources, ViewBlock};
 use rinee_core::interact::clicks::{Clicks, Press};
@@ -134,29 +135,32 @@ const MATH_CACHE_LIMIT: usize = 2000;
 /// document of long formulas would otherwise take gigabytes.
 const MATH_SVG_BUDGET: usize = 64 * 1024 * 1024;
 
-/// How many charts' drawings the editor keeps before it lets go those of
-/// charts no longer in the document (edited since).
-const CHART_CACHE_LIMIT: usize = 64;
-/// How many bytes of charts' drawings the editor keeps at most: a chart
-/// past it shows as written, as a formula past [`MATH_SVG_BUDGET`] does.
-const CHART_SVG_BUDGET: usize = 64 * 1024 * 1024;
-
-/// A chart, as last asked of the backend by its request's bytes: at
-/// which generation of the data files, and what came back.
-#[derive(Clone, Debug, Default)]
-struct ChartEntry {
+/// Reading the document's data files, which the backend does and holds for
+/// this load of the page. One reading is on its way at a time: what
+/// changed meanwhile is asked for after it.
+#[derive(Debug, Default)]
+struct DataFiles {
+    /// The page's number, from the backend.
+    page: Option<u64>,
+    opening: bool,
+    /// How fresh the files must be: raised when they may have changed.
     generation: u64,
-    /// Whether its drawing for that generation is on its way.
-    pending: bool,
-    /// Which asking that drawing answers: an answer to an earlier one,
-    /// asked again since, is dropped.
-    asked: u64,
-    /// The drawing last made: shown until the next comes, so a chart
-    /// drawn again keeps its place.
-    svg: Option<String>,
-    /// What is wrong with its file, at places in its source: said, as its
-    /// drawing is shown, until the next comes.
-    wrong: Vec<rinee_core::Diagnostic>,
+    /// How many readings were asked for, and what the last was of.
+    number: u64,
+    asked: Option<DataWanted>,
+    /// Whether the last one is on its way.
+    reading: bool,
+    /// Why the last one failed, said of every chart.
+    failed: Option<String>,
+}
+
+/// Which files to read, how fresh, and beside which document (the id of
+/// its resource context).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DataWanted {
+    context: u64,
+    generation: u64,
+    paths: Vec<String>,
 }
 
 /// How many bytes of typeset formulas `math` holds.
@@ -239,13 +243,9 @@ pub struct Editor {
     /// them be let go again.
     math_freed: Option<rinee_core::session::Version>,
     images: HashMap<ImageKey, Res<html::Image>>,
-    /// Charts drawn, by the request that draws them.
-    charts: HashMap<Vec<u8>, ChartEntry>,
-    /// The generation of the data files charts read: a chart of an older
-    /// one is drawn again, the file read afresh.
-    data_generation: u64,
-    /// How many times a chart's drawing was asked for.
-    chart_asks: u64,
+    /// The charts and plots drawn.
+    drawings: Drawings,
+    data: DataFiles,
     /// The generations of the data rendered pieces read (its `context` is
     /// set when a piece is keyed).
     inputs: Inputs,
@@ -316,9 +316,8 @@ impl Editor {
                 math_freed: None,
                 inputs: Inputs::default(),
                 images: HashMap::new(),
-                charts: HashMap::new(),
-                data_generation: 0,
-                chart_asks: 0,
+                drawings: Drawings::default(),
+                data: DataFiles::default(),
                 piece_cache: HashMap::new(),
                 section: Default::default(),
                 selected_words: Default::default(),
@@ -400,15 +399,20 @@ impl Editor {
                     out.push(rinee_core::Diagnostic::error(b.span.clone(), why.clone()));
                 }
             }
-            // As its file last read: while it is read again, as its old
-            // drawing is shown. A plot's, as it was last sampled.
+            // As the file it is drawn from was read; a plot's, as it was
+            // sampled.
             BlockKind::Chart(_) | BlockKind::Plot(_) => {
-                let request = page.request(&st.text()[b.span.clone()]);
-                if let Some(e) = self.charts.get(&request) {
-                    out.extend(e.wrong.iter().map(|d| {
+                let Some(need) = page.need(st.text(), b) else { return };
+                if let Some(drawing) = self.drawings.shown(&need) {
+                    out.extend(drawing.wrong.iter().map(|d| {
                         let span = b.span.start + d.span.start..b.span.start + d.span.end;
                         rinee_core::Diagnostic { span, ..d.clone() }
                     }));
+                }
+                if let (BlockKind::Chart(c), Some(why)) = (&b.kind, &self.data.failed)
+                    && rinee_core::diagnostics::chart_is_readable(&c.path)
+                {
+                    out.push(rinee_core::Diagnostic::error(c.path_span.clone(), why.clone()));
                 }
             }
             _ => {}
@@ -511,30 +515,18 @@ impl Editor {
         let id = self.session.resources().id();
         self.images.retain(|k, _| k.0 == id);
         self.math.retain(|k, _| k.3 == id);
-        // Each is of the context it was asked in.
-        self.charts.clear();
+        // Each is of the context it was asked in, and so is a reading on
+        // its way: its answer isn't waited for.
+        self.drawings = Drawings::default();
+        (self.data.reading, self.data.failed) = (false, None);
     }
 
-    /// The data files charts read may have changed (the window is back in
-    /// front): the charts shown are drawn again, from the files as they
-    /// are, each kept on screen until its new drawing comes. Plots read no
-    /// file, and stay as drawn.
+    /// The data files charts are drawn from may have changed (the window is
+    /// back in front): they are read again, and the charts drawn anew, each
+    /// kept on screen until then.
     pub fn revisit_data(&mut self) {
-        if self.charts.is_empty() {
-            return;
-        }
-        self.data_generation += 1;
-        // A plot's drawing stands, or the one on its way.
-        let plots = self.requests(|k| matches!(k, BlockKind::Plot(_)));
-        for (_, e) in self.charts.iter_mut().filter(|(k, _)| plots.contains(*k)) {
-            e.generation = self.data_generation;
-        }
-        // Those whose files were found wrong show their source, not asking
-        // to be drawn: every chart asked for before is asked for again.
-        let current = self.requests(|k| matches!(k, BlockKind::Chart(_)));
-        let known = current.into_iter().filter(|r| self.charts.contains_key(r)).collect();
-        self.fetch_charts(known);
-        self.refresh();
+        self.data.generation += 1;
+        self.read_data();
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -1058,6 +1050,11 @@ impl Editor {
     /// Re-renders the view; returns whether DOM nodes were replaced (which
     /// invalidates the DOM selection).
     fn render(&mut self) -> bool {
+        // Before what is wrong is collected, which is of what shows. A chart
+        // taken out may be the last its file's others waited for.
+        if self.drawings.settle(&self.needs()) {
+            self.inputs.arrived += 1;
+        }
         let st = self.state();
         let presentation = st.snapshot().presentation();
         let errors: Vec<rinee_core::Diagnostic> =
@@ -1073,8 +1070,7 @@ impl Editor {
             bibliography: &presentation.bibliography,
             missing_math: Default::default(),
             missing_images: Default::default(),
-            charts: &self.charts,
-            data_generation: self.data_generation,
+            drawings: &self.drawings,
             chart_page: ChartPage::of(st.snapshot(), self.resources()),
             missing_charts: Default::default(),
             semantics: st.analysis().semantics(),
@@ -1128,6 +1124,7 @@ impl Editor {
         let _ = self.root.toggle_attribute_with_force("data-empty", st.text().is_empty());
         self.fetch(missing_math, missing_images);
         self.fetch_charts(missing_charts);
+        self.read_data();
         self.paint_search();
         changed
     }
@@ -1281,30 +1278,102 @@ impl Editor {
         }
     }
 
-    /// Asks the backend to draw `charts`, each a request's bytes, from
-    /// their files as they are now, unless already asked at this
-    /// generation of the data.
-    fn fetch_charts(&mut self, charts: Vec<Vec<u8>>) {
-        if !tauri::available() {
+    /// Asks the backend to read the data files the document draws from, if
+    /// they aren't as last asked for: other files, or fresher, or beside
+    /// another document. Waits for a reading on its way.
+    fn read_data(&mut self) {
+        if !tauri::available() || self.data.opening || self.data.reading {
             return;
         }
-        let generation = self.data_generation;
-        for request in charts {
-            if self.charts.get(&request).is_some_and(|e| e.generation == generation) {
-                continue;
-            }
-            self.chart_asks += 1;
-            let asked = self.chart_asks;
-            match self.charts.get_mut(&request) {
-                Some(e) => (e.generation, e.pending, e.asked) = (generation, true, asked),
-                None => {
-                    if self.charts.len() >= CHART_CACHE_LIMIT {
-                        self.let_go_old_charts();
-                    }
-                    let e = ChartEntry { generation, pending: true, asked, ..Default::default() };
-                    self.charts.insert(request.clone(), e);
+        let context = self.resources();
+        let paths = rinee_core::csv::paths(self.state().analysis().document());
+        let wanted = DataWanted { context: context.id(), generation: self.data.generation, paths };
+        let nothing = |w: &DataWanted| w.paths.is_empty();
+        if self.data.asked.as_ref().map_or(self.data.page.is_some() && nothing(&wanted), |asked| {
+            *asked == wanted || nothing(asked) && nothing(&wanted)
+        }) {
+            return;
+        }
+        let me = self.me.clone();
+        let Some(page) = self.data.page else {
+            self.data.opening = true;
+            wasm_bindgen_futures::spawn_local(async move {
+                let page = tauri::invoke("open_data", &()).await;
+                let Some(ed) = me.upgrade() else { return };
+                let mut ed = ed.borrow_mut();
+                ed.data.opening = false;
+                match page {
+                    Ok(page) => ed.data.page = Some(page),
+                    // Tried again when the files wanted change.
+                    Err(why) => ed.data_failed(wanted, why),
                 }
+                ed.read_data();
+            });
+            return;
+        };
+        self.data.number += 1;
+        let number = self.data.number;
+        let request = DataRequest { page, number, generation: wanted.generation, context, paths: wanted.paths.clone() };
+        self.data.reading = true;
+        self.data.asked = Some(wanted.clone());
+        wasm_bindgen_futures::spawn_local(async move {
+            let read: Result<Option<Vec<u64>>, String> =
+                tauri::invoke_bytes("read_data_files", &request.encode()).await;
+            let Some(ed) = me.upgrade() else { return };
+            let mut ed = ed.borrow_mut();
+            // Another document's.
+            if ed.data.number != number || ed.session.resources().id() != wanted.context {
+                return;
             }
+            ed.data.reading = false;
+            match read {
+                Ok(Some(versions)) => {
+                    let was_failed = ed.data.failed.take().is_some();
+                    ed.drawings.hold(wanted.paths.into_iter().zip(versions));
+                    // Those whose files were found wrong show their source,
+                    // not asking to be drawn: every chart asked for before
+                    // is asked for again.
+                    let known = ed.needs().into_iter().filter(|n| ed.drawings.knows(n)).collect();
+                    ed.fetch_charts(known);
+                    ed.refresh();
+                    if was_failed {
+                        ed.notify();
+                    }
+                }
+                // Not the page's latest, which it is: the backend no longer
+                // knows the page.
+                Ok(None) => {
+                    ed.data.page = None;
+                    ed.data_failed(wanted, "the document's data files couldn't be read".to_owned());
+                }
+                Err(why) => ed.data_failed(wanted, why),
+            }
+            // What changed meanwhile.
+            ed.read_data();
+        });
+    }
+
+    /// Notes that `wanted` couldn't be read: said of the charts until the
+    /// next reading.
+    fn data_failed(&mut self, wanted: DataWanted, why: String) {
+        self.data.asked = Some(wanted);
+        self.data.failed = Some(why);
+        self.refresh();
+        self.notify();
+    }
+
+    /// Asks the backend to draw `charts` from the versions of their files
+    /// it holds, those not asked for already.
+    fn fetch_charts(&mut self, charts: Vec<Need>) {
+        if !tauri::available() || charts.is_empty() {
+            return;
+        }
+        let current = self.needs();
+        for need in charts {
+            let Some(version) = self.drawings.to_ask(&need) else { continue };
+            // Only a plot is drawn before the page has a number.
+            let page = self.data.page.unwrap_or_default();
+            self.drawings.asked(&need, version, &current);
             let me = self.me.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 /// What the backend says of a chart.
@@ -1322,15 +1391,13 @@ impl Editor {
                     message: String,
                     help: Option<String>,
                 }
-                let r: Result<Drawn, String> = tauri::invoke_bytes("render_chart", &request).await;
+                let request = DrawRequest::encode(page, version, &need.request);
+                let r: Result<Option<Drawn>, String> = tauri::invoke_bytes("render_chart", &request).await;
                 let Some(ed) = me.upgrade() else { return };
                 let mut ed = ed.borrow_mut();
-                // Not let go, nor asked again since.
-                if !ed.charts.get(&request).is_some_and(|e| e.asked == asked) {
-                    return;
-                }
-                let (mut svg, wrong) = match r {
-                    Ok(Drawn { svg, errors, warnings }) => {
+                let drawing = match r {
+                    Ok(None) => None,
+                    Ok(Some(Drawn { svg, errors, warnings })) => {
                         let said = |w: Wrong, error: bool| {
                             let d = match error {
                                 true => rinee_core::Diagnostic::error(w.start..w.end, w.message),
@@ -1342,25 +1409,24 @@ impl Editor {
                             }
                         };
                         let errors = errors.into_iter().map(|w| said(w, true));
-                        (svg, errors.chain(warnings.into_iter().map(|w| said(w, false))).collect())
+                        let wrong = errors.chain(warnings.into_iter().map(|w| said(w, false))).collect();
+                        Some(Drawing { svg, wrong })
                     }
                     // Said of the whole chart: its opener.
-                    Err(why) => (None, vec![rinee_core::Diagnostic::error(0.."@chart".len(), why)]),
+                    Err(why) => {
+                        let wrong = vec![rinee_core::Diagnostic::error(0.."@chart".len(), why)];
+                        Some(Drawing { svg: None, wrong })
+                    }
                 };
-                // Past the budget, once old drawings are let go, it shows
-                // as written until its files are read again; a plot, which
-                // reads none, until it changes, not sampled over and over.
-                if svg.as_ref().is_some_and(|svg| svg.len() > ed.chart_room(&request)) {
-                    ed.let_go_old_charts();
-                    svg = svg.filter(|svg| svg.len() <= ed.chart_room(&request));
-                }
-                let Some(e) = ed.charts.get_mut(&request) else { return };
-                e.pending = false;
-                let was_wrong = !e.wrong.is_empty();
-                (e.svg, e.wrong) = (svg, wrong);
-                let wrong = was_wrong || !e.wrong.is_empty();
+                // Past the budget it shows as written until its file is
+                // read again; a plot, which reads none, until it changes,
+                // not sampled over and over.
+                let current = ed.needs();
+                let was_wrong = ed.drawings.any_wrong(&current);
+                ed.drawings.answer(&need.request, version, drawing, &current);
+                // Rendering settles which version shows.
                 ed.refresh();
-                if wrong {
+                if was_wrong || ed.drawings.any_wrong(&current) {
                     // Errors to count again.
                     ed.notify();
                 }
@@ -1368,34 +1434,13 @@ impl Editor {
         }
     }
 
-    /// Lets go the drawings of charts no longer in the document, but for
-    /// those on their way.
-    fn let_go_old_charts(&mut self) {
-        let current = self.chart_requests();
-        self.charts.retain(|k, e| e.pending || current.contains(k));
-    }
-
-    /// How many bytes the drawing of the chart `request` may take, with
-    /// the other charts' drawings kept.
-    fn chart_room(&self, request: &[u8]) -> usize {
-        let others = self.charts.iter().filter(|(k, _)| k.as_slice() != request);
-        CHART_SVG_BUDGET.saturating_sub(others.filter_map(|(_, e)| e.svg.as_ref()).map(String::len).sum())
-    }
-
-    /// The requests drawing the charts the document holds now.
-    fn chart_requests(&self) -> std::collections::HashSet<Vec<u8>> {
-        self.requests(|k| matches!(k, BlockKind::Chart(_) | BlockKind::Plot(_)))
-    }
-
-    /// The requests drawing the blocks of the kinds `of` picks.
-    fn requests(&self, of: impl Fn(&BlockKind) -> bool) -> std::collections::HashSet<Vec<u8>> {
+    /// What draws the charts and plots the document holds now.
+    fn needs(&self) -> Vec<Need> {
         let st = self.state();
         let page = ChartPage::of(st.snapshot(), self.resources());
-        let mut out = std::collections::HashSet::new();
+        let mut out = Vec::new();
         rinee_core::rinc::ast::each_block(&st.analysis().document().blocks, &mut |b| {
-            if of(&b.kind) {
-                out.insert(page.request(&st.text()[b.span.clone()]));
-            }
+            out.extend(page.need(st.text(), b))
         });
         out
     }
@@ -2277,11 +2322,10 @@ struct Lookup<'a> {
     /// Formulas to typeset, each with what the backend is sent of it.
     missing_math: RefCell<Vec<(MathKey, Standalone)>>,
     missing_images: RefCell<Vec<ImageKey>>,
-    charts: &'a HashMap<Vec<u8>, ChartEntry>,
-    data_generation: u64,
+    drawings: &'a Drawings,
     chart_page: ChartPage,
-    /// Charts to draw: the requests' bytes.
-    missing_charts: RefCell<Vec<Vec<u8>>>,
+    /// Charts and plots to draw.
+    missing_charts: RefCell<Vec<Need>>,
 }
 
 /// What a chart is drawn on, besides its source: the resource context its
@@ -2298,11 +2342,28 @@ impl ChartPage {
         Self { context, font: math_font(snapshot), paper: paper(snapshot), em: em(snapshot) }
     }
 
-    /// The bytes of the request drawing the chart `source` holds.
-    fn request(&self, source: &str) -> Vec<u8> {
+    /// What draws the chart or plot `source` holds, a chart from the data
+    /// file `path`.
+    fn of_source(&self, source: &str, path: Option<&str>) -> Need {
         let ChartPage { context, font, paper, em } = self;
-        ChartRequest { context: context.clone(), font: font.clone(), paper: *paper, em: *em, source: source.to_owned() }
-            .encode()
+        let request = ChartRequest {
+            context: context.clone(),
+            font: font.clone(),
+            paper: *paper,
+            em: *em,
+            source: source.to_owned(),
+        };
+        Need::new(request.encode(), path)
+    }
+
+    /// What draws the block `b` of `text`, if it is a chart or a plot.
+    fn need(&self, text: &str, b: &rinee_core::rinc::ast::Block) -> Option<Need> {
+        let path = match &b.kind {
+            BlockKind::Chart(c) => Some(c.path.as_str()),
+            BlockKind::Plot(_) => None,
+            _ => return None,
+        };
+        Some(self.of_source(&text[b.span.clone()], path))
     }
 }
 
@@ -2364,16 +2425,13 @@ impl Resources for Lookup<'_> {
         within.find(|d| d.span.end <= span.end).map(ToString::to_string)
     }
 
-    /// A chart drawn as the PDF draws it, once the backend has: the
-    /// drawing last made, while it is drawn again from files that may have
-    /// changed.
-    fn chart(&self, source: &str) -> Option<String> {
-        let request = self.chart_page.request(source);
-        let entry = self.charts.get(&request);
-        if !entry.is_some_and(|e| e.generation == self.data_generation) {
-            self.missing_charts.borrow_mut().push(request);
-        }
-        entry?.svg.clone()
+    /// A chart drawn as the PDF draws it, once the backend has: from the
+    /// version of its file that everything from it shows.
+    fn chart(&self, source: &str, path: Option<&str>) -> Option<String> {
+        let need = self.chart_page.of_source(source, path);
+        let shown = self.drawings.shown(&need).and_then(|d| d.svg.clone());
+        self.missing_charts.borrow_mut().push(need);
+        shown
     }
 
     /// The document's own images, from the backend, and `data:` URLs as

@@ -6,6 +6,7 @@ pub mod cite;
 pub mod color;
 pub mod csv;
 pub mod diagnostics;
+pub mod drawings;
 pub mod edit;
 pub mod emoji;
 pub mod export;

@@ -77,6 +77,15 @@ pub struct DataRequest {
     pub paths: Vec<String>,
 }
 
+/// A chart request to draw now: from which version of its data file, for
+/// which load of the window's page. (A plot has neither.)
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawRequest {
+    pub page: u64,
+    pub version: u64,
+    pub chart: ChartRequest,
+}
+
 /// Bytes that aren't a request's envelope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Malformed;
@@ -163,6 +172,23 @@ impl ChartRequest {
         let em = f32::from_bits(u32::from_le_bytes(r.take(4)?.try_into().map_err(|_| Malformed)?));
         let source = String::from_utf8(r.0.to_vec()).map_err(|_| Malformed)?;
         Ok(ChartRequest { context, font, paper, em, source })
+    }
+}
+
+impl DrawRequest {
+    /// The bytes of the request to draw `chart`, a chart request's bytes.
+    pub fn encode(page: u64, version: u64, chart: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(chart.len() + 16);
+        put_u64(page, &mut out);
+        put_u64(version, &mut out);
+        out.extend_from_slice(chart);
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<DrawRequest, Malformed> {
+        let mut r = Reader(bytes);
+        let (page, version) = (r.u64()?, r.u64()?);
+        Ok(DrawRequest { page, version, chart: ChartRequest::decode(r.0)? })
     }
 }
 
@@ -316,6 +342,16 @@ mod tests {
         let mut text = chart().encode();
         text.push(0xFF);
         assert_eq!(ChartRequest::decode(&text), Err(Malformed), "not UTF-8");
+    }
+
+    #[test]
+    fn draw_requests_round_trip() {
+        let chart = chart();
+        let bytes = DrawRequest::encode(3, 9, &chart.encode());
+        assert_eq!(DrawRequest::decode(&bytes), Ok(DrawRequest { page: 3, version: 9, chart }));
+        for n in 0..16 {
+            assert_eq!(DrawRequest::decode(&bytes[..n]), Err(Malformed), "{n}");
+        }
     }
 
     #[test]

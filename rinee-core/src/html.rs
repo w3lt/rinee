@@ -47,9 +47,9 @@ pub trait Resources {
         None
     }
 
-    /// The chart whose block's source is `source`, drawn as SVG as the PDF
-    /// draws it, if available.
-    fn chart(&self, _source: &str) -> Option<String> {
+    /// The chart or plot whose block's source is `source`, drawn as SVG as
+    /// the PDF draws it, if available; a chart from the data file `path`.
+    fn chart(&self, _source: &str, _path: Option<&str>) -> Option<String> {
         None
     }
 
@@ -408,7 +408,8 @@ impl Renderer<'_> {
             BlockKind::Chart(_) | BlockKind::Plot(_)
                 if !self.active(&b.span) && self.res.error_at(&b.span).is_none() =>
             {
-                self.res.chart(&self.src[b.span.clone()])
+                let path = if let BlockKind::Chart(c) = &b.kind { Some(c.path.as_str()) } else { None };
+                self.res.chart(&self.src[b.span.clone()], path)
             }
             _ => None,
         };
@@ -1297,7 +1298,7 @@ mod tests {
             fn image(&self, path: &str) -> Option<Image> {
                 All.image(path)
             }
-            fn chart(&self, _: &str) -> Option<String> {
+            fn chart(&self, _: &str, _: Option<&str>) -> Option<String> {
                 Some("<svg>drawn</svg>".into())
             }
             fn math_svg(&self, math: &str, parsed: &rinc::math::Parsed, display: bool) -> Option<String> {
@@ -1555,7 +1556,7 @@ mod tests {
         /// Draws every chart but `gone.csv`'s, and finds `bad.csv`'s wrong.
         struct Drawn(usize);
         impl Resources for Drawn {
-            fn chart(&self, source: &str) -> Option<String> {
+            fn chart(&self, source: &str, _: Option<&str>) -> Option<String> {
                 (!source.contains("gone")).then(|| "<svg>drawn</svg>".into())
             }
             fn error_at(&self, span: &Range<usize>) -> Option<String> {
@@ -1587,7 +1588,7 @@ mod tests {
     fn plots_are_drawn_as_charts_are() {
         struct Drawn(usize);
         impl Resources for Drawn {
-            fn chart(&self, source: &str) -> Option<String> {
+            fn chart(&self, source: &str, _: Option<&str>) -> Option<String> {
                 source.starts_with("@plot(").then(|| "<svg>plotted</svg>".into())
             }
             fn error_at(&self, span: &Range<usize>) -> Option<String> {

@@ -1017,24 +1017,50 @@ try {
         if (cmd === "export_pdf") return exported(__args[cmd], []);
         // The request's frame holds the formula's source as it is.
         if (cmd === "render_math") return new TextDecoder().decode(args).includes("drawn") ? '<svg class="drawn"></svg>' : null;
+        if (cmd === "open_data") return 1;
+        // Holds what a test says the files are now, as they are read; those
+        // of the same document and generation are kept, at their version.
+        if (cmd === "read_data_files") {
+          const v = new DataView(args.buffer, args.byteOffset, args.byteLength);
+          const n = (at) => Number(v.getBigUint64(at, true));
+          const [number, generation, context] = [n(8), n(16), n(24)];
+          const str = () => { const len = v.getUint32(at, true); at += 4 + len; return new TextDecoder().decode(args.subarray(at - len, at)); };
+          let at = 33;
+          if (args[32]) str();
+          const paths = [];
+          while (at < args.length) paths.push(str());
+          const now = { number, data: window.__chartData ?? 1, broken: window.__chartBroken, huge: window.__chartHuge };
+          await window.__readHeld;
+          if (window.__readFails) throw "the disk is gone";
+          const same = window.__held?.generation === generation && __held.context === context;
+          const files = Object.fromEntries(paths.map((p) => [p, (same && __held.files[p]) || now]));
+          window.__held = { generation, context, files };
+          (window.__reads ??= []).push(paths);
+          return paths.map((p) => files[p].number);
+        }
         // A chart or plot request ends in its source; errors are at places in it.
         if (cmd === "render_chart") {
           const text = new TextDecoder().decode(args);
+          const version = Number(new DataView(args.buffer, args.byteOffset, args.byteLength).getBigUint64(8, true));
           const source = text.slice(text.search(/@(chart|plot)\\(/));
           // A test can hold a plot's drawing, as long sampling would.
           if (source.startsWith("@plot(")) await window.__plotHeld;
+          // Or a chart's, by its caption.
+          if (window.__chartHeld && source.includes(__chartHeld.caption)) await __chartHeld.until;
+          const file = source.startsWith("@plot(") ? { data: 1 } : __held.files[source.match(/"(.*?)"/)[1]];
+          if (file.number !== undefined && file.number !== version) return null;
           // A plot whose g has no real value, as sampling would find.
           const g = source.indexOf("g(x) = @sqrt(-1");
           if (source.startsWith("@plot(") && g >= 0) {
             const warnings = [{ start: g, end: g + 1, message: "no sampled x between -1 and 1 gives \\u0060g\\u0060 a real value", help: null }];
             return { svg: '<svg class="chart-drawn" viewBox="0 0 100 60" width="50%"></svg>', errors: [], warnings };
           }
-          if (window.__chartBroken) return { svg: null, errors: [{ start: 0, end: 6, message: "s.csv has no column v", help: null }] };
+          if (file.broken) return { svg: null, errors: [{ start: 0, end: 6, message: "s.csv has no column v", help: null }] };
           const at = source.indexOf('"missing.csv"');
           if (at >= 0) return { svg: null, errors: [{ start: at, end: at + 13, message: "can't read the file \\u0060missing.csv\\u0060", help: null }] };
           // A test can ask for drawings of 40 MiB, two past the budget.
-          const filler = window.__chartHuge ? "<!--" + "x".repeat(40 * 1024 * 1024) + "-->" : "";
-          return { svg: '<svg class="chart-drawn" data-n="' + (window.__chartData ?? 1) + '" viewBox="0 0 100 60" width="50%">' + filler + '</svg>', errors: [] };
+          const filler = file.huge ? "<!--" + "x".repeat(40 * 1024 * 1024) + "-->" : "";
+          return { svg: '<svg class="chart-drawn" data-n="' + file.data + '" viewBox="0 0 100 60" width="50%">' + filler + '</svg>', errors: [] };
         }
         if (cmd === "print_pdf") {
           // A test can hold the answer, as a slow print would.
@@ -1345,6 +1371,66 @@ try {
     await expectEq("document.querySelector('.w.chart svg').dataset.n", "2");
     if ((await asked()) !== before + 1) throw new Error(`asked ${await asked() - before} times`);
     await evaluate("window.__chartData = 1");
+  }, `${chart}\n\nEnd‸`);
+  const reads = () => evaluate("__calls.filter(c => c === 'read_data_files').length");
+  // The files as they are at first: what a test before this one left goes.
+  const fresh = async () => {
+    await evaluate("window.__chartData = 1; window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+  };
+  const numbers = "[...document.querySelectorAll('.w.chart svg')].map(s => s.dataset.n).join()";
+  const costs = chart.replace("Sales", "Costs").replace(" {#fig-s}", "").replace("@bar", "@scatter");
+  await test("a chart edited is drawn again without reading its file, which charts share", `${chart}\n\n${costs}\n\nEnd‸`, async () => {
+    await fresh();
+    await expectEq(numbers, "1,1");
+    const before = await reads();
+    await evaluate(`window.__chartData = 2; document.querySelector('.editor').focus(); wasmBindings.rinee_select(${chart.indexOf("Sales")}, ${chart.indexOf("Sales") + 5})`);
+    await type("Gains");
+    await evaluate(`wasmBindings.rinee_select(${chart.length + costs.length + 7}, ${chart.length + costs.length + 7})`);
+    await sleep(80);
+    await expectEq(numbers, "1,1");
+    if ((await reads()) !== before) throw new Error(`read ${await reads() - before} times`);
+    await evaluate("window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await expectEq(numbers, "2,2");
+    if ((await reads()) !== before + 1) throw new Error(`read ${await reads() - before} times`);
+    await expectEq("__reads.at(-1).join()", "s.csv");
+    await evaluate("window.__chartData = 1");
+  }, `${chart.replace("Sales", "Gains")}\n\n${costs}\n\nEnd‸`);
+  await test("charts of one file change together, once the last is drawn", `${chart}\n\n${costs}\n\nEnd‸`, async () => {
+    await fresh();
+    await expectEq(numbers, "1,1");
+    await evaluate("window.__chartData = 2; window.__chartHeld = { caption: 'Costs', until: new Promise(r => window.__letGo = r) }; window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await expectEq(numbers, "1,1");
+    await evaluate("window.__letGo(); window.__chartHeld = undefined; window.__chartData = 1");
+    await sleep(80);
+    await expectEq(numbers, "2,2");
+  }, `${chart}\n\n${costs}\n\nEnd‸`);
+  await test("while a file is read, what changes is read after it, once", `${chart}\n\nEnd‸`, async () => {
+    await fresh();
+    await expectEq(numbers, "1");
+    const before = await reads();
+    await evaluate("window.__readHeld = new Promise(r => window.__letGo = r); for (let i = 0; i < 4; i++) window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    if ((await reads()) !== before + 1) throw new Error(`read ${await reads() - before} times at once`);
+    await expectEq(numbers, "1");
+    await evaluate("window.__chartData = 3; window.__readHeld = undefined; window.__letGo()");
+    await sleep(120);
+    if ((await reads()) !== before + 2) throw new Error(`read ${await reads() - before} times`);
+    await expectEq(numbers, "3");
+    await evaluate("window.__chartData = 1");
+  }, `${chart}\n\nEnd‸`);
+  await test("a reading that fails is said of the charts, until one succeeds", `${chart}\n\nEnd‸`, async () => {
+    const problems = "document.querySelector('.status-problems')?.textContent ?? 'none'";
+    await evaluate("window.__readFails = true; window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await expectEq(problems, "1 error");
+    await expectEq("document.querySelector('.chart-error').title", "the disk is gone");
+    await evaluate("window.__readFails = false; window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await expectEq(problems, "none");
+    await expectEq(numbers, "1");
   }, `${chart}\n\nEnd‸`);
   await test("a plot isn't drawn again when the window is back in front, reading no file", `${chart}\n\n${plot}\n\nEnd‸`, async () => {
     const asked = () => evaluate("__calls.filter(c => c === 'render_chart').length");
