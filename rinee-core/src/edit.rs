@@ -385,7 +385,16 @@ pub fn shift_heading(st: &State, up: bool) -> Option<Edit> {
 pub fn clear_formatting(st: &State) -> Edit {
     let mut buf = Scratch::new(st);
     let doc = st.analysis().document();
-    fn visit(src: &str, inlines: &[Inline], r: &Range<usize>, in_title: bool, cuts: &mut Vec<Range<usize>>) {
+    /// What code can't hold there without its backticks.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Place {
+        Text,
+        /// Half a pair of parentheses.
+        Title,
+        /// That, or a separator.
+        Cell,
+    }
+    fn visit(src: &str, inlines: &[Inline], r: &Range<usize>, place: Place, cuts: &mut Vec<Range<usize>>) {
         for i in inlines {
             let touched = if r.is_empty() {
                 i.span.start < r.start && r.start < i.span.end
@@ -399,7 +408,9 @@ pub fn clear_formatting(st: &State) -> Edit {
                 InlineKind::Code { code, content } => {
                     let markup = code.contains(['*', '_', '~', '^', '=', '[', ']', '{', '\\', '$', '<', '@', '#', '`']);
                     let address = code.starts_with('(') && src[..i.span.start].ends_with(']');
-                    if !markup && !address && !(in_title && !parentheses_pair_up(code)) {
+                    let closes = place != Place::Text && !parentheses_pair_up(code);
+                    let separates = place == Place::Cell && code.contains(';');
+                    if !markup && !address && !closes && !separates {
                         cuts.push(i.span.start..content.start);
                         cuts.push(content.end..i.span.end);
                     }
@@ -418,25 +429,30 @@ pub fn clear_formatting(st: &State) -> Edit {
                         }
                         _ => cuts.push(i.span.clone()),
                     }
-                    visit(src, c, r, in_title, cuts);
+                    visit(src, c, r, place, cuts);
                 }
-                InlineKind::Link { children, .. } => visit(src, children, r, in_title, cuts),
+                InlineKind::Link { children, .. } => visit(src, children, r, place, cuts),
                 _ => {}
             }
         }
     }
     let sel = buf.selection();
     let r = sel.range();
-    let mut titles = Vec::new();
-    each_block(&doc.blocks, &mut |b| {
-        if let BlockKind::Container { title: Some(t), .. } = &b.kind {
-            titles.push(t.span.clone());
+    let mut places = Vec::new();
+    each_block(&doc.blocks, &mut |b| match &b.kind {
+        BlockKind::Container { title: Some(t), .. } => places.push((t.span.clone(), Place::Title)),
+        BlockKind::Table(t) => {
+            places.extend(t.grid().into_iter().flat_map(rinc::ast::Grid::cells).map(|c| (c.span.clone(), Place::Cell)));
         }
+        _ => {}
     });
     let mut cuts = Vec::new();
     each_inlines(&doc.blocks, &mut |inlines| {
-        let in_title = inlines.first().is_some_and(|i| titles.iter().any(|t| t.contains(&i.span.start)));
-        visit(st.text(), inlines, &r, in_title, &mut cuts)
+        let Some(first) = inlines.first() else { return };
+        // They are in the document's order.
+        let next = places.partition_point(|(at, _)| at.end <= first.span.start);
+        let place = places.get(next).filter(|(at, _)| at.contains(&first.span.start)).map_or(Place::Text, |(_, p)| *p);
+        visit(st.text(), inlines, &r, place, &mut cuts)
     });
     cuts.retain(|c| !c.is_empty());
     if cuts.is_empty() {
@@ -2146,6 +2162,13 @@ x
             assert_eq!(clear(&kept), kept.replace('‸', "|"));
         }
         assert_eq!(clear("`a‸)` b"), "a|) b");
+        // In a cell, code holding a separator or half a pair too.
+        let row = |cell: &str| format!("@table()\n@header(a; b)\n@row({cell}; c)\n@end(table)");
+        assert_eq!(clear(&row("`f(x)‸`")), row("f(x)|"));
+        for kept in ["`a;‸b`", "`a)‸`"] {
+            assert_eq!(clear(&row(kept)), row(kept).replace('‸', "|"));
+        }
+        assert_eq!(clear("`a;‸b` c"), "a;|b c");
         // Code in a link's text that holds its `]` stays, so its address does.
         for kept in ["[`f(x)‸](u)`](v)", "@callout(note)\n@title([`f(x)‸](u)`](v))\n@end(callout)"] {
             assert_eq!(clear(kept), kept.replace('‸', "|"));
