@@ -327,13 +327,12 @@ pub fn read_image(path: &Path, file: fs::File) -> Result<Vec<u8>, String> {
 
 /// The bytes of the data file of its own that the document at `doc_path`
 /// names by `path`, found as an image is ([`own_file`]), and read no
-/// further than rinee reads one.
-pub fn read_data(doc_path: Option<&str>, path: &str) -> Result<Vec<u8>, rinee_core::charts::Unread> {
-    use rinee_core::charts::Unread;
+/// further than `most` bytes: an error if it holds more.
+pub fn read_data(doc_path: Option<&str>, path: &str, most: usize) -> Result<Vec<u8>, rinee_core::csv::Unread> {
+    use rinee_core::csv::Unread;
     let root = document_folder(doc_path).ok_or(Unread::Missing)?;
     let (_, file) = own_file(root, path).map_err(|_| Unread::Missing)?;
-    let limit = rinee_core::csv::limits::MAX_BYTES as u64;
-    read_at_most(file, limit).map_err(|_| Unread::Missing)?.ok_or(Unread::TooLarge)
+    read_at_most(file, most as u64).map_err(|_| Unread::Missing)?.ok_or(Unread::TooLarge)
 }
 
 /// The bytes of `file`, which must be a regular file, or `None` if it
@@ -1219,15 +1218,16 @@ mod tests {
     }
 
     #[test]
-    fn data_is_read_up_to_a_charts_limit() {
-        use rinee_core::charts::Unread;
+    fn data_is_read_up_to_a_limit() {
+        use rinee_core::csv::Unread;
         let d = temp_dir("data-files");
         let doc = d.join("doc.rin");
         let doc = doc.to_str();
         fs::write(d.join("s.csv"), "a,b\n1,2\n").unwrap();
-        assert_eq!(read_data(doc, "s.csv").unwrap(), b"a,b\n1,2\n");
+        assert_eq!(read_data(doc, "s.csv", 8).unwrap(), b"a,b\n1,2\n");
         let f = fs::File::create(d.join("big.csv")).unwrap();
         let limit = rinee_core::csv::limits::MAX_BYTES as u64;
+        let read_data = |doc, path| read_data(doc, path, limit as usize);
         f.set_len(limit).unwrap();
         assert_eq!(read_data(doc, "big.csv").unwrap().len() as u64, limit);
         f.set_len(limit + 1).unwrap();
@@ -1244,7 +1244,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn data_files_are_regular_files_in_the_documents_folder() {
-        use rinee_core::charts::Unread;
+        use rinee_core::csv::Unread;
         let d = temp_dir("data-links");
         let outside = temp_dir("data-outside");
         fs::write(outside.join("secret.csv"), "a\n1\n").unwrap();
@@ -1254,7 +1254,7 @@ mod tests {
         assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
         let doc = d.join("doc.rin");
         for path in ["peek.csv", "zero.csv", "pipe.csv"] {
-            assert_eq!(read_data(doc.to_str(), path), Err(Unread::Missing), "{path}");
+            assert_eq!(read_data(doc.to_str(), path, 1 << 20), Err(Unread::Missing), "{path}");
         }
         // A device opened where a file was found is not read.
         assert!(read_at_most(fs::File::open("/dev/zero").unwrap(), 16).is_err());

@@ -22,8 +22,8 @@ impl PdfResources for Beside<'_> {
 
     /// The document's own file a chart's path names, read no further than
     /// rinee reads one.
-    fn data(&self, path: &str) -> Result<Vec<u8>, rinee_core::charts::Unread> {
-        files::read_data(self.doc_path, path)
+    fn data(&self, path: &str, most: usize) -> Result<Vec<u8>, rinee_core::csv::Unread> {
+        files::read_data(self.doc_path, path, most)
     }
 
     fn font(&self, family: &str) -> Option<Family> {

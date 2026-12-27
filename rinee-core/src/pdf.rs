@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use rinpdf::doc as pdf;
 pub use rinpdf::doc::{FaceFile, Family, Paper};
 
+use crate::csv::{self, Snapshot, Unread};
 use crate::diagnostics::{self, Diagnostic};
 use crate::quotes::{Quoter, Quotes};
 use crate::refs::{self, Numbering};
@@ -31,10 +32,10 @@ pub trait PdfResources {
         None
     }
 
-    /// The bytes of the data file a chart's path names, beside the
-    /// document: no more than [`crate::csv::limits::MAX_BYTES`].
-    fn data(&self, _path: &str) -> Result<Vec<u8>, crate::charts::Unread> {
-        Err(crate::charts::Unread::Missing)
+    /// The bytes of the data file `path` names, beside the document, if
+    /// there are at most `most`: [`Unread::TooLarge`] if there are more.
+    fn data(&self, _path: &str, _most: usize) -> Result<Vec<u8>, Unread> {
+        Err(Unread::Missing)
     }
 }
 
@@ -217,6 +218,15 @@ fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document,
     let diagnostics = RefCell::default();
     let bibliography = crate::cite::bibliography(analysis);
     let depth = cell::Cell::new(0);
+    // Always wanted, so always read.
+    let data = Snapshot::read(
+        csv::paths(doc).iter().map(String::as_str),
+        &Snapshot::default(),
+        0,
+        |path, most| res.data(path, most),
+        || true,
+    )
+    .unwrap_or_default();
     let l = Lower {
         anchors: analysis.semantics().anchor_index(),
         numbering: &numbering,
@@ -227,7 +237,7 @@ fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document,
         quoter,
         depth,
         em,
-        data: RefCell::default(),
+        data,
         diagnostics,
         past_budget: crate::plots::past_budget(doc),
     };
@@ -346,9 +356,6 @@ fn footnote_defs<'a>(blocks: &'a [Block], out: &mut HashMap<&'a str, &'a [Block]
     }
 }
 
-/// A chart's data file, read or not.
-type DataFile = Result<std::rc::Rc<Vec<u8>>, crate::charts::Unread>;
-
 struct Lower<'a> {
     /// The language's quotes, curled in each paragraph's text as the other
     /// exports curl them; `depth` is how deep in a paragraph's inlines.
@@ -364,8 +371,8 @@ struct Lower<'a> {
     /// The text's size, in points: an `em` of an image's size.
     em: f32,
     res: &'a dyn PdfResources,
-    /// The data files charts name, each read once, by path.
-    data: RefCell<HashMap<String, DataFile>>,
+    /// The data files charts draw from, read for this lowering alone.
+    data: Snapshot,
     /// What the resources couldn't provide, and what the PDF can't set.
     diagnostics: RefCell<Vec<Diagnostic>>,
     /// Where the plots past the document's budget start: they aren't
@@ -538,21 +545,10 @@ impl Lower<'_> {
             BlockKind::PageBreak => pdf::Block::PageBreak,
             // A declaration: what cites it shows it.
             BlockKind::Chart(c) => {
-                // Only a chart the document check passes is read: a CSV file
-                // of the document's own.
-                if !diagnostics::chart_is_readable(&c.path) {
-                    return None;
-                }
-                let data = self
-                    .data
-                    .borrow_mut()
-                    .entry(c.path.clone())
-                    .or_insert_with(|| self.res.data(&c.path).map(Into::into))
-                    .clone();
-                let chart = data
-                    .map_err(|why| vec![crate::charts::unread(c, why)])
-                    .and_then(|data| crate::charts::lower(c, &data, self.em));
-                match chart {
+                // Only a chart the document check passes has its file read: a
+                // CSV file of the document's own.
+                let source = self.data.get(&c.path)?;
+                match crate::charts::lower(c, &source.table, self.em) {
                     Ok(chart) => pdf::Block::Chart { chart, caption: self.figure_caption(b, c.caption.as_ref()) },
                     // No PDF is made of a document with errors.
                     Err(errors) => {
@@ -761,14 +757,14 @@ mod tests {
     /// Data files: `sales.csv` and `big.csv`, counting each read.
     struct Data(cell::Cell<usize>);
     impl PdfResources for Data {
-        fn data(&self, path: &str) -> Result<Vec<u8>, crate::charts::Unread> {
+        fn data(&self, path: &str, _: usize) -> Result<Vec<u8>, Unread> {
             self.0.set(self.0.get() + 1);
             match path {
                 "sales.csv" => Ok(b"month,revenue\nJan,3\nFeb,5\n".to_vec()),
-                "big.csv" => Err(crate::charts::Unread::TooLarge),
+                "big.csv" => Err(Unread::TooLarge),
                 "crab.csv" => Ok("m,🦀,v\nJan,1,2\n".as_bytes().to_vec()),
                 "bench.csv" => Ok(b"size,ms\n10,1.5\n1000,40\n".to_vec()),
-                _ => Err(crate::charts::Unread::Missing),
+                _ => Err(Unread::Missing),
             }
         }
     }
@@ -788,6 +784,31 @@ mod tests {
         assert_eq!(categories, &["Jan", "Feb"]);
         assert!(doc.blocks.contains(&B::Anchor("fig-s".into())), "its label is a place to go");
         assert!(to_pdf_with(&rinc::analyze(src), &data).is_ok());
+    }
+
+    #[test]
+    fn charts_of_every_kind_share_one_reading_of_a_file() {
+        let src = "@chart(\"bench.csv\", x=\"size\")\n@bar(\"ms\")\n@line(\"ms\")\n@end(chart)\n\n\
+                   @chart(\"./bench.csv\", category=\"size\")\n@pie(\"ms\")\n@end(chart)\n\n\
+                   @chart(\"bench.csv\", x=\"size\")\n@scatter(\"ms\")\n@end(chart)\n";
+        let data = Data(cell::Cell::new(0));
+        let doc = lower_with(&rinc::analyze(src), &data);
+        assert_eq!(data.0.get(), 1);
+        let plots: Vec<_> = (doc.blocks.iter())
+            .filter_map(|b| if let B::Chart { chart, .. } = b { Some(&chart.plot) } else { None })
+            .collect();
+        let [
+            pdf::Plot::Cartesian { categories, series, .. },
+            pdf::Plot::Pie { values, .. },
+            pdf::Plot::Scatter { series: points, .. },
+        ] = plots[..]
+        else {
+            panic!("{plots:?}")
+        };
+        assert_eq!((categories.len(), series.len()), (2, 2));
+        assert_eq!(series[0].values, [Some(1.5), Some(40.0)]);
+        assert_eq!(values, &[1.5, 40.0]);
+        assert_eq!(points[0].points, [(10.0, 1.5), (1000.0, 40.0)]);
     }
 
     #[test]

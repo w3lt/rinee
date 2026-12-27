@@ -9,6 +9,9 @@
 //! it says whether it needs some.
 
 pub mod limits;
+mod snapshot;
+
+pub use snapshot::{Snapshot, Source, Unread, name, paths};
 
 use limits::{MAX_BYTES, MAX_COLUMNS, MAX_ROWS};
 

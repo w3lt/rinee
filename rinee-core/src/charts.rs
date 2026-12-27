@@ -11,7 +11,7 @@ use rinc::Diagnostic;
 use rinc::ast::{Axis, Chart, Quoted, Series, SeriesKind};
 use rinpdf::doc as pdf;
 
-use crate::csv::{self, NoColumn, NotANumber, Table, thousands};
+use crate::csv::{self, NoColumn, NotANumber, Snapshot, Table, Unread, thousands};
 
 /// The most series a chart draws.
 pub const MAX_SERIES: usize = 16;
@@ -21,31 +21,11 @@ pub const MAX_MARKS: usize = 20_000;
 /// The most entries a legend lists: a pie's categories.
 pub const MAX_LEGEND: usize = 64;
 
-/// Why a chart's file wasn't read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unread {
-    /// It isn't there, or isn't a file rinee may read.
-    Missing,
-    /// It is larger than [`csv::limits::MAX_BYTES`].
-    TooLarge,
-}
-
-/// The error of `chart`'s file, not read.
-pub fn unread(chart: &Chart, why: Unread) -> Diagnostic {
-    let (span, path) = (chart.path_span.clone(), &chart.path);
-    match why {
-        Unread::Missing => Diagnostic::error(span, format!("can't read the file `{path}`"))
-            .help("put the file at that path, relative to the document"),
-        Unread::TooLarge => Diagnostic::error(span, format!("`{path}` is larger than 4 MiB, the most rinee reads"))
-            .help("chart a smaller file"),
-    }
-}
-
-/// `chart` drawn from `data`, its file's bytes, for rinpdf, its sizes'
+/// `chart` drawn from `data`, its file as read, for rinpdf, its sizes'
 /// `em` that many points; or what is wrong with the file for the chart. A
 /// chart whose source has errors, which the document's check reports, is
 /// not lowered, and nothing more is said of it.
-pub fn lower(chart: &Chart, data: &[u8], em: f32) -> Result<pdf::Chart, Vec<Diagnostic>> {
+pub fn lower(chart: &Chart, data: &Result<Table, Unread>, em: f32) -> Result<pdf::Chart, Vec<Diagnostic>> {
     let Some(axis) = &chart.axis else { return Err(Vec::new()) };
     let pie = matches!(axis, Axis::Category(_));
     let points = chart.series.first().is_some_and(|s| s.kind == SeriesKind::Scatter);
@@ -60,9 +40,8 @@ pub fn lower(chart: &Chart, data: &[u8], em: f32) -> Result<pdf::Chart, Vec<Diag
     if !written {
         return Err(Vec::new());
     }
-    let table = csv::parse(data)
-        .map_err(|e| vec![Diagnostic::error(chart.path_span.clone(), format!("in `{}`, {e}", chart.path))])?;
-    let file = File { chart, table: &table };
+    let table = data.as_ref().map_err(|why| vec![why.diagnostic(&chart.path, chart.path_span.clone())])?;
+    let file = File { chart, table };
     let rows = table.rows();
     if rows == 0 {
         let d = file.error(format!("`{}` has no rows after its header", chart.path));
@@ -160,8 +139,11 @@ pub fn svg(
             if !crate::diagnostics::chart_is_readable(&chart.path) {
                 return Err(Vec::new());
             }
-            let data = res.data(&chart.path).map_err(|why| vec![unread(chart, why)])?;
-            (lower(chart, &data, request.em)?, Vec::new())
+            let read = |path: &str, most| res.data(path, most);
+            let snapshot = Snapshot::read([chart.path.as_str()], &Snapshot::default(), 0, read, || true);
+            let snapshot = snapshot.unwrap_or_default();
+            let source = snapshot.get(&chart.path).ok_or_else(Vec::new)?;
+            (lower(chart, &source.table, request.em)?, Vec::new())
         }
         [Block { kind: BlockKind::Plot(plot), .. }] => crate::plots::lower(plot, request.em).ok_or_else(Vec::new)?,
         _ => return Err(Vec::new()),
@@ -316,14 +298,15 @@ mod tests {
     fn lowered(src: &str, csv: &str) -> Result<pdf::Chart, Vec<String>> {
         let analysis = rinc::analyze(src);
         let rinc::ast::BlockKind::Chart(chart) = &analysis.document().blocks[0].kind else { panic!("{src}") };
-        lower(chart, csv.as_bytes(), 11.0).map_err(|ds| ds.into_iter().map(|d| d.message).collect())
+        lower(chart, &csv::parse(csv.as_bytes()).map_err(Unread::Malformed), 11.0)
+            .map_err(|ds| ds.into_iter().map(|d| d.message).collect())
     }
 
     /// The same, with the source of each error.
     fn located(src: &str, csv: &str) -> Vec<(String, String)> {
         let analysis = rinc::analyze(src);
         let rinc::ast::BlockKind::Chart(chart) = &analysis.document().blocks[0].kind else { panic!("{src}") };
-        lower(chart, csv.as_bytes(), 11.0)
+        lower(chart, &csv::parse(csv.as_bytes()).map_err(Unread::Malformed), 11.0)
             .unwrap_err()
             .into_iter()
             .map(|d| (src[d.span].to_owned(), d.message))
@@ -490,7 +473,7 @@ mod tests {
         use crate::export::ChartRequest;
         struct Sales;
         impl crate::pdf::PdfResources for Sales {
-            fn data(&self, path: &str) -> Result<Vec<u8>, Unread> {
+            fn data(&self, path: &str, _: usize) -> Result<Vec<u8>, Unread> {
                 match path {
                     "s.csv" => Ok(SALES.as_bytes().to_vec()),
                     _ => Err(Unread::Missing),

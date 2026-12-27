@@ -3,7 +3,7 @@
 
 mod read;
 
-use rinee_core::charts::Unread;
+use rinee_core::csv::Unread;
 use rinee_core::pdf::{PdfResources, to_pdf_with};
 
 /// Real images, and a table of numbers.
@@ -18,7 +18,7 @@ impl PdfResources for Files {
         }
     }
 
-    fn data(&self, path: &str) -> Result<Vec<u8>, Unread> {
+    fn data(&self, path: &str, _: usize) -> Result<Vec<u8>, Unread> {
         if path == "a.csv" { Ok(b"x,v\n1,2\n2,3\n".to_vec()) } else { Err(Unread::Missing) }
     }
 }
