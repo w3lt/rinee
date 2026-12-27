@@ -313,20 +313,29 @@ pdf Document {
                 aligns: [
                     Left,
                 ],
-                header: [
-                    [
-                        Text(
-                            "a",
-                        ),
-                    ],
-                ],
+                headers: 1,
                 rows: [
                     [
-                        [
-                            Text(
-                                "1",
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "a",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                    ],
+                    [
+                        Own {
+                            content: [
+                                Text(
+                                    "1",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                 ],
                 caption: None,
@@ -341,20 +350,29 @@ pdf Document {
                 aligns: [
                     Left,
                 ],
-                header: [
-                    [
-                        Text(
-                            "b",
-                        ),
-                    ],
-                ],
+                headers: 1,
                 rows: [
                     [
-                        [
-                            Text(
-                                "2",
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "b",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                    ],
+                    [
+                        Own {
+                            content: [
+                                Text(
+                                    "2",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                 ],
                 caption: Some(
@@ -378,20 +396,29 @@ pdf Document {
                 aligns: [
                     Left,
                 ],
-                header: [
-                    [
-                        Text(
-                            "c",
-                        ),
-                    ],
-                ],
+                headers: 1,
                 rows: [
                     [
-                        [
-                            Text(
-                                "3",
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "c",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                    ],
+                    [
+                        Own {
+                            content: [
+                                Text(
+                                    "3",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                 ],
                 caption: Some(

@@ -6,7 +6,7 @@ use super::{
     Font, Fonts, GAP, Layout, MARGIN_Y, Run, Shown, Style, Word, Words, inlines, line_height, line_width, wrap,
 };
 use crate::Problem;
-use crate::doc::{Align, Inline, Table};
+use crate::doc::{Align, Cell, Table};
 
 /// The space at each side of a cell's text.
 const PAD: f32 = 4.0;
@@ -49,6 +49,20 @@ impl Need {
             lines: self.lines.max(other.lines),
         }
     }
+}
+
+/// Gives `columns` what one cell over all of them needs, spreading evenly
+/// what they lack of it.
+fn spread(columns: &mut [Need], cell: Need) {
+    let count = columns.len() as f32;
+    let mut raise = |of: fn(&mut Need) -> &mut f32, need: f32| {
+        let has: f32 = columns.iter_mut().map(|n| *of(n)).sum();
+        let more = (need - has).max(0.0) / count;
+        columns.iter_mut().for_each(|n| *of(n) += more);
+    };
+    raise(|n| &mut n.floor, cell.floor);
+    raise(|n| &mut n.words, cell.words);
+    raise(|n| &mut n.lines, cell.lines);
 }
 
 /// The width of each column, `width` in all: what its lines need and a
@@ -159,6 +173,8 @@ struct Line {
 /// A cell's lines, which flow down its rows and on to the next page.
 struct Flow {
     rows: Range<usize>,
+    /// Whether it is over several columns.
+    wide: bool,
     /// Its text's left and right edges.
     x: (f32, f32),
     align: Align,
@@ -172,6 +188,11 @@ struct Grid {
     flows: Vec<Flow>,
     /// The flows starting in each row.
     starts: Vec<Range<usize>>,
+    /// How many rows are the header, how high it is with the rule above it,
+    /// and whether it repeats.
+    headers: usize,
+    head: f32,
+    repeats: bool,
 }
 
 /// How far a table's rows are set.
@@ -196,6 +217,8 @@ impl Progress {
 struct Share {
     /// Each line's flow, its place in it, and how deep its top is.
     lines: Vec<(usize, usize, f32)>,
+    /// How deep the foot is of each row that ends on it.
+    ends: Vec<(usize, f32)>,
     depth: f32,
 }
 
@@ -251,10 +274,30 @@ impl Grid {
             let mut flows = at.active.iter();
             depths.retain(|_| flows.next().is_some_and(|(flow, _)| !ends(*flow)));
             at.active.retain(|(flow, _)| !ends(*flow));
-            (at.row, at.begun, top) = (at.row + 1, false, bottom + PAD);
+            top = bottom + PAD;
+            share.ends.push((at.row, top));
+            (at.row, at.begun) = (at.row + 1, false);
         }
         share.depth = depths.iter().filter(|d| **d > 0.0).map(|d| d + PAD).fold(top, f32::max);
         share
+    }
+
+    /// The room the lines due at `at` need: the next of each cell begun, and
+    /// the first of the row's to begin.
+    fn due(&self, at: &Progress) -> f32 {
+        let next = at.active.iter().filter_map(|&(flow, next)| self.flows[flow].lines.get(next));
+        let first = if at.begun { 0.0 } else { self.first_lines(at.row) };
+        next.map(|l| l.height + PAD).fold(first, f32::max)
+    }
+
+    /// The rows from `start` on that merged cells tie together.
+    fn tied(&self, start: usize) -> Range<usize> {
+        let (mut row, mut end) = (start, start + 1);
+        while row < end {
+            end = self.flows[self.starts[row].clone()].iter().map(|f| f.rows.end).fold(end, usize::max);
+            row += 1;
+        }
+        start..end
     }
 
     /// The `rows` as they are with all the room they need.
@@ -266,24 +309,24 @@ impl Grid {
 impl Layout {
     pub(super) fn table(&mut self, table: &Table) {
         let Some(grid) = self.measure(table) else { return };
-        self.gap(GAP);
-        // The header stays with the start of a row, whole if it can, on a
-        // fresh page if they fit there and not here.
-        let header = PAD + grid.whole(0..1).depth;
         let rows = grid.starts.len();
-        let row = if rows > 1 { grid.whole(1..2).depth } else { 0.0 };
-        let starts = [header + row, header + grid.first_lines(1), header, PAD + grid.first_lines(0)];
+        self.gap(GAP);
+        // The header stays with the first rows, whole if they can be, on a
+        // fresh page if they fit there and not here; or with the start of
+        // them.
+        let first = if grid.headers < rows { grid.whole(grid.tied(grid.headers)).depth } else { 0.0 };
+        let starts =
+            [grid.head + first, grid.head + grid.first_lines(grid.headers), grid.head, PAD + grid.first_lines(0)];
         let start = starts.into_iter().find(|h| fits(*h, self.page_room()));
         if start.is_some_and(|h| !fits(h, self.room())) {
             self.new_page();
         }
-        let top = self.take(PAD);
-        self.rule(self.left, self.right, top, 0.8);
-        for row in 0..rows {
-            self.row(&grid, row);
-            if row == 0 {
-                self.rule(self.left, self.right, self.y + PAD / 2.0, 0.5);
-            }
+        self.header(&grid);
+        let mut row = grid.headers;
+        while row < rows {
+            let tied = grid.tied(row);
+            row = tied.end;
+            self.tied_rows(&grid, tied);
         }
         self.rule(self.left, self.right, self.y, 0.8);
         if let Some(caption) = &table.caption {
@@ -296,25 +339,37 @@ impl Layout {
     /// `table`'s cells measured in the column, or `None`, noting why, if
     /// no page can hold them.
     fn measure(&mut self, table: &Table) -> Option<Grid> {
-        let columns = table.aligns.len().max(1);
-        let rows: Vec<Vec<Vec<Word>>> = std::iter::once(&table.header)
-            .chain(&table.rows)
-            .enumerate()
-            .map(|(r, row)| {
-                let style = Style::new(if r == 0 { Font::Bold } else { Font::Regular }, self.body);
-                let words = |cell: &Vec<Inline>| {
+        let columns = table.aligns.len();
+        // Each cell's row, column, columns, rows and words.
+        let mut cells = Vec::new();
+        for (r, row) in table.rows.iter().enumerate() {
+            let style = Style::new(if r < table.headers { Font::Bold } else { Font::Regular }, self.body);
+            for (c, cell) in row.iter().enumerate() {
+                if let Cell::Own { content, columns, rows } = cell {
                     let mut words = Words::new(&self.fonts);
-                    inlines(cell, &style, &mut words);
-                    words.out
-                };
-                row.iter().map(words).collect()
-            })
-            .collect();
-        let mut needs = vec![Need::default(); columns];
-        for row in &rows {
-            for (need, cell) in needs.iter_mut().zip(row) {
-                *need = need.max(Need::of(cell, self.body));
+                    inlines(content, &style, &mut words);
+                    cells.push((r, c, *columns, *rows, words.out));
+                }
             }
+        }
+        let mut needs = vec![Need::default(); columns];
+        let mut wide = Vec::new();
+        for (_, c, across, _, words) in &cells {
+            let need = Need::of(words, self.body);
+            if *across == 1 {
+                needs[*c] = needs[*c].max(need);
+            } else {
+                // The space between the columns is its own.
+                let own = 2.0 * PAD * (across - 1) as f32;
+                let less = |n: f32| (n - own).max(0.0);
+                let need = Need { floor: less(need.floor), words: less(need.words), lines: less(need.lines) };
+                wide.push((*c, *across, need));
+            }
+        }
+        // The narrow ones first: what they give counts for the wider.
+        wide.sort_by_key(|(_, across, _)| *across);
+        for (c, across, need) in wide {
+            spread(&mut needs[c..c + across], need);
         }
         let (width, pads) = (self.right - self.left, 2.0 * PAD * columns as f32);
         let widths = match widths(&needs, width - pads) {
@@ -324,51 +379,86 @@ impl Layout {
                 return None;
             }
         };
-        let mut grid = Grid { flows: Vec::new(), starts: Vec::new() };
-        // A line is set with the space under it, and the first under the
-        // table's rule.
-        let most = self.page_room() - 2.0 * PAD;
-        for (r, row) in rows.into_iter().enumerate() {
-            let first = grid.flows.len();
-            let mut left = self.left + PAD;
-            for (c, cell) in row.into_iter().enumerate().take(columns) {
-                let lines = lines(broken(&self.fonts, cell, widths[c]), widths[c], self.body);
-                let tallest = lines.iter().map(|l| l.height).fold(0.0, f32::max);
-                if !fits(tallest, most) {
-                    self.problems.push(Problem::TooTall {
-                        table: table.id,
-                        row: r,
-                        column: c,
-                        need: tallest,
-                        room: self.page_room(),
-                    });
+        // Where each column's text starts.
+        let mut lefts = vec![self.left + PAD];
+        widths.iter().for_each(|w| lefts.push(lefts[lefts.len() - 1] + w + 2.0 * PAD));
+        let mut grid =
+            Grid { flows: Vec::new(), starts: Vec::new(), headers: table.headers, head: 0.0, repeats: false };
+        let mut cells = cells.into_iter().peekable();
+        for r in 0..table.rows.len() {
+            let start = grid.flows.len();
+            while let Some((_, c, across, down, words)) = cells.next_if(|cell| cell.0 == r) {
+                let x = (lefts[c], lefts[c + across] - 2.0 * PAD);
+                let width = x.1 - x.0;
+                let lines = lines(broken(&self.fonts, words, width), width, self.body);
+                // It is set with the space under it, and at first the rule
+                // above.
+                let need = lines.iter().map(|l| l.height).fold(0.0, f32::max) + 2.0 * PAD;
+                if !fits(need, self.page_room()) {
+                    let room = self.page_room();
+                    self.problems.push(Problem::TooTall { table: table.id, row: r, column: c, need, room });
                     return None;
                 }
-                let align = table.aligns.get(c).copied().unwrap_or_default();
-                grid.flows.push(Flow { rows: r..r + 1, x: (left, left + widths[c]), align, lines });
-                left += widths[c] + 2.0 * PAD;
+                grid.flows.push(Flow { rows: r..r + down, wide: across > 1, x, align: table.aligns[c], lines });
             }
-            grid.starts.push(first..grid.flows.len());
+            // A row none of whose cells ends in it is still a line high.
+            if !grid.flows[start..].iter().any(|f| f.rows.len() == 1) {
+                let lines = lines(Vec::new(), 0.0, self.body);
+                grid.flows.push(Flow { rows: r..r + 1, wide: false, x: (0.0, 0.0), align: Align::Left, lines });
+            }
+            grid.starts.push(start..grid.flows.len());
         }
+        grid.head = PAD + grid.whole(0..grid.headers).depth;
+        grid.repeats = grid.headers > 0 && grid.head <= self.page_room() / 2.0;
         Some(grid)
     }
 
-    /// Sets a row where it is, if it fits there, or on a fresh page, if it
-    /// fits that; or else over as many pages as it takes.
-    fn row(&mut self, grid: &Grid, row: usize) {
-        let whole = grid.whole(row..row + 1).depth;
-        let moves = fits(whole, self.page_room()) || !fits(grid.first_lines(row), self.room());
-        if !fits(whole, self.room()) && moves {
-            self.new_page();
-        }
-        let mut at = Progress::at(row);
-        loop {
-            let share = grid.fill(&mut at, row + 1, self.room());
+    /// Sets the rule above the table and its header, over as many pages as
+    /// it takes.
+    fn header(&mut self, grid: &Grid) {
+        let top = self.take(PAD);
+        self.rule(self.left, self.right, top, 0.8);
+        let mut at = Progress::at(0);
+        while at.row < grid.headers {
+            let share = grid.fill(&mut at, grid.headers, self.room());
             self.draw_share(grid, &share);
-            if at.row > row {
+            if at.row < grid.headers {
+                self.new_page();
+            }
+        }
+        if grid.headers > 0 {
+            self.rule(self.left, self.right, self.y + PAD / 2.0, 0.5);
+        }
+    }
+
+    /// Sets the `rows` a merged cell ties, or one alone, where they are if
+    /// they fit there, or on a fresh page if they fit that; or else over as
+    /// many pages as they take, from here on.
+    fn tied_rows(&mut self, grid: &Grid, rows: Range<usize>) {
+        let whole = grid.whole(rows.clone()).depth;
+        let fresh = self.page_room() - if grid.repeats { grid.head } else { 0.0 };
+        // The first stay under the header.
+        let moves = fits(whole, fresh) && rows.start > grid.headers;
+        let mut at = Progress::at(rows.start);
+        if !fits(whole, self.room()) && (moves || !fits(grid.first_lines(rows.start), self.room())) {
+            self.next_page(grid, &at);
+        }
+        loop {
+            let share = grid.fill(&mut at, rows.end, self.room());
+            self.draw_share(grid, &share);
+            if at.row >= rows.end {
                 break;
             }
-            self.new_page();
+            self.next_page(grid, &at);
+        }
+    }
+
+    /// Goes on from `at` on a new page, under the header again unless what
+    /// is due wouldn't fit there.
+    fn next_page(&mut self, grid: &Grid, at: &Progress) {
+        self.new_page();
+        if grid.repeats && fits(grid.head + grid.due(at), self.room()) {
+            self.header(grid);
         }
     }
 
@@ -387,6 +477,14 @@ impl Layout {
                 Align::Right => right - width,
             };
             self.draw_words(words, x, top - depth - height + below);
+        }
+        // A thin rule under each heading over several columns of others.
+        for &(row, depth) in share.ends.iter().filter(|(row, _)| row + 1 < grid.headers) {
+            for flow in
+                grid.flows.iter().take_while(|f| f.rows.start <= row).filter(|f| f.wide && f.rows.end == row + 1)
+            {
+                self.rule(flow.x.0, flow.x.1, top - depth + PAD / 2.0, 0.3);
+            }
         }
     }
 

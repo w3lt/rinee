@@ -363,11 +363,22 @@ pub struct Table {
     /// What a [`crate::Problem`] with it names it by.
     pub id: usize,
     pub aligns: Vec<Align>,
-    /// Cells, by row then column; a merged cell is empty.
-    pub header: Vec<Vec<Inline>>,
-    pub rows: Vec<Vec<Vec<Inline>>>,
+    /// How many of the rows are the header, the first: they are bold, and
+    /// repeat on each page the table goes on to.
+    pub headers: usize,
+    /// Each as wide as `aligns`.
+    pub rows: Vec<Vec<Cell>>,
     /// Set under the table, with its number ("Table 1: …").
     pub caption: Option<Vec<Inline>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cell {
+    /// Drawn over this many columns and rows from its own, all of them in
+    /// the header or none.
+    Own { content: Vec<Inline>, columns: usize, rows: usize },
+    /// Covered by one before it.
+    Joined,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

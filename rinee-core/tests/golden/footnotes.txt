@@ -117,26 +117,35 @@ pdf Document {
                 aligns: [
                     Left,
                 ],
-                header: [
-                    [
-                        Text(
-                            "Cell",
-                        ),
-                        Note(
-                            6,
-                        ),
-                    ],
-                ],
+                headers: 1,
                 rows: [
                     [
-                        [
-                            Text(
-                                "row",
-                            ),
-                            Note(
-                                7,
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "Cell",
+                                ),
+                                Note(
+                                    6,
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                    ],
+                    [
+                        Own {
+                            content: [
+                                Text(
+                                    "row",
+                                ),
+                                Note(
+                                    7,
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                 ],
                 caption: Some(

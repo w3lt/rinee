@@ -22,30 +22,47 @@ pdf Document {
                     Left,
                     Left,
                 ],
-                header: [
-                    [
-                        Text(
-                            "Column",
-                        ),
-                    ],
-                    [
-                        Text(
-                            "Column",
-                        ),
-                    ],
-                ],
+                headers: 1,
                 rows: [
                     [
-                        [
-                            Text(
-                                "Cell",
-                            ),
-                        ],
-                        [
-                            Text(
-                                "Cell",
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "Column",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "Column",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                    ],
+                    [
+                        Own {
+                            content: [
+                                Text(
+                                    "Cell",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "Cell",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                 ],
                 caption: None,

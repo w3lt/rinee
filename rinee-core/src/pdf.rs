@@ -13,8 +13,8 @@ use crate::quotes::{Quoter, Quotes};
 use crate::refs::{self, Numbering};
 use rinc::Analysis;
 use rinc::ast::{
-    Align, Block, BlockKind, Caption, Cell, ContainerKind, DefItem, Document, Figure, Inline, InlineKind, Size, Span,
-    Table, each_block, each_inline,
+    Align, Block, BlockKind, Caption, Cell, CellPlace, ContainerKind, DefItem, Document, Figure, Inline, InlineKind,
+    Size, Span, Table, each_block, each_inline,
 };
 use rinc::math::Parsed;
 
@@ -546,9 +546,13 @@ impl Lower<'_> {
                     .collect(),
             ),
             BlockKind::Table(t) => {
-                let row = |cells: &[Cell]| -> Vec<Vec<pdf::Inline>> {
-                    cells.iter().map(|c| self.inlines(&c.content)).collect()
+                let cell = |c: &Cell| match c.place {
+                    CellPlace::Own { columns, rows } => {
+                        pdf::Cell::Own { content: self.inlines(&c.content), columns, rows }
+                    }
+                    CellPlace::Joined { .. } => pdf::Cell::Joined,
                 };
+                let rows = std::iter::once(&t.header).chain(&t.rows);
                 let mut caption = self.mark(b).map(|m| vec![pdf::Inline::Text(m.to_owned())]);
                 if let Some(text) = &t.caption {
                     let caption = caption.get_or_insert_with(Vec::new);
@@ -566,8 +570,8 @@ impl Lower<'_> {
                     // Where it is, for what is wrong with its layout.
                     id: b.span.start,
                     aligns: aligns.collect(),
-                    header: row(&t.header),
-                    rows: t.rows.iter().map(|r| row(r)).collect(),
+                    headers: 1,
+                    rows: rows.map(|r| r.iter().map(cell).collect()).collect(),
                     caption,
                 })
             }

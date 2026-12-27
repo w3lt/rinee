@@ -846,67 +846,104 @@ pdf Document {
                     Right,
                     Right,
                 ],
-                header: [
-                    [
-                        Text(
-                            "Tool",
-                        ),
-                    ],
-                    [
-                        Text(
-                            "Word",
-                        ),
-                    ],
-                    [
-                        Text(
-                            "Excel",
-                        ),
-                    ],
-                ],
+                headers: 1,
                 rows: [
                     [
-                        [
-                            Text(
-                                "Ours",
-                            ),
-                        ],
-                        [
-                            Color {
-                                rgb: [
-                                    212,
-                                    247,
-                                    212,
-                                ],
-                                background: true,
-                                children: [
-                                    Text(
-                                        "1.2s",
-                                    ),
-                                ],
-                            },
-                        ],
-                        [
-                            Text(
-                                "0.9s",
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "Tool",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "Word",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "Excel",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                     [
-                        [
-                            Text(
-                                "Other",
-                            ),
-                        ],
-                        [
-                            Text(
-                                "2.8s",
-                            ),
-                        ],
-                        [
-                            Text(
-                                "1.4s",
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "Ours",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Color {
+                                    rgb: [
+                                        212,
+                                        247,
+                                        212,
+                                    ],
+                                    background: true,
+                                    children: [
+                                        Text(
+                                            "1.2s",
+                                        ),
+                                    ],
+                                },
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "0.9s",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                    ],
+                    [
+                        Own {
+                            content: [
+                                Text(
+                                    "Other",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "2.8s",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "1.4s",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                 ],
                 caption: Some(

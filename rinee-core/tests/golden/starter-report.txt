@@ -181,57 +181,94 @@ pdf Document {
                     Right,
                     Right,
                 ],
-                header: [
-                    [
-                        Text(
-                            "Measure",
-                        ),
-                    ],
-                    [
-                        Text(
-                            "Before",
-                        ),
-                    ],
-                    [
-                        Text(
-                            "After",
-                        ),
-                    ],
-                ],
+                headers: 1,
                 rows: [
                     [
-                        [
-                            Text(
-                                "Throughput",
-                            ),
-                        ],
-                        [
-                            Text(
-                                "120",
-                            ),
-                        ],
-                        [
-                            Text(
-                                "180",
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "Measure",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "Before",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "After",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                     [
-                        [
-                            Text(
-                                "Latency",
-                            ),
-                        ],
-                        [
-                            Text(
-                                "40 ms",
-                            ),
-                        ],
-                        [
-                            Text(
-                                "25 ms",
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "Throughput",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "120",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "180",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                    ],
+                    [
+                        Own {
+                            content: [
+                                Text(
+                                    "Latency",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "40 ms",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "25 ms",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                 ],
                 caption: Some(

@@ -232,63 +232,100 @@ pdf Document {
                     Right,
                     Right,
                 ],
-                header: [
-                    [
-                        Text(
-                            "Phase",
-                        ),
-                    ],
-                    [
-                        Text(
-                            "Time",
-                        ),
-                    ],
-                    [
-                        Text(
-                            "Cost",
-                        ),
-                    ],
-                ],
+                headers: 1,
                 rows: [
                     [
-                        [
-                            Text(
-                                "Pilot",
-                            ),
-                        ],
-                        [
-                            Text(
-                                "2 weeks",
-                            ),
-                        ],
-                        [
-                            Text(
-                                "$",
-                            ),
-                            Text(
-                                "5,000",
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "Phase",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "Time",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "Cost",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                     [
-                        [
-                            Text(
-                                "Rollout",
-                            ),
-                        ],
-                        [
-                            Text(
-                                "6 weeks",
-                            ),
-                        ],
-                        [
-                            Text(
-                                "$",
-                            ),
-                            Text(
-                                "20,000",
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "Pilot",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "2 weeks",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "$",
+                                ),
+                                Text(
+                                    "5,000",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                    ],
+                    [
+                        Own {
+                            content: [
+                                Text(
+                                    "Rollout",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "6 weeks",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "$",
+                                ),
+                                Text(
+                                    "20,000",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                 ],
                 caption: Some(

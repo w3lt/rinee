@@ -3,8 +3,11 @@
 
 mod read;
 
+use std::collections::{HashMap, HashSet};
+
 use read::Page;
 use rinee_core::pdf::to_pdf;
+use rinpdf::doc::{Align, Block, Cell, Class, Document, Formula, Inline, Math, Table, Variant};
 
 /// The column and the lines' room of an A4 page, in points.
 const COLUMN: (f32, f32) = (62.36, 595.28 - 62.36);
@@ -195,4 +198,309 @@ fn a_note_too_tall_for_its_page_is_an_error_where_it_is_cited() {
     let pages = export(&long(500), 20).unwrap();
     pages.iter().enumerate().for_each(|(n, p)| inside(p, n + 1));
     once_in_order(&pages, &marked("n", 500));
+}
+
+/// The first text starting with `t` on `page`.
+fn at<'p>(page: &'p Page, t: &str) -> &'p read::Shown {
+    page.shown.iter().find(|s| s.text.starts_with(t)).unwrap_or_else(|| panic!("no {t} in {page:?}"))
+}
+
+/// Which of `pages` show `t`.
+fn pages_with(pages: &[Page], t: &str) -> Vec<usize> {
+    (0..pages.len()).filter(|&p| pages[p].shown.iter().any(|s| s.text.starts_with(t))).collect()
+}
+
+#[test]
+fn merged_cells_are_drawn_over_all_they_cover() {
+    let wide = "merged over two columns and so on a single line of its own";
+    let src = format!("| a | b | c |\n|---|:-:|---|\n| {wide} | < | c1 |\n| tall | b2 | c2 |\n| ^ | b3 | c3 |\n");
+    let pages = export(&src);
+    let page = &pages[0];
+    // Wider than a third of the page, with the cell beside it.
+    let y = at(page, "merged").y;
+    assert!(page.shown.iter().filter(|s| s.text.len() > 1 && wide.contains(s.text.trim())).all(|s| s.y == y));
+    assert_eq!(at(page, "c1").y, y);
+    // At the top of its rows, which are as they were.
+    assert_eq!(at(page, "tall").y, at(page, "b2").y);
+    assert!(at(page, "b3").y < at(page, "b2").y - 10.0);
+}
+
+#[test]
+fn rows_all_joined_are_still_a_line_high() {
+    let pages = export("| a | b |\n|---|---|\n| x | y |\n| ^ | ^ |\n| ^ | ^ |\n| z | w |\n");
+    let gap = |a: &str, b: &str| at(&pages[0], a).y - at(&pages[0], b).y;
+    assert!((gap("x", "z") - 3.0 * gap("a", "x")).abs() < 0.1, "{} {}", gap("x", "z"), gap("a", "x"));
+}
+
+#[test]
+fn the_header_repeats_on_each_page_and_nothing_else_does() {
+    let words = marked("w", 200);
+    let pages = export(&table(2, &words));
+    assert!(pages.len() > 2);
+    once_in_order(&pages, &words);
+    for page in &pages {
+        assert!(at(page, "H0").y > at(page, "w").y);
+        assert_eq!(page.shown.iter().filter(|s| s.text == "H1").count(), 1);
+    }
+}
+
+#[test]
+fn rows_tied_by_a_merged_cell_stay_on_one_page_if_they_can() {
+    let rows = "| t1 | u1 |\n| ^ | u2 |\n| ^ | u3 |\n| ^ | u4 |\n";
+    let mut split = 0;
+    for before in 0..40 {
+        let table = format!("| a | b |\n|---|---|\n| first | x |\n{rows}");
+        let pages = export(&("Text.\n\n".repeat(before) + &table));
+        let with: Vec<Vec<usize>> = ["t1", "u1", "u4"].iter().map(|t| pages_with(&pages, t)).collect();
+        assert!(with[0] == with[1] && with[1] == with[2], "after {before}: {with:?}");
+        split += usize::from(pages_with(&pages, "first") != with[0]);
+    }
+    assert!(split > 0, "none was at a page's end");
+}
+
+#[test]
+fn a_merged_cell_taller_than_a_page_flows_on_beside_its_rows() {
+    let long = marked("m", 700);
+    let mut src = format!("| a | b |\n|---|---|\n| {} | r00 |\n", long.join(" "));
+    (1..60).for_each(|i| src += &format!("| ^ | r{i:02} |\n"));
+    let pages = export(&(src + "| end | e |\n"));
+    once_in_order(&pages, &long);
+    once_in_order(&pages, &(0..60).map(|i| format!("r{i:02}")).collect::<Vec<_>>());
+    assert!(pages.len() >= 2 && at(&pages[1], "m").y == at(&pages[1], "r").y, "both go on from the top");
+    assert!(pages.iter().all(|p| p.shown.iter().any(|s| s.text == "a")), "under the header");
+}
+
+/// A callout's background is drawn as it grows, so before the text on it.
+#[test]
+fn a_callouts_background_is_under_a_merged_cells_text() {
+    let long = marked("m", 90);
+    let src = format!(
+        "@callout(note)\n| a | b |\n|---|---|\n| {} | x |\n| ^ | y |\n| ^ | z |\n@end(callout)\n",
+        long.join(" ")
+    );
+    let pages = export(&src);
+    assert!(!pages[0].boxes.is_empty());
+    for b in pages.iter().flat_map(|p| &p.boxes) {
+        for s in &pages[0].shown[..b.after] {
+            let over = s.x.0 < b.x.1 && s.x.1 > b.x.0 && s.y > b.y + 0.1 && s.y < b.y + b.height - 0.1;
+            assert!(!over, "{s:?} is under {b:?}");
+        }
+    }
+}
+
+/// A cell over `columns` and `rows` of `lines`, each `name` and its number.
+fn cell(name: &str, lines: usize, columns: usize, rows: usize) -> Cell {
+    let mut content = Vec::new();
+    for i in 0..lines {
+        content.extend((i > 0).then_some(Inline::Break));
+        content.push(Inline::Text(format!("{name}{i:03}")));
+    }
+    Cell::Own { content, columns, rows }
+}
+
+fn lay_out(headers: usize, rows: Vec<Vec<Cell>>, before: usize) -> Vec<Page> {
+    let aligns = vec![Align::Left; rows[0].len()];
+    let table = Table { id: 0, aligns, headers, rows, caption: None };
+    let mut blocks = vec![Block::Paragraph(vec![Inline::Text("Text.".into())]); before];
+    blocks.push(Block::Table(table));
+    let pdf = rinpdf::pdf(&Document { blocks, ..Document::default() }).unwrap();
+    assert!(pdf.problems.is_empty(), "{:?}", pdf.problems);
+    let pages = read::pages(&pdf.bytes);
+    pages.iter().enumerate().for_each(|(n, p)| inside(p, n + 1));
+    pages
+}
+
+/// How many texts starting with `t` each page shows.
+fn counts(pages: &[Page], t: &str) -> Vec<usize> {
+    pages.iter().map(|p| p.shown.iter().filter(|s| s.text.starts_with(t)).count()).collect()
+}
+
+/// How high a line, a page and the space with a row are.
+const LINE: f32 = 11.0 * 1.4;
+const PAGE: f32 = LINES.1 - LINES.0;
+const PAD: f32 = 4.0;
+
+/// The specification's worked cases (`rinc/spec/tables.md`), a page being
+/// 45 lines high.
+#[test]
+fn constraints_that_conflict_give_way_in_order() {
+    let one = |name, lines| vec![cell(name, lines, 1, 1)];
+    // A header under half a page, and a row that fits only without it: the
+    // row starts where it is and goes on, under the header each time.
+    let tall = lay_out(1, vec![one("h", 17), one("r", 36)], 0);
+    assert_eq!((counts(&tall, "h"), counts(&tall, "r")), (vec![17, 17], vec![28, 8]));
+    let later = lay_out(1, vec![one("h", 17), one("a", 1), one("r", 36)], 0);
+    assert_eq!((counts(&later, "h"), counts(&later, "r")), (vec![17, 17], vec![26, 10]));
+    // The same of rows tied by a merged cell.
+    let mut rows = vec![vec![cell("h", 17, 1, 1), cell("g", 1, 1, 1)], vec![cell("m", 36, 1, 3), cell("a", 1, 1, 1)]];
+    rows.extend(["b", "c"].map(|name| vec![Cell::Joined, cell(name, 1, 1, 1)]));
+    let tied = lay_out(1, rows, 0);
+    assert_eq!((counts(&tied, "h"), counts(&tied, "m")), (vec![17, 17], vec![28, 8]));
+    assert_eq!(counts(&tied, "g"), [1, 1]);
+    // A header over half a page is there once; the next row fits a page.
+    let once = lay_out(1, vec![one("h", 30), one("r", 36)], 0);
+    assert_eq!((counts(&once, "h"), counts(&once, "r")), (vec![30, 0], vec![15, 21]));
+    // One with no room for a line under it is alone on its page.
+    let alone = lay_out(1, vec![one("h", 45), one("r", 2)], 3);
+    assert_eq!((counts(&alone, "h"), counts(&alone, "r")), (vec![0, 45, 0], vec![0, 0, 2]));
+    // One taller than pages breaks as rows do, with rows or without.
+    let long = lay_out(1, vec![one("h", 100), one("r", 1)], 0);
+    assert_eq!((counts(&long, "h"), counts(&long, "r")), (vec![45, 45, 10], vec![0, 0, 1]));
+    assert_eq!(counts(&lay_out(1, vec![one("h", 100)], 0), "h"), [45, 45, 10]);
+    // A table of only a header stays whole if it can.
+    assert_eq!(counts(&lay_out(2, vec![one("h", 10), one("i", 10)], 20), "h"), [0, 10]);
+}
+
+/// A line due that fits a page only without the header has one without;
+/// the header is back on the next.
+#[test]
+fn a_repeated_header_is_left_out_only_for_a_line_that_wont_fit_under_it() {
+    let number = |i: usize| Math::Atom { text: i.to_string(), class: Class::Ordinary, variant: Variant::Upright };
+    let tall = Math::Table { rows: (0..30).map(|i| vec![number(i)]).collect(), align: Align::Left };
+    let tall = Inline::Math(Formula::Set(tall));
+    let formula = Cell::Own { content: vec![tall.clone()], columns: 1, rows: 1 };
+    let one = |name, lines| vec![cell(name, lines, 1, 1)];
+    let mut rows = vec![one("h", 20), one("a", 1), vec![formula], one("b", 20), one("c", 20)];
+    let pages = lay_out(1, rows.clone(), 0);
+    assert_eq!(counts(&pages, "h"), [20, 0, 20, 20], "{:?}", counts(&pages, "b"));
+    rows.remove(2);
+    assert_eq!(counts(&lay_out(1, rows, 0), "h"), [20, 20]);
+    // The line may be a merged cell's, due beside a row begun before.
+    let merged = Cell::Own { content: vec![Inline::Text("m".into()), Inline::Break, tall], columns: 1, rows: 2 };
+    let two = |a, b| vec![a, cell(b, 1, 1, 1)];
+    let rows =
+        vec![two(cell("h", 20, 1, 1), "g"), two(merged, "a"), two(Cell::Joined, "b"), two(cell("c", 24, 1, 1), "d")];
+    assert_eq!(counts(&lay_out(1, rows, 0), "h"), [20, 0, 20]);
+}
+
+#[test]
+fn headings_over_several_columns_have_a_thin_rule_and_the_header_one() {
+    let row = |cells: [(&str, usize); 4]| {
+        cells.map(|(name, across)| if across == 0 { Cell::Joined } else { cell(name, 1, across, 1) }).to_vec()
+    };
+    let rows = vec![
+        row([("a", 2), ("", 0), ("b", 2), ("", 0)]),
+        row([("c", 1), ("d", 1), ("e", 1), ("f", 1)]),
+        row([("x", 2), ("", 0), ("y", 1), ("z", 1)]),
+    ];
+    let pages = lay_out(2, rows, 0);
+    let rules: Vec<(f32, bool)> = pages[0].rules.iter().map(|r| (r.height, r.x.1 - r.x.0 < 300.0)).collect();
+    assert_eq!(rules, [(0.8, false), (0.3, true), (0.3, true), (0.5, false), (0.8, false)]);
+    let y = |t: &str| at(&pages[0], t).y;
+    let (thin, under) = (&pages[0].rules[1], &pages[0].rules[3]);
+    assert!(thin.y < y("a") && thin.y > y("c") + 6.0 && under.y < y("c") && under.y > y("x") + 6.0);
+    assert!(thin.x.0 <= at(&pages[0], "c").x.0 && thin.x.1 >= at(&pages[0], "d").x.1);
+}
+
+/// A number under `n`, another each time.
+fn random(seed: &mut u64, n: usize) -> usize {
+    *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+    ((*seed >> 33) % n as u64) as usize
+}
+
+/// A cell drawn: its name, its lines, and its first row and how many.
+type Drawn = (String, usize, usize, usize);
+
+/// A table of random rows and merged cells, how many rows are its header,
+/// and its cells, whose names start with `h` in the header and `r` below.
+fn random_table(seed: &mut u64) -> (usize, Vec<Vec<Cell>>, Vec<Drawn>) {
+    let (columns, headers, body) = (1 + random(seed, 4), random(seed, 3), 1 + random(seed, 12));
+    let mut taken = vec![vec![false; columns]; headers + body];
+    let (mut rows, mut cells) = (Vec::new(), Vec::new());
+    for r in 0..headers + body {
+        let mut row = Vec::new();
+        for c in 0..columns {
+            if taken[r][c] {
+                row.push(Cell::Joined);
+                continue;
+            }
+            let end = if r < headers { headers } else { headers + body };
+            let free = (c..columns).take_while(|&c| !taken[r][c]).count();
+            let (across, down) = match random(seed, 4) {
+                0 => (1 + random(seed, free), 1 + random(seed, (end - r).min(4))),
+                _ => (1, 1),
+            };
+            taken[r..r + down].iter_mut().for_each(|row| row[c..c + across].fill(true));
+            let lines = match random(seed, 12) {
+                0 => 20 + random(seed, 90),
+                1..4 => 2 + random(seed, 12),
+                _ => 1,
+            };
+            let name = format!("{}{r:02}c{c}l", if r < headers { 'h' } else { 'r' });
+            row.push(cell(&name, lines, across, down));
+            cells.push((name, lines, r, down));
+        }
+        rows.push(row);
+    }
+    (headers, rows, cells)
+}
+
+/// Every page rule of the specification that can be read off a page, on
+/// random tables.
+#[test]
+fn random_tables_lose_repeat_and_overlap_nothing() {
+    let mut seed = 11;
+    let (mut repeated, mut split) = (0, 0);
+    for round in 0..300 {
+        let (headers, rows, cells) = random_table(&mut seed);
+        let count = rows.len();
+        let pages = lay_out(headers, rows, random(&mut seed, 40));
+        // Where each text is: its page, how far down, and its edges.
+        let mut found: HashMap<&str, Vec<(usize, f32)>> = HashMap::new();
+        for (n, page) in pages.iter().enumerate() {
+            for s in &page.shown {
+                found.entry(s.text.as_str()).or_default().push((n, -s.y));
+            }
+            for (i, a) in page.shown.iter().enumerate() {
+                for b in &page.shown[i + 1..] {
+                    let over = a.x.0 < b.x.1 && b.x.0 < a.x.1 && (a.y - b.y).abs() < 0.8 * LINE;
+                    assert!(!over, "{round}: {a:?} and {b:?}, page {n}");
+                }
+            }
+        }
+        let places =
+            |name: &str, line: usize| found.get(format!("{name}{line:03}").as_str()).cloned().unwrap_or_default();
+        let mut starts = vec![(0, f32::MIN); count];
+        for (name, lines, row, _) in &cells {
+            let first: Vec<_> = (0..*lines).map(|i| places(name, i)[0]).collect();
+            assert!(first.windows(2).all(|w| w[0] < w[1]), "{round}: {name} is out of order");
+            // Cells starting in one row start side by side.
+            let start = &mut starts[*row];
+            assert!(start.1 == f32::MIN || *start == first[0], "{round}: {name} starts beside its row");
+            *start = first[0];
+            for i in 0..*lines {
+                let again = places(name, i);
+                if name.starts_with('r') {
+                    assert_eq!(again.len(), 1, "{round}: {name}{i:03}");
+                } else {
+                    // The header is on a page whole, or not at all.
+                    assert_eq!(again.len(), places("h00c0l", 0).len(), "{round}: {name}{i:03}");
+                    repeated += again.len() - 1;
+                }
+            }
+        }
+        let known: Vec<_> = starts.iter().filter(|s| s.1 > f32::MIN).collect();
+        assert!(known.windows(2).all(|w| w[0] < w[1]), "{round}: rows are out of order");
+        // A row alone that is on two pages would fit neither under the
+        // header nor, being the first, with it.
+        let height = |r: usize| {
+            let own = cells.iter().filter(|c| c.2 == r);
+            own.map(|c| c.1).max().map_or(LINE, |lines| lines as f32 * LINE) + PAD
+        };
+        let flat = |rows: std::ops::Range<usize>| cells.iter().filter(|c| rows.contains(&c.2)).all(|c| c.3 == 1);
+        if flat(0..count) {
+            let head = PAD + (0..headers).map(height).sum::<f32>();
+            let repeats = headers > 0 && head <= PAGE / 2.0;
+            for r in headers..count {
+                let on: HashSet<usize> =
+                    cells.iter().filter(|c| c.2 == r).flat_map(|c| (0..c.1).map(|i| places(&c.0, i)[0].0)).collect();
+                if on.len() > 1 {
+                    split += 1;
+                    let taken = if repeats || r == headers { head } else { 0.0 };
+                    assert!(height(r) + taken > PAGE - 0.1, "{round}: row {r} is split");
+                }
+            }
+        }
+    }
+    assert!(repeated > 100 && split > 10, "{repeated} {split}");
 }

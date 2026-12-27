@@ -177,20 +177,29 @@ pdf Document {
                 aligns: [
                     Left,
                 ],
-                header: [
-                    [
-                        Text(
-                            "h",
-                        ),
-                    ],
-                ],
+                headers: 1,
                 rows: [
                     [
-                        [
-                            Text(
-                                "1",
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "h",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                    ],
+                    [
+                        Own {
+                            content: [
+                                Text(
+                                    "1",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                 ],
                 caption: Some(

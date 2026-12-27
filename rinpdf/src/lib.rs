@@ -122,11 +122,12 @@ mod tests {
 
     #[test]
     fn writes_every_kind_of_block() {
+        let cell = |content| Cell::Own { content, columns: 1, rows: 1 };
         let table = Table {
             id: 0,
             aligns: vec![Align::Left, Align::Right],
-            header: vec![text("a"), text("b")],
-            rows: vec![vec![text("1"), vec![]]],
+            headers: 1,
+            rows: vec![vec![cell(text("a")), cell(text("b"))], vec![cell(text("1")), cell(vec![])]],
             caption: Some(text("Table 1: Caption")),
         };
         let blocks = vec![
