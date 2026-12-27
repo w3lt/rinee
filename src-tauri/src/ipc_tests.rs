@@ -248,6 +248,40 @@ fn charts_are_drawn_from_their_file_beside_the_document() {
 }
 
 #[test]
+fn a_documents_data_files_are_read_for_the_windows_page() {
+    let (app, w) = app();
+    let dir = temp_dir("data");
+    std::fs::write(dir.join("s.csv"), "m,v\nJan,3\n").unwrap();
+    let context = ResourceContext::new(Some(dir.join("doc.rin").to_string_lossy().into_owned()));
+    let read = |page: u64, number: u64, paths: &[&str]| {
+        let paths = paths.iter().map(|p| (*p).to_owned()).collect();
+        let r = rinee_core::export::DataRequest { page, number, generation: 0, context: context.clone(), paths };
+        call_bytes(&w, "read_data_files", r.encode()).unwrap()
+    };
+    let page = call(&w, "open_data", json!({})).unwrap().as_u64().unwrap();
+    assert_eq!(read(page, 1, &["s.csv", "gone.csv"]), json!([1, 1]), "a missing file has a version too");
+    assert_eq!(read(page, 3, &["s.csv", "./s.csv", "t.csv"]), json!([1, 1, 3]));
+    assert_eq!(read(page, 2, &["s.csv"]), Value::Null, "a later one has come");
+    assert_eq!(read(page, 4, &[]), json!([]));
+    // The page loads again, and the old one's request comes late.
+    let again = call(&w, "open_data", json!({})).unwrap().as_u64().unwrap();
+    assert_ne!(again, page);
+    assert_eq!(read(page, 9, &["s.csv"]), Value::Null);
+    assert_eq!(read(again, 1, &["s.csv"]), json!([1]));
+    assert!(call_bytes(&w, "read_data_files", vec![0; 3]).unwrap_err().to_string().contains("malformed"));
+    // What the frontend never asks for: nothing outside the folder is read.
+    let state = app.state::<AppState>();
+    std::fs::write(dir.join("notes.txt"), "secret").unwrap();
+    let outside = ["../s.csv", "/etc/passwd", "notes.txt"];
+    read(again, 2, &outside);
+    for path in outside {
+        let source = state.data.get("main", again, &context, path, 2).unwrap();
+        assert_eq!(source.table, Err(rinee_core::csv::Unread::Missing), "{path}");
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn a_formulas_text_is_set_in_the_font_beside_the_document() {
     let (_app, w) = app();
     let dir = temp_dir("math-font");

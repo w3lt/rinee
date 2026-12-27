@@ -11,6 +11,7 @@ mod recovery;
 mod reopen;
 mod resources;
 mod search;
+mod snapshots;
 mod theme;
 mod update;
 
@@ -41,6 +42,8 @@ struct AppState {
     /// unsaved changes from the quit), the documents of the windows closed
     /// so far, by label, to open again after the restart.
     restart: Mutex<Option<Vec<(String, String)>>>,
+    /// The data files each window's document draws from.
+    data: snapshots::Snapshots,
 }
 
 #[derive(Serialize)]
@@ -201,6 +204,33 @@ async fn render_chart(request: tauri::ipc::Request<'_>) -> Result<ChartDrawn, St
         }
     })
     .await
+}
+
+/// Starts the window's data files afresh, for a page just loaded: the
+/// page's number, for its requests.
+#[tauri::command]
+fn open_data<R: Runtime>(state: State<'_, AppState>, window: tauri::Window<R>) -> u64 {
+    state.data.open(window.label())
+}
+
+/// Reads the data files the window's document draws from, from a data
+/// request's bytes (`export::DataRequest`), and holds them for its
+/// drawings: each one's version, in the request's order; or nothing, when a
+/// later request took this one's place.
+#[tauri::command]
+async fn read_data_files<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    window: tauri::Window<R>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<Vec<u64>>, String> {
+    let request = rinee_core::export::DataRequest::decode(raw(&request)?).map_err(|e| e.to_string())?;
+    let label = window.label().to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let open = |path: &str, most| files::read_data(request.context.path(), path, most);
+        app.state::<AppState>().data.read(&label, &request, open)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// The bytes of a raw request: what the frontend sends as a `Uint8Array`.
@@ -829,6 +859,8 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         export_pdf,
         render_math,
         render_chart,
+        open_data,
+        read_data_files,
         images_under,
         data_under,
         image_src,
@@ -918,6 +950,7 @@ pub fn run() {
                 state.pending_open.lock().unwrap().remove(window.label());
                 state.dirty.lock().unwrap().remove(window.label());
                 state.paths.lock().unwrap().remove(window.label());
+                state.data.close(window.label());
                 // The app quits with its last document window.
                 let app = window.app_handle();
                 if is_document(window.label())
