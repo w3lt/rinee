@@ -44,6 +44,8 @@ are.
 | there is no front matter key `x` | See the [keys](../manual/front-matter/#keys). |
 | Rin writes an image as `@img(…)`, on a line of its own | Write the [figure](../manual/figures/) as `@img("path", caption="text")`, or `\!` for an exclamation mark before a link. |
 | `@img(…)` is a block of its own | Start a line with it, where the figure goes. |
+| `@title(` isn't closed on its line | End it with `)`. A `(` in its text needs a `)` of its own, or is [written `\(`](../manual/escaping/#parentheses). |
+| `@callout(…)` isn't closed | Write `@end(callout)` on a line of its own after it, or look for a block in it left open, such as a code block without `@end(code)`. |
 | a caption holds text | Write the caption, or leave `caption` out for none. |
 | `width=…` isn't a size | Write a number and a unit, as `width="60%"` or `height="5cm"`. |
 | rinee doesn't fetch images from the web | Save the image beside the document and give its path. |

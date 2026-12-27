@@ -8,10 +8,9 @@ sidebar:
 A block between `@callout(kind)` and `@end(callout)`, each on a line of its
 own, sets its content apart: as a callout, or as a theorem-like
 environment. Its title, if it has one, is `@title(…)` on the line after the
-opener: text on one line, with its styles, formulas and references. The
-first `)` outside a formula, code, a command or a link's address ends it;
-write `\)` for one in the title's text, a link's text included:
-`@title(Results (draft\))`.
+opener: text on one line, with its styles, formulas and references.
+Parentheses in it come in pairs: `@title(Results (draft))`. Write
+[`\(` or `\)`](../escaping/#parentheses) for one on its own.
 
 ## Callouts
 
@@ -62,3 +61,9 @@ By @ref(thm-conv), the sum is $1/@(1 - r)$.
 They hold any blocks: paragraphs, lists, formulas, tables, other callouts.
 A `@title(…)` after the content, or a second one, is an error. **Insert ›
 Callout** and **Insert › Environment** add each, with the caret inside.
+
+`@end(callout)` closes the innermost callout, with anything left open in it,
+such as a formula without its `@end(math)`: that is an error, and what comes
+after the callout isn't affected. In a code block without its `@end(code)`,
+`@end(callout)` is code: the block, and the callout, run to the end of the
+document.

@@ -206,7 +206,7 @@ fn field(key: &str, kind: FieldKind, example: &str, v: &Value, out: &mut Vec<Dia
             let d = Diagnostic::error(v.span.clone(), format!("`{t}` isn't a type of work"));
             out.push(d.help(format!("the types are {}", types.join(", "))));
         }
-        (FieldKind::Text, ValueKind::Format(inlines)) => formatted(inlines, "a source's text refers to nothing", out),
+        (FieldKind::Text, ValueKind::Format(inlines)) => formatted(inlines, out),
         (FieldKind::Names, ValueKind::List(names)) => names.iter().for_each(|n| name(n, out)),
         (FieldKind::Number, ValueKind::Number(n)) if crate::args::whole(n).is_some() => {}
         (FieldKind::Type, ValueKind::Name(_)) | (FieldKind::Text | FieldKind::String, ValueKind::Str(_)) => {}
@@ -247,16 +247,16 @@ fn name(v: &Value, out: &mut Vec<Diagnostic>) {
     }
 }
 
-/// `@format(…)` text: no references, citations or footnotes in it, each an
-/// error saying `what`.
-pub(crate) fn formatted(inlines: &[Inline], what: &str, out: &mut Vec<Diagnostic>) {
+/// A source's `@format(…)` text: no references, citations or footnotes in
+/// it, each an error.
+fn formatted(inlines: &[Inline], out: &mut Vec<Diagnostic>) {
     for i in inlines {
         match &i.kind {
             InlineKind::Ref(_) | InlineKind::Cite(_) | InlineKind::FootnoteRef(_) => {
-                let d = Diagnostic::error(i.span.clone(), what);
+                let d = Diagnostic::error(i.span.clone(), "a source's text refers to nothing");
                 out.push(d.help("remove the reference, citation or footnote"));
             }
-            _ => formatted(i.children(), what, out),
+            _ => formatted(i.children(), out),
         }
     }
 }
@@ -311,6 +311,14 @@ mod tests {
                 ("a".into(), "the source `a` has no `title`".into()),
             ]
         );
+    }
+
+    #[test]
+    fn a_sources_text_refers_to_nothing() {
+        let src =
+            "@source(a, type=book, title=@format(A *@cite(a, page=\"2\")* @ref(x)[^n]), container=@format(@cite(a)))";
+        let refused = |at: &str| (at.to_owned(), "a source's text refers to nothing".to_owned());
+        assert_eq!(errors(src), ["@cite(a, page=\"2\")", "@ref(x)", "[^n]", "@cite(a)"].map(refused));
     }
 
     #[test]

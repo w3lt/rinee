@@ -2,7 +2,7 @@
 //! what each of its arguments holds, and what is wrong with them.
 
 use crate::Diagnostic;
-use crate::ast::{Arg, Caption, Figure, Size, Span, Value, ValueKind, plain_text};
+use crate::ast::{Arg, Caption, Figure, Inline, InlineKind, Size, Span, Value, ValueKind, plain_text};
 
 /// What an image takes after its path, each with how it is written.
 pub const KEYS: &[(&str, &str)] = &[
@@ -57,16 +57,13 @@ pub(crate) fn figure(args: Vec<Arg>, opening: &Span, label: Option<String>, out:
     figure
 }
 
-/// The caption `value` writes, a string or `@format(…)`, unless it holds
-/// no text; what is wrong with it goes to `out`.
+/// The caption `value` writes, a string or `@format(…)`, unless it shows
+/// nothing; what is wrong with it goes to `out`.
 pub(crate) fn caption(value: Value, out: &mut Vec<Diagnostic>) -> Option<Caption> {
     let span = value.span;
     let caption = match value.kind {
         ValueKind::Str(text) => Caption::Text { text, span },
-        ValueKind::Format(inlines) => {
-            crate::sources::formatted(&inlines, "a caption refers to nothing", out);
-            Caption::Format { inlines, span }
-        }
+        ValueKind::Format(inlines) => Caption::Format { inlines, span },
         _ => {
             let d = Diagnostic::error(span, "a caption is a string or `@format(…)`");
             out.push(d.help("write `caption=\"…\"`, or `caption=@format(…)` for text with markup"));
@@ -75,7 +72,7 @@ pub(crate) fn caption(value: Value, out: &mut Vec<Diagnostic>) -> Option<Caption
     };
     let empty = match &caption {
         Caption::Text { text, .. } => text.trim().is_empty(),
-        Caption::Format { inlines, .. } => plain_text(inlines).trim().is_empty(),
+        Caption::Format { inlines, .. } => plain_text(inlines).trim().is_empty() && !holds_a_mark(inlines),
     };
     if empty {
         out.push(
@@ -84,6 +81,14 @@ pub(crate) fn caption(value: Value, out: &mut Vec<Diagnostic>) -> Option<Caption
         return None;
     }
     Some(caption)
+}
+
+/// Whether `inlines` hold a citation or a footnote's mark, which show but
+/// are no text.
+fn holds_a_mark(inlines: &[Inline]) -> bool {
+    inlines
+        .iter()
+        .any(|i| matches!(i.kind, InlineKind::Cite(_) | InlineKind::FootnoteRef(_)) || holds_a_mark(i.children()))
 }
 
 /// The size `value`, the value of `key`, writes: a string, which what

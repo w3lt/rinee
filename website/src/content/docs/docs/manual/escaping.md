@@ -15,6 +15,7 @@ itself, without its meaning in Rin:
 | `\@` | an at sign, not a reference |
 | `\#` | a `#` at the start of a line, not a heading |
 | `\"` | a straight quotation mark, not a curly one |
+| `\(`, `\)` | a parenthesis without its pair, in a title, `@format(…)` or a link's address |
 | `\\` | a backslash |
 
 ```rin
@@ -23,6 +24,24 @@ It costs \$5, \*not\* \$50. Ask \@support.
 ```
 
 A `\` at the end of a line is a [line break](../text/#line-breaks).
+
+## Parentheses
+
+A `)` ends a callout's `@title(…)`, a `@format(…)` and a link's address, so
+parentheses in them come in pairs. Write `\(` or `\)` for one without its pair:
+
+```rin
+@callout(note)
+@title(Response time (ms) on \(0, 1])
+Lower is better.
+@end(callout)
+
+See [the interval](https://example.org/range_\(0,1]).
+```
+
+Parentheses that code, a formula, a command or a link's address holds don't
+count in the text around it: `` @title(The `(` key) ``. Elsewhere in text,
+parentheses are only text.
 
 ## What is already literal
 

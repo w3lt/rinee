@@ -37,7 +37,7 @@ any order, each `key=value`:
 |---|---|
 | `x` | the column along the x axis: categories for bars and lines, numbers for points |
 | `category` | the column naming a pie's slices |
-| `caption` | the text under the chart: a string, `"…"`, or `@format(…)` for text with markup |
+| `caption` | the text under the chart, as [a figure's](../figures/#caption): a string, `"…"`, or `@format(…)` for text with markup |
 | `xlabel` | the x axis' title, as a string |
 | `ylabel` | the y axis' title, as a string |
 | `width` | how wide the chart is set, as a string: a number and a unit |
@@ -160,7 +160,7 @@ These are errors, which keep the document from being exported:
 - a line in the chart that isn't a series, or `@end(…)` naming something
   else;
 - a chart left open: one without `@end(chart)` runs to the end of the
-  document.
+  callout it is in, or of the document.
 
 What is wrong with a chart's file shows as the chart is drawn: the chart
 then shows its text, underlined, with what is wrong in its tooltip.

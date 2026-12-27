@@ -212,13 +212,28 @@
           }
         },
         { "match": "\\b\\d+\\b", "name": "constant.numeric.rin" },
-        { "include": "#call" }
+        { "include": "#escape" },
+        { "include": "#inline-code" },
+        { "include": "#inline-math" },
+        { "include": "#call" },
+        { "include": "#parentheses" }
+      ]
+    },
+    "parentheses": {
+      "begin": "\\(",
+      "end": "\\)",
+      "patterns": [
+        { "include": "#escape" },
+        { "include": "#inline-code" },
+        { "include": "#inline-math" },
+        { "include": "#call" },
+        { "include": "#parentheses" }
       ]
     },
     "link": {
       "patterns": [
         {
-          "match": "(\\[)([^\\]]*)(\\]\\()([^)\\s]*)(\\s+\"[^\"]*\")?(\\))",
+          "match": "(\\[)([^\\]]*)(\\]\\()((?:[^()\\s\\\\]|\\\\.|\\((?:[^()\\s\\\\]|\\\\.|\\([^()\\s]*\\))*\\))*)(\\s+\"[^\"]*\")?(\\))",
           "captures": {
             "1": { "name": "punctuation.definition.link.rin" },
             "2": { "name": "string.other.link.title.markdown" },

@@ -24,14 +24,19 @@ any order, each `key=value`:
 ## Caption
 
 A caption in quotes is taken as written. `@format(…)` keeps its markup:
-emphasis, code, math and the rest, on one line.
+emphasis, code, math and the rest, on one line, with
+[references](../references/), [citations](../citations/) and
+[footnotes](../definitions-and-footnotes/). Parentheses in it come in pairs,
+or are [escaped](../escaping/#parentheses).
 
 ```rin
-@img("assets/speed.png", caption=@format(Speed of *our* tool for $n = 10$))
+@img("assets/speed.png", caption=@format(Speed of *our* tool for $n = 10$.[^runs]))
+
+[^runs]: The mean of five runs.
 ```
 
-A caption holds text: to have none, leave `caption` out. A caption can't
-refer to anything, so it holds no `@ref`, `@cite` or footnote.
+A caption shows something: to have none, leave `caption` out. The captions of
+[charts](../charts/) and [plots](../plots/) are written the same way.
 
 ## Size and label
 
@@ -53,7 +58,8 @@ As @ref(fig-chart) shows, ours is faster.
 ```
 
 An image may run over several lines, as the last one does: it ends at the
-`)` closing it. One left open runs to the end of the document.
+`)` closing it. One left open runs to the end of the callout it is in, or
+of the document.
 
 ## Image files
 

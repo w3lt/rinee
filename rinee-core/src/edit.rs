@@ -426,11 +426,12 @@ pub fn shift_heading(st: &State, up: bool) -> Option<Edit> {
 /// Takes the markers off every styled text and code span the selection
 /// touches (or the caret is inside), keeping links, formulas and the like.
 /// Code whose text would turn into markup without its backticks stays: in
-/// a callout's title, a `)` too, which would end it.
+/// a callout's title, a `(` or `)` without its pair too, which would leave
+/// it open or end it.
 pub fn clear_formatting(st: &State) -> Edit {
     let mut buf = Scratch::new(st);
     let doc = st.analysis().document();
-    fn visit(inlines: &[Inline], r: &Range<usize>, in_title: bool, cuts: &mut Vec<Range<usize>>) {
+    fn visit(src: &str, inlines: &[Inline], r: &Range<usize>, in_title: bool, cuts: &mut Vec<Range<usize>>) {
         for i in inlines {
             let touched = if r.is_empty() {
                 i.span.start < r.start && r.start < i.span.end
@@ -442,8 +443,9 @@ pub fn clear_formatting(st: &State) -> Edit {
             }
             match &i.kind {
                 InlineKind::Code { code, content } => {
-                    let markup = code.contains(['*', '_', '~', '^', '=', '[', '{', '\\', '$', '<', '@', '#', '`']);
-                    if !markup && !(in_title && code.contains(')')) {
+                    let markup = code.contains(['*', '_', '~', '^', '=', '[', ']', '{', '\\', '$', '<', '@', '#', '`']);
+                    let address = code.starts_with('(') && src[..i.span.start].ends_with(']');
+                    if !markup && !address && !(in_title && !parentheses_pair_up(code)) {
                         cuts.push(i.span.start..content.start);
                         cuts.push(content.end..i.span.end);
                     }
@@ -462,9 +464,9 @@ pub fn clear_formatting(st: &State) -> Edit {
                         }
                         _ => cuts.push(i.span.clone()),
                     }
-                    visit(c, r, in_title, cuts);
+                    visit(src, c, r, in_title, cuts);
                 }
-                InlineKind::Link { children, .. } => visit(children, r, in_title, cuts),
+                InlineKind::Link { children, .. } => visit(src, children, r, in_title, cuts),
                 _ => {}
             }
         }
@@ -480,7 +482,7 @@ pub fn clear_formatting(st: &State) -> Edit {
     let mut cuts = Vec::new();
     each_inlines(&doc.blocks, &mut |inlines| {
         let in_title = inlines.first().is_some_and(|i| titles.iter().any(|t| t.contains(&i.span.start)));
-        visit(inlines, &r, in_title, &mut cuts)
+        visit(st.text(), inlines, &r, in_title, &mut cuts)
     });
     cuts.retain(|c| !c.is_empty());
     if cuts.is_empty() {
@@ -815,6 +817,19 @@ fn is_delimiter_row(line: &str) -> bool {
         })
 }
 
+fn parentheses_pair_up(s: &str) -> bool {
+    let mut open = 0_usize;
+    for c in s.bytes() {
+        match c {
+            b'(' => open += 1,
+            b')' if open == 0 => return false,
+            b')' => open -= 1,
+            _ => {}
+        }
+    }
+    open == 0
+}
+
 /// Brackets typed in pairs.
 const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
 
@@ -910,17 +925,17 @@ pub fn close_block(st: &State) -> Option<Edit> {
     if !src[caret..le].trim().is_empty() {
         return None;
     }
-    // A line-delimited scope's content starts on the line after its opener,
-    // or at the end of the text.
-    let content_start = (le + 1).min(src.len());
-    let from = scopes.partition_point(|s| s.content.start < content_start);
-    let opened = scopes[from..].iter().take_while(|s| s.content.start == content_start).find(|s| s.open.start == ls)?;
+    // A block scope's content starts on the line after its opener, or at
+    // the end of its line when none is its.
+    let from = scopes.partition_point(|s| s.content.start < le);
+    let opened = scopes[from..].iter().take_while(|s| s.content.start <= le + 1).find(|s| s.open.start == ls)?;
     let known = match opened.kind {
         ScopeKind::CodeBlock | ScopeKind::MathBlock => true,
         ScopeKind::Container => is_known_container(&a.document().blocks, ls),
         _ => false,
     };
-    let missing = innermost_open_block(scopes).is_some_and(|s| s.kind == opened.kind);
+    let ended_by_its_parent = opened.is_unclosed() && opened.end() < src.len();
+    let missing = ended_by_its_parent || innermost_open_block(scopes, src.len()).is_some_and(|s| s.kind == opened.kind);
     let empty_or_open = opened.is_unclosed() || src[opened.content.clone()].trim().is_empty();
     if !known || !missing || !empty_or_open {
         return None;
@@ -958,13 +973,13 @@ fn is_known_container(blocks: &[Block], at: usize) -> bool {
     known
 }
 
-/// The innermost block scope left open, whose closer is the one missing.
-/// An open block scope runs to the end of the text, holding every scope
-/// after it: so it is the last scope, or one holding it.
-fn innermost_open_block(scopes: &[rinc::scope::Scope]) -> Option<&rinc::scope::Scope> {
+/// The innermost block scope left open to `end`, the end of the text, whose
+/// closer is the one missing there. It holds every scope after it: so it
+/// is the last scope, or one holding it.
+fn innermost_open_block(scopes: &[rinc::scope::Scope], end: usize) -> Option<&rinc::scope::Scope> {
     std::iter::successors(Some(scopes.len() - 1), |&id| scopes[id].parent)
         .map(|id| &scopes[id])
-        .find(|s| s.kind.class() == rinc::scope::Class::Block && s.is_unclosed())
+        .find(|s| s.kind.class() == rinc::scope::Class::Block && s.is_unclosed() && s.end() == end)
 }
 
 pub fn paste(st: &State, text: &str) -> Edit {
@@ -982,10 +997,12 @@ pub fn paste(st: &State, text: &str) -> Edit {
     buf.edit(st)
 }
 
-/// A single web or mail address.
+/// A single web or mail address that a link holds as it is.
 fn is_url(s: &str) -> bool {
     let rest = ["https://", "http://", "mailto:"].iter().find_map(|p| s.strip_prefix(p));
-    rest.is_some_and(|r| !r.is_empty() && !r.contains(char::is_whitespace) && !r.contains(['(', ')', '<', '>']))
+    rest.is_some_and(|r| {
+        !r.is_empty() && !r.contains(char::is_whitespace) && !r.contains(['\\', '<', '>']) && parentheses_pair_up(r)
+    })
 }
 
 /// Inserts `text` as a block of its own: on the caret's line when that line
@@ -2187,6 +2204,11 @@ x
             enter_closing("@callout(tip)\n@math()‸\n@end(callout)"),
             "@callout(tip)\n@math()\n|\n@end(math)\n@end(callout)"
         );
+        // With lines after it, its closer comes before them.
+        assert_eq!(
+            enter_closing("@callout(tip)\n@math()‸\nx\n@end(callout)\n\nAfter"),
+            "@callout(tip)\n@math()\n|\n@end(math)\nx\n@end(callout)\n\nAfter"
+        );
         // Above a callout, it holds that one: it is closed before it.
         assert_eq!(
             enter_closing("@callout(note)‸\n@callout(tip)\nx\n@end(callout)"),
@@ -2245,6 +2267,9 @@ x
         assert!(!closes("@callout(note)\n@callout(tip)‸\nx\n@end(callout)"));
         // The closer missing is the code block's, not the callout's.
         assert!(!closes("@callout(note)‸\n@code()\ncode\n@end(callout)"));
+        // One left open in a callout that closes is no closer missing here.
+        assert!(!closes("@math()‸\n\n@end(math)\n\n@callout(note)\n@math()\nx\n@end(callout)"));
+        assert!(!closes("@callout(note)‸\n@math()\nx\n@end(callout)"));
         // A selection is replaced as Enter does.
         assert!(!closes("[@math()]"));
     }
@@ -2561,11 +2586,25 @@ x
         // Code loses its backticks unless its text is markup.
         assert_eq!(clear("run `l‸s` or `*x*`"), "run l|s or `*x*`");
         assert_eq!(clear("`*x*‸`"), "`*x*|`");
-        // In a callout's title, code holding a `)`, which would end it, too.
+        // In a callout's title, code holding half a pair of parentheses too.
         assert_eq!(
             clear("@callout(note)\n@title(`f(x‸)` and `g`)\n@end(callout)"),
-            "@callout(note)\n@title(`f(x|)` and `g`)\n@end(callout)"
+            "@callout(note)\n@title(f(x|) and `g`)\n@end(callout)"
         );
+        for code in ["a)‸", "‸(a", "a)‸(b"] {
+            let kept = format!("@callout(note)\n@title(`{code}`)\n@end(callout)");
+            assert_eq!(clear(&kept), kept.replace('‸', "|"));
+        }
+        assert_eq!(clear("`a‸)` b"), "a|) b");
+        // Code in a link's text that holds its `]` stays, so its address does.
+        for kept in ["[`f(x)‸](u)`](v)", "@callout(note)\n@title([`f(x)‸](u)`](v))\n@end(callout)"] {
+            assert_eq!(clear(kept), kept.replace('‸', "|"));
+        }
+        // So does code after a `]` that would be a link's address.
+        for kept in ["[a]`(u‸)`", "@callout(note)\n@title([a]`(u‸)`)\n@end(callout)"] {
+            assert_eq!(clear(kept), kept.replace('‸', "|"));
+        }
+        assert_eq!(clear("[a] `(u‸)`"), "[a] (u|)");
         assert_eq!(
             clear("@callout(note)\n@title(`f(x)` and `g‸`)\n@end(callout)"),
             "@callout(note)\n@title(`f(x)` and g|)\n@end(callout)"
@@ -2696,6 +2735,11 @@ x
         assert_eq!(run("[a]", |b| b.op(|st| paste(st, "see https://x.io"))), "see https://x.io|");
         assert_eq!(run("[a\nb]", |b| b.op(|st| paste(st, "https://x.io"))), "https://x.io|");
         assert_eq!(run("[a]", |b| b.op(|st| paste(st, "https://"))), "https://|");
+        // An address holds parentheses in pairs, and `\` escapes in one.
+        assert_eq!(run("[a]", |b| b.op(|st| paste(st, "https://x.io/R_(b)"))), "[a](https://x.io/R_(b))|");
+        for text in ["https://x.io/R_(b", "https://x.io/)R(", "https://x.io/\\(b)"] {
+            assert_eq!(run("[a]", |b| b.op(|st| paste(st, text))), format!("{text}|"));
+        }
     }
 
     #[test]

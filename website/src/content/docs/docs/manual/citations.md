@@ -59,7 +59,8 @@ Any other field, or a value of another kind, is an error.
 - A person is `@person(given="…", middle="…", family="…")`; an organization
   is `@org("…")`.
 - Text, for `title` and `container`, is a string, or `@format(…)` for text
-  with Rin formatting: `title=@format(On *E. coli*)`.
+  with Rin formatting: `title=@format(On *E. coli*)`. Parentheses in it
+  come in pairs, or are [escaped](../escaping/#parentheses).
 
 ## Citing
 

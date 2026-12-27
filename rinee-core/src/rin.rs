@@ -1,8 +1,8 @@
 //! Local files as Rin addresses them.
 
 /// `path`, a file's path, as an address Rin reads: `%`, whitespace,
-/// parentheses and angle brackets percent-encoded, which an address can't
-/// hold as they are.
+/// parentheses and angle brackets percent-encoded, which an address may
+/// not hold as they are.
 pub fn address(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for c in path.chars() {
