@@ -104,15 +104,15 @@ impl Snapshot {
             if !go_on() {
                 return None;
             }
-            // One past a budget may fit now, and one kept may not.
-            let past = |s: &Source| matches!(s.table, Err(Unread::TooMany | Unread::PastBudget)) || s.bytes > left;
-            let source = if sources.len() >= MAX_SOURCES {
-                Arc::new(Source { version, table: Err(Unread::TooMany), bytes: 0 })
-            } else {
-                match kept.0.get(&name).filter(|s| !past(s)) {
-                    Some(source) => source.clone(),
-                    None => Arc::new(Source::read(&name, version, left, &open)),
-                }
+            let failed = |why| Arc::new(Source { version, table: Err(why), bytes: 0 });
+            // One past a budget before may fit now.
+            let past = |s: &Source| matches!(s.table, Err(Unread::TooMany | Unread::PastBudget));
+            let source = match kept.0.get(&name).filter(|s| !past(s)) {
+                _ if sources.len() >= MAX_SOURCES => failed(Unread::TooMany),
+                // Not read again: it may have changed since.
+                Some(source) if source.bytes > left => failed(Unread::PastBudget),
+                Some(source) => source.clone(),
+                None => Arc::new(Source::read(&name, version, left, &open)),
             };
             left -= source.bytes;
             sources.insert(name, source);
@@ -315,6 +315,26 @@ mod tests {
         let s = disk.read(&full, &s, 4);
         assert!(s.get("7.csv").unwrap().table.is_ok());
         assert_eq!((s.get("7.csv").unwrap().version, s.get("6.csv").unwrap().version), (4, 3));
+    }
+
+    /// It may have changed since, and an edit shows nothing new of a file.
+    #[test]
+    fn a_kept_file_past_the_budget_isnt_read_again() {
+        let mut disk = Disk::default();
+        let names: Vec<String> = (0..MAX_SOURCE_BYTES / MAX_BYTES).map(|i| format!("{i}.csv")).collect();
+        for name in &names {
+            disk.files.insert(name.clone(), sized(MAX_BYTES));
+        }
+        disk.files.insert("one.csv".into(), sized(3));
+        let mut paths: Vec<&str> = names.iter().map(String::as_str).collect();
+        let s = disk.read(&paths, &Snapshot::default(), 1);
+        disk.opened();
+        let last = paths[paths.len() - 1];
+        disk.files.insert(last.to_owned(), sized(3));
+        paths.insert(0, "one.csv");
+        let s = disk.read(&paths, &s, 2);
+        assert_eq!(disk.opened(), ["one.csv"]);
+        assert_eq!(error(&s, last), Unread::PastBudget);
     }
 
     #[test]
