@@ -199,8 +199,10 @@ fn content(content: &str, fonts: &HashMap<String, Font>) -> Page {
                     };
                     for g in glyphs {
                         x += font.widths[&g] * size / 1000.0;
-                        text += &font.text[&g];
-                        if !font.text[&g].trim().is_empty() {
+                        // A part of a stretched sign shows no text.
+                        let shown = font.text.get(&g);
+                        text += shown.map_or("", String::as_str);
+                        if shown.is_none_or(|t| !t.trim().is_empty()) {
                             end = x;
                         }
                     }

@@ -41,6 +41,12 @@ pub enum Problem {
     /// The columns of the table with this `id` need more than the column of
     /// text is wide.
     TooWide { table: usize, need: f32, room: f32 },
+    /// A line of a cell of the table with this `id`, by its row, the header
+    /// first, and its column, is taller than a page.
+    TooTall { table: usize, row: usize, column: usize, need: f32, room: f32 },
+    /// The line that first refers to this footnote doesn't fit on a page
+    /// with the footnotes it refers to.
+    NoteTooTall { note: usize },
 }
 
 /// The PDF of `doc`; it fails only on the document's own font.

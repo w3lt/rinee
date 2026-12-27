@@ -375,6 +375,20 @@ fn export_pdf_fails_on_errors_and_reports_warnings() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// Wrong only once laid out, when a file could have been begun.
+#[test]
+fn a_layout_no_page_can_hold_leaves_the_pdf_already_there() {
+    let (_app, w) = app();
+    let dir = temp_dir("pdf-layout");
+    let out = dir.join("out.pdf").to_string_lossy().into_owned();
+    std::fs::write(&out, b"what was there").unwrap();
+    let note = format!("Cited[^n].\n\n[^n]: {}\n", "word ".repeat(3_000));
+    let refused = call_bytes(&w, "export_pdf", export_request(&note, None, Target::File(out.clone()))).unwrap_err();
+    assert!(refused.to_string().contains("Line 1: this line and its footnotes don't fit on one page"), "{refused}");
+    assert_eq!(std::fs::read(&out).unwrap(), b"what was there");
+    std::fs::remove_dir_all(dir).ok();
+}
+
 #[test]
 fn export_pdf_draws_the_images_beside_the_document() {
     let (_app, w) = app();

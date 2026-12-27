@@ -334,6 +334,7 @@ struct Deco {
 /// A footnote, set apart to go at a page's foot: drawn with its top at 0,
 /// to be moved where it goes.
 struct Fragment {
+    number: usize,
     content: String,
     height: f32,
     links: Vec<Link>,
@@ -491,7 +492,7 @@ impl Layout {
         let set = std::mem::replace(&mut self.page, page);
         (self.y, self.bottom, self.left, self.right, self.tight, self.body, self.mono) = saved;
         (self.decos, self.marker, self.pending) = (decos, marker, pending);
-        Fragment { content: set.content, height, links: set.links, internal, places }
+        Fragment { number: n, content: set.content, height, links: set.links, internal, places }
     }
 
     /// The footnotes `line` refers to that are not yet set, set apart.
@@ -531,6 +532,12 @@ impl Layout {
         if self.y - h < self.bottom && self.y < self.top() {
             self.new_page();
         }
+        self.take(h)
+    }
+
+    /// Takes `h` points of this page, whether or not they fit; returns the
+    /// top of the space taken.
+    fn take(&mut self, h: f32) -> f32 {
         let top = self.y;
         for dest in std::mem::take(&mut self.pending) {
             match &mut self.apart {
@@ -949,6 +956,11 @@ impl Layout {
             };
             if self.y < self.top() && self.y - h - foot(self) < self.bottom {
                 self.new_page();
+            }
+            if let Some(note) = notes.first()
+                && self.y - h - foot(self) < self.bottom - 0.01
+            {
+                self.problems.push(crate::Problem::NoteTooTall { note: note.number });
             }
             self.bottom += foot(self);
             self.foot.extend(notes);

@@ -1,6 +1,10 @@
 //! Tables: their columns, and their rows on the page.
 
-use super::{Font, Fonts, GAP, LEADING, Layout, Run, Shown, Style, Word, Words, inlines, line_width, wrap};
+use std::ops::Range;
+
+use super::{
+    Font, Fonts, GAP, Layout, MARGIN_Y, Run, Shown, Style, Word, Words, inlines, line_height, line_width, wrap,
+};
 use crate::Problem;
 use crate::doc::{Align, Inline, Table};
 
@@ -144,8 +148,154 @@ fn part(fonts: &Fonts, run: &Run, atoms: &[Atom]) -> Run {
     Run { text, shown: Shown::Glyphs(shown), style: run.style.clone() }
 }
 
+/// A line of a cell, measured.
+struct Line {
+    words: Vec<Word>,
+    height: f32,
+    /// How far its baseline is above its foot.
+    below: f32,
+}
+
+/// A cell's lines, which flow down its rows and on to the next page.
+struct Flow {
+    rows: Range<usize>,
+    /// Its text's left and right edges.
+    x: (f32, f32),
+    align: Align,
+    /// One at least, empty in an empty cell.
+    lines: Vec<Line>,
+}
+
+/// A table's cells, measured.
+struct Grid {
+    /// In order of their first row.
+    flows: Vec<Flow>,
+    /// The flows starting in each row.
+    starts: Vec<Range<usize>>,
+}
+
+/// How far a table's rows are set.
+#[derive(Clone)]
+struct Progress {
+    row: usize,
+    /// Whether the row's cells have begun.
+    begun: bool,
+    /// The flows begun whose rows aren't all set, and how many lines of each
+    /// are.
+    active: Vec<(usize, usize)>,
+}
+
+impl Progress {
+    fn at(row: usize) -> Progress {
+        Progress { row, begun: false, active: Vec::new() }
+    }
+}
+
+/// What a page holds of a table's rows. Depths are from its top.
+#[derive(Default)]
+struct Share {
+    /// Each line's flow, its place in it, and how deep its top is.
+    lines: Vec<(usize, usize, f32)>,
+    depth: f32,
+}
+
+/// Whether `height` fits in `room`, but for rounding.
+fn fits(height: f32, room: f32) -> bool {
+    height <= room + SLACK
+}
+
+impl Grid {
+    /// The room the first lines of `row`'s cells need.
+    fn first_lines(&self, row: usize) -> f32 {
+        let flows = self.starts.get(row).map_or(&[][..], |starts| &self.flows[starts.clone()]);
+        flows.iter().map(|f| f.lines[0].height + PAD).fold(0.0, f32::max)
+    }
+
+    /// Takes from `at` on what fits in `room` of the rows before `end`. A
+    /// row begins if a line of each of its cells fits, and ends once each
+    /// cell ending in it has no lines left.
+    fn fill(&self, at: &mut Progress, end: usize, room: f32) -> Share {
+        let mut share = Share::default();
+        // How deep each active flow is, and the row's top.
+        let mut depths = vec![0.0; at.active.len()];
+        let mut top = 0.0;
+        while at.row < end {
+            if !at.begun {
+                if !fits(top + self.first_lines(at.row), room) {
+                    break;
+                }
+                let starting = self.starts[at.row].clone();
+                depths.extend(starting.clone().map(|_| top));
+                at.active.extend(starting.map(|flow| (flow, 0)));
+                at.begun = true;
+            }
+            let (mut done, mut bottom) = (true, top);
+            for ((flow, next), depth) in at.active.iter_mut().zip(&mut depths) {
+                let lines = &self.flows[*flow].lines;
+                while let Some(line) = lines.get(*next)
+                    && fits(*depth + line.height + PAD, room)
+                {
+                    share.lines.push((*flow, *next, *depth));
+                    *depth += line.height;
+                    *next += 1;
+                }
+                if self.flows[*flow].rows.end == at.row + 1 {
+                    done &= *next == lines.len();
+                    bottom = bottom.max(*depth);
+                }
+            }
+            if !done {
+                break;
+            }
+            let ends = |flow: usize| self.flows[flow].rows.end == at.row + 1;
+            let mut flows = at.active.iter();
+            depths.retain(|_| flows.next().is_some_and(|(flow, _)| !ends(*flow)));
+            at.active.retain(|(flow, _)| !ends(*flow));
+            (at.row, at.begun, top) = (at.row + 1, false, bottom + PAD);
+        }
+        share.depth = depths.iter().filter(|d| **d > 0.0).map(|d| d + PAD).fold(top, f32::max);
+        share
+    }
+
+    /// The `rows` as they are with all the room they need.
+    fn whole(&self, rows: Range<usize>) -> Share {
+        self.fill(&mut Progress::at(rows.start), rows.end, f32::INFINITY)
+    }
+}
+
 impl Layout {
     pub(super) fn table(&mut self, table: &Table) {
+        let Some(grid) = self.measure(table) else { return };
+        self.gap(GAP);
+        // The header stays with the start of a row, whole if it can, on a
+        // fresh page if they fit there and not here.
+        let header = PAD + grid.whole(0..1).depth;
+        let rows = grid.starts.len();
+        let row = if rows > 1 { grid.whole(1..2).depth } else { 0.0 };
+        let starts = [header + row, header + grid.first_lines(1), header, PAD + grid.first_lines(0)];
+        let start = starts.into_iter().find(|h| fits(*h, self.page_room()));
+        if start.is_some_and(|h| !fits(h, self.room())) {
+            self.new_page();
+        }
+        let top = self.take(PAD);
+        self.rule(self.left, self.right, top, 0.8);
+        for row in 0..rows {
+            self.row(&grid, row);
+            if row == 0 {
+                self.rule(self.left, self.right, self.y + PAD / 2.0, 0.5);
+            }
+        }
+        self.rule(self.left, self.right, self.y, 0.8);
+        if let Some(caption) = &table.caption {
+            self.gap(GAP / 2.0);
+            self.paragraph(caption, &Style::new(Font::Regular, self.body), Align::Center);
+        }
+        self.gap(GAP);
+    }
+
+    /// `table`'s cells measured in the column, or `None`, noting why, if
+    /// no page can hold them.
+    fn measure(&mut self, table: &Table) -> Option<Grid> {
         let columns = table.aligns.len().max(1);
         let rows: Vec<Vec<Vec<Word>>> = std::iter::once(&table.header)
             .chain(&table.rows)
@@ -171,46 +321,98 @@ impl Layout {
             Ok(widths) => widths,
             Err(need) => {
                 self.problems.push(Problem::TooWide { table: table.id, need: need + pads, room: width });
-                return;
+                return None;
             }
         };
-        self.gap(GAP);
-        let top = self.advance(PAD);
-        self.rule(self.left, self.right, top, 0.8);
+        let mut grid = Grid { flows: Vec::new(), starts: Vec::new() };
+        // A line is set with the space under it, and the first under the
+        // table's rule.
+        let most = self.page_room() - 2.0 * PAD;
         for (r, row) in rows.into_iter().enumerate() {
-            let cells: Vec<Vec<Word>> =
-                row.into_iter().zip(&widths).map(|(cell, w)| broken(&self.fonts, cell, *w)).collect();
-            let lines: Vec<Vec<&[Word]>> = cells.iter().zip(&widths).map(|(c, w)| wrap(c, *w)).collect();
-            let count = lines.iter().map(Vec::len).max().unwrap_or(0).max(1);
-            let line_h = self.body * LEADING;
-            let top = self.advance(count as f32 * line_h + PAD);
-            let mut x0 = self.left + PAD;
-            for (c, cell) in lines.iter().enumerate() {
-                let align = table.aligns.get(c).copied().unwrap_or_default();
-                let x1 = x0 + widths[c];
-                for (i, line) in cell.iter().enumerate() {
-                    let baseline = top - (i + 1) as f32 * line_h + self.body * 0.3;
-                    let lw = line_width(line);
-                    let x = match align {
-                        Align::Left => x0,
-                        Align::Center => (x0 + x1 - lw) / 2.0,
-                        Align::Right => x1 - lw,
-                    };
-                    self.draw_words(line, x, baseline);
+            let first = grid.flows.len();
+            let mut left = self.left + PAD;
+            for (c, cell) in row.into_iter().enumerate().take(columns) {
+                let lines = lines(broken(&self.fonts, cell, widths[c]), widths[c], self.body);
+                let tallest = lines.iter().map(|l| l.height).fold(0.0, f32::max);
+                if !fits(tallest, most) {
+                    self.problems.push(Problem::TooTall {
+                        table: table.id,
+                        row: r,
+                        column: c,
+                        need: tallest,
+                        room: self.page_room(),
+                    });
+                    return None;
                 }
-                x0 = x1 + 2.0 * PAD;
+                let align = table.aligns.get(c).copied().unwrap_or_default();
+                grid.flows.push(Flow { rows: r..r + 1, x: (left, left + widths[c]), align, lines });
+                left += widths[c] + 2.0 * PAD;
             }
-            if r == 0 {
-                self.rule(self.left, self.right, self.y + PAD / 2.0, 0.5);
-            }
+            grid.starts.push(first..grid.flows.len());
         }
-        self.rule(self.left, self.right, self.y, 0.8);
-        if let Some(caption) = &table.caption {
-            self.gap(GAP / 2.0);
-            self.paragraph(caption, &Style::new(Font::Regular, self.body), Align::Center);
-        }
-        self.gap(GAP);
+        Some(grid)
     }
+
+    /// Sets a row where it is, if it fits there, or on a fresh page, if it
+    /// fits that; or else over as many pages as it takes.
+    fn row(&mut self, grid: &Grid, row: usize) {
+        let whole = grid.whole(row..row + 1).depth;
+        let moves = fits(whole, self.page_room()) || !fits(grid.first_lines(row), self.room());
+        if !fits(whole, self.room()) && moves {
+            self.new_page();
+        }
+        let mut at = Progress::at(row);
+        loop {
+            let share = grid.fill(&mut at, row + 1, self.room());
+            self.draw_share(grid, &share);
+            if at.row > row {
+                break;
+            }
+            self.new_page();
+        }
+    }
+
+    /// Draws `share` from here down. Its room is taken at once, before its
+    /// text is drawn: what is behind the lines, a callout's color, is drawn
+    /// as room is taken.
+    fn draw_share(&mut self, grid: &Grid, share: &Share) {
+        let top = self.take(share.depth);
+        for &(flow, line, depth) in &share.lines {
+            let Flow { x: (left, right), align, lines, .. } = &grid.flows[flow];
+            let Line { words, height, below } = &lines[line];
+            let width = line_width(words);
+            let x = match align {
+                Align::Left => *left,
+                Align::Center => (left + right - width) / 2.0,
+                Align::Right => right - width,
+            };
+            self.draw_words(words, x, top - depth - height + below);
+        }
+    }
+
+    /// The room left on the page, above its footnotes.
+    fn room(&self) -> f32 {
+        self.y - self.bottom
+    }
+
+    /// The room of a page without footnotes.
+    fn page_room(&self) -> f32 {
+        self.top() - MARGIN_Y
+    }
+}
+
+/// `words` on lines no wider than `width`, one at least.
+fn lines(mut words: Vec<Word>, width: f32, size: f32) -> Vec<Line> {
+    let mut counts: Vec<usize> = wrap(&words, width).iter().map(|l| l.len()).collect();
+    if counts.is_empty() {
+        counts.push(0);
+    }
+    let line = |count| {
+        let words: Vec<Word> = words.drain(..count).collect();
+        let (height, below) = line_height(&words, size);
+        Line { words, height, below }
+    };
+    counts.into_iter().map(line).collect()
 }
 
 #[cfg(test)]

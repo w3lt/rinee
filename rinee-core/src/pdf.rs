@@ -80,7 +80,7 @@ pub fn to_pdf_with(analysis: &rinc::Analysis, res: &dyn PdfResources) -> Result<
                     .help("set a `font` that has it in the front matter");
                     diagnostics.push(d);
                 }
-                diagnostics.extend(pdf.problems.iter().map(|p| problem(analysis.text(), p)));
+                diagnostics.extend(pdf.problems.iter().map(|p| problem(analysis, p)));
                 (!diagnostics::has_errors(&diagnostics)).then_some(pdf.bytes)
             }
             Err(e) => {
@@ -96,14 +96,46 @@ pub fn to_pdf_with(analysis: &rinc::Analysis, res: &dyn PdfResources) -> Result<
     }
 }
 
-/// The error of a layout no page can hold, at its place in `text`.
-fn problem(text: &str, problem: &rinpdf::Problem) -> Diagnostic {
+/// The error of a layout no page can hold, at its place in the source.
+fn problem(analysis: &Analysis, problem: &rinpdf::Problem) -> Diagnostic {
+    let text = analysis.text();
     let line = |start: usize| start..start + text[start..].lines().next().map_or(0, str::len);
     match *problem {
         rinpdf::Problem::TooWide { table, need, room } => {
             let (need, room) = (need.ceil(), room.floor());
             Diagnostic::error(line(table), format!("the columns need {need} pt; the page has {room} pt"))
                 .help("use fewer columns, or shorter words in them")
+        }
+        rinpdf::Problem::TooTall { table, row, column, need, room } => {
+            let mut cell = None;
+            each_block(&analysis.document().blocks, &mut |b| {
+                if let BlockKind::Table(t) = &b.kind
+                    && b.span.start == table
+                {
+                    let cells = std::iter::once(&t.header).chain(&t.rows).nth(row);
+                    cell = cells.and_then(|r| r.get(column)).map(|c| c.span.clone());
+                }
+            });
+            let (need, room) = (need.ceil(), room.floor());
+            Diagnostic::error(
+                cell.unwrap_or_else(|| line(table)),
+                format!("a line of this cell is {need} pt tall; the page has {room} pt"),
+            )
+            .help("a formula is one line: split it over several")
+        }
+        rinpdf::Problem::NoteTooTall { note } => {
+            let semantics = analysis.semantics();
+            let id = semantics.footnotes().iter().find(|f| f.number.is_some_and(|n| n as usize == note));
+            let mut place = None;
+            each_inline(&analysis.document().blocks, &mut |i| {
+                if let (InlineKind::FootnoteRef(name), Some(f), None) = (&i.kind, id, &place)
+                    && *name == f.id
+                {
+                    place = Some(i.span.clone());
+                }
+            });
+            Diagnostic::error(place.unwrap_or(0..0), "this line and its footnotes don't fit on one page")
+                .help("shorten the footnote, or move some of it into the text")
         }
     }
 }
