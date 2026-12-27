@@ -63,7 +63,7 @@ pub fn lower(chart: &Chart, data: &[u8], em: f32) -> Result<pdf::Chart, Vec<Diag
     let table = csv::parse(data)
         .map_err(|e| vec![Diagnostic::error(chart.path_span.clone(), format!("in `{}`, {e}", chart.path))])?;
     let file = File { chart, table: &table };
-    let rows = table.rows.len();
+    let rows = table.rows();
     if rows == 0 {
         let d = file.error(format!("`{}` has no rows after its header", chart.path));
         return Err(vec![d.help("a chart draws the rows under the one naming the columns")]);
@@ -196,9 +196,10 @@ impl File<'_> {
             NoColumn::Repeated => Diagnostic::error(name.span.clone(), format!("`{path}` has two columns `{column}`"))
                 .help("name each column once in the file's header"),
             NoColumn::Missing => {
-                let header = &self.table.header;
-                let mut names: Vec<String> = header.iter().take(8).map(|h| format!("`{}`", cell(h))).collect();
-                if header.len() > 8 {
+                let columns = self.table.columns();
+                let mut names: Vec<String> =
+                    (0..columns.min(8)).map(|c| format!("`{}`", cell(self.table.header(c)))).collect();
+                if columns > 8 {
                     names.push("…".to_owned());
                 }
                 Diagnostic::error(name.span.clone(), format!("`{path}` has no column `{column}`"))
@@ -207,9 +208,14 @@ impl File<'_> {
         })
     }
 
+    /// The cells of column `c`, one a row.
+    fn cells(&self, c: usize) -> impl Iterator<Item = &str> {
+        (0..self.table.rows()).map(move |row| self.table.cell(row, c))
+    }
+
     /// The categories, in column `c` of each row.
     fn categories(&self, name: &Quoted, c: usize) -> Result<Vec<String>, Diagnostic> {
-        let categories: Vec<String> = self.table.rows.iter().map(|r| r[c].clone()).collect();
+        let categories: Vec<String> = self.cells(c).map(str::to_owned).collect();
         match categories.iter().position(String::is_empty) {
             Some(i) => Err(self.at_row(name, i, format!("has no `{}`", name.value)).help("name each row's category")),
             None => Ok(categories),
@@ -218,9 +224,9 @@ impl File<'_> {
 
     /// Points' numbers along x, in column `c`: a number in each row.
     fn numbers(&self, name: &Quoted, c: usize) -> Result<Vec<f64>, Diagnostic> {
-        let mut numbers = Vec::with_capacity(self.table.rows.len());
-        for (i, row) in self.table.rows.iter().enumerate() {
-            match csv::number(&row[c]).map_err(|e| self.not_a_number(name, i, &row[c], e))? {
+        let mut numbers = Vec::with_capacity(self.table.rows());
+        for (i, text) in self.cells(c).enumerate() {
+            match csv::number(text).map_err(|e| self.not_a_number(name, i, text, e))? {
                 Some(n) => numbers.push(n),
                 None => {
                     let d = self.at_row(name, i, format!("has no `{}`", name.value));
@@ -241,9 +247,9 @@ impl File<'_> {
 
     /// A Cartesian series' values, in column `c`: a number, or none.
     fn values(&self, name: &Quoted, c: usize) -> Result<Vec<Option<f64>>, Diagnostic> {
-        let mut values = Vec::with_capacity(self.table.rows.len());
-        for (i, row) in self.table.rows.iter().enumerate() {
-            values.push(csv::number(&row[c]).map_err(|e| self.not_a_number(name, i, &row[c], e))?);
+        let mut values = Vec::with_capacity(self.table.rows());
+        for (i, text) in self.cells(c).enumerate() {
+            values.push(csv::number(text).map_err(|e| self.not_a_number(name, i, text, e))?);
         }
         if values.iter().all(Option::is_none) {
             let message = format!("`{}` has no values in `{}`", name.value, self.path());
@@ -255,12 +261,12 @@ impl File<'_> {
     /// A pie's values, in column `c`: each a number, 0 or more, and not all 0.
     fn slices(&self, name: &Quoted, c: usize) -> Result<Vec<f64>, Diagnostic> {
         let slice = "each slice of a pie has a value of 0 or more";
-        let mut values = Vec::with_capacity(self.table.rows.len());
-        for (i, row) in self.table.rows.iter().enumerate() {
-            let value = match csv::number(&row[c]).map_err(|e| self.not_a_number(name, i, &row[c], e))? {
+        let mut values = Vec::with_capacity(self.table.rows());
+        for (i, text) in self.cells(c).enumerate() {
+            let value = match csv::number(text).map_err(|e| self.not_a_number(name, i, text, e))? {
                 None => return Err(self.at_row(name, i, format!("has no `{}`", name.value)).help(slice)),
                 Some(v) if v < 0.0 => {
-                    let message = format!("has `{}` in `{}`, below 0", cell(&row[c]), name.value);
+                    let message = format!("has `{}` in `{}`, below 0", cell(text), name.value);
                     return Err(self.at_row(name, i, message).help(slice));
                 }
                 Some(v) => v,
