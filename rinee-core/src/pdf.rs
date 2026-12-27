@@ -61,7 +61,7 @@ pub fn to_pdf(analysis: &rinc::Analysis) -> Result<Exported, Vec<Diagnostic>> {
 pub fn to_pdf_with(analysis: &rinc::Analysis, res: &dyn PdfResources) -> Result<Exported, Vec<Diagnostic>> {
     let doc = analysis.document();
     let mut diagnostics = diagnostics::check(analysis);
-    let (mut lowered, missing) = lower_checked(analysis, res);
+    let (mut lowered, missing, data) = lower_checked(analysis, res);
     diagnostics.extend(missing);
     match font(doc, res) {
         Ok(font) => lowered.font = font,
@@ -74,7 +74,7 @@ pub fn to_pdf_with(analysis: &rinc::Analysis, res: &dyn PdfResources) -> Result<
             Ok(pdf) => {
                 for &c in &pdf.missing {
                     let d = Diagnostic::warning(
-                        first_place(doc, c),
+                        first_place(doc, &data, c),
                         format!("no font has “{c}” (U+{:04X}); the PDF shows a box", u32::from(c)),
                     )
                     .help("set a `font` that has it in the front matter");
@@ -96,9 +96,10 @@ pub fn to_pdf_with(analysis: &rinc::Analysis, res: &dyn PdfResources) -> Result<
 }
 
 /// Where `c` first appears in `doc`'s text: in its source when the text is
-/// as written, else the run of text holding it; the document's start if
-/// only rinee's own words have it.
-fn first_place(doc: &Document, c: char) -> Span {
+/// as written, else the run of text holding it, or the path of the file in
+/// `data` it is drawn from; the document's start if only rinee's own words
+/// have it.
+fn first_place(doc: &Document, data: &Snapshot, c: char) -> Span {
     let within = |text: &str, span: &Span| {
         let at = text.find(c)?;
         Some(match text.len() == span.len() {
@@ -120,8 +121,9 @@ fn first_place(doc: &Document, c: char) -> Span {
         BlockKind::Figure(Figure { caption: Some(Caption::Text { text, span }), .. }) => {
             places.extend(text.contains(c).then(|| span.clone()))
         }
-        // A chart's own words; what its file holds has no place in the source.
+        // A chart's own words, and the categories it takes from its file.
         BlockKind::Chart(chart) => {
+            places.extend(crate::charts::category_has(chart, data, c).then(|| chart.path_span.clone()));
             let caption = match &chart.caption {
                 Some(Caption::Text { text, span }) => Some((text, span)),
                 _ => None,
@@ -196,9 +198,9 @@ pub fn lower_with(analysis: &Analysis, res: &dyn PdfResources) -> pdf::Document 
 }
 
 /// The analyzed document as rinpdf's document, with what `res`
-/// provides, and what it couldn't provide: images that can't be read or
-/// drawn, and formulas it can't typeset.
-fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document, Vec<Diagnostic>) {
+/// provides, what it couldn't provide (images that can't be read or
+/// drawn, and formulas it can't typeset), and the data files read for it.
+fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document, Vec<Diagnostic>, Snapshot) {
     let doc = analysis.document();
     let fm = doc.front_matter.as_ref();
     let get = |key| fm.and_then(|f| f.get(key)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
@@ -268,7 +270,7 @@ fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document,
         blocks,
         notes,
     };
-    (lowered, l.diagnostics.into_inner())
+    (lowered, l.diagnostics.into_inner(), l.data)
 }
 
 /// The anchor of a source's entry in the list: a name no label can have.
@@ -763,6 +765,7 @@ mod tests {
                 "sales.csv" => Ok(b"month,revenue\nJan,3\nFeb,5\n".to_vec()),
                 "big.csv" => Err(Unread::TooLarge),
                 "crab.csv" => Ok("m,🦀,v\nJan,1,2\n".as_bytes().to_vec()),
+                "crabs.csv" => Ok("m,n,v\n🦀,1,2\n🐙,2,3\n".as_bytes().to_vec()),
                 "bench.csv" => Ok(b"size,ms\n10,1.5\n1000,40\n".to_vec()),
                 _ => Err(Unread::Missing),
             }
@@ -853,6 +856,20 @@ mod tests {
         let ok = to_pdf_with(&rinc::analyze(src), &Data(cell::Cell::new(0))).unwrap();
         let places: Vec<&str> = ok.warnings.iter().map(|d| &src[d.span.clone()]).collect();
         assert_eq!(places, ["\"🦀\""]);
+    }
+
+    #[test]
+    fn a_character_no_font_has_in_a_files_categories_is_warned_of_at_its_path() {
+        let chart = |x: &str, kind: &str| format!("@chart(\"crabs.csv\", {x})\n@{kind}(\"v\")\n@end(chart)\n");
+        let warned = |src: &str| -> Vec<String> {
+            let ok = to_pdf_with(&rinc::analyze(src), &Data(cell::Cell::new(0))).unwrap();
+            ok.warnings.iter().map(|d| src[d.span.clone()].to_owned()).collect()
+        };
+        for src in [chart("x=\"m\"", "bar"), chart("category=\"m\"", "pie")] {
+            assert_eq!(warned(&format!("Text.\n\n{src}")), ["\"crabs.csv\"", "\"crabs.csv\""], "{src}");
+        }
+        // A column that isn't drawn is no place for one: the text has it.
+        assert_eq!(warned(&format!("{}\nA 🦀.\n", chart("x=\"n\"", "line"))), ["🦀"]);
     }
 
     #[test]

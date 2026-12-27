@@ -121,6 +121,15 @@ pub fn lower(chart: &Chart, data: &Result<Table, Unread>, em: f32) -> Result<pdf
     }
 }
 
+/// Whether a category `chart` draws from its file in `data` has `c` in it.
+/// Points stand at numbers, so they have none.
+pub(crate) fn category_has(chart: &Chart, data: &Snapshot, c: char) -> bool {
+    let points = chart.series.first().is_some_and(|s| s.kind == SeriesKind::Scatter);
+    let Some(axis) = chart.axis.as_ref().filter(|_| !points) else { return false };
+    let Some(Ok(table)) = data.get(&chart.path).map(|s| &s.table) else { return false };
+    table.column(&axis.column().value).is_ok_and(|x| (0..table.rows()).any(|row| table.cell(row, x).contains(c)))
+}
+
 /// The chart or plot `request` holds drawn as SVG, as the PDF draws it, a
 /// chart from the file `res` provides, its text in `font` (the front
 /// matter's), with a plot's sampling warnings; or what is wrong with a
