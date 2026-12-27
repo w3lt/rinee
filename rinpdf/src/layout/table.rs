@@ -3,10 +3,11 @@
 use std::ops::Range;
 
 use super::{
-    Font, Fonts, GAP, Layout, MARGIN_Y, Run, Shown, Style, Word, Words, inlines, line_height, line_width, wrap,
+    FOOT_GAP, Font, Fonts, GAP, Layout, MARGIN_Y, Run, Shown, Style, Word, Words, inlines, line_height, line_width,
+    wrap,
 };
 use crate::Problem;
-use crate::doc::{Align, Cell, Table};
+use crate::doc::{Align, Cell, Inline, Table};
 
 /// The space at each side of a cell's text.
 const PAD: f32 = 4.0;
@@ -317,9 +318,11 @@ impl Layout {
         let first = if grid.headers < rows { grid.whole(grid.tied(grid.headers)).depth } else { 0.0 };
         let starts =
             [grid.head + first, grid.head + grid.first_lines(grid.headers), grid.head, PAD + grid.first_lines(0)];
-        let start = starts.into_iter().find(|h| fits(*h, self.page_room()));
-        if start.is_some_and(|h| !fits(h, self.room())) {
-            self.new_page();
+        if !self.caption(&table.caption, &starts[..2]) {
+            let start = starts.into_iter().find(|h| fits(*h, self.page_room()));
+            if start.is_some_and(|h| !fits(h, self.room())) {
+                self.new_page();
+            }
         }
         self.header(&grid);
         let mut row = grid.headers;
@@ -329,11 +332,32 @@ impl Layout {
             self.tied_rows(&grid, tied);
         }
         self.rule(self.left, self.right, self.y, 0.8);
-        if let Some(caption) = &table.caption {
-            self.gap(GAP / 2.0);
-            self.paragraph(caption, &Style::new(Font::Regular, self.body), Align::Center);
-        }
         self.gap(GAP);
+    }
+
+    /// Sets a table's `caption`, on a page that has room for it, for its
+    /// footnotes and for the first of `starts` one can hold with them: how
+    /// high the start of the table may be, the best first. As text is, if
+    /// none can. Returns whether the table's start fits under it.
+    fn caption(&mut self, caption: &[Inline], starts: &[f32]) -> bool {
+        if caption.is_empty() {
+            return false;
+        }
+        let mut words = Words::new(&self.fonts);
+        inlines(caption, &Style::new(Font::Regular, self.body), &mut words);
+        let words = words.out;
+        let lines = wrap(&words, self.right - self.left);
+        let height = lines.iter().map(|l| line_height(l, self.body).0).sum::<f32>() + GAP / 2.0;
+        let notes = self.notes_height(&words);
+        // On a page of their own, the footnotes have the space above them.
+        let fresh = height + if notes > 0.0 { notes + FOOT_GAP } else { 0.0 };
+        let start = starts.iter().find(|start| fits(fresh + **start, self.page_room()));
+        if start.is_some_and(|start| !fits(height + self.foot_room(notes) + start, self.room())) {
+            self.new_page();
+        }
+        self.lines(&words, self.body, Align::Center);
+        self.gap(GAP / 2.0);
+        start.is_some()
     }
 
     /// `table`'s cells measured in the column, or `None`, noting why, if

@@ -17,6 +17,10 @@ use std::ops::Range;
 
 use rinc::ast::*;
 
+/// A word of more letters may break in a table's cell, one of about 6 em:
+/// the PDF breaks no narrower one.
+const LONG_WORD: usize = 12;
+
 /// An image the webview can show.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
@@ -677,8 +681,8 @@ impl Renderer<'_> {
         }
     }
 
-    /// Under a drawn figure or chart, as the PDF sets it: its number, then
-    /// its caption, markup kept.
+    /// Under a drawn figure or chart, or above a table, as the PDF sets it:
+    /// its number, then its caption, markup kept.
     fn figure_caption(&mut self, caption: Option<&Caption>, num: Option<&str>) {
         if caption.is_none() && num.is_none() {
             return;
@@ -702,44 +706,72 @@ impl Renderer<'_> {
 
     fn table(&mut self, t: &Table, span: &Span, num: Option<&str>) {
         self.widget_open("span", "table", span, "");
-        self.out.push_str("<table>");
-        let mut rows: Vec<&[Cell]> = vec![&t.header];
-        rows.extend(t.rows.iter().map(Vec::as_slice));
-        for (r, row) in rows.iter().enumerate() {
-            self.out.push_str("<tr>");
-            for (c, cell) in row.iter().enumerate() {
-                let CellPlace::Own { columns: colspan, rows: rowspan } = cell.place else { continue };
-                let tag = if r == 0 { "th" } else { "td" };
-                let _ = write!(self.out, "<{tag}");
-                if colspan > 1 {
-                    let _ = write!(self.out, " colspan=\"{colspan}\"");
-                }
-                if rowspan > 1 {
-                    let _ = write!(self.out, " rowspan=\"{rowspan}\"");
-                }
-                let align = match t.aligns.get(c) {
-                    Some(Align::Center) => "center",
-                    Some(Align::Right) => "right",
-                    _ => "left",
-                };
-                let _ = write!(self.out, " style=\"text-align:{align}\">");
-                self.inlines(&cell.content, cell.span.clone(), Gap::Marker);
-                let _ = write!(self.out, "</{tag}>");
+        self.figure_caption(t.caption.as_ref(), num);
+        self.out.push_str("<span class=\"scroll\"><table>");
+        let (header, body) = t.grid.rows.split_at(t.grid.headers);
+        for (section, tag, rows) in [("thead", "th", header), ("tbody", "td", body)] {
+            if !rows.is_empty() {
+                let _ = write!(self.out, "<{section}>");
+                rows.iter().for_each(|row| self.table_row(tag, row, &t.aligns));
+                let _ = write!(self.out, "</{section}>");
             }
-            self.out.push_str("</tr>");
         }
-        self.out.push_str("</table>");
-        if let Some(cap) = &t.caption {
-            match num {
-                Some(n) => {
-                    let _ = write!(self.out, "<span class=\"caption\" data-num=\"{}\">", escape(n));
-                }
-                None => self.out.push_str("<span class=\"caption\">"),
-            }
-            self.caption_text(cap);
-            self.out.push_str("</span>");
-        }
+        self.out.push_str("</table></span>");
+        self.omitted(&t.grid);
         self.out.push_str("</span>");
+    }
+
+    fn table_row(&mut self, tag: &str, row: &GridRow, aligns: &[Align]) {
+        self.out.push_str("<tr>");
+        for (cell, align) in row.cells.iter().zip(aligns) {
+            let CellPlace::Own { columns, rows } = cell.place else { continue };
+            let _ = write!(self.out, "<{tag}");
+            if columns > 1 {
+                let _ = write!(self.out, " colspan=\"{columns}\"");
+            }
+            if rows > 1 {
+                let _ = write!(self.out, " rowspan=\"{rows}\"");
+            }
+            let align = match align {
+                Align::Left => "left",
+                Align::Center => "center",
+                Align::Right => "right",
+            };
+            // As in the PDF, only a long word breaks to make room.
+            let text = plain_text(&cell.content);
+            if text.split_whitespace().any(|word| word.chars().count() > LONG_WORD) {
+                self.out.push_str(" class=\"long\"");
+            }
+            let _ = write!(self.out, " style=\"text-align:{align}\">");
+            self.inlines(&cell.content, cell.span.clone(), Gap::Marker);
+            let _ = write!(self.out, "</{tag}>");
+        }
+        self.out.push_str("</tr>");
+    }
+
+    /// Under a table, how much of its body isn't drawn, if any: it stands
+    /// for the first.
+    fn omitted(&mut self, grid: &Grid) {
+        let Some(first) = grid.omitted.first() else { return };
+        let in_a_row = |o: &Span| {
+            let next = grid.rows.partition_point(|r| r.span.start <= o.start);
+            next.checked_sub(1).is_some_and(|r| o.start < grid.rows[r].span.end)
+        };
+        let cells = grid.omitted.iter().filter(|o| in_a_row(o)).count();
+        let lines = grid.omitted.len() - cells;
+        let mut what = Vec::new();
+        match cells {
+            0 => {}
+            1 => what.push("1 extra cell".to_owned()),
+            n => what.push(format!("{n} extra cells")),
+        }
+        match lines {
+            0 => {}
+            1 => what.push("1 line that isn't a row".to_owned()),
+            n => what.push(format!("{n} lines that aren't rows")),
+        }
+        self.widget_open("span", "omitted", first, "");
+        let _ = write!(self.out, "Not shown: {}</span>", what.join(", "));
     }
 
     /// Renders `inlines` across `span`; text between them is `gap`.
@@ -1077,7 +1109,7 @@ mod tests {
         }
     }
 
-    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) @h [^1] \\* end  \nbreak\n\n@img(\"i.png\", caption=\"a\", width=\"50%\")\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n| a | b |\n|---|--:|\n| 1 | < |\n: cap\n\n@callout(note)\n@title(Title)\nInside\n\nTwo\n@end(callout)\n\n@callout(proof)\nP\n@end(callout)\n\n@code(rs)\ncode\n@end(code)\n\n@math() {#eq}\ny\n@end(math)\n\n---\n\n[^1]: Foot\n";
+    const SAMPLE: &str = "---\ntitle: T\n---\n# Head {#h}\n\nText *em* **st** ~~s~~ ==m== H~2~O x^2^ `c` $x^2$ {red}r{/} [l](u) @h [^1] \\* end  \nbreak\n\n@img(\"i.png\", caption=\"a\", width=\"50%\")\n\n\n> quote\n> more\n\n- a\n  - b\n- [x] t\n\n1. one\n\n@table(caption=\"cap\", align=[left, right])\n@header(a; b)\n@row(1; <)\n@end(table)\n\n@callout(note)\n@title(Title)\nInside\n\nTwo\n@end(callout)\n\n@callout(proof)\nP\n@end(callout)\n\n@code(rs)\ncode\n@end(code)\n\n@math() {#eq}\ny\n@end(math)\n\n---\n\n[^1]: Foot\n";
 
     /// Draws what `All` draws, with nothing wrong anywhere.
     struct Drawn;
@@ -1207,14 +1239,16 @@ mod tests {
 
     #[test]
     fn numbered_blocks_carry_their_numbers() {
-        let src = "# H\n\n@img(\"f.png\", caption=\"Cap\")\n\n| a |\n|---|\n| 1 |\n: T\n\n@math() {#e}\nx\n@end(math)\n\n@callout(lemma)\nL.\n@end(callout)";
+        let src = "# H\n\n@img(\"f.png\", caption=\"Cap\")\n\n@table(caption=\"T\")\n@header(a)\n@end(table)\n\n@math() {#e}\nx\n@end(math)\n\n@callout(lemma)\nL.\n@end(callout)";
         let view = render(src, rinc::analyze(src).document(), 0..0, &All);
         let html: String = view.iter().map(|b| b.html.as_str()).collect();
         assert!(html.contains("<div class=\"b h h1 on\" data-num=\"N0\">"), "{html}");
         assert!(html.contains("<span class=\"caption\">N5: Cap</span>"), "{html}");
-        assert!(html.contains("<span class=\"caption\" data-num=\"N35\">"));
-        assert!(html.contains("<div class=\"b mathblock\" data-num=\"N58\" spellcheck=\"false\">"));
-        assert!(html.contains("<span class=\"chead untitled\" data-name=\"N85\">"));
+        assert!(html.contains("<span class=\"caption\">N35: T</span><span class=\"scroll\"><table>"), "{html}");
+        let at = |t: &str| src.find(t).unwrap();
+        let math = format!("<div class=\"b mathblock\" data-num=\"N{}\" spellcheck=\"false\">", at("@math"));
+        assert!(html.contains(&math), "{html}");
+        assert!(html.contains(&format!("<span class=\"chead untitled\" data-name=\"N{}\">", at("@callout"))));
     }
 
     #[test]
@@ -1460,7 +1494,8 @@ mod tests {
             "@callout(\n  note\n)\n\nBody\n@end(callout)\n@callout(\ntip)\n@end(callout)",
             "> Use *this*.\n>\n> Two.\n\n>",
             "# T {#sec}\n\n- a\n  b\n- [x] c\n\n3. n",
-            "| a | b |\n|---|:-:|\n| `x \\| y \\|` | < |\n: Cap {#tbl-a}",
+            "@table(align=[left, center], caption=@format(*Cap*)) {#tbl-a}\n@header(a; b)\n@row(`x ; y`;\n  <)\n@end(table)",
+            "@table()\n@header(a\n b)\n@row(1; `2)\n@row(3; 4)\nno row\n@end(table)",
             "@code(rust)\nfn a() {\n\n  b\n}\n@end(code)\n\n- i\n\n  @code()\n  code\n  @end(code)",
             "@math() {#eq-a}\nx^2\n@end(math)\n\nSee @ref(eq-a), @nope and $y$.",
             "@source(a, type=book,\n  title=@format(*T*), year=1)\n@source(b\n\nText.",
@@ -1674,7 +1709,7 @@ mod tests {
     #[test]
     fn clicked_widgets_are_edited_inside_their_closing_delimiter() {
         let src = "Inline $α + β$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig}\n\n@math() {#eq}\nx =\n  ∑ y\n@end(math)\n\n\
-                   | a | $b$ |\n|---|---|\n| 1 | 2 |\n\nNext $c$\n\n@img(\"q.png\")\n\n@math() {#e}\n@end(math)\n\n@callout(note)\n@math()\n@end(math)\n@end(callout)\n\n@math()\n@end(math) x $$\n\n| c |\n|---|\n| 3 |\n: Cap {#tbl-c}\n\nEnd";
+                   @table()\n@header(a; $b$)\n@row(1; 2; 3)\n@end(table)\n\nNext $c$\n\n@img(\"q.png\")\n\n@math() {#e}\n@end(math)\n\n@callout(note)\n@math()\n@end(math)\n@end(callout)\n\n@math()\n@end(math) x $$\n\n@table(caption=\"Cap\") {#tbl-c}\n@header(c)\n@end(table)\n\nEnd";
         // The source range of each widget, nested ones too.
         let widgets = |sel: Range<usize>| {
             let mut out = Vec::new();
@@ -1710,7 +1745,7 @@ mod tests {
         assert_eq!(
             marked,
             "Inline $α + β‸$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig‸}\n\n@math() {#eq}\nx =\n  ∑ y‸\n@end(math)\n\n\
-             | a | $b‸$ |\n|---|---|\n| 1 | 2 |‸\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n@math() {#e}\n‸@end(math)\n\n@callout(note)\n@math()\n‸@end(math)\n@end(callout)\n\n@math()\n‸@end(math) x $$\n\n| c |\n|---|\n| 3 |‸\n: Cap {#tbl-c}\n\nEnd"
+             @table()\n@header(a; $b‸$)\n@row(1; 2‸; 3)‸\n@end(table)\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n@math() {#e}\n‸@end(math)\n\n@callout(note)\n@math()\n‸@end(math)\n@end(callout)\n\n@math()\n‸@end(math) x $$\n\n@table(caption=\"Cap\") {#tbl-c}\n@header(c)‸\n@end(table)\n\nEnd"
         );
         // The caret there shows the source in place of the widget.
         for w in &away {

@@ -12,7 +12,7 @@ and reads as what it points to: “Table 1”, “Equation 2”, “Section 3”
 | What | Where its label goes |
 |---|---|
 | A heading | after its title: `# Results {#sec-results}` |
-| A table | after its caption: `: Task time {#tbl-speed}` |
+| A table | after its opener: `@table(caption="Task time") {#tbl-speed}` |
 | A figure | after its closing `)`: `@img("chart.png") {#fig-chart}` |
 | A formula | after its opener: `@math() {#eq-geom}` |
 | A theorem, lemma, definition or example | after its opener: `@callout(theorem) {#thm-conv}` |
@@ -20,10 +20,10 @@ and reads as what it points to: “Table 1”, “Equation 2”, “Section 3”
 ```rin
 # Results {#sec-results}
 
-| Tool  | Time |
-|-------|-----:|
-| Ours  | 1.2s |
-: Task time {#tbl-speed}
+@table(caption="Task time", align=[left, right]) {#tbl-speed}
+@header(Tool; Time)
+@row(Ours; 1.2s)
+@end(table)
 
 @math() {#eq-time}
 t = d/v

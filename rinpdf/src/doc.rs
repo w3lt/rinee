@@ -368,8 +368,8 @@ pub struct Table {
     pub headers: usize,
     /// Each as wide as `aligns`.
     pub rows: Vec<Vec<Cell>>,
-    /// Set under the table, with its number ("Table 1: …").
-    pub caption: Option<Vec<Inline>>,
+    /// Set above the table, with its number ("Table 1: …"); may be empty.
+    pub caption: Vec<Inline>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -453,26 +453,67 @@ pub struct Definition {
     pub blocks: Vec<Block>,
 }
 
-/// How a table column aligns: `---`, `:-:` or `--:` under its header.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How a table's column aligns: `align=[left, center, right]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Align {
+    #[default]
     Left,
     Center,
     Right,
 }
 
+/// `@table(caption=…, align=[…]) {#label}`, a `@header(…)` or `@row(…)` a
+/// line, then `@end(table)`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Table {
+    pub grid: Grid,
+    /// How each column aligns.
     pub aligns: Vec<Align>,
-    pub header: Vec<Cell>,
-    pub rows: Vec<Vec<Cell>>,
-    /// `: Caption {#label}` on the line after the table.
-    pub caption: Option<Vec<Inline>>,
+    /// Shown above it.
+    pub caption: Option<Caption>,
     pub label: Option<String>,
+}
+
+impl Table {
+    /// The caption's text and marks.
+    pub fn caption_inlines(&self) -> &[Inline] {
+        self.caption.as_ref().map_or(&[], Caption::inlines)
+    }
+}
+
+/// A table's rows, each of as many cells. How its merged cells and rows
+/// fit is checked by [`Grid::check`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Grid {
+    pub columns: usize,
+    /// How many of `rows`, from the first, are the header.
+    pub headers: usize,
+    pub rows: Vec<GridRow>,
+    /// What the table's body holds that isn't drawn, in order: each cell
+    /// past its last column, with the `;` before it, and each line that is
+    /// no row.
+    pub omitted: Vec<Span>,
+}
+
+impl Grid {
+    /// Every cell, row by row.
+    pub fn cells(&self) -> impl Iterator<Item = &Cell> {
+        self.rows.iter().flat_map(|r| &r.cells)
+    }
+}
+
+/// `@header(a; b)` or `@row(a; b)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GridRow {
+    pub span: Span,
+    pub cells: Vec<Cell>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cell {
+    /// All of it between its separators, spaces included.
+    pub extent: Span,
+    /// Without the spaces around it.
     pub span: Span,
     /// None in one joined to another.
     pub content: Vec<Inline>,
@@ -683,10 +724,8 @@ pub fn each_inline<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Inline)) {
         BlockKind::Chart(chart) => each(chart.caption_inlines(), f),
         BlockKind::Plot(plot) => each(plot.caption_inlines(), f),
         BlockKind::Table(t) => {
-            std::iter::once(&t.header).chain(&t.rows).flatten().for_each(|c| each(&c.content, f));
-            if let Some(c) = &t.caption {
-                each(c, f);
-            }
+            each(t.caption_inlines(), f);
+            t.grid.cells().for_each(|c| each(&c.content, f));
         }
         _ => {}
     });

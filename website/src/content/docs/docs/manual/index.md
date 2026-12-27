@@ -14,7 +14,7 @@ plain text, saved with the `.rin` extension.
 Two rules shape all of it:
 
 - **One way to write each thing.** Emphasis is `*text*`, never `_text_`; a
-  table's caption is always the line under it.
+  caption is always `caption=…`, for a table as for a figure.
 - **Nothing becomes markup by guesswork.** What isn't written as markup is
   text. `{hello}` is not a color, so it stays as written; a web address
   typed into a sentence stays plain text until you write it as a link.
@@ -36,11 +36,11 @@ toc: true
 
 Our add-in was {green}**fastest**{/} on 4 of 5 tasks (@ref(tbl-speed)).
 
-| Tool  | Word  | Excel |
-|-------|------:|------:|
-| Ours  | {bg:#d4f7d4}1.2s{/} | 0.9s |
-| Other | 2.8s  | 1.4s  |
-: Task time in seconds {#tbl-speed}
+@table(caption="Task time in seconds", align=[left, right, right]) {#tbl-speed}
+@header(Tool; Word; Excel)
+@row(Ours; {bg:#d4f7d4}1.2s{/}; 0.9s)
+@row(Other; 2.8s; 1.4s)
+@end(table)
 
 @callout(theorem) {#thm-conv}
 @title(Convergence)

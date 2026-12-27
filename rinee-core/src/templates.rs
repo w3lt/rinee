@@ -5,7 +5,7 @@ use std::ops::Range;
 /// The text a template inserts and what to select in it after: `‸` marks
 /// the caret, two of them a placeholder to type over.
 const TEMPLATES: &[(&str, &str)] = &[
-    ("table", "| ‸Column‸ | Column |\n| ------ | ------ |\n| Cell   | Cell   |"),
+    ("table", "@table()\n@header(‸Column‸; Column)\n@row(Cell; Cell)\n@end(table)"),
     ("math", "@math()\n‸\n@end(math)"),
     ("code", "@code(‸)\n\n@end(code)"),
     ("note", "@callout(note)\n‸\n@end(callout)"),
@@ -54,7 +54,7 @@ mod tests {
             let doc = analysis.document();
             assert_eq!(doc.blocks.len(), 1, "{name}: {text:?}");
             let ok = match (&doc.blocks[0].kind, name) {
-                (BlockKind::Table(t), "table") => t.header.len() == 2 && t.rows.len() == 1,
+                (BlockKind::Table(t), "table") => (t.grid.columns, t.grid.headers, t.grid.rows.len()) == (2, 1, 2),
                 (BlockKind::MathBlock { .. }, "math") | (BlockKind::CodeBlock { .. }, "code") => true,
                 (BlockKind::ThematicBreak, "rule") => true,
                 (BlockKind::Container { kind, .. }, _) => ContainerKind::from_name(name) == *kind,

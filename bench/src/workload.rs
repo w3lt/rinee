@@ -187,7 +187,7 @@ fn mixed(sections: usize) -> String {
     (0..sections)
         .map(|i| {
             format!(
-                "## Section {i}\n\nSome *text* with **bold**, `code`, $x_{i}$ and {{red}}color{{/}} [link](https://e.x).\n\n- item one\n- item two\n\n| a | b |\n|---|---|\n| {i} | 2 |\n\n"
+                "## Section {i}\n\nSome *text* with **bold**, `code`, $x_{i}$ and {{red}}color{{/}} [link](https://e.x).\n\n- item one\n- item two\n\n@table()\n@header(a; b)\n@row({i}; 2)\n@end(table)\n\n"
             )
         })
         .collect()
@@ -226,7 +226,7 @@ fn nesting(_: usize) -> String {
 
 fn figures(_: usize) -> String {
     let table =
-        "| a | b | c | d | e | f |\n|---|---|---|---|---|---|\n".to_string() + &"| 1 | 2 | 3 | 4 | 5 | 6 |\n".repeat(3);
+        "@table()\n@header(a; b; c; d; e; f)\n".to_string() + &"@row(1; 2; 3; 4; 5; 6)\n".repeat(3) + "@end(table)\n";
     (0..30)
         .map(|i| {
             format!(

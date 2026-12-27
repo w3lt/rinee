@@ -104,6 +104,8 @@ wire! {
         32 Series,
         33 Title,
         34 Plot,
+        35 Table,
+        36 Row,
     }
 
     struct Diagnostic for diagnostic::Diagnostic { severity: Severity, span: Span, message: Str, help: Opt<Str> }
@@ -198,14 +200,10 @@ wire! {
     struct DefItem for ast::DefItem { term: Block, defs: Seq<Definition> }
     struct Definition for ast::Definition { span: Span, marker: Span, blocks: Seq<Block> }
     enum Align for ast::Align { 0 Left, 1 Center, 2 Right }
-    struct Table for ast::Table {
-        aligns: Seq<Align>,
-        header: Seq<Cell>,
-        rows: Seq<Seq<Cell>>,
-        caption: Opt<Seq<Inline>>,
-        label: Opt<Str>,
-    }
-    struct Cell for ast::Cell { span: Span, content: Seq<Inline>, place: CellPlace }
+    struct Table for ast::Table { grid: Grid, aligns: Seq<Align>, caption: Opt<Caption>, label: Opt<Str> }
+    struct Grid for ast::Grid { columns: Nat<usize>, headers: Nat<usize>, rows: Seq<GridRow>, omitted: Seq<Span> }
+    struct GridRow for ast::GridRow { span: Span, cells: Seq<Cell> }
+    struct Cell for ast::Cell { extent: Span, span: Span, content: Seq<Inline>, place: CellPlace }
     enum CellPlace for ast::CellPlace {
         0 Own { columns: Nat<usize>, rows: Nat<usize> },
         1 Joined { row: Nat<usize>, column: Nat<usize> },

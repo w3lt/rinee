@@ -112,6 +112,11 @@ pub enum ScopeKind {
     Series,
     /// `@plot(…)` … `@end(plot)`: a plot's functions, a formula a line.
     Plot,
+    /// `@table(…)` … `@end(table)`: a table's rows.
+    Table,
+    /// `@header(…)`, `@row(…)` in a table: a row's cells, Rin text. Cells
+    /// are structure.
+    Row,
     /// `@cite(…)`.
     Citation,
     /// `@ref(…)`.
@@ -203,12 +208,14 @@ pub enum Grammar {
     Label,
     /// A chart's series, a line each.
     Series,
+    /// A table's rows.
+    Rows,
     /// An address, and a title.
     Address,
 }
 
 impl ScopeKind {
-    pub const ALL: [ScopeKind; 35] = {
+    pub const ALL: [ScopeKind; 37] = {
         use ScopeKind::*;
         [
             Root,
@@ -224,6 +231,8 @@ impl ScopeKind {
             Chart,
             Series,
             Plot,
+            Table,
+            Row,
             Citation,
             Reference,
             String,
@@ -254,7 +263,7 @@ impl ScopeKind {
         match self {
             Root => Class::Root,
             FrontMatter | CodeBlock | MathBlock | Container | Source | Figure | BlockArguments | Chart | Series
-            | Plot | List | Call | MathBrackets | MathGroup | MathArguments => Class::Block,
+            | Plot | Table | Row | List | Call | MathBrackets | MathGroup | MathArguments => Class::Block,
             Title | References | Citation | Reference | String | Format | Code | Math | Emphasis | Strong | Strike
             | Highlight | Subscript | Superscript | Color | LinkText | Destination | Autolink | MathText => {
                 Class::Inline
@@ -268,9 +277,8 @@ impl ScopeKind {
         Some(match self {
             Root => return None,
             CodeBlock | MathBlock | Container | Title | Source | Figure | References | BlockArguments | Chart
-            | Series | Plot | Citation | Reference | String | List | Call | Format | Code | Math | MathText => {
-                Recognition::Eager
-            }
+            | Series | Plot | Table | Row | Citation | Reference | String | List | Call | Format | Code | Math
+            | MathText => Recognition::Eager,
             FrontMatter | Destination | Autolink => Recognition::Lookahead,
             Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color | LinkText | MathBrackets
             | MathGroup | MathArguments => Recognition::Paired,
@@ -281,9 +289,9 @@ impl ScopeKind {
         use ScopeKind::*;
         match self {
             Root | Container => Grammar::Blocks,
-            Title | Format | Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color | LinkText => {
-                Grammar::Text
-            }
+            Title | Row | Format | Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color
+            | LinkText => Grammar::Text,
+            Table => Grammar::Rows,
             CodeBlock | Code | String | MathText => Grammar::Literal,
             FrontMatter => Grammar::FrontMatter,
             MathBlock | Plot | Math | MathBrackets | MathGroup | MathArguments => Grammar::Math,
@@ -299,7 +307,13 @@ impl ScopeKind {
     pub const fn is_line_delimited(self) -> bool {
         matches!(
             self,
-            Self::FrontMatter | Self::CodeBlock | Self::MathBlock | Self::Container | Self::Chart | Self::Plot
+            Self::FrontMatter
+                | Self::CodeBlock
+                | Self::MathBlock
+                | Self::Container
+                | Self::Chart
+                | Self::Plot
+                | Self::Table
         )
     }
 
@@ -325,12 +339,13 @@ impl ScopeKind {
         let in_math = matches!(child, MathText | MathBrackets | MathGroup | MathArguments);
         let in_arguments = matches!(child, String | List | Call | Format);
         let blocks = matches!(child, CodeBlock | Source | Figure | References);
-        let command_block = matches!(child, BlockArguments | MathBlock | Chart | Plot | Container);
+        let command_block = matches!(child, BlockArguments | MathBlock | Chart | Plot | Table | Container);
         match self {
             Root => in_text || blocks || command_block || matches!(child, FrontMatter),
             Container => in_text || blocks || command_block || matches!(child, Title),
-            Title | Format => in_text,
+            Title | Row | Format => in_text,
             Chart => matches!(child, Series),
+            Table => matches!(child, Row),
             Emphasis | Strong | Strike | Highlight | Subscript | Superscript | Color => in_text,
             // Links hold no links.
             LinkText => in_text && !matches!(child, LinkText | Autolink),
@@ -357,24 +372,22 @@ pub(crate) struct Out {
 pub(crate) struct Mark {
     scopes: usize,
     diagnostics: usize,
-    labels: usize,
 }
 
 impl Out {
     pub fn mark(&self) -> Mark {
-        Mark { scopes: self.scopes.len(), diagnostics: self.diagnostics.len(), labels: self.labels.len() }
-    }
-
-    /// Forgets what was recorded since `mark`.
-    pub fn rollback(&mut self, mark: Mark) {
-        self.scopes.truncate(mark.scopes);
-        self.diagnostics.truncate(mark.diagnostics);
-        self.labels.truncate(mark.labels);
+        Mark { scopes: self.scopes.len(), diagnostics: self.diagnostics.len() }
     }
 
     /// The diagnostics made since `mark`.
     pub fn diagnostics_since(&self, mark: Mark) -> &[Diagnostic] {
         &self.diagnostics[mark.diagnostics..]
+    }
+
+    /// Where the first scope recorded since `mark` that nothing closes
+    /// opens, if one does.
+    pub fn unclosed_since(&self, mark: Mark) -> Option<usize> {
+        self.scopes[mark.scopes..].iter().filter(|s| s.is_unclosed()).map(|s| s.open.start).min()
     }
 
     /// Forgets the diagnostics made since `mark`: what an unclosed scope
@@ -764,8 +777,12 @@ mod tests {
                     }
                 }
                 BlockKind::Table(t) => {
-                    t.header.iter().chain(t.rows.iter().flatten()).for_each(|c| inline_nodes(&c.content, out));
-                    inline_nodes(t.caption.as_deref().unwrap_or_default(), out);
+                    out.push((Table, s, None));
+                    inline_nodes(t.caption_inlines(), out);
+                    for row in &t.grid.rows {
+                        out.push((Row, row.span.clone(), None));
+                        row.cells.iter().for_each(|c| inline_nodes(&c.content, out));
+                    }
                 }
                 BlockKind::Source(source) => {
                     out.push((Source, s, None));
@@ -940,7 +957,8 @@ mod tests {
             "@callout(theorem) {#thm}\n@title(T *x*)\n@code(rust)\ncode\n@end(code)\n@math() {#eq}\n(a\n= b)\n@end(math)\n@end(callout)\n",
             // A title left open, or out of place: what it holds makes no nodes.
             "@callout(note)\n@title(*a* `b\nc\n@title(*d*)\n@end(callout)",
-            "| `a|b` | $c$ |\n|---|---|\n| *d* | e |\n: Cap *f* {#tbl}",
+            "@table(caption=@format(Cap *f*), align=[left, right]) {#tbl}\n@header(`a;b`; $c$)\n@row(*d*;\n  e @ref(tbl)\n)\n@end(table)",
+            "@table()\n@header(a; `b)\n@row(*c*; $d\n@row(e; @cite(f\n\nnot *a* row\n@end(chart)\n@end(table)",
             "> *q* `r`\n> s\n\n- *t*\n- [x] u\n\nTerm\n: *def*\n\n[^n]: *note*",
             "`open *x*\n$open\n*a `b* c`\n@callout(note)\n@code()\n@end(callout)",
         ] {
@@ -1027,7 +1045,11 @@ mod tests {
             "\n1.",
             "\n[^n]: ",
             "\n: ",
-            "\n| a | b |\n|---|---|\n| ",
+            "\n@table()\n@header(a; b)\n@row(",
+            "\n@table(align=[left",
+            "\n@header(",
+            "\n@end(table)\n",
+            ";",
             "\n  ",
             "\n@source(k, title=@format(",
             "\n@source(k, a=[1, @org(\"",

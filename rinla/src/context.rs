@@ -126,7 +126,7 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
             }
         }
         // A command block's body: a command at a line's start.
-        ScopeKind::Chart => {
+        ScopeKind::Chart | ScopeKind::Table => {
             let block = block_name(a, id)?;
             text_slot(a, caret).map(|found| match found.slot {
                 Slot::Commands { line: true, .. } => Found { slot: Slot::Body(block), ..found },
@@ -146,6 +146,13 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
                 _ => found,
             })
         }
+        // A row's cells: text, with no block at a line's start.
+        ScopeKind::Row => text_slot(a, caret).map(|found| match found.slot {
+            Slot::Commands { sources, .. } => {
+                Found { slot: Slot::Commands { line: false, sources, within: None }, ..found }
+            }
+            _ => found,
+        }),
         // Text: the document's, a container's, a style's, a link's, or a
         // `@format(…)`'s. A source's refers to nothing: no `@ref` or `@cite`.
         _ => text_slot(a, caret).map(|found| match found.slot {
@@ -320,16 +327,19 @@ fn slot(parsed: &Parsed, prefix: &str, command: &Command, call: bool) -> Slot {
                 Some(FieldKind::Text) => Slot::Format,
                 _ => Slot::Nothing,
             },
-            (Syntax::Plot, Some(b'(' | b',')) => {
+            (Syntax::Plot | Syntax::Table, Some(b'(' | b',')) => {
                 let args: Vec<Arg> = parsed.groups.iter().flatten().cloned().collect();
                 only(Slot::Keys(keys(command), used(&args)), false)
             }
-            (Syntax::Plot, Some(b'=')) if key_before() == "caption" => Slot::Format,
             (Syntax::Figure | Syntax::Chart | Syntax::Series, Some(b',')) => {
                 let args: Vec<Arg> = parsed.groups.iter().flatten().cloned().collect();
                 only(Slot::Keys(keys(command), used(&args)), false)
             }
-            (Syntax::Figure | Syntax::Chart, Some(b'=')) if key_before() == "caption" => Slot::Format,
+            (Syntax::Figure | Syntax::Chart | Syntax::Plot | Syntax::Table, Some(b'='))
+                if key_before() == "caption" =>
+            {
+                Slot::Format
+            }
             _ => Slot::Nothing,
         },
     }
@@ -341,6 +351,7 @@ fn keys(command: &Command) -> &'static [(&'static str, &'static str)] {
         Syntax::Figure => rinc::figures::KEYS,
         Syntax::Chart => rinc::charts::KEYS,
         Syntax::Plot => rinc::plots::KEYS,
+        Syntax::Table => rinc::tables::KEYS,
         Syntax::Series => SeriesKind::from_name(command.name).map_or(&[], rinc::charts::series_keys),
         _ => &[],
     }

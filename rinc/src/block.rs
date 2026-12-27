@@ -8,7 +8,7 @@
 //! callout around it ends it unclosed, met before its closer, as does the
 //! end of the document; in code such a line is code. Each decides at the
 //! line it comes to: none looks for a closer ahead.
-//! Every other block (lists, quotes, footnotes, definitions, tables) is
+//! Every other block (lists, quotes, footnotes, definitions) is
 //! structure: lines of text.
 //!
 //! # Command blocks
@@ -368,9 +368,6 @@ impl<'a> Parser<'a> {
         if let Some(b) = self.footnote_def(line) {
             return one_line(b);
         }
-        if let Some(b) = self.table(i) {
-            return b;
-        }
         if let Some(b) = self.def_list(i) {
             return b;
         }
@@ -497,6 +494,14 @@ impl<'a> Parser<'a> {
                 true,
                 |p, first, _| p.by_lines(first, "chart", p.within, crate::charts::body),
                 |opener, series, closed, out| BlockKind::Chart(crate::charts::chart(opener, series, closed, out)),
+            ),
+            "table" => self.delimited(
+                i,
+                "table",
+                ScopeKind::Table,
+                true,
+                |p, first, _| p.by_lines(first, "table", p.within, crate::tables::body),
+                |opener, rows, closed, out| BlockKind::Table(crate::tables::table(src, opener, rows, closed, out)),
             ),
             "plot" => self.delimited(
                 i,
@@ -750,71 +755,6 @@ impl<'a> Parser<'a> {
         Some((Block { kind: BlockKind::Quote(blocks), span: self.lines[i].start..self.lines[j - 1].end() }, j))
     }
 
-    /// A header row, an alignment row, then rows as wide; `: Caption
-    /// {#label}` may follow. Rows start and end with `|`.
-    fn table(&mut self, i: usize) -> Option<(Block, usize)> {
-        let aligns = self.lines.get(i + 1).and_then(|&l| alignments(l))?;
-        if !self.lines[i].text.starts_with('|') {
-            return None;
-        }
-        let mark = self.out.mark();
-        let Some(header) = self.row(i) else {
-            self.out.rollback(mark);
-            return None;
-        };
-        if header.len() != aligns.len() {
-            self.out.rollback(mark);
-            let row = self.lines[i + 1];
-            self.report(Diagnostic::error(
-                row.start..row.start + row.marker().len(),
-                format!("this row has {} cells; the header has {}", aligns.len(), header.len()),
-            ));
-            return None;
-        }
-        let mut rows = Vec::new();
-        let mut j = i + 2;
-        while let Some(&l) = self.lines.get(j).filter(|l| l.text.starts_with('|')) {
-            let mark = self.out.mark();
-            // A row that isn't one of the table's ends it, but meant to be one.
-            let what = match self.row(j) {
-                Some(cells) if cells.len() == aligns.len() => {
-                    rows.push(cells);
-                    j += 1;
-                    continue;
-                }
-                Some(cells) => format!("this row has {} cells; the table has {}", cells.len(), aligns.len()),
-                None => "a table row starts and ends with `|`, and its last `|` closes its last cell".to_owned(),
-            };
-            self.out.rollback(mark);
-            self.report(Diagnostic::error(l.start..l.start + l.marker().len(), what));
-            break;
-        }
-        let mut end = self.lines[j - 1].end();
-        let (mut caption, mut label) = (None, None);
-        if let Some(&l) = self.lines.get(j).filter(|l| l.text.starts_with(": ")) {
-            let (c, lab) = self.labelled(l.skip(2).trimmed_span());
-            caption = Some(c);
-            label = lab;
-            end = l.end();
-            j += 1;
-        }
-        rows.insert(0, header);
-        for d in crate::tables::merge(&mut rows, 1, self.src) {
-            self.report(d);
-        }
-        let header = rows.remove(0);
-        let table = Table { aligns, header, rows, caption, label };
-        Some((Block { kind: BlockKind::Table(table), span: self.lines[i].start..end }, j))
-    }
-
-    /// The cells of the row on line `i`, if it is one.
-    fn row(&mut self, i: usize) -> Option<Vec<Cell>> {
-        let line = self.lines[i];
-        let span = line.start..line.start + line.marker().len();
-        let cells = inline::row(self.src, span, &mut self.out)?;
-        Some(cells.into_iter().map(|(span, content)| Cell { span, content, place: CellPlace::ONE }).collect())
-    }
-
     /// Whether line `i` is a term: a line of text with a definition right
     /// under it.
     fn is_term(&self, i: usize) -> bool {
@@ -938,34 +878,6 @@ fn footnote_head(line: Line<'_>) -> Option<(&str, Line<'_>)> {
 /// Where a definition's text starts in `line`, if it is one: after `: `.
 fn def_marker(line: Line) -> Option<usize> {
     line.text.starts_with(": ").then_some(2)
-}
-
-/// The alignments of a table's alignment row: `|`, then cells of `---`,
-/// `:-:` or `--:`, each followed by `|`.
-fn alignments(line: Line) -> Option<Vec<Align>> {
-    let t = line.marker().strip_prefix('|')?.strip_suffix('|')?;
-    t.split('|').map(|c| column_align(c.trim())).collect()
-}
-
-/// `---`, `:-:` or `--:` (dashes as many as you like): how the column
-/// aligns.
-fn column_align(cell: &str) -> Option<Align> {
-    let (centered, rest) = match cell.strip_prefix(':') {
-        Some(r) => (true, r.strip_suffix(':')?),
-        None => (false, cell),
-    };
-    let (right, dashes) = match rest.strip_suffix(':') {
-        Some(d) if !centered => (true, d),
-        _ => (false, rest),
-    };
-    if dashes.is_empty() || !dashes.bytes().all(|c| c == b'-') {
-        return None;
-    }
-    Some(match (centered, right) {
-        (true, _) => Align::Center,
-        (false, true) => Align::Right,
-        (false, false) => Align::Left,
-    })
 }
 
 /// A list item's marker starting a line.
@@ -1102,6 +1014,11 @@ impl<'a> Body<'a, '_> {
             None if self.close.is_none() && self.next < self.src.len() => start - 1..start - 1,
             None => start..start,
         }
+    }
+
+    /// Leaves `line`, just read, to be read next.
+    pub fn put_back(&mut self, line: Span) {
+        self.next = line.start;
     }
 
     /// Goes on from the line after the one `at` is on: what the grammar
@@ -1587,46 +1504,6 @@ mod tests {
         assert_eq!(kinds("- a\n\n1. b"), ["list", "list"]);
     }
 
-    fn table(b: &Block) -> &Table {
-        let BlockKind::Table(t) = &b.kind else { panic!("{b:?}") };
-        t
-    }
-
-    #[test]
-    fn tables() {
-        // A `|` in code, math or a command, or written `\|`, splits no
-        // cell.
-        let src =
-            "| Tool | Time |\n|------|-----:|\n| `a|b` $c|d$ e\\|f | 1.2s |\n| < | ^ |\n: Speeds {#tbl-speed}\nafter";
-        let b = blocks(src);
-        let t = table(&b[0]);
-        assert_eq!(t.aligns, [Align::Left, Align::Right]);
-        assert_eq!(text(&t.header[0].content), "Tool");
-        assert_eq!(&src[t.header[0].span.clone()], "Tool");
-        assert!(matches!(&t.rows[0][0].content[0].kind, InlineKind::Code { code, .. } if code == "a|b"));
-        assert_eq!(text(&t.rows[0][0].content), "a|b c|d e|f");
-        assert_eq!(t.rows[0][1].place, CellPlace::Own { columns: 1, rows: 2 });
-        assert_eq!(t.rows[1][1].place, CellPlace::Joined { row: 1, column: 1 });
-        assert_eq!((t.rows[1][0].place, text(&t.rows[1][0].content)), (CellPlace::ONE, "<".into()), "nothing to join");
-        assert_eq!(text(t.caption.as_ref().unwrap()), "Speeds");
-        assert_eq!(t.label.as_deref(), Some("tbl-speed"));
-        assert_eq!(&src[b[0].span.clone()], &src[..src.len() - 6]);
-        assert!(matches!(b[1].kind, BlockKind::Paragraph(_)));
-        // Nor does one in a link's address.
-        let t = blocks("| [x](a|b) | c |\n|---|---|");
-        assert!(matches!(&table(&t[0]).header[0].content[0].kind, InlineKind::Link { url, .. } if url == "a|b"));
-    }
-
-    #[test]
-    fn tables_are_strict() {
-        assert_eq!(table(&blocks("| a | b |\n|:-:|---|")[0]).aligns, [Align::Center, Align::Left]);
-        assert_eq!(kinds("a | b\n--- | ---"), ["p"]);
-        assert_eq!(kinds("| a | b |\n|---|"), ["p"]);
-        assert_eq!(kinds("| a |\n|:--|"), ["p"]);
-        // A row of another width ends the table.
-        assert_eq!(kinds("| a | b |\n|---|---|\n| 1 |"), ["table", "p"]);
-    }
-
     fn def_items(b: &Block) -> Vec<(String, Vec<String>)> {
         let BlockKind::DefList(items) = &b.kind else { panic!("{b:?}") };
         let para = |b: &Block| match &b.kind {
@@ -2004,20 +1881,6 @@ mod tests {
     }
 
     #[test]
-    fn rows_must_fit_their_table() {
-        let errors = |src: &str| -> Vec<String> {
-            parse(src).2.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d.message)).collect()
-        };
-        assert_eq!(errors("| a | b |\n|---|---|\n| 1 |"), ["| 1 |: this row has 1 cells; the table has 2"]);
-        assert_eq!(
-            errors("| a | b |\n|---|---|\n| 1 | 2"),
-            ["| 1 | 2: a table row starts and ends with `|`, and its last `|` closes its last cell"]
-        );
-        assert_eq!(errors("| a | b |\n|---|\n| 1 | 2 |"), ["|---|: this row has 1 cells; the header has 2"]);
-        assert_eq!(errors("| a | b |\n|---|---|\n| 1 | 2 |\n\n| x |"), Vec::<String>::new());
-    }
-
-    #[test]
     fn footnote_definitions() {
         let src = "See[^a].\n\n[^a]: First\nafter";
         let b = blocks(src);
@@ -2109,7 +1972,7 @@ mod tests {
     #[test]
     fn every_kind_of_label_is_found_where_written() {
         let src = "# A {#sec-a}\n\n@callout(theorem) {#thm}\n@title(T)\n@math() {#eq}\nx\n@end(math)\n@end(callout)\n\n\
-                   | h |\n|---|\n| 1 |\n: Cap {#tbl}\n\n@img(\"x.png\", caption=\"{#no}\") {#fig}\n\n\
+                   @table(caption=\"Cap\") {#tbl}\n@header(h)\n@end(table)\n\n@img(\"x.png\", caption=\"{#no}\") {#fig}\n\n\
                    @callout(note)\n@img(\"y.png\",\n  width=\"5cm\") {#boxed}\n@end(callout)";
         let found = labels(src);
         let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
@@ -2121,7 +1984,7 @@ mod tests {
 
     #[test]
     fn a_malformed_label_is_an_error() {
-        let src = "# Title {#a b}\n\n@callout(note) {#}\nx\n@end(callout)\n\n| h |\n|---|\n| 1 |\n: Cap {#c!}\n\n# Fine {#ok}";
+        let src = "# Title {#a b}\n\n@callout(note) {#}\nx\n@end(callout)\n\n@table() {#c!}\n@header(h)\n@end(table)\n\n# Fine {#ok}";
         let found: Vec<&str> = crate::analyze(src).diagnostics().iter().map(|d| &src[d.span.clone()]).collect();
         assert_eq!(found, ["{#a b}", "{#}", "{#c!}"]);
     }
@@ -2154,7 +2017,7 @@ mod tests {
     #[test]
     fn formulas_anywhere_are_checked() {
         // (The footnote nothing refers to is a warning.)
-        let src = "- item $(x$\n\n| h |\n|---|\n| $(y$ |\n\n[^n]: note $(z$";
+        let src = "- item $(x$\n\n@table()\n@header($(y$)\n@end(table)\n\n[^n]: note $(z$";
         let errors = diags(src).into_iter().filter(|d| d.0 == crate::Severity::Error).count();
         assert_eq!(errors, 3, "{:?}", diags(src));
     }

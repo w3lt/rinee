@@ -176,18 +176,6 @@ enum Res<T = String> {
     Failed(String),
 }
 
-/// Changes to a table's columns and rows.
-#[derive(Clone, Copy, Debug)]
-pub enum TableOp {
-    ColumnBefore,
-    ColumnAfter,
-    DeleteColumn,
-    RowAbove,
-    RowBelow,
-    DeleteRow,
-    Align(rinee_core::rinc::ast::Align),
-}
-
 /// Formatting commands from the menu or shortcuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -762,38 +750,6 @@ impl Editor {
         self.apply(edit::insert_footnote(&self.state()));
         self.after_edit();
         self.focus();
-    }
-
-    /// Lines up the columns of the table holding the caret; false when
-    /// there is none to format.
-    /// Changes the columns or rows of the table holding the caret; false
-    /// when there is no table, or nothing it can take away.
-    pub fn table_edit(&mut self, op: TableOp) -> bool {
-        self.sync_selection();
-        let done = match op {
-            TableOp::ColumnBefore => edit::insert_column(&self.state(), true),
-            TableOp::ColumnAfter => edit::insert_column(&self.state(), false),
-            TableOp::DeleteColumn => edit::delete_column(&self.state()),
-            TableOp::RowAbove => edit::insert_row(&self.state(), true),
-            TableOp::RowBelow => edit::insert_row(&self.state(), false),
-            TableOp::DeleteRow => edit::delete_row(&self.state()),
-            TableOp::Align(a) => edit::align_column(&self.state(), a),
-        };
-        let done = self.apply_some(done);
-        if done {
-            self.after_edit();
-        }
-        self.focus();
-        done
-    }
-
-    pub fn format_table(&mut self) -> bool {
-        self.sync_selection();
-        let Some(e) = edit::format_table(&self.state()) else { return false };
-        if self.apply(e) {
-            self.after_edit();
-        }
-        true
     }
 
     // ---- find and replace ----

@@ -43,11 +43,11 @@ fn text(pages: &[Page]) -> String {
     shown.flat_map(|s| s.text.chars()).filter(|c| !c.is_whitespace()).collect()
 }
 
-fn table(columns: usize, row: &[String]) -> String {
-    let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
-    line((0..columns).map(|c| format!("H{c}")).collect())
-        + &line(vec!["---".into(); columns])
-        + &row.chunks(columns).map(|r| line(r.to_vec())).collect::<String>()
+/// A table of `cells`, `columns` a row, under a header `H0; H1…`.
+fn table(columns: usize, cells: &[String]) -> String {
+    let header: Vec<String> = (0..columns).map(|c| format!("H{c}")).collect();
+    let rows: String = cells.chunks(columns).map(|r| format!("@row({})\n", r.join("; "))).collect();
+    format!("@table()\n@header({})\n{rows}@end(table)\n", header.join("; "))
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn many_narrow_columns_fit_until_they_cant() {
     let errors = to_pdf(&rinc::analyze(src.as_str())).unwrap_err();
     let [d] = &errors[..] else { panic!("{errors:?}") };
     assert!(d.message.starts_with("the columns need ") && d.message.ends_with(" pt; the page has 470 pt"), "{d:?}");
-    assert!(src[d.span.clone()].starts_with("| H0 | H1 |") && !src[d.span.clone()].contains('\n'), "{d:?}");
+    assert!(&src[d.span.clone()] == "@table()", "{d:?}");
 }
 
 /// What a reader sees as one character is never torn, whatever makes it.
@@ -213,7 +213,9 @@ fn pages_with(pages: &[Page], t: &str) -> Vec<usize> {
 #[test]
 fn merged_cells_are_drawn_over_all_they_cover() {
     let wide = "merged over two columns and so on a single line of its own";
-    let src = format!("| a | b | c |\n|---|:-:|---|\n| {wide} | < | c1 |\n| tall | b2 | c2 |\n| ^ | b3 | c3 |\n");
+    let src = format!(
+        "@table(align=[left, center, left])\n@header(a; b; c)\n@row({wide}; <; c1)\n@row(tall; b2; c2)\n@row(^; b3; c3)\n@end(table)"
+    );
     let pages = export(&src);
     let page = &pages[0];
     // Wider than a third of the page, with the cell beside it.
@@ -227,7 +229,7 @@ fn merged_cells_are_drawn_over_all_they_cover() {
 
 #[test]
 fn rows_all_joined_are_still_a_line_high() {
-    let pages = export("| a | b |\n|---|---|\n| x | y |\n| ^ | ^ |\n| ^ | ^ |\n| z | w |\n");
+    let pages = export("@table()\n@header(a; b)\n@row(x; y)\n@row(^; ^)\n@row(^; ^)\n@row(z; w)\n@end(table)");
     let gap = |a: &str, b: &str| at(&pages[0], a).y - at(&pages[0], b).y;
     assert!((gap("x", "z") - 3.0 * gap("a", "x")).abs() < 0.1, "{} {}", gap("x", "z"), gap("a", "x"));
 }
@@ -246,10 +248,10 @@ fn the_header_repeats_on_each_page_and_nothing_else_does() {
 
 #[test]
 fn rows_tied_by_a_merged_cell_stay_on_one_page_if_they_can() {
-    let rows = "| t1 | u1 |\n| ^ | u2 |\n| ^ | u3 |\n| ^ | u4 |\n";
+    let rows = "@row(t1; u1)\n@row(^; u2)\n@row(^; u3)\n@row(^; u4)\n";
     let mut split = 0;
     for before in 0..40 {
-        let table = format!("| a | b |\n|---|---|\n| first | x |\n{rows}");
+        let table = format!("@table()\n@header(a; b)\n@row(first; x)\n{rows}@end(table)");
         let pages = export(&("Text.\n\n".repeat(before) + &table));
         let with: Vec<Vec<usize>> = ["t1", "u1", "u4"].iter().map(|t| pages_with(&pages, t)).collect();
         assert!(with[0] == with[1] && with[1] == with[2], "after {before}: {with:?}");
@@ -261,13 +263,59 @@ fn rows_tied_by_a_merged_cell_stay_on_one_page_if_they_can() {
 #[test]
 fn a_merged_cell_taller_than_a_page_flows_on_beside_its_rows() {
     let long = marked("m", 700);
-    let mut src = format!("| a | b |\n|---|---|\n| {} | r00 |\n", long.join(" "));
-    (1..60).for_each(|i| src += &format!("| ^ | r{i:02} |\n"));
-    let pages = export(&(src + "| end | e |\n"));
+    let mut src = format!("@table()\n@header(a; b)\n@row({}; r00)\n", long.join(" "));
+    (1..60).for_each(|i| src += &format!("@row(^; r{i:02})\n"));
+    let pages = export(&(src + "@row(end; e)\n@end(table)"));
     once_in_order(&pages, &long);
     once_in_order(&pages, &(0..60).map(|i| format!("r{i:02}")).collect::<Vec<_>>());
     assert!(pages.len() >= 2 && at(&pages[1], "m").y == at(&pages[1], "r").y, "both go on from the top");
     assert!(pages.iter().all(|p| p.shown.iter().any(|s| s.text == "a")), "under the header");
+}
+
+/// `table` captioned with `text`, after `lines` of text.
+fn captioned(lines: usize, text: &str, table: &str) -> String {
+    "Text.\n\n".repeat(lines) + &table.replacen("@table()", &format!("@table(caption=@format({text}))"), 1)
+}
+
+#[test]
+fn the_caption_is_above_the_header_with_its_note_and_the_first_row() {
+    let table = table(1, &["first".into(), "second".into()]);
+    let mut moved = 0;
+    for lines in 15..34 {
+        let pages = export(&(captioned(lines, "Cap[^n] of it", &table) + "\n[^n]: Noted.\n"));
+        let [on] = pages_with(&pages, "Cap")[..] else { panic!("{pages:?}") };
+        assert_eq!(pages_with(&pages, "H0")[0], on, "after {lines} lines");
+        for t in ["first", "Noted"] {
+            assert_eq!(pages_with(&pages, t), [on], "{t} after {lines} lines");
+        }
+        let y = |t: &str| at(&pages[on], t).y;
+        assert!(y("Cap") > y("H0") && y("H0") > y("first") && y("first") > y("Noted"), "{lines}");
+        moved += usize::from(on > 0 && lines < 30);
+    }
+    assert!(moved > 0, "none was at a page's end");
+}
+
+/// It moves with what must follow it, and with no more than fits a page.
+#[test]
+fn a_caption_stays_with_the_first_lines_of_a_row_no_page_holds() {
+    let words = marked("w", 900);
+    for lines in 0..36 {
+        let pages = export(&captioned(lines, "Cap", &table(1, &[words.join(" ")])));
+        once_in_order(&pages, &words);
+        let on = pages_with(&pages, "Cap");
+        assert_eq!((on.len(), on[0]), (1, pages_with(&pages, "w0000")[0]), "after {lines} lines");
+        assert!(on[0] <= 1, "after {lines} lines");
+    }
+}
+
+#[test]
+fn a_caption_no_page_holds_is_set_as_text_is() {
+    let caption = marked("c", 900);
+    let pages = export(&captioned(3, &caption.join(" "), &table(1, &["first".into(), "second".into()])));
+    once_in_order(&pages, &caption);
+    let last = pages_with(&pages, "c0899");
+    assert!(last[0] > 0 && pages_with(&pages, "c0000") == [0]);
+    assert_eq!((pages_with(&pages, "H0"), pages_with(&pages, "first")), (last.clone(), last));
 }
 
 /// A callout's background is drawn as it grows, so before the text on it.
@@ -275,7 +323,7 @@ fn a_merged_cell_taller_than_a_page_flows_on_beside_its_rows() {
 fn a_callouts_background_is_under_a_merged_cells_text() {
     let long = marked("m", 90);
     let src = format!(
-        "@callout(note)\n| a | b |\n|---|---|\n| {} | x |\n| ^ | y |\n| ^ | z |\n@end(callout)\n",
+        "@callout(note)\n@table()\n@header(a; b)\n@row({}; x)\n@row(^; y)\n@row(^; z)\n@end(table)\n@end(callout)\n",
         long.join(" ")
     );
     let pages = export(&src);
@@ -299,11 +347,21 @@ fn cell(name: &str, lines: usize, columns: usize, rows: usize) -> Cell {
 }
 
 fn lay_out(headers: usize, rows: Vec<Vec<Cell>>, before: usize) -> Vec<Page> {
+    lay_out_with(Vec::new(), Vec::new(), headers, rows, before)
+}
+
+fn lay_out_with(
+    caption: Vec<Inline>,
+    notes: Vec<Vec<Block>>,
+    headers: usize,
+    rows: Vec<Vec<Cell>>,
+    before: usize,
+) -> Vec<Page> {
     let aligns = vec![Align::Left; rows[0].len()];
-    let table = Table { id: 0, aligns, headers, rows, caption: None };
+    let table = Table { id: 0, aligns, headers, rows, caption };
     let mut blocks = vec![Block::Paragraph(vec![Inline::Text("Text.".into())]); before];
     blocks.push(Block::Table(table));
-    let pdf = rinpdf::pdf(&Document { blocks, ..Document::default() }).unwrap();
+    let pdf = rinpdf::pdf(&Document { blocks, notes, ..Document::default() }).unwrap();
     assert!(pdf.problems.is_empty(), "{:?}", pdf.problems);
     let pages = read::pages(&pdf.bytes);
     pages.iter().enumerate().for_each(|(n, p)| inside(p, n + 1));
@@ -503,4 +561,63 @@ fn random_tables_lose_repeat_and_overlap_nothing() {
         }
     }
     assert!(repeated > 100 && split > 10, "{repeated} {split}");
+}
+
+/// A row that fits a page, but not with the caption over it and its
+/// footnotes, starts under the caption where it is, and goes on.
+#[test]
+fn a_row_too_tall_only_with_its_caption_is_broken_under_it() {
+    let caption = |lines| match cell("cap", lines, 1, 1) {
+        Cell::Own { content, .. } => content,
+        Cell::Joined => unreachable!(),
+    };
+    let table = |row| vec![vec![cell("h", 1, 1, 1)], vec![cell("r", row, 1, 1)]];
+    let pages = lay_out_with(caption(10), Vec::new(), 1, table(38), 0);
+    assert_eq!((counts(&pages, "cap"), counts(&pages, "h")), (vec![10, 0], vec![1, 1]));
+    assert!(counts(&pages, "r")[0] > 30);
+    // Fifteen lines of a footnote, of smaller text, and the space above it.
+    let mut noted = caption(1);
+    noted.push(Inline::Note(1));
+    let Cell::Own { content: note, .. } = cell("n", 15, 1, 1) else { unreachable!() };
+    let pages = lay_out_with(noted, vec![vec![Block::Paragraph(note)]], 1, table(30), 5);
+    assert_eq!((counts(&pages, "cap"), counts(&pages, "n")), (vec![1, 0], vec![15, 0]));
+}
+
+/// Captions of a few lines or many, with a footnote or none, above random
+/// tables: each is there once, with the first line of its table under it if
+/// a page can hold them.
+#[test]
+fn random_captions_stay_with_their_tables() {
+    let mut seed = 5;
+    let (mut together, mut apart) = (0, 0);
+    for round in 0..200 {
+        let (headers, rows, cells) = random_table(&mut seed);
+        let lines = 1 + if random(&mut seed, 4) == 0 { random(&mut seed, 100) } else { random(&mut seed, 5) };
+        let Cell::Own { content: mut caption, .. } = cell("cap", lines, 1, 1) else { unreachable!() };
+        let noted = random(&mut seed, 2) == 0;
+        let notes = if noted {
+            caption.push(Inline::Note(1));
+            vec![vec![Block::Paragraph(vec![Inline::Text("noted".into())])]]
+        } else {
+            Vec::new()
+        };
+        let pages = lay_out_with(caption, notes, headers, rows, random(&mut seed, 40));
+        let on: Vec<usize> = (0..lines).map(|i| pages_with(&pages, &format!("cap{i:03}"))).map(|p| p[0]).collect();
+        assert!(on.is_sorted(), "{round}");
+        assert_eq!(counts(&pages, "cap").iter().sum::<usize>(), lines, "{round}: each line is there once");
+        assert_eq!(counts(&pages, "noted").iter().sum::<usize>(), usize::from(noted), "{round}");
+        // What a page holds of it: the header, whole, and a line of a row.
+        let end = on[lines - 1];
+        let first = |of: &str| cells.iter().find(|c| c.0.starts_with(of)).map(|c| pages_with(&pages, &c.0)[0]);
+        let head: usize = (0..headers).map(|r| cells.iter().filter(|c| c.2 == r).map(|c| c.1).max().unwrap_or(1)).sum();
+        let lowest = (lines + head + 1) as f32 * LINE + 60.0 + PAD * headers as f32;
+        if cells.iter().all(|c| c.3 == 1) && lowest <= PAGE {
+            together += 1;
+            assert_eq!((on[0], first("r")), (end, Some(end)), "{round}: a caption is apart");
+            assert!(headers == 0 || first("h") == Some(end), "{round}: a header is apart");
+        } else if first("r") != Some(end) {
+            apart += 1;
+        }
+    }
+    assert!(together > 40 && apart > 10, "{together} {apart}");
 }

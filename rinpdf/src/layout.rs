@@ -392,6 +392,8 @@ struct Layout {
     placed: std::collections::HashSet<usize>,
     /// The footnotes at this page's foot.
     foot: Vec<Fragment>,
+    /// Those set apart before the line referring to them is set.
+    ready: Vec<Fragment>,
     /// While a footnote is set apart, the places in it.
     apart: Option<Vec<(Dest, f32)>>,
     /// The table of contents' entries, one for each mark.
@@ -426,6 +428,7 @@ impl Layout {
             notes: Vec::new(),
             placed: Default::default(),
             foot: Vec::new(),
+            ready: Vec::new(),
             apart: None,
             contents: Vec::new(),
             problems: Vec::new(),
@@ -506,10 +509,29 @@ impl Layout {
                 && (1..=self.notes.len()).contains(&n)
                 && self.placed.insert(n)
             {
-                out.push(self.fragment(n));
+                let ready = self.ready.iter().position(|f| f.number == n);
+                out.push(ready.map(|i| self.ready.remove(i)).unwrap_or_else(|| self.fragment(n)));
             }
         }
         out
+    }
+
+    /// How high the footnotes are that setting `words` will put at a page's
+    /// foot.
+    fn notes_height(&mut self, words: &[Word]) -> f32 {
+        let notes = self.fragments(words);
+        let height = notes.iter().map(|f| f.height).sum();
+        for note in notes {
+            self.placed.remove(&note.number);
+            self.ready.push(note);
+        }
+        height
+    }
+
+    /// The room more footnotes, `height` high, take at this page's foot:
+    /// with the space above them, if they are its first.
+    fn foot_room(&self, height: f32) -> f32 {
+        if height == 0.0 || !self.foot.is_empty() { height } else { height + FOOT_GAP }
     }
 
     /// The pages, the fonts they show, and the characters no font has. A
@@ -950,19 +972,16 @@ impl Layout {
             }
             // The line's footnotes go at the foot of its page.
             let notes = self.fragments(line);
-            let foot = |l: &Self| {
-                let h: f32 = notes.iter().map(|f| f.height).sum();
-                if notes.is_empty() || !l.foot.is_empty() { h } else { h + FOOT_GAP }
-            };
-            if self.y < self.top() && self.y - h - foot(self) < self.bottom {
+            let foot = notes.iter().map(|f| f.height).sum();
+            if self.y < self.top() && self.y - h - self.foot_room(foot) < self.bottom {
                 self.new_page();
             }
             if let Some(note) = notes.first()
-                && self.y - h - foot(self) < self.bottom - 0.01
+                && self.y - h - self.foot_room(foot) < self.bottom - 0.01
             {
                 self.problems.push(crate::Problem::NoteTooTall { note: note.number });
             }
-            self.bottom += foot(self);
+            self.bottom += self.foot_room(foot);
             self.foot.extend(notes);
             let top = self.advance(h);
             baseline = top - h + below;

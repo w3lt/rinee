@@ -15,7 +15,9 @@ itself, without its meaning in Rin:
 | `\@` | an at sign, not a reference |
 | `\#` | a `#` at the start of a line, not a heading |
 | `\"` | a straight quotation mark, not a curly one |
-| `\(`, `\)` | a parenthesis without its pair, in a title, `@format(…)` or a link's address |
+| `\(`, `\)` | a parenthesis without its pair, in a title, `@format(…)`, a table's row or a link's address |
+| `\;` | a semicolon in a [table's cell](../tables/#cells), not the cell's end |
+| `\<`, `\^` | a table's cell of only that character, not [joined](../tables/#merged-cells) to another |
 | `\\` | a backslash |
 
 ```rin
@@ -27,8 +29,8 @@ A `\` at the end of a line is a [line break](../text/#line-breaks).
 
 ## Parentheses
 
-A `)` ends a callout's `@title(…)`, a `@format(…)` and a link's address, so
-parentheses in them come in pairs. Write `\(` or `\)` for one without its pair:
+A `)` ends a callout's `@title(…)`, a `@format(…)`, a table's `@row(…)` or
+`@header(…)`, and a link's address, so parentheses in them come in pairs. Write `\(` or `\)` for one without its pair:
 
 ```rin
 @callout(note)

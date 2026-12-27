@@ -6,14 +6,14 @@ target "sec-risks": "Risks" heading=true
 target "sec-summary": "Summary" heading=true
 target "tbl-cost": "Table 1" heading=false
 number @452: "Table 1"
-anchor "alternatives" -> Some(790)
+anchor "alternatives" -> Some(804)
 anchor "cost-and-timeline" -> Some(419)
-anchor "risks" -> Some(695)
-anchor "sec-alternatives" -> Some(790)
+anchor "risks" -> Some(709)
+anchor "sec-alternatives" -> Some(804)
 anchor "sec-cost" -> Some(419)
 anchor "sec-problem" -> Some(287)
 anchor "sec-proposal" -> Some(358)
-anchor "sec-risks" -> Some(695)
+anchor "sec-risks" -> Some(709)
 anchor "sec-summary" -> Some(85)
 anchor "summary" -> Some(85)
 anchor "the-problem" -> Some(287)
@@ -22,14 +22,14 @@ heading id @85: "sec-summary"
 heading id @287: "sec-problem"
 heading id @358: "sec-proposal"
 heading id @419: "sec-cost"
-heading id @695: "sec-risks"
-heading id @790: "sec-alternatives"
+heading id @709: "sec-risks"
+heading id @804: "sec-alternatives"
 outline 1 None "Summary" @85 @87
 outline 1 None "The problem" @287 @289
 outline 1 None "The proposal" @358 @360
 outline 1 None "Cost and timeline" @419 @421
-outline 1 None "Risks" @695 @697
-outline 1 None "Alternatives" @790 @792
+outline 1 None "Risks" @709 @711
+outline 1 None "Alternatives" @804 @806
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("Proposal title") file Some("Proposal title")
 view @0..83: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
@@ -59,21 +59,21 @@ view @390..417: <div class="b p"><span data-o="0">What would change, and how.</s
 view @418..418: <div class="b blank"><span data-o="0"></span><br></div>
 view @419..450: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Cost and timeline</span><span class="mk" data-o="19"> {#sec-cost}</span></div>
 view @451..451: <div class="b blank"><span data-o="0"></span><br></div>
-view @452..615: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="163"><table><tr><th style="text-align:left"><span data-o="2">Phase</span></th><th style="text-align:right"><span data-o="12">Time</span></th><th style="text-align:right"><span data-o="22">Cost</span></th></tr><tr><td style="text-align:left"><span data-o="68">Pilot</span></td><td style="text-align:right"><span data-o="78">2 weeks</span></td><td style="text-align:right"><span class="i esc"><span class="mk" data-o="89">\</span><span data-o="90">$</span></span><span data-o="91">5,000</span></td></tr><tr><td style="text-align:left"><span data-o="101">Rollout</span></td><td style="text-align:right"><span data-o="111">6 weeks</span></td><td style="text-align:right"><span class="i esc"><span class="mk" data-o="121">\</span><span data-o="122">$</span></span><span data-o="123">20,000</span></td></tr></table><span class="caption"><span data-o="134">Cost and timeline</span></span></span></div>
-view @616..616: <div class="b blank"><span data-o="0"></span><br></div>
-view @617..693: <div class="b p"><span class="ref" data-o="0">@ref(tbl-cost)</span><span data-o="14"> assumes the pilot succeeds; the rollout waits on its results.</span></div>
-view @694..694: <div class="b blank"><span data-o="0"></span><br></div>
-view @695..715: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Risks</span><span class="mk" data-o="7"> {#sec-risks}</span></div>
-view @716..716: <div class="b blank"><span data-o="0"></span><br></div>
-view @717..788: <div class="b callout warning"><span class="chead untitled" data-name="Warning"><span class="mk" data-o="0">@callout(warning)</span></span><span data-o="17">
+view @452..629: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="177"><span class="caption">Cost and timeline</span><span class="scroll"><table><thead><tr><th style="text-align:left"><span data-o="84">Phase</span></th><th style="text-align:right"><span data-o="91">Time</span></th><th style="text-align:right"><span data-o="97">Cost</span></th></tr></thead><tbody><tr><td style="text-align:left"><span data-o="108">Pilot</span></td><td style="text-align:right"><span data-o="115">2 weeks</span></td><td style="text-align:right"><span class="i esc"><span class="mk" data-o="124">\</span><span data-o="125">$</span></span><span data-o="126">5,000</span></td></tr><tr><td style="text-align:left"><span data-o="138">Rollout</span></td><td style="text-align:right"><span data-o="147">6 weeks</span></td><td style="text-align:right"><span class="i esc"><span class="mk" data-o="156">\</span><span data-o="157">$</span></span><span data-o="158">20,000</span></td></tr></tbody></table></span></span></div>
+view @630..630: <div class="b blank"><span data-o="0"></span><br></div>
+view @631..707: <div class="b p"><span class="ref" data-o="0">@ref(tbl-cost)</span><span data-o="14"> assumes the pilot succeeds; the rollout waits on its results.</span></div>
+view @708..708: <div class="b blank"><span data-o="0"></span><br></div>
+view @709..729: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Risks</span><span class="mk" data-o="7"> {#sec-risks}</span></div>
+view @730..730: <div class="b blank"><span data-o="0"></span><br></div>
+view @731..802: <div class="b callout warning"><span class="chead untitled" data-name="Warning"><span class="mk" data-o="0">@callout(warning)</span></span><span data-o="17">
 </span><span class="nb p"><span data-o="18">The main risk, and how it is contained.</span></span><span class="mk" data-o="57">
 @end(callout)</span></div>
-view @789..789: <div class="b blank"><span data-o="0"></span><br></div>
-view @790..824: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Alternatives</span><span class="mk" data-o="14"> {#sec-alternatives}</span></div>
-view @825..825: <div class="b blank"><span data-o="0"></span><br></div>
-view @826..912: <div class="b p"><span data-o="0">What else was considered, including doing nothing, and why this proposal</span><span data-o="72">
+view @803..803: <div class="b blank"><span data-o="0"></span><br></div>
+view @804..838: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Alternatives</span><span class="mk" data-o="14"> {#sec-alternatives}</span></div>
+view @839..839: <div class="b blank"><span data-o="0"></span><br></div>
+view @840..926: <div class="b p"><span data-o="0">What else was considered, including doing nothing, and why this proposal</span><span data-o="72">
 </span><span data-o="73">is preferred.</span></div>
-view @913..913: <div class="b blank"><span data-o="0"></span><br></div>
+view @927..927: <div class="b blank"><span data-o="0"></span><br></div>
 pdf Document {
     title: Some(
         "Proposal title",
@@ -328,19 +328,17 @@ pdf Document {
                         },
                     ],
                 ],
-                caption: Some(
-                    [
-                        Text(
-                            "Table 1",
-                        ),
-                        Text(
-                            ": ",
-                        ),
-                        Text(
-                            "Cost and timeline",
-                        ),
-                    ],
-                ),
+                caption: [
+                    Text(
+                        "Table 1",
+                    ),
+                    Text(
+                        ": ",
+                    ),
+                    Text(
+                        "Cost and timeline",
+                    ),
+                ],
             },
         ),
         Paragraph(

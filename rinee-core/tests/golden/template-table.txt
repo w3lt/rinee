@@ -1,8 +1,9 @@
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
-view @0..59: <div class="b table on"><span class="src" data-o="0">| Column | Column |
-| ------ | ------ |
-| Cell   | Cell   |</span></div>
+view @0..61: <div class="b table on"><span class="src" data-o="0">@table()
+@header(Column; Column)
+@row(Cell; Cell)
+@end(table)</span></div>
 pdf Document {
     title: None,
     subtitle: None,
@@ -65,7 +66,7 @@ pdf Document {
                         },
                     ],
                 ],
-                caption: None,
+                caption: [],
             },
         ),
     ],

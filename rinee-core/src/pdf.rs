@@ -112,8 +112,7 @@ fn problem(analysis: &Analysis, problem: &rinpdf::Problem) -> Diagnostic {
                 if let BlockKind::Table(t) = &b.kind
                     && b.span.start == table
                 {
-                    let cells = std::iter::once(&t.header).chain(&t.rows).nth(row);
-                    cell = cells.and_then(|r| r.get(column)).map(|c| c.span.clone());
+                    cell = t.grid.rows.get(row).and_then(|r| r.cells.get(column)).map(|c| c.span.clone());
                 }
             });
             let (need, room) = (need.ceil(), room.floor());
@@ -470,7 +469,7 @@ impl Lower<'_> {
         out
     }
 
-    /// A figure's caption: its number, then its caption, as a table's.
+    /// A figure's or a table's caption: its number, then its caption.
     fn figure_caption(&self, b: &Block, written: Option<&Caption>) -> Vec<pdf::Inline> {
         let mut caption: Vec<_> = self.mark(b).map(|m| pdf::Inline::Text(m.to_owned())).into_iter().collect();
         if let Some(c) = written {
@@ -552,15 +551,6 @@ impl Lower<'_> {
                     }
                     CellPlace::Joined { .. } => pdf::Cell::Joined,
                 };
-                let rows = std::iter::once(&t.header).chain(&t.rows);
-                let mut caption = self.mark(b).map(|m| vec![pdf::Inline::Text(m.to_owned())]);
-                if let Some(text) = &t.caption {
-                    let caption = caption.get_or_insert_with(Vec::new);
-                    if !caption.is_empty() {
-                        caption.push(pdf::Inline::Text(": ".into()));
-                    }
-                    caption.extend(self.inlines(text));
-                }
                 let aligns = t.aligns.iter().map(|a| match a {
                     Align::Left => pdf::Align::Left,
                     Align::Center => pdf::Align::Center,
@@ -570,9 +560,9 @@ impl Lower<'_> {
                     // Where it is, for what is wrong with its layout.
                     id: b.span.start,
                     aligns: aligns.collect(),
-                    headers: 1,
-                    rows: rows.map(|r| r.iter().map(cell).collect()).collect(),
-                    caption,
+                    headers: t.grid.headers,
+                    rows: t.grid.rows.iter().map(|r| r.cells.iter().map(cell).collect()).collect(),
+                    caption: self.figure_caption(b, t.caption.as_ref()),
                 })
             }
             BlockKind::Container { kind, title, blocks, .. } => {

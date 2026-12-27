@@ -1,8 +1,256 @@
-//! Tables' merged cells: which cells join, found once for all that draws
-//! them.
+//! Tables: `@table(caption=…, align=[…]) {#label}`, its rows, `@header(…)`
+//! then `@row(…)`, each of cells separated by `;`, then `@end(table)`.
+//! What its arguments and rows hold, and which cells join, found once for
+//! all that draws them.
 
-use crate::ast::{Cell, CellPlace};
-use crate::diagnostic::Diagnostic;
+use crate::Diagnostic;
+use crate::ast::{Align, Arg, Cell, CellPlace, Grid, GridRow, Span, Table, Value, ValueKind};
+use crate::block::{Body, Opener};
+use crate::commands::{body_command, line_command};
+use crate::inline::{Cells, closing_help};
+use crate::scope::ScopeKind;
+
+/// What a table takes, each with how it is written.
+pub const KEYS: &[(&str, &str)] = &[
+    ("caption", "caption=\"…\", or caption=@format(…) for text with markup"),
+    ("align", "align=[left, right]: how each column aligns, `left`, `center` or `right`"),
+];
+
+/// How a table's body is written, for help.
+const BODY: &str = "write its header, `@header(a; b)`, then a row a line, `@row(1; 2)`, \
+                    and end the table with `@end(table)`";
+
+/// A table has at most this many times as many cells as its source has
+/// bytes. One with a cell for each `;` never does: only rows with most
+/// cells missing could make a small text a huge table.
+const MOST: usize = 4;
+
+/// A row, as it is written.
+struct Row {
+    row: GridRow,
+    header: bool,
+    /// Whether its last cells may be missing: it, or something in it, isn't
+    /// closed.
+    cut: bool,
+}
+
+/// What a table's body holds: its rows, and the lines that are none.
+pub(crate) struct Written {
+    rows: Vec<Row>,
+    others: Vec<Span>,
+}
+
+/// The rows a table's body holds, each a `@header(…)` or a `@row(…)` that
+/// starts a line and may take several; blank lines may come between them.
+/// Anything else is an error.
+pub(crate) fn body(b: &mut Body<'_, '_>) -> Written {
+    let src = b.src();
+    let mut written = Written { rows: Vec::new(), others: Vec::new() };
+    while let Some(line) = b.line() {
+        let text = &src[line.clone()];
+        if text.trim().is_empty() {
+            continue;
+        }
+        if let Some(command) = body_command(text, "table") {
+            written.rows.push(row(b, line, command.name));
+            continue;
+        }
+        let shown = line.start + text.len() - text.trim_start().len()..line.start + text.trim_end().len();
+        let d = match line_command(text).filter(|c| c.name == "end") {
+            Some(_) => {
+                Diagnostic::error(shown.clone(), format!("`{}` doesn't close this `@table(…)`", text.trim_end()))
+                    .help("end the table with `@end(table)`")
+            }
+            None => {
+                let what = "a table holds its rows, each a `@header(…)` or `@row(…)`";
+                Diagnostic::error(shown.clone(), what).help(BODY)
+            }
+        };
+        b.out.report(d);
+        written.others.push(shown);
+    }
+    written
+}
+
+/// The row `@name(…)` from `line`, to the `)` closing it. A line starting
+/// another row ends one left open, as the table's end does.
+fn row(b: &mut Body<'_, '_>, line: Span, name: &str) -> Row {
+    let src = b.src();
+    let opening = line.start..line.start + 1 + name.len() + 1;
+    let mark = b.out.mark();
+    let mut cells = Cells::from(opening.end);
+    let mut text = opening.end..line.end;
+    let close = loop {
+        if let Some(close) = cells.line(src, text.clone(), b.out) {
+            break Some(close);
+        }
+        let Some(next) = b.line() else { break None };
+        if body_command(&src[next.clone()], "table").is_some() {
+            b.put_back(next);
+            break None;
+        }
+        text = next;
+    };
+    let end = close.unwrap_or(text.end);
+    let has_parens = cells.has_parens;
+    let cells = cells.end(src, end);
+    // Something left open on a line took the rest of it, maybe the row's
+    // `)`: that is what is wrong with the row.
+    let open = b.out.unclosed_since(mark);
+    let cut = close.is_none() || open.is_some();
+    if close.is_none() {
+        let cause = b.out.diagnostics_since(mark).iter().find(|d| Some(d.span.start) == open).cloned();
+        b.out.forget_diagnostics(mark);
+        b.out.report(cause.unwrap_or_else(|| {
+            Diagnostic::error(opening.clone(), format!("`@{name}(` isn't closed")).help(closing_help(has_parens))
+        }));
+    }
+    let closer = close.map(|c| c..c + 1);
+    let end = closer.as_ref().map_or(end, |c| c.end);
+    b.out.scope(ScopeKind::Row, opening, line.start + 1 + name.len() + 1..close.unwrap_or(end), closer);
+    if close.is_some() {
+        let after = &src[end..text.end];
+        if !after.trim().is_empty() {
+            let at = text.end - after.trim_start().len()..end + after.trim_end().len();
+            let d = Diagnostic::error(at, format!("nothing may follow `@{name}(…)` on its line"));
+            b.out.report(d.help("put a row on a line of its own"));
+        }
+    }
+    Row { row: GridRow { span: line.start..end, cells }, header: name == "header", cut }
+}
+
+/// The table its `opener` and what is `written` in its body describe, in
+/// `src`; what is wrong goes to `out`. How its rows fit is checked only
+/// when `closed`: what an unclosed body holds isn't checked.
+pub(crate) fn table(src: &str, opener: Opener, written: Written, closed: bool, out: &mut Vec<Diagnostic>) -> Table {
+    let mut wrong = Vec::new();
+    let name = opener.opening.start..opener.opening.end - 1;
+    let grid = grid(src, &name, written, &mut wrong);
+    let mut table = Table { grid, aligns: Vec::new(), caption: None, label: opener.label };
+    let mut set: Vec<String> = Vec::new();
+    for arg in opener.args {
+        let Some(key) = arg.key.clone() else {
+            let d = Diagnostic::error(arg.span, "a table takes `key=value`");
+            out.push(d.help("write `@table()`, then its rows"));
+            continue;
+        };
+        if !KEYS.iter().any(|(k, _)| *k == key) {
+            let keys: Vec<String> = KEYS.iter().map(|(k, _)| format!("`{k}`")).collect();
+            let d = Diagnostic::error(arg.span, format!("a table has no `{key}`"));
+            out.push(d.help(format!("it takes {}", keys.join(" and "))));
+            continue;
+        }
+        if set.contains(&key) {
+            out.push(Diagnostic::error(arg.span, format!("`{key}` is set twice")).help("set each once"));
+            continue;
+        }
+        set.push(key);
+        match arg {
+            Arg { key: Some(key), value, .. } if key == "caption" => {
+                table.caption = crate::figures::caption(value, out);
+            }
+            Arg { value, .. } => {
+                let at = value.span.clone();
+                let Some(aligns) = aligns(value, out) else { continue };
+                let (given, columns) = (aligns.len(), table.grid.columns);
+                if given != columns && columns > 0 {
+                    let entries = if given == 1 { "entry" } else { "entries" };
+                    let columns = counted(columns, "column");
+                    let d = Diagnostic::error(at, format!("`align` has {given} {entries}; the table has {columns}"));
+                    wrong.push(d.help("write one for each column, or leave `align` out: all are `left` then"));
+                }
+                table.aligns = aligns;
+            }
+        }
+    }
+    table.aligns.resize(table.grid.columns, Align::default());
+    if closed {
+        out.append(&mut wrong);
+    }
+    table
+}
+
+/// `2 cells`, `1 cell`.
+fn counted(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// The alignments the list `value` holds, one that isn't one `left`; what
+/// is wrong with it goes to `out`. `None` if it is no list.
+fn aligns(value: Value, out: &mut Vec<Diagnostic>) -> Option<Vec<Align>> {
+    let ValueKind::List(entries) = value.kind else {
+        let d = Diagnostic::error(value.span, "`align` is a list");
+        out.push(d.help("write `align=[left, right]`, one for each column"));
+        return None;
+    };
+    let align = |entry: Value| {
+        let word = if let ValueKind::Name(word) = &entry.kind { word.as_str() } else { "" };
+        match word {
+            "left" => Align::Left,
+            "center" => Align::Center,
+            "right" => Align::Right,
+            _ => {
+                let d = Diagnostic::error(entry.span, "an alignment is `left`, `center` or `right`");
+                out.push(d.help("write it in lower case, without quotes"));
+                Align::default()
+            }
+        }
+    };
+    Some(entries.into_iter().map(align).collect())
+}
+
+/// The grid of the rows `written`, all as wide as the first: cells missing
+/// are empty, and those past the last column are left out. What is wrong
+/// goes to `out`; `name` is the table's `@table`.
+fn grid(src: &str, name: &Span, written: Written, out: &mut Vec<Diagnostic>) -> Grid {
+    let Written { rows, others: mut omitted } = written;
+    let headers = rows.iter().take_while(|r| r.header).count();
+    if headers == 0 {
+        out.push(Diagnostic::error(name.clone(), "a table starts with a `@header(…)`").help(BODY));
+    }
+    // A row cut short doesn't say how wide the table is, if another does.
+    let first = rows.iter().find(|r| !r.cut).or(rows.first());
+    let mut columns = first.map_or(0, |r| r.row.cells.len());
+    if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
+        let bytes = last.row.span.end - first.row.span.start;
+        columns = columns.min((MOST * bytes / rows.len()).max(1));
+    }
+    let mut grid = Vec::with_capacity(rows.len());
+    for (n, Row { mut row, header, cut }) in rows.into_iter().enumerate() {
+        if header && n >= headers {
+            let at = row.span.start..row.span.start + "@header".len();
+            let d = Diagnostic::error(at, "a table's headers come before its rows");
+            out.push(d.help("move it above the first `@row(…)`"));
+        }
+        let count = row.cells.len();
+        let wrong = format!("this row has {}; the table has {columns}", counted(count, "cell"));
+        if count < columns {
+            let end = row.span.end;
+            if !cut {
+                let d = Diagnostic::error(end - 1..end, wrong);
+                out.push(d.help("write a `;` for each cell, an empty one too"));
+            }
+            // After the last cell, before the `)`.
+            let at = row.cells.last().map_or(end, |c| c.extent.end);
+            row.cells
+                .resize(columns, Cell { extent: at..at, span: at..at, content: Vec::new(), place: CellPlace::ONE });
+        } else if count > columns {
+            let left_out = row.cells.split_off(columns);
+            // Each with the `;` before it, as it may be empty.
+            omitted.extend(left_out.iter().map(|c| c.extent.start - 1..c.span.end.max(c.extent.start)));
+            let texts = left_out[0].span.start..left_out[left_out.len() - 1].span.end;
+            let at = if texts.is_empty() { omitted[omitted.len() - left_out.len()].clone() } else { texts };
+            if !cut {
+                let d = Diagnostic::error(at, wrong);
+                out.push(d.help("write `\\;` for a semicolon in a cell"));
+            }
+        }
+        grid.push(row);
+    }
+    omitted.sort_by_key(|o| o.start);
+    merge(&mut grid, headers, src, out);
+    Grid { columns, headers, rows: grid, omitted }
+}
 
 /// How a cell joins another: one of only `<` its left neighbour, one of
 /// only `^` the one above.
@@ -14,11 +262,10 @@ enum Join {
 
 /// Merges the cells of `rows` that say so, all as wide as the first, the
 /// first `headers` of them the header. `text` is the document's. A cell
-/// that can't be merged is text, and an error.
-pub(crate) fn merge(rows: &mut [Vec<Cell>], headers: usize, text: &str) -> Vec<Diagnostic> {
-    let columns = rows.first().map_or(0, Vec::len);
+/// that can't be merged is text, and an error in `errors`.
+fn merge(rows: &mut [GridRow], headers: usize, text: &str, errors: &mut Vec<Diagnostic>) {
+    let columns = rows.first().map_or(0, |r| r.cells.len());
     let at = |r: usize, c: usize| r * columns + c;
-    let mut errors = Vec::new();
     // Each cell's group, by the place of the cell it began with; those are
     // the only ones that aren't joined. A cell joins one before it, so the
     // group is known by then.
@@ -27,7 +274,7 @@ pub(crate) fn merge(rows: &mut [Vec<Cell>], headers: usize, text: &str) -> Vec<D
     // first that joined it.
     let mut sizes: Vec<(usize, usize, usize, usize)> = Vec::with_capacity(rows.len() * columns);
     for (r, row) in rows.iter().enumerate() {
-        for (c, cell) in row.iter().enumerate() {
+        for (c, cell) in row.cells.iter().enumerate() {
             let join = match &text[cell.span.clone()] {
                 "<" => Some(Join::Left),
                 "^" => Some(Join::Up),
@@ -68,7 +315,7 @@ pub(crate) fn merge(rows: &mut [Vec<Cell>], headers: usize, text: &str) -> Vec<D
         (rows * across == count).then_some((across, rows)).ok_or(first)
     };
     for (r, row) in rows.iter_mut().enumerate() {
-        for (c, cell) in row.iter_mut().enumerate() {
+        for (c, cell) in row.cells.iter_mut().enumerate() {
             let (here, group) = (at(r, c), groups[at(r, c)]);
             cell.place = match size(group) {
                 Ok((columns, rows)) if here == group => CellPlace::Own { columns, rows },
@@ -85,74 +332,323 @@ pub(crate) fn merge(rows: &mut [Vec<Cell>], headers: usize, text: &str) -> Vec<D
             };
         }
     }
-    errors
 }
 
-/// Whether the merged cells of `rows`, each of `columns` cells and the
-/// first `headers` of them the header, are whole rectangles inside the
-/// header or the body, which don't overlap: each cell one covers says so,
-/// and no other does. It looks at each cell once.
-pub(crate) fn merges_hold(rows: &[&[Cell]], columns: usize, headers: usize) -> bool {
-    let (mut joined, mut covered) = (0, 0);
-    for (r, row) in rows.iter().enumerate() {
-        for (c, cell) in row.iter().enumerate() {
-            let CellPlace::Own { columns: across, rows: down } = cell.place else {
-                joined += 1;
-                continue;
-            };
-            let last = if r < headers { headers } else { rows.len() };
-            let (Some(right), Some(foot)) = (c.checked_add(across), r.checked_add(down)) else { return false };
-            if across == 0 || down == 0 || right > columns || foot > last {
-                return false;
-            }
-            for (i, row) in rows[r..foot].iter().enumerate() {
-                // Past the first cell itself.
-                for cell in &row[c + usize::from(i == 0)..right] {
-                    if cell.place != (CellPlace::Joined { row: r, column: c }) {
-                        return false;
+impl Grid {
+    /// Whether its rows are each of its cells, a grid without rows without
+    /// columns; and its merged cells whole rectangles inside the header or
+    /// the body, which don't overlap: each cell one covers says so, and no
+    /// other does. It looks at each cell once.
+    pub fn check(&self) -> bool {
+        let Grid { columns, headers, rows, .. } = self;
+        if rows.is_empty() != (*columns == 0) || *headers > rows.len() || rows.iter().any(|r| r.cells.len() != *columns)
+        {
+            return false;
+        }
+        let (mut joined, mut covered) = (0, 0);
+        for (r, row) in rows.iter().enumerate() {
+            for (c, cell) in row.cells.iter().enumerate() {
+                let CellPlace::Own { columns: across, rows: down } = cell.place else {
+                    joined += 1;
+                    continue;
+                };
+                let last = if r < *headers { *headers } else { rows.len() };
+                let (Some(right), Some(foot)) = (c.checked_add(across), r.checked_add(down)) else { return false };
+                if across == 0 || down == 0 || right > *columns || foot > last {
+                    return false;
+                }
+                for (i, row) in rows[r..foot].iter().enumerate() {
+                    // Past the first cell itself.
+                    for cell in &row.cells[c + usize::from(i == 0)..right] {
+                        if cell.place != (CellPlace::Joined { row: r, column: c }) {
+                            return false;
+                        }
+                        covered += 1;
                     }
-                    covered += 1;
                 }
             }
         }
+        joined == covered
     }
-    joined == covered
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::{BlockKind, Inline, InlineKind, plain_text};
+
+    /// The table `src` starts with, and what is wrong with the document.
+    fn read(src: &str) -> (Table, Vec<(String, String)>) {
+        let a = crate::analyze(src);
+        a.validate().unwrap_or_else(|e| panic!("{src:?}: {e:?}"));
+        let BlockKind::Table(t) = &a.document().blocks[0].kind else { panic!("{:?}", a.document().blocks) };
+        let wrong = a.diagnostics().iter().map(|d| (src[d.span.clone()].to_owned(), d.message.clone())).collect();
+        (t.clone(), wrong)
+    }
+
+    /// The text of each row's cells, of a table with nothing wrong.
+    fn cells(rows: &str) -> Vec<Vec<String>> {
+        let (t, wrong) = read(&format!("@table()\n{rows}\n@end(table)"));
+        assert!(wrong.is_empty(), "{rows}: {wrong:?}");
+        texts(&t)
+    }
+
+    fn texts(t: &Table) -> Vec<Vec<String>> {
+        t.grid.rows.iter().map(|r| r.cells.iter().map(|c| plain_text(&c.content)).collect()).collect()
+    }
+
+    fn row_of(cells: &str) -> Vec<String> {
+        self::cells(&format!("@header({cells})")).remove(0)
+    }
+
+    #[test]
+    fn a_table_is_its_rows_a_caption_alignments_and_a_label() {
+        let src = "@table(caption=@format(Sp*ee*ds), align=[left, center, right]) {#tbl-a}\n@header(Tool; A; B)\n\n\
+                   @header(^; C; D)\n@row(x; 1; 2)\n@end(table)\nafter";
+        let (t, wrong) = read(src);
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!((t.grid.columns, t.grid.headers, t.grid.rows.len()), (3, 2, 3));
+        assert_eq!(t.aligns, [Align::Left, Align::Center, Align::Right]);
+        assert_eq!((plain_text(t.caption_inlines()), t.label.as_deref()), ("Speeds".into(), Some("tbl-a")));
+        assert_eq!(&src[t.grid.rows[2].span.clone()], "@row(x; 1; 2)");
+        let cell = &t.grid.rows[2].cells[1];
+        assert_eq!((&src[cell.extent.clone()], &src[cell.span.clone()]), (" 1", "1"));
+        assert_eq!(t.grid.rows[0].cells[0].place, CellPlace::Own { columns: 1, rows: 2 });
+        // Every column is left unless told; a header is enough.
+        assert_eq!(read("@table()\n@header(a; b)\n@end(table)").0.aligns, [Align::Left; 2]);
+        // In a callout too.
+        let a = crate::analyze("@callout(note)\n@table()\n@header(a)\n@end(table)\n@end(callout)");
+        assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    }
+
+    #[test]
+    fn semicolons_separate_cells_but_not_inside_what_holds_them() {
+        assert_eq!(row_of("France; 1,200.50; \"Paris\""), ["France", "1,200.50", "\"Paris\""]);
+        assert_eq!(row_of("Note; First\\; second; Done"), ["Note", "First; second", "Done"]);
+        assert_eq!(row_of("Rust; `let x = 42;`; Example"), ["Rust", "let x = 42;", "Example"]);
+        assert_eq!(row_of("[Example](https://example.com/a;b); URL"), ["Example", "URL"]);
+        assert_eq!(row_of("Rust;; 4 MB"), ["Rust", "", "4 MB"]);
+        assert_eq!(row_of("f(a; b); c"), ["f(a; b)", "c"]);
+        assert_eq!(row_of("f\\(a; b\\); c"), ["f(a", "b)", "c"]);
+        assert_eq!(row_of("**a; b**"), ["**a", "b**"]);
+        assert_eq!(row_of("a\\\\; b"), ["a\\", "b"]);
+        assert_eq!(row_of("a; b;"), ["a", "b", ""]);
+        assert_eq!(row_of("a ;"), ["a", ""]);
+        assert_eq!(row_of(""), [""]);
+        assert_eq!(row_of("a | b; @"), ["a | b", "@"]);
+        // Styles are each cell's own.
+        let (t, _) = read("@table()\n@header(*a*; ==b==)\n@end(table)");
+        let kinds: Vec<_> = t.grid.cells().map(|c| &c.content[0].kind).collect();
+        assert!(matches!(kinds[..], [InlineKind::Emph(_), InlineKind::Highlight(_)]), "{kinds:?}");
+    }
+
+    #[test]
+    fn a_row_may_take_lines_whose_breaks_are_spaces() {
+        assert_eq!(row_of("\n  a\n  b c;\n\n  d\n\n\n  e\n"), ["a b c", "d e"]);
+        assert_eq!(row_of("f(a;\nb); c"), ["f(a; b)", "c"]);
+        // A `\` ending a line is one.
+        assert_eq!(row_of("a\\\nb; c"), ["a\\ b", "c"]);
+        // Styles end at their line's end, as in a paragraph.
+        assert_eq!(row_of("*a\nb*; c"), ["*a b*", "c"]);
+        let src = "@table()\n@header(a\n  b; c)\n@end(table)";
+        let (t, _) = read(src);
+        let spans: Vec<_> = t.grid.rows[0].cells[0].content.iter().map(|i| &src[i.span.clone()]).collect();
+        assert_eq!(spans, ["a", "\n  ", "b"]);
+    }
+
+    /// What is wrong with a table of `rows`, and its cells.
+    fn wrong(rows: &str) -> (Vec<Vec<String>>, Vec<(String, String)>) {
+        let (t, wrong) = read(&format!("@table()\n{rows}\n@end(table)"));
+        (texts(&t), wrong)
+    }
+
+    #[test]
+    fn rows_of_another_width_are_padded_or_cut_and_an_error() {
+        let one = |at: &str, message: &str| vec![(at.to_owned(), message.to_owned())];
+        let (cells, errors) = wrong("@header(a; b; c)\n@row(1; 2)");
+        assert_eq!(
+            (&cells[1][..], errors),
+            (&["1".into(), "2".into(), String::new()][..], one(")", "this row has 2 cells; the table has 3"))
+        );
+        let (cells, errors) = wrong("@header(a; b)\n@row(1; 2; 3 ; 4)");
+        assert_eq!(
+            (&cells[1][..], errors),
+            (&["1".into(), "2".into()][..], one("3 ; 4", "this row has 4 cells; the table has 2"))
+        );
+        assert_eq!(wrong("@header(a)\n@row(1;)").1, one(";", "this row has 2 cells; the table has 1"));
+        assert_eq!(wrong("@header(a; b)\n@row()").1, one(")", "this row has 1 cell; the table has 2"));
+        let src = "@table()\n@header(a)\n@row(1; 2 ;)\nnot a row\n@row(3)\n@end(table)";
+        let omitted: Vec<_> = read(src).0.grid.omitted.iter().map(|o| &src[o.clone()]).collect();
+        assert_eq!(omitted, ["; 2", ";", "not a row"]);
+    }
+
+    #[test]
+    fn a_header_comes_first_and_only_rows_are_a_tables() {
+        let one = |at: &str, message: &str| vec![(at.to_owned(), message.to_owned())];
+        assert_eq!(wrong("@row(1)").1, one("@table", "a table starts with a `@header(…)`"));
+        assert_eq!(wrong("").1, one("@table", "a table starts with a `@header(…)`"));
+        assert_eq!(
+            wrong("@header(a)\n@row(1)\n@header(b)").1,
+            one("@header", "a table's headers come before its rows")
+        );
+        assert_eq!(
+            wrong("@header(a)\n| b |").1,
+            one("| b |", "a table holds its rows, each a `@header(…)` or `@row(…)`")
+        );
+        assert_eq!(wrong("@header(a) b").1, one("b", "nothing may follow `@header(…)` on its line"));
+        assert_eq!(
+            wrong("@header(a)\n@end(chart)").1,
+            one("@end(chart)", "`@end(chart)` doesn't close this `@table(…)`")
+        );
+        let a = crate::analyze("Text @row(1)");
+        assert_eq!(a.diagnostics()[0].message, "`@row(…)` goes in a table");
+        // Markdown's are text.
+        let a = crate::analyze("| a | b |\n|---|---|\n| 1 | 2 |");
+        assert!(a.diagnostics().is_empty() && matches!(a.document().blocks[0].kind, BlockKind::Paragraph(_)));
+    }
+
+    /// Whatever a row leaves open, the next is as it is written, and what
+    /// is wrong is said once.
+    #[test]
+    fn a_row_left_open_ends_before_the_next() {
+        let next = ["3".to_owned(), "4".to_owned()];
+        for (open, at, message) in [
+            ("@row(1; 2", "@row(", "`@row(` isn't closed"),
+            ("@row(1; 2 (x)", "@row(", "`@row(` isn't closed"),
+            ("@row(1; `2)", "`", "this code isn't closed on its line"),
+            ("@row($1; 2)", "$", "this `$` opens a formula that isn't closed on its line"),
+            ("@row(1; @cite(a; 2", "@cite(", "`@cite(` isn't closed"),
+        ] {
+            let (cells, errors) = wrong(&format!("@header(a; b)\n{open}\n@row(3; 4)"));
+            assert_eq!((cells.len(), &cells[2][..]), (3, &next[..]), "{open}");
+            assert_eq!(errors, [(at.to_owned(), message.to_owned())], "{open}");
+        }
+        // The last ends with its table.
+        let (t, errors) = read("@table()\n@header(a; b)\n@row(1; 2\n@end(table)");
+        assert_eq!((texts(&t)[1].as_slice(), errors.len()), (&["1".to_owned(), "2".into()][..], 1));
+        // One cut short doesn't say how wide the others are.
+        let (cells, errors) = wrong("@header(a; `b; c)\n@row(1; 2; 3)");
+        assert_eq!((&cells[1][..], errors.len()), (&["1".to_owned(), "2".into(), "3".into()][..], 1));
+        // Nor is what a table left open holds checked for its fit.
+        assert_eq!(read("@table(align=[left])\n@header(a; b)\n@row(1)").1.len(), 1);
+        // A `(` of the text is what may have taken the row's `)`, on
+        // whatever line it is.
+        let help = |row: &str| {
+            let a = crate::analyze(format!("@table()\n@header({row}\n@end(table)"));
+            a.diagnostics()[0].help.clone().unwrap()
+        };
+        assert_eq!(help("f(a\nb)"), closing_help(true));
+        assert_eq!(help("a\nb"), closing_help(false));
+        // One with something open but closed later isn't short of cells.
+        assert_eq!(wrong("@header(a; b)\n@row(`1; 2\n)").1.len(), 1);
+    }
+
+    #[test]
+    fn alignments_are_words_one_a_column() {
+        let errors = |align: &str| read(&format!("@table(align={align})\n@header(a; b; c)\n@end(table)")).1;
+        let one = |at: &str, message: &str| vec![(at.to_owned(), message.to_owned())];
+        assert_eq!(errors("[left, right]"), one("[left, right]", "`align` has 2 entries; the table has 3 columns"));
+        assert_eq!(errors("[left]"), one("[left]", "`align` has 1 entry; the table has 3 columns"));
+        assert_eq!(errors("[left, Right, center]"), one("Right", "an alignment is `left`, `center` or `right`"));
+        assert_eq!(
+            errors("[left, \"right\", center]"),
+            one("\"right\"", "an alignment is `left`, `center` or `right`")
+        );
+        assert_eq!(errors("left"), one("left", "`align` is a list"));
+        // The columns missing are left, those past the last are none.
+        let aligns = |align: &str| read(&format!("@table(align={align})\n@header(a; b)\n@end(table)")).0.aligns;
+        assert_eq!(aligns("[right]"), [Align::Right, Align::Left]);
+        assert_eq!(aligns("[right, no, right]"), [Align::Right, Align::Left]);
+        for (args, at, message) in [
+            ("width=\"5cm\"", "width=\"5cm\"", "a table has no `width`"),
+            ("caption=\"a\", caption=\"b\"", "caption=\"b\"", "`caption` is set twice"),
+            ("\"a\"", "\"a\"", "a table takes `key=value`"),
+        ] {
+            assert_eq!(read(&format!("@table({args})\n@header(a)\n@end(table)")).1, one(at, message));
+        }
+    }
+
+    /// As it is written, a letter at a time: none makes the parser fail, or
+    /// an analysis that isn't valid.
+    #[test]
+    fn a_table_half_written_is_read() {
+        let src = "@table(align=[left, right]) {#t}\n@header(a; `b`)\n@row(<; $x$\n)\n@row(^; é)\n@end(table)\n";
+        for (end, _) in src.char_indices() {
+            crate::analyze(&src[..end]).validate().unwrap_or_else(|e| panic!("{:?}: {e:?}", &src[..end]));
+        }
+        assert_eq!(read("@table()").0.grid, Grid::default());
+        assert_eq!(read("@table()\n@header(a; b)").1, [("@table".into(), "`@table(…)` isn't closed".into())]);
+    }
+
+    #[test]
+    fn a_small_text_is_no_huge_table() {
+        let rows = 20_000;
+        let src = format!("@table()\n@header({})\n{}@end(table)", ";".repeat(200_000), "@row()\n".repeat(rows));
+        let start = std::time::Instant::now();
+        let (t, wrong) = read(&src);
+        assert!(!wrong.is_empty() && t.grid.columns * rows <= MOST * src.len(), "{}", t.grid.columns);
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+        // One typed row by row is as wide as its header.
+        let src = format!("@table()\n@header({})\n{}@end(table)", "a; ".repeat(20), "@row()\n".repeat(100));
+        assert_eq!(read(&src).0.grid.columns, 21);
+    }
+
+    #[test]
+    fn random_rows_leave_the_next_as_it_is() {
+        const PARTS: [&str; 22] = [
+            "a", " ", ";", "\\;", "(", ")", "`", "$", "*", "**", "[", "](", "{red}", "{/}", "@cite(", "@ref(", "\"",
+            "\\", "\n", "<", "^", "é",
+        ];
+        let mut seed = 3_u64;
+        for _ in 0..20_000 {
+            let mut row = String::new();
+            for _ in 0..12 {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                row += PARTS[(seed >> 33) as usize % PARTS.len()];
+            }
+            let src = format!("@table()\n@header(a; b)\n@row({row}\n@row(3; 4)\n@end(table)");
+            let (t, _) = read(&src);
+            assert_eq!(texts(&t).last().unwrap(), &["3", "4"], "{row:?}");
+            assert_eq!((t.grid.headers, t.grid.rows.len()), (1, 3), "{row:?}");
+        }
+    }
+
+    #[test]
+    fn a_cells_text_has_no_spaces_around_it() {
+        let (t, _) = read("@table()\n@header(  a *b* ; $x$ ;\n c \n)\n@end(table)");
+        let content: Vec<Vec<&InlineKind>> =
+            t.grid.cells().map(|c| c.content.iter().map(|i: &Inline| &i.kind).collect()).collect();
+        assert!(matches!(&content[0][..], [InlineKind::Text(a), InlineKind::Emph(_)] if a == "a "), "{content:?}");
+        assert!(matches!(&content[1][..], [InlineKind::Math { .. }]), "{content:?}");
+        assert!(matches!(&content[2][..], [InlineKind::Text(c)] if c == "c"), "{content:?}");
+    }
 
     /// A grid of the cells in `text`, by line, and what is wrong with it.
-    fn grid(text: &str, headers: usize) -> (Vec<Vec<Cell>>, Vec<(String, String)>) {
+    fn grid(text: &str, headers: usize) -> (Grid, Vec<(String, String)>) {
         let mut start = 0;
-        let mut rows: Vec<Vec<Cell>> = Vec::new();
+        let mut rows: Vec<GridRow> = Vec::new();
         for line in text.lines() {
-            let mut row = Vec::new();
+            let mut cells = Vec::new();
             for word in line.split(' ') {
                 let span = start..start + word.len();
                 start = span.end + 1;
-                row.push(Cell { span, content: Vec::new(), place: CellPlace::ONE });
+                cells.push(Cell { extent: span.clone(), span, content: Vec::new(), place: CellPlace::ONE });
             }
-            rows.push(row);
+            rows.push(GridRow { span: 0..0, cells });
         }
-        let errors = merge(&mut rows, headers, text);
+        let mut errors = Vec::new();
+        merge(&mut rows, headers, text, &mut errors);
         let errors = errors.into_iter().map(|d| (format!("{:?}", d.span), d.message)).collect();
-        (rows, errors)
+        (Grid { columns: rows[0].cells.len(), headers, rows, omitted: Vec::new() }, errors)
     }
 
     /// Each cell as its size, or as the place of the one it joined.
-    fn places(rows: &[Vec<Cell>]) -> String {
+    fn places(grid: &Grid) -> String {
         let place = |c: &Cell| match c.place {
             CellPlace::Own { columns, rows } => format!("{columns}x{rows}"),
             CellPlace::Joined { row, column } => format!("{row},{column}"),
         };
-        rows.iter().map(|r| r.iter().map(place).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n")
-    }
-
-    fn holds(rows: &[Vec<Cell>], headers: usize) -> bool {
-        let rows: Vec<&[Cell]> = rows.iter().map(Vec::as_slice).collect();
-        merges_hold(&rows, rows[0].len(), headers)
+        grid.rows.iter().map(|r| r.cells.iter().map(place).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n")
     }
 
     #[test]
@@ -177,8 +673,8 @@ mod tests {
             let (rows, errors) = grid(text, headers);
             let errors: Vec<_> = errors.iter().map(|(s, m)| (s.as_str(), m.as_str())).collect();
             assert_eq!(errors, want, "{text}");
-            assert!(rows.iter().flatten().all(|c| c.place == CellPlace::ONE), "{text}: {}", places(&rows));
-            assert!(holds(&rows, headers));
+            assert!(rows.cells().all(|c| c.place == CellPlace::ONE), "{text}: {}", places(&rows));
+            assert!(rows.check());
         }
         // What isn't merged with it is.
         assert_eq!(places(&grid("a < b\n^ c ^", 0).0), "1x1 1x1 1x2\n1x1 1x1 0,2");
@@ -200,7 +696,7 @@ mod tests {
             let text = (0..rows).map(|_| row(&mut pick)).collect::<Vec<_>>().join("\n");
             let headers = pick(rows + 1) as usize;
             let (grid, errors) = grid(&text, headers);
-            assert!(holds(&grid, headers), "{text}\n{}", places(&grid));
+            assert!(grid.check(), "{text}\n{}", places(&grid));
             merged += usize::from(errors.is_empty() && text.contains(['<', '^']));
         }
         assert!(merged > 500, "{merged}");
@@ -209,7 +705,7 @@ mod tests {
     #[test]
     fn a_grid_whose_merges_dont_hold_is_refused() {
         let (rows, _) = grid("a < b\n^ < c\nd e f", 0);
-        assert!(holds(&rows, 0));
+        assert!(rows.check());
         let own = |columns, rows| CellPlace::Own { columns, rows };
         for (r, c, place) in [
             (0, 0, own(0, 1)),
@@ -225,9 +721,11 @@ mod tests {
             (2, 2, CellPlace::Joined { row: 9, column: 9 }),
         ] {
             let mut bad = rows.clone();
-            bad[r][c].place = place;
-            assert!(!holds(&bad, 0), "{r},{c}: {place:?}");
+            bad.rows[r].cells[c].place = place;
+            assert!(!bad.check(), "{r},{c}: {place:?}");
         }
-        assert!(!holds(&rows, 1), "over the header's end");
+        assert!(!Grid { headers: 1, ..rows.clone() }.check(), "over the header's end");
+        assert!(!Grid { headers: 4, ..rows.clone() }.check() && !Grid { columns: 2, ..rows.clone() }.check());
+        assert!(!Grid { columns: 1, ..Grid::default() }.check() && !Grid { columns: 0, ..rows }.check());
     }
 }

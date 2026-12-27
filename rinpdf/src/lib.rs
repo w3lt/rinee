@@ -128,7 +128,7 @@ mod tests {
             aligns: vec![Align::Left, Align::Right],
             headers: 1,
             rows: vec![vec![cell(text("a")), cell(text("b"))], vec![cell(text("1")), cell(vec![])]],
-            caption: Some(text("Table 1: Caption")),
+            caption: text("Table 1: Caption"),
         };
         let blocks = vec![
             Block::Heading { level: 1, content: text("Head") },

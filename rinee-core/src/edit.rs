@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use crate::session::{Change, Edit, EditKind, Intent, Replace, Selection, State};
 use rinc::Color;
-use rinc::ast::{Align, Block, BlockKind, Cell, Document, Inline, InlineKind, each_block};
+use rinc::ast::{Block, BlockKind, Document, Inline, InlineKind, each_block};
 
 /// The text and selection an operation works on, before it returns its
 /// edit: its own, never published.
@@ -25,11 +25,6 @@ impl Scratch {
     /// `st`'s text and selection.
     pub(crate) fn new(st: &State) -> Scratch {
         Scratch { text: st.text().to_owned(), sel: st.selection(), made: Vec::new() }
-    }
-
-    /// `text`, the caret at its start.
-    pub(crate) fn of(text: String) -> Scratch {
-        Scratch { text, sel: Selection::default(), made: Vec::new() }
     }
 
     pub(crate) fn text(&self) -> &str {
@@ -181,10 +176,8 @@ pub fn newline(st: &State, soft: bool) -> Edit {
     let in_front_matter = doc.front_matter.as_ref().is_some_and(|f| f.span.start < caret && caret < f.span.end);
 
     let indent: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
-    if !in_front_matter && ctx == Some(Ctx::Table) {
-        return table_newline(buf, st, ls, &indent, soft);
-    }
-    let insert = if in_front_matter || matches!(ctx, Some(Ctx::Code | Ctx::Math)) {
+    // A table's cells hold no line break: a `\` in one is text.
+    let insert = if in_front_matter || matches!(ctx, Some(Ctx::Code | Ctx::Math | Ctx::Table)) {
         format!("\n{indent}")
     } else if let Some(item) = list_line(line) {
         if !soft && line[item.content..].trim().is_empty() && caret >= ls + item.content {
@@ -225,52 +218,13 @@ pub fn newline(st: &State, soft: bool) -> Edit {
     buf.edit(st)
 }
 
-/// Enter or Shift+Enter in a table, on the line at `ls`, indented by
-/// `indent`.
-fn table_newline(mut buf: Scratch, st: &State, ls: usize, indent: &str, soft: bool) -> Edit {
-    let sel = buf.selection();
-    let caret = sel.range().start;
-    let src = buf.text();
-    let line = &src[ls..line_end(src, caret)];
-    // The table the caret is in: where it starts, and how many columns.
-    let mut table = None;
-    each_block(&st.analysis().document().blocks, &mut |b| {
-        if let BlockKind::Table(t) = &b.kind
-            && b.span.start <= caret
-            && caret <= b.span.end
-        {
-            table = Some((b.span.start, t.aligns.len()));
-        }
-    });
-    let Some((start, cols)) = table.filter(|_| line.trim().starts_with('|')) else {
-        buf.replace(sel.range(), &format!("\n{indent}"), EditKind::Other);
-        return buf.edit(st);
-    };
-    // A cell can't hold a line break, so Shift+Enter in a row does
-    // nothing.
-    if soft {
-        return buf.edit(st);
-    }
-    // Enter anywhere in a row adds a row below it rather than splitting
-    // it; on the header, below the delimiter row.
-    let row = format!("\n{indent}|{}", "  |".repeat(cols));
-    let end =
-        if line_start(src, start) == ls { line_end(src, line_end(src, caret) + 1) } else { ls + line.trim_end().len() };
-    let caret_at = end + indent.len() + 3;
-    buf.replace_with_selection(end..end, &row, Selection::caret(caret_at), EditKind::Other);
-    buf.edit(st)
-}
-
-/// Tab (`outdent == false`) or Shift+Tab: in a table, to the next or
-/// previous cell; in a code block, indents or outdents the selected lines.
+/// Tab (`outdent == false`) or Shift+Tab: in a code block, indents or
+/// outdents the selected lines.
 /// `None` where Tab has no meaning (blocks don't nest), so the caller can
 /// leave the key alone.
 pub fn indent(st: &State, outdent: bool) -> Option<Edit> {
     let mut buf = Scratch::new(st);
     let doc = st.analysis().document();
-    if table_tab(&mut buf, doc, outdent) {
-        return Some(buf.edit(st));
-    }
     let sel = buf.selection();
     let range = sel.range();
     if context(&doc.blocks, range.start) != Some(Ctx::Code) {
@@ -670,25 +624,21 @@ pub fn move_lines(st: &State, up: bool) -> Option<Edit> {
     let last = if r.end > r.start && src[..r.end].ends_with('\n') { r.end - 1 } else { r.end };
     let end = src[last..].find('\n').map_or(src.len(), |i| last + i);
     let lines = src[start..end].to_owned();
-    let (range, text, shift, other) = if up {
+    let (range, text, shift) = if up {
         if start == 0 {
             return None;
         }
         let above = src[..start - 1].rfind('\n').map_or(0, |i| i + 1);
         let prev = &src[above..start - 1];
-        (above..end, format!("{lines}\n{prev}"), -((start - above) as isize), prev)
+        (above..end, format!("{lines}\n{prev}"), -((start - above) as isize))
     } else {
         if end == src.len() {
             return None;
         }
         let below = src[end + 1..].find('\n').map_or(src.len(), |i| end + 1 + i);
         let next = &src[end + 1..below];
-        (start..below, format!("{next}\n{lines}"), (below - end) as isize, next)
+        (start..below, format!("{next}\n{lines}"), (below - end) as isize)
     };
-    // A table's header stays above its `|---|` line.
-    if is_delimiter_row(other) || lines.lines().any(is_delimiter_row) {
-        return None;
-    }
     // A selection ending at the next line's start keeps ending at the start
     // of the line after the moved ones (that line itself doesn't move).
     let len = src.len();
@@ -804,17 +754,6 @@ pub fn move_section_to(st: &State, from: usize, to: usize) -> Option<Edit> {
     out.push_str(&"\n".repeat(newlines(src)));
     buf.replace_with_selection(0..src.len(), &out, Selection::caret(caret), EditKind::Other);
     Some(buf.placed(st))
-}
-
-/// Whether `line` is a table's `| --- | :-: |` line.
-fn is_delimiter_row(line: &str) -> bool {
-    let t = line.trim();
-    t.contains('|')
-        && t.contains('-')
-        && t.split('|').all(|c| {
-            let c = c.trim();
-            c.chars().all(|ch| matches!(ch, '-' | ':')) && (c.is_empty() || c.contains('-'))
-        })
 }
 
 fn parentheses_pair_up(s: &str) -> bool {
@@ -1074,7 +1013,7 @@ fn context(blocks: &[Block], caret: usize) -> Option<Ctx> {
         return match &b.kind {
             BlockKind::CodeBlock { .. } if caret > b.span.start => Some(Ctx::Code),
             BlockKind::MathBlock { .. } if caret > b.span.start => Some(Ctx::Math),
-            BlockKind::Table(_) => Some(Ctx::Table),
+            BlockKind::Table(_) if caret > b.span.start => Some(Ctx::Table),
             BlockKind::Quote(inner) => context(inner, caret).or(Some(Ctx::Continuation)),
             BlockKind::Container { blocks, .. } | BlockKind::FootnoteDef { blocks, .. } => context(blocks, caret),
             BlockKind::List(l) => l
@@ -1169,42 +1108,6 @@ fn quote_prefix(line: &str) -> Option<(String, usize)> {
     Some(("> ".to_owned(), 1 + usize::from(rest.starts_with(' '))))
 }
 
-/// Tab in a table: selects the next cell's text (the previous one with
-/// `back`); past the last cell, adds a row. False outside tables.
-fn table_tab(buf: &mut Scratch, doc: &Document, back: bool) -> bool {
-    let caret = buf.selection().head;
-    let Some(t) = doc.blocks.iter().find_map(|b| match &b.kind {
-        BlockKind::Table(t) if b.span.start <= caret && caret <= b.span.end => Some(t),
-        _ => None,
-    }) else {
-        return false;
-    };
-    let cells: Vec<&Cell> = t.header.iter().chain(t.rows.iter().flatten()).collect();
-    // The cell the caret is in: the last one starting at or before it.
-    let current = cells.iter().rposition(|c| c.span.start <= caret).unwrap_or(0);
-    let target = if back { current.checked_sub(1) } else { Some(current + 1) };
-    match target.map(|i| cells.get(i)) {
-        Some(Some(c)) if c.span.is_empty() => {
-            // An empty cell: one space after its opening pipe.
-            let src = buf.text().as_bytes();
-            let p = c.span.start;
-            let spaces = src[..p].iter().rev().take_while(|&&b| b == b' ').count();
-            buf.set_selection(Selection::caret(p - spaces.saturating_sub(1)));
-        }
-        Some(Some(c)) => buf.set_selection(Selection::new(c.span.start, c.span.end)),
-        // Past the last cell: a new row.
-        Some(None) => {
-            let src = buf.text();
-            let end = line_end(src, cells[cells.len() - 1].span.end);
-            let row = format!("\n| {} |", vec![""; t.aligns.len()].join(" | "));
-            buf.replace_with_selection(end..end, &row, Selection::caret(end + 3), EditKind::Other);
-        }
-        // Before the first cell: stay.
-        None => {}
-    }
-    true
-}
-
 /// Starts the document with front matter (title, author and `date`) and
 /// puts the caret at the title. When it has front matter already, selects
 /// its title value instead (or the end of its first line without one).
@@ -1274,10 +1177,8 @@ pub(crate) fn each_inlines<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a [Inlin
                 items.iter().flat_map(rinc::ast::DefItem::parts).for_each(|bs| each_inlines(bs, f))
             }
             BlockKind::Table(t) => {
-                t.header.iter().chain(t.rows.iter().flatten()).for_each(|c| f(&c.content));
-                if let Some(c) = &t.caption {
-                    f(c);
-                }
+                f(t.caption_inlines());
+                t.grid.cells().for_each(|c| f(&c.content));
             }
             _ => {}
         }
@@ -1540,265 +1441,6 @@ pub fn insert_footnote(st: &State) -> Edit {
     buf.edit(st)
 }
 
-/// Lines up the columns of the table holding the caret, as one undo step.
-/// False when the caret is in no table, or the table has more cells in a
-/// row than columns (formatting would drop them).
-pub fn format_table(st: &State) -> Option<Edit> {
-    let mut buf = Scratch::new(st);
-    format_table_on(&mut buf, st.analysis().document()).then(|| buf.edit(st))
-}
-
-/// Lines up the table at `buf`'s caret, `doc` being `buf`'s text analyzed.
-fn format_table_on(buf: &mut Scratch, doc: &Document) -> bool {
-    let src = buf.text();
-    let caret = buf.selection().head;
-    let Some((span, t)) = doc.blocks.iter().find_map(|b| match &b.kind {
-        BlockKind::Table(t) if b.span.start <= caret && caret <= b.span.end => Some((b.span.clone(), t)),
-        _ => None,
-    }) else {
-        return false;
-    };
-    let lines: Vec<&str> = src[span.clone()].split('\n').collect();
-    let n = 2 + t.rows.len();
-    let rows: Vec<&Vec<Cell>> = std::iter::once(&t.header).chain(&t.rows).collect();
-    // A row with text after its last column has cells the table drops.
-    let line_end = |i: usize| span.start + lines[..=i].iter().map(|l| l.len() + 1).sum::<usize>() - 1;
-    for (r, row) in rows.iter().enumerate() {
-        let i = if r == 0 { 0 } else { r + 1 };
-        let last = row.iter().rfind(|c| !c.span.is_empty()).map_or(0, |c| c.span.end);
-        if last > 0 && !src[last..line_end(i)].chars().all(|c| c == '|' || c.is_whitespace()) {
-            return false;
-        }
-    }
-    let text = |c: &Cell| &src[c.span.clone()];
-    let width = |s: &str| s.chars().count();
-    let widths: Vec<usize> =
-        (0..t.aligns.len()).map(|c| rows.iter().map(|r| width(text(&r[c]))).max().unwrap_or(0).max(3)).collect();
-    let pad = |s: &str, w: usize, align: Align| {
-        let gap = w - width(s);
-        let (l, r) = match align {
-            Align::Right => (gap, 0),
-            Align::Center => (gap / 2, gap - gap / 2),
-            _ => (0, gap),
-        };
-        format!("{}{s}{}", " ".repeat(l), " ".repeat(r))
-    };
-    // Where each cell's text lands, to keep the caret in its cell.
-    let mut out = String::new();
-    let mut moved: Option<usize> = None;
-    for (r, row) in rows.iter().enumerate() {
-        out.push_str("| ");
-        for (c, cell) in row.iter().enumerate() {
-            if c > 0 {
-                out.push_str(" | ");
-            }
-            let padded = pad(text(cell), widths[c], t.aligns[c]);
-            let lead = padded.len() - padded.trim_start().len();
-            if moved.is_none() && cell.span.start <= caret && caret <= cell.span.end && !cell.span.is_empty() {
-                moved = Some(span.start + out.len() + lead + (caret - cell.span.start));
-            }
-            out.push_str(&padded);
-        }
-        out.push_str(" |\n");
-        // Under the header, even with no rows below it.
-        if r == 0 {
-            let delims: Vec<String> = t.aligns.iter().zip(&widths).map(|(a, &w)| delimiter(*a, w)).collect();
-            out.push_str(&format!("| {} |\n", delims.join(" | ")));
-        }
-    }
-    out.pop();
-    let end = line_end(n - 1);
-    if src[span.start..end] == out {
-        return true;
-    }
-    // Outside a cell (on a `|`), the same offset into the table, never
-    // inside a letter the new spacing moved under it.
-    let caret = moved.unwrap_or_else(|| {
-        let mut at = (caret - span.start).min(out.len());
-        while !out.is_char_boundary(at) {
-            at -= 1;
-        }
-        span.start + at
-    });
-    buf.replace_with_selection(span.start..end, &out, Selection::caret(caret), EditKind::Other);
-    true
-}
-
-/// A table as cell texts: the row and column holding the caret, the
-/// table's rows (header first) and the column alignments.
-struct TableText {
-    span: Range<usize>,
-    /// Where the header, delimiter and body lines end (the caption is not
-    /// included).
-    end: usize,
-    row: usize,
-    col: usize,
-    rows: Vec<Vec<String>>,
-    aligns: Vec<Align>,
-}
-
-fn table_text(buf: &Scratch, doc: &Document) -> Option<TableText> {
-    let src = buf.text();
-    let caret = buf.selection().head;
-    let (span, t) = doc.blocks.iter().find_map(|b| match &b.kind {
-        BlockKind::Table(t) if b.span.start <= caret && caret <= b.span.end => Some((b.span.clone(), t)),
-        _ => None,
-    })?;
-    let lines = 2 + t.rows.len();
-    let end = span.start + src[span.clone()].split('\n').take(lines).map(|l| l.len() + 1).sum::<usize>() - 1;
-    let line = src[span.start..caret.min(end)].matches('\n').count();
-    let row = line.saturating_sub(1);
-    let cells = if row == 0 { &t.header } else { &t.rows[row - 1] };
-    let col = if line == 1 { 0 } else { cells.iter().rposition(|c| c.span.start <= caret).unwrap_or(0) };
-    let rows = std::iter::once(&t.header)
-        .chain(&t.rows)
-        .map(|r| r.iter().map(|c| src[c.span.clone()].to_owned()).collect())
-        .collect();
-    Some(TableText { end, row, col: col.min(t.aligns.len() - 1), rows, aligns: t.aligns.clone(), span })
-}
-
-/// Writes `t` back, lined up, with the caret at the start of cell
-/// (`row`, `col`), as one edit to undo.
-fn write_table(buf: &mut Scratch, t: &TableText, row: usize, col: usize) {
-    let mut out = String::new();
-    for (r, cells) in t.rows.iter().enumerate() {
-        out.push_str(&format!("| {} |\n", cells.join(" | ")));
-        // Under the header, even with no rows below it.
-        if r == 0 {
-            let d: Vec<String> = t.aligns.iter().map(|a| delimiter(*a, 3)).collect();
-            out.push_str(&format!("| {} |\n", d.join(" | ")));
-        }
-    }
-    out.pop();
-    // Line it up in a scratch copy, then apply the result once.
-    let start = t.span.start;
-    let mut tmp = Scratch::of(buf.text().to_owned());
-    tmp.replace_with_selection(start..t.end, &out, Selection::caret(start), EditKind::Other);
-    let scratch = rinc::analyze(tmp.text());
-    format_table_on(&mut tmp, scratch.document());
-    let src = tmp.text();
-    let end = src.len() - (buf.text().len() - t.end);
-    // Formatted cells start two characters after their opening `|`.
-    let line = if row == 0 { 0 } else { row + 1 };
-    let line_start = start + src[start..].split('\n').take(line).map(|l| l.len() + 1).sum::<usize>();
-    let line_text = &src[line_start..line_start + src[line_start..].find('\n').unwrap_or(src.len() - line_start)];
-    let pipe =
-        line_text.match_indices('|').filter(|(i, _)| !line_text[..*i].ends_with('\\')).nth(col).map_or(0, |(i, _)| i);
-    // Past the `|` and its space; never inside a letter, should the cell
-    // not have come out lined up.
-    let mut caret = (line_start + pipe + 2).min(line_start + line_text.len());
-    while !src.is_char_boundary(caret) {
-        caret -= 1;
-    }
-    let table = src[start..end].to_owned();
-    buf.replace_with_selection(start..t.end, &table, Selection::caret(caret), EditKind::Other);
-}
-
-/// Adds an empty column beside the caret's (`before` it or after), with
-/// the caret in it. False outside a table.
-pub fn insert_column(st: &State, before: bool) -> Option<Edit> {
-    let mut buf = Scratch::new(st);
-    let doc = st.analysis().document();
-    let mut t = table_text(&buf, doc)?;
-    let at = if before { t.col } else { t.col + 1 };
-    for row in &mut t.rows {
-        row.resize(t.aligns.len(), String::new());
-        // Inside a merged span (`<` joins the cell on its left) the new
-        // cell joins it too.
-        let inside = at > 0 && row.get(at).is_some_and(|c| c.trim() == "<");
-        row.insert(at, if inside { "<".to_owned() } else { String::new() });
-    }
-    t.aligns.insert(at, Align::Left);
-    let row = t.row;
-    write_table(&mut buf, &t, row, at);
-    Some(buf.edit(st))
-}
-
-/// Removes the caret's column, unless it is the only one.
-pub fn delete_column(st: &State) -> Option<Edit> {
-    let mut buf = Scratch::new(st);
-    let doc = st.analysis().document();
-    let mut t = table_text(&buf, doc)?;
-    if t.aligns.len() < 2 {
-        return None;
-    }
-    for row in &mut t.rows {
-        row.resize(t.aligns.len(), String::new());
-        let gone = row.remove(t.col);
-        // A span started by the removed cell now starts at its next cell.
-        if gone.trim() != "<"
-            && let Some(next) = row.get_mut(t.col)
-            && next.trim() == "<"
-        {
-            *next = gone;
-        }
-    }
-    t.aligns.remove(t.col);
-    let (row, col) = (t.row, t.col.min(t.aligns.len() - 1));
-    write_table(&mut buf, &t, row, col);
-    Some(buf.edit(st))
-}
-
-/// Aligns the caret's column as `align`, or, when it is aligned so
-/// already, takes the alignment off. Left is how a column aligns unless
-/// told otherwise, so aligning one left takes its alignment off.
-pub fn align_column(st: &State, align: Align) -> Option<Edit> {
-    let mut buf = Scratch::new(st);
-    let doc = st.analysis().document();
-    let mut t = table_text(&buf, doc)?;
-    let a = &mut t.aligns[t.col];
-    *a = if *a == align { Align::Left } else { align };
-    let (row, col) = (t.row, t.col);
-    write_table(&mut buf, &t, row, col);
-    Some(buf.edit(st))
-}
-
-/// Adds an empty row above or below the caret's, with the caret in it;
-/// nothing goes above the header.
-pub fn insert_row(st: &State, above: bool) -> Option<Edit> {
-    let mut buf = Scratch::new(st);
-    let doc = st.analysis().document();
-    let mut t = table_text(&buf, doc)?;
-    if above && t.row == 0 {
-        return None;
-    }
-    let at = if above { t.row } else { t.row + 1 };
-    t.rows.insert(at, vec![String::new(); t.aligns.len()]);
-    let col = t.col;
-    write_table(&mut buf, &t, at, col);
-    Some(buf.edit(st))
-}
-
-/// Removes the caret's body row; the header row stays.
-pub fn delete_row(st: &State) -> Option<Edit> {
-    let mut buf = Scratch::new(st);
-    let doc = st.analysis().document();
-    let mut t = table_text(&buf, doc)?;
-    if t.row == 0 || t.rows.len() < 2 {
-        return None;
-    }
-    let gone = t.rows.remove(t.row);
-    // Cells joining the removed row from below (`^`) take its text.
-    if let Some(next) = t.rows.get_mut(t.row) {
-        for (cell, text) in next.iter_mut().zip(gone) {
-            if cell.trim() == "^" && text.trim() != "^" {
-                *cell = text;
-            }
-        }
-    }
-    let (row, col) = (t.row.min(t.rows.len() - 1), t.col);
-    write_table(&mut buf, &t, row, col);
-    Some(buf.edit(st))
-}
-
-fn delimiter(align: Align, w: usize) -> String {
-    match align {
-        Align::Right => format!("{}:", "-".repeat(w - 1)),
-        Align::Center => format!(":{}:", "-".repeat(w - 2)),
-        Align::Left => "-".repeat(w),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1905,71 +1547,6 @@ mod tests {
     }
 
     #[test]
-    fn table_columns_and_rows_are_added_and_removed() {
-        let t = "| Tool | Time |\n|------|-----:|\n| Ours | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}";
-        let at = |needle: &str| t.replacen(needle, &format!("{needle}‸"), 1);
-        assert_eq!(
-            run(&at("| Ours"), |b| assert!(b.op(|st| insert_column(st, false)))),
-            "| Tool  |     | Time |\n| ----- | --- | ---: |\n| Ours  | |    | 1.2s |\n| Other |     | 2.8s |\n: Speed {#tbl-s}"
-        );
-        assert_eq!(
-            run(&at("| Tim"), |b| assert!(b.op(|st| insert_column(st, true)))),
-            "| Tool  | |    | Time |\n| ----- | --- | ---: |\n| Ours  |     | 1.2s |\n| Other |     | 2.8s |\n: Speed {#tbl-s}"
-        );
-        assert_eq!(
-            run(&at("| Tim"), |b| assert!(b.op(|st| align_column(st, Align::Center)))),
-            "| Tool  | |Time |\n| ----- | :--: |\n| Ours  | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}"
-        );
-        assert!(
-            run(&at("| Ours"), |b| assert!(b.op(|st| align_column(st, Align::Left))))
-                .starts_with("| Tool  | Time |\n| ----- | ---: |")
-        );
-        assert_eq!(run("not a ‸table", |b| assert!(!b.op(|st| align_column(st, Align::Right)))), "not a |table");
-        assert_eq!(
-            run(&at("| Ours"), |b| assert!(b.op(delete_column))),
-            "| Time |\n| ---: |\n| |1.2s |\n| 2.8s |\n: Speed {#tbl-s}"
-        );
-        assert_eq!(
-            run(&at("| Ours"), |b| assert!(b.op(delete_row))),
-            "| Tool  | Time |\n| ----- | ---: |\n| |Other | 2.8s |\n: Speed {#tbl-s}"
-        );
-        // One undo restores the table.
-        let mut buf = Ed::new(at("| Ours").replace('‸', ""));
-        buf.set_selection(Selection::caret(t.find("| Ours").unwrap() + 6));
-        assert!(buf.op(|st| insert_column(st, false)));
-        buf.undo();
-        assert_eq!(buf.text(), t);
-        assert_eq!(
-            run(&at("| Ours"), |b| assert!(b.op(|st| insert_row(st, true)))),
-            "| Tool  | Time |\n| ----- | ---: |\n| |      |      |\n| Ours  | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}"
-        );
-        assert_eq!(
-            run(&at("| Tool"), |b| assert!(b.op(|st| insert_row(st, false)))),
-            "| Tool  | Time |\n| ----- | ---: |\n| |      |      |\n| Ours  | 1.2s |\n| Other | 2.8s |\n: Speed {#tbl-s}"
-        );
-        assert_eq!(run(&at("| Tool"), |b| assert!(!b.op(|st| insert_row(st, true)))), at("| Tool").replace('‸', "|"));
-        // A table of only a header keeps its `|---|` line (once dropped, the
-        // table turning into text).
-        assert_eq!(
-            run("| a‸ | b |\n|---|---|", |b| assert!(b.op(|st| insert_column(st, false)))),
-            "| a   | |    | b   |\n| --- | --- | --- |"
-        );
-        // Merged cells keep spanning what they spanned.
-        let merged = "| a | < | c |\n|---|---|---|\n| 1‸ | 2 | 3 |";
-        assert!(run(merged, |b| assert!(b.op(|st| insert_column(st, false)))).starts_with("| a   | <   | <   | c   |"));
-        let m = run(&merged.replace("1‸", "1").replacen("| a ", "| a‸ ", 1), |b| assert!(b.op(delete_column)));
-        assert!(m.starts_with("| |a   | c   |"), "{m}");
-        let down = "| h | i |\n|---|---|\n| x‸ | y |\n| ^ | z |";
-        let m = run(down, |b| assert!(b.op(delete_row)));
-        assert!(m.ends_with("| |x   | z   |"), "{m}");
-        // The header row stays; so does a lone column.
-        assert_eq!(run(&at("| Tool"), |b| assert!(!b.op(delete_row))), at("| Tool").replace('‸', "|"));
-        let one = "| a‸ |\n|---|\n| 1 |";
-        assert_eq!(run(one, |b| assert!(!b.op(delete_column))), one.replace('‸', "|"));
-        assert_eq!(run("text‸", |b| assert!(!b.op(|st| insert_column(st, false)))), "text|");
-    }
-
-    #[test]
     fn sections_move_past_their_siblings() {
         let doc = "# A\n\na\n\n## A1\n\nx\n\n# B‸\n\nb\n\n# C\n\nc";
         let up = |t: &str| run(t, |b| assert!(b.op(|st| move_section(st, true))));
@@ -2029,7 +1606,7 @@ mod tests {
         let down = |t: &str| run(t, |b| assert!(b.op(|st| move_lines(st, false))));
         assert_eq!(up("- a\n- b‸b\n- c"), "- b|b\n- a\n- c");
         assert_eq!(down("- a‸\n- b\n- c"), "- b\n- a|\n- c");
-        assert_eq!(down("| x |\n|‸ 1 |\n| 2 |"), "| x |\n| 2 |\n|| 1 |");
+        assert_eq!(down("@row(‸1)\n@row(2)"), "@row(2)\n@row(|1)");
         // A selection moves whole, and stays selected.
         let mut buf = Ed::new("one\ntwo\nthree\nfour".to_owned());
         buf.set_selection(Selection::new(5, 10));
@@ -2047,13 +1624,6 @@ mod tests {
             assert!(buf.op(|st| move_lines(st, up)));
             assert_eq!((buf.text(), buf.selection().range()), (moved, sel), "{text:?}");
         }
-        // Table headers stay put; body rows move among themselves.
-        let table = "| h |\n|---|\n| 1 |\n| 2 |";
-        assert_eq!(run("| h‸ |\n|---|\n| 1 |", |b| assert!(!b.op(|st| move_lines(st, false)))), "| h| |\n|---|\n| 1 |");
-        assert_eq!(run("| h |\n|:-:|\n| 1‸ |", |b| assert!(!b.op(|st| move_lines(st, true)))), "| h |\n|:-:|\n| 1| |");
-        assert_eq!(run("| h |\n|-‸--|\n| 1 |", |b| assert!(!b.op(|st| move_lines(st, false)))), "| h |\n|-|--|\n| 1 |");
-        assert_eq!(down(&table.replace("| 1 |", "| 1‸ |")), "| h |\n|---|\n| 2 |\n| 1| |");
-        // A rule is not a table line.
         assert_eq!(up("a\n---\nb‸"), "a\nb|\n---");
         // Nothing above the first line or below the last.
         assert_eq!(run("a‸\nb", |b| assert!(!b.op(|st| move_lines(st, true)))), "a|\nb");
@@ -2440,37 +2010,11 @@ x
     }
 
     #[test]
-    fn shift_enter_in_a_table_cell_does_nothing() {
+    fn enter_in_a_table_starts_a_line() {
+        let table = "@table()\n@header(a; b)|\n@row(1; 2)\n@end(table)";
+        assert_eq!(enter(table), "@table()\n@header(a; b)\n|\n@row(1; 2)\n@end(table)");
         let soft = |t: &str| run(t, |b| b.op(|st| newline(st, true)));
-        assert_eq!(soft("| a | b |\n|---|---|\n| one‸ two | |"), "| a | b |\n|---|---|\n| one| two | |");
-    }
-
-    #[test]
-    fn enter_in_table_adds_a_row() {
-        assert_eq!(enter("| a | b |\n|---|---|\n| 1 | 2 |‸"), "| a | b |\n|---|---|\n| 1 | 2 |\n| | |  |");
-        // On the header: below the delimiter row.
-        assert_eq!(enter("| a‸ | b |\n|---|---|\n| 1 | 2 |"), "| a | b |\n|---|---|\n| | |  |\n| 1 | 2 |");
-        assert_eq!(enter("| a | b |‸\n|---|--:|"), "| a | b |\n|---|--:|\n| | |  |");
-        // Mid-row: the row stays whole.
-        assert_eq!(
-            enter("| a | b |\n|---|---|\n| 1‸ | 2 |\n| 3 | 4 |"),
-            "| a | b |\n|---|---|\n| 1 | 2 |\n| | |  |\n| 3 | 4 |"
-        );
-    }
-
-    /// The row added is as wide as the table, whatever pipes its cells
-    /// hold: an escaped one, or one in code.
-    #[test]
-    fn enter_in_table_adds_a_row_as_wide_as_the_table() {
-        assert_eq!(enter("| a | b |\n|---|---|\n| x\\|y | 2 |‸"), "| a | b |\n|---|---|\n| x\\|y | 2 |\n| | |  |");
-        assert_eq!(enter("| a | b |\n|---|---|\n| `x|y` | 2 |‸"), "| a | b |\n|---|---|\n| `x|y` | 2 |\n| | |  |");
-    }
-
-    /// Only Enter on the header goes past the delimiter row: a body row
-    /// of dashes is a row like any other.
-    #[test]
-    fn enter_in_table_goes_past_only_the_delimiter_row() {
-        assert_eq!(enter("| H |\n|---|\n| a‸ |\n| - |\n| b |"), "| H |\n|---|\n| a |\n| | |\n| - |\n| b |");
+        assert_eq!(soft("@table()\n  @header(a|; b)\n@end(table)"), "@table()\n  @header(a\n  |; b)\n@end(table)");
     }
 
     #[test]
@@ -2705,27 +2249,6 @@ x
     }
 
     #[test]
-    fn tab_walks_table_cells() {
-        let tab = |b: &mut Ed| assert!(b.op(|st| indent(st, false)));
-        let back = |b: &mut Ed| assert!(b.op(|st| indent(st, true)));
-        let t = "| a‸ | bb |\n|---|---|\n| 1 |  |";
-        assert_eq!(run(t, tab), "| a | [bb] |\n|---|---|\n| 1 |  |");
-        assert_eq!(run("| a | b‸b |\n|---|---|\n| 1 |  |", tab), "| a | bb |\n|---|---|\n| [1] |  |");
-        assert_eq!(run("| a | bb |\n|---|---|\n| 1‸ |  |", tab), "| a | bb |\n|---|---|\n| 1 | | |");
-        assert_eq!(run("| a | bb |\n|---|---|\n| 1 | b‸ |", back), "| a | bb |\n|---|---|\n| [1] | b |");
-        assert_eq!(run("| a‸ | b |\n|---|---|", back), "| a| | b |\n|---|---|");
-    }
-
-    #[test]
-    fn tab_past_the_last_cell_adds_a_row() {
-        let tab = |b: &mut Ed| assert!(b.op(|st| indent(st, false)));
-        assert_eq!(
-            run("| a | b |\n|---|---|\n| 1 | 2‸ |\n: Cap", tab),
-            "| a | b |\n|---|---|\n| 1 | 2 |\n| | |  |\n: Cap"
-        );
-    }
-
-    #[test]
     fn pasting_a_url_over_text_links_it() {
         let paste_url = |b: &mut Ed| b.op(|st| paste(st, " https://example.com/a?b=1\n"));
         assert_eq!(run("See [the report] now", paste_url), "See [the report](https://example.com/a?b=1)| now");
@@ -2797,58 +2320,6 @@ x
         buf.set_selection(Selection::caret(5));
         buf.op(|st| insert_block_selecting(st, "@math()\nx\n@end(math)", 8..9));
         assert_eq!(show(&buf), "Intro|\n\n@math()\n[x]\n@end(math)");
-    }
-
-    fn format(src: &str, caret: usize) -> (bool, String, usize) {
-        let mut buf = Ed::new(src);
-        buf.set_selection(Selection::caret(caret));
-        let ok = buf.op(format_table);
-        (ok, buf.text().to_owned(), buf.selection().head)
-    }
-
-    #[test]
-    fn formats_tables() {
-        let src = "Intro\n\n|Tool|Time|Note|\n|-|-:|:-:|\n|Ours|1.2s|fast|\n|Theirs|10s||\n: Speed {#tbl}\n\nAfter";
-        let caret = src.find("Theirs").unwrap() + 2;
-        let (ok, text, at) = format(src, caret);
-        assert!(ok);
-        assert_eq!(
-            text,
-            "Intro\n\n| Tool   | Time | Note |\n| ------ | ---: | :--: |\n| Ours   | 1.2s | fast |\n| Theirs |  10s |      |\n: Speed {#tbl}\n\nAfter"
-        );
-        assert_eq!(&text[at - 2..at + 4], "Theirs", "the caret stays in its cell");
-        // Already formatted: nothing to undo.
-        let mut buf = Ed::new(text.clone());
-        buf.set_selection(Selection::caret(at));
-        assert!(buf.op(format_table));
-        assert!(!buf.can_undo());
-    }
-
-    #[test]
-    fn a_caret_outside_the_cells_stays_off_letters() {
-        // On the `|` after "é" the old offset lands inside the "é" that the
-        // new spacing moves under it (once a crash). A table of only a header
-        // keeps its `|---|` line (once dropped).
-        let src = "|aé|b|\n|-|-|\n";
-        let (ok, text, at) = format(src, src.find("é|").unwrap() + "é".len());
-        assert!(ok);
-        assert_eq!(text, "| aé  | b   |\n| --- | --- |\n");
-        assert!(text.is_char_boundary(at), "{at}");
-    }
-
-    #[test]
-    fn keeps_escaped_pipes_and_wide_text() {
-        let (ok, text, _) = format("|a|b|\n|-|-|\n|`x|y`|é\\||\n", 0);
-        assert!(ok);
-        assert_eq!(text, "| a     | b   |\n| ----- | --- |\n| `x|y` | é\\| |\n");
-    }
-
-    #[test]
-    fn leaves_rows_of_another_width_and_other_blocks_alone() {
-        // A row of another width is no row of the table, but text after it.
-        let src = "| a | b |\n|---|---|\n| 1 | 2 | 3 |";
-        assert_eq!(format(src, 0), (true, "| a   | b   |\n| --- | --- |\n| 1 | 2 | 3 |".to_owned(), 0));
-        assert!(!format("text", 0).0);
     }
 
     #[test]

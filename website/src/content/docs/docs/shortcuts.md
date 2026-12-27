@@ -66,14 +66,6 @@ description: Every keyboard shortcut in rinee, for macOS and Windows.
 | Task list | ⌥⌘X | Ctrl+Alt+X |
 | Insert image | ⇧⌘I | Ctrl+Shift+I |
 
-## Tables
-
-| Action | macOS | Windows |
-|---|---|---|
-| Next / previous cell | Tab / ⇧Tab | Tab / Shift+Tab |
-| Add a row | Enter, or Tab in the last cell | Enter, or Tab in the last cell |
-| Line up the columns | ⌥⌘T | Ctrl+Alt+T |
-
 ## View
 
 | Action | macOS | Windows |
