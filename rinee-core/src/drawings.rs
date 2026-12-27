@@ -45,6 +45,8 @@ pub struct Drawing {
 /// One request's drawings.
 #[derive(Debug, Default)]
 struct Entry {
+    /// The data file it is drawn from, by its name.
+    file: Option<String>,
     /// The version last asked for, and whether its drawing is on its way.
     version: u64,
     pending: bool,
@@ -105,6 +107,7 @@ impl Drawings {
         }
         let entry = self.entries.entry(need.request.clone()).or_default();
         (entry.version, entry.pending) = (version, true);
+        entry.file.clone_from(&need.file);
     }
 
     /// Takes the answer to `request` at `version`; `None` if the backend no
@@ -123,7 +126,9 @@ impl Drawings {
         entry.pending = false;
         if let Some(mut drawing) = drawing {
             drawing.svg = drawing.svg.filter(|_| fits);
-            entry.made.retain(|(v, _)| *v != version);
+            // Versions made while others of its file weren't never show.
+            let shown = entry.file.as_ref().and_then(|file| self.shown.get(file));
+            entry.made.retain(|(v, _)| *v != version && Some(v) == shown);
             entry.made.push((version, drawing));
         }
     }
@@ -240,6 +245,22 @@ mod tests {
         assert_eq!([svg(&d, &doc[0]), svg(&d, &doc[1])], [Some("bars 2"), Some("points 2")]);
         assert_eq!(svg(&d, &doc[2]), Some("other 1"));
         assert!(d.entries.values().all(|e| e.made.len() == 1), "the old ones are let go");
+    }
+
+    #[test]
+    fn only_the_drawing_shown_and_the_newest_are_kept() {
+        let mut d = Drawings::default();
+        let doc = [chart("a", "s.csv"), chart("b", "s.csv")];
+        for version in 1..=6 {
+            hold(&mut d, &[("s.csv", version)], &doc);
+            answer(&mut d, &doc[0], version, "a", &doc);
+            if version == 2 {
+                answer(&mut d, &doc[1], version, "b", &doc);
+            }
+        }
+        let kept: Vec<u64> = d.entries[&doc[0].request].made.iter().map(|(v, _)| *v).collect();
+        assert_eq!(kept, [2, 6]);
+        assert!(answer(&mut d, &doc[1], 6, "b", &doc));
     }
 
     #[test]
