@@ -75,7 +75,20 @@ use WorkloadType::*;
 
 /// Every workload, for the checks below.
 #[cfg(test)]
-static ALL: &[&Workload] = &[&MIXED, &MIXED_SCALING, &LARGE, &SCOPES, &UNMATCHED, &PARAGRAPH, &NESTING, &FIGURES];
+static ALL: &[&Workload] = &[
+    &MIXED,
+    &MIXED_SCALING,
+    &LARGE,
+    &SCOPES,
+    &UNMATCHED,
+    &PARAGRAPH,
+    &NESTING,
+    &FIGURES,
+    &CSV_TYPICAL,
+    &CSV_CELLS,
+    &CSV_MISSING,
+    &CSV_BROKEN,
+];
 
 /// Prose with the usual inline markup, a list and a table per section.
 pub const MIXED: Workload = Workload { name: "mixed", types: &[Typical], scales: &[40], generate: mixed, images: &[] };
@@ -120,6 +133,55 @@ pub const FIGURES: Workload = Workload {
         ("img/wide.png", include_bytes!("../workloads/images/wide.png")),
     ],
 };
+
+/// Three CSV files of about 100 KB, as [`data_files`] takes them apart.
+pub const CSV_TYPICAL: Workload =
+    Workload { name: "csv-typical", types: &[Typical], scales: &[1], generate: csv_typical, images: &[] };
+
+/// As many empty cells as a document's data files can hold: nearly 32 MiB
+/// of commas.
+pub const CSV_CELLS: Workload =
+    Workload { name: "csv-empty-cells", types: &[Pathological, Large], scales: &[1], generate: csv_cells, images: &[] };
+
+/// As many files as a document draws from, none of them there.
+pub const CSV_MISSING: Workload =
+    Workload { name: "csv-missing", types: &[Pathological], scales: &[1], generate: csv_missing, images: &[] };
+
+/// As many files as a document draws from, each wrong in its last row.
+pub const CSV_BROKEN: Workload =
+    Workload { name: "csv-broken", types: &[Pathological], scales: &[1], generate: csv_broken, images: &[] };
+
+/// The files of a CSV workload's text: each its path, and what it holds
+/// after a line break, or `None` if it isn't there.
+pub fn data_files(text: &str) -> Vec<(&str, Option<&str>)> {
+    text.split('\0').map(|f| f.split_once('\n').map_or((f, None), |(path, file)| (path, Some(file)))).collect()
+}
+
+/// `count` files, each of `file`.
+fn csv_files(count: usize, file: impl Fn(usize) -> String) -> String {
+    (0..count).map(|i| format!("data/{i}.csv\n{}", file(i))).collect::<Vec<_>>().join("\0")
+}
+
+fn csv_typical(_: usize) -> String {
+    csv_files(3, |file| {
+        let rows = (0..3_500).map(|i| format!("Run {i},{i}.5,{},{},note {file}\n", i * 7 % 1000, i * 13 % 997));
+        "name,time,reads,writes,remark\n".to_owned() + &rows.collect::<String>()
+    })
+}
+
+fn csv_cells(_: usize) -> String {
+    let header = (0..256).map(|c| c.to_string()).collect::<Vec<_>>().join(",") + "\n";
+    let row = ",".repeat(255) + "\n";
+    csv_files(13, |_| header.clone() + &row.repeat(9_600))
+}
+
+fn csv_missing(_: usize) -> String {
+    (0..256).map(|i| format!("data/{i}.csv")).collect::<Vec<_>>().join("\0")
+}
+
+fn csv_broken(_: usize) -> String {
+    csv_files(256, |_| "a,b\n".to_owned() + &"1,2\n".repeat(9_000) + "1\n")
+}
 
 fn mixed(sections: usize) -> String {
     (0..sections)
