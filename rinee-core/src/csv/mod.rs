@@ -1,19 +1,16 @@
-//! CSV files as charts read them (RFC 4180): fields between commas, `"…"`
+//! CSV files as rinee reads them (RFC 4180): fields between commas, `"…"`
 //! quoting a field with `""` for a quote, lines ending in LF or CRLF,
 //! UTF-8 with any byte order mark first skipped, and a header naming the
 //! columns, with every row as many fields as it has.
 //!
 //! The limits are checked as the file is read, so a file past one is never
 //! held whole: no more than [`MAX_COLUMNS`] fields of a row, nor more than
-//! [`MAX_ROWS`] rows.
+//! [`MAX_ROWS`] rows. A file may have no rows after its header: what draws
+//! it says whether it needs some.
 
-/// The most bytes a chart's file may have. The backend's read stops past
-/// it; [`parse`] checks it too.
-pub const MAX_BYTES: usize = 4 << 20;
-/// The most rows a file may have after its header.
-pub const MAX_ROWS: usize = 10_000;
-/// The most columns a file may have.
-pub const MAX_COLUMNS: usize = 256;
+pub mod limits;
+
+use limits::{MAX_BYTES, MAX_COLUMNS, MAX_ROWS};
 
 /// A file's header and rows, every row as long as the header.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,11 +19,32 @@ pub struct Table {
     pub rows: Vec<Vec<String>>,
 }
 
+/// Why a name isn't that of one column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoColumn {
+    Missing,
+    /// Several columns have it.
+    Repeated,
+}
+
+impl Table {
+    /// The index of the column `name` names: the one whose header is
+    /// exactly that.
+    pub fn column(&self, name: &str) -> Result<usize, NoColumn> {
+        let mut found = self.header.iter().enumerate().filter(|(_, h)| *h == name).map(|(i, _)| i);
+        match (found.next(), found.next()) {
+            (Some(i), None) => Ok(i),
+            (Some(_), Some(_)) => Err(NoColumn::Repeated),
+            (None, _) => Err(NoColumn::Missing),
+        }
+    }
+}
+
 /// `bytes` as a table; or what is wrong with them, in words that follow
 /// "in `file.csv`, " and name the row, counting the header as row 1.
 pub fn parse(bytes: &[u8]) -> Result<Table, String> {
     if bytes.len() > MAX_BYTES {
-        return Err("the file is larger than 4 MiB, the most a chart reads".to_owned());
+        return Err("the file is larger than 4 MiB, the most rinee reads".to_owned());
     }
     let text = std::str::from_utf8(bytes).map_err(|e| format!("byte {} isn't UTF-8 text", e.valid_up_to() + 1))?;
     let mut records = Records { text: text.strip_prefix('\u{feff}').unwrap_or(text), at: 0, row: 0 };
@@ -36,16 +54,13 @@ pub fn parse(bytes: &[u8]) -> Result<Table, String> {
     let mut rows = Vec::new();
     while let Some(row) = records.next(header.len())? {
         if rows.len() == MAX_ROWS {
-            return Err(format!("there are more than {} rows, the most a chart reads", thousands(MAX_ROWS)));
+            return Err(format!("there are more than {} rows, the most rinee reads", thousands(MAX_ROWS)));
         }
         if row.len() != header.len() {
             let (n, h) = (row.len(), header.len());
             return Err(format!("row {} has {n} {}; the header has {h}", records.row, fields(n)));
         }
         rows.push(row);
-    }
-    if rows.is_empty() {
-        return Err("there are no rows after the header".to_owned());
     }
     Ok(Table { header, rows })
 }
@@ -155,7 +170,7 @@ impl Records<'_> {
             };
             if fields.len() == most {
                 return Err(if row == 1 {
-                    format!("there are more than {MAX_COLUMNS} columns, the most a chart reads")
+                    format!("there are more than {MAX_COLUMNS} columns, the most rinee reads")
                 } else {
                     format!("row {row} has more fields than the header's {most}")
                 });
@@ -231,6 +246,20 @@ mod tests {
     }
 
     #[test]
+    fn a_file_of_a_header_alone_is_a_table_without_rows() {
+        let t = table("a,b\n");
+        assert_eq!((t.header, t.rows), (row(&["a", "b"]), Vec::new()));
+    }
+
+    #[test]
+    fn a_column_is_found_by_its_exact_name_once() {
+        let t = table("month,Month,v,v,\n1,2,3,4,5\n");
+        assert_eq!((t.column("month"), t.column("Month"), t.column("")), (Ok(0), Ok(1), Ok(4)));
+        assert_eq!(t.column("month "), Err(NoColumn::Missing));
+        assert_eq!(t.column("v"), Err(NoColumn::Repeated));
+    }
+
+    #[test]
     fn utf8_with_its_byte_order_mark_skipped() {
         assert_eq!(table("\u{feff}tháng,giá\nMột,1\n").header, row(&["tháng", "giá"]));
         assert_eq!(parse(b"a\n\xff\n").unwrap_err(), "byte 3 isn't UTF-8 text");
@@ -240,7 +269,6 @@ mod tests {
     fn malformed_files_say_where() {
         assert_eq!(error(""), "the file is empty: its first row names the columns");
         assert_eq!(error("\u{feff}"), "the file is empty: its first row names the columns");
-        assert_eq!(error("a,b\n"), "there are no rows after the header");
         assert_eq!(error("a,b\n1,2\n3\n"), "row 3 has 1 field; the header has 2");
         assert_eq!(error("a,b\n1,2\n3,4,5\n"), "row 3 has more fields than the header's 2");
         // A blank line is a row of one empty field.
@@ -254,14 +282,14 @@ mod tests {
     #[test]
     fn limits_are_checked_while_reading() {
         let wide = vec!["c"; MAX_COLUMNS + 1].join(",");
-        assert_eq!(error(&wide), "there are more than 256 columns, the most a chart reads");
+        assert_eq!(error(&wide), "there are more than 256 columns, the most rinee reads");
         let widest = vec!["c"; MAX_COLUMNS].join(",");
         assert_eq!(table(&format!("{widest}\n{widest}\n")).header.len(), MAX_COLUMNS);
         let long = |rows| format!("a\n{}", "1\n".repeat(rows));
         assert_eq!(table(&long(MAX_ROWS)).rows.len(), MAX_ROWS);
-        assert_eq!(error(&long(MAX_ROWS + 1)), "there are more than 10,000 rows, the most a chart reads");
+        assert_eq!(error(&long(MAX_ROWS + 1)), "there are more than 10,000 rows, the most rinee reads");
         let large = vec![b'a'; MAX_BYTES + 1];
-        assert_eq!(parse(&large).unwrap_err(), "the file is larger than 4 MiB, the most a chart reads");
+        assert_eq!(parse(&large).unwrap_err(), "the file is larger than 4 MiB, the most rinee reads");
     }
 
     #[test]

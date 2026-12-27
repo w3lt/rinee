@@ -11,7 +11,7 @@ use rinc::Diagnostic;
 use rinc::ast::{Axis, Chart, Quoted, Series, SeriesKind};
 use rinpdf::doc as pdf;
 
-use crate::csv::{self, NotANumber, Table, thousands};
+use crate::csv::{self, NoColumn, NotANumber, Table, thousands};
 
 /// The most series a chart draws.
 pub const MAX_SERIES: usize = 16;
@@ -26,7 +26,7 @@ pub const MAX_LEGEND: usize = 64;
 pub enum Unread {
     /// It isn't there, or isn't a file rinee may read.
     Missing,
-    /// It is larger than [`csv::MAX_BYTES`].
+    /// It is larger than [`csv::limits::MAX_BYTES`].
     TooLarge,
 }
 
@@ -36,7 +36,7 @@ pub fn unread(chart: &Chart, why: Unread) -> Diagnostic {
     match why {
         Unread::Missing => Diagnostic::error(span, format!("can't read the file `{path}`"))
             .help("put the file at that path, relative to the document"),
-        Unread::TooLarge => Diagnostic::error(span, format!("`{path}` is larger than 4 MiB, the most a chart reads"))
+        Unread::TooLarge => Diagnostic::error(span, format!("`{path}` is larger than 4 MiB, the most rinee reads"))
             .help("chart a smaller file"),
     }
 }
@@ -64,6 +64,10 @@ pub fn lower(chart: &Chart, data: &[u8], em: f32) -> Result<pdf::Chart, Vec<Diag
         .map_err(|e| vec![Diagnostic::error(chart.path_span.clone(), format!("in `{}`, {e}", chart.path))])?;
     let file = File { chart, table: &table };
     let rows = table.rows.len();
+    if rows == 0 {
+        let d = file.error(format!("`{}` has no rows after its header", chart.path));
+        return Err(vec![d.help("a chart draws the rows under the one naming the columns")]);
+    }
     let marks = if pie { rows } else { rows.saturating_mul(chart.series.len()) };
     if pie && rows > MAX_LEGEND {
         return Err(vec![file.error(format!(
@@ -187,25 +191,20 @@ impl File<'_> {
     /// The index of the column `name` names: the one header field that is
     /// its name.
     fn column(&self, name: &Quoted) -> Result<usize, Diagnostic> {
-        let header = &self.table.header;
-        let mut found = header.iter().enumerate().filter(|(_, h)| **h == name.value).map(|(i, _)| i);
-        let (first, second) = (found.next(), found.next());
         let (path, column) = (self.path(), &name.value);
-        match (first, second) {
-            (Some(i), None) => Ok(i),
-            (Some(_), Some(_)) => {
-                Err(Diagnostic::error(name.span.clone(), format!("`{path}` has two columns `{column}`"))
-                    .help("name each column once in the file's header"))
-            }
-            (None, _) => {
-                let mut names: Vec<String> = header.iter().take(8).map(|h| format!("`{h}`")).collect();
+        self.table.column(column).map_err(|why| match why {
+            NoColumn::Repeated => Diagnostic::error(name.span.clone(), format!("`{path}` has two columns `{column}`"))
+                .help("name each column once in the file's header"),
+            NoColumn::Missing => {
+                let header = &self.table.header;
+                let mut names: Vec<String> = header.iter().take(8).map(|h| format!("`{}`", cell(h))).collect();
                 if header.len() > 8 {
                     names.push("…".to_owned());
                 }
-                Err(Diagnostic::error(name.span.clone(), format!("`{path}` has no column `{column}`"))
-                    .help(format!("its header names {}", names.join(", "))))
+                Diagnostic::error(name.span.clone(), format!("`{path}` has no column `{column}`"))
+                    .help(format!("its header names {}", names.join(", ")))
             }
-        }
+        })
     }
 
     /// The categories, in column `c` of each row.
@@ -412,6 +411,11 @@ mod tests {
         assert_eq!(
             located(src, "m,v\na\n"),
             [("\"s.csv\"".into(), "in `s.csv`, row 2 has 1 field; the header has 2".into())]
+        );
+        assert_eq!(
+            located(src, "m,v\n"),
+            [("\"s.csv\"".into(), "`s.csv` has no rows after its header".into())],
+            "a chart draws rows"
         );
     }
 

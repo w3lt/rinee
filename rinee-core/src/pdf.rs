@@ -32,7 +32,7 @@ pub trait PdfResources {
     }
 
     /// The bytes of the data file a chart's path names, beside the
-    /// document: no more than [`crate::csv::MAX_BYTES`].
+    /// document: no more than [`crate::csv::limits::MAX_BYTES`].
     fn data(&self, _path: &str) -> Result<Vec<u8>, crate::charts::Unread> {
         Err(crate::charts::Unread::Missing)
     }
@@ -846,7 +846,7 @@ mod tests {
         assert_eq!(
             found,
             [
-                ("\"big.csv\"", "`big.csv` is larger than 4 MiB, the most a chart reads"),
+                ("\"big.csv\"", "`big.csv` is larger than 4 MiB, the most rinee reads"),
                 ("\"gone.csv\"", "can't read the file `gone.csv`"),
                 ("\"m\"", "`sales.csv` has no column `m`"),
                 ("\"../out.csv\"", "a chart's data is a file in the document's folder"),

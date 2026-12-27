@@ -327,12 +327,12 @@ pub fn read_image(path: &Path, file: fs::File) -> Result<Vec<u8>, String> {
 
 /// The bytes of the data file of its own that the document at `doc_path`
 /// names by `path`, found as an image is ([`own_file`]), and read no
-/// further than a chart reads.
+/// further than rinee reads one.
 pub fn read_data(doc_path: Option<&str>, path: &str) -> Result<Vec<u8>, rinee_core::charts::Unread> {
     use rinee_core::charts::Unread;
     let root = document_folder(doc_path).ok_or(Unread::Missing)?;
     let (_, file) = own_file(root, path).map_err(|_| Unread::Missing)?;
-    let limit = rinee_core::csv::MAX_BYTES as u64;
+    let limit = rinee_core::csv::limits::MAX_BYTES as u64;
     read_at_most(file, limit).map_err(|_| Unread::Missing)?.ok_or(Unread::TooLarge)
 }
 
@@ -1227,7 +1227,7 @@ mod tests {
         fs::write(d.join("s.csv"), "a,b\n1,2\n").unwrap();
         assert_eq!(read_data(doc, "s.csv").unwrap(), b"a,b\n1,2\n");
         let f = fs::File::create(d.join("big.csv")).unwrap();
-        let limit = rinee_core::csv::MAX_BYTES as u64;
+        let limit = rinee_core::csv::limits::MAX_BYTES as u64;
         f.set_len(limit).unwrap();
         assert_eq!(read_data(doc, "big.csv").unwrap().len() as u64, limit);
         f.set_len(limit + 1).unwrap();
