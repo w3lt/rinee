@@ -24,6 +24,8 @@ pub enum Unread {
     Missing,
     /// It is larger than it may be.
     TooLarge,
+    /// It kept changing while it was read: another program is saving it.
+    Changing,
     /// The document names more than [`MAX_SOURCES`] files before it.
     TooMany,
     /// It doesn't fit in what the files before it leave of
@@ -42,6 +44,9 @@ impl Unread {
             }
             Unread::TooLarge => {
                 (format!("`{path}` is larger than 4 MiB, the most rinee reads"), "draw from a smaller file")
+            }
+            Unread::Changing => {
+                (format!("`{path}` is being saved by another program"), "come back to rinee's window once it is saved")
             }
             Unread::TooMany => (
                 format!(

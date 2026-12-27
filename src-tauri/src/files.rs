@@ -2,7 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
@@ -327,12 +327,41 @@ pub fn read_image(path: &Path, file: fs::File) -> Result<Vec<u8>, String> {
 
 /// The bytes of the data file of its own that the document at `doc_path`
 /// names by `path`, found as an image is ([`own_file`]), and read no
-/// further than `most` bytes: an error if it holds more.
+/// further than `most` bytes: an error if it holds more, or if another
+/// program keeps changing it.
 pub fn read_data(doc_path: Option<&str>, path: &str, most: usize) -> Result<Vec<u8>, rinee_core::csv::Unread> {
     use rinee_core::csv::Unread;
     let root = document_folder(doc_path).ok_or(Unread::Missing)?;
     let (_, file) = own_file(root, path).map_err(|_| Unread::Missing)?;
-    read_at_most(file, most as u64).map_err(|_| Unread::Missing)?.ok_or(Unread::TooLarge)
+    let read = || {
+        (&file).rewind()?;
+        read_at_most(file.try_clone()?, most as u64)
+    };
+    let wait = || std::thread::sleep(std::time::Duration::from_millis(20));
+    settled(&file, read, wait).map_err(|_| Unread::Missing)?.ok_or(Unread::Changing)?.ok_or(Unread::TooLarge)
+}
+
+/// What `read` gives of `file` while nothing changes it, or `None`: a
+/// spreadsheet may be saving it, and half of that is no version of it. It
+/// is read again a few times, after `wait`, before it is given up on.
+fn settled<T>(
+    file: &fs::File,
+    mut read: impl FnMut() -> std::io::Result<T>,
+    mut wait: impl FnMut(),
+) -> std::io::Result<Option<T>> {
+    const TRIES: usize = 5;
+    let stamp = || file.metadata().map(|m| (m.len(), m.modified().ok()));
+    for tried in 0..TRIES {
+        if tried > 0 {
+            wait();
+        }
+        let before = stamp()?;
+        let found = read()?;
+        if stamp()? == before {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 /// The bytes of `file`, which must be a regular file, or `None` if it
@@ -1238,6 +1267,32 @@ mod tests {
             assert_eq!(read_data(doc, path), Err(Unread::Missing), "{path}");
         }
         assert_eq!(read_data(None, "s.csv"), Err(Unread::Missing));
+        fs::remove_dir_all(d).ok();
+    }
+
+    /// A spreadsheet may write over a file while rinee reads it.
+    #[test]
+    fn a_file_being_saved_is_read_whole_or_not_at_all() {
+        let d = temp_dir("data-saving");
+        let path = d.join("s.csv");
+        // Read while another program saves it `saves` times.
+        let read = |saves: usize| {
+            fs::write(&path, "a\n").unwrap();
+            let (mut reads, mut waits) = (0, 0);
+            let read = || {
+                reads += 1;
+                let half = fs::read(&path)?;
+                if reads <= saves {
+                    fs::write(&path, format!("a\n{}", "1\n".repeat(reads)))?;
+                }
+                Ok(half)
+            };
+            let found = settled(&fs::File::open(&path).unwrap(), read, || waits += 1).unwrap();
+            (found, waits)
+        };
+        assert_eq!(read(0), (Some(b"a\n".to_vec()), 0));
+        assert_eq!(read(2), (Some(b"a\n1\n1\n".to_vec()), 2), "the version saved last");
+        assert_eq!(read(usize::MAX), (None, 4), "given up on");
         fs::remove_dir_all(d).ok();
     }
 
