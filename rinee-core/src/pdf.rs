@@ -182,10 +182,9 @@ fn first_place(doc: &Document, data: &Snapshot, c: char) -> Span {
                 places.extend(text.contains(c).then(|| span.clone()));
             }
         }
-        BlockKind::Table(Table { content: TableContent::File(file), caption, .. }) => {
-            let BlockKind::Table(t) = &b.kind else { return };
-            places.extend(crate::tables::has(t, data, c).then(|| file.path_span.clone()));
-            if let Some(Caption::Text { text, span }) = caption {
+        BlockKind::Table(t) => {
+            places.extend(t.file().filter(|_| crate::tables::has(t, data, c)).map(|file| file.path_span.clone()));
+            if let Some(Caption::Text { text, span }) = &t.caption {
                 places.extend(text.contains(c).then(|| span.clone()));
             }
         }
@@ -938,6 +937,11 @@ mod tests {
         assert_eq!(said("@table(\"crab.csv\", columns=[\"m\", \"v\"])"), []);
         let empty = "`empty.csv` has no rows after its header";
         assert_eq!(said("@table(\"empty.csv\")"), one("\"empty.csv\"", empty));
+        assert_eq!(
+            said("@table(caption=\"🦀\")\n@header(a)\n@end(table)"),
+            one("\"🦀\"", crab),
+            "nor one of its caption"
+        );
         let wide = said("@table(\"wide.csv\")");
         assert!(wide.len() == 1 && wide[0].0 == "@table(\"wide.csv\")" && wide[0].1.starts_with("the columns need"));
     }
