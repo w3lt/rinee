@@ -14,6 +14,7 @@ use rinpdf::doc as pdf;
 use std::sync::Arc;
 
 use crate::csv::{self, NotANumber, Snapshot, Source, Table, Unread, shortened, thousands};
+use crate::tables::Cost;
 
 /// The most series a chart draws.
 pub const MAX_SERIES: usize = 16;
@@ -132,9 +133,17 @@ pub(crate) fn category_has(chart: &Chart, data: &Snapshot, c: char) -> bool {
     table.column(&axis.column().value).is_ok_and(|x| (0..table.rows()).any(|row| table.cell(row, x).contains(c)))
 }
 
-/// The HTML of a drawing and what to warn of; or what keeps it from being
-/// drawn.
-pub type Drawn = Result<(String, Vec<Diagnostic>), Vec<Diagnostic>>;
+/// What a chart, a plot or a table with a file shows.
+#[derive(Debug, PartialEq)]
+pub struct Drawing {
+    pub html: String,
+    pub warnings: Vec<Diagnostic>,
+    /// What a table takes of its document's budget.
+    pub cost: Cost,
+}
+
+/// A drawing, or what keeps it from being made.
+pub type Drawn = Result<Drawing, Vec<Diagnostic>>;
 
 /// The chart or plot `request` holds drawn as SVG, as the PDF draws it, its
 /// text in `font` (the front matter's), or the rows of the table it holds,
@@ -168,7 +177,7 @@ pub fn draw(
     let opener = request.source.find('(').unwrap_or(0);
     Some(lowered.and_then(|(chart, warnings)| {
         rinpdf::chart_svg(&chart, request.paper, Some(request.em), font)
-            .map(|svg| (svg, warnings))
+            .map(|html| Drawing { html, warnings, cost: Cost::default() })
             .map_err(|e| vec![Diagnostic::error(0..opener, e.to_string())])
     }))
 }
@@ -473,7 +482,7 @@ mod tests {
             source: source.to_owned(),
         };
         let chart = "@chart(\"s.csv\", x=\"month\", caption=@format(See @ref(fig-x).)) {#fig-s}\n@bar(\"revenue\")\n@end(chart)\n";
-        let (drawn, warnings) = svg(&request(chart)).unwrap();
+        let Drawing { html: drawn, warnings, .. } = svg(&request(chart)).unwrap();
         assert!(warnings.is_empty());
         assert!(drawn.starts_with("<svg ") && drawn.contains("fill=\"#2a7fe0\""), "{drawn}");
         let gone = "@chart(\"t.csv\", x=\"month\")\n@bar(\"revenue\")\n@end(chart)\n";
@@ -495,7 +504,7 @@ mod tests {
         assert_eq!(super::draw(&request(other), |path| read.get(path).cloned(), None), None);
         // A table's rows, and what is wrong with its file.
         let table = "@table(\"s.csv\", columns=[\"costs\", \"month\"], align=[right, left], caption=\"C\") {#t}";
-        let (drawn, _) = svg(&request(table)).unwrap();
+        let Drawing { html: drawn, .. } = svg(&request(table)).unwrap();
         let row = "<tr><td style=\"text-align:right\">4</td><td style=\"text-align:left\">Jan</td></tr>";
         assert!(drawn.starts_with("<span class=\"scroll\"><table><thead>") && drawn.contains(row), "{drawn}");
         assert_eq!(svg(&request("@table(\"t.csv\")")).unwrap_err()[0].message, "can't read the file `t.csv`");
@@ -504,7 +513,7 @@ mod tests {
         }
         // A plot reads no file, and says what sampling found.
         let plot = "@plot(xmin=-1, xmax=1)\nf(x) = x\ng(x) = @ln(-1 - x^2)\n@end(plot)\n";
-        let (drawn, warnings) = svg(&request(plot)).unwrap();
+        let Drawing { html: drawn, warnings, .. } = svg(&request(plot)).unwrap();
         assert!(drawn.starts_with("<svg ") && drawn.contains("stroke=\"#2a7fe0\""), "{drawn}");
         let said: Vec<_> = warnings.iter().map(|d| (&plot[d.span.clone()], d.message.as_str())).collect();
         assert_eq!(said, [("g", "no sampled x between -1 and 1 gives `g` a real value")]);

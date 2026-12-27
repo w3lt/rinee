@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use rinc::Diagnostic;
 
 use crate::csv;
+use crate::tables::Cost;
 
 /// How many drawings are kept before those of charts no longer in the
 /// document (edited since) are let go.
@@ -40,6 +41,8 @@ pub struct Drawing {
     pub html: Option<String>,
     /// What is wrong with it, at places in its source.
     pub wrong: Vec<Diagnostic>,
+    /// What a table takes of its document's budget.
+    pub cost: Cost,
 }
 
 /// One request's drawings.
@@ -168,11 +171,6 @@ impl Drawings {
         self.entries.get(&need.request)?.made(self.version_shown(need)?)
     }
 
-    /// Whether something is wrong with a drawing `current` shows.
-    pub fn any_wrong(&self, current: &[Need]) -> bool {
-        current.iter().filter_map(|n| self.shown(n)).any(|d| !d.wrong.is_empty())
-    }
-
     fn version_shown(&self, need: &Need) -> Option<u64> {
         need.file.as_ref().map_or(Some(PLOT), |file| self.shown.get(file).copied())
     }
@@ -200,7 +198,7 @@ mod tests {
     }
 
     fn drawn(svg: &str) -> Option<Drawing> {
-        Some(Drawing { html: Some(svg.to_owned()), wrong: Vec::new() })
+        Some(Drawing { html: Some(svg.to_owned()), ..Drawing::default() })
     }
 
     /// Holds `versions` and asks for what `document` needs anew.
@@ -324,7 +322,7 @@ mod tests {
         let mut d = Drawings::default();
         let doc = [chart("a", "s.csv"), chart("b", "s.csv")];
         hold(&mut d, &[("s.csv", 1)], &doc);
-        let wrong = Drawing { html: None, wrong: vec![Diagnostic::error(0..6, "no column")] };
+        let wrong = Drawing { wrong: vec![Diagnostic::error(0..6, "no column")], ..Drawing::default() };
         d.answer(&doc[0].request, 1, Some(wrong.clone()), &doc);
         assert_eq!(d.shown(&doc[0]), None);
         answer(&mut d, &doc[1], 1, "b", &doc);

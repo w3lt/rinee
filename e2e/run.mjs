@@ -1048,7 +1048,7 @@ try {
           const at = source.indexOf('"missing.csv"');
           if (at >= 0) return { html: null, errors: [{ start: at, end: at + 13, message: "can't read the file \\u0060missing.csv\\u0060", help: null }] };
           if (source.startsWith("@table(")) {
-            return { html: '<span class="scroll"><table data-n="' + file.data + '"><thead><tr><th>m</th></tr></thead><tbody><tr><td>**1**</td></tr></tbody></table></span>', errors: [] };
+            return { html: '<span class="scroll"><table data-n="' + file.data + '"><thead><tr><th>m</th></tr></thead><tbody><tr><td>**1**</td></tr></tbody></table></span>', errors: [], cells: window.__cells ?? 2, text: 4 };
           }
           // A test can ask for drawings of 40 MiB, two past the budget.
           const filler = file.huge ? "<!--" + "x".repeat(40 * 1024 * 1024) + "-->" : "";
@@ -1416,6 +1416,21 @@ try {
     await expectEq("__reads.at(-1).join()", "s.csv");
   }, `${chart}\n\n${data}\n\nSee @ref(tbl-s).‸`);
   await test("clicking a file's table edits its arguments", `${data}\n\nEnd‸`, () => clickIn(".w.table td"), `${data.slice(0, -1)}‸}\n\nEnd`);
+  // Seven of 20,000 cells: the document's tables draw 100,000 in all.
+  const many = Array(6).fill('@table("s.csv")').join("\n\n");
+  await test("a table past what a document's tables may draw shows its source, until it fits", `${many}\n\n@table("s.csv", align=[left])\n\nEnd‸`, async () => {
+    await evaluate("window.__cells = 20000");
+    await fresh();
+    await expectEq("document.querySelectorAll('.w.table').length", 5);
+    await expectEq("document.querySelectorAll('.b.table .chart-error').length", 2);
+    await expectEq("document.querySelector('.chart-error').title.split(';')[0]", "`s.csv` doesn't fit in the 100,000 cells a document's tables may draw from files");
+    await expectEq("document.querySelector('.status').textContent.includes('2 errors')", true);
+    await evaluate("window.__cells = 10");
+    await fresh();
+    await expectEq("document.querySelectorAll('.w.table').length", 7);
+    await expectEq("document.querySelector('.status').textContent.includes('error')", false);
+    await evaluate("window.__cells = undefined");
+  }, `${many}\n\n@table("s.csv", align=[left])\n\nEnd‸`);
   const absent = "@table(\"missing.csv\")";
   await test("a table whose file can't be read shows its source, saying why", `${absent}\n\nEnd‸`, async () => {
     await sleep(50);

@@ -167,12 +167,15 @@ async fn render_math(request: tauri::ipc::Request<'_>) -> Result<Option<String>,
 
 /// A chart, a plot or a table's rows drawn for the editor, or what is wrong
 /// with their file; and what to warn of.
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 struct ChartDrawn {
     html: Option<String>,
     /// Each at a byte range of the request's source, as warnings are.
     errors: Vec<ChartError>,
     warnings: Vec<ChartError>,
+    /// What a table draws of its file: its cells, and their text's bytes.
+    cells: usize,
+    text: usize,
 }
 
 #[derive(Serialize)]
@@ -207,8 +210,14 @@ async fn render_chart<R: Runtime>(
                 .collect()
         };
         rinee_core::charts::draw(&chart, held, family.as_ref()).map(|drawn| match drawn {
-            Ok((html, warnings)) => ChartDrawn { html: Some(html), errors: Vec::new(), warnings: said(warnings) },
-            Err(errors) => ChartDrawn { html: None, errors: said(errors), warnings: Vec::new() },
+            Ok(rinee_core::charts::Drawing { html, warnings, cost }) => ChartDrawn {
+                html: Some(html),
+                warnings: said(warnings),
+                cells: cost.cells,
+                text: cost.text,
+                ..ChartDrawn::default()
+            },
+            Err(errors) => ChartDrawn { errors: said(errors), ..ChartDrawn::default() },
         })
     })
     .await

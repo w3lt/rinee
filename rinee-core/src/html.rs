@@ -1659,7 +1659,7 @@ mod tests {
         let BlockKind::Table(t) = &a.document().blocks[0].kind else { unreachable!() };
         let csv = "a,<b>\n**x**,\"1 & 2\r\n3\"\n,antidisestablishment\n";
         let data = crate::csv::parse(csv.as_bytes()).map_err(crate::csv::Unread::Malformed);
-        let (html, _) = crate::tables::html(t, t.file().unwrap(), &data).unwrap();
+        let html = crate::tables::html(t, t.file().unwrap(), &data).unwrap().html;
         let (left, right) = ("style=\"text-align:left\"", "style=\"text-align:right\"");
         assert_eq!(
             html,

@@ -114,7 +114,9 @@ one column.
 - The file is [as a chart's](../charts/#the-data-file): commas between columns, in
   the document's folder or a folder under it. It is read again when rinee's
   window comes back to the front.
-- A table draws at most 20,000 cells of a file, the header's included.
+- A table draws at most 20,000 cells of a file, the header's included, and a
+  document's tables at most 100,000 of all their files, holding 1 MiB of text.
+  Nothing is cut short: a table past that is an error.
 
 With the caret outside it, the table is drawn; clicking it puts the caret in
 its arguments. Typing its path suggests the CSV files near the document. The

@@ -294,6 +294,7 @@ fn lower_checked(analysis: &Analysis, res: &dyn PdfResources) -> (pdf::Document,
         data,
         diagnostics,
         past_budget: crate::plots::past_budget(doc),
+        budget: RefCell::default(),
     };
     // The footnotes in the order the text refers to them.
     let count = numbering.footnotes.values().map(|(n, _)| *n).max().unwrap_or(0);
@@ -432,6 +433,8 @@ struct Lower<'a> {
     /// Where the plots past the document's budget start: they aren't
     /// sampled.
     past_budget: Vec<usize>,
+    /// What tables may still draw from files.
+    budget: RefCell<crate::tables::Budget>,
 }
 
 impl Lower<'_> {
@@ -572,7 +575,11 @@ impl Lower<'_> {
                     TableContent::File(file) => {
                         // Read only if the document's check passes its path.
                         let source = self.data.get(&file.path)?;
-                        match crate::tables::resolve(t, file, &source.table) {
+                        let resolved = crate::tables::resolve(t, file, &source.table).and_then(|(table, warnings)| {
+                            self.budget.borrow_mut().take(file, table.cost()).map_err(|d| vec![d])?;
+                            Ok((table, warnings))
+                        });
+                        match resolved {
                             Ok((table, warnings)) => {
                                 self.diagnostics.borrow_mut().extend(warnings);
                                 // Text as it is: its quotes stay straight.
@@ -933,6 +940,36 @@ mod tests {
         assert_eq!(said("@table(\"empty.csv\")"), one("\"empty.csv\"", empty));
         let wide = said("@table(\"wide.csv\")");
         assert!(wide.len() == 1 && wide[0].0 == "@table(\"wide.csv\")" && wide[0].1.starts_with("the columns need"));
+    }
+
+    #[test]
+    fn a_documents_tables_draw_so_much_from_files_in_all() {
+        // Of 20,000 cells, of 2, and of 600 KiB of text.
+        struct Big;
+        impl PdfResources for Big {
+            fn data(&self, path: &str, _: usize) -> Result<Vec<u8>, Unread> {
+                Ok(match path {
+                    "cells.csv" => format!("{}\n", vec!["1"; 100].join(",")).repeat(200),
+                    "text.csv" => format!("a\n{}\n", "word ".repeat(120 << 10)),
+                    _ => "a\n1\n".to_owned(),
+                }
+                .into_bytes())
+            }
+        }
+        // The path of each table refused, and how many aren't.
+        let drawn = |src: &str| {
+            let analysis = rinc::analyze(src);
+            let (doc, errors, _) = lower_checked(&analysis, &Big);
+            let refused: Vec<usize> = errors.iter().map(|d| src[..d.span.start].matches("@table").count()).collect();
+            (refused, doc.blocks.iter().filter(|b| matches!(b, B::Table(_))).count())
+        };
+        let cells = "@table(\"cells.csv\")\n\n";
+        assert_eq!(drawn(&cells.repeat(5)), (vec![], 5));
+        assert_eq!(
+            drawn(&format!("@table(\"small.csv\")\n\n{}@table(\"small.csv\")\n", cells.repeat(5))),
+            (vec![6], 6)
+        );
+        assert_eq!(drawn("@table(\"text.csv\")\n\n@table(\"text.csv\")\n\n@table(\"small.csv\")\n"), (vec![2], 2));
     }
 
     #[test]

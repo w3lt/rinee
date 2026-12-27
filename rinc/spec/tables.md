@@ -113,8 +113,11 @@ rinc finds which cells are merged (`CellPlace`), once for all that draws them.
   does. Each names one column of the file. Without it, all are drawn.
 - `align` has a word for each of `columns`, or, without it, each of the
   file's.
-- A table draws at most 20,000 cells of a file, its header's included. Nothing
-  is cut short to fit: a table past it is an error.
+- A table draws at most 20,000 cells of a file, its header's included. A
+  document's tables draw at most 100,000 of them in all, holding at most 1 MiB
+  of text, spent in the document's order: one that doesn't fit takes nothing,
+  and a later one may fit. Nothing is cut short to fit: a table past a limit
+  is an error.
 - A file with only a header is drawn, with a warning.
 
 ## Caption, label and number
@@ -245,6 +248,7 @@ Each is an error, found when exporting, and no file is written:
 | a column named twice | the second name | the column `a` is drawn already |
 | a column the file hasn't, or has twice | the name | `s.csv` has no column `a`; `s.csv` has two columns `a` |
 | too many cells in a file | the path | `s.csv` makes a table of 20,100 cells, and a table draws at most 20,000 |
+| too many in the document's tables | the path | `s.csv` doesn't fit in the 100,000 cells a document's tables may draw from files; or in the 1 MiB of text |
 | a file with only a header (warning) | the path | `s.csv` has no rows after its header |
 | a character no font has, in a file (warning) | the path | as anywhere |
 | an option a table doesn't have, or has already | the argument | a table has no `width`; `caption` is set twice |

@@ -21,6 +21,7 @@ use rinee_core::session::{
     Anchor, Change, Edit, EditKind, Rejected, Replace, ResourceContext, Selection, Session, SessionId, Snapshot, State,
     Version,
 };
+use rinee_core::tables::{Budget, Cost};
 use rinee_core::{outline, refs};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -381,6 +382,7 @@ impl Editor {
         let st = self.state();
         let mut out = st.snapshot().diagnostics().to_vec();
         let page = ChartPage::of(st.snapshot(), self.resources());
+        let mut budget = Budget::default();
         rinee_core::rinc::ast::each_block(&st.analysis().document().blocks, &mut |b| match &b.kind {
             BlockKind::Figure(f) => {
                 if let Some(Res::Failed(why)) = self.images.get(&(self.session.resources().id(), f.path.clone())) {
@@ -396,6 +398,9 @@ impl Editor {
                         let span = b.span.start + d.span.start..b.span.start + d.span.end;
                         rinee_core::Diagnostic { span, ..d.clone() }
                     }));
+                    if let BlockKind::Table(t) = &b.kind {
+                        out.extend(t.file().and_then(|file| budget.take(file, drawing.cost).err()));
+                    }
                 }
                 let file = match &b.kind {
                     BlockKind::Chart(c) => Some((&c.path, &c.path_span)),
@@ -1342,6 +1347,10 @@ impl Editor {
                     errors: Vec<Wrong>,
                     #[serde(default)]
                     warnings: Vec<Wrong>,
+                    #[serde(default)]
+                    cells: usize,
+                    #[serde(default)]
+                    text: usize,
                 }
                 #[derive(Deserialize)]
                 struct Wrong {
@@ -1356,7 +1365,7 @@ impl Editor {
                 let mut ed = ed.borrow_mut();
                 let drawing = match r {
                     Ok(None) => None,
-                    Ok(Some(Drawn { html, errors, warnings })) => {
+                    Ok(Some(Drawn { html, errors, warnings, cells, text })) => {
                         let said = |w: Wrong, error: bool| {
                             let d = match error {
                                 true => rinee_core::Diagnostic::error(w.start..w.end, w.message),
@@ -1369,23 +1378,23 @@ impl Editor {
                         };
                         let errors = errors.into_iter().map(|w| said(w, true));
                         let wrong = errors.chain(warnings.into_iter().map(|w| said(w, false))).collect();
-                        Some(Drawing { html, wrong })
+                        Some(Drawing { html, wrong, cost: Cost { cells, text } })
                     }
                     // Said of the whole chart: its opener.
                     Err(why) => {
                         let wrong = vec![rinee_core::Diagnostic::error(0.."@chart".len(), why)];
-                        Some(Drawing { html: None, wrong })
+                        Some(Drawing { wrong, ..Drawing::default() })
                     }
                 };
                 // Past the budget it shows as written until its file is
                 // read again; a plot, which reads none, until it changes,
                 // not sampled over and over.
                 let current = ed.needs();
-                let was_wrong = ed.drawings.any_wrong(&current);
+                let before = ed.all_diagnostics();
                 ed.drawings.answer(&need.request, version, drawing, &current);
                 // Rendering settles which version shows.
                 ed.refresh();
-                if was_wrong || ed.drawings.any_wrong(&current) {
+                if ed.all_diagnostics() != before {
                     // Errors to count again.
                     ed.notify();
                 }
