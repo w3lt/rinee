@@ -10,3 +10,8 @@ emojis = "0.9.1"
 regex-lite = "0.1.9"
 rinc = { path = "../rinc" }
 rinpdf = { path = "../rinpdf" }
+
+[dev-dependencies]
+miniz_oxide = { version = "0.9.1", default-features = false, features = [
+  "with-alloc",
+] }
