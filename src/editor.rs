@@ -1117,13 +1117,16 @@ impl Editor {
         self.piece_cache = cache;
         let missing_math = lookup.missing_math.into_inner();
         let missing_images = lookup.missing_images.into_inner();
-        let missing_charts = lookup.missing_charts.into_inner();
+        let mut charts = lookup.missing_charts.into_inner();
+        // Those with something wrong show their source, not asking to be
+        // drawn: every chart asked for before is asked for again.
+        charts.extend(self.needs().into_iter().filter(|n| self.drawings.knows(n)));
 
         let changed = self.patch_view(new_view);
         // An empty document shows a placeholder.
         let _ = self.root.toggle_attribute_with_force("data-empty", st.text().is_empty());
         self.fetch(missing_math, missing_images);
-        self.fetch_charts(missing_charts);
+        self.fetch_charts(charts);
         self.read_data();
         self.paint_search();
         changed
@@ -1330,11 +1333,6 @@ impl Editor {
                 Ok(Some(versions)) => {
                     let was_failed = ed.data.failed.take().is_some();
                     ed.drawings.hold(wanted.paths.into_iter().zip(versions));
-                    // Those whose files were found wrong show their source,
-                    // not asking to be drawn: every chart asked for before
-                    // is asked for again.
-                    let known = ed.needs().into_iter().filter(|n| ed.drawings.knows(n)).collect();
-                    ed.fetch_charts(known);
                     ed.refresh();
                     if was_failed {
                         ed.notify();

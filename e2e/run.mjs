@@ -1407,6 +1407,23 @@ try {
     await sleep(80);
     await expectEq(numbers, "2,2");
   }, `${chart}\n\n${costs}\n\nEnd‸`);
+  // The one put back asks for no drawing itself: it shows what is wrong.
+  await test("a chart put back is drawn from the file as it is now, with the others", `${chart}\n\n${costs}\n\nEnd‸`, async () => {
+    await evaluate("window.__chartBroken = true");
+    await fresh();
+    await expectEq("document.querySelectorAll('.chart-error').length", 2);
+    await evaluate(`document.querySelector('.editor').focus(); wasmBindings.rinee_select(${chart.length + 2}, ${chart.length + costs.length + 4})`);
+    await key("Backspace");
+    await evaluate("window.__chartBroken = false; window.__chartData = 2; window.__chartHeld = { caption: 'Sales', until: new Promise(r => window.__letGo = r) }; window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await evaluate(`__listeners["menu"][0]({ payload: "undo" })`);
+    const end = chart.length + costs.length + 7;
+    await evaluate(`wasmBindings.rinee_select(${end}, ${end})`);
+    await sleep(80);
+    await evaluate("window.__letGo(); window.__chartHeld = undefined; window.__chartData = 1");
+    await sleep(80);
+    await expectEq(numbers, "2,2");
+  }, `${chart}\n\n${costs}\n\nEnd‸`);
   await test("while a file is read, what changes is read after it, once", `${chart}\n\nEnd‸`, async () => {
     await fresh();
     await expectEq(numbers, "1");
