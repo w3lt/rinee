@@ -840,6 +840,7 @@ pdf Document {
         ),
         Table(
             Table {
+                id: 1285,
                 aligns: [
                     Left,
                     Right,

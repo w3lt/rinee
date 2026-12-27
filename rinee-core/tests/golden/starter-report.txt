@@ -175,6 +175,7 @@ pdf Document {
         ),
         Table(
             Table {
+                id: 425,
                 aligns: [
                     Left,
                     Right,

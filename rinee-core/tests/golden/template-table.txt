@@ -17,6 +17,7 @@ pdf Document {
     blocks: [
         Table(
             Table {
+                id: 0,
                 aligns: [
                     Left,
                     Left,

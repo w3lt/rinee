@@ -94,8 +94,9 @@ pub fn document(doc: &Document) -> Result<crate::Pdf, FontError> {
     let info = Info { title: doc.title.clone(), author: doc.author.clone(), lang: doc.lang.clone() };
     let marks = std::mem::take(&mut l.marks);
     let images = std::mem::take(&mut l.images);
+    let problems = std::mem::take(&mut l.problems);
     let (pages, fonts, missing) = l.finish()?;
-    Ok(crate::Pdf { bytes: pdf::write(&pages, &fonts, &images, &marks, size, &info), missing })
+    Ok(crate::Pdf { bytes: pdf::write(&pages, &fonts, &images, &marks, size, &info), missing, problems })
 }
 
 /// A layout's pages, the fonts to embed, and the characters no font has.
@@ -394,6 +395,8 @@ struct Layout {
     apart: Option<Vec<(Dest, f32)>>,
     /// The table of contents' entries, one for each mark.
     contents: Vec<Entry>,
+    /// What no page can hold.
+    problems: Vec<crate::Problem>,
 }
 
 impl Layout {
@@ -424,6 +427,7 @@ impl Layout {
             foot: Vec::new(),
             apart: None,
             contents: Vec::new(),
+            problems: Vec::new(),
         }
     }
 

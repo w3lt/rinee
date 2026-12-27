@@ -30,6 +30,17 @@ pub struct Pdf {
     /// The characters no font has, each shown as a box, in the order they
     /// first appear.
     pub missing: Vec<char>,
+    /// What couldn't be laid out, in order. The pages lack it, so a PDF
+    /// with any isn't the document.
+    pub problems: Vec<Problem>,
+}
+
+/// Something no page can hold. Lengths are in points.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Problem {
+    /// The columns of the table with this `id` need more than the column of
+    /// text is wide.
+    TooWide { table: usize, need: f32, room: f32 },
 }
 
 /// The PDF of `doc`; it fails only on the document's own font.
@@ -106,6 +117,7 @@ mod tests {
     #[test]
     fn writes_every_kind_of_block() {
         let table = Table {
+            id: 0,
             aligns: vec![Align::Left, Align::Right],
             header: vec![text("a"), text("b")],
             rows: vec![vec![text("1"), vec![]]],

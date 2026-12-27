@@ -309,6 +309,7 @@ pdf Document {
         },
         Table(
             Table {
+                id: 249,
                 aligns: [
                     Left,
                 ],
@@ -336,6 +337,7 @@ pdf Document {
         ),
         Table(
             Table {
+                id: 268,
                 aligns: [
                     Left,
                 ],
@@ -372,6 +374,7 @@ pdf Document {
         ),
         Table(
             Table {
+                id: 300,
                 aligns: [
                     Left,
                 ],

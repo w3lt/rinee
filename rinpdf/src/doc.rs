@@ -360,6 +360,8 @@ pub enum Variant {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Table {
+    /// What a [`crate::Problem`] with it names it by.
+    pub id: usize,
     pub aligns: Vec<Align>,
     /// Cells, by row then column; a merged cell is empty.
     pub header: Vec<Vec<Inline>>,

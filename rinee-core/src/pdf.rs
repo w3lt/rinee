@@ -80,7 +80,8 @@ pub fn to_pdf_with(analysis: &rinc::Analysis, res: &dyn PdfResources) -> Result<
                     .help("set a `font` that has it in the front matter");
                     diagnostics.push(d);
                 }
-                Some(pdf.bytes)
+                diagnostics.extend(pdf.problems.iter().map(|p| problem(analysis.text(), p)));
+                (!diagnostics::has_errors(&diagnostics)).then_some(pdf.bytes)
             }
             Err(e) => {
                 diagnostics.push(Diagnostic::error(font_span(doc), e.to_string()));
@@ -92,6 +93,18 @@ pub fn to_pdf_with(analysis: &rinc::Analysis, res: &dyn PdfResources) -> Result<
     match pdf {
         Some(pdf) => Ok(Exported { pdf, warnings: diagnostics }),
         None => Err(diagnostics),
+    }
+}
+
+/// The error of a layout no page can hold, at its place in `text`.
+fn problem(text: &str, problem: &rinpdf::Problem) -> Diagnostic {
+    let line = |start: usize| start..start + text[start..].lines().next().map_or(0, str::len);
+    match *problem {
+        rinpdf::Problem::TooWide { table, need, room } => {
+            let (need, room) = (need.ceil(), room.floor());
+            Diagnostic::error(line(table), format!("the columns need {need} pt; the page has {room} pt"))
+                .help("use fewer columns, or shorter words in them")
+        }
     }
 }
 
@@ -521,6 +534,8 @@ impl Lower<'_> {
                     Align::Right => pdf::Align::Right,
                 });
                 pdf::Block::Table(pdf::Table {
+                    // Where it is, for what is wrong with its layout.
+                    id: b.span.start,
                     aligns: aligns.collect(),
                     header: row(&t.header),
                     rows: t.rows.iter().map(|r| row(r)).collect(),
