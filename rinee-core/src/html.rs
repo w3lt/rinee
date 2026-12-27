@@ -708,18 +708,13 @@ impl Renderer<'_> {
         for (r, row) in rows.iter().enumerate() {
             self.out.push_str("<tr>");
             for (c, cell) in row.iter().enumerate() {
-                if cell.merge != Merge::None {
-                    continue;
-                }
-                let colspan = 1 + row[c + 1..].iter().take_while(|x| x.merge == Merge::Left).count();
-                let rowspan =
-                    1 + rows[r + 1..].iter().take_while(|row| row.get(c).is_some_and(|x| x.merge == Merge::Up)).count();
+                let CellPlace::Own { columns: colspan, rows: rowspan } = cell.place else { continue };
                 let tag = if r == 0 { "th" } else { "td" };
                 let _ = write!(self.out, "<{tag}");
                 if colspan > 1 {
                     let _ = write!(self.out, " colspan=\"{colspan}\"");
                 }
-                if rowspan > 1 && r > 0 {
+                if rowspan > 1 {
                     let _ = write!(self.out, " rowspan=\"{rowspan}\"");
                 }
                 let align = match t.aligns.get(c) {

@@ -13,8 +13,8 @@ use crate::quotes::{Quoter, Quotes};
 use crate::refs::{self, Numbering};
 use rinc::Analysis;
 use rinc::ast::{
-    Align, Block, BlockKind, Caption, Cell, ContainerKind, DefItem, Document, Figure, Inline, InlineKind, Merge, Size,
-    Span, Table, each_block, each_inline,
+    Align, Block, BlockKind, Caption, Cell, ContainerKind, DefItem, Document, Figure, Inline, InlineKind, Size, Span,
+    Table, each_block, each_inline,
 };
 use rinc::math::Parsed;
 
@@ -547,10 +547,7 @@ impl Lower<'_> {
             ),
             BlockKind::Table(t) => {
                 let row = |cells: &[Cell]| -> Vec<Vec<pdf::Inline>> {
-                    cells
-                        .iter()
-                        .map(|c| if c.merge == Merge::None { self.inlines(&c.content) } else { Vec::new() })
-                        .collect()
+                    cells.iter().map(|c| self.inlines(&c.content)).collect()
                 };
                 let mut caption = self.mark(b).map(|m| vec![pdf::Inline::Text(m.to_owned())]);
                 if let Some(text) = &t.caption {

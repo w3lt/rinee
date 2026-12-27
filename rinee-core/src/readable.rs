@@ -1,7 +1,7 @@
 //! The text a reader sees, without markup, and its words: what the
 //! status bar counts.
 
-use rinc::ast::{Block, BlockKind, Caption, DefItem, Document, Merge, plain_text};
+use rinc::ast::{Block, BlockKind, Caption, CellPlace, DefItem, Document, plain_text};
 
 /// The text a reader sees, one block a line: no markup, front matter or
 /// formulas set apart. Words and characters are counted in it.
@@ -24,7 +24,10 @@ pub fn of_blocks(bs: &[Block]) -> String {
                 BlockKind::DefList(items) => items.iter().flat_map(DefItem::parts).for_each(|bs| blocks(bs, out)),
                 BlockKind::Table(t) => {
                     for row in std::iter::once(&t.header).chain(&t.rows) {
-                        let cells = row.iter().filter(|c| c.merge == Merge::None).map(|c| plain_text(&c.content));
+                        let cells = row
+                            .iter()
+                            .filter(|c| matches!(c.place, CellPlace::Own { .. }))
+                            .map(|c| plain_text(&c.content));
                         out.push(cells.collect::<Vec<_>>().join(" "));
                     }
                     out.extend(t.caption.as_deref().map(plain_text));

@@ -474,17 +474,26 @@ pub struct Table {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cell {
     pub span: Span,
+    /// None in one joined to another.
     pub content: Vec<Inline>,
-    pub merge: Merge,
+    pub place: CellPlace,
 }
 
-/// Merged cells: a cell holding only `<` joins the cell on its left, a cell
-/// holding only `^` joins the cell above.
+/// Where a cell is drawn. A cell holding only `<` joins the cell on its
+/// left, and one holding only `^` the cell above; what joins makes a
+/// rectangle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Merge {
-    None,
-    Left,
-    Up,
+pub enum CellPlace {
+    /// Here, over this many columns and rows.
+    Own { columns: usize, rows: usize },
+    /// In the cell at this row, the header's first, and column, which covers
+    /// it.
+    Joined { row: usize, column: usize },
+}
+
+impl CellPlace {
+    /// A cell merged with no other.
+    pub const ONE: CellPlace = CellPlace::Own { columns: 1, rows: 1 };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

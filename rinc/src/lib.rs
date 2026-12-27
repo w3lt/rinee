@@ -121,6 +121,7 @@ mod references;
 pub mod scope;
 pub mod semantics;
 pub mod sources;
+mod tables;
 mod validate;
 pub mod wire;
 

@@ -205,8 +205,11 @@ wire! {
         caption: Opt<Seq<Inline>>,
         label: Opt<Str>,
     }
-    struct Cell for ast::Cell { span: Span, content: Seq<Inline>, merge: Merge }
-    enum Merge for ast::Merge { 0 None, 1 Left, 2 Up }
+    struct Cell for ast::Cell { span: Span, content: Seq<Inline>, place: CellPlace }
+    enum CellPlace for ast::CellPlace {
+        0 Own { columns: Nat<usize>, rows: Nat<usize> },
+        1 Joined { row: Nat<usize>, column: Nat<usize> },
+    }
     enum ContainerKind for ast::ContainerKind {
         0 Note,
         1 Tip,

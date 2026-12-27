@@ -798,6 +798,11 @@ impl<'a> Parser<'a> {
             end = l.end();
             j += 1;
         }
+        rows.insert(0, header);
+        for d in crate::tables::merge(&mut rows, 1, self.src) {
+            self.report(d);
+        }
+        let header = rows.remove(0);
         let table = Table { aligns, header, rows, caption, label };
         Some((Block { kind: BlockKind::Table(table), span: self.lines[i].start..end }, j))
     }
@@ -807,20 +812,7 @@ impl<'a> Parser<'a> {
         let line = self.lines[i];
         let span = line.start..line.start + line.marker().len();
         let cells = inline::row(self.src, span, &mut self.out)?;
-        Some(
-            cells
-                .into_iter()
-                .map(|(span, content)| {
-                    let merge = match &self.src[span.clone()] {
-                        "<" => Merge::Left,
-                        "^" => Merge::Up,
-                        _ => Merge::None,
-                    };
-                    let content = if merge == Merge::None { content } else { Vec::new() };
-                    Cell { span, content, merge }
-                })
-                .collect(),
-        )
+        Some(cells.into_iter().map(|(span, content)| Cell { span, content, place: CellPlace::ONE }).collect())
     }
 
     /// Whether line `i` is a term: a line of text with a definition right
@@ -1613,7 +1605,9 @@ mod tests {
         assert_eq!(&src[t.header[0].span.clone()], "Tool");
         assert!(matches!(&t.rows[0][0].content[0].kind, InlineKind::Code { code, .. } if code == "a|b"));
         assert_eq!(text(&t.rows[0][0].content), "a|b c|d e|f");
-        assert_eq!((t.rows[1][0].merge, t.rows[1][1].merge), (Merge::Left, Merge::Up));
+        assert_eq!(t.rows[0][1].place, CellPlace::Own { columns: 1, rows: 2 });
+        assert_eq!(t.rows[1][1].place, CellPlace::Joined { row: 1, column: 1 });
+        assert_eq!((t.rows[1][0].place, text(&t.rows[1][0].content)), (CellPlace::ONE, "<".into()), "nothing to join");
         assert_eq!(text(t.caption.as_ref().unwrap()), "Speeds");
         assert_eq!(t.label.as_deref(), Some("tbl-speed"));
         assert_eq!(&src[b[0].span.clone()], &src[..src.len() - 6]);

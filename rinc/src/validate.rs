@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::analysis::Analysis;
 use crate::ast::{
-    Arg, Block, BlockKind, Caption, Document, Inline, InlineKind, Span, Value, ValueKind, each_block, each_inline,
+    Arg, Block, BlockKind, Caption, Cell, Document, Inline, InlineKind, Span, Value, ValueKind, each_block, each_inline,
 };
 use crate::front_matter::FONT_SIZES;
 use crate::math::ast::{Expr, ExprKind};
@@ -30,6 +30,9 @@ pub enum Invalid {
     /// A table row (or its header) not as wide as the alignment row: the
     /// table's span.
     TableWidth(Span),
+    /// Merged cells that aren't whole rectangles inside the header or the
+    /// body, or overlap: the table's span.
+    Merges(Span),
     /// A citation naming no source: its span.
     EmptyCitation(Span),
     /// A formula whose source isn't the text it was written as: the
@@ -236,6 +239,10 @@ impl Tree<'_> {
                 let rows = std::iter::once(&t.header).chain(&t.rows);
                 if rows.clone().any(|r| r.len() != t.aligns.len()) {
                     return Err(Invalid::TableWidth(span.clone()));
+                }
+                let cells: Vec<&[Cell]> = rows.clone().map(Vec::as_slice).collect();
+                if !crate::tables::merges_hold(&cells, t.aligns.len(), 1) {
+                    return Err(Invalid::Merges(span.clone()));
                 }
                 self.in_order(rows.clone().flatten().map(|c| &c.span), span)?;
                 for c in rows.flatten() {
@@ -486,7 +493,7 @@ fn block_label(b: &Block) -> Option<&str> {
 mod tests {
     use super::*;
     use crate::analyze;
-    use crate::ast::Table;
+    use crate::ast::{CellPlace, Table};
 
     const DOC: &str = "---\nnumbering: true\nfontsize: 11pt\n---\n@source(k, type=book, title=\"K\")\n\n\
 # Intro {#sec}\n\nSee @ref(sec), @cite(k, page=\"2\") and $x^2$[^1].\n\n- item\n\n\
@@ -587,6 +594,14 @@ mod tests {
             rows[0].pop();
         });
         assert_eq!(got, Err(Invalid::TableWidth(want)), "a row narrower than the alignments");
+        let mut want = 0..0;
+        let got = broken(|a| {
+            let b = block(a, |k| matches!(k, BlockKind::Table(_)));
+            want = b.span.clone();
+            let BlockKind::Table(Table { rows, .. }) = &mut b.kind else { unreachable!() };
+            rows[0][0].place = CellPlace::Joined { row: 7, column: 7 };
+        });
+        assert_eq!(got, Err(Invalid::Merges(want)), "a cell joined to none");
         let mut want = 0..0;
         let got = broken(|a| {
             let i = inline(a, |k| matches!(k, InlineKind::Cite(_)));
