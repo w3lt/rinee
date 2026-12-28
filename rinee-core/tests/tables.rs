@@ -283,6 +283,12 @@ fn a_files_cell_keeps_each_of_its_line_breaks() {
     assert!(line > 0.0);
     assert!((y("a2") - y("b2") - 3.0 * line).abs() < 0.1, "two blank lines: {} of {line}", y("a2") - y("b2"));
     assert!((y("three") - y("b3") - line).abs() < 0.1, "a blank first line");
+    // Those it ends with too: they are lines below its text.
+    let pages = export_with("@table(\"a.csv\")", "K\none\n\"two\n\"\n\"three\r\n\r\n\"\nfour\n");
+    let y = |t: &str| at(&pages[0], t).y;
+    let row = y("one") - y("two");
+    assert!((y("two") - y("three") - row - line).abs() < 0.1, "a blank last line");
+    assert!((y("three") - y("four") - row - 2.0 * line).abs() < 0.1, "two");
 }
 
 #[test]
@@ -356,7 +362,8 @@ fn a_heading_over_a_tall_start_gives_way() {
         assert_eq!(pages_with(&pages, "h000")[0], head, "a header of {lines} lines is whole");
     }
     let text = |t: &str| Inline::Text(t.into());
-    for lines in 30..46 {
+    // With a footnote of one line, and of over half a page.
+    for (lines, note) in (30..46).map(|lines| (lines, 1)).chain((12..24).map(|lines| (lines, 25))) {
         let rows = vec![vec![cell("h", 1, 1, 1)], vec![cell("r", lines, 1, 1)]];
         let caption = vec![text("Cap"), Inline::Note(1)];
         let blocks = [
@@ -365,11 +372,12 @@ fn a_heading_over_a_tall_start_gives_way() {
             vec![Block::Table(Table { id: 0, aligns: vec![Align::Left], headers: 1, rows, caption })],
         ]
         .concat();
-        let notes = vec![vec![Block::Paragraph(vec![text("Noted.")])]];
+        let noted = (0..note).flat_map(|_| [text("Noted."), Inline::Break]).collect();
+        let notes = vec![vec![Block::Paragraph(noted)]];
         let pdf = rinpdf::pdf(&Document { blocks, notes, ..Document::default() }).unwrap();
         let pages = read::pages(&pdf.bytes);
         let on = ["Title", "Cap", "h000", "r000"].map(|t| pages_with(&pages, t)[0]);
-        assert_eq!(on, [on[0]; 4], "a row of {lines} lines");
+        assert_eq!(on, [on[0]; 4], "a row of {lines} lines, a footnote of {note}");
     }
 }
 

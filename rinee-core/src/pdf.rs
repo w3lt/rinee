@@ -584,7 +584,7 @@ impl Lower<'_> {
                                 // Text as it is: its quotes stay straight.
                                 let cell = |text: &str| {
                                     let mut content = Vec::new();
-                                    for (i, line) in text.lines().enumerate() {
+                                    for (i, line) in crate::tables::lines(text).enumerate() {
                                         content.extend((i > 0).then_some(pdf::Inline::Break));
                                         content.extend((!line.is_empty()).then(|| pdf::Inline::Text(line.to_owned())));
                                     }

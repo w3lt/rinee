@@ -132,7 +132,7 @@ pub(crate) fn data_table(table: &crate::tables::Resolved) -> String {
         });
         for (text, align) in row.zip(table.aligns()) {
             open_cell(&mut out, tag, (1, 1), *align, text);
-            let lines: Vec<String> = text.lines().map(escape).collect();
+            let lines: Vec<String> = crate::tables::lines(text).map(escape).collect();
             let _ = write!(out, "{}</{tag}>", lines.join("<br>"));
         }
         out.push_str(if i == 0 { "</tr></thead><tbody>" } else { "</tr>" });
@@ -1673,7 +1673,7 @@ mod tests {
     fn a_files_cells_are_text_as_it_is() {
         let a = rinc::analyze("@table(\"a.csv\", align=[left, right])");
         let BlockKind::Table(t) = &a.document().blocks[0].kind else { unreachable!() };
-        let csv = "a,<b>\n**x**,\"1 & 2\r\n3\"\n,antidisestablishment\n";
+        let csv = "a,<b>\n**x**,\"1 & 2\r\n3\"\n,antidisestablishment\n\"y\n\",\"z\n\n\"\n";
         let data = crate::csv::parse(csv.as_bytes()).map_err(crate::csv::Unread::Malformed);
         let html = crate::tables::html(t, t.file().unwrap(), &data).unwrap().html;
         let (left, right) = ("style=\"text-align:left\"", "style=\"text-align:right\"");
@@ -1682,7 +1682,8 @@ mod tests {
             format!(
                 "<span class=\"scroll\"><table><thead><tr><th {left}>a</th><th {right}>&lt;b&gt;</th></tr></thead>\
                  <tbody><tr><td {left}>**x**</td><td {right}>1 &amp; 2<br>3</td></tr>\
-                 <tr><td {left}></td><td class=\"long\" {right}>antidisestablishment</td></tr></tbody></table></span>"
+                 <tr><td {left}></td><td class=\"long\" {right}>antidisestablishment</td></tr>\
+                 <tr><td {left}>y<br><br></td><td {right}>z<br><br><br></td></tr></tbody></table></span>"
             )
         );
     }

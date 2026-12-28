@@ -107,8 +107,8 @@ rinc finds which cells are merged (`CellPlace`), once for all that draws them.
   `.csv`, in any case. The file is read as a chart's is, once for all that
   draws it.
 - The file's first record is the header, one row. Its cells are text as it is:
-  no markup, no merged cells, straight quotes. A line break in one is kept;
-  spaces around its text and repeated ones aren't drawn.
+  no markup, no merged cells, straight quotes. A line break in one is kept,
+  one at its end too; spaces around its text and repeated ones aren't drawn.
 - `columns` names the columns drawn, in order, exactly as the file's header
   does. Each names one column of the file. Without it, all are drawn.
 - `align` has a word for each of `columns`, or, without it, each of the

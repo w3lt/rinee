@@ -143,6 +143,14 @@ pub fn html(t: &Table, file: &TableFile, data: &Result<csv::Table, Unread>) -> D
     })
 }
 
+/// The lines of a cell's `text`, to go between line breaks. As a break
+/// starts a line but is none, one more is there for the text's last line if
+/// that is blank.
+pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
+    let last = text.ends_with('\n').then_some("");
+    text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line)).chain(last)
+}
+
 /// Whether a cell `t` draws from its file in `data` has `c` in it.
 pub(crate) fn has(t: &Table, data: &Snapshot, c: char) -> bool {
     let Some((file, source)) = t.file().and_then(|f| Some((f, data.get(&f.path)?))) else { return false };
