@@ -124,23 +124,9 @@ fn broken(fonts: &Fonts, words: Vec<Word>, width: f32) -> Vec<Word> {
             let atoms = atoms(&run);
             let mut from = 0;
             while from < atoms.len() {
-                let mut used = piece.width;
-                let fit = atoms[from..].iter().take_while(|a| {
-                    used += a.width;
-                    used <= width
-                });
-                let mut count = fit.count();
-                // Shaped by itself, a part may be wider than it was.
-                let part = loop {
-                    let n = if piece.parts.is_empty() { count.max(1) } else { count };
-                    let Some(part) = (n > 0).then(|| part(fonts, &run, &atoms[from..from + n])) else { break None };
-                    if piece.width + part.width() <= width || n == 1 && piece.parts.is_empty() {
-                        from += n;
-                        break Some(part);
-                    }
-                    count = n - 1;
-                };
-                if let Some(part) = part {
+                let least = usize::from(piece.parts.is_empty());
+                if let Some((count, part)) = fitting(fonts, &run, &atoms[from..], width - piece.width, least) {
+                    from += count;
                     piece.width += part.width();
                     piece.parts.push(part);
                 }
@@ -153,6 +139,20 @@ fn broken(fonts: &Fonts, words: Vec<Word>, width: f32) -> Vec<Word> {
         out.push(piece);
     }
     out
+}
+
+/// The run of as many of `atoms`, the next of `run`'s, as fit in `room`, and
+/// how many they are: `least` of them whether they fit or not. `None` if
+/// that is none.
+fn fitting(fonts: &Fonts, run: &Run, atoms: &[Atom], room: f32, least: usize) -> Option<(usize, Run)> {
+    let mut used = 0.0;
+    let fit = atoms.iter().take_while(|a| {
+        used += a.width;
+        used <= room
+    });
+    // Shaped by itself, a part may be wider than it was.
+    let counts = (least.max(1)..=fit.count().max(least)).rev();
+    counts.map(|n| (n, part(fonts, run, &atoms[..n]))).find(|(n, part)| *n == least || part.width() <= room)
 }
 
 /// The run of `atoms`, some of `run`'s.

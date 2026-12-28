@@ -532,6 +532,39 @@ fn random_table(seed: &mut u64) -> (usize, Vec<Vec<Cell>>, Vec<Drawn>) {
     (headers, rows, cells)
 }
 
+/// Checks that no two texts of `page` are drawn over each other.
+fn overlap_nothing(page: &Page, at: &str) {
+    for (i, a) in page.shown.iter().enumerate() {
+        for b in &page.shown[i + 1..] {
+            let over = a.x.0 < b.x.1 && b.x.0 < a.x.1 && (a.y - b.y).abs() < 0.8 * LINE;
+            assert!(!over, "{at}: {a:?} and {b:?}");
+        }
+    }
+}
+
+/// How many of the `body` rows, after the header's, are on several pages,
+/// `page` giving that of a line of a cell; no cell is merged. Each must fit
+/// neither under the header nor, being the first, with it.
+fn rows_split(body: std::ops::Range<usize>, cells: &[Drawn], page: &dyn Fn(&str, usize) -> usize) -> usize {
+    let height = |r: usize| {
+        let own = cells.iter().filter(|c| c.2 == r);
+        own.map(|c| c.1).max().map_or(LINE, |lines| lines as f32 * LINE) + PAD
+    };
+    let head = PAD + (0..body.start).map(height).sum::<f32>();
+    let repeats = body.start > 0 && head <= PAGE / 2.0;
+    let first = body.start;
+    let split = body.filter(|r| {
+        let own = cells.iter().filter(|c| c.2 == *r);
+        own.flat_map(|c| (0..c.1).map(|i| page(&c.0, i))).collect::<HashSet<_>>().len() > 1
+    });
+    split
+        .inspect(|&r| {
+            let taken = if repeats || r == first { head } else { 0.0 };
+            assert!(height(r) + taken > PAGE - 0.1, "row {r} is split");
+        })
+        .count()
+}
+
 /// Every page rule of the specification that can be read off a page, on
 /// random tables.
 #[test]
@@ -548,12 +581,7 @@ fn random_tables_lose_repeat_and_overlap_nothing() {
             for s in &page.shown {
                 found.entry(s.text.as_str()).or_default().push((n, -s.y));
             }
-            for (i, a) in page.shown.iter().enumerate() {
-                for b in &page.shown[i + 1..] {
-                    let over = a.x.0 < b.x.1 && b.x.0 < a.x.1 && (a.y - b.y).abs() < 0.8 * LINE;
-                    assert!(!over, "{round}: {a:?} and {b:?}, page {n}");
-                }
-            }
+            overlap_nothing(page, &format!("{round}, page {n}"));
         }
         let places =
             |name: &str, line: usize| found.get(format!("{name}{line:03}").as_str()).cloned().unwrap_or_default();
@@ -578,25 +606,8 @@ fn random_tables_lose_repeat_and_overlap_nothing() {
         }
         let known: Vec<_> = starts.iter().filter(|s| s.1 > f32::MIN).collect();
         assert!(known.windows(2).all(|w| w[0] < w[1]), "{round}: rows are out of order");
-        // A row alone that is on two pages would fit neither under the
-        // header nor, being the first, with it.
-        let height = |r: usize| {
-            let own = cells.iter().filter(|c| c.2 == r);
-            own.map(|c| c.1).max().map_or(LINE, |lines| lines as f32 * LINE) + PAD
-        };
-        let flat = |rows: std::ops::Range<usize>| cells.iter().filter(|c| rows.contains(&c.2)).all(|c| c.3 == 1);
-        if flat(0..count) {
-            let head = PAD + (0..headers).map(height).sum::<f32>();
-            let repeats = headers > 0 && head <= PAGE / 2.0;
-            for r in headers..count {
-                let on: HashSet<usize> =
-                    cells.iter().filter(|c| c.2 == r).flat_map(|c| (0..c.1).map(|i| places(&c.0, i)[0].0)).collect();
-                if on.len() > 1 {
-                    split += 1;
-                    let taken = if repeats || r == headers { head } else { 0.0 };
-                    assert!(height(r) + taken > PAGE - 0.1, "{round}: row {r} is split");
-                }
-            }
+        if cells.iter().all(|c| c.3 == 1) {
+            split += rows_split(headers..count, &cells, &|name, line| places(name, line)[0].0);
         }
     }
     assert!(repeated > 100 && split > 10, "{repeated} {split}");
