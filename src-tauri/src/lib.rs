@@ -233,7 +233,8 @@ async fn read_data_files<R: Runtime>(
     let request = rinee_core::export::DataRequest::decode(raw(&request)?).map_err(|e| e.to_string())?;
     let label = window.label().to_owned();
     tauri::async_runtime::spawn_blocking(move || {
-        let open = |path: &str, most| files::read_data(request.context.path(), path, most);
+        let patience = files::Patience::default();
+        let open = |path: &str, most| files::read_data(request.context.path(), path, most, &patience);
         app.state::<AppState>().data.read(&label, &request, open)
     })
     .await
@@ -282,7 +283,7 @@ struct Exported {
 fn pdf_of(request: &rinee_core::export::Request) -> Result<(Vec<u8>, Exported), Vec<String>> {
     let analysis = rinee_core::rinc::Analysis::decode(&request.analysis).map_err(|e| vec![e.to_string()])?;
     let describe = |d: &rinee_core::Diagnostic| rinee_core::diagnostics::describe(analysis.text(), d);
-    match rinee_core::pdf::to_pdf_with(&analysis, &resources::Beside { doc_path: request.context.path() }) {
+    match rinee_core::pdf::to_pdf_with(&analysis, &resources::Beside::new(request.context.path())) {
         Ok(exported) => Ok((
             exported.pdf,
             Exported {
