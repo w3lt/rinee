@@ -1,5 +1,6 @@
 //! Reading and writing documents and loading images for the editor.
 
+use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{Read, Seek};
@@ -329,8 +330,13 @@ pub fn read_image(path: &Path, file: fs::File) -> Result<Vec<u8>, String> {
 /// The bytes of the data file of its own that the document at `doc_path`
 /// names by `path`, found as an image is ([`own_file`]), and read no
 /// further than `most` bytes: an error if it holds more, or if another
-/// program keeps changing it.
-pub fn read_data(doc_path: Option<&str>, path: &str, most: usize) -> Result<Vec<u8>, rinee_core::csv::Unread> {
+/// program keeps changing it for longer than there is `patience`.
+pub fn read_data(
+    doc_path: Option<&str>,
+    path: &str,
+    most: usize,
+    patience: &Patience,
+) -> Result<Vec<u8>, rinee_core::csv::Unread> {
     use rinee_core::csv::Unread;
     let root = document_folder(doc_path).ok_or(Unread::Missing)?;
     let (_, file) = own_file(root, path).map_err(|_| Unread::Missing)?;
@@ -338,26 +344,48 @@ pub fn read_data(doc_path: Option<&str>, path: &str, most: usize) -> Result<Vec<
         (&file).rewind()?;
         read_at_most(file.try_clone()?, most as u64)
     };
-    settled(&file, read, std::thread::sleep)
+    settled(&file, read, |time| patience.wait(time))
         .map_err(|_| Unread::Missing)?
         .ok_or(Unread::Changing)?
         .ok_or(Unread::TooLarge)
 }
 
+/// How long one reading of a document's files may yet wait, in all, for
+/// those being saved: none is shown before the last is read.
+pub struct Patience(Cell<Duration>);
+
+impl Default for Patience {
+    fn default() -> Patience {
+        Patience(Cell::new(Duration::from_secs(2)))
+    }
+}
+
+impl Patience {
+    /// Waits for `time`, or not at all if that is more than is left.
+    fn wait(&self, time: Duration) -> bool {
+        let left = self.0.get().checked_sub(time);
+        if let Some(left) = left {
+            self.0.set(left);
+            std::thread::sleep(time);
+        }
+        left.is_some()
+    }
+}
+
 /// What `read` gives of `file` while nothing changes it, or `None`: a
 /// spreadsheet may be saving it, and half of that is no version of it. It
 /// is read again a few times, each after a longer `wait`, before it is given
-/// up on: a slow disk may take a second to save it.
+/// up on, or until `wait` says no: a slow disk may take a second to save it.
 fn settled<T>(
     file: &fs::File,
     mut read: impl FnMut() -> std::io::Result<T>,
-    mut wait: impl FnMut(Duration),
+    mut wait: impl FnMut(Duration) -> bool,
 ) -> std::io::Result<Option<T>> {
     const TRIES: u32 = 7;
     let stamp = || file.metadata().map(|m| (m.len(), m.modified().ok()));
     for tried in 0..TRIES {
-        if tried > 0 {
-            wait(Duration::from_millis(10 << tried));
+        if tried > 0 && !wait(Duration::from_millis(10 << tried)) {
+            break;
         }
         let before = stamp()?;
         let found = read()?;
@@ -1257,10 +1285,10 @@ mod tests {
         let doc = d.join("doc.rin");
         let doc = doc.to_str();
         fs::write(d.join("s.csv"), "a,b\n1,2\n").unwrap();
-        assert_eq!(read_data(doc, "s.csv", 8).unwrap(), b"a,b\n1,2\n");
+        assert_eq!(read_data(doc, "s.csv", 8, &Patience::default()).unwrap(), b"a,b\n1,2\n");
         let f = fs::File::create(d.join("big.csv")).unwrap();
         let limit = rinee_core::csv::limits::MAX_BYTES as u64;
-        let read_data = |doc, path| read_data(doc, path, limit as usize);
+        let read_data = |doc, path| read_data(doc, path, limit as usize, &Patience::default());
         f.set_len(limit).unwrap();
         assert_eq!(read_data(doc, "big.csv").unwrap().len() as u64, limit);
         f.set_len(limit + 1).unwrap();
@@ -1291,7 +1319,11 @@ mod tests {
                 }
                 Ok(half)
             };
-            let found = settled(&fs::File::open(&path).unwrap(), read, |time| waits.push(time.as_millis())).unwrap();
+            let wait = |time: Duration| {
+                waits.push(time.as_millis());
+                true
+            };
+            let found = settled(&fs::File::open(&path).unwrap(), read, wait).unwrap();
             (found, waits)
         };
         assert_eq!(read(0), (Some(b"a\n".to_vec()), vec![]));
@@ -1299,6 +1331,30 @@ mod tests {
         let (found, waits) = read(usize::MAX);
         assert_eq!(found, None, "given up on");
         assert!((1000..2000).contains(&waits.iter().sum::<u128>()), "{waits:?}: time for a slow disk");
+        fs::remove_dir_all(d).ok();
+    }
+
+    /// However many files are being saved, one reading waits so long only.
+    #[test]
+    fn the_files_of_a_reading_share_its_patience() {
+        let patience = Patience(Cell::new(Duration::from_millis(50)));
+        let d = temp_dir("data-patience");
+        let path = d.join("s.csv");
+        let start = std::time::Instant::now();
+        let reads = [(); 3].map(|()| {
+            fs::write(&path, "a\n").unwrap();
+            let mut reads = 0;
+            let read = || {
+                reads += 1;
+                fs::write(&path, format!("a\n{}", "1\n".repeat(reads)))
+            };
+            let found = settled(&fs::File::open(&path).unwrap(), read, |time| patience.wait(time)).unwrap();
+            assert_eq!(found, None);
+            reads
+        });
+        assert_eq!(reads, [2, 2, 1], "each would wait 20 ms, then 40");
+        assert!(start.elapsed() >= Duration::from_millis(40));
+        assert_eq!(patience.0.get(), Duration::from_millis(10));
         fs::remove_dir_all(d).ok();
     }
 
@@ -1315,7 +1371,7 @@ mod tests {
         assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
         let doc = d.join("doc.rin");
         for path in ["peek.csv", "zero.csv", "pipe.csv"] {
-            assert_eq!(read_data(doc.to_str(), path, 1 << 20), Err(Unread::Missing), "{path}");
+            assert_eq!(read_data(doc.to_str(), path, 1 << 20, &Patience::default()), Err(Unread::Missing), "{path}");
         }
         // A device opened where a file was found is not read.
         assert!(read_at_most(fs::File::open("/dev/zero").unwrap(), 16).is_err());
