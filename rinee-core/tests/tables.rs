@@ -345,6 +345,34 @@ fn headings_stay_with_the_table_under_them() {
     assert_eq!([pages_with(&tall, "Title")[0], pages_with(&tall, "h000")[0], pages_with(&tall, "r000")[0]], [0; 3]);
 }
 
+/// A heading over a table never takes its header from its first row, nor is
+/// left behind when its footnote is the caption's too.
+#[test]
+fn a_heading_over_a_tall_start_gives_way() {
+    for lines in 38..45 {
+        let pages = lay_out_headed(vec![vec![cell("h", lines, 1, 1)], vec![cell("r", 1, 1, 1)]], 5);
+        let [head, row] = [format!("h{:03}", lines - 1), "r000".into()].map(|t| pages_with(&pages, &t)[0]);
+        assert_eq!(head, row, "a header of {lines} lines");
+        assert_eq!(pages_with(&pages, "h000")[0], head, "a header of {lines} lines is whole");
+    }
+    let text = |t: &str| Inline::Text(t.into());
+    for lines in 30..46 {
+        let rows = vec![vec![cell("h", 1, 1, 1)], vec![cell("r", lines, 1, 1)]];
+        let caption = vec![text("Cap"), Inline::Note(1)];
+        let blocks = [
+            vec![Block::Paragraph(vec![text("Text.")]); 5],
+            vec![Block::Heading { level: 1, content: vec![text("Title"), Inline::Note(1)] }],
+            vec![Block::Table(Table { id: 0, aligns: vec![Align::Left], headers: 1, rows, caption })],
+        ]
+        .concat();
+        let notes = vec![vec![Block::Paragraph(vec![text("Noted.")])]];
+        let pdf = rinpdf::pdf(&Document { blocks, notes, ..Document::default() }).unwrap();
+        let pages = read::pages(&pdf.bytes);
+        let on = ["Title", "Cap", "h000", "r000"].map(|t| pages_with(&pages, t)[0]);
+        assert_eq!(on, [on[0]; 4], "a row of {lines} lines");
+    }
+}
+
 fn lay_out_headed(rows: Vec<Vec<Cell>>, before: usize) -> Vec<Page> {
     let mut blocks = vec![Block::Paragraph(vec![Inline::Text("Text.".into())]); before];
     blocks.push(Block::Heading { level: 1, content: vec![Inline::Text("Title".into())] });

@@ -340,19 +340,19 @@ impl Layout {
     pub(super) fn headed_table(&mut self, headings: &[Block], table: &Table) {
         let Some(grid) = self.measure(table) else { return self.blocks(headings) };
         let height = self.headings_height(headings);
-        let mut over = 0.0;
+        let mut placed = false;
         if let Some(above) = headings.iter().find_map(|b| self.space_over(b))
             && let Some(start) = self.start(table, &grid, height + GAP)
         {
-            over = height + GAP;
+            placed = true;
             // Each heading asks for three lines after it.
             let start = start.max(3.0 * self.body * LEADING);
-            if self.y < self.top() && !fits(above + over + start, self.room()) {
+            if self.y < self.top() && !fits(above + height + GAP + start, self.room()) {
                 self.new_page();
             }
         }
         headings.iter().for_each(|b| self.block(b));
-        self.table(table, &grid, over);
+        self.table(table, &grid, placed);
     }
 
     /// The room `table`, measured as `grid`, takes here to start: its
@@ -362,9 +362,11 @@ impl Layout {
     fn start(&mut self, table: &Table, grid: &Grid, over: f32) -> Option<f32> {
         let mut starts = grid.starts_of_it().to_vec();
         let (mut here, mut fresh) = (0.0, over);
-        if !table.caption.is_empty() {
-            // A row starts under its header.
+        if over > 0.0 || !table.caption.is_empty() {
+            // Better apart from these than its header from its rows.
             starts.truncate(3);
+        }
+        if !table.caption.is_empty() {
             let words = self.caption_words(table);
             let lines = wrap(&words, self.right - self.left);
             let height = lines.iter().map(|l| line_height(l, self.body).0).sum::<f32>() + GAP / 2.0;
@@ -382,12 +384,12 @@ impl Layout {
         words.out
     }
 
-    /// Sets `table`, measured as `grid`, on a fresh page if it can start
-    /// there, under what is `over` it, and not here. A caption no page holds
-    /// with the start is set as text is.
-    fn table(&mut self, table: &Table, grid: &Grid, over: f32) {
+    /// Sets `table`, measured as `grid`: here if it was `placed` with its
+    /// headings, or else on a fresh page if it can start there and not here.
+    /// A caption no page holds with the start is set as text is.
+    fn table(&mut self, table: &Table, grid: &Grid, placed: bool) {
         self.gap(GAP);
-        let mut start = self.start(table, grid, over);
+        let start = if placed { Some(0.0) } else { self.start(table, grid, 0.0) };
         let apart = start.is_none() && !table.caption.is_empty();
         if start.is_some_and(|start| !fits(start, self.room())) {
             self.new_page();
@@ -398,7 +400,7 @@ impl Layout {
             self.gap(GAP / 2.0);
         }
         if apart {
-            start = grid.starts_of_it().into_iter().find(|start| fits(*start, self.page_room()));
+            let start = grid.starts_of_it().into_iter().find(|start| fits(*start, self.page_room()));
             if start.is_some_and(|start| !fits(start, self.room())) {
                 self.new_page();
             }
