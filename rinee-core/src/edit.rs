@@ -442,6 +442,8 @@ pub fn clear_formatting(st: &State) -> Edit {
     each_block(&doc.blocks, &mut |b| match &b.kind {
         BlockKind::Container { title: Some(t), .. } => places.push((t.span.clone(), Place::Title)),
         BlockKind::Table(t) => {
+            // A `)` ends a `@format(…)` too.
+            places.extend(t.caption.as_ref().map(|c| (c.span().clone(), Place::Title)));
             places.extend(t.grid().into_iter().flat_map(rinc::ast::Grid::cells).map(|c| (c.span.clone(), Place::Cell)));
         }
         _ => {}
@@ -2169,6 +2171,14 @@ x
             assert_eq!(clear(&row(kept)), row(kept).replace('‸', "|"));
         }
         assert_eq!(clear("`a;‸b` c"), "a;|b c");
+        // In a caption, code holding half a pair.
+        for (open, close) in
+            [("@table(caption=@format(", "))\n@header(a)\n@end(table)"), ("@table(\"a.csv\", caption=@format(", "))")]
+        {
+            let kept = format!("{open}see `a)‸` x{close}");
+            assert_eq!(clear(&kept), kept.replace('‸', "|"));
+            assert_eq!(clear(&format!("{open}see `a‸` x{close}")), format!("{open}see a| x{close}"));
+        }
         // Code in a link's text that holds its `]` stays, so its address does.
         for kept in ["[`f(x)‸](u)`](v)", "@callout(note)\n@title([`f(x)‸](u)`](v))\n@end(callout)"] {
             assert_eq!(clear(kept), kept.replace('‸', "|"));

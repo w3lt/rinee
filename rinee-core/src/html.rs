@@ -567,6 +567,8 @@ impl Renderer<'_> {
                     None => self.undrawn(&b.span),
                 },
                 TableContent::Rows(_) if self.active(&b.span) => self.run(b.span.clone(), "src"),
+                // Left open in its arguments, it holds what follows.
+                TableContent::Rows(grid) if grid.rows.is_empty() => self.undrawn(&b.span),
                 TableContent::Rows(grid) => self.table(t, grid, &b.span, num.as_deref()),
             },
             BlockKind::Container { kind, title, blocks, .. } => {
@@ -1651,6 +1653,20 @@ mod tests {
         assert!(away[0].html.contains("class=\"w table\"") && caption < rows, "{}", away[0].html);
         assert!(away[2].html.contains("<span class=\"chart-error\" title=\"no such column\">"), "{}", away[2].html);
         assert!(!html(3)[0].html.contains("<i>"), "its source, with the caret in it");
+    }
+
+    #[test]
+    fn a_table_without_rows_shows_its_source() {
+        for table in
+            ["@table(caption=\"x\n\nlots of text\n\nMore", "@table()\n@end(table)", "@table()\nno row\n@end(table)"]
+        {
+            let src = format!("Intro\n\n{table}");
+            let view = render(&src, rinc::analyze(src.as_str()).document(), 0..0, &NoResources);
+            let html: String = view.iter().map(|b| b.html.as_str()).collect();
+            assert!(!html.contains("<table>"), "{html}");
+            let last = table.lines().last().unwrap();
+            assert!(html.contains(last), "{last} in {html}");
+        }
     }
 
     #[test]
