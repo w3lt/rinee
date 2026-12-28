@@ -582,10 +582,13 @@ impl Lower<'_> {
                             Ok((table, warnings)) => {
                                 self.diagnostics.borrow_mut().extend(warnings);
                                 // Text as it is: its quotes stay straight.
-                                let cell = |text: &str| pdf::Cell::Own {
-                                    content: vec![pdf::Inline::Text(text.to_owned())],
-                                    columns: 1,
-                                    rows: 1,
+                                let cell = |text: &str| {
+                                    let mut content = Vec::new();
+                                    for (i, line) in text.lines().enumerate() {
+                                        content.extend((i > 0).then_some(pdf::Inline::Break));
+                                        content.extend((!line.is_empty()).then(|| pdf::Inline::Text(line.to_owned())));
+                                    }
+                                    pdf::Cell::Own { content, columns: 1, rows: 1 }
                                 };
                                 let rows = table.rows().map(|row| row.map(cell).collect()).collect();
                                 (table.aligns().iter().map(align).collect(), 1, rows)

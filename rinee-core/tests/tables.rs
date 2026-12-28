@@ -274,6 +274,17 @@ fn a_files_rows_go_on_under_its_header_with_nothing_lost() {
     assert!(at(&pages[0], "w0002").y < at(&pages[0], "**w0001**").y, "on a line of its own");
 }
 
+/// Blank ones too, as the editor shows them.
+#[test]
+fn a_files_cell_keeps_each_of_its_line_breaks() {
+    let pages = export_with("@table(\"a.csv\")", "K,V\none,\"a1\r\nb1\"\ntwo,\"a2\n\n\nb2\"\nthree,\"\nb3\"\n");
+    let y = |t: &str| at(&pages[0], t).y;
+    let line = y("a1") - y("b1");
+    assert!(line > 0.0);
+    assert!((y("a2") - y("b2") - 3.0 * line).abs() < 0.1, "two blank lines: {} of {line}", y("a2") - y("b2"));
+    assert!((y("three") - y("b3") - line).abs() < 0.1, "a blank first line");
+}
+
 #[test]
 fn rows_tied_by_a_merged_cell_stay_on_one_page_if_they_can() {
     let rows = "@row(t1; u1)\n@row(^; u2)\n@row(^; u3)\n@row(^; u4)\n";

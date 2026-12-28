@@ -252,6 +252,15 @@ impl Words {
         self.space = None;
     }
 
+    /// A line break of the document's own: one with no text on its line
+    /// before it leaves a blank line.
+    fn line_break(&mut self) {
+        if self.newline || self.out.is_empty() {
+            self.out.push(Word { parts: Vec::new(), width: 0.0, space: 0.0, newline: self.newline });
+        }
+        self.newline();
+    }
+
     fn push(&mut self, text: &str, style: &Style) {
         let runs = Run::split(&self.fonts, text, style);
         self.push_runs(runs);
@@ -1176,7 +1185,7 @@ fn inlines(inlines: &[Inline], style: &Style, out: &mut Words) {
     for i in inlines {
         match i {
             Inline::Text(t) => out.text(t, style),
-            Inline::Break => out.newline(),
+            Inline::Break => out.line_break(),
             Inline::Math(Formula::Set(math)) => out.formula(math, style),
             Inline::Code(text) | Inline::Math(Formula::Written(text)) => {
                 out.text(text, &Style { font: Font::Mono, size: style.size * 0.92, ..style.clone() })
