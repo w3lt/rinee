@@ -1,6 +1,6 @@
 //! The data files each window's document draws from, as last read. What
-//! the window draws takes them from here, so everything drawn from a file
-//! shows one version of it.
+//! the window draws takes them from here, so everything drawn from one path
+//! shows one version of its file.
 //!
 //! A window's readings are numbered by its page. One is published only if
 //! no higher number has arrived, and only for the page that asked: however
