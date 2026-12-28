@@ -145,7 +145,10 @@ chart's path suggests the CSV files near the document.
 Files are read again when rinee's window comes back to the front, so one
 changed in a spreadsheet shows when you return. Editing a chart doesn't read
 its file again. All the charts of a file change together: two versions of it
-never show at once. An export reads the files afresh.
+never show at once. A file also reached by another path, through a link,
+counts as another file: each path is read by itself, and the two may show
+different versions until the files are read again. An export reads the files
+afresh.
 
 ## Errors
 

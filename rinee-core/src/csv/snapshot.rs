@@ -1,6 +1,8 @@
 //! One reading of the data files a document draws from. What draws a file
 //! takes it from here and never opens it, so everything drawn from one
-//! file shows one version of it, and it is read once.
+//! path shows one version of its file, read once. Two paths may lead to one
+//! file, through a link: they are read, counted and drawn apart (see
+//! [`name`]).
 //!
 //! The document's budgets, [`MAX_SOURCES`] files and [`MAX_SOURCE_BYTES`]
 //! of them, are spent in the order the document names its files. One that

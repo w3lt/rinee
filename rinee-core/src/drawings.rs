@@ -4,7 +4,8 @@
 //! What is drawn from a data file is drawn from one version of it (see
 //! [`crate::csv::Snapshot`]). When a file is read again the old drawings
 //! stay until every one from it is made anew, and then change together:
-//! two versions of a file never show side by side.
+//! two versions of it never show side by side. A file is what one path names
+//! ([`csv::name`]): one reached by a link too is another.
 
 use std::collections::HashMap;
 
