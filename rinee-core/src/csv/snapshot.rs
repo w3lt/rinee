@@ -107,9 +107,10 @@ impl Snapshot {
                 return None;
             }
             let failed = |why| Arc::new(Source { version, table: Err(why), bytes: 0 });
-            // One past a budget before may fit now.
-            let past = |s: &Source| matches!(s.table, Err(Unread::TooMany | Unread::PastBudget));
-            let source = match kept.0.get(&name).filter(|s| !past(s)) {
+            // One past a budget before may fit now, and one that was being
+            // saved may be whole.
+            let again = |s: &Source| matches!(s.table, Err(Unread::TooMany | Unread::PastBudget | Unread::Changing));
+            let source = match kept.0.get(&name).filter(|s| !again(s)) {
                 _ if sources.len() >= MAX_SOURCES => failed(Unread::TooMany),
                 // Not read again: it may have changed since.
                 Some(source) if source.bytes > left => failed(Unread::PastBudget),
@@ -263,6 +264,17 @@ mod tests {
         let fourth = disk.read(&["a.csv", "b.csv"], &third, 4);
         let a = fourth.get("a.csv").unwrap();
         assert_eq!((a.version, a.table.as_ref().unwrap().cell(0, 0)), (4, "9"));
+    }
+
+    #[test]
+    fn a_file_that_was_being_saved_is_read_at_the_next_request() {
+        let disk = Disk::of(&[("a.csv", "a\n1\n"), ("b.csv", "b\n2\n")]);
+        let saving = |_: &str, _| Err(Unread::Changing);
+        let first = Snapshot::read(["a.csv"], &Snapshot::default(), 1, saving, || true).unwrap();
+        assert_eq!(error(&first, "a.csv"), Unread::Changing);
+        let second = disk.read(&["a.csv", "b.csv"], &first, 2);
+        assert_eq!((second.get("a.csv").unwrap().version, disk.opened().len()), (2, 2));
+        assert!(second.get("a.csv").unwrap().table.is_ok());
     }
 
     #[test]

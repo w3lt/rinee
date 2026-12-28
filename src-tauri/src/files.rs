@@ -5,6 +5,7 @@ use std::fs;
 use std::io::{Read, Seek};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::beneath::{Dir, Kind};
 
@@ -337,23 +338,26 @@ pub fn read_data(doc_path: Option<&str>, path: &str, most: usize) -> Result<Vec<
         (&file).rewind()?;
         read_at_most(file.try_clone()?, most as u64)
     };
-    let wait = || std::thread::sleep(std::time::Duration::from_millis(20));
-    settled(&file, read, wait).map_err(|_| Unread::Missing)?.ok_or(Unread::Changing)?.ok_or(Unread::TooLarge)
+    settled(&file, read, std::thread::sleep)
+        .map_err(|_| Unread::Missing)?
+        .ok_or(Unread::Changing)?
+        .ok_or(Unread::TooLarge)
 }
 
 /// What `read` gives of `file` while nothing changes it, or `None`: a
 /// spreadsheet may be saving it, and half of that is no version of it. It
-/// is read again a few times, after `wait`, before it is given up on.
+/// is read again a few times, each after a longer `wait`, before it is given
+/// up on: a slow disk may take a second to save it.
 fn settled<T>(
     file: &fs::File,
     mut read: impl FnMut() -> std::io::Result<T>,
-    mut wait: impl FnMut(),
+    mut wait: impl FnMut(Duration),
 ) -> std::io::Result<Option<T>> {
-    const TRIES: usize = 5;
+    const TRIES: u32 = 7;
     let stamp = || file.metadata().map(|m| (m.len(), m.modified().ok()));
     for tried in 0..TRIES {
         if tried > 0 {
-            wait();
+            wait(Duration::from_millis(10 << tried));
         }
         let before = stamp()?;
         let found = read()?;
@@ -1278,7 +1282,7 @@ mod tests {
         // Read while another program saves it `saves` times.
         let read = |saves: usize| {
             fs::write(&path, "a\n").unwrap();
-            let (mut reads, mut waits) = (0, 0);
+            let (mut reads, mut waits) = (0, Vec::new());
             let read = || {
                 reads += 1;
                 let half = fs::read(&path)?;
@@ -1287,12 +1291,14 @@ mod tests {
                 }
                 Ok(half)
             };
-            let found = settled(&fs::File::open(&path).unwrap(), read, || waits += 1).unwrap();
+            let found = settled(&fs::File::open(&path).unwrap(), read, |time| waits.push(time.as_millis())).unwrap();
             (found, waits)
         };
-        assert_eq!(read(0), (Some(b"a\n".to_vec()), 0));
-        assert_eq!(read(2), (Some(b"a\n1\n1\n".to_vec()), 2), "the version saved last");
-        assert_eq!(read(usize::MAX), (None, 4), "given up on");
+        assert_eq!(read(0), (Some(b"a\n".to_vec()), vec![]));
+        assert_eq!(read(2), (Some(b"a\n1\n1\n".to_vec()), vec![20, 40]), "the version saved last");
+        let (found, waits) = read(usize::MAX);
+        assert_eq!(found, None, "given up on");
+        assert!((1000..2000).contains(&waits.iter().sum::<u128>()), "{waits:?}: time for a slow disk");
         fs::remove_dir_all(d).ok();
     }
 
