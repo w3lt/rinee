@@ -299,6 +299,61 @@ fn rows_tied_by_a_merged_cell_stay_on_one_page_if_they_can() {
     assert!(split > 0, "none was at a page's end");
 }
 
+/// Rows a merged cell ties, too many for a page, go on between rows.
+#[test]
+fn rows_tied_over_pages_are_each_whole() {
+    for (headers, before) in [(0, 0), (1, 0), (1, 7), (1, 20), (2, 27)] {
+        let mut rows: Vec<Vec<Cell>> = (0..headers).map(|_| vec![cell("h", 1, 1, 1), cell("g", 1, 1, 1)]).collect();
+        for r in 0..30 {
+            let first = if r == 0 { cell("m", 1, 1, 30) } else { Cell::Joined };
+            rows.push(vec![first, cell(&format!("r{r:02}l"), 4, 1, 1)]);
+        }
+        let pages = lay_out(headers, rows, before);
+        for r in 0..30 {
+            let on: Vec<usize> = (0..4).map(|i| pages_with(&pages, &format!("r{r:02}l{i:03}"))[0]).collect();
+            assert!(on.iter().all(|p| *p == on[0]), "{headers} {before}: row {r} is on {on:?}");
+        }
+        let first = pages_with(&pages, "r00l000")[0];
+        assert!(headers == 0 || pages_with(&pages, "h000")[0] == first, "{before}: its header is apart");
+    }
+}
+
+/// Headings over a table are on the page it starts on.
+#[test]
+fn headings_stay_with_the_table_under_them() {
+    let table = "@table(caption=\"Cap\")\n@header(Head)\n@row(First)\n@row(Second)\n@end(table)\n";
+    for heading in ["# Title\n\n", "# Title\n\n## Under\n\n", "# Title[^n]\n\n[^n]: Noted.\n\n"] {
+        let mut moved = 0;
+        for before in 15..40 {
+            let pages = export(&format!("{}{heading}{table}", "Text.\n\n".repeat(before)));
+            let on = |t: &str| pages_with(&pages, t)[0];
+            assert_eq!([on("Title"), on("Cap"), on("Head")], [on("First"); 3], "{heading:?} after {before}");
+            moved += usize::from(pages.len() > 1 && !pages[1].shown.is_empty() && on("Title") == 1);
+        }
+        assert!(moved > 5, "{heading:?}: {moved}");
+    }
+    for before in 30..45 {
+        let pages = export(&format!(
+            "{}# Title\n\n## Under\n\n@table()\n@header(Head)\n@end(table)\n",
+            "Text.\n\n".repeat(before)
+        ));
+        let on = |t: &str| pages_with(&pages, t)[0];
+        assert_eq!([on("Title"), on("Under")], [on("Head"); 2], "a header alone, after {before}");
+    }
+    // One with a first row no page holds with it is over the row's start.
+    let tall = lay_out_headed(vec![vec![cell("h", 1, 1, 1)], vec![cell("r", 43, 1, 1)]], 5);
+    assert_eq!([pages_with(&tall, "Title")[0], pages_with(&tall, "h000")[0], pages_with(&tall, "r000")[0]], [0; 3]);
+}
+
+fn lay_out_headed(rows: Vec<Vec<Cell>>, before: usize) -> Vec<Page> {
+    let mut blocks = vec![Block::Paragraph(vec![Inline::Text("Text.".into())]); before];
+    blocks.push(Block::Heading { level: 1, content: vec![Inline::Text("Title".into())] });
+    let aligns = vec![Align::Left; rows[0].len()];
+    blocks.push(Block::Table(Table { id: 0, aligns, headers: 1, rows, caption: Vec::new() }));
+    let pdf = rinpdf::pdf(&Document { blocks, ..Document::default() }).unwrap();
+    read::pages(&pdf.bytes)
+}
+
 #[test]
 fn a_merged_cell_taller_than_a_page_flows_on_beside_its_rows() {
     let long = marked("m", 700);
@@ -543,18 +598,19 @@ fn overlap_nothing(page: &Page, at: &str) {
 }
 
 /// How many of the `body` rows, after the header's, are on several pages,
-/// `page` giving that of a line of a cell; no cell is merged. Each must fit
-/// neither under the header nor, being the first, with it.
+/// `page` giving that of a line of a cell, by the cells they alone have; no
+/// header's is merged with another row's. Each must fit neither under the
+/// header nor, being the first, with it.
 fn rows_split(body: std::ops::Range<usize>, cells: &[Drawn], page: &dyn Fn(&str, usize) -> usize) -> usize {
     let height = |r: usize| {
-        let own = cells.iter().filter(|c| c.2 == r);
+        let own = cells.iter().filter(|c| c.2 == r && c.3 == 1);
         own.map(|c| c.1).max().map_or(LINE, |lines| lines as f32 * LINE) + PAD
     };
     let head = PAD + (0..body.start).map(height).sum::<f32>();
     let repeats = body.start > 0 && head <= PAGE / 2.0;
     let first = body.start;
     let split = body.filter(|r| {
-        let own = cells.iter().filter(|c| c.2 == *r);
+        let own = cells.iter().filter(|c| c.2 == *r && c.3 == 1);
         own.flat_map(|c| (0..c.1).map(|i| page(&c.0, i))).collect::<HashSet<_>>().len() > 1
     });
     split
@@ -606,7 +662,7 @@ fn random_tables_lose_repeat_and_overlap_nothing() {
         }
         let known: Vec<_> = starts.iter().filter(|s| s.1 > f32::MIN).collect();
         assert!(known.windows(2).all(|w| w[0] < w[1]), "{round}: rows are out of order");
-        if cells.iter().all(|c| c.3 == 1) {
+        if cells.iter().all(|c| c.3 == 1 || c.2 >= headers) {
             split += rows_split(headers..count, &cells, &|name, line| places(name, line)[0].0);
         }
     }

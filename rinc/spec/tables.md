@@ -150,7 +150,8 @@ letter at a time.
   number for it.
 - A table has at most 4 times as many cells as its rows have bytes.
 - What a file's table can't draw, for its file or its arguments, shows its
-  source in the editor.
+  source in the editor. So does a table without a row: one left open in its
+  arguments holds the text after it.
 - A word of `align` that isn't one is `left`. Columns past its end are `left`.
 
 ## Drawing
@@ -189,11 +190,12 @@ These hold as far as they can together; when they can't, the last gives way
 first.
 
 1. The header is followed, on its page, by the first line of a row.
-2. The caption, its footnotes, the header and the first line of the first row
-   are on one page.
+2. The headings right over the table, the caption, its footnotes, the header
+   and the first line of the first row are on one page.
 3. The header is repeated on each page the rows go on to, if it takes at most
    half of a page.
-4. A row is on one page, and so are the rows a merged cell ties together.
+4. A row is on one page, and so are the rows a merged cell ties together. If
+   no page holds those, each row still is, by the cells it alone has.
 
 Exactly:
 

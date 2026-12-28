@@ -288,6 +288,11 @@ impl Words {
     }
 }
 
+/// The size of a heading of `level` over text of the size `body`.
+fn heading_size(level: u8, body: f32) -> f32 {
+    [18.0, 15.0, 13.0, 12.0, BODY, BODY][usize::from(level.clamp(1, 6) - 1)] * body / BODY
+}
+
 /// Whether `c` is white space a line may break at, unlike a no-break space.
 fn is_breaking_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r')
@@ -585,7 +590,8 @@ impl Layout {
         top
     }
 
-    /// Space between blocks; none at a page's top.
+    /// Space between blocks; none at a page's top. What starts after it may
+    /// yet go to another page, so no place is here.
     fn gap(&mut self, h: f32) {
         if self.y >= self.top() {
             return;
@@ -593,7 +599,9 @@ impl Layout {
         if self.y - h < self.bottom {
             self.new_page();
         } else {
-            self.advance(h);
+            let pending = std::mem::take(&mut self.pending);
+            self.take(h);
+            self.pending = pending;
         }
     }
 
@@ -606,9 +614,46 @@ impl Layout {
     }
 
     fn blocks(&mut self, blocks: &[Block]) {
-        for b in blocks {
-            self.block(b);
+        let mut rest = blocks;
+        while !rest.is_empty() {
+            let over = |b: &&Block| matches!(b, Block::Heading { .. } | Block::Anchor(_));
+            let (headings, after) = rest.split_at(rest.iter().take_while(over).count());
+            rest = after;
+            match after.split_first() {
+                Some((Block::Table(table), after)) => {
+                    self.headed_table(headings, table);
+                    rest = after;
+                }
+                Some((b, after)) if headings.is_empty() => {
+                    self.block(b);
+                    rest = after;
+                }
+                _ => headings.iter().for_each(|b| self.block(b)),
+            }
         }
+    }
+
+    /// The space over `b`, if it is a heading.
+    fn space_over(&self, b: &Block) -> Option<f32> {
+        if let Block::Heading { level, .. } = b { Some(heading_size(*level, self.body) * 0.8) } else { None }
+    }
+
+    /// How high `headings` are, one after another, with their footnotes and
+    /// the space between them and under the last.
+    fn headings_height(&mut self, headings: &[Block]) -> f32 {
+        let mut height = 0.0;
+        for b in headings {
+            let Block::Heading { level, content } = b else { continue };
+            let size = heading_size(*level, self.body);
+            let mut words = Words::new(&self.fonts);
+            inlines(content, &Style::new(Font::Bold, size), &mut words);
+            let lines = wrap(&words.out, self.right - self.left);
+            let text = lines.iter().map(|l| line_height(l, size).0).sum::<f32>().max(size * LEADING);
+            let notes = self.notes_height(&words.out);
+            height += if height > 0.0 { size * 0.8 } else { 0.0 };
+            height += text + size * 0.4 + if notes > 0.0 { notes + FOOT_GAP } else { 0.0 };
+        }
+        height
     }
 
     fn block(&mut self, b: &Block) {
@@ -620,8 +665,7 @@ impl Layout {
                 self.gap(if self.tight { 0.0 } else { GAP });
             }
             Block::Heading { level, content } => {
-                let size =
-                    [18.0, 15.0, 13.0, 12.0, BODY, BODY][usize::from((*level).clamp(1, 6) - 1)] * self.body / BODY;
+                let size = heading_size(*level, self.body);
                 self.gap(size * 0.8);
                 // A heading stays with the lines after it.
                 if self.y - size * LEADING - 3.0 * self.body * LEADING < self.bottom {
@@ -680,7 +724,7 @@ impl Layout {
                     }
                 }
             }
-            Block::Table(table) => self.table(table),
+            Block::Table(table) => self.headed_table(&[], table),
             Block::Callout { heading, blocks, bar, background } => self.callout(heading, blocks, *bar, *background),
             Block::Rule => {
                 self.gap(GAP);
@@ -1370,6 +1414,29 @@ mod tests {
 
     fn noted(text: &str, n: usize) -> Block {
         Block::Paragraph(vec![Inline::Text(text.into()), Inline::Note(n)])
+    }
+
+    /// A link to a block goes to the page the block is on, not to the foot
+    /// of the one it didn't fit on.
+    #[test]
+    fn a_link_goes_to_where_a_block_starts() {
+        let cell = || crate::doc::Cell::Own { content: vec![Inline::Text("c".into())], columns: 1, rows: 1 };
+        let table = |caption: Vec<Inline>| {
+            let aligns = vec![crate::doc::Align::Left];
+            Block::Table(crate::doc::Table {
+                id: 0,
+                aligns,
+                headers: 1,
+                rows: vec![vec![cell()], vec![cell()]],
+                caption,
+            })
+        };
+        let heading = Block::Heading { level: 1, content: vec![Inline::Text("H".into())] };
+        for block in [table(Vec::new()), table(vec![Inline::Text("Cap".into())]), heading] {
+            let text = Block::Paragraph(vec![Inline::Text("Text.".into())]);
+            let l = laid_out(&[text, Block::Anchor("t".into()), block.clone()], 0, 3.0);
+            assert_eq!(l.places[&Dest::Anchor("t".into())], (1, l.top()), "{block:?}");
+        }
     }
 
     #[test]

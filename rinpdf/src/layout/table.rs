@@ -3,11 +3,11 @@
 use std::ops::Range;
 
 use super::{
-    FOOT_GAP, Font, Fonts, GAP, Layout, MARGIN_Y, Run, Shown, Style, Word, Words, inlines, line_height, line_width,
-    wrap,
+    FOOT_GAP, Font, Fonts, GAP, LEADING, Layout, MARGIN_Y, Run, Shown, Style, Word, Words, inlines, line_height,
+    line_width, wrap,
 };
 use crate::Problem;
-use crate::doc::{Align, Cell, Inline, Table};
+use crate::doc::{Align, Block, Cell, Table};
 
 /// The space at each side of a cell's text.
 const PAD: f32 = 4.0;
@@ -235,10 +235,32 @@ impl Grid {
         flows.iter().map(|f| f.lines[0].height + PAD).fold(0.0, f32::max)
     }
 
-    /// Takes from `at` on what fits in `room` of the rows before `end`. A
-    /// row begins if a line of each of its cells fits, and ends once each
-    /// cell ending in it has no lines left.
-    fn fill(&self, at: &mut Progress, end: usize, room: f32) -> Share {
+    /// The heights the table may start with, the best first: its header with
+    /// the first rows, whole if they can be; with the first alone; with the
+    /// start of it; the header alone; and the start of that.
+    fn starts_of_it(&self) -> [f32; 5] {
+        let row = self.headers;
+        let rows = if row < self.starts.len() { self.whole(self.tied(row)).depth } else { 0.0 };
+        let (own, first) = (self.own(row), self.first_lines(row));
+        [self.head + rows, self.head + own.max(first), self.head + first, self.head, PAD + self.first_lines(0)]
+    }
+
+    /// How high `row` is by the cells it alone has.
+    fn own(&self, row: usize) -> f32 {
+        let flows = self.starts.get(row).map_or(&[][..], |starts| &self.flows[starts.clone()]);
+        flows
+            .iter()
+            .filter(|f| f.rows.len() == 1)
+            .map(|f| f.lines.iter().map(|l| l.height).sum::<f32>() + PAD)
+            .fold(0.0, f32::max)
+    }
+
+    /// Takes from `at` on what fits in `room` of the rows before `end`, the
+    /// next page having `fresh` for them. A row begins if a line of each of
+    /// its cells fits, unless it would be whole there and not here, but for
+    /// one right under the header; it ends once each cell ending in it has
+    /// no lines left.
+    fn fill(&self, at: &mut Progress, end: usize, room: f32, fresh: f32) -> Share {
         let mut share = Share::default();
         // How deep each active flow is, and the row's top.
         let mut depths = vec![0.0; at.active.len()];
@@ -246,6 +268,11 @@ impl Grid {
         while at.row < end {
             if !at.begun {
                 if !fits(top + self.first_lines(at.row), room) {
+                    break;
+                }
+                let own = self.own(at.row);
+                let moves = top > 0.0 || at.row > self.headers && !fits(fresh, room);
+                if moves && !fits(top + own, room) && fits(own, fresh) {
                     break;
                 }
                 let starting = self.starts[at.row].clone();
@@ -303,61 +330,88 @@ impl Grid {
 
     /// The `rows` as they are with all the room they need.
     fn whole(&self, rows: Range<usize>) -> Share {
-        self.fill(&mut Progress::at(rows.start), rows.end, f32::INFINITY)
+        self.fill(&mut Progress::at(rows.start), rows.end, f32::INFINITY, 0.0)
     }
 }
 
 impl Layout {
-    pub(super) fn table(&mut self, table: &Table) {
-        let Some(grid) = self.measure(table) else { return };
-        let rows = grid.starts.len();
-        self.gap(GAP);
-        // The header stays with the first rows, whole if they can be, on a
-        // fresh page if they fit there and not here; or with the start of
-        // them.
-        let first = if grid.headers < rows { grid.whole(grid.tied(grid.headers)).depth } else { 0.0 };
-        let starts =
-            [grid.head + first, grid.head + grid.first_lines(grid.headers), grid.head, PAD + grid.first_lines(0)];
-        if !self.caption(&table.caption, &starts[..2]) {
-            let start = starts.into_iter().find(|h| fits(*h, self.page_room()));
-            if start.is_some_and(|h| !fits(h, self.room())) {
+    /// Sets `table` under `headings`, on the page it starts on if one can
+    /// hold them together.
+    pub(super) fn headed_table(&mut self, headings: &[Block], table: &Table) {
+        let Some(grid) = self.measure(table) else { return self.blocks(headings) };
+        let height = self.headings_height(headings);
+        let mut over = 0.0;
+        if let Some(above) = headings.iter().find_map(|b| self.space_over(b))
+            && let Some(start) = self.start(table, &grid, height + GAP)
+        {
+            over = height + GAP;
+            // Each heading asks for three lines after it.
+            let start = start.max(3.0 * self.body * LEADING);
+            if self.y < self.top() && !fits(above + over + start, self.room()) {
                 self.new_page();
             }
         }
-        self.header(&grid);
+        headings.iter().for_each(|b| self.block(b));
+        self.table(table, &grid, over);
+    }
+
+    /// The room `table`, measured as `grid`, takes here to start: its
+    /// caption with its footnotes, and the most of `grid`'s starts that a
+    /// page can hold with them under what is `over` the table. `None` if no
+    /// page can.
+    fn start(&mut self, table: &Table, grid: &Grid, over: f32) -> Option<f32> {
+        let mut starts = grid.starts_of_it().to_vec();
+        let (mut here, mut fresh) = (0.0, over);
+        if !table.caption.is_empty() {
+            // A row starts under its header.
+            starts.truncate(3);
+            let words = self.caption_words(table);
+            let lines = wrap(&words, self.right - self.left);
+            let height = lines.iter().map(|l| line_height(l, self.body).0).sum::<f32>() + GAP / 2.0;
+            let notes = self.notes_height(&words);
+            here = height + self.foot_room(notes);
+            // On a page of their own, the footnotes have the space above them.
+            fresh += height + if notes > 0.0 { notes + FOOT_GAP } else { 0.0 };
+        }
+        starts.into_iter().find(|start| fits(fresh + start, self.page_room())).map(|start| here + start)
+    }
+
+    fn caption_words(&self, table: &Table) -> Vec<Word> {
+        let mut words = Words::new(&self.fonts);
+        inlines(&table.caption, &Style::new(Font::Regular, self.body), &mut words);
+        words.out
+    }
+
+    /// Sets `table`, measured as `grid`, on a fresh page if it can start
+    /// there, under what is `over` it, and not here. A caption no page holds
+    /// with the start is set as text is.
+    fn table(&mut self, table: &Table, grid: &Grid, over: f32) {
+        self.gap(GAP);
+        let mut start = self.start(table, grid, over);
+        let apart = start.is_none() && !table.caption.is_empty();
+        if start.is_some_and(|start| !fits(start, self.room())) {
+            self.new_page();
+        }
+        if !table.caption.is_empty() {
+            let words = self.caption_words(table);
+            self.lines(&words, self.body, Align::Center);
+            self.gap(GAP / 2.0);
+        }
+        if apart {
+            start = grid.starts_of_it().into_iter().find(|start| fits(*start, self.page_room()));
+            if start.is_some_and(|start| !fits(start, self.room())) {
+                self.new_page();
+            }
+        }
+        self.header(grid);
         let mut row = grid.headers;
-        while row < rows {
+        while row < grid.starts.len() {
             let tied = grid.tied(row);
             row = tied.end;
-            self.tied_rows(&grid, tied);
+            self.tied_rows(grid, tied);
         }
         self.rule(self.left, self.right, self.y, 0.8);
         self.gap(GAP);
-    }
-
-    /// Sets a table's `caption`, on a page that has room for it, for its
-    /// footnotes and for the first of `starts` one can hold with them: how
-    /// high the start of the table may be, the best first. As text is, if
-    /// none can. Returns whether the table's start fits under it.
-    fn caption(&mut self, caption: &[Inline], starts: &[f32]) -> bool {
-        if caption.is_empty() {
-            return false;
-        }
-        let mut words = Words::new(&self.fonts);
-        inlines(caption, &Style::new(Font::Regular, self.body), &mut words);
-        let words = words.out;
-        let lines = wrap(&words, self.right - self.left);
-        let height = lines.iter().map(|l| line_height(l, self.body).0).sum::<f32>() + GAP / 2.0;
-        let notes = self.notes_height(&words);
-        // On a page of their own, the footnotes have the space above them.
-        let fresh = height + if notes > 0.0 { notes + FOOT_GAP } else { 0.0 };
-        let start = starts.iter().find(|start| fits(fresh + **start, self.page_room()));
-        if start.is_some_and(|start| !fits(height + self.foot_room(notes) + start, self.room())) {
-            self.new_page();
-        }
-        self.lines(&words, self.body, Align::Center);
-        self.gap(GAP / 2.0);
-        start.is_some()
     }
 
     /// `table`'s cells measured in the column, or `None`, noting why, if
@@ -444,7 +498,7 @@ impl Layout {
         self.rule(self.left, self.right, top, 0.8);
         let mut at = Progress::at(0);
         while at.row < grid.headers {
-            let share = grid.fill(&mut at, grid.headers, self.room());
+            let share = grid.fill(&mut at, grid.headers, self.room(), self.page_room());
             self.draw_share(grid, &share);
             if at.row < grid.headers {
                 self.new_page();
@@ -468,7 +522,7 @@ impl Layout {
             self.next_page(grid, &at);
         }
         loop {
-            let share = grid.fill(&mut at, rows.end, self.room());
+            let share = grid.fill(&mut at, rows.end, self.room(), fresh);
             self.draw_share(grid, &share);
             if at.row >= rows.end {
                 break;
