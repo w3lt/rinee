@@ -339,10 +339,10 @@ impl Layout {
     /// hold them together.
     pub(super) fn headed_table(&mut self, headings: &[Block], table: &Table) {
         let Some(grid) = self.measure(table) else { return self.blocks(headings) };
-        let height = self.headings_height(headings);
+        let (height, words) = self.headings_height(headings);
         let mut placed = false;
         if let Some(above) = headings.iter().find_map(|b| self.space_over(b))
-            && let Some(start) = self.start(table, &grid, height + GAP)
+            && let Some(start) = self.start(table, &grid, height + GAP, words)
         {
             placed = true;
             // Each heading asks for three lines after it.
@@ -355,26 +355,28 @@ impl Layout {
         self.table(table, &grid, placed);
     }
 
-    /// The room `table`, measured as `grid`, takes here to start: its
-    /// caption with its footnotes, and the most of `grid`'s starts that a
-    /// page can hold with them under what is `over` the table. `None` if no
-    /// page can.
-    fn start(&mut self, table: &Table, grid: &Grid, over: f32) -> Option<f32> {
+    /// The room `table`, measured as `grid`, takes here to start under what
+    /// is `over` it, the headings of `words`: its caption, the footnotes of
+    /// both, and the most of `grid`'s starts that a page can hold with all
+    /// of these. `None` if no page can.
+    fn start(&mut self, table: &Table, grid: &Grid, over: f32, mut words: Vec<Word>) -> Option<f32> {
         let mut starts = grid.starts_of_it().to_vec();
-        let (mut here, mut fresh) = (0.0, over);
         if over > 0.0 || !table.caption.is_empty() {
             // Better apart from these than its header from its rows.
             starts.truncate(3);
         }
+        let mut height = 0.0;
         if !table.caption.is_empty() {
-            let words = self.caption_words(table);
-            let lines = wrap(&words, self.right - self.left);
-            let height = lines.iter().map(|l| line_height(l, self.body).0).sum::<f32>() + GAP / 2.0;
-            let notes = self.notes_height(&words);
-            here = height + self.foot_room(notes);
-            // On a page of their own, the footnotes have the space above them.
-            fresh += height + if notes > 0.0 { notes + FOOT_GAP } else { 0.0 };
+            let caption = self.caption_words(table);
+            let lines = wrap(&caption, self.right - self.left);
+            height = lines.iter().map(|l| line_height(l, self.body).0).sum::<f32>() + GAP / 2.0;
+            words.extend(caption);
         }
+        // Together: they may refer to the same.
+        let notes = self.notes_height(&words);
+        // On a page of their own, the footnotes have the space above them.
+        let fresh = over + height + if notes > 0.0 { notes + FOOT_GAP } else { 0.0 };
+        let here = height + self.foot_room(notes);
         starts.into_iter().find(|start| fits(fresh + start, self.page_room())).map(|start| here + start)
     }
 
@@ -389,7 +391,7 @@ impl Layout {
     /// A caption no page holds with the start is set as text is.
     fn table(&mut self, table: &Table, grid: &Grid, placed: bool) {
         self.gap(GAP);
-        let start = if placed { Some(0.0) } else { self.start(table, grid, 0.0) };
+        let start = if placed { Some(0.0) } else { self.start(table, grid, 0.0, Vec::new()) };
         let apart = start.is_none() && !table.caption.is_empty();
         if start.is_some_and(|start| !fits(start, self.room())) {
             self.new_page();

@@ -638,10 +638,11 @@ impl Layout {
         if let Block::Heading { level, .. } = b { Some(heading_size(*level, self.body) * 0.8) } else { None }
     }
 
-    /// How high `headings` are, one after another, with their footnotes and
-    /// the space between them and under the last.
-    fn headings_height(&mut self, headings: &[Block]) -> f32 {
-        let mut height = 0.0;
+    /// How high `headings` are, one after another, with the space between
+    /// them and under the last, but for their footnotes; and their words,
+    /// which refer to those.
+    fn headings_height(&self, headings: &[Block]) -> (f32, Vec<Word>) {
+        let (mut height, mut all) = (0.0, Vec::new());
         for b in headings {
             let Block::Heading { level, content } = b else { continue };
             let size = heading_size(*level, self.body);
@@ -649,11 +650,11 @@ impl Layout {
             inlines(content, &Style::new(Font::Bold, size), &mut words);
             let lines = wrap(&words.out, self.right - self.left);
             let text = lines.iter().map(|l| line_height(l, size).0).sum::<f32>().max(size * LEADING);
-            let notes = self.notes_height(&words.out);
             height += if height > 0.0 { size * 0.8 } else { 0.0 };
-            height += text + size * 0.4 + if notes > 0.0 { notes + FOOT_GAP } else { 0.0 };
+            height += text + size * 0.4;
+            all.append(&mut words.out);
         }
-        height
+        (height, all)
     }
 
     fn block(&mut self, b: &Block) {
