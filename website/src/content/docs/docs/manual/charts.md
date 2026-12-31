@@ -130,8 +130,10 @@ breaks there. In a pie, every value is a number of 0 or more, and they add
 up to more than 0; a slice of 0 has no wedge, but is listed in the legend.
 
 A chart reads at most 4 MiB, 10,000 rows and 256 columns, and draws at most
-20,000 bars and points; a pie lists at most 64 categories. Like an image,
-the file is in the document's folder or a folder under it, written as its
+20,000 bars and points; a pie lists at most 64 categories. A document's
+charts and [tables](../tables/#tables-from-a-csv-file) draw from at most 256
+files, of at most 32 MiB in all; a file several draw counts once. Like an
+image, the file is in the document's folder or a folder under it, written as its
 path from the document: no `/` first, no `..` and no `:`.
 
 ## In the editor
@@ -140,15 +142,21 @@ With the caret outside it, a chart is drawn as the PDF draws it; inside
 it, its text shows, to edit. Clicking it puts the caret in it. Typing a
 chart's path suggests the CSV files near the document.
 
-A chart is read from its file again when rinee's window comes back to the
-front, so a file changed in a spreadsheet shows when you return.
+Files are read again when rinee's window comes back to the front, so one
+changed in a spreadsheet shows when you return. Editing a chart doesn't read
+its file again. All that draws a file changes together: two versions of it
+never show at once. A file also reached by another path, through a link,
+counts as another file: each path is read by itself, and the two may show
+different versions until the files are read again. An export reads the files
+afresh.
 
 ## Errors
 
 These are errors, which keep the document from being exported:
 
-- a file that is missing, outside the document's folder, too large, or not
-  CSV as above;
+- a file that is missing, outside the document's folder, too large, past
+  what a document's files may take in all, being saved by another program,
+  or not CSV as above;
 - a column the chart names that the file doesn't have, or has twice;
 - an empty category;
 - a value that isn't a number, or, in a pie, one that is negative or

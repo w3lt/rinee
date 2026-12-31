@@ -49,9 +49,9 @@ pub struct FormulaRequest {
     pub formula: Vec<u8>,
 }
 
-/// A chart to draw for the editor, as the PDF would: in which resource
-/// context, on what page (the front matter's paper, text size and font),
-/// and its source, the chart's block from `@chart(` to `@end(chart)`. A
+/// A chart, a plot or a table with a file to draw for the editor, as the
+/// PDF would: in which resource context, on what page (the front matter's
+/// paper, text size and font), and its block's source. A
 /// command block reads alone as it does in its document.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartRequest {
@@ -61,6 +61,29 @@ pub struct ChartRequest {
     /// The body text's size, in points.
     pub em: f32,
     pub source: String,
+}
+
+/// The data files a document draws from, to read for its window: for which
+/// load of the window's page, in which resource context, and their paths in
+/// the document's order. Of a page's requests the one with the highest
+/// `number` counts. Files read for a lower `generation` may have changed
+/// since.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataRequest {
+    pub page: u64,
+    pub number: u64,
+    pub generation: u64,
+    pub context: ResourceContext,
+    pub paths: Vec<String>,
+}
+
+/// A chart request to draw now: from which version of its data file, for
+/// which load of the window's page. (A plot has neither.)
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawRequest {
+    pub page: u64,
+    pub version: u64,
+    pub chart: ChartRequest,
 }
 
 /// Bytes that aren't a request's envelope.
@@ -149,6 +172,48 @@ impl ChartRequest {
         let em = f32::from_bits(u32::from_le_bytes(r.take(4)?.try_into().map_err(|_| Malformed)?));
         let source = String::from_utf8(r.0.to_vec()).map_err(|_| Malformed)?;
         Ok(ChartRequest { context, font, paper, em, source })
+    }
+}
+
+impl DrawRequest {
+    /// The bytes of the request to draw `chart`, a chart request's bytes.
+    pub fn encode(page: u64, version: u64, chart: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(chart.len() + 16);
+        put_u64(page, &mut out);
+        put_u64(version, &mut out);
+        out.extend_from_slice(chart);
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<DrawRequest, Malformed> {
+        let mut r = Reader(bytes);
+        let (page, version) = (r.u64()?, r.u64()?);
+        Ok(DrawRequest { page, version, chart: ChartRequest::decode(r.0)? })
+    }
+}
+
+impl DataRequest {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for n in [self.page, self.number, self.generation] {
+            put_u64(n, &mut out);
+        }
+        put_context(&self.context, &mut out);
+        for path in &self.paths {
+            put_str(path, &mut out);
+        }
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<DataRequest, Malformed> {
+        let mut r = Reader(bytes);
+        let (page, number, generation) = (r.u64()?, r.u64()?, r.u64()?);
+        let context = r.context()?;
+        let mut paths = Vec::new();
+        while !r.0.is_empty() {
+            paths.push(r.string()?);
+        }
+        Ok(DataRequest { page, number, generation, context, paths })
     }
 }
 
@@ -277,6 +342,33 @@ mod tests {
         let mut text = chart().encode();
         text.push(0xFF);
         assert_eq!(ChartRequest::decode(&text), Err(Malformed), "not UTF-8");
+    }
+
+    #[test]
+    fn draw_requests_round_trip() {
+        let chart = chart();
+        let bytes = DrawRequest::encode(3, 9, &chart.encode());
+        assert_eq!(DrawRequest::decode(&bytes), Ok(DrawRequest { page: 3, version: 9, chart }));
+        for n in 0..16 {
+            assert_eq!(DrawRequest::decode(&bytes[..n]), Err(Malformed), "{n}");
+        }
+    }
+
+    #[test]
+    fn data_requests_round_trip() {
+        let context = ResourceContext::new(Some("/d/a.rin".to_owned()));
+        let paths = vec!["é.csv".to_owned(), String::new(), "data/b.csv".to_owned()];
+        let r = DataRequest { page: 2, number: 7, generation: 3, context, paths };
+        let bytes = r.encode();
+        assert_eq!(DataRequest::decode(&bytes), Ok(r.clone()));
+        let none = DataRequest { paths: Vec::new(), ..r };
+        assert_eq!(DataRequest::decode(&none.encode()), Ok(none.clone()));
+        // Cut between paths it is a shorter list; anywhere else, malformed.
+        let whole =
+            [none.encode().len(), none.encode().len() + 4 + "é.csv".len(), bytes.len() - 4 - "data/b.csv".len()];
+        for n in (0..bytes.len()).filter(|n| !whole.contains(n)) {
+            assert_eq!(DataRequest::decode(&bytes[..n]), Err(Malformed), "{n}");
+        }
     }
 
     /// Every field is read exactly: cut short anywhere before the frame,

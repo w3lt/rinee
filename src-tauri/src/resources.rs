@@ -7,7 +7,14 @@ use crate::files;
 
 /// The files beside the document at `doc_path`, if it is saved.
 pub struct Beside<'a> {
-    pub doc_path: Option<&'a str>,
+    doc_path: Option<&'a str>,
+    patience: files::Patience,
+}
+
+impl<'a> Beside<'a> {
+    pub fn new(doc_path: Option<&'a str>) -> Beside<'a> {
+        Beside { doc_path, patience: files::Patience::default() }
+    }
 }
 
 impl PdfResources for Beside<'_> {
@@ -21,9 +28,9 @@ impl PdfResources for Beside<'_> {
     }
 
     /// The document's own file a chart's path names, read no further than
-    /// a chart reads.
-    fn data(&self, path: &str) -> Result<Vec<u8>, rinee_core::charts::Unread> {
-        files::read_data(self.doc_path, path)
+    /// rinee reads one.
+    fn data(&self, path: &str, most: usize) -> Result<Vec<u8>, rinee_core::csv::Unread> {
+        files::read_data(self.doc_path, path, most, &self.patience)
     }
 
     fn font(&self, family: &str) -> Option<Family> {

@@ -104,6 +104,8 @@ wire! {
         32 Series,
         33 Title,
         34 Plot,
+        35 Table,
+        36 Row,
     }
 
     struct Diagnostic for diagnostic::Diagnostic { severity: Severity, span: Span, message: Str, help: Opt<Str> }
@@ -199,14 +201,21 @@ wire! {
     struct Definition for ast::Definition { span: Span, marker: Span, blocks: Seq<Block> }
     enum Align for ast::Align { 0 Left, 1 Center, 2 Right }
     struct Table for ast::Table {
+        content: TableContent,
         aligns: Seq<Align>,
-        header: Seq<Cell>,
-        rows: Seq<Seq<Cell>>,
-        caption: Opt<Seq<Inline>>,
+        align_span: Opt<Span>,
+        caption: Opt<Caption>,
         label: Opt<Str>,
     }
-    struct Cell for ast::Cell { span: Span, content: Seq<Inline>, merge: Merge }
-    enum Merge for ast::Merge { 0 None, 1 Left, 2 Up }
+    enum TableContent for ast::TableContent { 0 Rows(grid: Grid), 1 File(file: TableFile) }
+    struct TableFile for ast::TableFile { path: Str, path_span: Span, columns: Opt<Seq<Quoted>> }
+    struct Grid for ast::Grid { columns: Nat<usize>, headers: Nat<usize>, rows: Seq<GridRow>, omitted: Seq<Span> }
+    struct GridRow for ast::GridRow { span: Span, cells: Seq<Cell> }
+    struct Cell for ast::Cell { extent: Span, span: Span, content: Seq<Inline>, place: CellPlace }
+    enum CellPlace for ast::CellPlace {
+        0 Own { columns: Nat<usize>, rows: Nat<usize> },
+        1 Joined { row: Nat<usize>, column: Nat<usize> },
+    }
     enum ContainerKind for ast::ContainerKind {
         0 Note,
         1 Tip,

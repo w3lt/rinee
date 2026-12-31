@@ -1,53 +1,139 @@
-//! CSV files as charts read them (RFC 4180): fields between commas, `"…"`
+//! CSV files as rinee reads them (RFC 4180): fields between commas, `"…"`
 //! quoting a field with `""` for a quote, lines ending in LF or CRLF,
 //! UTF-8 with any byte order mark first skipped, and a header naming the
 //! columns, with every row as many fields as it has.
 //!
 //! The limits are checked as the file is read, so a file past one is never
 //! held whole: no more than [`MAX_COLUMNS`] fields of a row, nor more than
-//! [`MAX_ROWS`] rows.
+//! [`MAX_ROWS`] rows. A file may have no rows after its header: what draws
+//! it says whether it needs some.
 
-/// The most bytes a chart's file may have. The backend's read stops past
-/// it; [`parse`] checks it too.
-pub const MAX_BYTES: usize = 4 << 20;
-/// The most rows a file may have after its header.
-pub const MAX_ROWS: usize = 10_000;
-/// The most columns a file may have.
-pub const MAX_COLUMNS: usize = 256;
+pub mod limits;
+mod snapshot;
 
-/// A file's header and rows, every row as long as the header.
+pub use snapshot::{Snapshot, Source, Unread, name, paths};
+
+use limits::{MAX_BYTES, MAX_COLUMNS, MAX_ROWS};
+use rinc::Diagnostic;
+use rinc::ast::Quoted;
+
+/// A file's header and rows, every row as long as the header. Held as one
+/// text and where each cell ends in it, so a table takes at most 4 bytes
+/// for each byte of its file, however many cells it has.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Table {
-    pub header: Vec<String>,
-    pub rows: Vec<Vec<String>>,
+    /// The cells' text, one after another: the header's, then each row's.
+    text: String,
+    /// Where each cell ends in `text`; it starts where the one before ends.
+    ends: Vec<u32>,
+    columns: usize,
+}
+
+/// The help when a file may not have the columns its writer thinks.
+pub const COMMAS: &str = "rinee reads commas between columns, and this file's header has none";
+
+/// Why a name isn't that of one column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoColumn {
+    Missing,
+    /// Several columns have it.
+    Repeated,
+}
+
+impl Table {
+    pub fn columns(&self) -> usize {
+        self.columns
+    }
+
+    /// How many rows follow the header.
+    pub fn rows(&self) -> usize {
+        self.ends.len() / self.columns - 1
+    }
+
+    /// The name of `column`.
+    pub fn header(&self, column: usize) -> &str {
+        self.text_of(0, column)
+    }
+
+    /// The cell in `column` of `row`, counting from the first after the
+    /// header.
+    pub fn cell(&self, row: usize, column: usize) -> &str {
+        self.text_of(row + 1, column)
+    }
+
+    fn text_of(&self, record: usize, column: usize) -> &str {
+        assert!(column < self.columns, "column {column} of {}", self.columns);
+        let i = record * self.columns + column;
+        let start = i.checked_sub(1).map_or(0, |before| self.ends[before] as usize);
+        &self.text[start..self.ends[i] as usize]
+    }
+
+    /// The index of the column `name` names: the one whose header is
+    /// exactly that.
+    pub fn column(&self, name: &str) -> Result<usize, NoColumn> {
+        let mut found = (0..self.columns).filter(|&c| self.header(c) == name);
+        match (found.next(), found.next()) {
+            (Some(i), None) => Ok(i),
+            (Some(_), Some(_)) => Err(NoColumn::Repeated),
+            (None, _) => Err(NoColumn::Missing),
+        }
+    }
+
+    /// The index of the column `name` names in this table, the file
+    /// `path`'s; or what is wrong with it, at the name.
+    pub fn find(&self, name: &Quoted, path: &str) -> Result<usize, Diagnostic> {
+        let column = &name.value;
+        self.column(column).map_err(|why| match why {
+            NoColumn::Repeated => Diagnostic::error(name.span.clone(), format!("`{path}` has two columns `{column}`"))
+                .help("name each column once in the file's header"),
+            NoColumn::Missing => {
+                let mut names: Vec<String> =
+                    (0..self.columns.min(8)).map(|c| format!("`{}`", shortened(self.header(c)))).collect();
+                if self.columns > 8 {
+                    names.push("…".to_owned());
+                }
+                let d = Diagnostic::error(name.span.clone(), format!("`{path}` has no column `{column}`"));
+                match self.may_be_split_otherwise() {
+                    true => d.help(COMMAS),
+                    false => d.help(format!("its header names {}", names.join(", "))),
+                }
+            }
+        })
+    }
+
+    /// Whether the file may separate its columns by something else than
+    /// commas: it has one, whose name holds a `;` or a tab.
+    pub fn may_be_split_otherwise(&self) -> bool {
+        self.columns == 1 && self.header(0).contains([';', '\t'])
+    }
 }
 
 /// `bytes` as a table; or what is wrong with them, in words that follow
 /// "in `file.csv`, " and name the row, counting the header as row 1.
 pub fn parse(bytes: &[u8]) -> Result<Table, String> {
     if bytes.len() > MAX_BYTES {
-        return Err("the file is larger than 4 MiB, the most a chart reads".to_owned());
+        return Err("the file is larger than 4 MiB, the most rinee reads".to_owned());
     }
     let text = std::str::from_utf8(bytes).map_err(|e| format!("byte {} isn't UTF-8 text", e.valid_up_to() + 1))?;
-    let mut records = Records { text: text.strip_prefix('\u{feff}').unwrap_or(text), at: 0, row: 0 };
-    let Some(header) = records.next(MAX_COLUMNS)? else {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    // No longer than the file: a quoted field only loses its quotes.
+    let cells = Table { text: String::with_capacity(text.len()), ends: Vec::new(), columns: 0 };
+    let mut records = Records { text, at: 0, row: 0, cells };
+    let Some(columns) = records.next(MAX_COLUMNS)? else {
         return Err("the file is empty: its first row names the columns".to_owned());
     };
-    let mut rows = Vec::new();
-    while let Some(row) = records.next(header.len())? {
-        if rows.len() == MAX_ROWS {
-            return Err(format!("there are more than {} rows, the most a chart reads", thousands(MAX_ROWS)));
+    while let Some(n) = records.next(columns)? {
+        if records.row - 1 > MAX_ROWS {
+            return Err(format!("there are more than {} rows, the most rinee reads", thousands(MAX_ROWS)));
         }
-        if row.len() != header.len() {
-            let (n, h) = (row.len(), header.len());
-            return Err(format!("row {} has {n} {}; the header has {h}", records.row, fields(n)));
+        if n != columns {
+            return Err(format!("row {} has {n} {}; the header has {columns}", records.row, fields(n)));
         }
-        rows.push(row);
     }
-    if rows.is_empty() {
-        return Err("there are no rows after the header".to_owned());
-    }
-    Ok(Table { header, rows })
+    let mut table = Table { columns, ..records.cells };
+    table.text.shrink_to_fit();
+    table.ends.shrink_to_fit();
+    Ok(table)
 }
 
 /// The number a cell holds, or `None` if it is empty: an optional sign,
@@ -100,37 +186,39 @@ fn written_as_number(b: &[u8]) -> bool {
     i == b.len()
 }
 
-/// The records of a file's text, read one at a time.
+/// The records of a file's text, read one at a time into `cells`.
 struct Records<'a> {
     text: &'a str,
     /// The byte the next record starts at.
     at: usize,
     /// The last record read, counting from 1.
     row: usize,
+    /// The cells read, whose number of columns isn't known yet.
+    cells: Table,
 }
 
 impl Records<'_> {
-    /// The next record, of at most `most` fields, or `None` past the last.
-    fn next(&mut self, most: usize) -> Result<Option<Vec<String>>, String> {
+    /// Reads the next record, of at most `most` fields: how many it has,
+    /// or `None` past the last.
+    fn next(&mut self, most: usize) -> Result<Option<usize>, String> {
         let (text, b) = (self.text, self.text.as_bytes());
         if self.at >= b.len() {
             return Ok(None);
         }
         self.row += 1;
         let row = self.row;
-        let mut fields = Vec::new();
+        let mut fields = 0;
         loop {
-            let field = if b[self.at..].first() == Some(&b'"') {
+            if b[self.at..].first() == Some(&b'"') {
                 // Quoted: up to the quote not doubled.
-                let mut field = String::new();
                 let mut at = self.at + 1;
                 loop {
                     let Some(q) = text[at..].find('"').map(|q| at + q) else {
                         return Err(format!("row {row} has a quoted field that isn't closed"));
                     };
-                    field.push_str(&text[at..q]);
+                    self.cells.text.push_str(&text[at..q]);
                     if b.get(q + 1) == Some(&b'"') {
-                        field.push('"');
+                        self.cells.text.push('"');
                         at = q + 2;
                     } else {
                         at = q + 1;
@@ -138,7 +226,6 @@ impl Records<'_> {
                     }
                 }
                 self.at = at;
-                field
             } else {
                 let end = b[self.at..]
                     .iter()
@@ -150,17 +237,19 @@ impl Records<'_> {
                         "row {row} has a quote in a field that isn't quoted; quote the field and double the quote"
                     ));
                 }
+                self.cells.text.push_str(field);
                 self.at = end;
-                field.to_owned()
-            };
-            if fields.len() == most {
+            }
+            if fields == most {
                 return Err(if row == 1 {
-                    format!("there are more than {MAX_COLUMNS} columns, the most a chart reads")
+                    format!("there are more than {MAX_COLUMNS} columns, the most rinee reads")
                 } else {
                     format!("row {row} has more fields than the header's {most}")
                 });
             }
-            fields.push(field);
+            fields += 1;
+            let end = u32::try_from(self.cells.text.len()).expect("no longer than MAX_BYTES");
+            self.cells.ends.push(end);
             match b.get(self.at) {
                 Some(b',') => self.at += 1,
                 Some(b'\n') => {
@@ -177,6 +266,15 @@ impl Records<'_> {
             }
         }
         Ok(Some(fields))
+    }
+}
+
+/// A cell as an error quotes it: cut short if long.
+pub(crate) fn shortened(text: &str) -> String {
+    const MOST: usize = 24;
+    match text.char_indices().nth(MOST) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_owned(),
     }
 }
 
@@ -209,30 +307,48 @@ mod tests {
         parse(text.as_bytes()).unwrap_err()
     }
 
-    fn row(fields: &[&str]) -> Vec<String> {
-        fields.iter().map(|f| (*f).to_owned()).collect()
+    fn header(t: &Table) -> Vec<&str> {
+        (0..t.columns()).map(|c| t.header(c)).collect()
+    }
+
+    fn rows(t: &Table) -> Vec<Vec<&str>> {
+        (0..t.rows()).map(|r| (0..t.columns()).map(|c| t.cell(r, c)).collect()).collect()
     }
 
     #[test]
     fn reads_a_header_and_rows() {
         let t = table("month,revenue\nJan,10\nFeb,12.5\n");
-        assert_eq!(t.header, row(&["month", "revenue"]));
-        assert_eq!(t.rows, [row(&["Jan", "10"]), row(&["Feb", "12.5"])]);
+        assert_eq!(header(&t), ["month", "revenue"]);
+        assert_eq!(rows(&t), [["Jan", "10"], ["Feb", "12.5"]]);
         // The last line break is optional; CRLF is a line's end too.
         assert_eq!(table("a,b\r\n1,2"), table("a,b\n1,2\n"));
         // Empty fields are fields.
-        assert_eq!(table("a,b,c\n,,\n").rows, [row(&["", "", ""])]);
+        assert_eq!(rows(&table("a,b,c\n,,\n")), [["", "", ""]]);
     }
 
     #[test]
     fn quoted_fields_hold_commas_quotes_and_line_breaks() {
         let t = table("name,note\n\"Smith, J.\",\"said \"\"hi\"\"\nand left\"\n\"\",x\n");
-        assert_eq!(t.rows, [row(&["Smith, J.", "said \"hi\"\nand left"]), row(&["", "x"])]);
+        assert_eq!(rows(&t), [["Smith, J.", "said \"hi\"\nand left"], ["", "x"]]);
+    }
+
+    #[test]
+    fn a_file_of_a_header_alone_is_a_table_without_rows() {
+        let t = table("a,b\n");
+        assert_eq!((header(&t), t.rows()), (vec!["a", "b"], 0));
+    }
+
+    #[test]
+    fn a_column_is_found_by_its_exact_name_once() {
+        let t = table("month,Month,v,v,\n1,2,3,4,5\n");
+        assert_eq!((t.column("month"), t.column("Month"), t.column("")), (Ok(0), Ok(1), Ok(4)));
+        assert_eq!(t.column("month "), Err(NoColumn::Missing));
+        assert_eq!(t.column("v"), Err(NoColumn::Repeated));
     }
 
     #[test]
     fn utf8_with_its_byte_order_mark_skipped() {
-        assert_eq!(table("\u{feff}tháng,giá\nMột,1\n").header, row(&["tháng", "giá"]));
+        assert_eq!(header(&table("\u{feff}tháng,giá\nMột,1\n")), ["tháng", "giá"]);
         assert_eq!(parse(b"a\n\xff\n").unwrap_err(), "byte 3 isn't UTF-8 text");
     }
 
@@ -240,7 +356,6 @@ mod tests {
     fn malformed_files_say_where() {
         assert_eq!(error(""), "the file is empty: its first row names the columns");
         assert_eq!(error("\u{feff}"), "the file is empty: its first row names the columns");
-        assert_eq!(error("a,b\n"), "there are no rows after the header");
         assert_eq!(error("a,b\n1,2\n3\n"), "row 3 has 1 field; the header has 2");
         assert_eq!(error("a,b\n1,2\n3,4,5\n"), "row 3 has more fields than the header's 2");
         // A blank line is a row of one empty field.
@@ -251,17 +366,33 @@ mod tests {
         assert_eq!(error("a\nx\ry\n"), "row 2 ends in a carriage return without a line feed");
     }
 
+    /// What a table holds is bounded by its file: every cell but the last
+    /// has a separator in it, so its text and its cells' ends, 4 bytes
+    /// each, are at most 4 bytes for each of the file's.
+    #[test]
+    fn a_table_takes_at_most_four_times_its_file() {
+        let wide = |cell: &str| format!("{}\n", vec![cell; MAX_COLUMNS].join(","));
+        for cell in ["", "\"\"", "x", "\"a \"\"b\"\" c\"", "日本語", "a longer cell, quoted"] {
+            let line = wide(&if cell.contains(',') { format!("\"{cell}\"") } else { cell.to_owned() });
+            let file = line.repeat(500);
+            let t = table(&file);
+            let held = t.text.capacity() + t.ends.capacity() * size_of::<u32>();
+            assert!(held <= 4 * (file.len() + 1), "{cell}: {held} for {}", file.len());
+            assert_eq!((t.rows(), t.columns()), (499, MAX_COLUMNS));
+        }
+    }
+
     #[test]
     fn limits_are_checked_while_reading() {
         let wide = vec!["c"; MAX_COLUMNS + 1].join(",");
-        assert_eq!(error(&wide), "there are more than 256 columns, the most a chart reads");
+        assert_eq!(error(&wide), "there are more than 256 columns, the most rinee reads");
         let widest = vec!["c"; MAX_COLUMNS].join(",");
-        assert_eq!(table(&format!("{widest}\n{widest}\n")).header.len(), MAX_COLUMNS);
+        assert_eq!(table(&format!("{widest}\n{widest}\n")).columns(), MAX_COLUMNS);
         let long = |rows| format!("a\n{}", "1\n".repeat(rows));
-        assert_eq!(table(&long(MAX_ROWS)).rows.len(), MAX_ROWS);
-        assert_eq!(error(&long(MAX_ROWS + 1)), "there are more than 10,000 rows, the most a chart reads");
+        assert_eq!(table(&long(MAX_ROWS)).rows(), MAX_ROWS);
+        assert_eq!(error(&long(MAX_ROWS + 1)), "there are more than 10,000 rows, the most rinee reads");
         let large = vec![b'a'; MAX_BYTES + 1];
-        assert_eq!(parse(&large).unwrap_err(), "the file is larger than 4 MiB, the most a chart reads");
+        assert_eq!(parse(&large).unwrap_err(), "the file is larger than 4 MiB, the most rinee reads");
     }
 
     #[test]

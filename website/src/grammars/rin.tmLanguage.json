@@ -9,6 +9,7 @@
     { "include": "#math-block" },
     { "include": "#heading" },
     { "include": "#block-marker" },
+    { "include": "#row" },
     { "include": "#inline" }
   ],
   "repository": {
@@ -91,7 +92,7 @@
         },
         {
           "match": "^(:)\\s",
-          "captures": { "1": { "name": "punctuation.definition.caption.rin" } }
+          "captures": { "1": { "name": "punctuation.definition.definition.rin" } }
         },
         {
           "match": "^(\\[\\^[^\\]\\s]+\\])(:)",
@@ -99,8 +100,7 @@
             "1": { "name": "entity.name.tag.label.rin" },
             "2": { "name": "punctuation.separator.key-value.rin" }
           }
-        },
-        { "match": "\\|", "name": "punctuation.definition.table.rin" }
+        }
       ]
     },
     "inline": {
@@ -189,8 +189,30 @@
         }
       ]
     },
+    "row": {
+      "begin": "^\\s*(@(?:header|row))(\\()",
+      "end": "\\)",
+      "beginCaptures": {
+        "1": { "name": "entity.name.function.rin" },
+        "2": { "name": "punctuation.definition.arguments.begin.rin" }
+      },
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.arguments.end.rin" }
+      },
+      "patterns": [
+        { "include": "#parentheses" },
+        { "match": ";", "name": "punctuation.separator.cell.rin" },
+        { "include": "#cell" },
+        { "include": "#inline" }
+      ]
+    },
+    "cell": {
+      "comment": "A cell’s text on a line, up to a `;` outside code, math, parentheses and addresses: styles don’t go past it. What is left open on the line isn’t matched here.",
+      "match": "((?:\\\\.|(`+).+?\\2|\\$(?:\\\\.|[^$\\\\])*\\$|(?:@\\w+|\\])\\((?:\"(?:[^\"\\\\]|\\\\.)*\"|\\\\.|`[^`]*`|\\$(?:\\\\.|[^$\\\\])*\\$|[^()\"\\\\`$\\n]|\\g<3>)*\\)|(\\((?:\\\\.|`[^`]*`|\\$(?:\\\\.|[^$\\\\])*\\$|[^()\\\\`$\\n]|\\g<3>)*\\))|<(?:https?://[^>\\s]+|[^@>\\s]+@[^>\\s]+)>|@(?!\\w+\\()|[^;()\\\\`$@\\n])+)",
+      "captures": { "1": { "patterns": [{ "include": "#inline" }] } }
+    },
     "call": {
-      "begin": "(@(?:ref|cite|references|source|img|chart|bar|line|scatter|pie|callout|title|end|person|org|format))(\\()",
+      "begin": "(@(?:ref|cite|references|source|img|table|chart|bar|line|scatter|pie|callout|title|end|person|org|format))(\\()",
       "end": "\\)",
       "beginCaptures": {
         "1": { "name": "entity.name.function.rin" },

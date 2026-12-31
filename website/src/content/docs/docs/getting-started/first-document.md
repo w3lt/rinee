@@ -52,19 +52,20 @@ on an empty item ends it.
 
 ## 4. Add a table
 
-A table is rows between `|`s, with `---` under the header. `--:` aligns a
-column right. The line after it, starting `: `, is its caption, and
-`{#tbl-search}` labels it so the text can refer to it.
+A table starts with `@table(…)`, holds a `@header(…)` and a `@row(…)` a line,
+their cells separated by `;`, and ends with `@end(table)`. `align` aligns
+each column, `caption` captions the table, and `{#tbl-search}` labels it so
+the text can refer to it.
 
 ```rin nocheck
-| Tool     | Search time |
-|----------|------------:|
-| Inkpad   | 0.4s        |
-| Notebook | 1.1s        |
-: Median search time {#tbl-search}
+@table(caption="Median search time", align=[left, right]) {#tbl-search}
+@header(Tool; Search time)
+@row(Inkpad; 0.4s)
+@row(Notebook; 1.1s)
+@end(table)
 ```
 
-In a table, Tab moves to the next cell and **⌥⌘T** lines the columns up.
+**Insert › Table** adds one to fill in.
 
 ## 5. Refer to the table
 
@@ -106,11 +107,11 @@ and ==both== kept our notes safe. Search times are in @ref(tbl-search).
 - We used each tool for two weeks.
 - We timed ten searches in each.
 
-| Tool     | Search time |
-|----------|------------:|
-| Inkpad   | 0.4s        |
-| Notebook | 1.1s        |
-: Median search time {#tbl-search}
+@table(caption="Median search time", align=[left, right]) {#tbl-search}
+@header(Tool; Search time)
+@row(Inkpad; 0.4s)
+@row(Notebook; 1.1s)
+@end(table)
 
 # Result
 

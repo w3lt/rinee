@@ -8,7 +8,7 @@
 //! callout around it ends it unclosed, met before its closer, as does the
 //! end of the document; in code such a line is code. Each decides at the
 //! line it comes to: none looks for a closer ahead.
-//! Every other block (lists, quotes, footnotes, definitions, tables) is
+//! Every other block (lists, quotes, footnotes, definitions) is
 //! structure: lines of text.
 //!
 //! # Command blocks
@@ -252,6 +252,9 @@ impl<'a> Parser<'a> {
     /// they stop.
     fn blocks(&mut self, mut i: usize) -> (Contents, Stop) {
         let mut read = Contents::default();
+        // Whether the last block is a table drawing a file, or what looks
+        // like its rows after it.
+        let mut after_file = false;
         while i < self.lines.len() {
             let line = self.lines[i];
             if line.is_blank() {
@@ -274,11 +277,15 @@ impl<'a> Parser<'a> {
             }
             if line_command(line.text).is_some_and(|c| c.name == "end") {
                 // A closer outside any command block: no block.
-                self.report(stray_end(line));
+                self.report(stray_end(line, after_file));
                 i += 1;
                 continue;
             }
             let (block, next) = self.block(i);
+            after_file = match &block.kind {
+                BlockKind::Table(t) => t.file().is_some(),
+                _ => after_file && body_command(line.text, "table").is_some(),
+            };
             read.blocks.push(block);
             i = next.max(i + 1);
         }
@@ -287,13 +294,13 @@ impl<'a> Parser<'a> {
 
     /// The blocks of the command block `name`, from line `first` to the
     /// line closing it: what they hold, and where they stop.
-    fn holding_blocks(&mut self, first: usize, name: &'static str) -> (Contents, Stop) {
+    fn holding_blocks(&mut self, first: usize, name: &'static str) -> (Contents, Option<Stop>) {
         let around = self.within.replace(name);
         self.depth += 1;
         let read = self.blocks(first);
         self.depth -= 1;
         self.within = around;
-        read
+        (read.0, Some(read.1))
     }
 
     /// `@title(text)` on `line`: its text, read as any text is, to the `)`
@@ -367,9 +374,6 @@ impl<'a> Parser<'a> {
         }
         if let Some(b) = self.footnote_def(line) {
             return one_line(b);
-        }
-        if let Some(b) = self.table(i) {
-            return b;
         }
         if let Some(b) = self.def_list(i) {
             return b;
@@ -498,6 +502,18 @@ impl<'a> Parser<'a> {
                 |p, first, _| p.by_lines(first, "chart", p.within, crate::charts::body),
                 |opener, series, closed, out| BlockKind::Chart(crate::charts::chart(opener, series, closed, out)),
             ),
+            "table" => self.delimited(
+                i,
+                "table",
+                ScopeKind::Table,
+                true,
+                // One drawing a file ends with its arguments.
+                |p, first, args| match args {
+                    Some(args) if crate::tables::draws_file(args) => (Default::default(), None),
+                    _ => p.by_lines(first, "table", p.within, crate::tables::body),
+                },
+                |opener, rows, closed, out| BlockKind::Table(crate::tables::table(src, opener, rows, closed, out)),
+            ),
             "plot" => self.delimited(
                 i,
                 "plot",
@@ -514,7 +530,7 @@ impl<'a> Parser<'a> {
                 ScopeKind::CodeBlock,
                 false,
                 // Its lines are code, whatever they close, once it is open.
-                |p, first, open| p.by_lines(first, "code", p.within.filter(|_| !open), |b| b.rest()),
+                |p, first, args| p.by_lines(first, "code", p.within.filter(|_| args.is_none()), |b| b.rest()),
                 |opener, code, _, out| crate::code::block(src, opener, code, out),
             ),
             "callout" if self.depth >= MAX_NESTING => self.too_deep(i),
@@ -535,10 +551,11 @@ impl<'a> Parser<'a> {
     /// if it is `labelled`, else nothing, on that line; the body's lines,
     /// as `body` reads them from the first, to the line starting
     /// `@end(name)` that it finds, or to where it stops without one: a line
-    /// closing the block around it, or the end of the document. It is told
-    /// whether the arguments are closed. `block`
-    /// makes the block of them: of its opener, what its body read, and
-    /// whether it is closed, its diagnostics going to the `Vec` it is given.
+    /// closing the block around it, or the end of the document. It is given
+    /// the arguments, if they are closed, and may say that a block of them
+    /// has no body: that ends where they do. `block` makes the block: of
+    /// its opener, what its body read, and whether it is closed, its
+    /// diagnostics going to the `Vec` it is given.
     ///
     /// Arguments that aren't closed run to such a line too: only the first
     /// is kept, unchecked (what `block` finds wrong goes), and no body is
@@ -550,7 +567,7 @@ impl<'a> Parser<'a> {
         name: &'static str,
         kind: ScopeKind,
         labelled: bool,
-        body: impl FnOnce(&mut Self, usize, bool) -> (T, Stop),
+        body: impl FnOnce(&mut Self, usize, Option<&[Arg]>) -> (T, Option<Stop>),
         block: impl FnOnce(Opener, T, bool, &mut Vec<Diagnostic>) -> BlockKind,
     ) -> (Block, usize) {
         let line = self.lines[i];
@@ -559,16 +576,12 @@ impl<'a> Parser<'a> {
         let mark = self.out.mark();
         let parsed = crate::args::read_in(self.src, open, &self.open_blocks(Some(name)), &mut self.out);
         let args = parsed.groups.into_iter().flatten();
-        let (args, label, last) = match parsed.end {
+        let (args, label, head_end, last): (Vec<Arg>, _, _, _) = match parsed.end {
             Some(end) => {
                 self.out.scope(ScopeKind::BlockArguments, open..open + 1, open + 1..end - 1, Some(end - 1..end));
-                let (label, last) = if labelled {
-                    let (label, _, last) = self.label_after(end, name);
-                    (label, last)
-                } else {
-                    (None, self.alone_after(end, name))
-                };
-                (args.collect(), label, last)
+                let (label, head_end, last) =
+                    if labelled { self.label_after(end, name) } else { (None, end, self.alone_after(end, name)) };
+                (args.collect(), label, head_end, last)
             }
             None => {
                 self.out.forget_diagnostics(mark);
@@ -578,11 +591,17 @@ impl<'a> Parser<'a> {
                 // Its path only, as an image's: what follows it isn't checked,
                 // nor referred to.
                 let first = args.chain(parsed.unclosed).take(1).filter(|a| a.key.is_none());
-                (first.collect(), None, self.line_after(parsed.stop) - 1)
+                (first.collect(), None, parsed.stop, self.line_after(parsed.stop) - 1)
             }
         };
         let mark = self.out.mark();
-        let (content, stop) = body(self, last + 1, parsed.end.is_some());
+        let (content, stop) = body(self, last + 1, parsed.end.map(|_| &args[..]));
+        let Some(stop) = stop else {
+            let mut diagnostics = Vec::new();
+            let kind = block(Opener { opening, args, label }, content, true, &mut diagnostics);
+            diagnostics.into_iter().for_each(|d| self.report(d));
+            return (Block { kind, span: line.start..head_end }, last + 1);
+        };
         let closed = stop.close.is_some();
         if parsed.end.is_some() || closed {
             self.out.scope(kind, line.start..open, self.between(last, stop.line, closed), stop.close.clone());
@@ -613,12 +632,12 @@ impl<'a> Parser<'a> {
         name: &'static str,
         around: Option<&'static str>,
         read: impl FnOnce(&mut Body) -> T,
-    ) -> (T, Stop) {
+    ) -> (T, Option<Stop>) {
         let next = self.lines.get(first).map_or(self.src.len() + 1, |l| l.start);
         let mut body = Body { src: self.src, name, around, next, out: &mut self.out, close: None };
         let content = read(&mut body);
         let stop = Stop { line: self.lines.partition_point(|l| l.start < body.next), close: body.close };
-        (content, stop)
+        (content, Some(stop))
     }
 
     /// `@source(id, key=value, …)` from line `i` to the `)` closing it, or
@@ -750,79 +769,6 @@ impl<'a> Parser<'a> {
         Some((Block { kind: BlockKind::Quote(blocks), span: self.lines[i].start..self.lines[j - 1].end() }, j))
     }
 
-    /// A header row, an alignment row, then rows as wide; `: Caption
-    /// {#label}` may follow. Rows start and end with `|`.
-    fn table(&mut self, i: usize) -> Option<(Block, usize)> {
-        let aligns = self.lines.get(i + 1).and_then(|&l| alignments(l))?;
-        if !self.lines[i].text.starts_with('|') {
-            return None;
-        }
-        let mark = self.out.mark();
-        let Some(header) = self.row(i) else {
-            self.out.rollback(mark);
-            return None;
-        };
-        if header.len() != aligns.len() {
-            self.out.rollback(mark);
-            let row = self.lines[i + 1];
-            self.report(Diagnostic::error(
-                row.start..row.start + row.marker().len(),
-                format!("this row has {} cells; the header has {}", aligns.len(), header.len()),
-            ));
-            return None;
-        }
-        let mut rows = Vec::new();
-        let mut j = i + 2;
-        while let Some(&l) = self.lines.get(j).filter(|l| l.text.starts_with('|')) {
-            let mark = self.out.mark();
-            // A row that isn't one of the table's ends it, but meant to be one.
-            let what = match self.row(j) {
-                Some(cells) if cells.len() == aligns.len() => {
-                    rows.push(cells);
-                    j += 1;
-                    continue;
-                }
-                Some(cells) => format!("this row has {} cells; the table has {}", cells.len(), aligns.len()),
-                None => "a table row starts and ends with `|`, and its last `|` closes its last cell".to_owned(),
-            };
-            self.out.rollback(mark);
-            self.report(Diagnostic::error(l.start..l.start + l.marker().len(), what));
-            break;
-        }
-        let mut end = self.lines[j - 1].end();
-        let (mut caption, mut label) = (None, None);
-        if let Some(&l) = self.lines.get(j).filter(|l| l.text.starts_with(": ")) {
-            let (c, lab) = self.labelled(l.skip(2).trimmed_span());
-            caption = Some(c);
-            label = lab;
-            end = l.end();
-            j += 1;
-        }
-        let table = Table { aligns, header, rows, caption, label };
-        Some((Block { kind: BlockKind::Table(table), span: self.lines[i].start..end }, j))
-    }
-
-    /// The cells of the row on line `i`, if it is one.
-    fn row(&mut self, i: usize) -> Option<Vec<Cell>> {
-        let line = self.lines[i];
-        let span = line.start..line.start + line.marker().len();
-        let cells = inline::row(self.src, span, &mut self.out)?;
-        Some(
-            cells
-                .into_iter()
-                .map(|(span, content)| {
-                    let merge = match &self.src[span.clone()] {
-                        "<" => Merge::Left,
-                        "^" => Merge::Up,
-                        _ => Merge::None,
-                    };
-                    let content = if merge == Merge::None { content } else { Vec::new() };
-                    Cell { span, content, merge }
-                })
-                .collect(),
-        )
-    }
-
     /// Whether line `i` is a term: a line of text with a definition right
     /// under it.
     fn is_term(&self, i: usize) -> bool {
@@ -946,34 +892,6 @@ fn footnote_head(line: Line<'_>) -> Option<(&str, Line<'_>)> {
 /// Where a definition's text starts in `line`, if it is one: after `: `.
 fn def_marker(line: Line) -> Option<usize> {
     line.text.starts_with(": ").then_some(2)
-}
-
-/// The alignments of a table's alignment row: `|`, then cells of `---`,
-/// `:-:` or `--:`, each followed by `|`.
-fn alignments(line: Line) -> Option<Vec<Align>> {
-    let t = line.marker().strip_prefix('|')?.strip_suffix('|')?;
-    t.split('|').map(|c| column_align(c.trim())).collect()
-}
-
-/// `---`, `:-:` or `--:` (dashes as many as you like): how the column
-/// aligns.
-fn column_align(cell: &str) -> Option<Align> {
-    let (centered, rest) = match cell.strip_prefix(':') {
-        Some(r) => (true, r.strip_suffix(':')?),
-        None => (false, cell),
-    };
-    let (right, dashes) = match rest.strip_suffix(':') {
-        Some(d) if !centered => (true, d),
-        _ => (false, rest),
-    };
-    if dashes.is_empty() || !dashes.bytes().all(|c| c == b'-') {
-        return None;
-    }
-    Some(match (centered, right) {
-        (true, _) => Align::Center,
-        (false, true) => Align::Right,
-        (false, false) => Align::Left,
-    })
 }
 
 /// A list item's marker starting a line.
@@ -1112,6 +1030,11 @@ impl<'a> Body<'a, '_> {
         }
     }
 
+    /// Leaves `line`, just read, to be read next.
+    pub fn put_back(&mut self, line: Span) {
+        self.next = line.start;
+    }
+
     /// Goes on from the line after the one `at` is on: what the grammar
     /// read there took lines, to `at`.
     pub fn resume_after(&mut self, at: usize) {
@@ -1160,9 +1083,14 @@ fn misplaced_title(line: Line, name: &str, titled: bool) -> Diagnostic {
         .help(format!("move it to the line after `@{name}(…)`"))
 }
 
-/// The error for a line starting `@end(…)` outside any command block.
-fn stray_end(line: Line) -> Diagnostic {
+/// The error for a line starting `@end(…)` outside any command block;
+/// `after_file`, what it follows is a table drawing a file.
+fn stray_end(line: Line, after_file: bool) -> Diagnostic {
     let span = line.trimmed_span();
+    if after_file && line.marker() == "@end(table)" {
+        return Diagnostic::error(span, "a table with a file has no `@end(table)`")
+            .help("remove it: the table's rows are the file's");
+    }
     Diagnostic::error(span, format!("`{}` closes nothing", line.marker()))
         .help("a command block starts with `@name(…)` and ends with `@end(name)`")
 }
@@ -1595,44 +1523,6 @@ mod tests {
         assert_eq!(kinds("- a\n\n1. b"), ["list", "list"]);
     }
 
-    fn table(b: &Block) -> &Table {
-        let BlockKind::Table(t) = &b.kind else { panic!("{b:?}") };
-        t
-    }
-
-    #[test]
-    fn tables() {
-        // A `|` in code, math or a command, or written `\|`, splits no
-        // cell.
-        let src =
-            "| Tool | Time |\n|------|-----:|\n| `a|b` $c|d$ e\\|f | 1.2s |\n| < | ^ |\n: Speeds {#tbl-speed}\nafter";
-        let b = blocks(src);
-        let t = table(&b[0]);
-        assert_eq!(t.aligns, [Align::Left, Align::Right]);
-        assert_eq!(text(&t.header[0].content), "Tool");
-        assert_eq!(&src[t.header[0].span.clone()], "Tool");
-        assert!(matches!(&t.rows[0][0].content[0].kind, InlineKind::Code { code, .. } if code == "a|b"));
-        assert_eq!(text(&t.rows[0][0].content), "a|b c|d e|f");
-        assert_eq!((t.rows[1][0].merge, t.rows[1][1].merge), (Merge::Left, Merge::Up));
-        assert_eq!(text(t.caption.as_ref().unwrap()), "Speeds");
-        assert_eq!(t.label.as_deref(), Some("tbl-speed"));
-        assert_eq!(&src[b[0].span.clone()], &src[..src.len() - 6]);
-        assert!(matches!(b[1].kind, BlockKind::Paragraph(_)));
-        // Nor does one in a link's address.
-        let t = blocks("| [x](a|b) | c |\n|---|---|");
-        assert!(matches!(&table(&t[0]).header[0].content[0].kind, InlineKind::Link { url, .. } if url == "a|b"));
-    }
-
-    #[test]
-    fn tables_are_strict() {
-        assert_eq!(table(&blocks("| a | b |\n|:-:|---|")[0]).aligns, [Align::Center, Align::Left]);
-        assert_eq!(kinds("a | b\n--- | ---"), ["p"]);
-        assert_eq!(kinds("| a | b |\n|---|"), ["p"]);
-        assert_eq!(kinds("| a |\n|:--|"), ["p"]);
-        // A row of another width ends the table.
-        assert_eq!(kinds("| a | b |\n|---|---|\n| 1 |"), ["table", "p"]);
-    }
-
     fn def_items(b: &Block) -> Vec<(String, Vec<String>)> {
         let BlockKind::DefList(items) = &b.kind else { panic!("{b:?}") };
         let para = |b: &Block| match &b.kind {
@@ -2010,20 +1900,6 @@ mod tests {
     }
 
     #[test]
-    fn rows_must_fit_their_table() {
-        let errors = |src: &str| -> Vec<String> {
-            parse(src).2.into_iter().map(|d| format!("{}: {}", &src[d.span.clone()], d.message)).collect()
-        };
-        assert_eq!(errors("| a | b |\n|---|---|\n| 1 |"), ["| 1 |: this row has 1 cells; the table has 2"]);
-        assert_eq!(
-            errors("| a | b |\n|---|---|\n| 1 | 2"),
-            ["| 1 | 2: a table row starts and ends with `|`, and its last `|` closes its last cell"]
-        );
-        assert_eq!(errors("| a | b |\n|---|\n| 1 | 2 |"), ["|---|: this row has 1 cells; the header has 2"]);
-        assert_eq!(errors("| a | b |\n|---|---|\n| 1 | 2 |\n\n| x |"), Vec::<String>::new());
-    }
-
-    #[test]
     fn footnote_definitions() {
         let src = "See[^a].\n\n[^a]: First\nafter";
         let b = blocks(src);
@@ -2115,7 +1991,7 @@ mod tests {
     #[test]
     fn every_kind_of_label_is_found_where_written() {
         let src = "# A {#sec-a}\n\n@callout(theorem) {#thm}\n@title(T)\n@math() {#eq}\nx\n@end(math)\n@end(callout)\n\n\
-                   | h |\n|---|\n| 1 |\n: Cap {#tbl}\n\n@img(\"x.png\", caption=\"{#no}\") {#fig}\n\n\
+                   @table(caption=\"Cap\") {#tbl}\n@header(h)\n@end(table)\n\n@img(\"x.png\", caption=\"{#no}\") {#fig}\n\n\
                    @callout(note)\n@img(\"y.png\",\n  width=\"5cm\") {#boxed}\n@end(callout)";
         let found = labels(src);
         let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
@@ -2127,7 +2003,7 @@ mod tests {
 
     #[test]
     fn a_malformed_label_is_an_error() {
-        let src = "# Title {#a b}\n\n@callout(note) {#}\nx\n@end(callout)\n\n| h |\n|---|\n| 1 |\n: Cap {#c!}\n\n# Fine {#ok}";
+        let src = "# Title {#a b}\n\n@callout(note) {#}\nx\n@end(callout)\n\n@table() {#c!}\n@header(h)\n@end(table)\n\n# Fine {#ok}";
         let found: Vec<&str> = crate::analyze(src).diagnostics().iter().map(|d| &src[d.span.clone()]).collect();
         assert_eq!(found, ["{#a b}", "{#}", "{#c!}"]);
     }
@@ -2160,7 +2036,7 @@ mod tests {
     #[test]
     fn formulas_anywhere_are_checked() {
         // (The footnote nothing refers to is a warning.)
-        let src = "- item $(x$\n\n| h |\n|---|\n| $(y$ |\n\n[^n]: note $(z$";
+        let src = "- item $(x$\n\n@table()\n@header($(y$)\n@end(table)\n\n[^n]: note $(z$";
         let errors = diags(src).into_iter().filter(|d| d.0 == crate::Severity::Error).count();
         assert_eq!(errors, 3, "{:?}", diags(src));
     }

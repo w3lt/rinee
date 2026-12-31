@@ -38,15 +38,16 @@ numbered:
 
 # Tables and figures {#sec-tables}
 
-| Tool  | Word | Excel |
-|-------|-----:|------:|
-| Ours  | {bg:#d4f7d4}1.2s{/} | 0.9s |
-| Other | 2.8s | 1.4s |
-: Task time in seconds {#tbl-speed}
+@table(caption="Task time in seconds", align=[left, right, right]) {#tbl-speed}
+@header(Tool; Word; Excel)
+@row(Ours; {bg:#d4f7d4}1.2s{/}; 0.9s)
+@row(Other; 2.8s; 1.4s)
+@end(table)
 
-`--:` under a header aligns its column right, and `:-:` centers it. In a table, Tab moves to
-the next cell, Enter adds a row and ⌥⌘T lines the columns up. A cell holding
-only `<` joins the cell on its left; one holding only `^` joins the one above.
+`;` separates the cells of a row, which may take several lines; `\;` writes
+one in a cell. `align` holds a `left`, `center` or `right` for each column. A
+cell holding only `<` joins the cell on its left; one holding only `^` joins
+the one above.
 
 An image is a numbered figure, `@img(` at the start of a line; paste or
 drop one, or use Insert › Image:

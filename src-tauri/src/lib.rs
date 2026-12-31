@@ -11,6 +11,7 @@ mod recovery;
 mod reopen;
 mod resources;
 mod search;
+mod snapshots;
 mod theme;
 mod update;
 
@@ -41,6 +42,8 @@ struct AppState {
     /// unsaved changes from the quit), the documents of the windows closed
     /// so far, by label, to open again after the restart.
     restart: Mutex<Option<Vec<(String, String)>>>,
+    /// The data files each window's document draws from.
+    data: snapshots::Snapshots,
 }
 
 #[derive(Serialize)]
@@ -106,7 +109,8 @@ async fn images_under(dir: String) -> Vec<String> {
     found.await.unwrap_or_default().into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
 }
 
-/// The CSV files under `dir`, nearer ones first, for a chart's data file.
+/// The CSV files under `dir`, nearer ones first, for a chart's or a
+/// table's data file.
 #[tauri::command]
 async fn data_under(dir: String) -> Vec<String> {
     let found = tauri::async_runtime::spawn_blocking(move || files::data_under(Path::new(&dir), 5000));
@@ -161,14 +165,17 @@ async fn render_math(request: tauri::ipc::Request<'_>) -> Result<Option<String>,
     .await?
 }
 
-/// A chart or plot drawn for the editor, or what is wrong with a chart's
-/// file; and a plot's sampling warnings.
-#[derive(Serialize)]
+/// A chart, a plot or a table's rows drawn for the editor, or what is wrong
+/// with their file; and what to warn of.
+#[derive(Default, Serialize)]
 struct ChartDrawn {
-    svg: Option<String>,
+    html: Option<String>,
     /// Each at a byte range of the request's source, as warnings are.
     errors: Vec<ChartError>,
     warnings: Vec<ChartError>,
+    /// What a table draws of its file: its cells, and their text's bytes.
+    cells: usize,
+    text: usize,
 }
 
 #[derive(Serialize)]
@@ -179,28 +186,69 @@ struct ChartError {
     help: Option<String>,
 }
 
-/// The chart or plot a request holds, drawn as SVG as the PDF draws it, a
-/// chart from its file beside the document; or what is wrong with the
-/// file. The file is read for each request, so the drawing shows it as it
-/// is now.
+/// The chart or plot a request holds, drawn as SVG as the PDF draws it, or
+/// its table's rows; a chart or table from the version of its file the
+/// request names. Or what is wrong with the file. Nothing if the window no longer holds that version: a
+/// newer one is on its way to it.
 #[tauri::command]
-async fn render_chart(request: tauri::ipc::Request<'_>) -> Result<ChartDrawn, String> {
-    let request = rinee_core::export::ChartRequest::decode(raw(&request)?).map_err(|e| e.to_string())?;
+async fn render_chart<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    window: tauri::Window<R>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<ChartDrawn>, String> {
+    let request = rinee_core::export::DrawRequest::decode(raw(&request)?).map_err(|e| e.to_string())?;
+    let label = window.label().to_owned();
     on_request_stack(move || {
-        let root = files::document_root(request.context.path());
-        let family = request.font.as_deref().and_then(|name| fonts::remembered(&root, name));
-        let res = resources::Beside { doc_path: request.context.path() };
+        let rinee_core::export::DrawRequest { page, version, chart } = request;
+        let root = files::document_root(chart.context.path());
+        let family = chart.font.as_deref().and_then(|name| fonts::remembered(&root, name));
+        let state = app.state::<AppState>();
+        let held = |path: &str| state.data.get(&label, page, &chart.context, path, version);
         let said = |ds: Vec<rinee_core::Diagnostic>| {
             let said = ds.into_iter();
             said.map(|d| ChartError { start: d.span.start, end: d.span.end, message: d.message, help: d.help })
                 .collect()
         };
-        match rinee_core::charts::svg(&request, &res, family.as_ref()) {
-            Ok((svg, warnings)) => ChartDrawn { svg: Some(svg), errors: Vec::new(), warnings: said(warnings) },
-            Err(errors) => ChartDrawn { svg: None, errors: said(errors), warnings: Vec::new() },
-        }
+        rinee_core::charts::draw(&chart, held, family.as_ref()).map(|drawn| match drawn {
+            Ok(rinee_core::charts::Drawing { html, warnings, cost }) => ChartDrawn {
+                html: Some(html),
+                warnings: said(warnings),
+                cells: cost.cells,
+                text: cost.text,
+                ..ChartDrawn::default()
+            },
+            Err(errors) => ChartDrawn { errors: said(errors), ..ChartDrawn::default() },
+        })
     })
     .await
+}
+
+/// Starts the window's data files afresh, for a page just loaded: the
+/// page's number, for its requests.
+#[tauri::command]
+fn open_data<R: Runtime>(state: State<'_, AppState>, window: tauri::Window<R>) -> u64 {
+    state.data.open(window.label())
+}
+
+/// Reads the data files the window's document draws from, from a data
+/// request's bytes (`export::DataRequest`), and holds them for its
+/// drawings: each one's version, in the request's order; or nothing, when a
+/// later request took this one's place.
+#[tauri::command]
+async fn read_data_files<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    window: tauri::Window<R>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<Vec<u64>>, String> {
+    let request = rinee_core::export::DataRequest::decode(raw(&request)?).map_err(|e| e.to_string())?;
+    let label = window.label().to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let patience = files::Patience::default();
+        let open = |path: &str, most| files::read_data(request.context.path(), path, most, &patience);
+        app.state::<AppState>().data.read(&label, &request, open)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// The bytes of a raw request: what the frontend sends as a `Uint8Array`.
@@ -245,7 +293,7 @@ struct Exported {
 fn pdf_of(request: &rinee_core::export::Request) -> Result<(Vec<u8>, Exported), Vec<String>> {
     let analysis = rinee_core::rinc::Analysis::decode(&request.analysis).map_err(|e| vec![e.to_string()])?;
     let describe = |d: &rinee_core::Diagnostic| rinee_core::diagnostics::describe(analysis.text(), d);
-    match rinee_core::pdf::to_pdf_with(&analysis, &resources::Beside { doc_path: request.context.path() }) {
+    match rinee_core::pdf::to_pdf_with(&analysis, &resources::Beside::new(request.context.path())) {
         Ok(exported) => Ok((
             exported.pdf,
             Exported {
@@ -829,6 +877,8 @@ fn handlers<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         export_pdf,
         render_math,
         render_chart,
+        open_data,
+        read_data_files,
         images_under,
         data_under,
         image_src,
@@ -918,6 +968,7 @@ pub fn run() {
                 state.pending_open.lock().unwrap().remove(window.label());
                 state.dirty.lock().unwrap().remove(window.label());
                 state.paths.lock().unwrap().remove(window.label());
+                state.data.close(window.label());
                 // The app quits with its last document window.
                 let app = window.app_handle();
                 if is_document(window.label())

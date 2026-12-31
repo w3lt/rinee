@@ -10,7 +10,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::analysis::Analysis;
 use crate::ast::{
-    Arg, Block, BlockKind, Caption, Document, Inline, InlineKind, Span, Value, ValueKind, each_block, each_inline,
+    Arg, Block, BlockKind, Caption, Document, Inline, InlineKind, Span, Table, TableContent, Value, ValueKind,
+    each_block, each_inline,
 };
 use crate::front_matter::FONT_SIZES;
 use crate::math::ast::{Expr, ExprKind};
@@ -27,9 +28,12 @@ pub enum Invalid {
     Order(Span),
     /// A heading's level outside 1 to 6: the heading's span.
     HeadingLevel(Span),
-    /// A table row (or its header) not as wide as the alignment row: the
-    /// table's span.
-    TableWidth(Span),
+    /// A table's grid that breaks an invariant of
+    /// [`Grid::check`](crate::ast::Grid::check), or not one alignment a
+    /// column: the table's span.
+    Grid(Span),
+    /// What a table's grid leaves out that a cell holds: its span.
+    Omitted(Span),
     /// A citation naming no source: its span.
     EmptyCitation(Span),
     /// A formula whose source isn't the text it was written as: the
@@ -67,7 +71,7 @@ pub enum Invalid {
 impl Analysis {
     /// Whether this analysis holds Rin's structural invariants: every span
     /// on characters of the text and inside the node holding it, nodes
-    /// side by side in order, tables as wide as their alignments, formula
+    /// side by side in order, tables whose cells make a grid, formula
     /// spans inside their formula's source, semantic tables that name what
     /// the tree holds, front-matter values in their range, and a scope
     /// table that [`crate::scope::check`] accepts. The first invariant
@@ -232,20 +236,7 @@ impl Tree<'_> {
                 }
                 Ok(())
             }
-            BlockKind::Table(t) => {
-                let rows = std::iter::once(&t.header).chain(&t.rows);
-                if rows.clone().any(|r| r.len() != t.aligns.len()) {
-                    return Err(Invalid::TableWidth(span.clone()));
-                }
-                self.in_order(rows.clone().flatten().map(|c| &c.span), span)?;
-                for c in rows.flatten() {
-                    self.inlines(&c.content, &c.span)?;
-                }
-                match &t.caption {
-                    Some(caption) => self.inlines(caption, span),
-                    None => Ok(()),
-                }
-            }
+            BlockKind::Table(t) => self.table(t, span),
             BlockKind::Container { title, blocks, .. } => {
                 let Some(title) = title else { return self.blocks(blocks, span) };
                 self.within(&title.span, span)?;
@@ -259,6 +250,44 @@ impl Tree<'_> {
             }
             BlockKind::ThematicBreak | BlockKind::PageBreak | BlockKind::References => Ok(()),
         }
+    }
+
+    fn table(&self, t: &Table, span: &Span) -> Result<(), Invalid> {
+        self.caption(t.caption.as_ref(), span)?;
+        t.align_span.iter().try_for_each(|s| self.within(s, span))?;
+        let grid = match &t.content {
+            TableContent::Rows(grid) => grid,
+            TableContent::File(file) => {
+                self.within(&file.path_span, span)?;
+                let Some(columns) = &file.columns else { return Ok(()) };
+                if t.aligns.len() != columns.len() {
+                    return Err(Invalid::Grid(span.clone()));
+                }
+                return self.in_order(columns.iter().map(|c| &c.span), span);
+            }
+        };
+        if !grid.check() || t.aligns.len() != grid.columns {
+            return Err(Invalid::Grid(span.clone()));
+        }
+        self.in_order(grid.rows.iter().map(|r| &r.span), span)?;
+        for row in &grid.rows {
+            self.in_order(row.cells.iter().map(|c| &c.extent), &row.span)?;
+            for c in &row.cells {
+                self.within(&c.span, &c.extent)?;
+                self.inlines(&c.content, &c.span)?;
+            }
+        }
+        self.in_order(&grid.omitted, span)?;
+        // The cells are in order: only the last to start before its end can
+        // meet one.
+        let cells: Vec<&Span> = grid.cells().map(|c| &c.extent).collect();
+        for o in &grid.omitted {
+            let before = cells.partition_point(|c| c.start < o.end);
+            if before > 0 && cells[before - 1].end > o.start {
+                return Err(Invalid::Omitted(o.clone()));
+            }
+        }
+        Ok(())
     }
 
     fn inlines(&self, inlines: &[Inline], parent: &Span) -> Result<(), Invalid> {
@@ -486,11 +515,11 @@ fn block_label(b: &Block) -> Option<&str> {
 mod tests {
     use super::*;
     use crate::analyze;
-    use crate::ast::Table;
+    use crate::ast::{CellPlace, Table, TableFile};
 
     const DOC: &str = "---\nnumbering: true\nfontsize: 11pt\n---\n@source(k, type=book, title=\"K\")\n\n\
 # Intro {#sec}\n\nSee @ref(sec), @cite(k, page=\"2\") and $x^2$[^1].\n\n- item\n\n\
-| a | b |\n|---|---|\n| 1 | 2 |\n: Cap {#tbl}\n\n@math() {#eq}\n@alpha\n@end(math)\n\nTerm\n: Def\n\n[^1]: Note.\n";
+@table(caption=\"Cap\") {#tbl}\n@header(a; b)\n@row(1; 2; 3)\n@end(table)\n\n@math() {#eq}\n@alpha\n@end(math)\n\nTerm\n: Def\n\n[^1]: Note.\n";
 
     /// `DOC`'s analysis, which is valid, changed by `f`, then validated.
     fn broken(f: impl FnOnce(&mut Analysis)) -> Result<(), Invalid> {
@@ -503,6 +532,31 @@ mod tests {
     /// `DOC`'s first top-level block of the kind `of` picks.
     fn block(a: &mut Analysis, of: fn(&BlockKind) -> bool) -> &mut Block {
         a.document.blocks.iter_mut().find(|b| of(&b.kind)).unwrap()
+    }
+
+    /// The rows of `t`, which has them.
+    fn rows_of(t: &mut Table) -> &mut crate::ast::Grid {
+        let TableContent::Rows(grid) = &mut t.content else { unreachable!() };
+        grid
+    }
+
+    #[test]
+    fn a_files_table_keeps_its_parts_inside_it() {
+        let broken = |f: fn(&mut Table, &mut TableFile)| {
+            let mut a = analyze("Text\n\n@table(\"a.csv\", columns=[\"x\", \"y\"], align=[left, right])");
+            assert_eq!(a.validate(), Ok(()));
+            let BlockKind::Table(t) = &mut a.document.blocks[1].kind else { unreachable!() };
+            let mut file = t.file().unwrap().clone();
+            f(t, &mut file);
+            t.content = TableContent::File(file);
+            a.validate()
+        };
+        assert_eq!(broken(|_, _| ()), Ok(()));
+        assert_eq!(broken(|_, f| f.columns = None), Ok(()), "how many the file has isn't known");
+        assert!(matches!(broken(|t, _| t.aligns.truncate(1)), Err(Invalid::Grid(_))));
+        assert!(matches!(broken(|_, f| f.path_span = 0..1), Err(Invalid::Span(_))));
+        assert!(matches!(broken(|t, _| t.align_span = Some(0..1)), Err(Invalid::Span(_))));
+        assert!(matches!(broken(|_, f| f.columns.as_mut().unwrap().swap(0, 1)), Err(Invalid::Order(_))));
     }
 
     fn heading(k: &BlockKind) -> bool {
@@ -583,10 +637,45 @@ mod tests {
         let got = broken(|a| {
             let b = block(a, |k| matches!(k, BlockKind::Table(_)));
             want = b.span.clone();
-            let BlockKind::Table(Table { rows, .. }) = &mut b.kind else { unreachable!() };
-            rows[0].pop();
+            let BlockKind::Table(t) = &mut b.kind else { unreachable!() };
+            rows_of(t).rows[0].cells.pop();
         });
-        assert_eq!(got, Err(Invalid::TableWidth(want)), "a row narrower than the alignments");
+        assert_eq!(got, Err(Invalid::Grid(want)), "a row narrower than the others");
+        let mut want = 0..0;
+        let got = broken(|a| {
+            let b = block(a, |k| matches!(k, BlockKind::Table(_)));
+            want = b.span.clone();
+            let BlockKind::Table(t) = &mut b.kind else { unreachable!() };
+            rows_of(t).rows[0].cells[0].place = CellPlace::Joined { row: 7, column: 7 };
+        });
+        assert_eq!(got, Err(Invalid::Grid(want)), "a cell joined to none");
+        // Changes a table so; returns its span and what validation says.
+        let table = |f: fn(&mut Table)| {
+            let mut span = 0..0;
+            let got = broken(|a| {
+                let b = block(a, |k| matches!(k, BlockKind::Table(_)));
+                span = b.span.clone();
+                let BlockKind::Table(t) = &mut b.kind else { unreachable!() };
+                f(t);
+            });
+            (got, span)
+        };
+        let (got, span) = table(|t| t.aligns.truncate(1));
+        assert_eq!(got, Err(Invalid::Grid(span)), "a column without an alignment");
+        let (got, _) = table(|t| {
+            let cell = rows_of(t).rows[1].cells[1].span.clone();
+            rows_of(t).omitted[0] = cell;
+        });
+        assert!(matches!(got, Err(Invalid::Omitted(_))), "{got:?}: left out, and a cell's");
+        let (got, _) = table(|t| {
+            let end = rows_of(t).rows[1].span.end;
+            rows_of(t).omitted.insert(0, end..end);
+        });
+        assert!(matches!(got, Err(Invalid::Order(_))), "{got:?}: left out, and out of order");
+        let (got, _) = table(|t| rows_of(t).rows[1].cells.swap(0, 1));
+        assert!(matches!(got, Err(Invalid::Order(_))), "{got:?}: cells out of order");
+        let (got, _) = table(|t| rows_of(t).rows[1].cells[0].span.end += 1);
+        assert!(matches!(got, Err(Invalid::Span(_))), "{got:?}: a cell's text outside it");
         let mut want = 0..0;
         let got = broken(|a| {
             let i = inline(a, |k| matches!(k, InlineKind::Cite(_)));

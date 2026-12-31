@@ -453,38 +453,126 @@ pub struct Definition {
     pub blocks: Vec<Block>,
 }
 
-/// How a table column aligns: `---`, `:-:` or `--:` under its header.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How a table's column aligns: `align=[left, center, right]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Align {
+    #[default]
     Left,
     Center,
     Right,
 }
 
+/// `@table(caption=…, align=[…]) {#label}`, a `@header(…)` or `@row(…)` a
+/// line, then `@end(table)`; or `@table("data.csv", …) {#label}` alone.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Table {
+    pub content: TableContent,
+    /// How each column aligns; as `align` has them when only the file says
+    /// how many columns there are.
     pub aligns: Vec<Align>,
-    pub header: Vec<Cell>,
-    pub rows: Vec<Vec<Cell>>,
-    /// `: Caption {#label}` on the line after the table.
-    pub caption: Option<Vec<Inline>>,
+    /// Where `align`'s list is written.
+    pub align_span: Option<Span>,
+    /// Shown above it.
+    pub caption: Option<Caption>,
     pub label: Option<String>,
+}
+
+impl Table {
+    /// The caption's text and marks.
+    pub fn caption_inlines(&self) -> &[Inline] {
+        self.caption.as_ref().map_or(&[], Caption::inlines)
+    }
+
+    /// Its rows, if they are its own.
+    pub fn grid(&self) -> Option<&Grid> {
+        match &self.content {
+            TableContent::Rows(grid) => Some(grid),
+            TableContent::File(_) => None,
+        }
+    }
+
+    /// The file it draws, if it draws one.
+    pub fn file(&self) -> Option<&TableFile> {
+        match &self.content {
+            TableContent::Rows(_) => None,
+            TableContent::File(file) => Some(file),
+        }
+    }
+}
+
+/// Where a table's rows are.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TableContent {
+    /// In its body.
+    Rows(Grid),
+    /// In a data file, the first the header.
+    File(TableFile),
+}
+
+/// The data file a table draws: `"data.csv", columns=["name", …]`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableFile {
+    /// The path as written, empty when it isn't a string.
+    pub path: String,
+    pub path_span: Span,
+    /// The columns drawn, in order; `None` for all.
+    pub columns: Option<Vec<Quoted>>,
+}
+
+/// A table's rows, each of as many cells. How its merged cells and rows
+/// fit is checked by [`Grid::check`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Grid {
+    pub columns: usize,
+    /// How many of `rows`, from the first, are the header.
+    pub headers: usize,
+    pub rows: Vec<GridRow>,
+    /// What the table's body holds that isn't drawn, in order: each cell
+    /// past its last column, with the `;` before it, and each line that is
+    /// no row.
+    pub omitted: Vec<Span>,
+}
+
+impl Grid {
+    /// Every cell, row by row.
+    pub fn cells(&self) -> impl Iterator<Item = &Cell> {
+        self.rows.iter().flat_map(|r| &r.cells)
+    }
+}
+
+/// `@header(a; b)` or `@row(a; b)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GridRow {
+    pub span: Span,
+    pub cells: Vec<Cell>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cell {
+    /// All of it between its separators, spaces included.
+    pub extent: Span,
+    /// Without the spaces around it.
     pub span: Span,
+    /// None in one joined to another.
     pub content: Vec<Inline>,
-    pub merge: Merge,
+    pub place: CellPlace,
 }
 
-/// Merged cells: a cell holding only `<` joins the cell on its left, a cell
-/// holding only `^` joins the cell above.
+/// Where a cell is drawn. A cell holding only `<` joins the cell on its
+/// left, and one holding only `^` the cell above; what joins makes a
+/// rectangle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Merge {
-    None,
-    Left,
-    Up,
+pub enum CellPlace {
+    /// Here, over this many columns and rows.
+    Own { columns: usize, rows: usize },
+    /// In the cell at this row, the header's first, and column, which covers
+    /// it.
+    Joined { row: usize, column: usize },
+}
+
+impl CellPlace {
+    /// A cell merged with no other.
+    pub const ONE: CellPlace = CellPlace::Own { columns: 1, rows: 1 };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -674,10 +762,8 @@ pub fn each_inline<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Inline)) {
         BlockKind::Chart(chart) => each(chart.caption_inlines(), f),
         BlockKind::Plot(plot) => each(plot.caption_inlines(), f),
         BlockKind::Table(t) => {
-            std::iter::once(&t.header).chain(&t.rows).flatten().for_each(|c| each(&c.content, f));
-            if let Some(c) = &t.caption {
-                each(c, f);
-            }
+            each(t.caption_inlines(), f);
+            t.grid().into_iter().flat_map(Grid::cells).for_each(|c| each(&c.content, f));
         }
         _ => {}
     });

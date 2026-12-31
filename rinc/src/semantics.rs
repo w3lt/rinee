@@ -490,8 +490,10 @@ impl<'a> Notes<'a> {
                 items.iter().flat_map(DefItem::parts).map(|bs| Part::Blocks(bs.iter())).collect()
             }
             BlockKind::Table(t) => {
-                let cells = t.header.iter().chain(t.rows.iter().flatten()).map(|c| Part::Inlines(c.content.iter()));
-                cells.chain([Part::Inlines(t.caption.as_deref().unwrap_or_default().iter())]).collect()
+                // Its caption is above it.
+                let cells =
+                    t.grid().into_iter().flat_map(crate::ast::Grid::cells).map(|c| Part::Inlines(c.content.iter()));
+                std::iter::once(Part::Inlines(t.caption_inlines().iter())).chain(cells).collect()
             }
             BlockKind::FootnoteDef { .. }
             | BlockKind::CodeBlock { .. }
@@ -537,7 +539,7 @@ mod tests {
     }
 
     const DOC: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n## Sub {#sec-sub}\n\n# Next {#sec-next}\n\n\
-        | a |\n|---|\n| 1 |\n\n| b |\n|---|\n| 2 |\n: T {#tbl-a}\n\n\
+        @table()\n@header(a)\n@end(table)\n\n@table(caption=\"T\") {#tbl-a}\n@header(b)\n@end(table)\n\n\
         @img(\"x.png\", caption=\"Cap\") {#fig-a}\n\n@math() {#eq-a}\nx\n@end(math)\n\n@math()\ny\n@end(math)\n\n@math() {#eq-b}\nz\n@end(math)\n\n\
         @callout(theorem) {#thm-a}\nT.\n@end(callout)\n\n@callout(lemma) {#lem-a}\nL.\n@end(callout)\n\n\
         @callout(theorem) {#thm-b}\n@math() {#eq-c}\nw\n@end(math)\n@end(callout)\n\n\
@@ -577,8 +579,23 @@ mod tests {
     }
 
     #[test]
+    fn a_table_caption_is_read_before_its_cells() {
+        // As the caption is above it: its note is the first.
+        let src = "@table(caption=@format(Cap[^c]))\n@header(a[^a])\n@end(table)\n\n[^a]: A.\n\n[^c]: C.\n";
+        let a = crate::analyze(src);
+        let mut found = Vec::new();
+        crate::ast::each_inline(&a.document().blocks, &mut |i| {
+            if let crate::ast::InlineKind::FootnoteRef(id) = &i.kind {
+                found.push(id.clone());
+            }
+        });
+        assert_eq!(found, ["c", "a"]);
+        assert_eq!(["c", "a"].map(|id| a.semantics().footnote(id).and_then(|f| f.number)), [Some(1), Some(2)]);
+    }
+
+    #[test]
     fn numbered_blocks_are_in_source_order() {
-        let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Cap\n\n@math() {#e}\nx\n@end(math)\n\n@math()\ny\n@end(math)\n\n@callout(lemma)\nL.\n@end(callout)\n\n@img(\"f.png\")\n";
+        let src = "---\nnumbering: true\n---\n# A\n\n## B\n\n@table(caption=\"Cap\")\n@header(a)\n@end(table)\n\n@math() {#e}\nx\n@end(math)\n\n@math()\ny\n@end(math)\n\n@callout(lemma)\nL.\n@end(callout)\n\n@img(\"f.png\")\n";
         let s = semantics(src);
         let found: Vec<(Kind, Vec<u32>)> = s.numbered().iter().map(|n| (n.kind, n.number.clone())).collect();
         assert_eq!(
@@ -593,7 +610,7 @@ mod tests {
             ]
         );
         let at = s.numbered()[2].at;
-        assert_eq!(&src[at..at + 5], "| a |");
+        assert_eq!(&src[at..at + 6], "@table");
         assert_eq!(s.number_at(at).map(|n| n.kind), Some(Kind::Table));
     }
 

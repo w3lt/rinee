@@ -14,19 +14,20 @@ See @ref(sec-sub), @ref(tbl-a), @ref(fig-a), @ref(eq-a), @ref(thm-a), @ref(lem-a
 
 # Next {#sec-next}
 
-| a |
-|---|
-| 1 |
+@table()
+@header(a)
+@row(1)
+@end(table)
 
-| b |
-|---|
-| 2 |
-: T {#tbl-a}
+@table(caption="T") {#tbl-a}
+@header(b)
+@row(2)
+@end(table)
 
-| c |
-|---|
-| 3 |
-: Uncaptioned label only
+@table(caption="Caption, no label")
+@header(c)
+@row(3)
+@end(table)
 
 @img("x.png", caption="Cap") {#fig-a}
 

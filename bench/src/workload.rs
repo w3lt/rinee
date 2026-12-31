@@ -75,7 +75,22 @@ use WorkloadType::*;
 
 /// Every workload, for the checks below.
 #[cfg(test)]
-static ALL: &[&Workload] = &[&MIXED, &MIXED_SCALING, &LARGE, &SCOPES, &UNMATCHED, &PARAGRAPH, &NESTING, &FIGURES];
+static ALL: &[&Workload] = &[
+    &MIXED,
+    &MIXED_SCALING,
+    &LARGE,
+    &SCOPES,
+    &UNMATCHED,
+    &PARAGRAPH,
+    &NESTING,
+    &FIGURES,
+    &CSV_TYPICAL,
+    &CSV_CELLS,
+    &CSV_MISSING,
+    &CSV_BROKEN,
+    &DATA_TABLE,
+    &DATA_TABLE_FULL,
+];
 
 /// Prose with the usual inline markup, a list and a table per section.
 pub const MIXED: Workload = Workload { name: "mixed", types: &[Typical], scales: &[40], generate: mixed, images: &[] };
@@ -121,11 +136,81 @@ pub const FIGURES: Workload = Workload {
     ],
 };
 
+/// Three CSV files of about 100 KB, as [`data_files`] takes them apart.
+pub const CSV_TYPICAL: Workload =
+    Workload { name: "csv-typical", types: &[Typical], scales: &[1], generate: csv_typical, images: &[] };
+
+/// As many empty cells as a document's data files can hold: nearly 32 MiB
+/// of commas.
+pub const CSV_CELLS: Workload =
+    Workload { name: "csv-empty-cells", types: &[Pathological, Large], scales: &[1], generate: csv_cells, images: &[] };
+
+/// As many files as a document draws from, none of them there.
+pub const CSV_MISSING: Workload =
+    Workload { name: "csv-missing", types: &[Pathological], scales: &[1], generate: csv_missing, images: &[] };
+
+/// As many files as a document draws from, each wrong in its last row.
+pub const CSV_BROKEN: Workload =
+    Workload { name: "csv-broken", types: &[Pathological], scales: &[1], generate: csv_broken, images: &[] };
+
+/// A CSV file to draw as a table: 200 rows of 6 columns.
+pub const DATA_TABLE: Workload =
+    Workload { name: "data-table", types: &[Typical], scales: &[1], generate: data_table, images: &[] };
+
+/// As many rows of 6 columns as a table draws from a file: 19,998 cells.
+pub const DATA_TABLE_FULL: Workload =
+    Workload { name: "data-table-full", types: &[Large], scales: &[1], generate: data_table_full, images: &[] };
+
+/// The files of a CSV workload's text: each its path, and what it holds
+/// after a line break, or `None` if it isn't there.
+pub fn data_files(text: &str) -> Vec<(&str, Option<&str>)> {
+    text.split('\0').map(|f| f.split_once('\n').map_or((f, None), |(path, file)| (path, Some(file)))).collect()
+}
+
+/// `count` files, each of `file`.
+fn csv_files(count: usize, file: impl Fn(usize) -> String) -> String {
+    (0..count).map(|i| format!("data/{i}.csv\n{}", file(i))).collect::<Vec<_>>().join("\0")
+}
+
+fn csv_typical(_: usize) -> String {
+    csv_files(3, |file| {
+        let rows = (0..3_500).map(|i| format!("Run {i},{i}.5,{},{},note {file}\n", i * 7 % 1000, i * 13 % 997));
+        "name,time,reads,writes,remark\n".to_owned() + &rows.collect::<String>()
+    })
+}
+
+fn csv_cells(_: usize) -> String {
+    let header = (0..256).map(|c| c.to_string()).collect::<Vec<_>>().join(",") + "\n";
+    let row = ",".repeat(255) + "\n";
+    csv_files(13, |_| header.clone() + &row.repeat(9_600))
+}
+
+fn csv_missing(_: usize) -> String {
+    (0..256).map(|i| format!("data/{i}.csv")).collect::<Vec<_>>().join("\0")
+}
+
+fn csv_broken(_: usize) -> String {
+    csv_files(256, |_| "a,b\n".to_owned() + &"1,2\n".repeat(9_000) + "1\n")
+}
+
+/// `rows` of 6 cells of 10 bytes, the header among them.
+fn data_rows(rows: usize) -> String {
+    (0..rows).map(|r| (0..6).map(|c| format!("r{r:06}c{c} ")).collect::<Vec<_>>().join(",") + "\n").collect()
+}
+
+fn data_table(_: usize) -> String {
+    csv_files(1, |_| data_rows(201))
+}
+
+fn data_table_full(_: usize) -> String {
+    csv_files(1, |_| data_rows(3_333))
+}
+
 fn mixed(sections: usize) -> String {
     (0..sections)
         .map(|i| {
             format!(
-                "## Section {i}\n\nSome *text* with **bold**, `code`, $x_{i}$ and {{red}}color{{/}} [link](https://e.x).\n\n- item one\n- item two\n\n| a | b |\n|---|---|\n| {i} | 2 |\n\n"
+                "## Section {i}\n\nSome *text* with **bold**, `code`, $x_{i}$ and {{red}}color{{/}} [link](https://e.x).\n\n- item one\n- item two\n\n@table()\n@header(a; b)\n@row({i}; 2)\n@end(table)\n\n"
             )
         })
         .collect()
@@ -164,7 +249,7 @@ fn nesting(_: usize) -> String {
 
 fn figures(_: usize) -> String {
     let table =
-        "| a | b | c | d | e | f |\n|---|---|---|---|---|---|\n".to_string() + &"| 1 | 2 | 3 | 4 | 5 | 6 |\n".repeat(3);
+        "@table()\n@header(a; b; c; d; e; f)\n".to_string() + &"@row(1; 2; 3; 4; 5; 6)\n".repeat(3) + "@end(table)\n";
     (0..30)
         .map(|i| {
             format!(

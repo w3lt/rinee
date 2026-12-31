@@ -6,6 +6,7 @@ pub mod cite;
 pub mod color;
 pub mod csv;
 pub mod diagnostics;
+pub mod drawings;
 pub mod edit;
 pub mod emoji;
 pub mod export;
@@ -26,6 +27,7 @@ pub mod rin;
 pub mod session;
 pub mod sources;
 pub mod starters;
+pub mod tables;
 pub mod templates;
 
 pub use diagnostics::{Diagnostic, Severity};

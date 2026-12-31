@@ -3,18 +3,18 @@ footnote "a": 2 "The a note."
 footnote "b": 1 "B."
 footnote "body": 10 "Body note."
 footnote "c": 3 "Inside, citing back and on."
-footnote "cap": 8 "Caption note."
+footnote "cap": 6 "Caption note."
 footnote "d": 0 "Unused."
 footnote "e": 4 "Deepest x^2 with code. More of e."
 footnote "q": 5 "In a quote."
-footnote "t": 6 "Header note."
-footnote "t2": 7 "Row note."
+footnote "t": 7 "Header note."
+footnote "t2": 8 "Row note."
 footnote "title": 9 "Title note."
 settings toc=false numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title None file None
 Warning @112..117: nothing refers to the footnote `[^d]` | Some("refer to it with `[^d]`, or remove it")
 Error @178..182: there is no footnote `[^x]` | Some("write it on a line of its own: `[^x]: …`")
-Error @433..438: the footnote `[^a]` is written twice | Some("give each footnote an id of its own")
+Error @469..474: the footnote `[^a]` is written twice | Some("give each footnote an id of its own")
 view @0..35: <div class="b p on"><span data-o="0">Later</span><span class="fnref" data-o="5">[^b]</span><span data-o="9"> and first?</span><span class="fnref" data-o="20">[^a]</span><span data-o="24"> Again</span><span class="fnref" data-o="30">[^b]</span><span data-o="34">.</span></div>
 view @36..36: <div class="b blank"><span data-o="0"></span><br></div>
 view @37..60: <div class="b fndef"><span class="fnlabel" data-o="0">[^a]: </span><span class="nb p"><span data-o="6">The </span><em class="i"><span class="mk" data-o="10">*</span><span data-o="11">a</span><span class="mk" data-o="12">*</span></em><span data-o="13"> note.</span><span class="fnref" data-o="19">[^c]</span></span></div>
@@ -29,21 +29,21 @@ view @185..198: <div class="b quote"><span class="mk" data-o="0">&gt; </span><sp
 view @199..199: <div class="b blank"><span data-o="0"></span><br></div>
 view @200..217: <div class="b fndef"><span class="fnlabel" data-o="0">[^q]: </span><span class="nb p"><span data-o="6">In a quote.</span></span></div>
 view @218..218: <div class="b blank"><span data-o="0"></span><br></div>
-view @219..266: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="47"><table><tr><th style="text-align:left"><span data-o="2">Cell</span><span class="fnref" data-o="6">[^t]</span></th></tr><tr><td style="text-align:left"><span data-o="21">row</span><span class="fnref" data-o="24">[^t2]</span></td></tr></table><span class="caption"><span data-o="34">Caption</span><span class="fnref" data-o="41">[^cap]</span></span></span></div>
-view @267..267: <div class="b blank"><span data-o="0"></span><br></div>
-view @268..286: <div class="b fndef"><span class="fnlabel" data-o="0">[^t]: </span><span class="nb p"><span data-o="6">Header note.</span></span></div>
-view @287..303: <div class="b fndef"><span class="fnlabel" data-o="0">[^t2]: </span><span class="nb p"><span data-o="7">Row note.</span></span></div>
-view @304..325: <div class="b fndef"><span class="fnlabel" data-o="0">[^cap]: </span><span class="nb p"><span data-o="8">Caption note.</span></span></div>
-view @326..326: <div class="b blank"><span data-o="0"></span><br></div>
-view @327..389: <div class="b callout tip"><span class="chead" data-name="Tip"><span class="mk" data-o="0">@callout(tip)
+view @219..302: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="83"><span class="caption"><span data-o="23">Caption</span><span class="fnref" data-o="30">[^cap]</span></span><span class="scroll"><table><thead><tr><th style="text-align:left"><span data-o="47">Cell</span><span class="fnref" data-o="51">[^t]</span></th></tr></thead><tbody><tr><td style="text-align:left"><span data-o="62">row</span><span class="fnref" data-o="65">[^t2]</span></td></tr></tbody></table></span></span></div>
+view @303..303: <div class="b blank"><span data-o="0"></span><br></div>
+view @304..322: <div class="b fndef"><span class="fnlabel" data-o="0">[^t]: </span><span class="nb p"><span data-o="6">Header note.</span></span></div>
+view @323..339: <div class="b fndef"><span class="fnlabel" data-o="0">[^t2]: </span><span class="nb p"><span data-o="7">Row note.</span></span></div>
+view @340..361: <div class="b fndef"><span class="fnlabel" data-o="0">[^cap]: </span><span class="nb p"><span data-o="8">Caption note.</span></span></div>
+view @362..362: <div class="b blank"><span data-o="0"></span><br></div>
+view @363..425: <div class="b callout tip"><span class="chead" data-name="Tip"><span class="mk" data-o="0">@callout(tip)
 </span><span class="mk" data-o="14">@title(</span><span data-o="21">Title</span><span class="fnref" data-o="26">[^title]</span><span class="mk" data-o="34">)</span></span><span data-o="35">
 </span><span class="nb p"><span data-o="36">Body</span><span class="fnref" data-o="40">[^body]</span><span data-o="47">.</span></span><span class="mk" data-o="48">
 @end(callout)</span></div>
-view @390..390: <div class="b blank"><span data-o="0"></span><br></div>
-view @391..412: <div class="b fndef"><span class="fnlabel" data-o="0">[^title]: </span><span class="nb p"><span data-o="10">Title note.</span></span></div>
-view @413..432: <div class="b fndef"><span class="fnlabel" data-o="0">[^body]: </span><span class="nb p"><span data-o="9">Body note.</span></span></div>
-view @433..453: <div class="b fndef"><span class="fnlabel" data-o="0">[^a]: </span><span class="nb p"><span data-o="6">Defined twice.</span></span></div>
-view @454..454: <div class="b blank"><span data-o="0"></span><br></div>
+view @426..426: <div class="b blank"><span data-o="0"></span><br></div>
+view @427..448: <div class="b fndef"><span class="fnlabel" data-o="0">[^title]: </span><span class="nb p"><span data-o="10">Title note.</span></span></div>
+view @449..468: <div class="b fndef"><span class="fnlabel" data-o="0">[^body]: </span><span class="nb p"><span data-o="9">Body note.</span></span></div>
+view @469..489: <div class="b fndef"><span class="fnlabel" data-o="0">[^a]: </span><span class="nb p"><span data-o="6">Defined twice.</span></span></div>
+view @490..490: <div class="b blank"><span data-o="0"></span><br></div>
 pdf Document {
     title: None,
     subtitle: None,
@@ -113,47 +113,55 @@ pdf Document {
         ),
         Table(
             Table {
+                id: 219,
                 aligns: [
                     Left,
                 ],
-                header: [
-                    [
-                        Text(
-                            "Cell",
-                        ),
-                        Note(
-                            6,
-                        ),
-                    ],
-                ],
+                headers: 1,
                 rows: [
                     [
-                        [
-                            Text(
-                                "row",
-                            ),
-                            Note(
-                                7,
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "Cell",
+                                ),
+                                Note(
+                                    7,
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                    ],
+                    [
+                        Own {
+                            content: [
+                                Text(
+                                    "row",
+                                ),
+                                Note(
+                                    8,
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                 ],
-                caption: Some(
-                    [
-                        Text(
-                            "Table 1",
-                        ),
-                        Text(
-                            ": ",
-                        ),
-                        Text(
-                            "Caption",
-                        ),
-                        Note(
-                            8,
-                        ),
-                    ],
-                ),
+                caption: [
+                    Text(
+                        "Table 1",
+                    ),
+                    Text(
+                        ": ",
+                    ),
+                    Text(
+                        "Caption",
+                    ),
+                    Note(
+                        6,
+                    ),
+                ],
             },
         ),
         Callout {
@@ -313,6 +321,15 @@ pdf Document {
             Paragraph(
                 [
                     Text(
+                        "Caption note.",
+                    ),
+                ],
+            ),
+        ],
+        [
+            Paragraph(
+                [
+                    Text(
                         "Header note.",
                     ),
                 ],
@@ -323,15 +340,6 @@ pdf Document {
                 [
                     Text(
                         "Row note.",
-                    ),
-                ],
-            ),
-        ],
-        [
-            Paragraph(
-                [
-                    Text(
-                        "Caption note.",
                     ),
                 ],
             ),

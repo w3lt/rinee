@@ -20,10 +20,10 @@ an image or a formula you click on shows the source to edit.
 
 ## Typing
 
-- **Enter** continues lists, quotes, definitions and table rows. On an empty
-  list item, it ends the list.
-- **⇧Enter** inserts a line break: a `\` ends the line. A table cell or a
-  list item can't hold one.
+- **Enter** continues lists, quotes and definitions. On an empty list item, it
+  ends the list.
+- **⇧Enter** inserts a line break: a `\` ends the line. In a table it only starts
+  a new line, and a list item can't hold one.
 - Typing `(`, `[` or `{` adds its closer, which you can type over. With text
   selected on one line, it wraps the selection, and so do `*`, `` ` ``, `~`,
   `=` and `$` (twice for bold, strikethrough or highlight). Over a selection
@@ -49,6 +49,7 @@ As you type, rinee suggests what can come next. **↑** and **↓** pick one, an
 | `[text](` | the documents in this one's folder and below |
 | `@img("` | the pictures in this one's folder and below |
 | `,` in an `@img(…)` | the image's `caption`, `width` and `height` not yet given |
+| `,` in a `@table(…)` | the table's `caption` and `align` not yet given |
 | `@code(` and a few letters | the languages rinee highlights |
 | `:` and a few letters, as in `:tada` | emoji, by their GitHub shortcode; Enter puts the emoji itself in the text |
 
@@ -61,8 +62,7 @@ As you type, rinee suggests what can come next. **↑** and **↓** pick one, an
 ## Moving text
 
 - **⌥↑** and **⌥↓** move the current line, or the selected lines, up or
-  down: reorder list items, tasks and table rows. A table's header stays in
-  place.
+  down: reorder list items, tasks and table rows.
 - **⌥⌘↑** and **⌥⌘↓** move the whole section around the caret, its
   subsections included, past the one beside it.
 - Drag selected text to move it, or hold **⌥** while dragging to copy it. A

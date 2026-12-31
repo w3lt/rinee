@@ -20,11 +20,11 @@ How the work was done, in enough detail to repeat it.
 
 # Results {#sec-results}
 
-| Measure    | Before | After |
-|------------|-------:|------:|
-| Throughput |    120 |   180 |
-| Latency    |  40 ms | 25 ms |
-: Main results {#tbl-results}
+@table(caption="Main results", align=[left, right, right]) {#tbl-results}
+@header(Measure; Before; After)
+@row(Throughput; 120; 180)
+@row(Latency; 40 ms; 25 ms)
+@end(table)
 
 @ref(tbl-results) compares the measures before and after the change.
 

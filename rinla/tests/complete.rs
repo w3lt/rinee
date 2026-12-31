@@ -79,16 +79,16 @@ fn commands_in_strings_before_the_caret_are_not_open() {
 fn block_commands_at_a_line_start_and_sources_only_first() {
     assert_eq!(
         offered("@‸").unwrap(),
-        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
+        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@plot", "@table", "@code", "@callout", "@references"]
     );
     assert_eq!(offered("---\ntitle: T\n---\n@s‸").unwrap(), ["@source", "@references"]);
     assert_eq!(
         offered("@source(k, type=book, title=\"T\")\n@‸").unwrap(),
-        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
+        ["@ref", "@cite", "@source", "@img", "@math", "@chart", "@plot", "@table", "@code", "@callout", "@references"]
     );
     assert_eq!(
         offered("Text\n\n@‸").unwrap(),
-        ["@ref", "@cite", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
+        ["@ref", "@cite", "@img", "@math", "@chart", "@plot", "@table", "@code", "@callout", "@references"]
     );
     assert_eq!(accept("@im‸", "@img"), "@img(‸)");
     // A formula's opener takes nothing: the caret goes after it.
@@ -134,7 +134,7 @@ fn nothing_in_code_or_the_front_matter() {
     assert_eq!(offered("---\ntitle: @ci‸\n---\n"), None);
 }
 
-const LABELS: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n@math() {#eq-t}\nx\n@end(math)\n\n";
+const LABELS: &str = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n@table(caption=\"Speed\") {#tbl-speed}\n@header(a)\n@end(table)\n\n@math() {#eq-t}\nx\n@end(math)\n\n";
 
 #[test]
 fn references_offer_labels_in_document_order() {
@@ -295,6 +295,9 @@ const PIECES: &[&str] = &[
     "`",
     "@code(",
     "@code()\n",
+    "@table(",
+    "@table()\n",
+    "@row(",
     "@end(code)",
     "\n",
     "\n\n",
@@ -355,6 +358,7 @@ fn a_callouts_title_and_closer() {
             "@math",
             "@chart",
             "@plot",
+            "@table",
             "@code",
             "@callout",
             "@title",
@@ -378,7 +382,7 @@ fn a_callouts_title_and_closer() {
     assert_eq!(offered(&format!("{callout}@title(See @‸)")).unwrap(), ["@ref", "@cite"]);
     assert_eq!(
         offered(&format!("{callout}@end(callout)\n@‸")).unwrap(),
-        ["@ref", "@cite", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
+        ["@ref", "@cite", "@img", "@math", "@chart", "@plot", "@table", "@code", "@callout", "@references"]
     );
 }
 
@@ -404,7 +408,7 @@ fn a_charts_keys_series_and_closer() {
     assert_eq!(offered(&format!("{chart}@bar(\"v\") @‸")).unwrap_or_default(), Vec::<String>::new());
     assert_eq!(
         offered(&format!("{chart}@end(chart)\n@‸")).unwrap(),
-        ["@ref", "@cite", "@img", "@math", "@chart", "@plot", "@code", "@callout", "@references"]
+        ["@ref", "@cite", "@img", "@math", "@chart", "@plot", "@table", "@code", "@callout", "@references"]
     );
     assert_eq!(offered(&format!("{chart}@bar(\"v\", ‸")).unwrap(), ["label", "color"]);
     assert_eq!(offered(&format!("{chart}@line(\"v\", color=\"red\", ‸")).unwrap(), ["label"]);
@@ -427,4 +431,28 @@ fn a_plots_keys_its_closer_and_the_math_of_its_functions() {
         accept(&format!("{plot}f(x) = @sqrt(@p‸)\n@end(plot)"), "@pi"),
         format!("{plot}f(x) = @sqrt(@pi‸)\n@end(plot)")
     );
+}
+
+/// A table's keys, and its body's rows, each a line, and its closer. A
+/// row's cells are text.
+#[test]
+fn a_tables_keys_rows_and_closer() {
+    assert_eq!(offered("@table(‸").unwrap(), ["caption", "align"]);
+    assert_eq!(offered("@table(caption=\"A\", ‸").unwrap(), ["align"]);
+    assert_eq!(offered("@table(caption=‸").unwrap(), ["@format"]);
+    // One drawing a file takes its columns too.
+    assert_eq!(offered("@table(\"a.csv\", ‸").unwrap(), ["caption", "columns", "align"]);
+    assert_eq!(offered("@table(\"a.csv\", columns=[\"a\"], ‸").unwrap(), ["caption", "align"]);
+    assert_eq!(offered("@table(\"a‸"), None, "a path, which the editor completes");
+    let table = "@table()\n@header(a; b)\n";
+    assert_eq!(offered(&format!("{table}@‸")).unwrap(), ["@header", "@row", "@end(table)"]);
+    assert_eq!(accept(&format!("{table}@r‸"), "@row"), format!("{table}@row(‸)"));
+    assert_eq!(accept(&format!("{table}@e‸"), "@end(table)"), format!("{table}@end(table)‸"));
+    assert_eq!(offered(&format!("{table}@row(1; see @‸)\n@end(table)")).unwrap(), ["@ref", "@cite"]);
+    assert_eq!(offered(&format!("{table}@row(1;\n  @‸)\n@end(table)")).unwrap(), ["@ref", "@cite"]);
+    assert_eq!(offered(&format!("{table}@row(1; $@alph‸$)\n@end(table)")).unwrap(), ["@alpha", "@Alpha"]);
+    assert_eq!(offered(&format!("{table}@row(1;\n@‸)\n@end(table)")).unwrap(), ["@ref", "@cite"]);
+    // Elsewhere there are none.
+    assert!(!offered("@‸").unwrap().iter().any(|c| c == "@row" || c == "@header"));
+    assert_eq!(offered(&format!("{table}@row(1; 2) @‸")).unwrap_or_default(), Vec::<String>::new());
 }

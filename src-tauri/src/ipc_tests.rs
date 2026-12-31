@@ -212,38 +212,90 @@ fn render_math_takes_only_a_valid_request() {
 }
 
 #[test]
-fn charts_are_drawn_from_their_file_beside_the_document() {
+fn charts_are_drawn_from_the_version_of_their_file_the_window_holds() {
+    use rinee_core::export::{ChartRequest, DataRequest, DrawRequest};
     let (_app, w) = app();
     let dir = temp_dir("charts");
-    std::fs::write(dir.join("s.csv"), "m,v\nJan,3\nFeb,5\n").unwrap();
-    let doc = dir.join("doc.rin").to_string_lossy().into_owned();
-    let request = |source: &str, doc: Option<&str>| {
-        let r = rinee_core::export::ChartRequest {
-            context: ResourceContext::new(doc.map(str::to_owned)),
-            font: None,
-            paper: rinee_core::pdf::Paper::A4,
-            em: 11.0,
-            source: source.to_owned(),
-        };
-        call_bytes(&w, "render_chart", r.encode()).unwrap()
+    std::fs::write(dir.join("s.csv"), "m,v\n1,3\n2,5\n").unwrap();
+    let context = ResourceContext::new(Some(dir.join("doc.rin").to_string_lossy().into_owned()));
+    let page = call(&w, "open_data", json!({})).unwrap().as_u64().unwrap();
+    let read = |number: u64| {
+        let paths = vec!["s.csv".to_owned(), "gone.csv".to_owned()];
+        let r = DataRequest { page, number, generation: number, context: context.clone(), paths };
+        call_bytes(&w, "read_data_files", r.encode()).unwrap()
+    };
+    let draw = |source: &str, context: &ResourceContext, version: u64| {
+        let (font, source) = (None, source.to_owned());
+        let r = ChartRequest { context: context.clone(), font, paper: rinee_core::pdf::Paper::A4, em: 11.0, source };
+        call_bytes(&w, "render_chart", DrawRequest::encode(page, version, &r.encode())).unwrap()
     };
     let chart = "@chart(\"s.csv\", x=\"m\")\n@bar(\"v\")\n@end(chart)\n";
-    let drawn = request(chart, Some(&doc));
-    assert!(drawn["svg"].as_str().unwrap().starts_with("<svg "), "{drawn}");
-    assert_eq!(drawn["errors"], json!([]));
-    // A change to the file shows at the next request.
-    std::fs::write(dir.join("s.csv"), "m,w\nJan,3\n").unwrap();
-    let changed = request(chart, Some(&doc));
-    assert_eq!(changed["svg"], Value::Null);
+    let points = chart.replace("bar", "scatter");
+    let pie = "@chart(\"s.csv\", category=\"m\")\n@pie(\"v\")\n@end(chart)\n";
+    assert_eq!(draw(chart, &context, 1), Value::Null, "not read yet");
+    read(1);
+    for source in [chart, &points, pie] {
+        let drawn = draw(source, &context, 1);
+        assert!(drawn["html"].as_str().unwrap().starts_with("<svg "), "{drawn}");
+        assert_eq!(drawn["errors"], json!([]));
+    }
+    let table = draw("@table(\"s.csv\", columns=[\"v\"])", &context, 1);
+    assert!(
+        table["html"].as_str().unwrap().contains("<tbody><tr><td style=\"text-align:left\">3</td></tr>"),
+        "{table}"
+    );
+    // A change to the file shows once it is read again, not before.
+    std::fs::write(dir.join("s.csv"), "m,w\n1,3\n").unwrap();
+    assert!(draw(chart, &context, 1)["html"].is_string());
+    read(2);
+    assert_eq!(draw(chart, &context, 1), Value::Null, "version 1 is held no more");
+    let changed = draw(chart, &context, 2);
+    assert_eq!(changed["html"], Value::Null);
     // At the column's string in the source.
     let at = chart.find("\"v\"").unwrap();
     assert_eq!(
         changed["errors"],
         json!([{ "start": at, "end": at + 3, "message": "`s.csv` has no column `v`", "help": "its header names `m`, `w`" }])
     );
-    let unsaved = request(chart, None);
-    assert_eq!(unsaved["errors"][0]["message"], "can't read the file `s.csv`");
+    let gone = draw(&chart.replace("s.csv", "gone.csv"), &context, 2);
+    assert_eq!(gone["errors"][0]["message"], "can't read the file `gone.csv`");
+    // Another document's request draws nothing from this one's files.
+    assert_eq!(draw(chart, &ResourceContext::new(None), 2), Value::Null);
     assert!(call_bytes(&w, "render_chart", vec![0; 3]).unwrap_err().to_string().contains("malformed"));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_documents_data_files_are_read_for_the_windows_page() {
+    let (app, w) = app();
+    let dir = temp_dir("data");
+    std::fs::write(dir.join("s.csv"), "m,v\nJan,3\n").unwrap();
+    let context = ResourceContext::new(Some(dir.join("doc.rin").to_string_lossy().into_owned()));
+    let read = |page: u64, number: u64, paths: &[&str]| {
+        let paths = paths.iter().map(|p| (*p).to_owned()).collect();
+        let r = rinee_core::export::DataRequest { page, number, generation: 0, context: context.clone(), paths };
+        call_bytes(&w, "read_data_files", r.encode()).unwrap()
+    };
+    let page = call(&w, "open_data", json!({})).unwrap().as_u64().unwrap();
+    assert_eq!(read(page, 1, &["s.csv", "gone.csv"]), json!([1, 1]), "a missing file has a version too");
+    assert_eq!(read(page, 3, &["s.csv", "./s.csv", "t.csv"]), json!([1, 1, 3]));
+    assert_eq!(read(page, 2, &["s.csv"]), Value::Null, "a later one has come");
+    assert_eq!(read(page, 4, &[]), json!([]));
+    // The page loads again, and the old one's request comes late.
+    let again = call(&w, "open_data", json!({})).unwrap().as_u64().unwrap();
+    assert_ne!(again, page);
+    assert_eq!(read(page, 9, &["s.csv"]), Value::Null);
+    assert_eq!(read(again, 1, &["s.csv"]), json!([1]));
+    assert!(call_bytes(&w, "read_data_files", vec![0; 3]).unwrap_err().to_string().contains("malformed"));
+    // What the frontend never asks for: nothing outside the folder is read.
+    let state = app.state::<AppState>();
+    std::fs::write(dir.join("notes.txt"), "secret").unwrap();
+    let outside = ["../s.csv", "/etc/passwd", "notes.txt"];
+    read(again, 2, &outside);
+    for path in outside {
+        let source = state.data.get("main", again, &context, path, 2).unwrap();
+        assert_eq!(source.table, Err(rinee_core::csv::Unread::Missing), "{path}");
+    }
     std::fs::remove_dir_all(dir).ok();
 }
 
@@ -325,6 +377,20 @@ fn export_pdf_fails_on_errors_and_reports_warnings() {
     let warnings = export("See $@(x)$.\n").unwrap()["warnings"].clone();
     assert_eq!(warnings.as_array().map(Vec::len), Some(1), "{warnings}");
     assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF"));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Wrong only once laid out, when a file could have been begun.
+#[test]
+fn a_layout_no_page_can_hold_leaves_the_pdf_already_there() {
+    let (_app, w) = app();
+    let dir = temp_dir("pdf-layout");
+    let out = dir.join("out.pdf").to_string_lossy().into_owned();
+    std::fs::write(&out, b"what was there").unwrap();
+    let note = format!("Cited[^n].\n\n[^n]: {}\n", "word ".repeat(3_000));
+    let refused = call_bytes(&w, "export_pdf", export_request(&note, None, Target::File(out.clone()))).unwrap_err();
+    assert!(refused.to_string().contains("Line 1: this line and its footnotes don't fit on one page"), "{refused}");
+    assert_eq!(std::fs::read(&out).unwrap(), b"what was there");
     std::fs::remove_dir_all(dir).ok();
 }
 
