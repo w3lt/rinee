@@ -85,7 +85,8 @@ sources cited, each written as the style writes a work of its type.
 The front matter's `citation-style` sets how citations read. rinee knows one
 style, `ieee`, the default. IEEE numbers sources in the order they are first
 cited: `[1]`, `[1], [3]`, `[1]–[3]` for three or more in a row, `[2, p. 12]`
-with a place. The list is in the same order.
+with a place. The list is in the same order. What a footnote cites counts from
+the footnote's first mark in the text, wherever the footnote is written.
 
 ## Mistakes
 

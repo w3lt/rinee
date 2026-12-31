@@ -6,7 +6,7 @@
 //! the language the document is shown in, and are the presenter's.
 
 use crate::ast::{
-    Block, BlockKind, Chart, ContainerKind, DefItem, Document, Figure, Inline, InlineKind, Span, each_block,
+    Block, BlockKind, Chart, Cited, ContainerKind, DefItem, Document, Figure, Inline, InlineKind, Span, each_block,
     each_inline, plain_text,
 };
 use crate::front_matter::Settings;
@@ -195,7 +195,8 @@ impl Semantics {
     }
 
     /// The cited sources, in the order the citation style lists them: for
-    /// IEEE, as first cited. Only cited sources are listed.
+    /// IEEE, as first cited, reading each footnote where it is first
+    /// referenced. Only cited sources are listed.
     pub fn listed(&self) -> &[Listed] {
         &self.listed
     }
@@ -242,7 +243,7 @@ pub(crate) fn read(doc: &Document) -> Semantics {
         })
         .collect();
     footnotes.sort_by(|a, b| a.id.cmp(&b.id));
-    let (citations, listed) = cite(doc, settings.citation_style);
+    let (citations, listed) = cite(doc, settings.citation_style, &notes.cited);
     let anchors = anchors(doc);
     Semantics { numbered: c.numbered_blocks, targets, footnotes, settings, citations, listed, anchors }
 }
@@ -288,8 +289,8 @@ fn slug(text: &str) -> String {
 }
 
 /// Resolves the citations of `doc`, and lists the cited sources in the
-/// order `style` gives them.
-fn cite(doc: &Document, style: CitationStyle) -> (Vec<Citation>, Vec<Listed>) {
+/// order `style` gives them. `read` is what is cited, as [`Notes`] reads it.
+fn cite(doc: &Document, style: CitationStyle, read: &[&[Cited]]) -> (Vec<Citation>, Vec<Listed>) {
     let CitationStyle::Ieee = style;
     let mut declared: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     each_block(&doc.blocks, &mut |b| {
@@ -297,27 +298,35 @@ fn cite(doc: &Document, style: CitationStyle) -> (Vec<Citation>, Vec<Listed>) {
             declared.entry(&s.id).or_insert(b.span.start);
         }
     });
-    // Listed as first cited.
-    let mut listed: Vec<Listed> = Vec::new();
-    let mut positions = std::collections::BTreeMap::new();
-    let mut citations = Vec::new();
+    let mut written: Vec<(usize, &[Cited])> = Vec::new();
     each_inline(&doc.blocks, &mut |i| {
-        let InlineKind::Cite(cited) = &i.kind else { return };
-        let cited = cited
-            .iter()
-            .map(|c| {
-                let resolved = declared.get(c.source.as_str()).map(|&declaration| {
-                    let position = *positions.entry(declaration).or_insert_with(|| {
-                        listed.push(Listed { id: c.source.clone(), declaration });
-                        listed.len() as u32 - 1
-                    });
-                    Resolved { declaration, position }
-                });
-                Cite { id: c.source.clone(), resolved, locator: crate::sources::locator(&c.args) }
-            })
-            .collect();
-        citations.push(Citation { at: i.span.start, cited });
+        if let InlineKind::Cite(cited) = &i.kind {
+            written.push((i.span.start, cited));
+        }
     });
+    // Listed as first cited; then what only footnotes no text refers to cite.
+    let mut listed: Vec<Listed> = Vec::new();
+    let mut resolved: std::collections::BTreeMap<&str, Resolved> = std::collections::BTreeMap::new();
+    for c in read.iter().copied().chain(written.iter().map(|&(_, cited)| cited)).flatten() {
+        if let Some(&declaration) = declared.get(c.source.as_str()) {
+            resolved.entry(&c.source).or_insert_with(|| {
+                listed.push(Listed { id: c.source.clone(), declaration });
+                Resolved { declaration, position: listed.len() as u32 - 1 }
+            });
+        }
+    }
+    let mut citations: Vec<Citation> = (written.into_iter())
+        .map(|(at, cited)| {
+            let cited = (cited.iter())
+                .map(|c| Cite {
+                    id: c.source.clone(),
+                    resolved: resolved.get(c.source.as_str()).copied(),
+                    locator: crate::sources::locator(&c.args),
+                })
+                .collect();
+            Citation { at, cited }
+        })
+        .collect();
     citations.sort_by_key(|c| c.at);
     (citations, listed)
 }
@@ -429,6 +438,8 @@ struct Notes<'a> {
     notes: std::collections::BTreeMap<&'a str, (&'a Span, &'a [Block])>,
     /// The footnotes met so far, numbered in the order met.
     numbers: std::collections::BTreeMap<&'a str, u32>,
+    /// What each citation met so far cites, in the order met.
+    cited: Vec<&'a [Cited]>,
 }
 
 /// What is left to read of some blocks or inlines.
@@ -452,10 +463,10 @@ impl<'a> Notes<'a> {
         }
     }
 
-    /// Reads `blocks`, numbering the footnotes met. A footnote is read
-    /// where it is first referenced, and may reference another: it is read
-    /// a part at a time, without recursion, as footnotes may chain on and
-    /// on.
+    /// Reads `blocks`, numbering the footnotes met and noting what is
+    /// cited. A footnote is read where it is first referenced, and may
+    /// reference another: it is read a part at a time, without recursion,
+    /// as footnotes may chain on and on.
     fn read(&mut self, blocks: &'a [Block]) {
         let mut parts = vec![Part::Blocks(blocks.iter())];
         while let Some(part) = parts.last_mut() {
@@ -506,7 +517,7 @@ impl<'a> Notes<'a> {
     }
 
     /// What `i` holds that is read: a footnote referenced the first time,
-    /// numbered here.
+    /// numbered here. What a citation cites is noted.
     fn inside_inline(&mut self, i: &'a Inline) -> Vec<Part<'a>> {
         match &i.kind {
             InlineKind::FootnoteRef(id) => match self.notes.get(id.as_str()) {
@@ -517,6 +528,10 @@ impl<'a> Notes<'a> {
                 }
                 _ => Vec::new(),
             },
+            InlineKind::Cite(cited) => {
+                self.cited.push(cited);
+                Vec::new()
+            }
             _ => vec![Part::Inlines(i.children().iter())],
         }
     }
@@ -684,6 +699,42 @@ mod tests {
         let k = second.cited[0].resolved.as_ref().unwrap().declaration;
         assert!(CITED[k..].starts_with("@source(k, type=book, title=\"K\")"));
         assert_eq!(s.listed()[1].declaration, k);
+    }
+
+    /// The ids of the sources `text` cites, of `a` to `d`, as listed.
+    fn listed(text: &str) -> Vec<String> {
+        let sources: String =
+            ["a", "b", "c", "d"].map(|id| format!("@source({id}, type=book, title=\"T\")\n")).concat();
+        semantics(&format!("{sources}\n{text}")).listed().iter().map(|l| l.id.clone()).collect()
+    }
+
+    #[test]
+    fn a_footnotes_citations_are_numbered_at_its_first_mark() {
+        // Defined after the text, or before it.
+        assert_eq!(listed("Text[^n] and @cite(b).\n\n[^n]: See @cite(a)."), ["a", "b"]);
+        assert_eq!(listed("[^n]: See @cite(a).\n\nText @cite(b) and[^n]."), ["b", "a"]);
+        // Only the first mark counts.
+        assert_eq!(listed("One[^n], @cite(b), two[^n] @cite(c).\n\n[^n]: @cite(a)."), ["a", "b", "c"]);
+        // A footnote in a footnote is read at its mark there.
+        assert_eq!(
+            listed("One[^n] @cite(d).\n\n[^m]: @cite(b).\n\n[^n]: @cite(a)[^m] @cite(c)."),
+            ["a", "b", "c", "d"]
+        );
+    }
+
+    #[test]
+    fn a_captions_footnote_is_numbered_with_the_caption() {
+        let note = "@cite(c)\n\n[^n]: @cite(a).";
+        assert_eq!(listed(&format!("@img(\"x.png\", caption=@format(Cap[^n] @cite(b)))\n\n{note}")), ["a", "b", "c"]);
+        let table = "@table(caption=@format(Cap[^n]))\n@header(@cite(b))\n@end(table)";
+        assert_eq!(listed(&format!("{table}\n\n{note}")), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn citations_no_reader_meets_are_numbered_last() {
+        // A footnote without a mark, and one defined again.
+        let s = "[^u]: @cite(a).\n\nText[^n] @cite(d).\n\n[^n]: @cite(c).\n\n[^n]: @cite(b).";
+        assert_eq!(listed(s), ["c", "d", "a", "b"]);
     }
 
     #[test]
