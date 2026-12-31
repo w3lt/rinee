@@ -143,6 +143,13 @@ pub fn place_in_cell(cell: &Element, x: f64, top: bool) -> Option<(Node, u32)> {
     position(point_in_cell(cell, x, top))
 }
 
+/// The lines of the text a file's cell shows, between its `<br>`s.
+pub fn lines_of(cell: &Element) -> Vec<String> {
+    let nodes = cell.child_nodes();
+    let nodes = (0..nodes.length()).filter_map(|i| nodes.get(i));
+    nodes.filter(|n| n.node_type() == Node::TEXT_NODE).filter_map(|n| n.text_content()).collect()
+}
+
 /// The table's cell `node` is in, and its place.
 pub fn slot_at(node: &Node) -> Option<(Element, Slot)> {
     let el = if let Some(e) = node.dyn_ref::<Element>() { e.clone() } else { node.parent_element()? };

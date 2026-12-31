@@ -140,6 +140,7 @@ pub fn html(t: &Table, file: &TableFile, data: &Result<csv::Table, Unread>) -> D
         html: crate::html::data_table(&table),
         warnings,
         cost: table.cost(),
+        columns: table.rows().next().into_iter().flatten().map(str::to_owned).collect(),
     })
 }
 

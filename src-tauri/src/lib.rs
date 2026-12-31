@@ -176,6 +176,8 @@ struct ChartDrawn {
     /// What a table draws of its file: its cells, and their text's bytes.
     cells: usize,
     text: usize,
+    /// Its columns, by their names in the file.
+    columns: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -210,11 +212,12 @@ async fn render_chart<R: Runtime>(
                 .collect()
         };
         rinee_core::charts::draw(&chart, held, family.as_ref()).map(|drawn| match drawn {
-            Ok(rinee_core::charts::Drawing { html, warnings, cost }) => ChartDrawn {
+            Ok(rinee_core::charts::Drawing { html, warnings, cost, columns }) => ChartDrawn {
                 html: Some(html),
                 warnings: said(warnings),
                 cells: cost.cells,
                 text: cost.text,
+                columns,
                 ..ChartDrawn::default()
             },
             Err(errors) => ChartDrawn { errors: said(errors), ..ChartDrawn::default() },

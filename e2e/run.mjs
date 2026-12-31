@@ -1060,8 +1060,20 @@ try {
           if (file.broken) return { html: null, errors: [{ start: 0, end: 6, message: "s.csv has no column v", help: null }] };
           const at = source.indexOf('"missing.csv"');
           if (at >= 0) return { html: null, errors: [{ start: at, end: at + 13, message: "can't read the file \\u0060missing.csv\\u0060", help: null }] };
+          // A test can give the file's rows, the first its names, of which
+          // the source may pick.
+          if (source.startsWith("@table(") && window.__rows) {
+            const picked = source.match(/columns=\\[(.*?)\\]/)?.[1].split(",").map((n) => n.trim().slice(1, -1)) ?? __rows[0];
+            const cell = (tag, r) => (name, c) => "<" + tag + ' data-cell="' + r + "," + c + '">' + __rows[r][__rows[0].indexOf(name)] + "</" + tag + ">";
+            const row = (tag, r) => "<tr>" + picked.map(cell(tag, r)).join("") + "</tr>";
+            const body = __rows.slice(1).map((_, i) => row("td", i + 1)).join("");
+            return {
+              html: '<span class="scroll"><table><thead>' + row("th", 0) + "</thead><tbody>" + body + "</tbody></table></span>",
+              errors: [], cells: picked.length * __rows.length, text: 4, columns: picked,
+            };
+          }
           if (source.startsWith("@table(")) {
-            return { html: '<span class="scroll"><table data-n="' + file.data + '"><thead><tr><th>m</th></tr></thead><tbody><tr><td>**1**</td></tr></tbody></table></span>', errors: [], cells: window.__cells ?? 2, text: 4 };
+            return { html: '<span class="scroll"><table data-n="' + file.data + '"><thead><tr><th data-cell="0,0">m</th></tr></thead><tbody><tr><td data-cell="1,0">**1**</td></tr></tbody></table></span>', errors: [], cells: window.__cells ?? 2, text: 4, columns: ["m"] };
           }
           // A test can ask for drawings of 40 MiB, two past the budget.
           const filler = file.huge ? "<!--" + "x".repeat(40 * 1024 * 1024) + "-->" : "";
@@ -1428,7 +1440,6 @@ try {
     await expectEq(shown, "22");
     await expectEq("__reads.at(-1).join()", "s.csv");
   }, `${chart}\n\n${data}\n\nSee @ref(tbl-s).‸`);
-  await test("clicking a file's table edits its arguments", `${data}\n\nEnd‸`, () => clickIn(".w.table td"), `${data.slice(0, -1)}‸}\n\nEnd`);
   // Seven of 20,000 cells: the document's tables draw 100,000 in all.
   const many = new Array(6).fill('@table("s.csv")').join("\n\n");
   await test("a table past what a document's tables may draw shows its source, until it fits", `${many}\n\n@table("s.csv", align=[left])\n\nEnd‸`, async () => {
@@ -2328,6 +2339,12 @@ try {
     await hover(await mid(".editor .b:last-child"));
     await shows();
   }, M(nine.replace("1;", "1‸;")));
+  await test("a column's handle leaves the caption over it to be clicked", '@table(caption="Memory")\n@header(a)\n@row(1)\n@end(table)\n\nEnd‸', async () => {
+    await hover(await cellAt("1,0"));
+    await shows(...all(2, 1));
+    const under = "(r => document.elementFromPoint(r.left + r.width / 2, r.top + r.height * 0.7).classList.contains('caption'))(document.querySelector('.w.table .caption').getBoundingClientRect())";
+    await expectEq(under, true);
+  }, '@table(caption="Memory")\n@header(a)\n@row(1)\n@end(table)\n\nEnd‸');
   await test("the controls take no room", "Top‸\n\n" + M(nine).replace("\n\nEnd", ""), async () => {
     const height = `document.querySelector(".scroller").scrollHeight + "/" + document.querySelector(".w.table").getBoundingClientRect().top`;
     await hover(await mid(".editor .b:first-child"));
@@ -2430,6 +2447,145 @@ try {
     await expectEq(`[...document.querySelectorAll("[aria-selected=true]")].map(c => c.dataset.edge).join("|")`, "top left|top right|bottom left|bottom right");
     await press("Enter");
   }, M(nine.replace("1;", "1‸;")));
+
+  console.log("a CSV file's table");
+  const csv = '@table("s.csv")';
+  const withRows = async (rows = [["city", "people", "area"], ["Hue", "1", "2"], ["Hoi An", "3", "4"]]) => {
+    await evaluate(`window.__rows = ${literal(JSON.stringify(rows))}; __rows = JSON.parse(__rows)`);
+    await fresh();
+    await waitFor(`document.querySelectorAll('.w.table [data-cell]').length === ${rows.length * rows[0].length}`);
+  };
+  const csvTest = (name, start, steps, expected) => test(name, start, async () => {
+    await withRows();
+    try {
+      await steps();
+    } finally {
+      await evaluate("window.__rows = undefined");
+    }
+  }, expected);
+  const clickCell = async (slot, options = {}) => {
+    await clickIn(`.w.table [data-cell="${slot}"]`, { at: (r) => [r.left + 4, r.top + r.height / 2], ...options });
+  };
+  await csvTest("a click on a file's cell selects it, and typing, Enter and Backspace change nothing", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("1,1");
+    await cellsAre("1,1,1,1");
+    await type("x");
+    await press("Enter");
+    await cellsAre("1,1,1,1");
+    await press("Backspace");
+    await said("A CSV file's rows and cells can't be changed here.");
+    await expectEq("document.querySelectorAll('.w.table').length", 1);
+  }, `‸${csv}\n\nEnd`);
+  await csvTest("arrows and Tab go over a file's cells, and Tab out of the last leaves", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("1,1");
+    await press("ArrowDown", "ArrowLeft");
+    await cellsAre("2,0,2,0");
+    await press("Tab", "Tab");
+    await cellsAre("2,2,2,2");
+    await press("Tab");
+    await cellsAre("");
+    await type("x");
+  }, `${csv}\nx‸\nEnd`);
+  await csvTest("↓ and ↑ go from the text into a file's table, drawn", `Top‸\n\n${csv}\n\nEnd`, async () => {
+    await press("ArrowDown", "ArrowDown");
+    await cellsAre("0,0,0,0");
+    await press("Escape", "ArrowUp");
+    await expectEq("document.querySelectorAll('.w.table').length", 1);
+    await expectEq("wasmBindings.rinee_cells().length", 4);
+  }, `Top\n\n‸${csv}\n\nEnd`);
+  await csvTest("a drag over a file's cells selects them, and copies as elsewhere", `${csv}\n\nEnd‸`, async () => {
+    await dragOver(await cellAt("1,0"), await cellAt("2,1"));
+    await cellsAre("1,0,2,1");
+    same(await clip("copy"), "Hue\t1\nHoi An\t3 / <table><tr><td>Hue</td><td>1</td></tr><tr><td>Hoi An</td><td>3</td></tr></table>");
+    same((await clip("cut")).split(" / ")[0], "Hue\t1\nHoi An\t3");
+    await pasteText("x");
+  }, `‸${csv}\n\nEnd`);
+  await csvTest("a file's columns align, move and go, and come back", `${csv}\n\nEnd‸`, async () => {
+    const text = (want) => expectEq("wasmBindings.rinee_text()", `${want}\n\nEnd`);
+    await clickCell("1,1");
+    await menu("table:align_right");
+    await text('@table("s.csv", align=[left, right, left])');
+    await menu("table:column_right");
+    await text('@table("s.csv", columns=["city", "area", "people"], align=[left, left, right])');
+    await cellsAre("1,2,1,2");
+    await waitFor("document.querySelector('.w.table th:last-child').textContent === 'people'");
+    await expectEq("document.querySelector('.w.table th:last-child').textContent", "people");
+    await menu("table:delete_columns");
+    await text('@table("s.csv", columns=["city", "area"], align=[left, left])');
+    await cellsAre("1,1,1,1");
+    for (let i = 0; i < 3; i++) await menu("undo");
+    await cellsAre("1,1,1,1");
+  }, `‸${csv}\n\nEnd`);
+  await csvTest("moving a file's column twice at once moves it twice, the table drawn throughout", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("0,0");
+    await evaluate(`window.__least = 9; new MutationObserver(() => { __least = Math.min(__least, document.querySelectorAll(".w.table").length); }).observe(document.querySelector(".editor"), { childList: true, subtree: true }); __listeners["menu"][0]({ payload: "table:column_right" }); __listeners["menu"][0]({ payload: "table:column_right" })`);
+    await cellsAre("0,2,0,2");
+    await sleep(80);
+    await expectEq("__least", 1);
+  }, `‸@table("s.csv", columns=["people", "area", "city"])\n\nEnd`);
+  await csvTest("undo after the file was read again keeps its table drawn, the cells selected", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("1,0");
+    await menu("table:column_right");
+    await sleep(80);
+    await fresh();
+    await evaluate(`window.__least = 9; new MutationObserver(() => { __least = Math.min(__least, document.querySelectorAll(".w.table").length); }).observe(document.querySelector(".editor"), { childList: true, subtree: true })`);
+    await menu("undo");
+    await cellsAre("1,0,1,0");
+    await sleep(80);
+    await expectEq("__least", 1);
+    await cellsAre("1,0,1,0");
+  }, `‸${csv}\n\nEnd`);
+  await csvTest("a file's rows can't be changed, and it says so", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("1,1");
+    await menu("table:row_below");
+    await said("A CSV file's rows and cells can't be changed here.");
+    same(await menuAt(await cellAt("2,2")), "source delete_columns column_left align_left align_center align_right select_row select_column select_table delete_table");
+    await cellsAre("2,2,2,2");
+  }, `‸${csv}\n\nEnd`);
+  await csvTest("the controls of a file's table have no +, and move its columns", `${csv}\n\nEnd‸`, async () => {
+    await hover(await cellAt("1,0"));
+    await shows("Select row 2", "Select column 1", "Edit Source");
+    await mouseAt("mouseReleased", await lift("Select column 1", await edgeOf("1,1", (r) => [r.right - 2, r.top + 5])));
+    await cellsAre("0,1,2,1");
+  }, `‸@table("s.csv", columns=["people", "city", "area"])\n\nEnd`);
+  await csvTest("Edit Source of a file's table goes to its arguments, and back", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("1,1");
+    await menu("table:source");
+    await sourceShows(true);
+    await expectEq(selection, `${csv.length - 1},${csv.length - 1}`);
+    await menu("table:source");
+    await sourceShows(false);
+    await cellsAre("0,0,0,0");
+    await menu("table:source");
+  }, `${csv.slice(0, -1)}‸)\n\nEnd`);
+  await csvTest("a caption over a file's table opens its source", '@table("s.csv", caption="C")\n\nEnd‸', async () => {
+    await clickIn(".w.table .caption");
+    await sourceShows(true);
+  }, '@table("s.csv", caption="C"‸)\n\nEnd');
+  await csvTest("a file that got shorter leaves the selection on its last row", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("2,2");
+    await withRows([["city", "people"], ["Hue", "1"]]);
+    await cellsAre("1,1,1,1");
+    await press("ArrowUp");
+    await cellsAre("0,1,0,1");
+  }, `‸${csv}\n\nEnd`);
+  await csvTest("a file that can't be drawn any more shows its source, the caret in it", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("2,2");
+    await evaluate("window.__chartBroken = true");
+    await fresh();
+    await expectEq("document.querySelectorAll('.w.table').length", 0);
+    await cellsAre("");
+    await evaluate("window.__chartBroken = undefined");
+    await type("x");
+  }, `x‸${csv}\n\nEnd`);
+  await test("a document that starts with a file's table opens with it drawn", "‸x", async () => {
+    await evaluate("window.__rows = [['a', 'b'], ['1', '2']]");
+    await fresh();
+    await evaluate(`wasmBindings.rinee_load(${literal(csv + "\n\nEnd")})`);
+    await waitFor("document.querySelectorAll('.w.table [data-cell]').length === 4");
+    await cellsAre("0,0,0,0");
+    await evaluate("window.__rows = undefined");
+  }, `‸${csv}\n\nEnd`);
 
   console.log("task boxes");
   const boxes = "document.querySelectorAll('.w.lm.task').length";

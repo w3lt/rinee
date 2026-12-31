@@ -2,7 +2,6 @@
 //! controls are `table_controls.rs`.
 
 use super::*;
-use rinee_core::table_edit::ops;
 use rinee_core::table_edit::{self, Axis};
 use web_sys::NodeList;
 
@@ -136,7 +135,7 @@ impl Editor {
             Some((_, (x, y))) => {
                 (at.row_at(y).filter(|_| y >= at.shows.top && y <= at.shows.bottom), at.column_at(&shape, x))
             }
-            None => self.cell().map(|slot| (slot.row, slot.column)).unzip(),
+            None => self.active().map(|slot| (slot.row, slot.column)).unzip(),
         };
         Some(Controls {
             start,
@@ -164,7 +163,7 @@ impl Editor {
         self.sync_selection();
         if self.table_start() != Some(start) || !self.in_table() {
             let st = self.state();
-            self.set_selection(Selection::caret(table_edit::nearest_cell(&st, start).unwrap_or(start)));
+            self.set_selection(Selection::caret(self.place_in(&st, start).unwrap_or(start)));
         }
     }
 
@@ -173,7 +172,7 @@ impl Editor {
     pub fn select_at(&mut self, table: usize, axis: Axis, index: usize, extend: bool) {
         let here = self.table_start() == Some(table);
         self.go_to_table(table);
-        let from = self.cell().filter(|_| extend && here);
+        let from = self.active().filter(|_| extend && here);
         let from = from.map_or(index, |slot| if axis == Axis::Rows { slot.row } else { slot.column });
         self.select_run(axis, from, index);
         self.focus();
@@ -229,7 +228,7 @@ impl Editor {
         self.select_run(axis, run.start, run.end - 1);
         self.focus();
         let stay = place_op(axis, run.start);
-        ops::apply(&self.state(), stay, None).map_err(|why| self.say(why)).is_ok()
+        self.done(stay).map_err(|why| self.say(why)).is_ok()
     }
 
     /// Where what was [`lift`](Self::lift)ed goes if it is let go at a point

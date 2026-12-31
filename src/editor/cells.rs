@@ -10,6 +10,21 @@ use super::*;
 
 const NOT_DRAWN: &str = "This table has no cells to draw.";
 
+/// A table drawn from a file.
+struct FileTable {
+    /// The header's among them.
+    rows: usize,
+    /// The names of those drawn.
+    columns: Vec<String>,
+}
+
+/// Where the text of the cell `slot` is, of the table whose source `pos` is
+/// in.
+fn cell_text(st: &State, pos: usize, slot: Slot) -> Option<Span> {
+    let grid = table_edit::table_at(st, pos)?.1.grid()?;
+    Some(grid.rows.get(slot.row)?.cells.get(slot.column)?.span.clone())
+}
+
 fn single(slot: Slot) -> CellSpan {
     CellSpan { anchor: slot, head: slot }
 }
@@ -35,6 +50,89 @@ impl Editor {
         (sel.end <= cell.extent.end && self.drawn_table(&st, sel.start).is_some()).then_some(slot)
     }
 
+    /// The cell the caret is in, or the active one of those selected.
+    pub(super) fn active(&self) -> Option<Slot> {
+        self.cells().map(|c| c.anchor).or_else(|| self.cell())
+    }
+
+    /// The table `pos` is in as its file has it, if that is drawn when its
+    /// source isn't shown.
+    fn file_table(&self, st: &State, pos: usize) -> Option<FileTable> {
+        let (span, table) = table_edit::table_at(st, pos)?;
+        let file = table.file()?;
+        let drawing = self.drawings.shown(&self.need_at(pos)?)?;
+        drawing.html.as_ref()?;
+        let within = |d: &rinee_core::Diagnostic| span.start <= d.span.start && d.span.end <= span.end;
+        if self.all_diagnostics().iter().any(|d| d.is_error() && within(d)) {
+            return None;
+        }
+        // Its source, if it names them, is newer than a drawing that stands
+        // in for one on its way.
+        let names = file.columns.as_ref().map(|c| c.iter().map(|name| name.value.clone()).collect());
+        let rows = drawing.cost.cells.checked_div(drawing.columns.len())?;
+        Some(FileTable { rows, columns: names.unwrap_or_else(|| drawing.columns.clone()) })
+    }
+
+    /// `op` done to what is selected of the caret's table, or why it can't.
+    pub(super) fn done(&self, op: Op) -> Result<Edit, &'static str> {
+        let st = self.state();
+        let file = self.file_table(&st, st.selection().head);
+        ops::apply(&st, op, file.as_ref().map(|f| f.columns.as_slice()))
+    }
+
+    /// After an arrow took the caret from `was` past a file's table, which
+    /// has no text for it: selects the cell of it that is nearest.
+    pub(super) fn stop_at_file(&mut self, was: Selection) {
+        let st = self.state();
+        let now = st.selection();
+        if !now.is_empty() || now.cells.is_some() || was.cells.is_some() {
+            return;
+        }
+        let (from, to) = (was.head.min(now.head), was.head.max(now.head));
+        let mut tables = Vec::new();
+        rinee_core::rinc::ast::each_block(&st.analysis().document().blocks, &mut |b| {
+            let file = matches!(&b.kind, BlockKind::Table(t) if t.file().is_some());
+            if file && from <= b.span.start && b.span.end <= to {
+                tables.push(b.span.clone());
+            }
+        });
+        let on = now.head > was.head;
+        let at = if on { tables.first().map(|s| s.start) } else { tables.last().map(|s| s.end) };
+        if let Some(at) = at.filter(|at| self.file_table(&st, *at).is_some()) {
+            self.set_selection(Selection::caret(at));
+        }
+    }
+
+    /// Keeps the cells selected of a file's table as it is now: those there
+    /// still are, or the caret at its source if it isn't drawn any more. And
+    /// selects its first one once it is, in a document just loaded.
+    pub(super) fn settle_cells(&mut self) {
+        let st = self.state();
+        let sel = st.selection();
+        let Some((span, table)) = table_edit::table_at(&st, sel.head) else { return };
+        if table.file().is_none() {
+            return;
+        }
+        match (sel.cells, self.shape(&st)) {
+            (Some(cells), Some(shape)) if shape.clamp(cells) != cells => {
+                self.set_selection(Selection::of_cells(sel.head, shape.clamp(cells)));
+            }
+            (Some(_), None) => self.reveal(Selection::caret(span.start)),
+            (None, Some(_)) if self.just_loaded && sel.is_empty() => {
+                self.open = None;
+                self.set_selection(sel);
+            }
+            _ => {}
+        }
+    }
+
+    /// Where the caret goes in the table `pos` is in, drawn: its nearest
+    /// cell, or a file's table's start, which selects its first.
+    pub(super) fn place_in(&self, st: &State, pos: usize) -> Option<usize> {
+        let file = || self.file_table(st, pos).and_then(|_| Some(table_edit::table_at(st, pos)?.0.start));
+        table_edit::nearest_cell(st, pos).or_else(file)
+    }
+
     /// Where the table `pos` is in is, if it is drawn.
     fn drawn_table(&self, st: &State, pos: usize) -> Option<Span> {
         let span = table_edit::table_at(st, pos)?.0;
@@ -43,13 +141,31 @@ impl Editor {
 
     /// Selects `sel` as the reader does, on the page: never half of a table.
     pub(super) fn set_selection(&mut self, sel: Selection) {
-        self.move_selection(|st, open| table_edit::normal(st, sel, open));
+        let st = self.state();
+        let sel = table_edit::normal(&st, sel, self.open);
+        self.move_selection(self.in_file(&st, sel));
+    }
+
+    /// `sel`, or the cell a caret is at in a file's table drawn: it has no
+    /// place in one. That is the first, or from the table's end the last
+    /// row's.
+    fn in_file(&self, st: &State, sel: Selection) -> Selection {
+        if !sel.is_empty() || sel.cells.is_some() {
+            return sel;
+        }
+        let Some((span, _)) = table_edit::table_at(st, sel.head).filter(|(span, _)| self.open != Some(span.start))
+        else {
+            return sel;
+        };
+        let Some(file) = self.file_table(st, sel.head) else { return sel };
+        let row = if sel.head == span.end { file.rows - 1 } else { 0 };
+        Selection::of_cells(span.start, single(Slot { row, column: 0 }))
     }
 
     /// Selects `sel`, a place in the source: a table shows its source if
     /// that is in no cell of it.
     pub(super) fn reveal(&mut self, sel: Selection) {
-        self.move_selection(|_, _| sel);
+        self.move_selection(sel);
         self.set_selection(self.state().selection());
     }
 
@@ -59,10 +175,10 @@ impl Editor {
         self.set_selection(Selection::caret(pos));
     }
 
-    fn move_selection(&mut self, to: impl FnOnce(&State, Option<usize>) -> Selection) {
-        let place = |ed: &Editor| ed.cell().map(|slot| (ed.table_start(), slot, ed.cells().is_some()));
+    fn move_selection(&mut self, sel: Selection) {
+        self.just_loaded = false;
+        let place = |ed: &Editor| ed.active().map(|slot| (ed.table_start(), slot, ed.cells().is_some()));
         let was = place(self);
-        let sel = to(&self.state(), self.open);
         self.session.set_selection(sel);
         self.update_open(Came::Moved);
         if place(self) != was {
@@ -121,7 +237,7 @@ impl Editor {
         let st = self.state();
         let start = self.table_start().ok_or(ops::NO_TABLE)?;
         if self.open == Some(start) {
-            let caret = table_edit::nearest_cell(&st, st.selection().head).ok_or(NOT_DRAWN)?;
+            let caret = self.place_in(&st, st.selection().head).ok_or(NOT_DRAWN)?;
             self.open = None;
             self.set_selection(Selection::caret(caret));
         }
@@ -181,8 +297,7 @@ impl Editor {
     /// The table menu's actions, and whether each applies to what is
     /// selected.
     pub(super) fn table_items(&self) -> Vec<(&'static str, bool)> {
-        let st = self.state();
-        let applies = |id| ops::action(id).is_none_or(|op| ops::apply(&st, op, None).is_ok());
+        let applies = |id| ops::action(id).is_none_or(|op| self.done(op).is_ok());
         ops::ACTIONS.iter().map(|(id, _)| (*id, applies(id))).collect()
     }
 
@@ -210,7 +325,7 @@ impl Editor {
                 self.go(pos.unwrap_or(text.end));
             }
             Some((slot, None)) => self.select_cells(single(slot)),
-            None => self.go(table_edit::nearest_cell(&st, pos.unwrap_or(table)).unwrap_or(table)),
+            None => self.go(self.place_in(&st, pos.unwrap_or(table)).unwrap_or(table)),
         }
     }
 
@@ -232,12 +347,17 @@ impl Editor {
         let sel = st.selection();
         let start = self.table_start().ok_or(table_edit::ops::NO_TABLE)?;
         if self.open == Some(start) {
-            let caret = table_edit::nearest_cell(&st, sel.head).ok_or(NOT_DRAWN)?;
+            let caret = self.place_in(&st, sel.head).ok_or(NOT_DRAWN)?;
             self.open = None;
             self.set_selection(Selection::caret(caret));
         } else {
             self.open = Some(start);
-            self.set_selection(Selection::new(sel.anchor, sel.head));
+            // In a file's, at the end of its arguments.
+            let end = |(span, t): (&Span, &rinee_core::rinc::ast::Table)| t.file().map(|_| span.end - 1);
+            self.set_selection(match table_edit::table_at(&st, start).and_then(end) {
+                Some(end) => Selection::caret(end),
+                None => Selection::new(sel.anchor, sel.head),
+            });
         }
         self.render();
         self.apply_selection();
@@ -332,7 +452,7 @@ impl Editor {
             "insertText" | "insertReplacementText" => typed
                 .zip(self.active_text(&st))
                 .and_then(|(typed, range)| text::put(&st, range, typed, text::As::Typed, EditKind::Typing)),
-            k if k.starts_with("delete") => ops::apply(&st, Op::Clear, None).ok(),
+            k if k.starts_with("delete") => self.done(Op::Clear).ok(),
             k => return !k.starts_with("history"),
         };
         if self.apply_some(edit) {
@@ -355,13 +475,40 @@ impl Editor {
         let st = self.state();
         let sel = st.selection();
         if sel.cells.is_some() {
-            let (tabs, html) = text::cells_text(&st, &self.selected(&st)?);
+            let rect = self.selected(&st)?;
+            let file = table_edit::table_at(&st, sel.head)?.1.file().is_some();
+            let (tabs, html) = if file { self.file_cells(&rect) } else { text::cells_text(&st, &rect) };
             return Some((tabs, Some(html)));
         }
         self.cell().filter(|_| !sel.is_empty())?;
         // A bold word with its markers, as in a paragraph.
         let range = edit::widen_deletion(st.analysis().document(), sel.range());
         Some((text::copied(&st, range), None))
+    }
+
+    /// The cells of `rect` of a file's table, as `cells_text` gives another's:
+    /// the page has their text, the source doesn't.
+    fn file_cells(&self, rect: &Rect) -> (String, String) {
+        let (mut tabs, mut html) = (String::new(), String::from("<table>"));
+        for row in rect.rows.clone() {
+            html += "<tr>";
+            if row > rect.rows.start {
+                tabs.push('\n');
+            }
+            let tag = if row == 0 { "th" } else { "td" };
+            for column in rect.columns.clone() {
+                if column > rect.columns.start {
+                    tabs.push('\t');
+                }
+                let inner = self.cell_element(Slot { row, column }).map(|cell| cell.inner_html()).unwrap_or_default();
+                let lines =
+                    self.cell_element(Slot { row, column }).map(|cell| dom::lines_of(&cell)).unwrap_or_default();
+                tabs += &lines.join(" ").replace('\t', " ");
+                html += &format!("<{tag}>{inner}</{tag}>");
+            }
+            html += "</tr>";
+        }
+        (tabs, html + "</table>")
     }
 
     /// Pastes `put` over the active one's text, with cells selected; false
@@ -518,6 +665,7 @@ impl Editor {
             "Escape" => self.leave_table(true),
             "Tab" => match self.next_cell(&st, cells.anchor, shift) {
                 Some(to) => self.select_cells(single(to)),
+                None if !shift && self.file_table(&st, st.selection().head).is_some() => self.leave_table(true),
                 None if !shift => match self.operate(Op::AppendRow) {
                     Ok(()) => drop(self.cell().map(|slot| self.select_cells(single(slot)))),
                     Err(why) => self.say(why),
@@ -569,10 +717,33 @@ impl Editor {
         self.show_selection();
     }
 
+    /// What draws the file's table `pos` is in.
+    fn need_at(&self, pos: usize) -> Option<Need> {
+        let st = self.state();
+        let (span, table) = table_edit::table_at(&st, pos)?;
+        let page = ChartPage::of(st.snapshot(), self.resources());
+        Some(page.of_source(&st.text()[span.clone()], Some(&table.file()?.path)))
+    }
+
+    /// What is drawn of the caret's table, if it is a file's.
+    pub(super) fn file_drawing(&self) -> Option<Drawing> {
+        self.drawings.shown(&self.need_at(self.state().selection().head)?).cloned()
+    }
+
+    /// Shows `was`, what [`file_drawing`](Self::file_drawing) gave before a
+    /// change to the caret's table, until the table is drawn as it is now.
+    pub(super) fn stand_in(&mut self, was: Option<Drawing>) {
+        if let Some((need, was)) = self.need_at(self.state().selection().head).zip(was) {
+            self.drawings.stand_in(&need, was);
+        }
+    }
+
     /// Does `op` to the caret's table, or gives why it can't.
     fn operate(&mut self, op: Op) -> Result<(), &'static str> {
-        let e = ops::apply(&self.state(), op, None)?;
+        let e = self.done(op)?;
+        let was = self.file_drawing();
         self.apply(e);
+        self.stand_in(was);
         self.after_edit();
         Ok(())
     }
@@ -586,11 +757,17 @@ impl Editor {
 
     /// Selects `cells`, showing it once the page is drawn.
     fn hold_cells(&mut self, cells: CellSpan) {
+        if let Some(table) = self.table_start() {
+            self.hold_cells_of(table, cells);
+        }
+    }
+
+    /// Selects `cells` of the table starting at `table`.
+    fn hold_cells_of(&mut self, table: usize, cells: CellSpan) {
         let st = self.state();
-        let head = st.selection().head;
         // Of a merged cell, the first has the text.
-        let anchor = self.shape(&st).map_or(cells.anchor, |shape| shape.own(shape.clamp(cells).anchor));
-        let at = self.text_at(&st, anchor).map_or(head, |t| t.end);
+        let anchor = self.shape_at(&st, table).map_or(cells.anchor, |shape| shape.own(shape.clamp(cells).anchor));
+        let at = cell_text(&st, table, anchor).map_or(table, |t| t.end);
         self.set_selection(Selection::of_cells(at, CellSpan { anchor, ..cells }));
     }
 
@@ -651,13 +828,19 @@ impl Editor {
 
     /// The shape of the table whose source `pos` is in.
     pub(super) fn shape_at<'a>(&self, st: &'a State, pos: usize) -> Option<Shape<'a>> {
-        table_edit::table_at(st, pos)?.1.grid().map(Shape::of)
+        match table_edit::table_at(st, pos)?.1.grid() {
+            Some(grid) => Some(Shape::of(grid)),
+            None => self.file_table(st, pos).map(|f| Shape::of_file(f.rows, f.columns.len())),
+        }
     }
 
     /// Where the text of the cell `slot` of the caret's table is.
     fn text_at(&self, st: &State, slot: Slot) -> Option<Span> {
-        let grid = table_edit::table_at(st, st.selection().head)?.1.grid()?;
-        Some(grid.rows.get(slot.row)?.cells.get(slot.column)?.span.clone())
+        cell_text(st, st.selection().head, slot)
+    }
+
+    fn is_file(&self, table: usize) -> bool {
+        table_edit::table_at(&self.state(), table).is_some_and(|(_, t)| t.file().is_some())
     }
 
     // ---- the pointer ----
@@ -688,6 +871,16 @@ impl Editor {
         }
         let pressed = at.map(|(table, slot)| PressedCell { table, slot, claimed: false });
         self.pressed_cell = pressed.filter(|_| !shift);
+        if let Some((table, slot)) = at.filter(|_| !shift)
+            && self.is_file(table)
+        {
+            // Its text isn't edited: a press selects it at once.
+            self.holding_cells = true;
+            self.hold_cells_of(table, single(slot));
+            self.paint_cells();
+            dom::focus_without_scroll(&self.root);
+            return true;
+        }
         if self.cells().is_some() && !shift {
             // The browser's own selection is of the active cell's text: a
             // press on that would start dragging it.
@@ -705,12 +898,15 @@ impl Editor {
             Some((start, head)) if start == table && head != anchor => {
                 let cells = CellSpan { anchor, head };
                 if self.cells() != Some(cells) {
-                    let caret = self.state().selection().cells.is_none();
-                    if caret && self.table_start() != Some(table) {
-                        self.set_selection(Selection::caret(table));
-                    }
                     self.holding_cells = true;
-                    self.hold_cells(cells);
+                    self.hold_cells_of(table, cells);
+                    self.paint_cells();
+                }
+            }
+            _ if self.is_file(table) => {
+                let back = CellSpan { anchor, head: anchor };
+                if self.cells() != Some(back) {
+                    self.hold_cells_of(table, back);
                     self.paint_cells();
                 }
             }
@@ -793,7 +989,8 @@ impl Editor {
     pub(super) fn active_points(&self) -> Option<((Node, u32), (Node, u32))> {
         let cell = self.cell_element(self.cells()?.anchor)?;
         if cell.text_content().is_none_or(|t| t.is_empty()) {
-            let run: Node = cell.query_selector("[data-o]").ok()??.into();
+            // Of a file's table, or one its row lacks, the cell itself.
+            let run: Node = cell.query_selector("[data-o]").ok()?.unwrap_or(cell).into();
             return Some(((run.clone(), 0), (run, 0)));
         }
         let cell: Node = cell.into();
@@ -805,18 +1002,18 @@ impl Editor {
     /// table wider than the page; where it is, if cells are selected.
     pub(super) fn show_cell(&self) -> Option<web_sys::DomRect> {
         let cells = self.cells();
-        let cell = self.cell_element(cells.map(|c| c.head).or(self.cell())?)?;
+        let cell = self.cell_element(cells.map(|c| c.head).or_else(|| self.cell())?)?;
         dom::scroll_across(&cell);
         cells.map(|_| cell.get_bounding_client_rect())
     }
 
     /// The next cell the source has, or the one before.
     fn next_cell(&self, st: &State, mut slot: Slot, back: bool) -> Option<Slot> {
-        let grid = table_edit::table_at(st, st.selection().head)?.1.grid()?;
-        let shape = Shape::of(grid);
+        let shape = self.shape(st)?;
+        let grid = table_edit::table_at(st, st.selection().head)?.1.grid();
         loop {
             slot = shape.tab(slot, back)?;
-            if table_edit::written(&grid.rows[slot.row], slot.column) {
+            if grid.is_none_or(|g| table_edit::written(&g.rows[slot.row], slot.column)) {
                 return Some(slot);
             }
         }

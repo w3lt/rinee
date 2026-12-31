@@ -246,6 +246,9 @@ pub struct Editor {
     inputs: Inputs,
     /// Where the table that shows its source starts; the others are drawn.
     open: Option<usize>,
+    /// Whether the selection is where loading put it: a file's table there
+    /// shows its source only until it is drawn.
+    just_loaded: bool,
     /// The cell a press was in, until the release: a drag to another
     /// selects cells.
     pressed_cell: Option<PressedCell>,
@@ -281,6 +284,8 @@ pub struct Editor {
     /// scrolls to the caret, since re-rendering for it can lose WebKit's
     /// own scroll (⌘↑ to a heading left the view at the bottom).
     key_moved: bool,
+    /// Whether an arrow alone moves it, past at most a line.
+    arrowed: bool,
     /// The DOM selection as last read or set; a different one means a
     /// `selectionchange` is still on its way.
     dom_selection: std::cell::RefCell<Option<DomSelection>>,
@@ -336,6 +341,7 @@ impl Editor {
                 drawings: Drawings::default(),
                 data: DataFiles::default(),
                 open: None,
+                just_loaded: false,
                 pressed_cell: None,
                 holding_cells: false,
                 cells_painted: Default::default(),
@@ -350,6 +356,7 @@ impl Editor {
                 clicks: Clicks::default(),
                 selection_resolved: false,
                 key_moved: false,
+                arrowed: false,
                 dom_selection: Default::default(),
                 pair_brackets: true,
                 killed: String::new(),
@@ -510,6 +517,7 @@ impl Editor {
         self.session = Session::new(next_session(), text.to_owned());
         self.open = None;
         self.set_selection(Selection::caret(table_edit::first_place(&self.state())));
+        self.just_loaded = true;
         self.published(&old, &self.state().snapshot().clone());
         self.saved_text = text.to_owned();
         if resources.path() == path.as_deref() {
@@ -608,20 +616,21 @@ impl Editor {
     }
 
     pub fn undo(&mut self) {
-        let undone = self.session.undo();
-        self.stepped(undone);
+        self.step(Session::undo);
     }
 
     pub fn redo(&mut self) {
-        let redone = self.session.redo();
-        self.stepped(redone);
+        self.step(Session::redo);
     }
 
-    /// Shows the state undo or redo went to, if there was one.
-    fn stepped(&mut self, to: Option<Committed>) {
-        if let Some(c) = to {
+    /// Undoes or redoes, as `step` does, and shows where that went, if
+    /// anywhere.
+    fn step(&mut self, step: impl FnOnce(&mut Session) -> Option<Committed>) {
+        let was = self.file_drawing();
+        if let Some(c) = step(&mut self.session) {
             self.published(&c.old, &c.new);
             self.update_open(Came::Moved);
+            self.stand_in(was);
             self.after_edit();
         }
     }
@@ -1120,6 +1129,7 @@ impl Editor {
         if self.drawings.settle(&self.needs()) {
             self.inputs.arrived += 1;
         }
+        self.settle_cells();
         let st = self.state();
         let presentation = st.snapshot().presentation();
         let errors: Vec<rinee_core::Diagnostic> =
@@ -1455,6 +1465,8 @@ impl Editor {
                     cells: usize,
                     #[serde(default)]
                     text: usize,
+                    #[serde(default)]
+                    columns: Vec<String>,
                 }
                 #[derive(Deserialize)]
                 struct Wrong {
@@ -1469,7 +1481,7 @@ impl Editor {
                 let mut ed = ed.borrow_mut();
                 let drawing = match r {
                     Ok(None) => None,
-                    Ok(Some(Drawn { html, errors, warnings, cells, text })) => {
+                    Ok(Some(Drawn { html, errors, warnings, cells, text, columns })) => {
                         let said = |w: Wrong, error: bool| {
                             let d = match error {
                                 true => rinee_core::Diagnostic::error(w.start..w.end, w.message),
@@ -1482,7 +1494,7 @@ impl Editor {
                         };
                         let errors = errors.into_iter().map(|w| said(w, true));
                         let wrong = errors.chain(warnings.into_iter().map(|w| said(w, false))).collect();
-                        Some(Drawing { html, wrong, cost: Cost { cells, text } })
+                        Some(Drawing { html, wrong, cost: Cost { cells, text }, columns })
                     }
                     // Said of the whole chart: its opener.
                     Err(why) => {
@@ -2007,6 +2019,8 @@ impl Editor {
             self.on_selection_change();
         }
         self.key_moved = navigation;
+        let held = e.shift_key() || e.meta_key() || e.ctrl_key() || e.alt_key();
+        self.arrowed = key.starts_with("Arrow") && !held;
         if self.cell_key(e) {
             return;
         }
@@ -2115,8 +2129,12 @@ impl Editor {
         if !self.pointer_down && !self.key_moved && self.select_more() {
             return;
         }
+        let was = self.state().selection();
         if !self.sync_selection() {
             return;
+        }
+        if self.key_moved && std::mem::take(&mut self.arrowed) {
+            self.stop_at_file(was);
         }
         // While dragging, wait for the mouse to settle before re-rendering.
         if self.pointer_down {

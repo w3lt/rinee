@@ -140,6 +140,8 @@ pub struct Drawing {
     pub warnings: Vec<Diagnostic>,
     /// What a table takes of its document's budget.
     pub cost: Cost,
+    /// A table's columns, by their names in the file.
+    pub columns: Vec<String>,
 }
 
 /// A drawing, or what keeps it from being made.
@@ -177,7 +179,7 @@ pub fn draw(
     let opener = request.source.find('(').unwrap_or(0);
     Some(lowered.and_then(|(chart, warnings)| {
         rinpdf::chart_svg(&chart, request.paper, Some(request.em), font)
-            .map(|html| Drawing { html, warnings, cost: Cost::default() })
+            .map(|html| Drawing { html, warnings, cost: Cost::default(), columns: Vec::new() })
             .map_err(|e| vec![Diagnostic::error(0..opener, e.to_string())])
     }))
 }
@@ -505,12 +507,17 @@ mod tests {
         // A table's rows, and what is wrong with its file.
         let table = "@table(\"s.csv\", columns=[\"costs\", \"month\"], align=[right, left], caption=\"C\") {#t}";
         let Drawing { html: drawn, .. } = svg(&request(table)).unwrap();
-        let row = "<tr><td style=\"text-align:right\">4</td><td style=\"text-align:left\">Jan</td></tr>";
+        let row = "<td data-cell=\"1,0\" style=\"text-align:right\">4</td>\
+                   <td data-cell=\"1,1\" style=\"text-align:left\">Jan</td></tr>";
         assert!(drawn.starts_with("<span class=\"scroll\"><table><thead>") && drawn.contains(row), "{drawn}");
         assert_eq!(svg(&request("@table(\"t.csv\")")).unwrap_err()[0].message, "can't read the file `t.csv`");
         for source in ["@table()\n@header(a)\n@end(table)", "@table(\"../s.csv\")"] {
             assert_eq!(svg(&request(source)), Err(Vec::new()), "{source}");
         }
+        // The names of the columns drawn, in their order.
+        assert_eq!(svg(&request(table)).unwrap().columns, ["costs", "month"]);
+        assert_eq!(svg(&request("@table(\"s.csv\")")).unwrap().columns[0], "month");
+        assert!(svg(&request(chart)).unwrap().columns.is_empty());
         // A plot reads no file, and says what sampling found.
         let plot = "@plot(xmin=-1, xmax=1)\nf(x) = x\ng(x) = @ln(-1 - x^2)\n@end(plot)\n";
         let Drawing { html: drawn, warnings, .. } = svg(&request(plot)).unwrap();

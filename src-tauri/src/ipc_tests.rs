@@ -241,9 +241,13 @@ fn charts_are_drawn_from_the_version_of_their_file_the_window_holds() {
     }
     let table = draw("@table(\"s.csv\", columns=[\"v\"])", &context, 1);
     assert!(
-        table["html"].as_str().unwrap().contains("<tbody><tr><td style=\"text-align:left\">3</td></tr>"),
+        table["html"]
+            .as_str()
+            .unwrap()
+            .contains("<tbody><tr><td data-cell=\"1,0\" style=\"text-align:left\">3</td></tr>"),
         "{table}"
     );
+    assert_eq!(table["columns"], json!(["v"]));
     // A change to the file shows once it is read again, not before.
     std::fs::write(dir.join("s.csv"), "m,w\n1,3\n").unwrap();
     assert!(draw(chart, &context, 1)["html"].is_string());

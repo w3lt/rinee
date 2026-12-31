@@ -44,6 +44,8 @@ pub struct Drawing {
     pub wrong: Vec<Diagnostic>,
     /// What a table takes of its document's budget.
     pub cost: Cost,
+    /// A table's columns, by their names in the file.
+    pub columns: Vec<String>,
 }
 
 /// One request's drawings.
@@ -112,6 +114,19 @@ impl Drawings {
         let entry = self.entries.entry(need.request.clone()).or_default();
         (entry.version, entry.pending) = (version, true);
         entry.file.clone_from(&need.file);
+    }
+
+    /// Shows `drawing`, of what `need` was before an edit, until that is
+    /// drawn, if it isn't.
+    pub fn stand_in(&mut self, need: &Need, drawing: Drawing) {
+        let Some(shown) = self.version_shown(need).filter(|_| self.shown(need).is_none()) else { return };
+        let entry = self.entries.entry(need.request.clone()).or_default();
+        entry.file.clone_from(&need.file);
+        if !entry.pending {
+            // Of no version there is, so it is asked for.
+            entry.version = u64::MAX;
+        }
+        entry.made.push((shown, drawing));
     }
 
     /// Takes the answer to `request` at `version`; `None` if the backend no
@@ -193,6 +208,37 @@ impl Drawings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drawing_stands_in_until_its_own_is_made() {
+        let (old, new) = (chart("a", "s.csv"), chart("b", "s.csv"));
+        let mut d = Drawings::default();
+        d.hold([("s.csv".to_owned(), 1)]);
+        d.asked(&old, 1, &[]);
+        d.answer(&old.request, 1, drawn("old"), &[]);
+        d.settle(std::slice::from_ref(&old));
+        let was = d.shown(&old).cloned().unwrap();
+        d.stand_in(&new, was.clone());
+        assert_eq!(d.shown(&new), Some(&was));
+        assert_eq!(d.to_ask(&new), Some(1), "it is still to be made");
+        d.asked(&new, 1, &[]);
+        d.answer(&new.request, 1, drawn("new"), &[]);
+        assert_eq!(d.shown(&new), drawn("new").as_ref());
+        // Read again, it is drawn of a version that shows no more.
+        d.hold([("s.csv".to_owned(), 2)]);
+        d.asked(&old, 2, &[]);
+        d.answer(&old.request, 2, drawn("old 2"), &[]);
+        d.settle(std::slice::from_ref(&old));
+        assert_eq!(d.shown(&new), None);
+        d.stand_in(&new, was.clone());
+        assert_eq!(d.shown(&new), Some(&was));
+        assert_eq!(d.to_ask(&new), Some(2));
+        d.asked(&new, 2, &[]);
+        d.answer(&new.request, 2, drawn("new"), &[]);
+        // One made already stays.
+        d.stand_in(&new, was);
+        assert_eq!(d.shown(&new), drawn("new").as_ref());
+    }
 
     fn chart(name: &str, path: &str) -> Need {
         Need::new(name.as_bytes().to_vec(), Some(path))

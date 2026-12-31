@@ -20,6 +20,8 @@ const DRAG: f64 = 4.0;
 /// How thick the handles and the `+` are, and the line that shows where what
 /// is dragged goes.
 const THICK: f64 = 16.0;
+/// A column's handle, which a caption may be over.
+const THIN: f64 = 10.0;
 const LINE: f64 = 3.0;
 
 /// A press on a handle.
@@ -180,7 +182,7 @@ pub fn TableControls() -> impl IntoView {
             Some((_, _, at, table)) if axis == Axis::Rows => {
                 placed(table.left - THICK, at.top, THICK, at.bottom - at.top)
             }
-            Some((_, _, at, table)) => placed(at.left, table.top - THICK, at.right - at.left, THICK),
+            Some((_, _, at, table)) => placed(at.left, table.top - THIN, at.right - at.left, THIN),
             None => "display:none".to_owned(),
         };
         let label = move || {

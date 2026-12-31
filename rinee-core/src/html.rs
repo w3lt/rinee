@@ -143,8 +143,8 @@ pub(crate) fn data_table(table: &crate::tables::Resolved) -> String {
             0 => "<thead><tr>",
             _ => "<tr>",
         });
-        for (text, align) in row.zip(table.aligns()) {
-            open_cell(&mut out, tag, (1, 1), *align, text, "");
+        for (column, (text, align)) in row.zip(table.aligns()).enumerate() {
+            open_cell(&mut out, tag, (1, 1), *align, text, &format!(" data-cell=\"{i},{column}\""));
             let lines: Vec<String> = crate::tables::lines(text).map(escape).collect();
             let _ = write!(out, "{}</{tag}>", lines.join("<br>"));
         }
@@ -583,7 +583,9 @@ impl Renderer<'_> {
             BlockKind::Table(t) => match &t.content {
                 TableContent::File(_) => match chart {
                     Some(rows) => {
-                        self.widget_open("span", "table", &b.span, "");
+                        let at = (self.rel(b.span.start), self.rel(b.span.end));
+                        let attrs = format!(" data-ts=\"{}\" data-te=\"{}\"", at.0, at.1);
+                        self.widget_open("span", "table cells", &b.span, &attrs);
                         self.figure_caption(t.caption.as_ref(), num.as_deref(), None);
                         let _ = write!(self.out, "{rows}</span>");
                     }
@@ -1739,7 +1741,7 @@ mod tests {
         let caption =
             away[0].html.find("<span class=\"caption\">Table 1: <span").unwrap_or_else(|| panic!("{}", away[0].html));
         let rows = away[0].html.find(&format!("<i>{} of a.csv</i>", table.len())).expect("its rows");
-        assert!(away[0].html.contains("class=\"w table\"") && caption < rows, "{}", away[0].html);
+        assert!(away[0].html.contains("class=\"w table cells\"") && caption < rows, "{}", away[0].html);
         assert!(away[2].html.contains("<span class=\"chart-error\" title=\"no such column\">"), "{}", away[2].html);
         assert!(!html(0)[0].html.contains("<i>"), "its source, once opened");
     }
@@ -1879,10 +1881,10 @@ mod tests {
         assert_eq!(
             html,
             format!(
-                "<span class=\"scroll\"><table><thead><tr><th {left}>a</th><th {right}>&lt;b&gt;</th></tr></thead>\
-                 <tbody><tr><td {left}>**x**</td><td {right}>1 &amp; 2<br>3</td></tr>\
-                 <tr><td {left}></td><td class=\"long\" {right}>antidisestablishment</td></tr>\
-                 <tr><td {left}>y<br><br></td><td {right}>z<br><br><br></td></tr></tbody></table></span>"
+                "<span class=\"scroll\"><table><thead><tr><th data-cell=\"0,0\" {left}>a</th><th data-cell=\"0,1\" {right}>&lt;b&gt;</th></tr></thead>\
+                 <tbody><tr><td data-cell=\"1,0\" {left}>**x**</td><td data-cell=\"1,1\" {right}>1 &amp; 2<br>3</td></tr>\
+                 <tr><td data-cell=\"2,0\" {left}></td><td data-cell=\"2,1\" class=\"long\" {right}>antidisestablishment</td></tr>\
+                 <tr><td data-cell=\"3,0\" {left}>y<br><br></td><td data-cell=\"3,1\" {right}>z<br><br><br></td></tr></tbody></table></span>"
             )
         );
     }
