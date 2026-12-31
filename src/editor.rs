@@ -18,7 +18,7 @@ use rinee_core::rinc::Color;
 use rinee_core::rinc::ast::BlockKind;
 use rinee_core::rinc::math::{Mode, Standalone};
 use rinee_core::session::{
-    Anchor, Change, Committed, Edit, EditKind, Rejected, Replace, ResourceContext, Selection, Session, SessionId,
+    Anchor, Change, Committed, Edit, EditKind, Rejected, Replace, ResourceContext, Selection, Session, SessionId, Slot,
     Snapshot, State, Version,
 };
 use rinee_core::table_edit::{self, Came};
@@ -244,6 +244,14 @@ pub struct Editor {
     inputs: Inputs,
     /// Where the table that shows its source starts; the others are drawn.
     open: Option<usize>,
+    /// The cell a press was in, until the release: a drag to another
+    /// selects cells.
+    pressed_cell: Option<PressedCell>,
+    /// Whether the press has selected cells: until it is released, or back in
+    /// its cell or out of the table, the browser's selection isn't read.
+    dragging_cells: bool,
+    /// Whether the page has cells marked as selected.
+    cells_painted: std::cell::Cell<bool>,
     /// Rendered pieces by (kind, source text, selection key).
     piece_cache: HashMap<PieceKey, String>,
     /// The section last reported to the status listener.
@@ -288,6 +296,15 @@ pub struct Editor {
     me: Weak<RefCell<Editor>>,
 }
 
+#[derive(Clone, Copy)]
+struct PressedCell {
+    /// Where its table starts.
+    table: usize,
+    slot: Slot,
+    /// Whether something drawn in it took the press.
+    claimed: bool,
+}
+
 pub type Handle = Rc<RefCell<Editor>>;
 
 impl Editor {
@@ -314,6 +331,9 @@ impl Editor {
                 drawings: Drawings::default(),
                 data: DataFiles::default(),
                 open: None,
+                pressed_cell: None,
+                dragging_cells: false,
+                cells_painted: Default::default(),
                 piece_cache: HashMap::new(),
                 section: Default::default(),
                 selected_words: Default::default(),
@@ -595,6 +615,10 @@ impl Editor {
 
     pub fn format(&mut self, f: Format) {
         self.sync_selection();
+        // Text is formatted, not cells, here and below.
+        if self.cells().is_some() {
+            return;
+        }
         let st = self.state();
         let e = match f {
             Format::Bold => edit::toggle_wrap(&st, "**", "**"),
@@ -614,6 +638,9 @@ impl Editor {
 
     pub fn color(&mut self, color: Color, background: bool) {
         self.sync_selection();
+        if self.cells().is_some() {
+            return;
+        }
         let st = self.state();
         let e = edit::color(&st, color, background);
         let e = self.guarded(&st, e);
@@ -624,7 +651,7 @@ impl Editor {
     pub fn heading(&mut self, level: u8) {
         self.sync_selection();
         // A cell has no lines to change, here and below.
-        if self.cell().is_some() {
+        if self.in_table() {
             return;
         }
         self.apply(edit::set_heading(&self.state(), level));
@@ -634,7 +661,7 @@ impl Editor {
     /// Increase (`up`) or Decrease Heading Level.
     pub fn shift_heading(&mut self, up: bool) {
         self.sync_selection();
-        if self.cell().is_some() {
+        if self.in_table() {
             return;
         }
         self.apply_some(edit::shift_heading(&self.state(), up));
@@ -644,6 +671,9 @@ impl Editor {
     /// Takes the styling off the selection, or the text at the caret.
     pub fn clear_formatting(&mut self) {
         self.sync_selection();
+        if self.cells().is_some() {
+            return;
+        }
         let st = self.state();
         let e = edit::clear_formatting(&st);
         let e = self.guarded(&st, e);
@@ -654,6 +684,9 @@ impl Editor {
     /// Selects the caret's line, or adds the next one to whole lines.
     pub fn select_line(&mut self) {
         self.sync_selection();
+        if self.select_rows() {
+            return;
+        }
         let r = edit::line_range(self.state().text(), self.state().selection());
         self.select(r.start, r.end);
     }
@@ -661,6 +694,9 @@ impl Editor {
     /// Selects the word at the caret.
     pub fn select_word(&mut self) {
         self.sync_selection();
+        if self.cells().is_some() {
+            return;
+        }
         if let Some(r) = edit::word_range(self.state().text(), self.state().selection().head) {
             self.select(r.start, r.end);
         }
@@ -669,7 +705,7 @@ impl Editor {
     /// Toggles `marker` on the lines the selection touches.
     pub fn line_marker(&mut self, marker: edit::LineMarker) {
         self.sync_selection();
-        if self.cell().is_some() {
+        if self.in_table() {
             return;
         }
         self.apply(edit::toggle_line_marker(&self.state(), marker));
@@ -752,7 +788,7 @@ impl Editor {
     /// Moves the lines holding the selection up or down one line.
     pub fn move_lines(&mut self, up: bool) {
         self.sync_selection();
-        if self.cell().is_some() {
+        if self.in_table() {
             return;
         }
         if self.apply_some(edit::move_lines(&self.state(), up)) {
@@ -792,6 +828,9 @@ impl Editor {
     /// Adds a footnote at the caret and moves to its definition.
     pub fn insert_footnote(&mut self) {
         self.sync_selection();
+        if self.cells().is_some() {
+            return;
+        }
         self.apply(edit::insert_footnote(&self.state()));
         self.after_edit();
         self.focus();
@@ -1089,7 +1128,8 @@ impl Editor {
             open: self.open,
         };
         let text = st.text();
-        let sel = st.selection().range();
+        // Cells selected are drawn as with the caret elsewhere.
+        let sel = if st.selection().cells.is_some() { usize::MAX..usize::MAX } else { st.selection().range() };
         let pieces = html::layout(text, st.analysis().document());
         // A piece renders the same as long as its text and its relation to
         // the selection are the same: reuse those, render the rest.
@@ -1142,6 +1182,7 @@ impl Editor {
         self.fetch_charts(charts);
         self.read_data();
         self.paint_search();
+        self.paint_cells();
         changed
     }
 
@@ -1486,6 +1527,13 @@ impl Editor {
         if sel.range_count() == 0 {
             return false;
         }
+        // Cells stay selected while the page's selection is the one they
+        // gave it.
+        let held = self.cells().is_some() && (self.dragging_cells || dom_selection() == *self.dom_selection.borrow());
+        if held {
+            self.selection_resolved = false;
+            return true;
+        }
         let (Some(an), Some(fo)) = (sel.anchor_node(), sel.focus_node()) else { return false };
         let (starts, root) = self.map();
         let map = dom::Map { root, blocks: &self.elems, starts: &starts };
@@ -1556,7 +1604,8 @@ impl Editor {
     fn apply_selection(&self) {
         let sel = self.state().selection();
         let point = |pos| self.dom_point(self.placed(pos));
-        let (Some(a), Some(h)) = (point(sel.anchor), point(sel.head)) else { return };
+        let points = self.active_points().or_else(|| Some((point(sel.anchor)?, point(sel.head)?)));
+        let Some((a, h)) = points else { return };
         if let Some(s) = web_sys::window().unwrap().get_selection().ok().flatten() {
             let _ = s.set_base_and_extent(&a.0, a.1, &h.0, h.1);
         }
@@ -1564,10 +1613,9 @@ impl Editor {
     }
 
     fn scroll_to_caret(&self) {
-        if let Some(rect) = caret_rect() {
+        if let Some(rect) = self.show_cell().or_else(caret_rect) {
             self.scroll_into_view(rect);
         }
-        dom::scroll_across();
     }
 
     // ---- reference completion ----
@@ -1584,7 +1632,7 @@ impl Editor {
             (Some(dir), Some((_, kind))) => self.fetch_nearby(dir, kind),
             _ => self.nearby = None,
         }
-        if !sel.is_empty() {
+        if !sel.is_empty() || sel.cells.is_some() {
             self.completion = None;
             return;
         }
@@ -1890,6 +1938,8 @@ impl Editor {
         self.clicks.cancel();
         self.sync_selection();
         self.composing = Some(self.state());
+        // What is composed shows, in the cell selected too.
+        let _ = self.root.class_list().remove_1("cells");
     }
 
     fn commit_composition(&mut self, data: &str) {
@@ -2045,6 +2095,9 @@ impl Editor {
         if self.composing.is_some() || !self.has_focus() {
             return;
         }
+        if !self.pointer_down && !self.key_moved && self.select_more() {
+            return;
+        }
         if !self.sync_selection() {
             return;
         }
@@ -2086,6 +2139,10 @@ impl Editor {
             return;
         }
         let Some(target) = e.target().and_then(|t| t.dyn_into::<Node>().ok()) else { return };
+        if self.cell_press(&target, e.shift_key() && self.has_focus()) {
+            self.clicks.cancel();
+            return e.prevent_default();
+        }
         // Where it is, if on any text or drawn element, and in what drawn.
         let (at, drawn) = self.with_map(|map| (map.press_point(&target), map.drawn_at(&target)));
         let outermost = drawn.last().cloned();
@@ -2100,7 +2157,13 @@ impl Editor {
             interact::dispatch(&interact::targets_at(&st, &gesture), &gesture, &st)
         });
         match press {
-            Press::Absorbed | Press::Claimed => e.prevent_default(),
+            Press::Absorbed | Press::Claimed => {
+                // Released elsewhere, it is no drag of text.
+                if let Some(pressed) = &mut self.pressed_cell {
+                    pressed.claimed = true;
+                }
+                e.prevent_default();
+            }
             Press::Unclaimed => {
                 // The browser puts no caret in a drawn element: a
                 // shift-press on one extends the selection over all of
@@ -2127,7 +2190,21 @@ impl Editor {
         f(&dom::Map { root, blocks: &self.elems, starts: &starts })
     }
 
+    fn on_pointer_move(&mut self, e: &MouseEvent) {
+        if self.pointer_down
+            && self.composing.is_none()
+            && let Some(node) = e.target().and_then(|t| t.dyn_into::<Node>().ok())
+        {
+            self.cell_drag(&node);
+        }
+    }
+
     fn on_pointer_up(&mut self, e: &MouseEvent) {
+        if self.composing.is_none() && self.cell_release(e.client_x().into(), e.client_y().into()) {
+            self.pointer_down = false;
+            self.clicks.cancel();
+            return;
+        }
         self.pointer_down = false;
         // Text being composed keeps the selection it started from, which
         // its commit is bound to.
@@ -2585,6 +2662,13 @@ fn install_listeners(ed: &Handle) {
     listen(&root, "mousedown", move |e: MouseEvent| with(&me, |ed| ed.on_pointer_down(&e)));
     let me = w.clone();
     listen(&doc, "mouseup", move |e: MouseEvent| with(&me, |ed| ed.on_pointer_up(&e)));
+    let me = w.clone();
+    listen(&doc, "mousemove", move |e: MouseEvent| {
+        // Moves come many a second, most with no button held.
+        if e.buttons() != 0 {
+            with(&me, |ed| ed.on_pointer_move(&e));
+        }
+    });
     let me = w.clone();
     listen(&doc, "selectionchange", move |_: Event| with(&me, |ed| ed.on_selection_change()));
     // Focus lost, to the page or the window, ends the click in progress.

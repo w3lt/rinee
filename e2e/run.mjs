@@ -1934,6 +1934,171 @@ try {
     await type("x");
   }, "Top\n\n@table()\n@header(x‸; Column)\n@row(Cell; Cell)\n@end(table)");
 
+  console.log("selecting a table's cells");
+  const cellsAre = async (want) => {
+    const cells = "Array.from(wasmBindings.rinee_cells()).join()";
+    await waitFor(`${cells} === "${want}"`);
+    await expectEq(cells, want);
+  };
+  // Two header cells, joined over the second and third column, and two rows.
+  const M = (cells) => `@table()\n@header(a; b; <)\n${cells}\n@end(table)\n\nEnd`;
+  const nine = "@row(1; 2; 3)\n@row(4; 5; 6)";
+  const selectAll = () => key("a", { cmd: true, commands: ["selectAll"] });
+  // A real drag, its button held, over the middles of the cells `is`.
+  const dragOver = async (...is) => {
+    const points = [];
+    for (const i of is) points.push(typeof i === "number" ? await pointIn(".w.table :is(td, th)", { i }) : i);
+    await mouseAt("mousePressed", points[0]);
+    // A hand moves a little first: Chrome starts a selection at the first move.
+    points.splice(1, 0, [points[0][0] + 1, points[0][1]]);
+    for (const [x, y] of points.slice(1)) {
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "left", buttons: 1 });
+      await sleep(20);
+    }
+    await mouseAt("mouseReleased", points.at(-1));
+    await sleep(50);
+  };
+  await test("the first letter composed on a selected cell replaces its text", T("a; b", "old‸; 2"), async () => {
+    await press("Enter");
+    await cellsAre("1,0,1,0");
+    await composeIn("に", "日本");
+    await cellsAre("");
+  }, T("a; b", "日本‸; 2"));
+  await test("a composition on a selected cell given up leaves its text", T("a; b", "old‸; 2"), async () => {
+    await press("Enter");
+    await send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    await sleep(20);
+    await send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+    await sleep(50);
+    await expectEq("document.querySelector('.w.table td').innerText", "old");
+  }, T("a; b", "old‸; 2"));
+  await test("composing on a selected empty cell", T("a; b", "‸; 2"), async () => { await press("Enter"); await composeIn("ê", "ế"); }, T("a; b", "ế‸; 2"));
+  await test("Enter selects the cell, and again edits it at its end", T("a; b", "o‸ne; 2"), async () => {
+    await press("Enter");
+    await cellsAre("1,0,1,0");
+    await expectEq("document.querySelectorAll('[aria-selected=true]').length", 1);
+    await press("Enter");
+    await cellsAre("");
+    await expectEq("document.querySelectorAll('[aria-selected=true]').length", 0);
+    await type("x");
+  }, T("a; b", "onex‸; 2"));
+  await test("⇧Enter does nothing to a cell selected", T("a; b", "1‸; 2"), async () => { await press("Enter"); await key("Enter", { shift: true }); await cellsAre("1,0,1,0"); }, T("a; b", "1‸; 2"));
+  await test("typing replaces what a selected cell holds, as one undo step", T("a; b", "one; **t‸wo**"), async () => {
+    await press("Enter");
+    await type("xy;");
+    await expectEq("wasmBindings.rinee_text().includes('xy')", true);
+    await menu("undo");
+  }, T("a; b", "one; **two**‸"));
+  await test("after undoing it, the cell is selected again", T("a; b", "one‸; 2"), async () => { await press("Enter"); await type("x"); await menu("undo"); await cellsAre("1,0,1,0"); }, T("a; b", "one‸; 2"));
+  await test("Tab and ⇧Tab select the next cell and the one before", M(nine).replace("a;", "a‸;"), async () => {
+    await press("Enter", "Tab");
+    await cellsAre("0,1,0,1");
+    await press("Tab");
+    await cellsAre("1,0,1,0");
+    await key("Tab", { shift: true });
+    await cellsAre("0,1,0,1");
+  }, M(nine).replace("b;", "b‸;"));
+  await test("the arrows select another cell, and with ⇧ extend", M(nine).replace("2;", "2‸;"), async () => {
+    await press("Enter", "ArrowRight");
+    await cellsAre("1,2,1,2");
+    await press("ArrowDown", "ArrowDown", "ArrowRight");
+    await cellsAre("2,2,2,2");
+    await key("ArrowLeft", { shift: true });
+    await cellsAre("2,2,2,1");
+    await key("ArrowUp", { shift: true });
+    await cellsAre("2,2,1,1");
+    await expectEq("document.querySelectorAll('[aria-selected=true]').length", 4);
+    await press("ArrowLeft");
+    await cellsAre("2,1,2,1");
+    await press("ArrowUp", "ArrowUp", "ArrowUp");
+    await cellsAre("0,1,0,1");
+  }, M(nine).replace("b;", "b‸;"));
+  await test("⇧ and an arrow over a cell's edge selects cells", T("a; b", "1‸; 2"), async () => { await key("ArrowRight", { shift: true }); await cellsAre("1,0,1,1"); }, T("a; b", "1‸; 2"));
+  await test("⇧ and an arrow within a cell selects text", T("a; b", "one‸; 2"), async () => { await key("ArrowLeft", { shift: true }); await cellsAre(""); }, T("a; b", "on‸e‸; 2"));
+  await test("Backspace clears the cells selected, and undo gives them back", M(nine).replace("5;", "5‸;"), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    await key("ArrowUp", { shift: true });
+    await press("Backspace");
+    await expectEq("wasmBindings.rinee_text().includes('@row(1; ; )\\n@row(4; ; )')", true);
+    await cellsAre("2,1,1,2");
+    await menu("undo");
+    await cellsAre("2,1,1,2");
+  }, M(nine).replace("5;", "5‸;"));
+  await test("Esc selects the cell, then leaves the table", T("a; b", "1‸; 2"), async () => {
+    await press("Escape");
+    await cellsAre("1,0,1,0");
+    await press("Escape");
+    await cellsAre("");
+  }, T("a; b", "1; 2", "\n‸\nEnd"));
+  await test("Tab in the last cell adds a row", T("a; b", "1; 2‸"), async () => { await press("Tab"); await type("x"); }, T("a; b", "1; 2)\n@row(x‸; "));
+  await test("Tab in the last cell selected adds a row, its first cell selected", T("a; b", "1; 2‸"), async () => { await press("Enter", "Tab"); await cellsAre("2,0,2,0"); }, T("a; b", "1; 2)\n@row(‸; "));
+  await test("a drag from a cell to others selects them, the first the active one", M(nine) + "‸", async () => {
+    await dragOver(3, 7, 6);
+    await cellsAre("1,1,2,1");
+    await expectEq("document.querySelectorAll('[aria-selected=true]').length", 2);
+  }, M(nine).replace("2;", "2‸;"));
+  await test("a drag over a joined cell takes in all of it", M(nine) + "‸", async () => {
+    await dragOver(3, 1);
+    await cellsAre("1,1,0,1");
+    await expectEq("document.querySelectorAll('[aria-selected=true]').length", 3);
+  }, M(nine).replace("2;", "2‸;"));
+  await test("a drag back to its cell selects text", T("a; b", "one two; 2") + "‸", async () => {
+    const [x, y] = await pointIn(".w.table td", { at: (r) => [r.left + 4, r.top + r.height / 2] });
+    await dragOver([x, y], 3, await pointIn(".w.table td", { at: cellEnd }));
+    await cellsAre("");
+  }, T("a; b", "‸one two‸; 2"));
+  await test("a drag from a cell to the text below takes in the table", T("a; b", "1; 2") + "‸", async () => {
+    await dragOver(2, 3, await pointIn(".editor .b:last-child", { at: (r) => [r.left + 2, r.top + r.height / 2] }));
+    await cellsAre("");
+  }, "‸" + T("a; b", "1; 2") .replace("End", "‸End"));
+  await test("a drag from a formula in a cell selects cells too", T("a; b", "$drawn$; 2") + "‸", async () => {
+    await dragOver(await pointIn(".w.table .w.math"), 3);
+    await cellsAre("1,0,1,1");
+  }, T("a; b", "$drawn$‸; 2"));
+  await test("a formula in a cell pressed and released outside the table changes nothing", T("a; b", "$drawn$; 2") + "‸", async () => {
+    await dragOver(await pointIn(".w.table .w.math"), await pointIn(".editor .b:last-child"));
+  }, T("a; b", "$drawn$; 2") + "‸");
+  await test("⇧-click selects the cells up to it", M(nine).replace("1;", "1‸;"), async () => {
+    await clickIn(".w.table :is(td, th)", { i: 6, modifiers: 8 });
+    await cellsAre("1,0,2,1");
+    await clickIn(".w.table :is(td, th)", { i: 4, modifiers: 8 });
+    await cellsAre("1,0,1,2");
+  }, M(nine).replace("1;", "1‸;"));
+  await test("a click on a selected cell edits it", T("a; b", "‸; 2"), async () => {
+    await press("Enter");
+    await clickIn(".w.table td");
+    await cellsAre("");
+  }, T("a; b", "‸; 2"));
+  await test("⌘A takes the cell's text, the table's cells, then the document", "Top\n\n" + T("a; b", "o‸ne; 2"), async () => {
+    await selectAll();
+    await expectEq("(([a, b]) => b - a)(wasmBindings.rinee_selection())", 3);
+    await selectAll();
+    await cellsAre("0,0,1,1");
+    await selectAll();
+    await cellsAre("");
+  }, "‸Top\n\n" + T("a; b", "one; 2") + "‸");
+  await test("⌘L selects the caret's row", T("a; b", "1; 2‸"), async () => { await menu("select_line"); await cellsAre("1,0,1,1"); }, T("a; b", "1‸; 2"));
+  await test("format, heading and list commands do nothing to cells selected", T("a; b", "1‸; 2"), async () => {
+    await press("Enter");
+    for (const id of ["bold", "link", "clear_formatting", "insert_footnote", "heading_1", "quote", "move_line_down"]) await menu(id);
+    await cellsAre("1,0,1,0");
+  }, T("a; b", "1‸; 2"));
+  await test("the caret and the page's own selection don't show with cells selected", T("a; b", "one‸; 2"), async () => {
+    await press("Enter");
+    await expectEq("getComputedStyle(document.querySelector('.editor')).caretColor", "rgba(0, 0, 0, 0)");
+    await expectEq("getComputedStyle(document.querySelector('.editor'), '::selection').backgroundColor", "rgba(0, 0, 0, 0)");
+  }, T("a; b", "one‸; 2"));
+  await test("a cell selected doesn't show its markup", T("a; b", "**o‸ne**; 2"), async () => {
+    await press("Enter");
+    await expectEq("document.querySelector('.w.table td').innerText", "one");
+  }, T("a; b", "**one**‸; 2"));
+  await test("an arrow brings the cell it selects into view", rows(80, 0), async () => {
+    await press("Enter");
+    for (let i = 0; i < 60; i++) await press("ArrowDown");
+    await inView("document.querySelector('[aria-selected=true]')");
+  }, rows(80, 60));
+
   console.log("task boxes");
   const boxes = "document.querySelectorAll('.w.lm.task').length";
   // A press on the `i`th task box, then a release there; a count-`n`

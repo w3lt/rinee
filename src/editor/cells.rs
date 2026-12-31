@@ -2,14 +2,30 @@
 //! cells. What they do to the source is `rinee_core::table_edit`'s.
 
 use rinee_core::rinc::ast::Span;
-use rinee_core::session::Slot;
-use rinee_core::table_edit::{self, Came, Dir, Left, Shape, text};
+use rinee_core::session::{CellSpan, Slot};
+use rinee_core::table_edit::ops::{self, Op};
+use rinee_core::table_edit::{self, Came, Dir, Left, Rect, Shape, text};
 
 use super::*;
 
+fn single(slot: Slot) -> CellSpan {
+    CellSpan { anchor: slot, head: slot }
+}
+
 impl Editor {
+    /// The cells selected, if any are.
+    pub(super) fn cells(&self) -> Option<CellSpan> {
+        self.state().selection().cells
+    }
+
+    /// Whether the selection is in a drawn table's cell, or of cells: what
+    /// changes lines does nothing there.
+    pub(super) fn in_table(&self) -> bool {
+        self.cells().is_some() || self.cell().is_some()
+    }
+
     /// The cell of a drawn table that the caret is in, or all the text
-    /// selected.
+    /// selected; the active one, with cells selected.
     pub(super) fn cell(&self) -> Option<Slot> {
         let st = self.state();
         let sel = st.selection().range();
@@ -42,7 +58,7 @@ impl Editor {
     }
 
     fn move_selection(&mut self, to: impl FnOnce(&State, Option<usize>) -> Selection) {
-        let place = |ed: &Editor| ed.cell().map(|slot| (ed.table_start(), slot));
+        let place = |ed: &Editor| ed.cell().map(|slot| (ed.table_start(), slot, ed.cells().is_some()));
         let was = place(self);
         let sel = to(&self.state(), self.open);
         self.session.set_selection(sel);
@@ -115,6 +131,9 @@ impl Editor {
     /// `target` if the browser says; whether the caret is in one, and so
     /// nothing else is to be done.
     pub(super) fn cell_input(&mut self, kind: &str, typed: Option<&str>, target: Option<Range<usize>>) -> bool {
+        if self.cells().is_some() {
+            return self.cells_input(kind, typed);
+        }
         if self.cell().is_none() {
             return false;
         }
@@ -159,10 +178,39 @@ impl Editor {
         true
     }
 
+    /// [`cell_input`](Self::cell_input) with cells selected: what is typed
+    /// replaces the text of the active one.
+    fn cells_input(&mut self, kind: &str, typed: Option<&str>) -> bool {
+        let st = self.state();
+        let edit = match kind {
+            "insertText" | "insertReplacementText" => typed
+                .zip(self.active_text(&st))
+                .and_then(|(typed, range)| text::put(&st, range, typed, text::As::Typed, EditKind::Typing)),
+            k if k.starts_with("delete") => ops::apply(&st, Op::Clear, None).ok(),
+            k => return !k.starts_with("history"),
+        };
+        if self.apply_some(edit) {
+            self.after_edit();
+        }
+        true
+    }
+
+    /// Where the text of the active one of the cells selected is, if its
+    /// row's source has it.
+    fn active_text(&self, st: &State) -> Option<Span> {
+        let sel = st.selection();
+        let Slot { row, column } = sel.cells?.anchor;
+        let row = table_edit::table_at(st, sel.head)?.1.grid()?.rows.get(row)?;
+        table_edit::written(row, column).then(|| row.cells[column].span.clone())
+    }
+
     /// Commits `data`, composed over the selection of `st`; `None` if that
     /// isn't in a cell.
     pub(super) fn composed_in_cell(&self, st: &State, data: &str) -> Option<Edit> {
-        let sel = st.selection().range();
+        let sel = match st.selection().cells {
+            Some(_) => self.active_text(st)?,
+            None => st.selection().range(),
+        };
         self.drawn_table(st, sel.start)?;
         text::put(st, sel, data, text::As::Typed, EditKind::Other)
     }
@@ -199,6 +247,9 @@ impl Editor {
     pub(super) fn kill_in_cell(&mut self) -> Option<String> {
         self.cell()?;
         let st = self.state();
+        if st.selection().cells.is_some() {
+            return Some(std::mem::take(&mut self.killed));
+        }
         let sel = st.selection().range();
         let end = table_edit::cell_at(&st, sel.start)?.1.span.end;
         let range = if sel.is_empty() { sel.start..end.max(sel.start) } else { sel };
@@ -207,35 +258,54 @@ impl Editor {
         Some(killed)
     }
 
-    /// Keys in a cell; true when handled.
+    /// Keys in a cell, or with cells selected; true when handled.
     pub(super) fn cell_key(&mut self, e: &KeyboardEvent) -> bool {
-        if e.meta_key() || e.ctrl_key() || e.alt_key() {
+        let key = e.key();
+        let ours = matches!(key.as_str(), "Tab" | "Enter" | "Escape" | "Backspace" | "Delete");
+        if e.meta_key() || e.ctrl_key() || e.alt_key() || !(ours || key.starts_with("Arrow")) {
             return false;
         }
-        let key = e.key();
-        if !matches!(key.as_str(), "Tab" | "Enter") && (e.shift_key() || !key.starts_with("Arrow")) {
+        // The find bar closes first.
+        if key == "Escape" && self.search.is_some() {
             return false;
         }
         self.sync_selection();
-        let Some(slot) = self.cell() else { return false };
+        let handled = match (self.cells(), self.cell()) {
+            (Some(cells), _) => self.selected_key(&key, e.shift_key(), cells),
+            (None, Some(slot)) => self.editing_key(&key, e.shift_key(), slot),
+            _ => false,
+        };
+        if handled {
+            e.prevent_default();
+        }
+        handled
+    }
+
+    /// A key with the caret in the cell `slot`.
+    fn editing_key(&mut self, key: &str, shift: bool, slot: Slot) -> bool {
         let st = self.state();
-        match key.as_str() {
-            "Enter" => {}
-            "Tab" => {
-                if let Some(to) = self.next_cell(&st, slot, e.shift_key()) {
-                    self.go(to.end);
-                }
-            }
-            _ if !st.selection().is_empty() => return false,
+        let sel = st.selection();
+        match key {
+            "Enter" if shift => {}
+            "Enter" | "Escape" => self.select_cells(single(slot)),
+            "Tab" => match self.next_cell(&st, slot, shift) {
+                Some(to) => self.go(self.text_at(&st, to).map_or(sel.head, |t| t.end)),
+                None if !shift => drop(self.operate(Op::AppendRow)),
+                None => {}
+            },
+            "Backspace" | "Delete" => return false,
+            _ if !shift && !sel.is_empty() => return false,
             "ArrowLeft" | "ArrowRight" => {
                 let back = key == "ArrowLeft";
-                let head = st.selection().head;
-                let Some((_, cell)) = table_edit::cell_at(&st, head) else { return false };
-                let at_edge = if back { head <= cell.span.start } else { head >= cell.span.end };
+                let Some(text) = self.text_at(&st, slot) else { return false };
+                let at_edge = if back { sel.head <= text.start } else { sel.head >= text.end };
                 if !at_edge {
                     return false;
                 }
-                match self.next_cell(&st, slot, back) {
+                if shift {
+                    return self.extend_from(slot, if back { Dir::Left } else { Dir::Right });
+                }
+                match self.next_cell(&st, slot, back).and_then(|to| self.text_at(&st, to)) {
                     Some(to) => self.go(if back { to.end } else { to.start }),
                     None => self.leave_table(!back),
                 }
@@ -244,18 +314,113 @@ impl Editor {
                 let down = key == "ArrowDown";
                 let dom::Step::Edge { x } = dom::cell_line_step(down) else { return false };
                 match self.cell_beside(&st, slot, down, x) {
+                    Some(to) if shift => self.select_cells(CellSpan { anchor: slot, head: to }),
                     Some(to) => self.go_into(to, x, down),
+                    None if shift => return false,
                     None => self.leave_table(down),
                 }
             }
         }
-        e.prevent_default();
         true
+    }
+
+    /// A key with `cells` selected.
+    fn selected_key(&mut self, key: &str, shift: bool, cells: CellSpan) -> bool {
+        let st = self.state();
+        match key {
+            "Enter" if shift => {}
+            "Enter" => match self.active_text(&st) {
+                Some(text) => self.go(text.end),
+                None => self.open_missing(&st, cells.anchor),
+            },
+            "Escape" => self.leave_table(true),
+            "Tab" => match self.next_cell(&st, cells.anchor, shift) {
+                Some(to) => self.select_cells(single(to)),
+                None if !shift => {
+                    if self.operate(Op::AppendRow).is_ok()
+                        && let Some(slot) = self.cell()
+                    {
+                        self.select_cells(single(slot));
+                    }
+                }
+                None => {}
+            },
+            "Backspace" | "Delete" => drop(self.operate(Op::Clear)),
+            _ => {
+                let dir = match key {
+                    "ArrowLeft" => Dir::Left,
+                    "ArrowRight" => Dir::Right,
+                    "ArrowUp" => Dir::Up,
+                    _ => Dir::Down,
+                };
+                if shift {
+                    self.extend_from(cells.anchor, dir);
+                } else if let Some(to) = self.shape(&st).and_then(|s| s.step(cells.anchor, dir)) {
+                    self.select_cells(single(to));
+                }
+            }
+        }
+        true
+    }
+
+    /// Selects the cells from `anchor` to the next one that way from the
+    /// last there; false when there is none.
+    fn extend_from(&mut self, anchor: Slot, dir: Dir) -> bool {
+        let st = self.state();
+        let Some(shape) = self.shape(&st) else { return false };
+        let cells = st.selection().cells.unwrap_or(single(anchor));
+        let was = shape.rect(cells);
+        let mut head = cells.head;
+        // Past what a merged cell already takes in.
+        while let Some(next) = shape.step(head, dir) {
+            head = next;
+            if shape.rect(CellSpan { anchor, head }) != was {
+                self.select_cells(CellSpan { anchor, head });
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Shows the source where a cell its row lacks goes.
+    fn open_missing(&mut self, st: &State, slot: Slot) {
+        let grid = table_edit::table_at(st, st.selection().head).and_then(|(_, t)| t.grid());
+        let Some(row) = grid.and_then(|g| g.rows.get(slot.row)) else { return };
+        self.open_source(table_edit::missing(row, slot.column).start);
+        self.show_selection();
+    }
+
+    /// Does `op` to the caret's table, or gives why it can't.
+    fn operate(&mut self, op: Op) -> Result<(), String> {
+        let e = ops::apply(&self.state(), op, None)?;
+        self.apply(e);
+        self.after_edit();
+        Ok(())
+    }
+
+    /// Selects `cells` of the caret's table; the first of them is the active
+    /// one.
+    pub(super) fn select_cells(&mut self, cells: CellSpan) {
+        self.hold_cells(cells);
+        self.show_selection();
+    }
+
+    /// Selects `cells`, showing it once the page is drawn.
+    fn hold_cells(&mut self, cells: CellSpan) {
+        let st = self.state();
+        let head = st.selection().head;
+        let at = self.text_at(&st, cells.anchor).map_or(head, |t| t.end);
+        self.set_selection(Selection::of_cells(at, cells));
     }
 
     /// The caret at `pos`, in view.
     fn go(&mut self, pos: usize) {
         self.set_selection(Selection::caret(pos));
+        self.show_selection();
+    }
+
+    /// Shows the selection just set, in view.
+    fn show_selection(&mut self) {
         self.render();
         self.apply_selection();
         self.scroll_to_caret();
@@ -263,14 +428,205 @@ impl Editor {
         self.notify_selection();
     }
 
-    /// The text of the next cell its source has, or of the one before.
-    fn next_cell(&self, st: &State, mut slot: Slot, back: bool) -> Option<Span> {
+    /// Selects the rows the selection touches, if it is in a table drawn.
+    pub(super) fn select_rows(&mut self) -> bool {
+        if !self.in_table() {
+            return false;
+        }
+        let st = self.state();
+        if let Some((shape, rect)) = self.shape(&st).zip(self.selected(&st)) {
+            let anchor = Slot { row: rect.rows.start, column: 0 };
+            self.select_cells(CellSpan { anchor, head: Slot { row: rect.rows.end - 1, column: shape.columns - 1 } });
+        }
+        true
+    }
+
+    /// The rectangle of the cells selected, or of the caret's.
+    fn selected(&self, st: &State) -> Option<Rect> {
+        let cells = st.selection().cells.or_else(|| self.cell().map(single))?;
+        Some(self.shape(st)?.rect(cells))
+    }
+
+    /// After the page's own Select All in a table: the cell's text, then all
+    /// the table's cells, then the document. False if it wasn't that.
+    pub(super) fn select_more(&mut self) -> bool {
+        if !self.in_table() || dom_selection() == *self.dom_selection.borrow() || !dom::all_selected(&self.root) {
+            return false;
+        }
+        let st = self.state();
+        let sel = st.selection();
+        let text = self.cell().and_then(|slot| self.text_at(&st, slot)).unwrap_or_default();
+        let Some(shape) = self.shape(&st) else { return false };
+        let (rows, columns) = (shape.rows, shape.columns);
+        if sel.cells.is_none() && !text.is_empty() && sel.range() != text {
+            self.set_selection(Selection::new(text.start, text.end));
+            self.show_selection();
+        } else if self.selected(&st) != Some(Rect { rows: 0..rows, columns: 0..columns }) || sel.cells.is_none() {
+            let head = Slot { row: rows - 1, column: columns - 1 };
+            self.select_cells(CellSpan { anchor: Slot { row: 0, column: 0 }, head });
+        } else {
+            self.set_selection(Selection::new(0, st.text().len()));
+            self.show_selection();
+        }
+        true
+    }
+
+    /// The shape of the caret's table.
+    fn shape<'a>(&self, st: &'a State) -> Option<Shape<'a>> {
+        table_edit::table_at(st, st.selection().head)?.1.grid().map(Shape::of)
+    }
+
+    /// Where the text of the cell `slot` of the caret's table is.
+    fn text_at(&self, st: &State, slot: Slot) -> Option<Span> {
+        let grid = table_edit::table_at(st, st.selection().head)?.1.grid()?;
+        Some(grid.rows.get(slot.row)?.cells.get(slot.column)?.span.clone())
+    }
+
+    // ---- the pointer ----
+
+    /// The cell drawn that `node` is in, and where its table starts.
+    fn cell_under(&self, node: &Node) -> Option<(usize, Slot)> {
+        let (cell, slot) = dom::slot_at(node)?;
+        let table = cell.closest("[data-ts]").ok()??;
+        let (start, _) = self.with_map(|map| map.element_range(&table))?;
+        Some((start, slot))
+    }
+
+    /// A press on `node`: with `shift` it selects the cells from the active
+    /// one to it, and true is returned; else a drag may select from it.
+    pub(super) fn cell_press(&mut self, node: &Node, shift: bool) -> bool {
+        let at = self.cell_under(node);
+        if shift
+            && let Some((table, slot)) = at
+            && self.table_start() == Some(table)
+            && let Some(anchor) = self.cells().map(|c| c.anchor).or(self.cell())
+            && (self.cells().is_some() || anchor != slot)
+        {
+            self.pressed_cell = Some(PressedCell { table, slot: anchor, claimed: false });
+            self.dragging_cells = true;
+            self.hold_cells(CellSpan { anchor, head: slot });
+            self.paint_cells();
+            return true;
+        }
+        let pressed = at.map(|(table, slot)| PressedCell { table, slot, claimed: false });
+        self.pressed_cell = pressed.filter(|_| !shift);
+        if self.cells().is_some() && !shift {
+            // The browser's own selection is of the active cell's text: a
+            // press on that would start dragging it.
+            self.set_selection(Selection::caret(self.state().selection().head));
+            self.apply_selection();
+        }
+        false
+    }
+
+    /// The pointer moved over `node` since a press in a cell: over another
+    /// one, cells are selected; else it is the browser's selection.
+    pub(super) fn cell_drag(&mut self, node: &Node) {
+        let Some(PressedCell { table, slot: anchor, .. }) = self.pressed_cell else { return };
+        match self.cell_under(node) {
+            Some((start, head)) if start == table && head != anchor => {
+                let cells = CellSpan { anchor, head };
+                if self.cells() != Some(cells) {
+                    let caret = self.state().selection().cells.is_none();
+                    if caret && self.table_start() != Some(table) {
+                        self.set_selection(Selection::caret(table));
+                    }
+                    self.dragging_cells = true;
+                    self.hold_cells(cells);
+                    self.paint_cells();
+                }
+            }
+            // The browser's selection comes after this.
+            _ if self.dragging_cells => {
+                self.dragging_cells = false;
+                self.session.set_selection(Selection::caret(self.state().selection().head));
+                self.paint_cells();
+            }
+            _ => {}
+        }
+    }
+
+    /// The button was released at a point of the window; true if that ends
+    /// a drag from a cell to another, or out of its table, all of which is
+    /// selected then with the text up to there.
+    pub(super) fn cell_release(&mut self, x: f64, y: f64) -> bool {
+        let pressed = self.pressed_cell.take();
+        if std::mem::take(&mut self.dragging_cells) {
+            self.show_selection();
+            return true;
+        }
+        let st = self.state();
+        let pressed = pressed.filter(|p| !p.claimed);
+        let Some((pressed, head)) = pressed.zip(self.source_at_point(x, y)) else { return false };
+        let Some((span, _)) = table_edit::table_at(&st, pressed.table) else { return false };
+        if span.start <= head && head <= span.end {
+            return false;
+        }
+        let anchor = if head < span.start { span.end } else { span.start };
+        self.set_selection(Selection::new(anchor, head));
+        self.show_selection();
+        true
+    }
+
+    // ---- what shows ----
+
+    /// Marks the cells selected in the page, whose own selection and caret
+    /// don't show then.
+    pub(super) fn paint_cells(&self) {
+        let cells = self.cells();
+        let _ = self.root.class_list().toggle_with_force("cells", cells.is_some());
+        let each = |el: &Element, selector: &str, f: &dyn Fn(Element)| {
+            if let Ok(found) = el.query_selector_all(selector) {
+                (0..found.length()).filter_map(|i| found.get(i)?.dyn_into().ok()).for_each(f);
+            }
+        };
+        if self.cells_painted.replace(cells.is_some()) {
+            each(&self.root, "[aria-selected]", &|el| {
+                let _ = el.remove_attribute("aria-selected");
+                let _ = el.remove_attribute("data-active");
+            });
+        }
+        let st = self.state();
+        let Some((cells, (rect, table))) = cells.zip(self.selected(&st).zip(self.table_element())) else { return };
+        each(&table, "[data-cell]", &|el| {
+            let Some(slot) = dom::slot_of(&el).filter(|slot| rect.holds(*slot)) else { return };
+            let _ = el.set_attribute("aria-selected", "true");
+            if slot == cells.anchor {
+                let _ = el.set_attribute("data-active", "");
+            }
+        });
+    }
+
+    /// Where the page's selection is while cells are selected: over the
+    /// active one's text, so that an input method replaces it.
+    pub(super) fn active_points(&self) -> Option<((Node, u32), (Node, u32))> {
+        let cell = self.cell_element(self.cells()?.anchor)?;
+        if cell.text_content().is_none_or(|t| t.is_empty()) {
+            let run: Node = cell.query_selector("[data-o]").ok()??.into();
+            return Some(((run.clone(), 0), (run, 0)));
+        }
+        let cell: Node = cell.into();
+        let end = cell.child_nodes().length();
+        Some(((cell.clone(), 0), (cell, end)))
+    }
+
+    /// Brings the cell the selection is in, or goes to, into view across a
+    /// table wider than the page; where it is, if cells are selected.
+    pub(super) fn show_cell(&self) -> Option<web_sys::DomRect> {
+        let cells = self.cells();
+        let cell = self.cell_element(cells.map(|c| c.head).or(self.cell())?)?;
+        dom::scroll_across(&cell);
+        cells.map(|_| cell.get_bounding_client_rect())
+    }
+
+    /// The next cell the source has, or the one before.
+    fn next_cell(&self, st: &State, mut slot: Slot, back: bool) -> Option<Slot> {
         let grid = table_edit::table_at(st, st.selection().head)?.1.grid()?;
         let shape = Shape::of(grid);
         loop {
             slot = shape.tab(slot, back)?;
             if table_edit::written(&grid.rows[slot.row], slot.column) {
-                return Some(grid.rows[slot.row].cells[slot.column].span.clone());
+                return Some(slot);
             }
         }
     }
@@ -305,22 +661,23 @@ impl Editor {
         let at = dom::place_in_cell(&cell, x, down);
         let at = at.and_then(|(node, offset)| self.with_map(|map| map.to_source(&node, offset)));
         let st = self.state();
-        let end = || {
-            let grid = table_edit::table_at(&st, st.selection().head)?.1.grid()?;
-            Some(grid.rows[slot.row].cells[slot.column].span.end)
-        };
-        if let Some(pos) = at.or_else(end) {
+        if let Some(pos) = at.or_else(|| Some(self.text_at(&st, slot)?.end)) {
             self.go(self.placed(pos));
         }
     }
 
-    /// The element of the cell `slot` of the caret's table.
-    fn cell_element(&self, slot: Slot) -> Option<Element> {
+    /// The element of the caret's table, drawn.
+    fn table_element(&self) -> Option<Element> {
         let start = self.table_start()?;
         let i = self.view.partition_point(|b| b.span.start <= start).checked_sub(1)?;
         let (block, base) = (self.elems.get(i)?, self.view[i].span.start);
-        let Slot { row, column } = slot;
-        block.query_selector(&format!("[data-ts='{}'] [data-cell='{row},{column}']", start - base)).ok()?
+        block.query_selector(&format!("[data-ts='{}']", start - base)).ok()?
+    }
+
+    /// The element of the cell `slot` of the caret's table.
+    fn cell_element(&self, slot: Slot) -> Option<Element> {
+        let Slot { row, column } = self.shape(&self.state())?.own(slot);
+        self.table_element()?.query_selector(&format!("[data-cell='{row},{column}']")).ok()?
     }
 
     /// The caret out of its table, after it or before.

@@ -735,6 +735,19 @@ code.i {
 .w.table.cells :is(td, th) {
   min-width: 2em;
 }
+/* Cells selected: the page's own selection is the active one's text. */
+.editor.cells {
+  caret-color: transparent;
+}
+.editor.cells ::selection {
+  background: transparent;
+}
+.w.table [aria-selected="true"] {
+  background: color-mix(in srgb, var(--sel) 55%, transparent);
+}
+.w.table [data-active] {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
 /* The spaces after a cell's text, with the caret after them. */
 .w.table .sp {
   white-space: pre-wrap;

@@ -9,6 +9,8 @@
 
 use std::ops::Range;
 
+use rinee_core::session::Slot;
+
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -58,15 +60,24 @@ export function point_in_cell(cell, x, top) {
   const p = caret_at_point(Math.min(Math.max(x, box.left + 1), box.right - 1), y);
   return p && cell.contains(p[0]) ? p : null;
 }
-export function scroll_across() {
+export function all_selected(root) {
   const s = getSelection();
-  const n = s.focusNode;
-  const el = n && (n.nodeType === 1 ? n : n.parentElement);
-  const cell = el && el.closest('[data-cell]');
-  const box = cell && cell.closest('.scroll');
+  if (!s.rangeCount || s.isCollapsed) return false;
+  const all = s.getRangeAt(0);
+  const rest = document.createRange();
+  rest.selectNodeContents(root);
+  rest.setEnd(all.startContainer, all.startOffset);
+  if (rest.toString().trim()) return false;
+  rest.selectNodeContents(root);
+  rest.setStart(all.endContainer, all.endOffset);
+  return !rest.toString().trim();
+}
+export function scroll_across(cell) {
+  const box = cell.closest('.scroll');
   if (!box) return;
+  const s = getSelection();
   const r = document.createRange();
-  r.setStart(n, s.focusOffset);
+  if (cell.contains(s.focusNode)) r.setStart(s.focusNode, s.focusOffset);
   const v = box.getBoundingClientRect();
   // All of the cell, if there is room for it.
   let c = cell.getBoundingClientRect();
@@ -97,8 +108,11 @@ extern "C" {
     /// The DOM position in `cell` at `x` of its first line, or its last
     /// unless `top`, as `[node, offset]`, or null.
     fn point_in_cell(cell: &Element, x: f64, top: bool) -> JsValue;
-    /// Scrolls a table wider than the page to the caret in it.
-    pub fn scroll_across();
+    /// Whether the page's selection leaves out no text of `root`.
+    pub fn all_selected(root: &Element) -> bool;
+    /// Scrolls a table wider than the page to its `cell`; to the caret in
+    /// it, if there is no room for all of it.
+    pub fn scroll_across(cell: &Element);
     /// Reads a file as a `data:` URL (a promise of a string).
     fn read_data_url(file: &web_sys::File) -> js_sys::Promise;
     /// Focuses `el` without scrolling to it.
@@ -127,6 +141,21 @@ pub fn cell_line_step(down: bool) -> Step {
 /// `top`; `None` if it isn't in view, or is empty.
 pub fn place_in_cell(cell: &Element, x: f64, top: bool) -> Option<(Node, u32)> {
     position(point_in_cell(cell, x, top))
+}
+
+/// The table's cell `node` is in, and its place.
+pub fn slot_at(node: &Node) -> Option<(Element, Slot)> {
+    let el = if let Some(e) = node.dyn_ref::<Element>() { e.clone() } else { node.parent_element()? };
+    let cell = el.closest("[data-cell]").ok()??;
+    let slot = slot_of(&cell)?;
+    Some((cell, slot))
+}
+
+/// The place of the cell drawn as `el`.
+pub fn slot_of(el: &Element) -> Option<Slot> {
+    let place = el.get_attribute("data-cell")?;
+    let (row, column) = place.split_once(',')?;
+    Some(Slot { row: row.parse().ok()?, column: column.parse().ok()? })
 }
 
 fn position(v: JsValue) -> Option<(Node, u32)> {
@@ -186,7 +215,7 @@ impl Map<'_> {
     }
 
     /// The source range a run or widget element stands for.
-    fn element_range(&self, el: &Element) -> Option<(usize, usize)> {
+    pub fn element_range(&self, el: &Element) -> Option<(usize, usize)> {
         let base = self.block_base(el)?;
         if let Some(o) = attr_usize(el, "data-o") {
             return Some((base + o, base + o + run_text(el).len()));

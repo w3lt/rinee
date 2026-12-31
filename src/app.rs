@@ -2668,6 +2668,13 @@ pub mod testing {
         editor().map(|e| e.borrow().selection_range()).map_or_else(Vec::new, |(a, h)| vec![a as u32, h as u32])
     }
 
+    pub fn cells() -> Vec<u32> {
+        let cells = editor().and_then(|e| e.borrow().state().selection().cells);
+        cells.map_or_else(Vec::new, |c| {
+            [c.anchor.row, c.anchor.column, c.head.row, c.head.column].map(|n| n as u32).to_vec()
+        })
+    }
+
     pub fn select(anchor: u32, head: u32) {
         if let Some(e) = editor() {
             e.borrow_mut().select(anchor as usize, head as usize);
