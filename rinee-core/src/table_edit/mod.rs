@@ -189,6 +189,28 @@ impl<'a> Shape<'a> {
         starts.iter().zip(ends).map(|(&start, end)| start..end).collect()
     }
 
+    /// All that moves when the rows or columns `touched` do, tearing no
+    /// merged cell, and where it can go: before each of these, or after the
+    /// last. Rows stay on their side of the header's end; both together go
+    /// nowhere.
+    pub fn places(&self, axis: Axis, touched: &Range<usize>) -> (Range<usize>, Vec<usize>) {
+        let blocks = self.blocks(axis);
+        let mut run = touched.clone();
+        for b in blocks.iter().filter(|b| b.start < touched.end && touched.start < b.end) {
+            run = run.start.min(b.start)..run.end.max(b.end);
+        }
+        let headers = if axis == Axis::Rows { self.headers } else { 0 };
+        let borders = blocks.iter().map(|b| b.start).chain(blocks.last().map(|b| b.end));
+        let places = if run.start >= headers {
+            borders.filter(|to| *to >= headers).collect()
+        } else if run.end <= headers {
+            borders.filter(|to| *to <= headers).collect()
+        } else {
+            Vec::new()
+        };
+        (run, places)
+    }
+
     /// `cells` with the corners past its last row or column on it.
     pub fn clamp(&self, cells: CellSpan) -> CellSpan {
         let clamp = |s: Slot| Slot { row: s.row.min(self.rows - 1), column: s.column.min(self.columns - 1) };

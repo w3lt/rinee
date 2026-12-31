@@ -70,7 +70,7 @@ impl Editor {
         }
     }
 
-    fn table_start(&self) -> Option<usize> {
+    pub(super) fn table_start(&self) -> Option<usize> {
         let st = self.state();
         table_edit::table_at(&st, st.selection().head).map(|(span, _)| span.start)
     }
@@ -109,7 +109,7 @@ impl Editor {
         self.say(done.map_or_else(|why| why, |()| op.done()));
     }
 
-    fn say(&self, text: &str) {
+    pub(super) fn say(&self, text: &str) {
         if let Some(f) = &self.on_message {
             f(text.to_owned());
         }
@@ -127,14 +127,26 @@ impl Editor {
         }
         let st = self.state();
         let (shape, rect) = self.shape(&st).zip(self.selected(&st)).ok_or(NOT_DRAWN)?;
-        let (rows, columns) = match axis {
-            Some(Axis::Rows) => (rect.rows, 0..shape.columns),
-            Some(Axis::Columns) => (0..shape.rows, rect.columns),
-            None => (0..shape.rows, 0..shape.columns),
+        let (axis, run) = match axis {
+            Some(Axis::Rows) => (Axis::Rows, rect.rows),
+            Some(Axis::Columns) => (Axis::Columns, rect.columns),
+            None => (Axis::Rows, 0..shape.rows),
         };
-        let anchor = Slot { row: rows.start, column: columns.start };
-        self.select_cells(CellSpan { anchor, head: Slot { row: rows.end - 1, column: columns.end - 1 } });
+        self.select_run(axis, run.start, run.end - 1);
         Ok(())
+    }
+
+    /// Selects the rows or columns of the caret's table from `anchor` to
+    /// `head`.
+    pub(super) fn select_run(&mut self, axis: Axis, anchor: usize, head: usize) {
+        let st = self.state();
+        let Some(shape) = self.shape(&st) else { return };
+        let slot = |at: usize, across: usize| match axis {
+            Axis::Rows => Slot { row: at, column: across },
+            Axis::Columns => Slot { row: across, column: at },
+        };
+        let across = if axis == Axis::Rows { shape.columns } else { shape.rows };
+        self.select_cells(CellSpan { anchor: slot(anchor, 0), head: slot(head, across - 1) });
     }
 
     /// The actions a right click at a point of the window shows, and whether
@@ -163,6 +175,12 @@ impl Editor {
         if !here || at.is_some_and(|slot| self.selected(&self.state()).is_none_or(|rect| !rect.holds(slot))) {
             self.go_to_cell(table, at, self.source_at_point(x, y));
         }
+        self.table_items()
+    }
+
+    /// The table menu's actions, and whether each applies to what is
+    /// selected.
+    pub(super) fn table_items(&self) -> Vec<(&'static str, bool)> {
         let st = self.state();
         let applies = |id| ops::action(id).is_none_or(|op| ops::apply(&st, op, None).is_ok());
         ops::ACTIONS.iter().map(|(id, _)| (*id, applies(id))).collect()
@@ -209,7 +227,7 @@ impl Editor {
     }
 
     /// Shows the source of the caret's table, or draws it again.
-    fn toggle_source(&mut self) -> Result<(), &'static str> {
+    pub(super) fn toggle_source(&mut self) -> Result<(), &'static str> {
         let st = self.state();
         let sel = st.selection();
         let start = self.table_start().ok_or(table_edit::ops::NO_TABLE)?;
@@ -570,8 +588,10 @@ impl Editor {
     fn hold_cells(&mut self, cells: CellSpan) {
         let st = self.state();
         let head = st.selection().head;
-        let at = self.text_at(&st, cells.anchor).map_or(head, |t| t.end);
-        self.set_selection(Selection::of_cells(at, cells));
+        // Of a merged cell, the first has the text.
+        let anchor = self.shape(&st).map_or(cells.anchor, |shape| shape.own(shape.clamp(cells).anchor));
+        let at = self.text_at(&st, anchor).map_or(head, |t| t.end);
+        self.set_selection(Selection::of_cells(at, CellSpan { anchor, ..cells }));
     }
 
     /// The caret at `pos`, in view.
@@ -595,7 +615,7 @@ impl Editor {
     }
 
     /// The rectangle of the cells selected, or of the caret's.
-    fn selected(&self, st: &State) -> Option<Rect> {
+    pub(super) fn selected(&self, st: &State) -> Option<Rect> {
         let cells = st.selection().cells.or_else(|| self.cell().map(single))?;
         Some(self.shape(st)?.rect(cells))
     }
@@ -625,8 +645,13 @@ impl Editor {
     }
 
     /// The shape of the caret's table.
-    fn shape<'a>(&self, st: &'a State) -> Option<Shape<'a>> {
-        table_edit::table_at(st, st.selection().head)?.1.grid().map(Shape::of)
+    pub(super) fn shape<'a>(&self, st: &'a State) -> Option<Shape<'a>> {
+        self.shape_at(st, st.selection().head)
+    }
+
+    /// The shape of the table whose source `pos` is in.
+    pub(super) fn shape_at<'a>(&self, st: &'a State, pos: usize) -> Option<Shape<'a>> {
+        table_edit::table_at(st, pos)?.1.grid().map(Shape::of)
     }
 
     /// Where the text of the cell `slot` of the caret's table is.
@@ -735,16 +760,29 @@ impl Editor {
         };
         if self.cells_painted.replace(cells.is_some()) {
             each(&self.root, "[aria-selected]", &|el| {
-                let _ = el.remove_attribute("aria-selected");
-                let _ = el.remove_attribute("data-active");
+                for name in ["aria-selected", "data-edge", "data-active"] {
+                    let _ = el.remove_attribute(name);
+                }
             });
         }
         let st = self.state();
-        let Some((cells, (rect, table))) = cells.zip(self.selected(&st).zip(self.table_element())) else { return };
+        let Some((cells, table)) = cells.zip(self.table_element()) else { return };
+        let Some(shape) = self.shape(&st) else { return };
+        let rect = shape.rect(cells);
         each(&table, "[data-cell]", &|el| {
             let Some(slot) = dom::slot_of(&el).filter(|slot| rect.holds(*slot)) else { return };
             let _ = el.set_attribute("aria-selected", "true");
-            if slot == cells.anchor {
+            // Which of its sides the outline round them all is on.
+            let cell = shape.extent(slot);
+            let sides = [
+                ("top", cell.rows.start == rect.rows.start),
+                ("bottom", cell.rows.end == rect.rows.end),
+                ("left", cell.columns.start == rect.columns.start),
+                ("right", cell.columns.end == rect.columns.end),
+            ];
+            let sides: Vec<&str> = sides.into_iter().filter_map(|(side, on)| on.then_some(side)).collect();
+            let _ = el.set_attribute("data-edge", &sides.join(" "));
+            if slot == cells.anchor && cell != rect {
                 let _ = el.set_attribute("data-active", "");
             }
         });
@@ -821,7 +859,11 @@ impl Editor {
 
     /// The element of the caret's table, drawn.
     fn table_element(&self) -> Option<Element> {
-        let start = self.table_start()?;
+        self.drawn_at(self.table_start()?)
+    }
+
+    /// The element of the table starting at `start`, if it is drawn.
+    pub(super) fn drawn_at(&self, start: usize) -> Option<Element> {
         let i = self.view.partition_point(|b| b.span.start <= start).checked_sub(1)?;
         let (block, base) = (self.elems.get(i)?, self.view[i].span.start);
         block.query_selector(&format!("[data-ts='{}']", start - base)).ok()?

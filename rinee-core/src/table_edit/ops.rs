@@ -258,7 +258,7 @@ fn in_rows(st: &State, span: &Span, table: &Table, grid: &Grid, op: Op) -> Resul
         Op::DeleteColumns if rect.columns == (0..grid.columns) => return Err(LAST_COLUMN),
         Op::DeleteColumns => drop(new.columns.drain(rect.columns.clone())),
         Op::MoveRows { .. } | Op::PlaceRows { .. } => {
-            if let Some((a, b)) = swapped(&shape.blocks(Axis::Rows), grid.headers, &rect.rows, op)? {
+            if let Some((a, b)) = swapped(&shape, Axis::Rows, &rect.rows, op)? {
                 let lines = |r: &Range<usize>| grid.rows[r.start].span.start..grid.rows[r.end - 1].span.end;
                 edits.push(Replace { range: lines(&a), text: st.text()[lines(&b)].to_owned() });
                 edits.push(Replace { range: lines(&b), text: st.text()[lines(&a)].to_owned() });
@@ -266,7 +266,7 @@ fn in_rows(st: &State, span: &Span, table: &Table, grid: &Grid, op: Op) -> Resul
             }
         }
         Op::MoveColumns { .. } | Op::PlaceColumns { .. } => {
-            if let Some((a, b)) = swapped(&shape.blocks(Axis::Columns), 0, &rect.columns, op)? {
+            if let Some((a, b)) = swapped(&shape, Axis::Columns, &rect.columns, op)? {
                 new.columns = after_swap(grid.columns, &a, &b);
             }
         }
@@ -525,32 +525,16 @@ fn edited(st: &State, mut edits: Vec<Replace>, after: Selection) -> Result<Edit,
 type Runs = (Range<usize>, Range<usize>);
 
 /// The two runs side by side that trade places as `op`, which moves, moves
-/// the `blocks` that `touched` touches; `None` if they are there already.
-/// The first `headers` stay before the others.
-fn swapped(
-    blocks: &[Range<usize>],
-    headers: usize,
-    touched: &Range<usize>,
-    op: Op,
-) -> Result<Option<Runs>, &'static str> {
-    let mut run = touched.clone();
-    for b in blocks.iter().filter(|b| b.start < touched.end && touched.start < b.end) {
-        run = run.start.min(b.start)..run.end.max(b.end);
-    }
-    let together = |r: &Range<usize>| r.start >= headers || r.end <= headers;
+/// the rows or columns `touched`; `None` if they are there already.
+fn swapped(shape: &Shape, axis: Axis, touched: &Range<usize>, op: Op) -> Result<Option<Runs>, &'static str> {
+    let (run, places) = shape.places(axis, touched);
     let to = match op {
-        Op::MoveRows { down: true } | Op::MoveColumns { right: true } => {
-            blocks.iter().find(|b| b.start == run.end).ok_or(EDGE)?.end
-        }
-        Op::MoveRows { .. } | Op::MoveColumns { .. } => blocks.iter().find(|b| b.end == run.start).ok_or(EDGE)?.start,
-        Op::PlaceRows { before } | Op::PlaceColumns { before } => before,
-        _ => return Err(EDGE),
+        Op::MoveRows { down: true } | Op::MoveColumns { right: true } => places.iter().find(|to| **to > run.end),
+        Op::MoveRows { .. } | Op::MoveColumns { .. } => places.iter().rfind(|to| **to < run.start),
+        Op::PlaceRows { before } | Op::PlaceColumns { before } => places.iter().find(|to| **to == before),
+        _ => None,
     };
-    let border = blocks.iter().any(|b| b.start == to || b.end == to);
-    let all = run.start.min(to)..run.end.max(to);
-    if !border || !together(&all) {
-        return Err(EDGE);
-    }
+    let to = *to.ok_or(EDGE)?;
     Ok(if to > run.end {
         Some((run.clone(), run.end..to))
     } else if to < run.start {
@@ -688,8 +672,10 @@ fn in_file(
         }
         order.drain(touched);
     } else {
-        let blocks: Vec<Range<usize>> = (0..count).map(|c| c..c + 1).collect();
-        let Some((a, b)) = swapped(&blocks, 0, &touched, op)? else { return edited(st, Vec::new(), sel) };
+        let shape = Shape::of_file(1, count);
+        let Some((a, b)) = swapped(&shape, Axis::Columns, &touched, op)? else {
+            return edited(st, Vec::new(), sel);
+        };
         order = after_swap(count, &a, &b);
     }
     let mut seen = std::collections::HashSet::new();
@@ -946,6 +932,19 @@ mod tests {
         assert_eq!(why(&t("@header(a‸; b)"), LEFT), EDGE);
         assert_eq!(why(&t("@header(a; b‸)"), RIGHT), EDGE);
         assert_eq!(op(&t("@header(a)\n@header(b‸)"), UP), t("@header(b‸)\n@header(a)"));
+    }
+
+    #[test]
+    fn a_dragged_run_is_told_where_it_can_go() {
+        let st =
+            session(&table("@header(a‸; b; <)\n@row(1; 2; 3)\n@row(4; 5; 6)\n@row(^; 7; 8)\n@row(9; 0; 0)")).state();
+        let shape = Shape::of(grid(&st));
+        assert_eq!(shape.places(Axis::Rows, &(1..2)), (1..2, vec![1, 2, 4, 5]));
+        assert_eq!(shape.places(Axis::Rows, &(3..4)), (2..4, vec![1, 2, 4, 5]));
+        assert_eq!(shape.places(Axis::Rows, &(0..1)), (0..1, vec![0, 1]));
+        // The header doesn't go with rows.
+        assert_eq!(shape.places(Axis::Rows, &(0..2)), (0..2, vec![]));
+        assert_eq!(shape.places(Axis::Columns, &(2..3)), (1..3, vec![0, 1, 3]));
     }
 
     #[test]

@@ -22,7 +22,7 @@ thread_local! {
     static EDITOR: RefCell<Option<Handle>> = const { RefCell::new(None) };
 }
 
-fn editor() -> Option<Handle> {
+pub fn editor() -> Option<Handle> {
     EDITOR.with(|e| e.borrow().clone())
 }
 
@@ -485,12 +485,19 @@ fn editor_menu(ev: web_sys::MouseEvent) {
         return;
     }
     ev.prevent_default();
+    let (x, y) = (ev.client_x().into(), ev.client_y().into());
+    show_editor_menu(editor().map(|ed| ed.borrow_mut().table_menu(x, y)).unwrap_or_default());
+}
+
+/// Shows that menu with a `table`'s actions, and whether each applies.
+pub fn show_editor_menu(table: Vec<(&'static str, bool)>) {
+    if !tauri::available() {
+        return;
+    }
     #[derive(Serialize)]
     struct Args {
         table: Vec<(&'static str, bool)>,
     }
-    let (x, y) = (ev.client_x().into(), ev.client_y().into());
-    let table = editor().map(|ed| ed.borrow_mut().table_menu(x, y)).unwrap_or_default();
     spawn_local(async move {
         let _: Result<(), String> = tauri::invoke("editor_menu", &Args { table }).await;
     });
@@ -2223,6 +2230,7 @@ pub fn App() -> impl IntoView {
                 </Show>
                 <div class="scroller" on:contextmenu=editor_menu>
                     <div class="editor" node_ref=surface></div>
+                    <crate::table_controls::TableControls/>
                 </div>
                 <Show when=move || ui.sources_open.get()>
                     {edge(sources_width, SOURCES_WIDTH_KEY, "Sources width")}

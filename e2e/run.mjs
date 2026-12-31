@@ -556,10 +556,12 @@ try {
   const refDoc = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n@table(caption=\"Speed\") {#tbl-speed}\n@header(a)\n@end(table)\n\n@math() {#eq-t}\nx\n@end(math)\n\nSee ";
   await test("typing @ref( suggests labels, Enter takes one", refDoc + "‸", async () => {
     await type("@ref(t");
-    await sleep(80);
-    // Just below the caret, even though the table above was re-laid out.
-    const gap = await evaluate("document.querySelector('.completion').getBoundingClientRect().top - getSelection().getRangeAt(0).getBoundingClientRect().bottom");
-    if (Math.abs(gap - 4) > 1) throw new Error(`popup is ${gap}px below the caret`);
+    // Just below the caret, even though the table above was re-laid out, once
+    // a frame is drawn: those just after the browser starts come late.
+    const below = "document.querySelector('.completion')?.getBoundingClientRect().top - getSelection().getRangeAt(0).getBoundingClientRect().bottom";
+    let gap;
+    for (let i = 0; i < 50 && !(Math.abs((gap = await evaluate(below)) - 4) <= 1); i++) await sleep(20);
+    if (!(Math.abs(gap - 4) <= 1)) throw new Error(`popup is ${gap}px below the caret`);
     await expectEq(
       "[...document.querySelectorAll('.completion li')].map(li => [...li.children].map(c => c.textContent).join(' ')).join(' / ')",
       "tbl-speed Table 1 / sec-intro Section 1 / eq-t Equation 1",
@@ -1262,8 +1264,8 @@ try {
   };
   // A press (`mousePressed`) or release (`mouseReleased`) at the viewport
   // point `[x, y]`.
-  const mouseAt = (type, [x, y], { clickCount = 1, modifiers = 0 } = {}) =>
-    send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount, modifiers });
+  const mouseAt = (type, [x, y], { clickCount = 1, modifiers = 0, button = "left", buttons = type === "mousePressed" ? 1 : 0 } = {}) =>
+    send("Input.dispatchMouseEvent", { type, x, y, button, buttons, clickCount, modifiers });
   // A real press and release at the point `pointIn` gives; returns it.
   const clickIn = async (sel, { i, at, modifiers = 0, clickCount = 1 } = {}) => {
     const p = await pointIn(sel, { i, at });
@@ -2267,6 +2269,167 @@ try {
     same(await menuAt(await pointIn(".editor .b:last-child", { at: (r) => [r.left + 6, r.top + r.height / 2] })), null);
     await press("End");
   }, M(nine) + "‸");
+
+  console.log("the controls over a table");
+  const button = (label) => `.table-controls button[aria-label="${label}"]`;
+  const showing = `[...document.querySelectorAll(".table-controls button")].filter(b => b.offsetWidth).map(b => b.ariaLabel).join()`;
+  const shows = async (...labels) => {
+    await waitFor(`${showing} === ${literal(labels.join())}`);
+    await expectEq(showing, labels.join());
+  };
+  const mid = (selector) => pointIn(selector, { at: (r) => [r.left + r.width / 2, r.top + r.height / 2] });
+  const hover = async (point) => {
+    await mouseAt("mouseMoved", point, { button: "none", buttons: 0 });
+    await sleep(50);
+  };
+  const clickOn = async (label, modifiers = {}) => {
+    await waitFor(`document.querySelector(${literal(button(label))})?.offsetWidth`);
+    await clickIn(button(label), { at: (r) => [r.left + r.width / 2, r.top + r.height / 2], ...modifiers });
+    await sleep(50);
+  };
+  const all = (row, column) => [`Select row ${row}`, `Select column ${column}`, "Add a row", "Add a column", "Edit Source"];
+  // The rows moved with the pointer: from a handle to a point, not released.
+  const lift = async (label, to) => {
+    await waitFor(`document.querySelector(${literal(button(label))})?.offsetWidth`);
+    const from = await mid(button(label));
+    await mouseAt("mousePressed", from);
+    await mouseAt("mouseMoved", [from[0] + 6, from[1] + 6], { buttons: 1 });
+    await mouseAt("mouseMoved", to, { buttons: 1 });
+    await sleep(50);
+    return to;
+  };
+  const edgeOf = (slot, where) => pointIn(`.w.table [data-cell="${slot}"]`, { at: where });
+  const top = (r) => [r.left + 5, r.top + 2];
+  const bottom = (r) => [r.left + 5, r.bottom - 2];
+  await test("the controls are the pointer's cell's, else the caret's", M(nine.replace("1;", "1‸;")), async () => {
+    await hover(await mid(".editor .b:last-child"));
+    await shows(...all(2, 1));
+    await hover(await cellAt("2,2"));
+    await shows(...all(3, 3));
+    await hover(await mid(".editor .b:last-child"));
+    await shows(...all(2, 1));
+  }, M(nine.replace("1;", "1‸;")));
+  await test("no controls show off a table", M(nine) + "‸", async () => {
+    await hover(await cellAt("1,0"));
+    await shows(...all(2, 1));
+    await hover(await mid(".editor .b:last-child"));
+    await shows();
+  }, M(nine) + "‸");
+  await test("the controls stay as the pointer goes to one, and along them", M(nine) + "‸", async () => {
+    await hover(await cellAt("1,0"));
+    await hover(await mid(button("Select row 2")));
+    await expectEq(`${showing}.includes("Select row 2")`, true);
+    const [x] = await mid(button("Select row 2"));
+    await hover([x, (await cellAt("2,0"))[1]]);
+    await expectEq(`${showing}.includes("Select row 3")`, true);
+  }, M(nine) + "‸");
+  await test("no controls over a table open as source", M(nine.replace("1;", "1‸;")), async () => {
+    await menu("table:source");
+    await hover(await mid(".editor .b:last-child"));
+    await shows();
+  }, M(nine.replace("1;", "1‸;")));
+  await test("the controls take no room", "Top‸\n\n" + M(nine).replace("\n\nEnd", ""), async () => {
+    const height = `document.querySelector(".scroller").scrollHeight + "/" + document.querySelector(".w.table").getBoundingClientRect().top`;
+    await hover(await mid(".editor .b:first-child"));
+    const before = await evaluate(height);
+    await hover(await cellAt("2,2"));
+    await shows(...all(3, 3));
+    await expectEq(height, before);
+  }, "Top‸\n\n" + M(nine).replace("\n\nEnd", ""));
+  await test("a row's handle selects it, ⇧ up to another", M(nine) + "‸", async () => {
+    await hover(await cellAt("1,0"));
+    await clickOn("Select row 2");
+    await cellsAre("1,0,1,2");
+    await hover(await cellAt("2,0"));
+    await clickOn("Select row 3", { modifiers: 8 });
+    await cellsAre("1,0,2,2");
+    await expectEq("document.activeElement.className.includes('editor')", true);
+    await press("Enter");
+  }, M(nine.replace("1;", "1‸;")));
+  await test("a column's handle selects it, ⇧ up to another", M(nine.replace("1;", "1‸;")), async () => {
+    await clickOn("Select column 1");
+    await cellsAre("0,0,2,0");
+    await hover(await cellAt("1,1"));
+    await clickOn("Select column 2", { modifiers: 8 });
+    await cellsAre("0,0,2,1");
+    await press("Escape");
+  }, M(nine).replace("\n\nEnd", "\n‸\nEnd"));
+  await test("+ adds a last row, the caret in it", M(nine.replace("1;", "1‸;")), () => clickOn("Add a row"), M(nine + "\n@row(‸; ; )"));
+  await test("+ adds a last column", T("a; b", "1‸; 2"), () => clickOn("Add a column"), T("a; b; ", "1‸; 2; "));
+  await test("the pointer's table is acted on, not the caret's", T("a", "x‸", "\n\n") + T("b", "y"), async () => {
+    await hover(await evaluate(`(r => [r.left + 9, r.top + 9])(document.querySelectorAll(".w.table td")[1].getBoundingClientRect())`));
+    await clickOn("Add a row");
+  }, T("a", "x", "\n\n") + T("b", "y)\n@row(‸"));
+  await test("Edit Source over a table opens it", T("a; b", "1; 2") + "‸", async () => {
+    await hover(await cellAt("1,1"));
+    await clickOn("Edit Source");
+    await sourceShows(true);
+    await press("Home");
+  }, T("a; b", "1; 2").replace("@header", "‸@header"));
+  const merged = "@header(a; b)\n@row(1; 2)\n@row(3; 4)\n@row(^; 5)";
+  const drawn = (rows) => `@table()\n${rows}\n@end(table)\n\nEnd`;
+  await test("a row dragged takes those merged with it, past a line that shows where", drawn(merged) + "‸", async () => {
+    await hover(await cellAt("2,1"));
+    const to = await lift("Select row 3", await edgeOf("1,1", top));
+    await cellsAre("2,0,3,1");
+    const gap = await evaluate(`Math.abs(document.querySelector(".table-drop").getBoundingClientRect().top - document.querySelector('.w.table [data-cell="1,0"]').getBoundingClientRect().top)`);
+    if (gap > 3) throw new Error(`the line is ${gap}px off`);
+    await mouseAt("mouseReleased", to);
+    await expectEq("document.querySelector('.table-drop')?.offsetWidth ?? 0", 0);
+    await cellsAre("1,0,2,1");
+    await press("Enter");
+  }, drawn("@header(a; b)\n@row(3‸; 4)\n@row(^; 5)\n@row(1; 2)"));
+  await test("a row dragged is put back in one undo step", drawn(merged) + "‸", async () => {
+    await hover(await cellAt("1,1"));
+    await mouseAt("mouseReleased", await lift("Select row 2", await edgeOf("3,1", bottom)));
+    await expectEq("wasmBindings.rinee_text().endsWith('@row(^; 5)\\n@row(1; 2)\\n@end(table)\\n\\nEnd')", true);
+    await menu("undo");
+    await press("Escape");
+  }, drawn(merged).replace("\n\nEnd", "\n‸\nEnd"));
+  await test("a row isn't dropped inside merged rows, nor over the header", drawn(merged) + "‸", async () => {
+    await hover(await cellAt("1,1"));
+    await mouseAt("mouseReleased", await lift("Select row 2", await edgeOf("0,1", top)));
+    await press("Escape");
+  }, drawn(merged).replace("\n\nEnd", "\n‸\nEnd"));
+  await test("a column dragged goes where the line is, its alignment too", T("a; b; c", "1; 2; 3").replace("()", "(align=[left, right, center])") + "‸", async () => {
+    await hover(await cellAt("1,0"));
+    await mouseAt("mouseReleased", await lift("Select column 1", await edgeOf("1,2", (r) => [r.right - 3, r.top + 5])));
+    await press("Escape");
+  }, T("b; c; a", "2; 3; 1").replace("()", "(align=[right, center, left])").replace("\n\nEnd", "\n‸\nEnd"));
+  await test("Esc cancels a drag", drawn(merged) + "‸", async () => {
+    await hover(await cellAt("1,1"));
+    const to = await lift("Select row 2", await edgeOf("3,1", bottom));
+    await press("Escape");
+    await expectEq("document.querySelector('.table-drop')?.offsetWidth ?? 0", 0);
+    await mouseAt("mouseReleased", to);
+    await cellsAre("1,0,1,1");
+    await press("Escape");
+  }, drawn(merged).replace("\n\nEnd", "\n‸\nEnd"));
+  await test("a drag let go away from the table changes nothing", drawn(merged) + "‸", async () => {
+    await hover(await cellAt("1,1"));
+    await mouseAt("mouseReleased", await lift("Select row 2", [5, 600]));
+    await press("Escape");
+  }, drawn(merged).replace("\n\nEnd", "\n‸\nEnd"));
+  await test("a right click on a handle lists the table's actions for it", drawn(merged) + "‸", async () => {
+    await hover(await cellAt("1,1"));
+    same((await menuAt(await mid(button("Select row 2")))).includes("delete_rows"), true);
+    await cellsAre("1,0,1,1");
+    await menu("table:delete_rows");
+    await press("Escape");
+  }, drawn("@header(a; b)\n@row(3‸; 4)\n@row(^; 5)"));
+  await test("a column's handle is cut to what shows of a wide table", T(Array(30).fill("a long name").join("; "), Array(30).fill("x").join("; ")) + "‸", async () => {
+    await hover(await cellAt("1,0"));
+    await evaluate(`document.querySelector(".w.table .scroll").scrollLeft = 20`);
+    await sleep(80);
+    await expectEq(`(h => h.left >= document.querySelector(".w.table .scroll").getBoundingClientRect().left - 1)(document.querySelector('${button("Select column 1")}')?.getBoundingClientRect() ?? { left: 0 })`, true);
+  }, T(Array(30).fill("a long name").join("; "), Array(30).fill("x").join("; ")) + "‸");
+  await test("the selected cells have one outline round them", M(nine.replace("1;", "1‸;")), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    await key("ArrowDown", { shift: true });
+    await expectEq(`[...document.querySelectorAll("[aria-selected=true]")].map(c => c.dataset.edge).join("|")`, "top left|top right|bottom left|bottom right");
+    await press("Enter");
+  }, M(nine.replace("1;", "1‸;")));
 
   console.log("task boxes");
   const boxes = "document.querySelectorAll('.w.lm.task').length";

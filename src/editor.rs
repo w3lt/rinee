@@ -37,6 +37,7 @@ use web_sys::{
 use crate::{dom, tauri};
 
 mod cells;
+pub mod controls;
 
 /// What the status bar shows.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -296,6 +297,7 @@ pub struct Editor {
     /// Receives image files pasted into the document.
     on_image_paste: Option<Rc<dyn Fn(Vec<web_sys::File>)>>,
     on_message: Option<Rc<dyn Fn(String)>>,
+    on_drawn: Option<Rc<dyn Fn()>>,
     me: Weak<RefCell<Editor>>,
 }
 
@@ -356,6 +358,7 @@ impl Editor {
                 search: None,
                 on_image_paste: None,
                 on_message: None,
+                on_drawn: None,
                 me: me.clone(),
             })
         });
@@ -1195,6 +1198,7 @@ impl Editor {
         self.read_data();
         self.paint_search();
         self.paint_cells();
+        self.drawn();
         changed
     }
 
@@ -1952,6 +1956,7 @@ impl Editor {
         self.composing = Some(self.state());
         // What is composed shows, in the cell selected too.
         let _ = self.root.class_list().remove_1("cells");
+        self.drawn();
     }
 
     fn commit_composition(&mut self, data: &str) {
@@ -2312,6 +2317,13 @@ impl Editor {
                 self.notify_selection();
             }
             None => {}
+        }
+    }
+
+    /// Tells that what is drawn or selected may have changed.
+    fn drawn(&self) {
+        if let Some(f) = &self.on_drawn {
+            f();
         }
     }
 

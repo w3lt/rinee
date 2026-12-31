@@ -1,6 +1,7 @@
 mod app;
 mod dom;
 mod editor;
+mod table_controls;
 mod tauri;
 mod update;
 

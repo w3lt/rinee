@@ -117,6 +117,7 @@ body {
   min-width: 280px;
   overflow-y: auto;
   overflow-x: hidden;
+  position: relative;
 }
 .main:has(> .outline + .sidebar-edge + .outline) > .outline {
   max-width: calc(50vw - 140px);
@@ -745,8 +746,29 @@ code.i {
 .w.table [aria-selected="true"] {
   background: color-mix(in srgb, var(--sel) 55%, transparent);
 }
+/* One outline round them all. */
+.w.table [data-edge] {
+  box-shadow:
+    inset 0 var(--edge-top, 0) var(--accent),
+    inset 0 var(--edge-bottom, 0) var(--accent),
+    inset var(--edge-left, 0) 0 var(--accent),
+    inset var(--edge-right, 0) 0 var(--accent);
+}
+.w.table [data-edge~="top"] {
+  --edge-top: 1.5px;
+}
+.w.table [data-edge~="bottom"] {
+  --edge-bottom: -1.5px;
+}
+.w.table [data-edge~="left"] {
+  --edge-left: 1.5px;
+}
+.w.table [data-edge~="right"] {
+  --edge-right: -1.5px;
+}
+/* The one of several that typing goes to. */
 .w.table [data-active] {
-  box-shadow: inset 0 0 0 1.5px var(--accent);
+  background: none;
 }
 /* The spaces after a cell's text, with the caret after them. */
 .w.table .sp {
@@ -801,6 +823,68 @@ code.i {
   font-size: 0.9em;
   color: var(--muted);
   margin-bottom: 4px;
+}
+
+/* The controls over a table, out of the page's flow. */
+.table-controls {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+}
+.table-controls > * {
+  position: absolute;
+  box-sizing: border-box;
+}
+.table-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font: 13px/1 var(--font-ui);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.table-controls button:hover {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+}
+.table-controls .table-handle {
+  cursor: grab;
+}
+/* Its grip: dots, those of a column in one line, clear of a caption. */
+.table-controls .table-handle {
+  align-items: flex-end;
+  padding-bottom: 3px;
+}
+.table-controls .table-handle.rows {
+  align-items: center;
+  padding: 0;
+}
+.table-controls .table-handle::before {
+  content: "";
+  width: 18px;
+  height: 3px;
+  background: radial-gradient(circle, currentColor 1.1px, transparent 1.5px) 0 0 / 6px 3px;
+}
+.table-controls .table-handle.rows::before {
+  width: 7px;
+  height: 18px;
+  background-size: 3.5px 6px;
+}
+.table-controls .table-source {
+  font: 10px/1 var(--font-mono);
+}
+.table-drop {
+  background: var(--accent);
+  border-radius: 2px;
+  pointer-events: none;
 }
 
 /* Callouts and math environments */
