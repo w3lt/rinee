@@ -7,13 +7,14 @@ mod edit;
 mod parse;
 mod pdf;
 mod render;
+mod tables;
 
 use std::io::{self, Write};
 
 use crate::harness::{self, Bench, Mode};
 use crate::workload::{
-    CSV_BROKEN, CSV_CELLS, CSV_MISSING, CSV_TYPICAL, FIGURES, LARGE, MIXED, MIXED_SCALING, NESTING, PARAGRAPH, SCOPES,
-    UNMATCHED, Workload,
+    CSV_BROKEN, CSV_CELLS, CSV_MISSING, CSV_TYPICAL, DATA_TABLE, DATA_TABLE_FULL, FIGURES, LARGE, MIXED, MIXED_SCALING,
+    NESTING, PARAGRAPH, SCOPES, UNMATCHED, Workload,
 };
 
 /// What a benchmark measures.
@@ -61,6 +62,8 @@ pub static ENTRIES: &[Entry] = &[
     entry::<pdf::Export>("export/pdf", Kind::Operation, &[&MIXED, &SCOPES, &FIGURES]),
     entry::<csv::Read<false>>("csv/read", Kind::Operation, &[&CSV_TYPICAL, &CSV_CELLS, &CSV_MISSING, &CSV_BROKEN]),
     entry::<csv::Read<true>>("csv/refresh", Kind::Operation, &[&CSV_TYPICAL, &CSV_CELLS]),
+    entry::<tables::Html>("render/data-table", Kind::Micro, &[&DATA_TABLE, &DATA_TABLE_FULL]),
+    entry::<tables::Export>("export/data-table", Kind::Operation, &[&DATA_TABLE, &DATA_TABLE_FULL]),
 ];
 
 /// A benchmark on one workload at one scale.
@@ -173,6 +176,15 @@ mod tests {
         ] {
             let r = run_case(id);
             assert_eq!((meta(&r, "files")[0], meta(&r, "tables")[0]), (files, tables), "{id}");
+        }
+    }
+
+    #[test]
+    fn the_tables_of_files_are_drawn() {
+        for id in
+            ["render/data-table/data-table@1", "render/data-table/data-table-full@1", "export/data-table/data-table@1"]
+        {
+            assert_eq!(run_case(id).outcome, OutcomeKind::Ok, "{id}");
         }
     }
 

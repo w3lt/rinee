@@ -13,11 +13,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use rinc::Diagnostic;
-use rinc::ast::{BlockKind, Document, Span, each_block};
+use rinc::ast::{self, BlockKind, Document, Span, TableContent, each_block};
 
 use super::limits::{MAX_BYTES, MAX_SOURCE_BYTES, MAX_SOURCES};
 use super::{Table, parse, thousands};
-use crate::diagnostics::chart_is_readable as readable;
+use crate::diagnostics::data_is_readable as readable;
 
 /// Why a data file gives no table.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -156,16 +156,18 @@ pub fn name(path: &str) -> String {
     path.split('/').filter(|part| !part.is_empty() && *part != ".").collect::<Vec<_>>().join("/")
 }
 
-/// The data files `doc` draws from: the paths a chart may read, each file
-/// once, in the document's order.
+/// The data files `doc` draws from: the paths a chart or a table may read,
+/// each file once, in the document's order.
 pub fn paths(doc: &Document) -> Vec<String> {
     let (mut out, mut seen) = (Vec::new(), std::collections::HashSet::new());
     each_block(&doc.blocks, &mut |b| {
-        if let BlockKind::Chart(c) = &b.kind
-            && readable(&c.path)
-            && seen.insert(name(&c.path))
-        {
-            out.push(c.path.clone());
+        let path = match &b.kind {
+            BlockKind::Chart(c) => &c.path,
+            BlockKind::Table(ast::Table { content: TableContent::File(file), .. }) => &file.path,
+            _ => return,
+        };
+        if readable(path) && seen.insert(name(path)) {
+            out.push(path.clone());
         }
     });
     out
@@ -381,6 +383,9 @@ mod tests {
             chart("c.txt")
         );
         assert_eq!(paths(rinc::analyze(src.as_str()).document()), ["b.csv", "a.csv"]);
+        let tables = "@table(\"b.csv\")\n\n@table()\n@header(a)\n@end(table)\n\n@table(\"t.csv\", columns=[\"x\"])\n\n";
+        let src = format!("{}{tables}{}", chart("a.csv"), chart("./t.csv"));
+        assert_eq!(paths(rinc::analyze(src.as_str()).document()), ["a.csv", "b.csv", "t.csv"]);
         // A path being typed names no file until it is whole.
         let whole = "data/sales.csv";
         for n in 0..whole.len() {

@@ -30,6 +30,23 @@ pub struct Pdf {
     /// The characters no font has, each shown as a box, in the order they
     /// first appear.
     pub missing: Vec<char>,
+    /// What couldn't be laid out, in order. The pages lack it, so a PDF
+    /// with any isn't the document.
+    pub problems: Vec<Problem>,
+}
+
+/// Something no page can hold. Lengths are in points.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Problem {
+    /// The columns of the table with this `id` need more than the column of
+    /// text is wide.
+    TooWide { table: usize, need: f32, room: f32 },
+    /// A line of a cell of the table with this `id`, by its row, the header
+    /// first, and its column, is taller than a page.
+    TooTall { table: usize, row: usize, column: usize, need: f32, room: f32 },
+    /// The line that first refers to this footnote doesn't fit on a page
+    /// with the footnotes it refers to.
+    NoteTooTall { note: usize },
 }
 
 /// The PDF of `doc`; it fails only on the document's own font.
@@ -105,11 +122,13 @@ mod tests {
 
     #[test]
     fn writes_every_kind_of_block() {
+        let cell = |content| Cell::Own { content, columns: 1, rows: 1 };
         let table = Table {
+            id: 0,
             aligns: vec![Align::Left, Align::Right],
-            header: vec![text("a"), text("b")],
-            rows: vec![vec![text("1"), vec![]]],
-            caption: Some(text("Table 1: Caption")),
+            headers: 1,
+            rows: vec![vec![cell(text("a")), cell(text("b"))], vec![cell(text("1")), cell(vec![])]],
+            caption: text("Table 1: Caption"),
         };
         let blocks = vec![
             Block::Heading { level: 1, content: text("Head") },

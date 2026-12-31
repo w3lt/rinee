@@ -236,16 +236,21 @@ fn charts_are_drawn_from_the_version_of_their_file_the_window_holds() {
     read(1);
     for source in [chart, &points, pie] {
         let drawn = draw(source, &context, 1);
-        assert!(drawn["svg"].as_str().unwrap().starts_with("<svg "), "{drawn}");
+        assert!(drawn["html"].as_str().unwrap().starts_with("<svg "), "{drawn}");
         assert_eq!(drawn["errors"], json!([]));
     }
+    let table = draw("@table(\"s.csv\", columns=[\"v\"])", &context, 1);
+    assert!(
+        table["html"].as_str().unwrap().contains("<tbody><tr><td style=\"text-align:left\">3</td></tr>"),
+        "{table}"
+    );
     // A change to the file shows once it is read again, not before.
     std::fs::write(dir.join("s.csv"), "m,w\n1,3\n").unwrap();
-    assert!(draw(chart, &context, 1)["svg"].is_string());
+    assert!(draw(chart, &context, 1)["html"].is_string());
     read(2);
     assert_eq!(draw(chart, &context, 1), Value::Null, "version 1 is held no more");
     let changed = draw(chart, &context, 2);
-    assert_eq!(changed["svg"], Value::Null);
+    assert_eq!(changed["html"], Value::Null);
     // At the column's string in the source.
     let at = chart.find("\"v\"").unwrap();
     assert_eq!(
@@ -372,6 +377,20 @@ fn export_pdf_fails_on_errors_and_reports_warnings() {
     let warnings = export("See $@(x)$.\n").unwrap()["warnings"].clone();
     assert_eq!(warnings.as_array().map(Vec::len), Some(1), "{warnings}");
     assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF"));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Wrong only once laid out, when a file could have been begun.
+#[test]
+fn a_layout_no_page_can_hold_leaves_the_pdf_already_there() {
+    let (_app, w) = app();
+    let dir = temp_dir("pdf-layout");
+    let out = dir.join("out.pdf").to_string_lossy().into_owned();
+    std::fs::write(&out, b"what was there").unwrap();
+    let note = format!("Cited[^n].\n\n[^n]: {}\n", "word ".repeat(3_000));
+    let refused = call_bytes(&w, "export_pdf", export_request(&note, None, Target::File(out.clone()))).unwrap_err();
+    assert!(refused.to_string().contains("Line 1: this line and its footnotes don't fit on one page"), "{refused}");
+    assert_eq!(std::fs::read(&out).unwrap(), b"what was there");
     std::fs::remove_dir_all(dir).ok();
 }
 

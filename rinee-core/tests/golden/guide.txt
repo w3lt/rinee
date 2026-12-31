@@ -8,28 +8,28 @@ target "tbl-speed": "Table 1" heading=false
 target "thm-geom": "Theorem 1" heading=false
 number @1138: "(1)"
 number @1285: "Table 1"
-number @2758: "Theorem 1"
+number @2783: "Theorem 1"
 footnote "where": 1 "Like this one, written as [^where] and [^where]: …."
 anchor "math" -> Some(889)
-anchor "sec-document" -> Some(3254)
+anchor "sec-document" -> Some(3279)
 anchor "sec-math" -> Some(889)
-anchor "sec-structure" -> Some(2361)
+anchor "sec-structure" -> Some(2386)
 anchor "sec-tables" -> Some(1249)
 anchor "sec-writing" -> Some(36)
-anchor "structure" -> Some(2361)
+anchor "structure" -> Some(2386)
 anchor "tables-and-figures" -> Some(1249)
-anchor "the-document" -> Some(3254)
+anchor "the-document" -> Some(3279)
 anchor "writing" -> Some(36)
 heading id @36: "sec-writing"
 heading id @889: "sec-math"
 heading id @1249: "sec-tables"
-heading id @2361: "sec-structure"
-heading id @3254: "sec-document"
+heading id @2386: "sec-structure"
+heading id @3279: "sec-document"
 outline 1 None "Writing" @36 @38
 outline 1 None "Math" @889 @891
 outline 1 None "Tables and figures" @1249 @1251
-outline 1 None "Structure" @2361 @2363
-outline 1 None "The document" @3254 @3256
+outline 1 None "Structure" @2386 @2388
+outline 1 None "The document" @3279 @3281
 settings toc=true numbering=false paper=A4 style=Ieee fontsize=None font=None words=Words { figure: "Figure", table: "Table", equation: "Equation", heading: "Section", outline: "Contents", abstract_: "Abstract" }
 title Some("Rin guide") file Some("Rin guide")
 view @0..34: <div class="b frontmatter on" spellcheck="false"><span data-o="0">---
@@ -72,86 +72,87 @@ view @1208..1247: <div class="b p"><span class="ref" data-o="0">@ref(eq-geom)</s
 view @1248..1248: <div class="b blank"><span data-o="0"></span><br></div>
 view @1249..1283: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Tables and figures</span><span class="mk" data-o="20"> {#sec-tables}</span></div>
 view @1284..1284: <div class="b blank"><span data-o="0"></span><br></div>
-view @1285..1433: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="148"><table><tr><th style="text-align:left"><span data-o="2">Tool</span></th><th style="text-align:right"><span data-o="10">Word</span></th><th style="text-align:right"><span data-o="17">Excel</span></th></tr><tr><td style="text-align:left"><span data-o="52">Ours</span></td><td style="text-align:right"><span class="i color" style="background-color:#d4f7d4;color:#1f2328"><span class="mk" data-o="60">{bg:#d4f7d4}</span><span data-o="72">1.2s</span><span class="mk" data-o="76">{/}</span></span></td><td style="text-align:right"><span data-o="82">0.9s</span></td></tr><tr><td style="text-align:left"><span data-o="91">Other</span></td><td style="text-align:right"><span data-o="99">2.8s</span></td><td style="text-align:right"><span data-o="106">1.4s</span></td></tr></table><span class="caption"><span data-o="115">Task time in seconds</span></span></span></div>
-view @1434..1434: <div class="b blank"><span data-o="0"></span><br></div>
-view @1435..1687: <div class="b p"><code class="i" spellcheck="false"><span class="mk" data-o="0">`</span><span data-o="1">--:</span><span class="mk" data-o="4">`</span></code><span data-o="5"> under a header aligns its column right, and </span><code class="i" spellcheck="false"><span class="mk" data-o="50">`</span><span data-o="51">:-:</span><span class="mk" data-o="54">`</span></code><span data-o="55"> centers it. In a table, Tab moves to</span><span data-o="92">
-</span><span data-o="93">the next cell, Enter adds a row and ⌥⌘T lines the columns up. A cell holding</span><span data-o="173">
-</span><span data-o="174">only </span><code class="i" spellcheck="false"><span class="mk" data-o="179">`</span><span data-o="180">&lt;</span><span class="mk" data-o="181">`</span></code><span data-o="182"> joins the cell on its left; one holding only </span><code class="i" spellcheck="false"><span class="mk" data-o="228">`</span><span data-o="229">^</span><span class="mk" data-o="230">`</span></code><span data-o="231"> joins the one above.</span></div>
-view @1688..1688: <div class="b blank"><span data-o="0"></span><br></div>
-view @1689..1795: <div class="b p"><span data-o="0">An image is a numbered figure, </span><code class="i" spellcheck="false"><span class="mk" data-o="31">`</span><span data-o="32">@img(</span><span class="mk" data-o="37">`</span></code><span data-o="38"> at the start of a line; paste or</span><span data-o="71">
+view @1285..1465: <div class="b table"><span class="w table" contenteditable="false" data-ws="0" data-we="180"><span class="caption">Task time in seconds</span><span class="scroll"><table><thead><tr><th style="text-align:left"><span data-o="88">Tool</span></th><th style="text-align:right"><span data-o="94">Word</span></th><th style="text-align:right"><span data-o="100">Excel</span></th></tr></thead><tbody><tr><td style="text-align:left"><span data-o="112">Ours</span></td><td style="text-align:right"><span class="i color" style="background-color:#d4f7d4;color:#1f2328"><span class="mk" data-o="118">{bg:#d4f7d4}</span><span data-o="130">1.2s</span><span class="mk" data-o="134">{/}</span></span></td><td style="text-align:right"><span data-o="139">0.9s</span></td></tr><tr><td style="text-align:left"><span data-o="150">Other</span></td><td style="text-align:right"><span data-o="157">2.8s</span></td><td style="text-align:right"><span data-o="163">1.4s</span></td></tr></tbody></table></span></span></div>
+view @1466..1466: <div class="b blank"><span data-o="0"></span><br></div>
+view @1467..1712: <div class="b p"><code class="i" spellcheck="false"><span class="mk" data-o="0">`</span><span data-o="1">;</span><span class="mk" data-o="2">`</span></code><span data-o="3"> separates the cells of a row, which may take several lines; </span><code class="i" spellcheck="false"><span class="mk" data-o="64">`</span><span data-o="65">\;</span><span class="mk" data-o="67">`</span></code><span data-o="68"> writes</span><span data-o="75">
+</span><span data-o="76">one in a cell. </span><code class="i" spellcheck="false"><span class="mk" data-o="91">`</span><span data-o="92">align</span><span class="mk" data-o="97">`</span></code><span data-o="98"> holds a </span><code class="i" spellcheck="false"><span class="mk" data-o="107">`</span><span data-o="108">left</span><span class="mk" data-o="112">`</span></code><span data-o="113">, </span><code class="i" spellcheck="false"><span class="mk" data-o="115">`</span><span data-o="116">center</span><span class="mk" data-o="122">`</span></code><span data-o="123"> or </span><code class="i" spellcheck="false"><span class="mk" data-o="127">`</span><span data-o="128">right</span><span class="mk" data-o="133">`</span></code><span data-o="134"> for each column. A</span><span data-o="153">
+</span><span data-o="154">cell holding only </span><code class="i" spellcheck="false"><span class="mk" data-o="172">`</span><span data-o="173">&lt;</span><span class="mk" data-o="174">`</span></code><span data-o="175"> joins the cell on its left; one holding only </span><code class="i" spellcheck="false"><span class="mk" data-o="221">`</span><span data-o="222">^</span><span class="mk" data-o="223">`</span></code><span data-o="224"> joins</span><span data-o="230">
+</span><span data-o="231">the one above.</span></div>
+view @1713..1713: <div class="b blank"><span data-o="0"></span><br></div>
+view @1714..1820: <div class="b p"><span data-o="0">An image is a numbered figure, </span><code class="i" spellcheck="false"><span class="mk" data-o="31">`</span><span data-o="32">@img(</span><span class="mk" data-o="37">`</span></code><span data-o="38"> at the start of a line; paste or</span><span data-o="71">
 </span><span data-o="72">drop one, or use Insert › Image:</span></div>
-view @1796..1796: <div class="b blank"><span data-o="0"></span><br></div>
-view @1797..1899: <div class="b code" spellcheck="false"><span class="mk" data-o="0">@code(rin)
+view @1821..1821: <div class="b blank"><span data-o="0"></span><br></div>
+view @1822..1924: <div class="b code" spellcheck="false"><span class="mk" data-o="0">@code(rin)
 </span><span class="src lang-rin"><span data-o="11">@img(&quot;assets/chart.png&quot;, caption=&quot;Throughput by tool&quot;, width=&quot;60%&quot;) {#fig-chart}</span></span><span class="mk" data-o="91">
 @end(code)</span></div>
-view @1900..1900: <div class="b blank"><span data-o="0"></span><br></div>
-view @1901..1991: <div class="b p"><span data-o="0">A chart draws a CSV file's columns as bars, lines, points or a pie, a</span><span data-o="69">
+view @1925..1925: <div class="b blank"><span data-o="0"></span><br></div>
+view @1926..2016: <div class="b p"><span data-o="0">A chart draws a CSV file's columns as bars, lines, points or a pie, a</span><span data-o="69">
 </span><span data-o="70">numbered figure too:</span></div>
-view @1992..1992: <div class="b blank"><span data-o="0"></span><br></div>
-view @1993..2166: <div class="b code" spellcheck="false"><span class="mk" data-o="0">@code(rin)
+view @2017..2017: <div class="b blank"><span data-o="0"></span><br></div>
+view @2018..2191: <div class="b code" spellcheck="false"><span class="mk" data-o="0">@code(rin)
 </span><span class="src lang-rin"><span data-o="11">@chart(&quot;data/sales.csv&quot;, x=&quot;month&quot;, caption=&quot;Sales by month&quot;) {#fig-sales}
 @bar(&quot;revenue&quot;, label=&quot;Revenue&quot;)
 @line(&quot;target&quot;, label=&quot;Target&quot;)
 @end(chart)</span></span><span class="mk" data-o="162">
 @end(code)</span></div>
-view @2167..2167: <div class="b blank"><span data-o="0"></span><br></div>
-view @2168..2225: <div class="b p"><span data-o="0">A plot draws functions of x, written in math, one a line:</span></div>
-view @2226..2226: <div class="b blank"><span data-o="0"></span><br></div>
-view @2227..2359: <div class="b code" spellcheck="false"><span class="mk" data-o="0">@code(rin)
+view @2192..2192: <div class="b blank"><span data-o="0"></span><br></div>
+view @2193..2250: <div class="b p"><span data-o="0">A plot draws functions of x, written in math, one a line:</span></div>
+view @2251..2251: <div class="b blank"><span data-o="0"></span><br></div>
+view @2252..2384: <div class="b code" spellcheck="false"><span class="mk" data-o="0">@code(rin)
 </span><span class="src lang-rin"><span data-o="11">@plot(xmin=-5, xmax=5, caption=&quot;A parabola and a sine&quot;) {#fig-plot}
 f(x) = x^2/5 - 2
 g(x) = @sin(x)
 @end(plot)</span></span><span class="mk" data-o="121">
 @end(code)</span></div>
-view @2360..2360: <div class="b blank"><span data-o="0"></span><br></div>
-view @2361..2389: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Structure</span><span class="mk" data-o="11"> {#sec-structure}</span></div>
-view @2390..2390: <div class="b blank"><span data-o="0"></span><br></div>
-view @2391..2552: <div class="b p"><span data-o="0">Label a heading, table, figure or equation with </span><code class="i" spellcheck="false"><span class="mk" data-o="48">`</span><span data-o="49">{#label}</span><span class="mk" data-o="57">`</span></code><span data-o="58">, then refer to it</span><span data-o="76">
+view @2385..2385: <div class="b blank"><span data-o="0"></span><br></div>
+view @2386..2414: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">Structure</span><span class="mk" data-o="11"> {#sec-structure}</span></div>
+view @2415..2415: <div class="b blank"><span data-o="0"></span><br></div>
+view @2416..2577: <div class="b p"><span data-o="0">Label a heading, table, figure or equation with </span><code class="i" spellcheck="false"><span class="mk" data-o="48">`</span><span data-o="49">{#label}</span><span class="mk" data-o="57">`</span></code><span data-o="58">, then refer to it</span><span data-o="76">
 </span><span data-o="77">with </span><code class="i" spellcheck="false"><span class="mk" data-o="82">`</span><span data-o="83">@ref(label)</span><span class="mk" data-o="94">`</span></code><span data-o="95">: </span><span class="ref" data-o="97">@ref(sec-math)</span><span data-o="111">, </span><span class="ref" data-o="113">@ref(tbl-speed)</span><span data-o="128">. Typing </span><code class="i" spellcheck="false"><span class="mk" data-o="137">`</span><span data-o="138">@ref(</span><span class="mk" data-o="143">`</span></code><span data-o="144"> suggests labels.</span></div>
-view @2553..2553: <div class="b blank"><span data-o="0"></span><br></div>
-view @2554..2756: <div class="b callout tip"><span class="chead" data-name="Tip"><span class="mk" data-o="0">@callout(tip)
+view @2578..2578: <div class="b blank"><span data-o="0"></span><br></div>
+view @2579..2781: <div class="b callout tip"><span class="chead" data-name="Tip"><span class="mk" data-o="0">@callout(tip)
 </span><span class="mk" data-o="14">@title(</span><span data-o="21">Callouts</span><span class="mk" data-o="29">)</span></span><span data-o="30">
 </span><span class="nb p"><code class="i" spellcheck="false"><span class="mk" data-o="31">`</span><span data-o="32">@callout(note)</span><span class="mk" data-o="46">`</span></code><span data-o="47">, its blocks, then </span><code class="i" spellcheck="false"><span class="mk" data-o="66">`</span><span data-o="67">@end(callout)</span><span class="mk" data-o="80">`</span></code><span data-o="81"> make a box; </span><code class="i" spellcheck="false"><span class="mk" data-o="94">`</span><span data-o="95">tip</span><span class="mk" data-o="98">`</span></code><span data-o="99">, </span><code class="i" spellcheck="false"><span class="mk" data-o="101">`</span><span data-o="102">warning</span><span class="mk" data-o="109">`</span></code><span data-o="110">,</span><span data-o="111">
 </span><code class="i" spellcheck="false"><span class="mk" data-o="112">`</span><span data-o="113">important</span><span class="mk" data-o="122">`</span></code><span data-o="123"> and </span><code class="i" spellcheck="false"><span class="mk" data-o="128">`</span><span data-o="129">caution</span><span class="mk" data-o="136">`</span></code><span data-o="137"> too. A </span><code class="i" spellcheck="false"><span class="mk" data-o="145">`</span><span data-o="146">@title(…)</span><span class="mk" data-o="157">`</span></code><span data-o="158"> line, first in it, titles it.</span></span><span class="mk" data-o="188">
 @end(callout)</span></div>
-view @2757..2757: <div class="b blank"><span data-o="0"></span><br></div>
-view @2758..2884: <div class="b env theorem"><span class="chead" data-name="Theorem"><span class="mk" data-o="0">@callout(theorem) {#thm-geom}
+view @2782..2782: <div class="b blank"><span data-o="0"></span><br></div>
+view @2783..2909: <div class="b env theorem"><span class="chead" data-name="Theorem"><span class="mk" data-o="0">@callout(theorem) {#thm-geom}
 </span><span class="mk" data-o="30">@title(</span><span data-o="37">Geometric series</span><span class="mk" data-o="53">)</span></span><span data-o="54">
 </span><span class="nb p"><span data-o="55">For </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="59">$</span><span data-o="60">@abs(r) &lt; 1</span><span class="mk" data-o="71">$</span></span><span data-o="72">, the series in </span><span class="ref" data-o="88">@ref(eq-geom)</span><span data-o="101"> converges.</span></span><span class="mk" data-o="112">
 @end(callout)</span></div>
-view @2885..2885: <div class="b blank"><span data-o="0"></span><br></div>
-view @2886..2964: <div class="b env proof"><span class="chead untitled" data-name="Proof"><span class="mk" data-o="0">@callout(proof)</span></span><span data-o="15">
+view @2910..2910: <div class="b blank"><span data-o="0"></span><br></div>
+view @2911..2989: <div class="b env proof"><span class="chead untitled" data-name="Proof"><span class="mk" data-o="0">@callout(proof)</span></span><span data-o="15">
 </span><span class="nb p"><span data-o="16">Its partial sums are </span><span class="i mathsrc" spellcheck="false"><span class="mk" data-o="37">$</span><span data-o="38">@(1 - r^@(n+1))/@(1 - r)</span><span class="mk" data-o="62">$</span></span><span data-o="63">.</span></span><span class="mk" data-o="64">
 @end(callout)</span></div>
-view @2965..2965: <div class="b blank"><span data-o="0"></span><br></div>
-view @2966..3034: <div class="b p"><span class="ref" data-o="0">@ref(thm-geom)</span><span data-o="14"> is numbered; so are lemmas, definitions and examples.</span></div>
-view @3035..3035: <div class="b blank"><span data-o="0"></span><br></div>
-view @3036..3151: <div class="b dl"><span class="nb p"><span data-o="0">Glossary</span></span><span data-o="8">
+view @2990..2990: <div class="b blank"><span data-o="0"></span><br></div>
+view @2991..3059: <div class="b p"><span class="ref" data-o="0">@ref(thm-geom)</span><span data-o="14"> is numbered; so are lemmas, definitions and examples.</span></div>
+view @3060..3060: <div class="b blank"><span data-o="0"></span><br></div>
+view @3061..3176: <div class="b dl"><span class="nb p"><span data-o="0">Glossary</span></span><span data-o="8">
 </span><span class="dd"><span class="dm" data-o="9">: </span><span class="nb p"><span data-o="11">A definition list: a term on its own line, then </span><code class="i" spellcheck="false"><span class="mk" data-o="59">`</span><span data-o="60">: </span><span class="mk" data-o="62">`</span></code><span data-o="63"> and what it means.</span></span></span><span data-o="82">
 </span><span class="dd"><span class="dm" data-o="83">: </span><span class="nb p"><span data-o="85">A term can have more than one.</span></span></span></div>
-view @3152..3152: <div class="b blank"><span data-o="0"></span><br></div>
-view @3153..3183: <div class="b p"><span data-o="0">Footnotes go anywhere</span><span class="fnref" data-o="21">[^where]</span><span data-o="29">.</span></div>
-view @3184..3184: <div class="b blank"><span data-o="0"></span><br></div>
-view @3185..3252: <div class="b fndef"><span class="fnlabel" data-o="0">[^where]: </span><span class="nb p"><span data-o="10">Like this one, written as </span><code class="i" spellcheck="false"><span class="mk" data-o="36">`</span><span data-o="37">[^where]</span><span class="mk" data-o="45">`</span></code><span data-o="46"> and </span><code class="i" spellcheck="false"><span class="mk" data-o="51">`</span><span data-o="52">[^where]: …</span><span class="mk" data-o="65">`</span></code><span data-o="66">.</span></span></div>
-view @3253..3253: <div class="b blank"><span data-o="0"></span><br></div>
-view @3254..3284: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">The document</span><span class="mk" data-o="14"> {#sec-document}</span></div>
-view @3285..3285: <div class="b blank"><span data-o="0"></span><br></div>
-view @3286..3422: <div class="b p"><span data-o="0">Front matter between </span><code class="i" spellcheck="false"><span class="mk" data-o="21">`</span><span data-o="22">---</span><span class="mk" data-o="25">`</span></code><span data-o="26"> lines sets </span><code class="i" spellcheck="false"><span class="mk" data-o="38">`</span><span data-o="39">title</span><span class="mk" data-o="44">`</span></code><span data-o="45">, </span><code class="i" spellcheck="false"><span class="mk" data-o="47">`</span><span data-o="48">subtitle</span><span class="mk" data-o="56">`</span></code><span data-o="57">, </span><code class="i" spellcheck="false"><span class="mk" data-o="59">`</span><span data-o="60">author</span><span class="mk" data-o="66">`</span></code><span data-o="67">,</span><span data-o="68">
+view @3177..3177: <div class="b blank"><span data-o="0"></span><br></div>
+view @3178..3208: <div class="b p"><span data-o="0">Footnotes go anywhere</span><span class="fnref" data-o="21">[^where]</span><span data-o="29">.</span></div>
+view @3209..3209: <div class="b blank"><span data-o="0"></span><br></div>
+view @3210..3277: <div class="b fndef"><span class="fnlabel" data-o="0">[^where]: </span><span class="nb p"><span data-o="10">Like this one, written as </span><code class="i" spellcheck="false"><span class="mk" data-o="36">`</span><span data-o="37">[^where]</span><span class="mk" data-o="45">`</span></code><span data-o="46"> and </span><code class="i" spellcheck="false"><span class="mk" data-o="51">`</span><span data-o="52">[^where]: …</span><span class="mk" data-o="65">`</span></code><span data-o="66">.</span></span></div>
+view @3278..3278: <div class="b blank"><span data-o="0"></span><br></div>
+view @3279..3309: <div class="b h h1"><span class="mk" data-o="0"># </span><span data-o="2">The document</span><span class="mk" data-o="14"> {#sec-document}</span></div>
+view @3310..3310: <div class="b blank"><span data-o="0"></span><br></div>
+view @3311..3447: <div class="b p"><span data-o="0">Front matter between </span><code class="i" spellcheck="false"><span class="mk" data-o="21">`</span><span data-o="22">---</span><span class="mk" data-o="25">`</span></code><span data-o="26"> lines sets </span><code class="i" spellcheck="false"><span class="mk" data-o="38">`</span><span data-o="39">title</span><span class="mk" data-o="44">`</span></code><span data-o="45">, </span><code class="i" spellcheck="false"><span class="mk" data-o="47">`</span><span data-o="48">subtitle</span><span class="mk" data-o="56">`</span></code><span data-o="57">, </span><code class="i" spellcheck="false"><span class="mk" data-o="59">`</span><span data-o="60">author</span><span class="mk" data-o="66">`</span></code><span data-o="67">,</span><span data-o="68">
 </span><code class="i" spellcheck="false"><span class="mk" data-o="69">`</span><span data-o="70">date</span><span class="mk" data-o="74">`</span></code><span data-o="75">, </span><code class="i" spellcheck="false"><span class="mk" data-o="77">`</span><span data-o="78">toc</span><span class="mk" data-o="81">`</span></code><span data-o="82">, </span><code class="i" spellcheck="false"><span class="mk" data-o="84">`</span><span data-o="85">numbering</span><span class="mk" data-o="94">`</span></code><span data-o="95">, </span><code class="i" spellcheck="false"><span class="mk" data-o="97">`</span><span data-o="98">paper</span><span class="mk" data-o="103">`</span></code><span data-o="104">, </span><code class="i" spellcheck="false"><span class="mk" data-o="106">`</span><span data-o="107">lang</span><span class="mk" data-o="111">`</span></code><span data-o="112">, </span><code class="i" spellcheck="false"><span class="mk" data-o="114">`</span><span data-o="115">font</span><span class="mk" data-o="119">`</span></code><span data-o="120"> and </span><code class="i" spellcheck="false"><span class="mk" data-o="125">`</span><span data-o="126">fontsize</span><span class="mk" data-o="134">`</span></code><span data-o="135">.</span></div>
-view @3423..3423: <div class="b blank"><span data-o="0"></span><br></div>
-view @3424..3494: <div class="b p"><code class="i" spellcheck="false"><span class="mk" data-o="0">`</span><span data-o="1">\newpage</span><span class="mk" data-o="9">`</span></code><span data-o="10"> on a line of its own starts a new page in the PDF, as here:</span></div>
-view @3495..3495: <div class="b blank"><span data-o="0"></span><br></div>
-view @3496..3504: <div class="b pagebreak"><span class="rule" data-o="0">\newpage</span></div>
-view @3505..3505: <div class="b blank"><span data-o="0"></span><br></div>
-view @3506..3588: <div class="b code" spellcheck="false"><span class="mk" data-o="0">@code(rust)
+view @3448..3448: <div class="b blank"><span data-o="0"></span><br></div>
+view @3449..3519: <div class="b p"><code class="i" spellcheck="false"><span class="mk" data-o="0">`</span><span data-o="1">\newpage</span><span class="mk" data-o="9">`</span></code><span data-o="10"> on a line of its own starts a new page in the PDF, as here:</span></div>
+view @3520..3520: <div class="b blank"><span data-o="0"></span><br></div>
+view @3521..3529: <div class="b pagebreak"><span class="rule" data-o="0">\newpage</span></div>
+view @3530..3530: <div class="b blank"><span data-o="0"></span><br></div>
+view @3531..3613: <div class="b code" spellcheck="false"><span class="mk" data-o="0">@code(rust)
 </span><span class="src lang-rust"><span class="tk-kw" data-o="12">fn</span><span data-o="14"> main() {
     println!(</span><span class="tk-str" data-o="37">&quot;Code blocks are highlighted.&quot;</span><span data-o="67">);
 }</span></span><span class="mk" data-o="71">
 @end(code)</span></div>
-view @3589..3589: <div class="b blank"><span data-o="0"></span><br></div>
-view @3590..3742: <div class="b p"><span data-o="0">⇧⌘E exports to PDF, and the Insert menu adds tables, math, callouts and</span><span data-o="75">
+view @3614..3614: <div class="b blank"><span data-o="0"></span><br></div>
+view @3615..3767: <div class="b p"><span data-o="0">⇧⌘E exports to PDF, and the Insert menu adds tables, math, callouts and</span><span data-o="75">
 </span><span data-o="76">more. </span><strong class="i"><span class="mk" data-o="82">**</span><span data-o="84">Help › Documentation</span><span class="mk" data-o="106">**</span></strong><span data-o="108"> opens the full manual and the editor guide.</span></div>
-view @3743..3743: <div class="b blank"><span data-o="0"></span><br></div>
+view @3768..3768: <div class="b blank"><span data-o="0"></span><br></div>
 pdf Document {
     title: Some(
         "Rin guide",
@@ -840,114 +841,174 @@ pdf Document {
         ),
         Table(
             Table {
+                id: 1285,
                 aligns: [
                     Left,
                     Right,
                     Right,
                 ],
-                header: [
-                    [
-                        Text(
-                            "Tool",
-                        ),
-                    ],
-                    [
-                        Text(
-                            "Word",
-                        ),
-                    ],
-                    [
-                        Text(
-                            "Excel",
-                        ),
-                    ],
-                ],
+                headers: 1,
                 rows: [
                     [
-                        [
-                            Text(
-                                "Ours",
-                            ),
-                        ],
-                        [
-                            Color {
-                                rgb: [
-                                    212,
-                                    247,
-                                    212,
-                                ],
-                                background: true,
-                                children: [
-                                    Text(
-                                        "1.2s",
-                                    ),
-                                ],
-                            },
-                        ],
-                        [
-                            Text(
-                                "0.9s",
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "Tool",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "Word",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "Excel",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                     [
-                        [
-                            Text(
-                                "Other",
-                            ),
-                        ],
-                        [
-                            Text(
-                                "2.8s",
-                            ),
-                        ],
-                        [
-                            Text(
-                                "1.4s",
-                            ),
-                        ],
+                        Own {
+                            content: [
+                                Text(
+                                    "Ours",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Color {
+                                    rgb: [
+                                        212,
+                                        247,
+                                        212,
+                                    ],
+                                    background: true,
+                                    children: [
+                                        Text(
+                                            "1.2s",
+                                        ),
+                                    ],
+                                },
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "0.9s",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                    ],
+                    [
+                        Own {
+                            content: [
+                                Text(
+                                    "Other",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "2.8s",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
+                        Own {
+                            content: [
+                                Text(
+                                    "1.4s",
+                                ),
+                            ],
+                            columns: 1,
+                            rows: 1,
+                        },
                     ],
                 ],
-                caption: Some(
-                    [
-                        Text(
-                            "Table 1",
-                        ),
-                        Text(
-                            ": ",
-                        ),
-                        Text(
-                            "Task time in seconds",
-                        ),
-                    ],
-                ),
+                caption: [
+                    Text(
+                        "Table 1",
+                    ),
+                    Text(
+                        ": ",
+                    ),
+                    Text(
+                        "Task time in seconds",
+                    ),
+                ],
             },
         ),
         Paragraph(
             [
                 Code(
-                    "--:",
+                    ";",
                 ),
                 Text(
-                    " under a header aligns its column right, and ",
+                    " separates the cells of a row, which may take several lines; ",
                 ),
                 Code(
-                    ":-:",
+                    "\\;",
                 ),
                 Text(
-                    " centers it. In a table, Tab moves to",
-                ),
-                Text(
-                    " ",
-                ),
-                Text(
-                    "the next cell, Enter adds a row and ⌥⌘T lines the columns up. A cell holding",
+                    " writes",
                 ),
                 Text(
                     " ",
                 ),
                 Text(
-                    "only ",
+                    "one in a cell. ",
+                ),
+                Code(
+                    "align",
+                ),
+                Text(
+                    " holds a ",
+                ),
+                Code(
+                    "left",
+                ),
+                Text(
+                    ", ",
+                ),
+                Code(
+                    "center",
+                ),
+                Text(
+                    " or ",
+                ),
+                Code(
+                    "right",
+                ),
+                Text(
+                    " for each column. A",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "cell holding only ",
                 ),
                 Code(
                     "<",
@@ -959,7 +1020,13 @@ pdf Document {
                     "^",
                 ),
                 Text(
-                    " joins the one above.",
+                    " joins",
+                ),
+                Text(
+                    " ",
+                ),
+                Text(
+                    "the one above.",
                 ),
             ],
         ),

@@ -47,6 +47,10 @@ pub enum Syntax {
     Series,
     /// `key=value`s: `(xmin=-5, xmax=5)`.
     Plot,
+    /// `key=value`s: `(caption="Speeds", align=[left, right])`.
+    Table,
+    /// Cells of Rin text, separated by `;`: `(Rust; **12**)`.
+    Cells,
     /// A language's name, or nothing: `(rust)`, `()`.
     Language,
 }
@@ -154,6 +158,30 @@ pub const COMMANDS: &[Command] = &[
         usage: "@plot(xmin=-5, xmax=5)",
         placement: "start a line with it, where the figure goes, and end it with `@end(plot)`",
         summary: "a plot of functions of x, one a line, as a numbered figure",
+    },
+    Command {
+        name: "table",
+        place: Place::Block,
+        syntax: Syntax::Table,
+        usage: "@table()",
+        placement: "start a line with it, where the table goes, and end it with `@end(table)`",
+        summary: "a table: its rows, to `@end(table)`, or those of a CSV file it names",
+    },
+    Command {
+        name: "header",
+        place: Place::Body("table"),
+        syntax: Syntax::Cells,
+        usage: "@header(a; b)",
+        placement: "write it on a line of its own, first in a table",
+        summary: "a row of a table's header",
+    },
+    Command {
+        name: "row",
+        place: Place::Body("table"),
+        syntax: Syntax::Cells,
+        usage: "@row(a; b)",
+        placement: "write it on a line of its own, in a table",
+        summary: "a row of a table, its cells separated by `;`",
     },
     Command {
         name: "code",
@@ -281,7 +309,9 @@ mod tests {
                 Place::Block if c.name == "math" => block_with(c.name, "x^2"),
                 Place::Block if c.name == "callout" => block_with(c.name, "Text."),
                 Place::Block if c.name == "plot" => block_with(c.name, "f(x) = x^2"),
+                Place::Block if c.name == "table" => block_with(c.name, "@header(a; b)"),
                 Place::Block => block_with(c.name, "@bar(\"column\")"),
+                Place::Body("table") if c.name == "row" => block_with("table", "@header(a; b)\n@row(a; b)"),
                 Place::Body(block) => block_with(block, c.usage),
                 Place::Field => {
                     let field = if c.syntax == Syntax::Text { "container" } else { "authors" };
@@ -305,6 +335,11 @@ mod tests {
                 (Place::Block, BlockKind::MathBlock { .. }) => Some(Syntax::Nothing),
                 (Place::Block, BlockKind::Chart(_)) => Some(Syntax::Chart),
                 (Place::Block, BlockKind::Plot(_)) => Some(Syntax::Plot),
+                (Place::Block, BlockKind::Table(_)) => Some(Syntax::Table),
+                (Place::Body("table"), BlockKind::Table(t)) => {
+                    (t.grid().is_some_and(|g| g.rows.len() == if c.name == "row" { 2 } else { 1 }))
+                        .then_some(Syntax::Cells)
+                }
                 (Place::Block, BlockKind::CodeBlock { .. }) => Some(Syntax::Language),
                 (Place::Block, BlockKind::Container { kind: Some(_), title: None, .. }) => Some(Syntax::Kind),
                 (Place::Body("callout"), BlockKind::Container { title: Some(_), .. }) => Some(Syntax::Text),

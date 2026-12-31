@@ -10,10 +10,10 @@ lang: de
 
 Refs: @ref(d), @ref(b), @ref(i), @ref(tbl), @ref(fig).
 
-| h |
-|---|
-| 1 |
-: Caption {#tbl}
+@table(caption="Caption") {#tbl}
+@header(h)
+@row(1)
+@end(table)
 
 @img("f.png", caption="F") {#fig}
 

@@ -36,7 +36,7 @@ fn every_caption_shows_what_it_refers_to_and_its_footnote_on_its_page() {
         chart("category", "@pie(\"v\")"),
         chart("x", "@scatter(\"v\")"),
         "@plot(xmin=0, xmax=1, caption=@format(TEXT)) LABEL\nf(x) = x\n@end(plot)".to_owned(),
-        "| a |\n|---|\n| 1 |\n: TEXT LABEL".to_owned(),
+        "@table(caption=@format(TEXT)) LABEL\n@header(a)\n@end(table)".to_owned(),
     ];
     // Each on a page of its own. It refers to itself, and so does its note.
     let mut src = String::from("@source(doe, type=book, title=\"Works\", year=2020)\n\n");

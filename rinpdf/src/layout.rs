@@ -1,10 +1,12 @@
 //! Lays a document out on pages.
 
+mod table;
+
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use crate::doc::{Align, Block, Document, Formula, Inline, Length, Math, Paper, Table};
+use crate::doc::{Align, Block, Document, Formula, Inline, Length, Math, Paper};
 use crate::font::{Font, FontError, Fonts, Shaped, Used};
 use crate::math::{self, Item, Laid};
 use crate::pdf::{self, FontFile, ImageFile, Info, Link, Mark, Page, Target, hex, num};
@@ -92,8 +94,9 @@ pub fn document(doc: &Document) -> Result<crate::Pdf, FontError> {
     let info = Info { title: doc.title.clone(), author: doc.author.clone(), lang: doc.lang.clone() };
     let marks = std::mem::take(&mut l.marks);
     let images = std::mem::take(&mut l.images);
+    let problems = std::mem::take(&mut l.problems);
     let (pages, fonts, missing) = l.finish()?;
-    Ok(crate::Pdf { bytes: pdf::write(&pages, &fonts, &images, &marks, size, &info), missing })
+    Ok(crate::Pdf { bytes: pdf::write(&pages, &fonts, &images, &marks, size, &info), missing, problems })
 }
 
 /// A layout's pages, the fonts to embed, and the characters no font has.
@@ -249,6 +252,15 @@ impl Words {
         self.space = None;
     }
 
+    /// A line break of the document's own: one with no text on its line
+    /// before it leaves a blank line.
+    fn line_break(&mut self) {
+        if self.newline || self.out.is_empty() {
+            self.out.push(Word { parts: Vec::new(), width: 0.0, space: 0.0, newline: self.newline });
+        }
+        self.newline();
+    }
+
     fn push(&mut self, text: &str, style: &Style) {
         let runs = Run::split(&self.fonts, text, style);
         self.push_runs(runs);
@@ -274,6 +286,11 @@ impl Words {
         self.space = None;
         self.newline = false;
     }
+}
+
+/// The size of a heading of `level` over text of the size `body`.
+fn heading_size(level: u8, body: f32) -> f32 {
+    [18.0, 15.0, 13.0, 12.0, BODY, BODY][usize::from(level.clamp(1, 6) - 1)] * body / BODY
 }
 
 /// Whether `c` is white space a line may break at, unlike a no-break space.
@@ -331,6 +348,7 @@ struct Deco {
 /// A footnote, set apart to go at a page's foot: drawn with its top at 0,
 /// to be moved where it goes.
 struct Fragment {
+    number: usize,
     content: String,
     height: f32,
     links: Vec<Link>,
@@ -388,10 +406,14 @@ struct Layout {
     placed: std::collections::HashSet<usize>,
     /// The footnotes at this page's foot.
     foot: Vec<Fragment>,
+    /// Those set apart before the line referring to them is set.
+    ready: Vec<Fragment>,
     /// While a footnote is set apart, the places in it.
     apart: Option<Vec<(Dest, f32)>>,
     /// The table of contents' entries, one for each mark.
     contents: Vec<Entry>,
+    /// What no page can hold.
+    problems: Vec<crate::Problem>,
 }
 
 impl Layout {
@@ -420,8 +442,10 @@ impl Layout {
             notes: Vec::new(),
             placed: Default::default(),
             foot: Vec::new(),
+            ready: Vec::new(),
             apart: None,
             contents: Vec::new(),
+            problems: Vec::new(),
         }
     }
 
@@ -485,7 +509,7 @@ impl Layout {
         let set = std::mem::replace(&mut self.page, page);
         (self.y, self.bottom, self.left, self.right, self.tight, self.body, self.mono) = saved;
         (self.decos, self.marker, self.pending) = (decos, marker, pending);
-        Fragment { content: set.content, height, links: set.links, internal, places }
+        Fragment { number: n, content: set.content, height, links: set.links, internal, places }
     }
 
     /// The footnotes `line` refers to that are not yet set, set apart.
@@ -499,10 +523,29 @@ impl Layout {
                 && (1..=self.notes.len()).contains(&n)
                 && self.placed.insert(n)
             {
-                out.push(self.fragment(n));
+                let ready = self.ready.iter().position(|f| f.number == n);
+                out.push(ready.map(|i| self.ready.remove(i)).unwrap_or_else(|| self.fragment(n)));
             }
         }
         out
+    }
+
+    /// How high the footnotes are that setting `words` will put at a page's
+    /// foot.
+    fn notes_height(&mut self, words: &[Word]) -> f32 {
+        let notes = self.fragments(words);
+        let height = notes.iter().map(|f| f.height).sum();
+        for note in notes {
+            self.placed.remove(&note.number);
+            self.ready.push(note);
+        }
+        height
+    }
+
+    /// The room more footnotes, `height` high, take at this page's foot:
+    /// with the space above them, if they are its first.
+    fn foot_room(&self, height: f32) -> f32 {
+        if height == 0.0 || !self.foot.is_empty() { height } else { height + FOOT_GAP }
     }
 
     /// The pages, the fonts they show, and the characters no font has. A
@@ -525,6 +568,12 @@ impl Layout {
         if self.y - h < self.bottom && self.y < self.top() {
             self.new_page();
         }
+        self.take(h)
+    }
+
+    /// Takes `h` points of this page, whether or not they fit; returns the
+    /// top of the space taken.
+    fn take(&mut self, h: f32) -> f32 {
         let top = self.y;
         for dest in std::mem::take(&mut self.pending) {
             match &mut self.apart {
@@ -541,7 +590,8 @@ impl Layout {
         top
     }
 
-    /// Space between blocks; none at a page's top.
+    /// Space between blocks; none at a page's top. What starts after it may
+    /// yet go to another page, so no place is here.
     fn gap(&mut self, h: f32) {
         if self.y >= self.top() {
             return;
@@ -549,7 +599,9 @@ impl Layout {
         if self.y - h < self.bottom {
             self.new_page();
         } else {
-            self.advance(h);
+            let pending = std::mem::take(&mut self.pending);
+            self.take(h);
+            self.pending = pending;
         }
     }
 
@@ -562,9 +614,47 @@ impl Layout {
     }
 
     fn blocks(&mut self, blocks: &[Block]) {
-        for b in blocks {
-            self.block(b);
+        let mut rest = blocks;
+        while !rest.is_empty() {
+            let over = |b: &&Block| matches!(b, Block::Heading { .. } | Block::Anchor(_));
+            let (headings, after) = rest.split_at(rest.iter().take_while(over).count());
+            rest = after;
+            match after.split_first() {
+                Some((Block::Table(table), after)) => {
+                    self.headed_table(headings, table);
+                    rest = after;
+                }
+                Some((b, after)) if headings.is_empty() => {
+                    self.block(b);
+                    rest = after;
+                }
+                _ => headings.iter().for_each(|b| self.block(b)),
+            }
         }
+    }
+
+    /// The space over `b`, if it is a heading.
+    fn space_over(&self, b: &Block) -> Option<f32> {
+        if let Block::Heading { level, .. } = b { Some(heading_size(*level, self.body) * 0.8) } else { None }
+    }
+
+    /// How high `headings` are, one after another, with the space between
+    /// them and under the last, but for their footnotes; and their words,
+    /// which refer to those.
+    fn headings_height(&self, headings: &[Block]) -> (f32, Vec<Word>) {
+        let (mut height, mut all) = (0.0, Vec::new());
+        for b in headings {
+            let Block::Heading { level, content } = b else { continue };
+            let size = heading_size(*level, self.body);
+            let mut words = Words::new(&self.fonts);
+            inlines(content, &Style::new(Font::Bold, size), &mut words);
+            let lines = wrap(&words.out, self.right - self.left);
+            let text = lines.iter().map(|l| line_height(l, size).0).sum::<f32>().max(size * LEADING);
+            height += if height > 0.0 { size * 0.8 } else { 0.0 };
+            height += text + size * 0.4;
+            all.append(&mut words.out);
+        }
+        (height, all)
     }
 
     fn block(&mut self, b: &Block) {
@@ -576,8 +666,7 @@ impl Layout {
                 self.gap(if self.tight { 0.0 } else { GAP });
             }
             Block::Heading { level, content } => {
-                let size =
-                    [18.0, 15.0, 13.0, 12.0, BODY, BODY][usize::from((*level).clamp(1, 6) - 1)] * self.body / BODY;
+                let size = heading_size(*level, self.body);
                 self.gap(size * 0.8);
                 // A heading stays with the lines after it.
                 if self.y - size * LEADING - 3.0 * self.body * LEADING < self.bottom {
@@ -636,7 +725,7 @@ impl Layout {
                     }
                 }
             }
-            Block::Table(table) => self.table(table),
+            Block::Table(table) => self.headed_table(&[], table),
             Block::Callout { heading, blocks, bar, background } => self.callout(heading, blocks, *bar, *background),
             Block::Rule => {
                 self.gap(GAP);
@@ -894,53 +983,6 @@ impl Layout {
         self.gap(GAP);
     }
 
-    fn table(&mut self, table: &Table) {
-        let columns = table.aligns.len().max(1);
-        let pad = 4.0;
-        let width = (self.right - self.left) / columns as f32;
-        self.gap(GAP);
-        let top = self.advance(pad);
-        self.rule(self.left, self.right, top, 0.8);
-        for (r, row) in std::iter::once(&table.header).chain(&table.rows).enumerate() {
-            let style = Style::new(if r == 0 { Font::Bold } else { Font::Regular }, self.body);
-            let cells: Vec<Vec<Word>> = row
-                .iter()
-                .map(|cell| {
-                    let mut words = Words::new(&self.fonts);
-                    inlines(cell, &style, &mut words);
-                    words.out
-                })
-                .collect();
-            let lines: Vec<Vec<&[Word]>> = cells.iter().map(|c| wrap(c, width - 2.0 * pad)).collect();
-            let count = lines.iter().map(Vec::len).max().unwrap_or(0).max(1);
-            let line_h = self.body * LEADING;
-            let top = self.advance(count as f32 * line_h + pad);
-            for (c, cell) in lines.iter().enumerate() {
-                let align = table.aligns.get(c).copied().unwrap_or_default();
-                let (x0, x1) = (self.left + c as f32 * width + pad, self.left + (c + 1) as f32 * width - pad);
-                for (i, line) in cell.iter().enumerate() {
-                    let baseline = top - (i + 1) as f32 * line_h + self.body * 0.3;
-                    let lw = line_width(line);
-                    let x = match align {
-                        Align::Left => x0,
-                        Align::Center => (x0 + x1 - lw) / 2.0,
-                        Align::Right => x1 - lw,
-                    };
-                    self.draw_words(line, x, baseline);
-                }
-            }
-            if r == 0 {
-                self.rule(self.left, self.right, self.y + pad / 2.0, 0.5);
-            }
-        }
-        self.rule(self.left, self.right, self.y, 0.8);
-        if let Some(caption) = &table.caption {
-            self.gap(GAP / 2.0);
-            self.paragraph(caption, &Style::new(Font::Regular, self.body), Align::Center);
-        }
-        self.gap(GAP);
-    }
-
     fn paragraph(&mut self, content: &[Inline], style: &Style, align: Align) {
         let mut words = Words::new(&self.fonts);
         inlines(content, style, &mut words);
@@ -984,14 +1026,16 @@ impl Layout {
             }
             // The line's footnotes go at the foot of its page.
             let notes = self.fragments(line);
-            let foot = |l: &Self| {
-                let h: f32 = notes.iter().map(|f| f.height).sum();
-                if notes.is_empty() || !l.foot.is_empty() { h } else { h + FOOT_GAP }
-            };
-            if self.y < self.top() && self.y - h - foot(self) < self.bottom {
+            let foot = notes.iter().map(|f| f.height).sum();
+            if self.y < self.top() && self.y - h - self.foot_room(foot) < self.bottom {
                 self.new_page();
             }
-            self.bottom += foot(self);
+            if let Some(note) = notes.first()
+                && self.y - h - self.foot_room(foot) < self.bottom - 0.01
+            {
+                self.problems.push(crate::Problem::NoteTooTall { note: note.number });
+            }
+            self.bottom += self.foot_room(foot);
             self.foot.extend(notes);
             let top = self.advance(h);
             baseline = top - h + below;
@@ -1186,7 +1230,7 @@ fn inlines(inlines: &[Inline], style: &Style, out: &mut Words) {
     for i in inlines {
         match i {
             Inline::Text(t) => out.text(t, style),
-            Inline::Break => out.newline(),
+            Inline::Break => out.line_break(),
             Inline::Math(Formula::Set(math)) => out.formula(math, style),
             Inline::Code(text) | Inline::Math(Formula::Written(text)) => {
                 out.text(text, &Style { font: Font::Mono, size: style.size * 0.92, ..style.clone() })
@@ -1371,6 +1415,29 @@ mod tests {
 
     fn noted(text: &str, n: usize) -> Block {
         Block::Paragraph(vec![Inline::Text(text.into()), Inline::Note(n)])
+    }
+
+    /// A link to a block goes to the page the block is on, not to the foot
+    /// of the one it didn't fit on.
+    #[test]
+    fn a_link_goes_to_where_a_block_starts() {
+        let cell = || crate::doc::Cell::Own { content: vec![Inline::Text("c".into())], columns: 1, rows: 1 };
+        let table = |caption: Vec<Inline>| {
+            let aligns = vec![crate::doc::Align::Left];
+            Block::Table(crate::doc::Table {
+                id: 0,
+                aligns,
+                headers: 1,
+                rows: vec![vec![cell()], vec![cell()]],
+                caption,
+            })
+        };
+        let heading = Block::Heading { level: 1, content: vec![Inline::Text("H".into())] };
+        for block in [table(Vec::new()), table(vec![Inline::Text("Cap".into())]), heading] {
+            let text = Block::Paragraph(vec![Inline::Text("Text.".into())]);
+            let l = laid_out(&[text, Block::Anchor("t".into()), block.clone()], 0, 3.0);
+            assert_eq!(l.places[&Dest::Anchor("t".into())], (1, l.top()), "{block:?}");
+        }
     }
 
     #[test]

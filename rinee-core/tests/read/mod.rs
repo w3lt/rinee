@@ -1,6 +1,8 @@
-//! Reads the text of the PDFs rinpdf writes back from their bytes, on any
-//! system. It shares no code with the writer, reads only what that writes,
+//! Reads what the PDFs rinpdf writes show back from their bytes, on any
+//! system: text, rules and boxes, and where they are. It shares no code with the writer, reads only what that writes,
 //! and panics at anything else.
+
+#![allow(dead_code)] // each test file that has it reads only some
 
 use std::collections::HashMap;
 
@@ -8,14 +10,29 @@ use std::collections::HashMap;
 #[derive(Debug)]
 pub struct Shown {
     pub text: String,
+    /// Its left and right edges, without the spaces it ends with.
+    pub x: (f32, f32),
     /// Where its baseline is, in points from the page's bottom.
     pub y: f32,
+}
+
+/// A horizontal line, or a filled box with its foot at `y`.
+#[derive(Clone, Copy, Debug)]
+pub struct Shape {
+    pub x: (f32, f32),
+    pub y: f32,
+    /// How thick the line, or how high the box.
+    pub height: f32,
+    /// How many of the page's texts were drawn before it.
+    pub after: usize,
 }
 
 /// What a page shows, in the order it is drawn.
 #[derive(Debug, Default)]
 pub struct Page {
     pub shown: Vec<Shown>,
+    pub rules: Vec<Shape>,
+    pub boxes: Vec<Shape>,
     /// How many images it draws.
     pub images: usize,
 }
@@ -39,13 +56,22 @@ pub fn pages(pdf: &[u8]) -> Vec<Page> {
             let fonts = fonts
                 .chunks(4)
                 .map(|f| {
-                    let text = file.reference(file.dict(f[1].parse().unwrap()), "/ToUnicode");
-                    (f[0].to_owned(), characters(&file.stream(text)))
+                    let dict = file.dict(f[1].parse().unwrap());
+                    let text = characters(&file.stream(file.reference(dict, "/ToUnicode")));
+                    let glyphs = file.dict(between(dict, "/DescendantFonts [", " ").parse().unwrap());
+                    (f[0].to_owned(), Font { text, widths: widths(glyphs) })
                 })
                 .collect();
             content(&file.stream(file.reference(page, "/Contents")), &fonts)
         })
         .collect()
+}
+
+/// A font's glyphs, by number: the text each shows, and how wide it is in
+/// thousandths of the font's size.
+struct Font {
+    text: HashMap<u16, String>,
+    widths: HashMap<u16, f32>,
 }
 
 /// A PDF file's objects.
@@ -111,6 +137,18 @@ fn characters(cmap: &str) -> HashMap<u16, String> {
         .collect()
 }
 
+/// The widths a font's `/W [first [width …] …]` gives.
+fn widths(font: &str) -> HashMap<u16, f32> {
+    let (_, list) = font.split_once("/W [").unwrap();
+    let mut out = HashMap::new();
+    for run in list.split(']').take_while(|run| run.contains('[')) {
+        let (first, run) = run.split_once('[').unwrap();
+        let first: u16 = first.trim().parse().unwrap();
+        out.extend((first..).zip(run.split_whitespace().map(|w| w.parse::<f32>().unwrap())));
+    }
+    out
+}
+
 /// The two-byte numbers of a hex string, `<…>`.
 fn codes(hex: &str) -> Vec<u16> {
     let digits = hex.strip_prefix('<').and_then(|h| h.strip_suffix('>')).unwrap();
@@ -118,15 +156,19 @@ fn codes(hex: &str) -> Vec<u16> {
 }
 
 /// What a page's content draws.
-fn content(content: &str, fonts: &HashMap<String, HashMap<u16, String>>) -> Page {
+fn content(content: &str, fonts: &HashMap<String, Font>) -> Page {
     let mut page = Page::default();
-    // What the operators before it wrote; how `y` maps to the page's (its
-    // factors of x and y, and what is added), and those saved.
+    // What the operators before it wrote; how coordinates map to the page's
+    // (a matrix, as `cm` takes one), and those saved.
     let mut args: Vec<&str> = Vec::new();
-    let mut at = [0.0, 1.0, 0.0];
+    let mut at = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let mut saved = Vec::new();
     let mut font = None;
-    let mut y = 0.0;
+    let mut size = 0.0;
+    let mut pen = (0.0, 0.0);
+    let mut width = 0.0;
+    let mut path: Vec<(f32, f32)> = Vec::new();
+    let mut boxed = None;
     // Strings and kerns may touch: apart, each is a word.
     let content = content.replace('<', " <").replace('>', "> ").replace('[', " [ ").replace(']', " ] ");
     for word in content.split_whitespace() {
@@ -135,20 +177,59 @@ fn content(content: &str, fonts: &HashMap<String, HashMap<u16, String>>) -> Page
             continue;
         }
         let n = |i: usize| args[i].parse::<f32>().unwrap();
-        let up = |[a, b, c]: [f32; 3], x: f32, y: f32| a * x + b * y + c;
+        let on = |[a, b, c, d, e, f]: [f32; 6], x: f32, y: f32| (a * x + c * y + e, b * x + d * y + f);
         match word {
             "q" => saved.push(at),
             "Q" => at = saved.pop().unwrap(),
-            "cm" => at = [up(at, n(0), n(1)) - at[2], up(at, n(2), n(3)) - at[2], up(at, n(4), n(5))],
-            "Tf" => font = Some(&fonts[args[0]]),
-            "Tm" => y = up(at, n(4), n(5)),
+            "cm" => {
+                let (o, x, y) =
+                    (on(at, n(4), n(5)), on(at, n(0) + n(4), n(1) + n(5)), on(at, n(2) + n(4), n(3) + n(5)));
+                at = [x.0 - o.0, x.1 - o.1, y.0 - o.0, y.1 - o.1, o.0, o.1];
+            }
+            "Tf" => (font, size) = (Some(&fonts[args[0]]), n(1)),
+            "Tm" => pen = (n(4), n(5)),
             "Tj" | "TJ" => {
-                let glyphs = args.iter().filter(|a| a.starts_with('<')).flat_map(|a| codes(a));
-                let text = glyphs.map(|g| font.unwrap()[&g].as_str()).collect();
-                page.shown.push(Shown { text, y });
+                let font = font.unwrap();
+                let (mut x, mut end, mut text) = (pen.0, pen.0, String::new());
+                for arg in args.iter().filter(|a| !matches!(**a, "[" | "]")) {
+                    // A kern moves the pen back.
+                    let Some(glyphs) = arg.starts_with('<').then(|| codes(arg)) else {
+                        x -= arg.parse::<f32>().unwrap() * size / 1000.0;
+                        continue;
+                    };
+                    for g in glyphs {
+                        x += font.widths[&g] * size / 1000.0;
+                        // A part of a stretched sign shows no text.
+                        let shown = font.text.get(&g);
+                        text += shown.map_or("", String::as_str);
+                        if shown.is_none_or(|t| !t.trim().is_empty()) {
+                            end = x;
+                        }
+                    }
+                }
+                let (from, to) = (on(at, pen.0, pen.1), on(at, end, pen.1));
+                page.shown.push(Shown { text, x: (from.0, to.0), y: from.1 });
             }
             "Do" => page.images += 1,
-            "BT" | "ET" | "rg" | "RG" | "G" | "w" | "j" | "J" | "m" | "l" | "c" | "h" | "re" | "f" | "S" => {}
+            "w" => width = n(0),
+            "m" => path = vec![on(at, n(0), n(1))],
+            "l" => path.push(on(at, n(0), n(1))),
+            "S" => {
+                if let [from, to] = path[..]
+                    && from.1 == to.1
+                {
+                    page.rules.push(Shape { x: (from.0, to.0), y: from.1, height: width, after: page.shown.len() });
+                }
+                path.clear();
+            }
+            "re" => boxed = Some((on(at, n(0), n(1)), on(at, n(0) + n(2), n(1) + n(3)))),
+            "f" => {
+                if let Some((from, to)) = boxed.take() {
+                    let after = page.shown.len();
+                    page.boxes.push(Shape { x: (from.0, to.0), y: from.1, height: to.1 - from.1, after });
+                }
+            }
+            "BT" | "ET" | "rg" | "RG" | "G" | "j" | "J" | "c" | "h" => {}
             _ => panic!("the operator `{word}`"),
         }
         args.clear();

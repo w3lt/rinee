@@ -12,10 +12,10 @@ Missing[^x].
 
 [^q]: In a quote.
 
-| Cell[^t] |
-|---|
-| row[^t2] |
-: Caption[^cap]
+@table(caption=@format(Caption[^cap]))
+@header(Cell[^t])
+@row(row[^t2])
+@end(table)
 
 [^t]: Header note.
 [^t2]: Row note.

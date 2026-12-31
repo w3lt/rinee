@@ -1,7 +1,7 @@
 //! The text a reader sees, without markup, and its words: what the
 //! status bar counts.
 
-use rinc::ast::{Block, BlockKind, Caption, DefItem, Document, Merge, plain_text};
+use rinc::ast::{Block, BlockKind, Caption, CellPlace, DefItem, Document, plain_text};
 
 /// The text a reader sees, one block a line: no markup, front matter or
 /// formulas set apart. Words and characters are counted in it.
@@ -23,11 +23,16 @@ pub fn of_blocks(bs: &[Block]) -> String {
                 BlockKind::List(l) => l.items.iter().for_each(|it| blocks(&it.blocks, out)),
                 BlockKind::DefList(items) => items.iter().flat_map(DefItem::parts).for_each(|bs| blocks(bs, out)),
                 BlockKind::Table(t) => {
-                    for row in std::iter::once(&t.header).chain(&t.rows) {
-                        let cells = row.iter().filter(|c| c.merge == Merge::None).map(|c| plain_text(&c.content));
+                    out.extend(t.caption.as_ref().map(Caption::plain_text));
+                    // What a file holds isn't the document's text.
+                    for row in t.grid().into_iter().flat_map(|g| &g.rows) {
+                        let cells = row
+                            .cells
+                            .iter()
+                            .filter(|c| matches!(c.place, CellPlace::Own { .. }))
+                            .map(|c| plain_text(&c.content));
                         out.push(cells.collect::<Vec<_>>().join(" "));
                     }
-                    out.extend(t.caption.as_deref().map(plain_text));
                 }
                 BlockKind::Container { title, blocks: inner, .. } => {
                     out.extend(title.as_ref().map(|t| plain_text(&t.content)));
@@ -98,10 +103,10 @@ mod tests {
 
     #[test]
     fn readable_text_leaves_the_markup_out() {
-        let src = "---\ntitle: T\n---\n# Cover\n\n\\newpage\n\n- **Bold** [link](x.md) and `code`\n- [x] done\n\n> quoted\n\n| a | b |\n|---|---|\n| 1 | < |\n: Speeds\n\n@callout(tip)\n@title(Hint)\nSay $x$.[^n]\n@end(callout)\n\n[^n]: A note.\n\n@math()\nx^2\n@end(math)\n\n@code()\nfn f()\n@end(code)\n";
+        let src = "---\ntitle: T\n---\n# Cover\n\n\\newpage\n\n- **Bold** [link](x.md) and `code`\n- [x] done\n\n> quoted\n\n@table(caption=\"Speeds\")\n@header(a; b)\n@row(1; <)\n@end(table)\n\n@callout(tip)\n@title(Hint)\nSay $x$.[^n]\n@end(callout)\n\n[^n]: A note.\n\n@math()\nx^2\n@end(math)\n\n@code()\nfn f()\n@end(code)\n";
         assert_eq!(
             text(rinc::analyze(src).document()),
-            "Cover\nBold link and code\ndone\nquoted\na b\n1\nSpeeds\nHint\nSay x.\nA note.\nfn f()"
+            "Cover\nBold link and code\ndone\nquoted\nSpeeds\na b\n1\nHint\nSay x.\nA note.\nfn f()"
         );
     }
 }

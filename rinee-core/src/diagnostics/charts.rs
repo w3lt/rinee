@@ -1,9 +1,9 @@
-//! Charts and plots: what a chart's source shows of its file, their sizes,
-//! and what a document's plots take to draw. What the
-//! file holds is checked when it is read (`crate::charts`).
+//! Charts, plots and tables: what the source of what draws a data file shows
+//! of it, charts' and plots' sizes, and what a document's plots take to draw. What the
+//! file holds is checked when it is read (`crate::charts`, `crate::tables`).
 
 use rinc::Diagnostic;
-use rinc::ast::{BlockKind, Document, each_block};
+use rinc::ast::{BlockKind, Document, Span, each_block};
 
 use crate::charts::MAX_SERIES;
 use crate::csv::thousands;
@@ -15,6 +15,9 @@ pub(super) fn check(doc: &Document, em: f32, out: &mut Vec<Diagnostic>) {
         let c = match &b.kind {
             BlockKind::Chart(c) => c,
             BlockKind::Plot(p) => return super::images::sizes(&p.width, &p.height, em, out),
+            BlockKind::Table(t) => {
+                return out.extend(t.file().and_then(|f| path_error(&f.path, &f.path_span, "table")));
+            }
             _ => return,
         };
         super::images::sizes(&c.width, &c.height, em, out);
@@ -28,9 +31,7 @@ pub(super) fn check(doc: &Document, em: f32, out: &mut Vec<Diagnostic>) {
                 .help("split the series between charts"),
             );
         }
-        if let Some((message, help)) = problem(&c.path) {
-            out.push(Diagnostic::error(c.path_span.clone(), message).help(help));
-        }
+        out.extend(path_error(&c.path, &c.path_span, "chart"));
     });
     for at in past_budget(doc) {
         let most = thousands(MAX_DOCUMENT_COST as usize);
@@ -42,30 +43,32 @@ pub(super) fn check(doc: &Document, em: f32, out: &mut Vec<Diagnostic>) {
     }
 }
 
-/// What is wrong with a chart's path, as far as it shows: none for a CSV
-/// file in the document's folder, as an image is, or for no path, which is
-/// the compiler's to report.
-fn problem(path: &str) -> Option<(&'static str, &'static str)> {
-    if path.is_empty() {
-        None
-    } else if super::images::remote(path) {
-        Some(("rinee doesn't fetch data from the web", "save the file beside the document and give its path"))
-    } else if crate::rin::own_image_path(path).is_none() {
-        Some((
-            "a chart's data is a file in the document's folder",
-            "give its path from the document, as `data/sales.csv`: no `/` first, `..` or `:`",
-        ))
-    } else if !path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("csv")) {
-        Some(("a chart reads CSV files", "save the data as CSV, in a file named `….csv`"))
-    } else {
-        None
+/// The error of the path at `span` of a `what`'s data file, as far as it
+/// shows: none for a CSV file in the document's folder, as an image is, or
+/// for no path, which is the compiler's to report.
+fn path_error(path: &str, span: &Span, what: &str) -> Option<Diagnostic> {
+    if path.is_empty() || readable(path) {
+        return None;
     }
+    let (message, help) = if super::images::remote(path) {
+        ("rinee doesn't fetch data from the web".to_owned(), "save the file beside the document and give its path")
+    } else if crate::rin::own_image_path(path).is_none() {
+        (
+            format!("a {what}'s data is a file in the document's folder"),
+            "give its path from the document, as `data/sales.csv`: no `/` first, `..` or `:`",
+        )
+    } else {
+        (format!("a {what} reads CSV files"), "save the data as CSV, in a file named `….csv`")
+    };
+    Some(Diagnostic::error(span.clone(), message).help(help))
 }
 
-/// Whether a chart's file may be read: a CSV file in the document's folder,
-/// as its path shows.
+/// Whether a data file may be read: a CSV file in the document's folder, as
+/// its path shows.
 pub fn readable(path: &str) -> bool {
-    !path.is_empty() && problem(path).is_none()
+    !super::images::remote(path)
+        && crate::rin::own_image_path(path).is_some()
+        && path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("csv"))
 }
 
 #[cfg(test)]
@@ -89,6 +92,9 @@ mod tests {
         assert_eq!(found(&chart("\"C:s.csv\"")), [outside]);
         assert_eq!(found(&chart("\"s.tsv\"")), ["a chart reads CSV files"]);
         assert_eq!(found(&chart("\"csv\"")), ["a chart reads CSV files"]);
+        assert_eq!(found("@table(\"../s.csv\")"), ["a table's data is a file in the document's folder"]);
+        assert_eq!(found("@table(\"s.tsv\")"), ["a table reads CSV files"]);
+        assert_eq!(found("@table(\"\")"), ["a table's path names its data file"]);
         assert!(super::readable("s.csv") && !super::readable("") && !super::readable("../s.csv"));
     }
 

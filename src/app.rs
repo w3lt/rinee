@@ -1570,32 +1570,6 @@ fn on_menu(ui: Ui, id: &str) {
         "math" => fmt(Format::Math),
         "link" => fmt(Format::Link),
         "color" => ui.picker.set(true),
-        t if t.starts_with("table_") => {
-            use crate::editor::TableOp;
-            let op = match t {
-                "table_column_before" => TableOp::ColumnBefore,
-                "table_column_after" => TableOp::ColumnAfter,
-                "table_delete_column" => TableOp::DeleteColumn,
-                "table_row_above" => TableOp::RowAbove,
-                "table_row_below" => TableOp::RowBelow,
-                "table_delete_row" => TableOp::DeleteRow,
-                "table_align_left" => TableOp::Align(rinee_core::rinc::ast::Align::Left),
-                "table_align_center" => TableOp::Align(rinee_core::rinc::ast::Align::Center),
-                "table_align_right" => TableOp::Align(rinee_core::rinc::ast::Align::Right),
-                _ => return,
-            };
-            if !ed.borrow_mut().table_edit(op) {
-                flash(ui, "Put the caret in a table. Its header stays first, and its last column stays.".to_owned());
-            }
-        }
-        "format_table" => {
-            if !ed.borrow_mut().format_table() {
-                flash(
-                    ui,
-                    "Put the caret in a table to format it. Rows can't have more cells than the header.".to_owned(),
-                );
-            }
-        }
         "toggle_spellcheck" => {
             let on = toggle_setting(SPELL_KEY);
             show_setting("toggle_spellcheck", on);
@@ -2048,8 +2022,6 @@ pub fn App() -> impl IntoView {
             ("=" | "+", true, _, false) => "zoom_in",
             ("-", true, false, false) => "zoom_out",
             ("0" | ")", true, true, false) => "zoom_reset",
-            // Option+T types "†" on a Mac keyboard.
-            ("t", true, false, true) | ("†", true, false, true) => "format_table",
             ("arrowup", false, false, true) => "move_line_up",
             ("arrowdown", false, false, true) => "move_line_down",
             ("arrowup", true, false, true) => "move_section_up",

@@ -25,11 +25,11 @@ What would change, and how.
 
 # Cost and timeline {#sec-cost}
 
-| Phase   | Time    | Cost     |
-|---------|--------:|---------:|
-| Pilot   | 2 weeks |  \$5,000 |
-| Rollout | 6 weeks | \$20,000 |
-: Cost and timeline {#tbl-cost}
+@table(caption="Cost and timeline", align=[left, right, right]) {#tbl-cost}
+@header(Phase; Time; Cost)
+@row(Pilot; 2 weeks; \$5,000)
+@row(Rollout; 6 weeks; \$20,000)
+@end(table)
 
 @ref(tbl-cost) assumes the pilot succeeds; the rollout waits on its results.
 

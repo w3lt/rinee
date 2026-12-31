@@ -97,8 +97,8 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
             token(if start == open && !call { Slot::Label } else { Slot::Nothing })
         }
         ScopeKind::References => token(Slot::Nothing),
-        // An image's or a chart's path: a path, which the editor
-        // completes.
+        // An image's, a chart's or a table's path: a path, which the
+        // editor completes.
         ScopeKind::String if file_path(a, id) => None,
         // A code block's language: a name, which the editor completes, as
         // it knows the languages it highlights.
@@ -126,7 +126,7 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
             }
         }
         // A command block's body: a command at a line's start.
-        ScopeKind::Chart => {
+        ScopeKind::Chart | ScopeKind::Table => {
             let block = block_name(a, id)?;
             text_slot(a, caret).map(|found| match found.slot {
                 Slot::Commands { line: true, .. } => Found { slot: Slot::Body(block), ..found },
@@ -146,6 +146,13 @@ pub(crate) fn at(a: &Analysis, caret: usize) -> Option<Found> {
                 _ => found,
             })
         }
+        // A row's cells: text, with no block at a line's start.
+        ScopeKind::Row => text_slot(a, caret).map(|found| match found.slot {
+            Slot::Commands { sources, .. } => {
+                Found { slot: Slot::Commands { line: false, sources, within: None }, ..found }
+            }
+            _ => found,
+        }),
         // Text: the document's, a container's, a style's, a link's, or a
         // `@format(…)`'s. A source's refers to nothing: no `@ref` or `@cite`.
         _ => text_slot(a, caret).map(|found| match found.slot {
@@ -209,8 +216,8 @@ fn command_of(a: &Analysis, mut id: ScopeId) -> Option<(&'static Command, usize)
     }
 }
 
-/// Whether string `id` is an image's or a chart's path: the first of its
-/// arguments.
+/// Whether string `id` is an image's, a chart's or a table's path: the
+/// first of its arguments.
 fn file_path(a: &Analysis, id: ScopeId) -> bool {
     let s = &a.scopes()[id];
     let Some(command) =
@@ -218,7 +225,8 @@ fn file_path(a: &Analysis, id: ScopeId) -> bool {
     else {
         return false;
     };
-    let takes_path = command_of(a, id).is_some_and(|(c, _)| matches!(c.syntax, Syntax::Figure | Syntax::Chart));
+    let takes_path =
+        command_of(a, id).is_some_and(|(c, _)| matches!(c.syntax, Syntax::Figure | Syntax::Chart | Syntax::Table));
     takes_path && a.text()[command.content.start..s.open.start].trim().is_empty()
 }
 
@@ -320,16 +328,22 @@ fn slot(parsed: &Parsed, prefix: &str, command: &Command, call: bool) -> Slot {
                 Some(FieldKind::Text) => Slot::Format,
                 _ => Slot::Nothing,
             },
-            (Syntax::Plot, Some(b'(' | b',')) => {
+            (Syntax::Plot | Syntax::Table, Some(b'(' | b',')) => {
                 let args: Vec<Arg> = parsed.groups.iter().flatten().cloned().collect();
-                only(Slot::Keys(keys(command), used(&args)), false)
+                // One drawing a file starts with its path.
+                let from_file = command.syntax == Syntax::Table && args.first().is_some_and(|a| a.key.is_none());
+                let keys = if from_file { rinc::tables::FILE_KEYS } else { keys(command) };
+                only(Slot::Keys(keys, used(&args)), false)
             }
-            (Syntax::Plot, Some(b'=')) if key_before() == "caption" => Slot::Format,
             (Syntax::Figure | Syntax::Chart | Syntax::Series, Some(b',')) => {
                 let args: Vec<Arg> = parsed.groups.iter().flatten().cloned().collect();
                 only(Slot::Keys(keys(command), used(&args)), false)
             }
-            (Syntax::Figure | Syntax::Chart, Some(b'=')) if key_before() == "caption" => Slot::Format,
+            (Syntax::Figure | Syntax::Chart | Syntax::Plot | Syntax::Table, Some(b'='))
+                if key_before() == "caption" =>
+            {
+                Slot::Format
+            }
             _ => Slot::Nothing,
         },
     }
@@ -341,6 +355,7 @@ fn keys(command: &Command) -> &'static [(&'static str, &'static str)] {
         Syntax::Figure => rinc::figures::KEYS,
         Syntax::Chart => rinc::charts::KEYS,
         Syntax::Plot => rinc::plots::KEYS,
+        Syntax::Table => rinc::tables::KEYS,
         Syntax::Series => SeriesKind::from_name(command.name).map_or(&[], rinc::charts::series_keys),
         _ => &[],
     }

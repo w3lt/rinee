@@ -354,7 +354,7 @@ try {
   await test("enter ends an empty item", "- a\n- |", () => key("Enter"), "- a\n|");
   await test("enter numbers items", "1. a|", async () => { await key("Enter"); await type("b"); }, "1. a\n2. b|");
   await test("shift+enter breaks a line", "a|", () => key("Enter", { shift: true }), "a\\\n|");
-  await test("shift+enter in a table cell does nothing", "| a |\n|---|\n| x‸ |", () => key("Enter", { shift: true }), "| a |\n|---|\n| x‸ |");
+  await test("enter in a table starts a line", "@table()\n@header(a)‸\n@end(table)", async () => { await key("Enter"); await type("@row(1)"); }, "@table()\n@header(a)\n@row(1)‸\n@end(table)");
   await test("enter in code", "@code()\nx|\n@end(code)", async () => { await key("Enter"); await type("y"); }, "@code()\nx\ny|\n@end(code)");
   await test("enter closes a formula typed", "|", async () => { await type("@math()\nx"); }, "@math()\nx|\n@end(math)");
   await test("enter closes a callout typed", "|", async () => { await type("@callout(note)\nx"); }, "@callout(note)\nx|\n@end(callout)");
@@ -395,20 +395,9 @@ try {
   console.log("blocks");
   await test("types in heading", "# Ti|", () => type("tle"), "# Title|");
   await test("types after math", "$x$|", () => type(" y"), "$x$ y|");
-  await test("types in table source", "| a |\n|---|\n| 1‸ |", () => type("2"), "| a |\n|---|\n| 12‸ |");
+  await test("types in table source", "@table()\n@header(a)\n@row(1‸)\n@end(table)", () => type("2"), "@table()\n@header(a)\n@row(12‸)\n@end(table)");
   await test("types in callout", "@callout(note)\nab|\n@end(callout)", () => type("c"), "@callout(note)\nabc|\n@end(callout)");
   await test("types in a callout's title", "@callout(note)\n@title(T|)\nab\n@end(callout)", () => type("i"), "@callout(note)\n@title(Ti|)\nab\n@end(callout)");
-  await test("tab walks table cells and adds a row", "| a‸ | b |\n|---|---|\n| 1 | 2 |", async () => {
-    await key("Tab");
-    await type("B");
-    await key("Tab");
-    await key("Tab");
-    await key("Tab");
-    await type("3");
-  }, "| a | B |\n|---|---|\n| 1 | 2 |\n| 3‸ |  |");
-  await test("formats the table at the caret", "|a|bb|\n|-|-:|\n|1‸|2|", async () => {
-    await key("t", { cmd: true, alt: true });
-  }, "| a   |  bb |\n| --- | --: |\n| 1‸   |   2 |");
   await test("pasting a URL over a selection links it", "See ‸the report‸ now", async () => {
     await evaluate(`(() => {
       const dt = new DataTransfer();
@@ -546,14 +535,14 @@ try {
     await expectEq("document.querySelector('.ref[data-ref] .mk').getClientRects().length", 1);
   }, "# A {#sec-a}\n\nSee @ref(sec-a|).");
 
-  await test("blocks are numbered like the PDF", "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n@math() {#e}\nx\n@end(math)\n\nend‸", async () => {
+  await test("blocks are numbered like the PDF", "---\nnumbering: true\n---\n# A\n\n## B\n\n@table(caption=\"Speed\")\n@header(a)\n@end(table)\n\n@math() {#e}\nx\n@end(math)\n\nend‸", async () => {
     const before = (sel) => `getComputedStyle(document.querySelector(${JSON.stringify(sel)}), '::before').content`;
     await expectEq(before(".h2"), '"1.1"');
-    await expectEq(before(".caption"), '"Table 1: "');
+    await expectEq("document.querySelector('.caption').textContent", "Table 1: Speed");
     await expectEq("getComputedStyle(document.querySelector('.mathblock'), '::after').content", '"(1)"');
-  }, "---\nnumbering: true\n---\n# A\n\n## B\n\n| a |\n|---|\n| 1 |\n: Speed\n\n@math() {#e}\nx\n@end(math)\n\nend‸");
+  }, "---\nnumbering: true\n---\n# A\n\n## B\n\n@table(caption=\"Speed\")\n@header(a)\n@end(table)\n\n@math() {#e}\nx\n@end(math)\n\nend‸");
 
-  const refDoc = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n| a |\n|---|\n| 1 |\n: Speed {#tbl-speed}\n\n@math() {#eq-t}\nx\n@end(math)\n\nSee ";
+  const refDoc = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n@table(caption=\"Speed\") {#tbl-speed}\n@header(a)\n@end(table)\n\n@math() {#eq-t}\nx\n@end(math)\n\nSee ";
   await test("typing @ref( suggests labels, Enter takes one", refDoc + "‸", async () => {
     await type("@ref(t");
     await sleep(80);
@@ -1038,11 +1027,11 @@ try {
           (window.__reads ??= []).push(paths);
           return paths.map((p) => files[p].number);
         }
-        // A chart or plot request ends in its source; errors are at places in it.
+        // A request to draw ends in its source; errors are at places in it.
         if (cmd === "render_chart") {
           const text = new TextDecoder().decode(args);
           const version = Number(new DataView(args.buffer, args.byteOffset, args.byteLength).getBigUint64(8, true));
-          const source = text.slice(text.search(/@(chart|plot)\\(/));
+          const source = text.slice(text.search(/@(chart|plot|table)\\(/));
           // A test can hold a plot's drawing, as long sampling would.
           if (source.startsWith("@plot(")) await window.__plotHeld;
           // Or a chart's, by its caption.
@@ -1053,14 +1042,17 @@ try {
           const g = source.indexOf("g(x) = @sqrt(-1");
           if (source.startsWith("@plot(") && g >= 0) {
             const warnings = [{ start: g, end: g + 1, message: "no sampled x between -1 and 1 gives \\u0060g\\u0060 a real value", help: null }];
-            return { svg: '<svg class="chart-drawn" viewBox="0 0 100 60" width="50%"></svg>', errors: [], warnings };
+            return { html: '<svg class="chart-drawn" viewBox="0 0 100 60" width="50%"></svg>', errors: [], warnings };
           }
-          if (file.broken) return { svg: null, errors: [{ start: 0, end: 6, message: "s.csv has no column v", help: null }] };
+          if (file.broken) return { html: null, errors: [{ start: 0, end: 6, message: "s.csv has no column v", help: null }] };
           const at = source.indexOf('"missing.csv"');
-          if (at >= 0) return { svg: null, errors: [{ start: at, end: at + 13, message: "can't read the file \\u0060missing.csv\\u0060", help: null }] };
+          if (at >= 0) return { html: null, errors: [{ start: at, end: at + 13, message: "can't read the file \\u0060missing.csv\\u0060", help: null }] };
+          if (source.startsWith("@table(")) {
+            return { html: '<span class="scroll"><table data-n="' + file.data + '"><thead><tr><th>m</th></tr></thead><tbody><tr><td>**1**</td></tr></tbody></table></span>', errors: [], cells: window.__cells ?? 2, text: 4 };
+          }
           // A test can ask for drawings of 40 MiB, two past the budget.
           const filler = file.huge ? "<!--" + "x".repeat(40 * 1024 * 1024) + "-->" : "";
-          return { svg: '<svg class="chart-drawn" data-n="' + file.data + '" viewBox="0 0 100 60" width="50%">' + filler + '</svg>', errors: [] };
+          return { html: '<svg class="chart-drawn" data-n="' + file.data + '" viewBox="0 0 100 60" width="50%">' + filler + '</svg>', errors: [] };
         }
         if (cmd === "print_pdf") {
           // A test can hold the answer, as a slow print would.
@@ -1407,6 +1399,44 @@ try {
     await sleep(80);
     await expectEq(numbers, "2,2");
   }, `${chart}\n\n${costs}\n\nEnd‸`);
+  const data = "@table(\"s.csv\", caption=@format(The *numbers*)) {#tbl-s}";
+  await test("a file's table is drawn under its caption, and changes with the charts of its file", `${chart}\n\n${data}\n\nSee @ref(tbl-s).‸`, async () => {
+    await fresh();
+    await expectEq("document.querySelector('.w.table .caption').innerText", "Table 1: The numbers");
+    await expectEq("document.querySelector('.w.table td').textContent", "**1**");
+    await expectEq("document.querySelector('.ref[data-ref]').dataset.ref", "Table 1");
+    const shown = "document.querySelector('.w.chart svg').dataset.n + document.querySelector('.w.table table').dataset.n";
+    await expectEq(shown, "11");
+    await evaluate("window.__chartData = 2; window.__chartHeld = { caption: 'numbers', until: new Promise(r => window.__letGo = r) }; window.dispatchEvent(new Event('focus'))");
+    await sleep(80);
+    await expectEq(shown, "11");
+    await evaluate("window.__letGo(); window.__chartHeld = undefined; window.__chartData = 1");
+    await sleep(80);
+    await expectEq(shown, "22");
+    await expectEq("__reads.at(-1).join()", "s.csv");
+  }, `${chart}\n\n${data}\n\nSee @ref(tbl-s).‸`);
+  await test("clicking a file's table edits its arguments", `${data}\n\nEnd‸`, () => clickIn(".w.table td"), `${data.slice(0, -1)}‸}\n\nEnd`);
+  // Seven of 20,000 cells: the document's tables draw 100,000 in all.
+  const many = new Array(6).fill('@table("s.csv")').join("\n\n");
+  await test("a table past what a document's tables may draw shows its source, until it fits", `${many}\n\n@table("s.csv", align=[left])\n\nEnd‸`, async () => {
+    await evaluate("window.__cells = 20000");
+    await fresh();
+    await expectEq("document.querySelectorAll('.w.table').length", 5);
+    await expectEq("document.querySelectorAll('.b.table .chart-error').length", 2);
+    await expectEq("document.querySelector('.chart-error').title.split(';')[0]", "`s.csv` doesn't fit in the 100,000 cells a document's tables may draw from files");
+    await expectEq("document.querySelector('.status').textContent.includes('2 errors')", true);
+    await evaluate("window.__cells = 10");
+    await fresh();
+    await expectEq("document.querySelectorAll('.w.table').length", 7);
+    await expectEq("document.querySelector('.status').textContent.includes('error')", false);
+    await evaluate("window.__cells = undefined");
+  }, `${many}\n\n@table("s.csv", align=[left])\n\nEnd‸`);
+  const absent = "@table(\"missing.csv\")";
+  await test("a table whose file can't be read shows its source, saying why", `${absent}\n\nEnd‸`, async () => {
+    await sleep(50);
+    await expectEq("document.querySelectorAll('.w.table').length", 0);
+    await expectEq("document.querySelector('.b.table .chart-error').title", "can't read the file `missing.csv`");
+  }, `${absent}\n\nEnd‸`);
   // The one put back asks for no drawing itself: it shows what is wrong.
   await test("a chart put back is drawn from the file as it is now, with the others", `${chart}\n\n${costs}\n\nEnd‸`, async () => {
     await evaluate("window.__chartBroken = true");
@@ -1529,7 +1559,7 @@ try {
     await clickIn(".w.math", { modifiers: 8 });
     await inView("document.querySelector('.mathsrc')");
   }, "‸" + below + "‸");
-  await test("shift-clicking a formula in a table selects all of the table", "a‸bc\n\n| a | $drawn$ |\n|---|---|\n| 1 | 2 |\n\nEnd", () => clickIn(".w.table .w.math", { modifiers: 8 }), "a‸bc\n\n| a | $drawn$ |\n|---|---|\n| 1 | 2 |‸\n\nEnd");
+  await test("shift-clicking a formula in a table selects all of the table", "a‸bc\n\n@table()\n@header(a; $drawn$)\n@row(1; 2)\n@end(table)\n\nEnd", () => clickIn(".w.table .w.math", { modifiers: 8 }), "a‸bc\n\n@table()\n@header(a; $drawn$)\n@row(1; 2)\n@end(table)‸\n\nEnd");
   await test("shift-clicking a formula from outside the editor only edits it", "a‸bc $drawn$ def", async () => {
     await evaluate("document.activeElement.blur()");
     await clickIn(".w.math", { modifiers: 8 });
@@ -1582,12 +1612,36 @@ try {
     await mouse("mouseReleased", 0, 3);
     await sleep(50);
   }, "Intro\n\n@math()\n‸drawn\n‸@end(math)\n\nEnd");
-  await test("clicking a table edits its source, at its end", "| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd‸", () => clickIn(".w.table td"), "| a | b |\n|---|---|\n| 1 | 2 |‸\n\nEnd");
-  await test("⌘-clicking a link in a table still opens it", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", async () => {
+  await test("clicking a table edits its source, after its last row", "@table()\n@header(a; b)\n@row(1; 2)\n@end(table)\n\nEnd‸", () => clickIn(".w.table td"), "@table()\n@header(a; b)\n@row(1; 2)‸\n@end(table)\n\nEnd");
+  const wide = `@table(caption=@format(A *cap*), align=[left, right, right]) {#t}\n@header(Tool; Time; <)\n@header(^; Idle; Busy)\n@row(${"w".repeat(300)}; 1;\n  two\n  lines)\n@row(^; ^; ^)\n@row(x; 2; 3; 4; 5)\nno row\n@end(table)\n\nEnd‸`;
+  await test("a table is drawn with its caption above, its header and its merged cells", wide, async () => {
+    const box = (sel) => `document.querySelector('.w.table ${sel}').getBoundingClientRect()`;
+    await expectEq("document.querySelector('.w.table .caption').innerText", "Table 1: A cap");
+    await expectEq(`${box(".caption")}.bottom <= ${box("table")}.top`, true);
+    await expectEq("document.querySelectorAll('.w.table thead tr').length + ',' + document.querySelectorAll('.w.table tbody tr').length", "2,3");
+    await expectEq("[...document.querySelectorAll('.w.table th')].map(c => c.colSpan + 'x' + c.rowSpan).join(' ')", "1x2 2x1 1x1 1x1");
+    // A long word breaks to stay in the page's column; line breaks in the
+    // source are spaces; a row all joined to others is a line high.
+    await expectEq(`${box("table")}.width <= ${box(".scroll")}.width + 1`, true);
+    await expectEq("document.querySelectorAll('.w.table tbody td')[2].innerText", "two lines");
+    await expectEq("document.querySelectorAll('.w.table tbody tr')[1].getBoundingClientRect().height > 15", true);
+    await expectEq("getComputedStyle(document.querySelector('.w.table tbody td')).verticalAlign", "top");
+    await expectEq("document.querySelector('.w.table .omitted').textContent", "Not shown: 2 extra cells, 1 line that isn't a row");
+  }, wide);
+  await test("code in a cell keeps its spaces", "@table()\n@header(`a  b`)\n@end(table)\n\n`a  b`\n\nEnd‸", async () => {
+    await expectEq("(() => { const [cell, text] = [...document.querySelectorAll('code.i')].map((c) => c.getBoundingClientRect().width / parseFloat(getComputedStyle(c).fontSize)); return Math.abs(cell - text) < 0.1; })()", true);
+  }, "@table()\n@header(`a  b`)\n@end(table)\n\n`a  b`\n\nEnd‸");
+  await test("clicking what a table doesn't show goes to the first of it", wide, () => clickIn(".w.table .omitted"), wide.replace("End‸", "End").replace("; 4;", "‸; 4;"));
+  const columns = Array.from({ length: 40 }, (_, i) => `column${i}`).join("; ");
+  await test("a table wider than the page scrolls in its own box", `@table()\n@header(${columns})\n@end(table)\n\nEnd‸`, async () => {
+    await expectEq("(b => b.scrollWidth > b.clientWidth)(document.querySelector('.w.table .scroll'))", true);
+    await expectEq("(b => b.scrollWidth <= b.clientWidth)(document.querySelector('.editor').parentElement)", true);
+  }, `@table()\n@header(${columns})\n@end(table)\n\nEnd‸`);
+  await test("⌘-clicking a link in a table still opens it", "@table()\n@header([x](https://x.org/a))\n@row(1)\n@end(table)\n\nEnd‸", async () => {
     await evaluate("__calls.length = 0");
     await clickIn(".w.table [data-href]", { modifiers: process.platform === "darwin" ? 4 : 2 });
     await expectEq(calls("open_url"), "open_url");
-  }, "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸");
+  }, "@table()\n@header([x](https://x.org/a))\n@row(1)\n@end(table)\n\nEnd‸");
   await test("a press on a formula released off it changes nothing", "$drawn$ and text‸", async () => {
     await mouseAt("mousePressed", await pointIn(".w.math"));
     await sleep(30);
@@ -1595,7 +1649,7 @@ try {
     await sleep(50);
     await expectEq("document.querySelectorAll('.w.math').length", 1);
   }, "$drawn$ and text‸");
-  await test("a plain click on a link in a table edits the table", "| [x](https://x.org/a) |\n|---|\n| 1 |\n\nEnd‸", () => clickIn(".w.table [data-href]"), "| [x](https://x.org/a) |\n|---|\n| 1 |‸\n\nEnd");
+  await test("a plain click on a link in a table edits the table", "@table()\n@header([x](https://x.org/a))\n@row(1)\n@end(table)\n\nEnd‸", () => clickIn(".w.table [data-href]"), "@table()\n@header([x](https://x.org/a))\n@row(1)‸\n@end(table)\n\nEnd");
   await test("⌘-clicking a link opens it, leaving the caret", "See [x](https://x.org/a) now‸", async () => {
     await evaluate("__calls.length = 0");
     await clickIn("[data-href]", { modifiers: cmd });
@@ -1986,7 +2040,7 @@ try {
     await sleep(50);
     await type("Tool");
     const text = await evaluate("wasmBindings.rinee_text()");
-    const want = "Intro\n\n| Tool | Column |\n| ------ | ------ |\n| Cell   | Cell   |";
+    const want = "Intro\n\n@table()\n@header(Tool; Column)\n@row(Cell; Cell)\n@end(table)";
     const ok = text === want;
     results.push(ok);
     console.log(ok ? "  ok  a table goes in after the paragraph, its first header selected" : `FAIL  insert table\n      got ${JSON.stringify(text)}`);
@@ -2203,14 +2257,14 @@ try {
   }
 
   {
-    // A `|` in a table's code is the code's: it ends no cell.
-    const piped = "| a | b |\n|---|---|\n| `x | y` | z |\n\nend";
-    await load(piped, piped.length);
+    // A `;` in a table's code is the code's: it ends no cell.
+    const coded = "@table()\n@header(a; b)\n@row(`x ; y`; z)\n@end(table)\n\nend";
+    await load(coded, coded.length);
     await sleep(50);
     const shown = await evaluate("document.querySelector('.editor .table code').innerText");
-    const ok = shown === "x | y";
+    const ok = shown === "x ; y";
     results.push(ok);
-    console.log(ok ? "  ok  a pipe in a table's code is the code's" : `FAIL  table pipe (${shown})`);
+    console.log(ok ? "  ok  a semicolon in a table's code is the code's" : `FAIL  table semicolon (${shown})`);
   }
 
   {
@@ -3049,21 +3103,6 @@ try {
     console.log(ok ? "  ok  typing at the end keeps the view where it is" : `FAIL  view kept at the end (typed ${typed}, scrollTop ${before} -> ${after})`);
   }
 
-  await test("Format > Table inserts a column to type in", "| Tool | Time |\n|---|---|\n| Ours‸ | 1.2s |", async () => {
-    await evaluate(`__listeners["menu"][0]({ payload: "table_column_after" })`);
-    await type("x");
-  }, "| Tool |     | Time |\n| ---- | --- | ---- |\n| Ours | x‸    | 1.2s |");
-  await test("Format > Table inserts a row above", "| Tool | Time |\n|---|---|\n| Ours‸ | 1.2s |", async () => {
-    await evaluate(`__listeners["menu"][0]({ payload: "table_row_above" })`);
-    await type("New");
-  }, "| Tool | Time |\n| ---- | ---- |\n| New‸     |      |\n| Ours | 1.2s |");
-  await test("Format > Table deletes a column", "| Tool | Time |\n|---|---|\n| Ours‸ | 1.2s |\n| Other | 2.8s |", async () => {
-    await evaluate(`__listeners["menu"][0]({ payload: "table_delete_column" })`);
-  }, "| Time |\n| ---- |\n| ‸1.2s |\n| 2.8s |");
-  await test("Format > Table aligns a column right", "| Tool | Time |\n|---|---|\n| Ours | 1.2s‸ |", async () => {
-    await evaluate(`__listeners["menu"][0]({ payload: "table_align_right" })`);
-  }, "| Tool | Time |\n| ---- | ---: |\n| Ours | ‸1.2s |");
-
   console.log("auto save");
   {
     await reloadApp({ disk: "draft" });
@@ -3198,7 +3237,7 @@ try {
   }
 
   if (process.env.SCREENSHOT) {
-    const sample = `---\ntitle: Benchmark\n---\n# Summary\n\nOur add-in was {green}**fastest**{/} on 4 of 5 tasks (see @ref(tbl-speed)), with ==no corruption==.\n\n@callout(tip)\n@title(Recommendation)\nShip it to the pilot group.\n@end(callout)\n\n| Tool | Word | Excel |\n|---|--:|--:|\n| Ours | {bg:#d4f7d4}1.2s{/} | 0.9s |\n| Other | 2.8s | 1.4s |\n: Task time {#tbl-speed}\n\nInline $x^2$ and code \`fn()\`, a [link](https://x.y).\n\n- [x] Word\n- [ ] Excel\n\n1. one\n2. two\n\n> A quote.\n\n@code(rust)\nfn main() {}\n@end(code)\n\n---\n\nEnd.`;
+    const sample = `---\ntitle: Benchmark\n---\n# Summary\n\nOur add-in was {green}**fastest**{/} on 4 of 5 tasks (see @ref(tbl-speed)), with ==no corruption==.\n\n@callout(tip)\n@title(Recommendation)\nShip it to the pilot group.\n@end(callout)\n\n@table(caption="Task time", align=[left, right, right]) {#tbl-speed}\n@header(Tool; Word; Excel)\n@row(Ours; {bg:#d4f7d4}1.2s{/}; 0.9s)\n@row(Other; 2.8s; 1.4s)\n@end(table)\n\nInline $x^2$ and code \`fn()\`, a [link](https://x.y).\n\n- [x] Word\n- [ ] Excel\n\n1. one\n2. two\n\n> A quote.\n\n@code(rust)\nfn main() {}\n@end(code)\n\n---\n\nEnd.`;
     await load(sample, sample.indexOf("fastest") + 2);
     await sleep(200);
     const shot = await send("Page.captureScreenshot", { format: "png" });

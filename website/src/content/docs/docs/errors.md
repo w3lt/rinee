@@ -50,6 +50,12 @@ are.
 | `width=…` isn't a size | Write a number and a unit, as `width="60%"` or `height="5cm"`. |
 | rinee doesn't fetch images from the web | Save the image beside the document and give its path. |
 | a chart holds its series, one a line | Write `@bar("column")`, `@line("column")`, `@scatter("column")` or `@pie("column")` on lines of their own, and end the [chart](../manual/charts/) with `@end(chart)`. |
+| a table holds its rows, each a `@header(…)` or `@row(…)` | Write each row as `@row(a; b)` on a line of its own, and end the [table](../manual/tables/) with `@end(table)`. |
+| this row has 3 cells; the table has 2 | Write a cell for each of the header's, an empty one too. A `;` in a cell's text is [written `\;`](../manual/tables/#cells). |
+| a table with a file has no `@end(table)` | Remove it: a table that [draws a file](../manual/tables/#tables-from-a-csv-file) ends with its arguments. |
+| `@row(` isn't closed | End it with `)`. A `(` in a cell needs a `)` of its own, or is [written `\(`](../manual/escaping/#parentheses). |
+| these merged cells don't form a rectangle | Mark each cell of the [merged ones](../manual/tables/#merged-cells) with `<` or `^`. |
+| the columns need 612 pt; the page has 470 pt | Said on export: use fewer columns, or shorter words. |
 | `s.csv` has no column `x` | Name a column as the file's first line does. |
 | a plot holds its functions, one a line | Write `f(x) = …` on lines of their own, and end the [plot](../manual/plots/) with `@end(plot)`. |
 | `y` isn't defined | In a plot, a function uses `x`, `@pi`, `@e` and the functions defined above it. |
@@ -63,7 +69,7 @@ A few problems show only when the PDF is made, since they depend on files
 and fonts rather than on the text:
 
 - an image that is missing or can't be read;
-- a chart's data file that is missing or can't be read (the editor shows
+- a chart's or a table's data file that is missing or can't be read (the editor shows
   this too, and what is wrong with the data in it);
 - a front matter `font` that isn't found, can't be embedded, or lacks a face
   the document uses;

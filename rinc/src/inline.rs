@@ -11,7 +11,7 @@
 //! line they take the rest of it, read as their source. Styles, colors and
 //! brackets are paired once the line is read; those left unpaired are text.
 
-use crate::ast::{Arg, Cited, Inline, InlineKind, Label, Span, Value, ValueKind, plain_text};
+use crate::ast::{Arg, Cell, CellPlace, Cited, Inline, InlineKind, Label, Span, Value, ValueKind, plain_text};
 use crate::color::Color;
 use crate::commands::{Command, Place, Syntax};
 use crate::scope::{Out, ScopeKind};
@@ -108,23 +108,86 @@ pub(crate) fn closing_help(has_parens: bool) -> &'static str {
     }
 }
 
-/// The cells of the table row `span` of `src` (a line without the spaces
-/// ending it), each trimmed, with its inlines: between the `|` starting the
-/// line and the one ending it, split at each `|` outside code, math and
-/// commands. `None` if the line isn't a row: it doesn't start with `|`, or
-/// a scope left open takes its last `|`.
-pub(crate) fn row(src: &str, span: Span, out: &mut Out) -> Option<Vec<(Span, Vec<Inline>)>> {
-    if !src[span.clone()].starts_with('|') || span.len() < 2 {
-        return None;
+/// The cells of a table's row, read a line at a time from after its `(`,
+/// split at each `;` outside parentheses, code, math, addresses and
+/// commands. A line break between them or in one is a space.
+#[derive(Default)]
+pub(crate) struct Cells {
+    /// Those a `;` has ended.
+    ended: Vec<Cell>,
+    /// Where the one being read starts, and what it holds so far.
+    start: usize,
+    inlines: Vec<Inline>,
+    /// Where the last line with text ended, once one has.
+    line_end: Option<usize>,
+    /// How many `(` of the text await their `)`, and whether it holds any.
+    open_parens: usize,
+    pub has_parens: bool,
+}
+
+impl Cells {
+    /// Those from `start`.
+    pub fn from(start: usize) -> Cells {
+        Cells { start, ..Cells::default() }
     }
-    let mut p = Parser::new(src, span.start + 1..span.end, false, out);
-    p.cells = Some(Vec::new());
-    p.cell_start = p.lo;
-    p.run();
-    // The text after the last `|`: nothing, in a row.
-    let trailing = p.finish();
-    let cells = p.cells.take()?;
-    (p.last_separator == Some(span.end - 1) && trailing.is_empty()).then_some(cells)
+
+    /// Reads the text of `line` of `src`, a line or what is left of it;
+    /// returns where the `)` that ends the row is, if it is on it.
+    pub fn line(&mut self, src: &str, line: Span, out: &mut Out) -> Option<usize> {
+        let text = trimmed(src, line);
+        if text.is_empty() {
+            return None;
+        }
+        if let Some(end) = self.line_end.replace(text.end) {
+            self.inlines.push(Inline { kind: InlineKind::SoftBreak, span: end..text.start });
+        }
+        let mut p = Parser::new(src, text, false, out);
+        p.close_paren = true;
+        p.open_parens = self.open_parens;
+        p.cells = Some(std::mem::take(self));
+        let close = p.run();
+        let rest = p.finish();
+        let (open_parens, has_parens) = (p.open_parens, p.has_parens);
+        *self = p.cells.take().expect("the row's cells");
+        self.inlines.extend(rest);
+        self.open_parens = open_parens;
+        self.has_parens |= has_parens;
+        close
+    }
+
+    /// Ends the cell being read at `at`, where a `;` or the row's end is.
+    fn separate(&mut self, src: &str, at: usize) {
+        let extent = self.start..at;
+        let (span, mut content) = (trimmed(src, extent.clone()), std::mem::take(&mut self.inlines));
+        // The spaces and line breaks around its text are no part of it.
+        content.retain(|i| i.span.start < span.end && i.span.end > span.start);
+        if let Some(Inline { kind: InlineKind::Text(t), span }) = content.first_mut() {
+            let n = t.len() - t.trim_start().len();
+            t.drain(..n);
+            span.start += n;
+        }
+        if let Some(Inline { kind: InlineKind::Text(t), span }) = content.last_mut() {
+            let n = t.len() - t.trim_end().len();
+            t.truncate(t.len() - n);
+            span.end -= n;
+        }
+        self.ended.push(Cell { extent, span, content, place: CellPlace::ONE });
+        self.start = at + 1;
+    }
+
+    /// All of them, the row ending at `at`.
+    pub fn end(mut self, src: &str, at: usize) -> Vec<Cell> {
+        self.separate(src, at);
+        self.ended
+    }
+}
+
+/// `span` of `src` without the spaces around it; where it starts if there
+/// is nothing else.
+fn trimmed(src: &str, span: Span) -> Span {
+    let text = &src[span.clone()];
+    let start = span.start + text.len() - text.trim_start().len();
+    if start == span.end { span.start..span.start } else { start..start + text.trim().len() }
 }
 
 /// Whether `c` may be part of a label, after `{#`, `@` or `[^`.
@@ -293,7 +356,8 @@ struct Parser<'a, 'o> {
     scopes_from: usize,
     /// Whether the text is a `@format(…)`'s.
     formatted: bool,
-    /// Whether a `)` ends the text: a `@format(…)`'s or a `@title(…)`'s.
+    /// Whether a `)` ends the text: a `@format(…)`'s, a `@title(…)`'s or a
+    /// row's.
     close_paren: bool,
     /// How many `(` of the text await their `)`, when one ends it, and
     /// whether it holds any.
@@ -305,16 +369,14 @@ struct Parser<'a, 'o> {
     /// The last `{#` of the text, when a label may end it.
     label_at: Option<usize>,
     label: Option<(String, Span)>,
-    /// A table row's cells so far, when the text is a row.
-    cells: Option<Vec<(Span, Vec<Inline>)>>,
-    cell_start: usize,
-    last_separator: Option<usize>,
+    /// A table row's cells so far, when the text is a row's.
+    cells: Option<Cells>,
     /// The parentheses last paired, for destinations.
     parens: Parens,
 }
 
 /// Bytes that may start something other than text.
-const SPECIAL: &[u8] = b"\\`$*~=^{[]@<|()";
+const SPECIAL: &[u8] = b"\\`$*~=^{[]@<;()";
 
 impl<'a, 'o> Parser<'a, 'o> {
     fn new(src: &'a str, span: Span, formatted: bool, out: &'o mut Out) -> Self {
@@ -341,8 +403,6 @@ impl<'a, 'o> Parser<'a, 'o> {
             label_at: None,
             label: None,
             cells: None,
-            cell_start: 0,
-            last_separator: None,
             parens: Parens::default(),
         }
     }
@@ -363,7 +423,15 @@ impl<'a, 'o> Parser<'a, 'o> {
                 b']' => self.close_bracket(i),
                 b'@' => self.command(i),
                 b'<' => self.autolink(i),
-                b'|' if self.cells.is_some() => self.separator(i),
+                // Of a row, outside its parentheses.
+                b';' if self.open_parens == 0 && self.cells.is_some() => {
+                    let inlines = self.finish();
+                    if let Some(cells) = &mut self.cells {
+                        cells.inlines.extend(inlines);
+                        cells.separate(self.src, i);
+                    }
+                    i + 1
+                }
                 b'(' if self.close_paren => {
                     self.open_parens += 1;
                     self.has_parens = true;
@@ -914,32 +982,6 @@ impl<'a, 'o> Parser<'a, 'o> {
             }
         }
         self.text(i..i + 1);
-        i + 1
-    }
-
-    /// A table row's `|` at `i`: the cell before it ends.
-    fn separator(&mut self, i: usize) -> usize {
-        let mut inlines = self.finish();
-        // The spaces around its text are no part of it.
-        if let Some(Inline { kind: InlineKind::Text(t), span }) = inlines.first_mut() {
-            let n = t.len() - t.trim_start().len();
-            t.drain(..n);
-            span.start += n;
-        }
-        if let Some(Inline { kind: InlineKind::Text(t), span }) = inlines.last_mut() {
-            let n = t.len() - t.trim_end().len();
-            t.truncate(t.len() - n);
-            span.end -= n;
-        }
-        inlines.retain(|i| !matches!(&i.kind, InlineKind::Text(t) if t.is_empty()));
-        let raw = &self.v[self.cell_start..i];
-        let start = self.cell_start + (raw.len() - raw.trim_start().len());
-        let end = (self.cell_start + raw.trim_end().len()).max(start);
-        if let Some(cells) = &mut self.cells {
-            cells.push((start..end, inlines));
-        }
-        self.cell_start = i + 1;
-        self.last_separator = Some(i);
         i + 1
     }
 }

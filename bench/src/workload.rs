@@ -88,6 +88,8 @@ static ALL: &[&Workload] = &[
     &CSV_CELLS,
     &CSV_MISSING,
     &CSV_BROKEN,
+    &DATA_TABLE,
+    &DATA_TABLE_FULL,
 ];
 
 /// Prose with the usual inline markup, a list and a table per section.
@@ -151,6 +153,14 @@ pub const CSV_MISSING: Workload =
 pub const CSV_BROKEN: Workload =
     Workload { name: "csv-broken", types: &[Pathological], scales: &[1], generate: csv_broken, images: &[] };
 
+/// A CSV file to draw as a table: 200 rows of 6 columns.
+pub const DATA_TABLE: Workload =
+    Workload { name: "data-table", types: &[Typical], scales: &[1], generate: data_table, images: &[] };
+
+/// As many rows of 6 columns as a table draws from a file: 19,998 cells.
+pub const DATA_TABLE_FULL: Workload =
+    Workload { name: "data-table-full", types: &[Large], scales: &[1], generate: data_table_full, images: &[] };
+
 /// The files of a CSV workload's text: each its path, and what it holds
 /// after a line break, or `None` if it isn't there.
 pub fn data_files(text: &str) -> Vec<(&str, Option<&str>)> {
@@ -183,11 +193,24 @@ fn csv_broken(_: usize) -> String {
     csv_files(256, |_| "a,b\n".to_owned() + &"1,2\n".repeat(9_000) + "1\n")
 }
 
+/// `rows` of 6 cells of 10 bytes, the header among them.
+fn data_rows(rows: usize) -> String {
+    (0..rows).map(|r| (0..6).map(|c| format!("r{r:06}c{c} ")).collect::<Vec<_>>().join(",") + "\n").collect()
+}
+
+fn data_table(_: usize) -> String {
+    csv_files(1, |_| data_rows(201))
+}
+
+fn data_table_full(_: usize) -> String {
+    csv_files(1, |_| data_rows(3_333))
+}
+
 fn mixed(sections: usize) -> String {
     (0..sections)
         .map(|i| {
             format!(
-                "## Section {i}\n\nSome *text* with **bold**, `code`, $x_{i}$ and {{red}}color{{/}} [link](https://e.x).\n\n- item one\n- item two\n\n| a | b |\n|---|---|\n| {i} | 2 |\n\n"
+                "## Section {i}\n\nSome *text* with **bold**, `code`, $x_{i}$ and {{red}}color{{/}} [link](https://e.x).\n\n- item one\n- item two\n\n@table()\n@header(a; b)\n@row({i}; 2)\n@end(table)\n\n"
             )
         })
         .collect()
@@ -226,7 +249,7 @@ fn nesting(_: usize) -> String {
 
 fn figures(_: usize) -> String {
     let table =
-        "| a | b | c | d | e | f |\n|---|---|---|---|---|---|\n".to_string() + &"| 1 | 2 | 3 | 4 | 5 | 6 |\n".repeat(3);
+        "@table()\n@header(a; b; c; d; e; f)\n".to_string() + &"@row(1; 2; 3; 4; 5; 6)\n".repeat(3) + "@end(table)\n";
     (0..30)
         .map(|i| {
             format!(

@@ -11,7 +11,7 @@ use crate::session::{Selection, State};
 /// Where the caret goes to edit what an element draws, which shows its
 /// source: clicking where it is drawn puts the caret there.
 mod edit_at {
-    use rinc::ast::{Span, Table};
+    use rinc::ast::{Span, Table, TableContent};
 
     /// A formula's, inline or displayed: before its closing `$` or
     /// `@end(math)` (at the end of its last line, or, with none, at the
@@ -30,10 +30,13 @@ mod edit_at {
         span.end.saturating_sub(1).max(span.start)
     }
 
-    /// A table's: at the end of its last row, before any caption.
-    pub fn table(src: &str, t: &Table, span: &Span) -> usize {
-        let last = t.rows.last().unwrap_or(&t.header).last().map_or(span.end, |c| c.span.end);
-        src[last..span.end].find('\n').map_or(span.end, |n| last + n)
+    /// A table's: at the end of its last row, or its own without one; of
+    /// one drawing a file, before its closing `)`, or the `}` of its label.
+    pub fn table(t: &Table, span: &Span) -> usize {
+        match &t.content {
+            TableContent::Rows(grid) => grid.rows.last().map_or(span.end, |r| r.span.end),
+            TableContent::File(_) => figure(span),
+        }
     }
 
     /// The reference list's: at the end of `@references()`.
@@ -46,7 +49,7 @@ mod edit_at {
 pub(super) fn at(st: &State, touches: &dyn Fn(&Range<usize>) -> bool) -> Vec<Box<dyn Target>> {
     let doc = st.analysis().document();
     let mut out = Vec::new();
-    blocks(st.text(), &doc.blocks, touches, &mut out);
+    blocks(&doc.blocks, touches, &mut out);
     // Inlines lie inside the blocks holding them, so they come after.
     each_inline(&doc.blocks, &mut |i| {
         if touches(&i.span)
@@ -62,7 +65,7 @@ pub(super) fn at(st: &State, touches: &dyn Fn(&Range<usize>) -> bool) -> Vec<Box
 
 /// The block-level targets among `bs` that `touches` accepts, holders
 /// before what they hold.
-fn blocks(src: &str, bs: &[Block], touches: &dyn Fn(&Range<usize>) -> bool, out: &mut Vec<Box<dyn Target>>) {
+fn blocks(bs: &[Block], touches: &dyn Fn(&Range<usize>) -> bool, out: &mut Vec<Box<dyn Target>>) {
     for b in bs.iter().filter(|b| touches(&b.span)) {
         let span = b.span.clone();
         match &b.kind {
@@ -73,23 +76,29 @@ fn blocks(src: &str, bs: &[Block], touches: &dyn Fn(&Range<usize>) -> bool, out:
             BlockKind::Chart(_) | BlockKind::Plot(_) => {
                 out.push(Box::new(Chart { edit_at: edit_at::chart(&span), span }))
             }
-            BlockKind::Table(t) => out.push(Box::new(Table { edit_at: edit_at::table(src, t, &span), span })),
+            BlockKind::Table(t) => {
+                out.push(Box::new(Table { edit_at: edit_at::table(t, &span), span }));
+                // What is said of it under the table stands for its first.
+                if let Some(first) = t.grid().and_then(|g| g.omitted.first()).filter(|o| touches(o)) {
+                    out.push(Box::new(Table { edit_at: first.start, span: first.clone() }));
+                }
+            }
             BlockKind::References => out.push(Box::new(Bibliography { edit_at: edit_at::references(&span), span })),
             BlockKind::List(list) => {
                 for item in list.items.iter().filter(|i| touches(&i.span)) {
                     if item.task.is_some() {
                         out.push(Box::new(TaskItem { item: item.span.clone(), marker: item.marker.clone() }));
                     }
-                    blocks(src, &item.blocks, touches, out);
+                    blocks(&item.blocks, touches, out);
                 }
             }
             BlockKind::Quote(inner)
             | BlockKind::Container { blocks: inner, .. }
-            | BlockKind::FootnoteDef { blocks: inner, .. } => blocks(src, inner, touches, out),
+            | BlockKind::FootnoteDef { blocks: inner, .. } => blocks(inner, touches, out),
             BlockKind::DefList(items) => {
                 for item in items {
-                    blocks(src, std::slice::from_ref(&item.term), touches, out);
-                    item.defs.iter().for_each(|d| blocks(src, &d.blocks, touches, out));
+                    blocks(std::slice::from_ref(&item.term), touches, out);
+                    item.defs.iter().for_each(|d| blocks(&d.blocks, touches, out));
                 }
             }
             _ => {}
@@ -239,7 +248,8 @@ impl Target for Chart {
     }
 }
 
-/// A table: clicked where drawn, it shows its source.
+/// A table, or the note under it of what it leaves out: clicked where
+/// drawn, it shows its source.
 struct Table {
     span: Range<usize>,
     edit_at: usize,
@@ -416,7 +426,7 @@ mod tests {
             ("@img(\"p.png\")", 12),
             ("@chart(\"d.csv\")\n@end(chart)", 26),
             ("@plot(xmin=0, xmax=1)\nf(x) = x\n@end(plot)", 40),
-            ("| a |\n|---|\n| 1 |", 17),
+            ("@table()\n@header(a)\n@row(1)\n@end(table)", 27),
             ("@references()", 13),
         ] {
             let span = 0..text.len();
@@ -428,14 +438,29 @@ mod tests {
 
     #[test]
     fn a_formula_in_a_table_opens_the_formula_and_a_link_in_it_passes_to_the_table() {
-        let text = "| $b$ | [x](u) |\n|---|---|\n| 1 | 2 |";
+        let text = "@table()\n@header($b$; [x](u))\n@end(table)";
         let table = 0..text.len();
-        let b = text.find('b').unwrap();
+        let b = text.find("$b$").unwrap() + 1;
         let formula = b - 1..b + 2;
         let opened_formula = opened(text, b, vec![formula, table.clone()]).unwrap().0;
         assert_eq!(opened_formula, caret_at(b + 1));
         let opened_table = opened(text, text.find('x').unwrap(), vec![table]).unwrap().0;
-        assert_eq!(opened_table, caret_at(text.len()));
+        assert_eq!(opened_table, caret_at(text.find("\n@end").unwrap()));
+    }
+
+    #[test]
+    fn a_files_table_opens_at_the_end_of_its_arguments() {
+        let text = "@table(\"a.csv\", align=[left])\n\nText";
+        let table = 0..text.find('\n').unwrap();
+        assert_eq!(opened(text, 0, vec![table.clone()]).unwrap().0, caret_at(table.end - 1));
+    }
+
+    #[test]
+    fn the_note_of_what_a_table_leaves_out_opens_the_first() {
+        let text = "@table()\n@header(a)\n@row(1; 2; 3)\n@end(table)";
+        let first = text.find("; 2").unwrap();
+        let drawn = vec![first..first + 3, 0..text.len()];
+        assert_eq!(opened(text, first, drawn).unwrap().0, caret_at(first));
     }
 
     #[test]

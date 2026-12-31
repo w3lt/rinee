@@ -27,6 +27,7 @@ pub mod rin;
 pub mod session;
 pub mod sources;
 pub mod starters;
+pub mod tables;
 pub mod templates;
 
 pub use diagnostics::{Diagnostic, Severity};
