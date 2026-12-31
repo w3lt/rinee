@@ -65,7 +65,8 @@ impl Drawing {
 }
 
 /// The table `html`, the cells of each column those of the one `now` says;
-/// of none, they are no cells to select. Its text has no `"` as it is.
+/// of none, they have no place, and are cells still where those are counted.
+/// Its text has no `"` as it is.
 fn renumbered(html: &str, now: &[Option<usize>]) -> String {
     const CELL: &str = " data-cell=\"";
     let mut parts = html.split(CELL);
@@ -77,7 +78,7 @@ fn renumbered(html: &str, now: &[Option<usize>]) -> String {
         });
         match place {
             Some((row, Some(column), rest)) => out.extend([CELL, row, ",", &column.to_string(), "\"", rest]),
-            Some((_, None, rest)) => out.push_str(rest),
+            Some((_, None, rest)) => out.extend([CELL, "\"", rest]),
             None => out.extend([CELL, part]),
         }
     }
@@ -291,9 +292,9 @@ mod tests {
         let moved = was.clone().arranged(&names(&["b", "c", "a"]));
         assert_eq!(moved.html, Some(cells([" data-cell=\"1,2\"", " data-cell=\"1,0\"", " data-cell=\"1,1\""])));
         assert_eq!((moved.columns, moved.cost.cells), (names(&["b", "c", "a"]), 6));
-        // What a column deleted showed is no cell any more.
+        // What a column deleted showed is no place's, but is counted still.
         let left = was.clone().arranged(&names(&["a", "c"]));
-        assert_eq!(left.html, Some(cells([" data-cell=\"1,0\"", "", " data-cell=\"1,1\""])));
+        assert_eq!(left.html, Some(cells([" data-cell=\"1,0\"", " data-cell=\"\"", " data-cell=\"1,1\""])));
         assert_eq!(left.cost.cells, 4);
         assert_eq!(was.clone().arranged(&was.columns), was);
     }

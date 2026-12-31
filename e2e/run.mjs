@@ -1104,7 +1104,7 @@ try {
           if (source.startsWith("@table(") && window.__rows) {
             const __rows = window.__rowsOf?.[source.match(/"(.*?)"/)[1]] ?? window.__rows;
             const picked = source.match(/columns=\\[(.*?)\\]/)?.[1].split(",").map((n) => n.trim().slice(1, -1)) ?? __rows[0];
-            const cell = (tag, r) => (name, c) => "<" + tag + ' data-cell="' + r + "," + c + '">' + __rows[r][__rows[0].indexOf(name)] + "</" + tag + ">";
+            const cell = (tag, r) => (name, c) => "<" + tag + ' data-cell="' + r + "," + c + '" style="text-align:left">' + __rows[r][__rows[0].indexOf(name)] + "</" + tag + ">";
             const row = (tag, r) => "<tr>" + picked.map(cell(tag, r)).join("") + "</tr>";
             const body = __rows.slice(1).map((_, i) => row("td", i + 1)).join("");
             return {
@@ -2676,6 +2676,20 @@ try {
     await expectEq(seen, "Hue");
     same((await clip("copy")).split(" / ")[0], "Hue");
   }, `‸@table("s.csv", columns=["people", "city", "area"], caption="Held")\n\nEnd`);
+  await csvTest("a file's column deleted and another moved at once, the one selected is copied", `${held}\n\nEnd‸`, async () => {
+    await withRows([["a", "b", "c", "d", "e"], ["A", "B", "C", "D", "E"]]);
+    await clickCell("1,0");
+    await evaluate("window.__chartHeld = { caption: 'Held', until: new Promise(r => window.__letGo = r) }");
+    await menu("table:delete_columns");
+    await cellsAre("1,0,1,0");
+    same((await clip("copy")).split(" / ")[0], "B");
+    await menu("table:column_right");
+    await cellsAre("1,1,1,1");
+    same((await clip("copy")).split(" / ")[0], "B");
+    await evaluate("window.__letGo(); window.__chartHeld = undefined");
+    await waitFor("document.querySelectorAll('.w.table td').length === 4");
+    same((await clip("copy")).split(" / ")[0], "B");
+  }, `‸@table("s.csv", columns=["c", "b", "d", "e"], caption="Held")\n\nEnd`);
   await csvTest("undo never shows one file's rows as another's", `${csv}\n\n@table("t.csv")‸`, async () => {
     const texts = "[...document.querySelectorAll('.w.table')].map((t) => t.textContent.slice(0, 4)).join()";
     await clickCell("0,1");

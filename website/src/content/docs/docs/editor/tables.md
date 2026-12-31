@@ -88,5 +88,6 @@ can be selected and copied, not changed. Its columns can be aligned, moved and
 deleted: that changes what the table draws, never the file. A deleted column
 comes back with **⌘Z**, or by adding its name to `columns` in the source.
 
-If any column the table draws has an empty name, or the same name as another,
-none of its columns can be moved or deleted, only aligned.
+If any column the table draws has an empty name, one with a line break in it, or
+the same name as another, none of its columns can be moved or deleted, only
+aligned.

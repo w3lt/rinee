@@ -320,7 +320,8 @@ impl Read {
         } else if cell.ends_with('\\') && !cell.len().checked_sub(2).is_some_and(|i| read.escapes.contains(&i)) {
             Some(cell.len() - 1)
         } else {
-            read.last_open(cell)
+            read.faults = read.left_open(cell);
+            return read;
         };
         read.faults.extend(fault);
         read
@@ -352,18 +353,20 @@ impl Read {
         self.raw.iter().any(|r| r.contains(&pos))
     }
 
-    /// The last `(` of `cell`'s text that no `)` closes.
-    fn last_open(&self, cell: &str) -> Option<usize> {
+    /// Each `(` of `cell`'s text that no `)` closes, in order.
+    fn left_open(&self, cell: &str) -> Vec<usize> {
         let mut open = Vec::new();
-        let text = |i: &usize| !self.is_raw(*i) && !i.checked_sub(1).is_some_and(|b| self.escapes.contains(&b));
-        for (i, c) in cell.char_indices().filter(|(i, _)| text(i)) {
+        let mut text = vec![true; cell.len() + 1];
+        self.raw.iter().for_each(|r| text[r.start.min(cell.len())..r.end.min(cell.len())].fill(false));
+        self.escapes.iter().filter(|e| **e < cell.len()).for_each(|e| text[e + 1] = false);
+        for (i, c) in cell.char_indices().filter(|(i, _)| text[*i]) {
             match c {
                 '(' => open.push(i),
                 ')' => drop(open.pop()),
                 _ => {}
             }
         }
-        open.pop()
+        open
     }
 }
 
@@ -802,7 +805,7 @@ fn literal(text: &str) -> String {
         let mut marks = Vec::new();
         each_inline(&a.document().blocks, &mut |i| {
             if matches!(i.kind, InlineKind::Text(_)) {
-                let found = a.text()[i.span.clone()].match_indices(['*', '~', '=', '^', '[', ']']);
+                let found = a.text()[i.span.clone()].match_indices(['*', '~', '=', '^', '[', ']', '{', '}']);
                 marks.extend(found.map(|(at, _)| i.span.start + at - BEFORE.len()));
             }
         });
@@ -1246,7 +1249,9 @@ mod tests {
         let start = std::time::Instant::now();
         let long = "name;value (1);`code`;".repeat(1000);
         assert_eq!(pasted("‸", &long), format!("{}‸", "name\\;value (1)\\;`code`\\;".repeat(1000)));
-        // A parse for each `;` would take minutes in this build.
+        assert_eq!(pasted("‸", &"(".repeat(4000)), format!("{}‸", "\\(".repeat(4000)));
+        assert_eq!(pasted("‸", &"[x](u ".repeat(2000)), format!("{}‸", "[x]\\(u ".repeat(2000)));
+        // A parse for each character escaped would take minutes in this build.
         assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 

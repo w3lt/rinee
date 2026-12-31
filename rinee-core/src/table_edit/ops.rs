@@ -1152,6 +1152,8 @@ mod tests {
         let merged = |a: &str, b: &str| on(&table(&format!("@header({a}; {b})")), (0, 0), (0, 1), Op::Merge).0;
         assert_eq!(merged("*a", "b*"), table("@header(\\*a b\\*; <)"));
         assert_eq!(merged("*a*", "b"), table("@header(*a* b; <)"));
+        assert_eq!(merged("{red}a", "b{/}"), table("@header(\\{red\\}a b\\{/\\}; <)"));
+        assert_eq!(merged("{red}a{/}", "b"), table("@header({red}a{/} b; <)"));
     }
 
     /// One of the operations, for a table of so many rows and columns.
