@@ -2134,6 +2134,140 @@ try {
   }, T("a; b", String.raw`x\;y‸; 2`));
   await test("a table selected with text round it is copied as its source", "T‸op\n\n" + T("a", "1") + "‸", async () => same(await clip("copy"), "op\n\n" + T("a", "1") + " / "), "T‸op\n\n" + T("a", "1") + "‸");
 
+  console.log("a table's menu");
+  const said = async (text) => {
+    await waitFor(`document.querySelector(".status-msg")?.textContent === ${literal(text)}`);
+    await expectEq(`document.querySelector(".status-msg")?.textContent`, text);
+  };
+  const EDGE = "It is at the edge already.";
+  // Each action with the caret in the first row, and what it says.
+  for (const [id, after, says] of [
+    ["row_above", "@header(a; b; <)\n@row(; ; )\n@row(1‸; 2; 3)\n@row(4; 5; 6)", "Row inserted."],
+    ["row_below", "@header(a; b; <)\n@row(1‸; 2; 3)\n@row(; ; )\n@row(4; 5; 6)", "Row inserted."],
+    ["column_before", "@header(; a; b; <)\n@row(; 1‸; 2; 3)\n@row(; 4; 5; 6)", "Column inserted."],
+    ["column_after", "@header(a; ; b; <)\n@row(1‸; ; 2; 3)\n@row(4; ; 5; 6)", "Column inserted."],
+    ["delete_rows", "@header(a; b; <)\n@row(4‸; 5; 6)", "Rows deleted."],
+    ["delete_columns", "@header(b; <)\n@row(2‸; 3)\n@row(5; 6)", "Columns deleted."],
+    ["row_up", "@header(a; b; <)\n@row(1‸; 2; 3)\n@row(4; 5; 6)", EDGE],
+    ["row_down", "@header(a; b; <)\n@row(4; 5; 6)\n@row(1‸; 2; 3)", "Rows moved."],
+    ["column_left", "@header(a; b; <)\n@row(1‸; 2; 3)\n@row(4; 5; 6)", EDGE],
+    ["column_right", "@header(b; <; a)\n@row(2; 3; 1‸)\n@row(5; 6; 4)", "Columns moved."],
+    ["merge", "@header(a; b; <)\n@row(1‸; 2; 3)\n@row(4; 5; 6)", "Select more than one cell to merge."],
+    ["split", "@header(a; b; <)\n@row(1‸; 2; 3)\n@row(4; 5; 6)", "This cell isn't merged."],
+  ]) {
+    const start = "@header(a; b; <)\n@row(1‸; 2; 3)\n@row(4; 5; 6)";
+    const table = (rows) => `@table()\n${rows}\n@end(table)\n\nEnd`;
+    await test(`table menu: ${id}`, table(start), async () => {
+      await menu(`table:${id}`);
+      await said(says);
+    }, table(after));
+    if (after === start) continue;
+    await test(`table menu: ${id}, undone in one step`, table(start), async () => {
+      const before = await evaluate("wasmBindings.rinee_text()");
+      await menu(`table:${id}`);
+      await expectEq(`wasmBindings.rinee_text() !== ${literal(before)}`, true);
+      await menu("undo");
+    }, table(start));
+  }
+  for (const [id, words] of [["align_center", "center, left"], ["align_right", "right, left"]]) {
+    await test(`table menu: ${id}`, T("a; b", "1‸; 2"), async () => {
+      await menu(`table:${id}`);
+      await said("Columns aligned.");
+    }, T("a; b", "1‸; 2").replace("@table()", `@table(align=[${words}])`));
+  }
+  await test("table menu: align_left", T("a; b", "1‸; 2").replace("@table()", "@table(align=[right, left])"), () => menu("table:align_left"), T("a; b", "1‸; 2"));
+  await test("table menu: merge, then split", M("@row(1‸; 2; 3)"), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    await menu("table:merge");
+    await said("Cells merged.");
+    await expectEq("wasmBindings.rinee_text().includes('@row(1 2; <; 3)')", true);
+    await menu("table:split");
+    await said("Cells split.");
+  }, M("@row(1 2‸; ; 3)"));
+  await test("table menu: delete_table", "Top\n\n" + T("a; b", "1‸; 2"), async () => {
+    await menu("table:delete_table");
+    await said("Table deleted.");
+  }, "Top\n\n‸\n\nEnd");
+  for (const [id, cells] of [["select_row", "1,0,1,2"], ["select_column", "0,0,2,0"], ["select_table", "0,0,2,2"]]) {
+    await test(`table menu: ${id}`, M(nine.replace("1;", "1‸;")), async () => {
+      await menu(`table:${id}`);
+      await cellsAre(cells);
+      await expectEq("document.activeElement.className.includes('editor')", true);
+      await press("Enter");
+    }, M(id === "select_row" ? nine.replace("1;", "1‸;") : nine).replace("(a;", id === "select_row" ? "(a;" : "(a‸;"));
+  }
+  await test("Select Row draws a table whose source is open", M(nine.replace("4", "4‸")), async () => {
+    await menu("table:source");
+    await sourceShows(true);
+    await menu("table:select_row");
+    await sourceShows(false);
+    await cellsAre("2,0,2,2");
+  }, M(nine.replace("4", "4‸")));
+  await test("a table's action out of a table says so", "a‸b", async () => {
+    await menu("table:row_below");
+    await said("Put the caret in a table.");
+    await menu("table:select_row");
+  }, "a‸b");
+  // In the app those keys are the menu's.
+  await test("Move Line Down and Up, ⌥↓ and ⌥↑, move a table's rows", M(nine.replace("1;", "1‸;")), async () => {
+    await menu("move_line_down");
+    await said("Rows moved.");
+    await menu("move_line_down");
+    await said(EDGE);
+    await expectEq("wasmBindings.rinee_text().includes('@row(4; 5; 6)\\n@row(1; 2; 3)')", true);
+    await menu("move_line_up");
+  }, M(nine.replace("1;", "1‸;")));
+  await test("⌥→ and ⌥← move the columns of the cells selected", M(nine.replace("1;", "1‸;")), async () => {
+    await press("Enter");
+    await key("ArrowRight", { alt: true });
+    await cellsAre("1,2,1,2");
+    await expectEq("wasmBindings.rinee_text().includes('@row(2; 3; 1)')", true);
+    await key("ArrowRight", { alt: true });
+    await said(EDGE);
+    await key("ArrowLeft", { alt: true });
+    await cellsAre("1,0,1,0");
+  }, M(nine.replace("1;", "1‸;")));
+  await test("Backspace over a table's errors says why it can't", M("@row(1‸; 2; 3; 4)"), async () => {
+    await press("Enter", "Backspace");
+    await said("Fix the table's errors first: Edit Source shows them.");
+  }, M("@row(1‸; 2; 3; 4)"));
+  // What a right click at a point asks the app to show for a table: the
+  // actions that apply, or null for none of a table's.
+  const menuAt = async ([x, y]) => {
+    await evaluate("delete __args.editor_menu");
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "right", buttons: 2, clickCount: 1 });
+    await sleep(30);
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "right", buttons: 0, clickCount: 1 });
+    await waitFor("__args.editor_menu");
+    return evaluate("(t => t.length ? t.filter(i => i[1]).map(i => i[0]).join(' ') : null)(__args.editor_menu.table)");
+  };
+  const cellAt = (slot) => pointIn(`.w.table [data-cell="${slot}"]`, { at: (r) => [r.left + r.width / 2, r.top + r.height / 2] });
+  await test("a right click in a cell puts the caret there and lists what applies", M(nine) + "‸", async () => {
+    same(await menuAt(await cellAt("1,0")), "source row_above row_below column_before column_after delete_rows delete_columns row_down column_right align_left align_center align_right select_row select_column select_table delete_table");
+    await expectEq("(s => s >= wasmBindings.rinee_text().indexOf('1;') && s <= wasmBindings.rinee_text().indexOf(';', wasmBindings.rinee_text().indexOf('1;')))(wasmBindings.rinee_selection()[0])", true);
+    await menu("table:select_row");
+    await press("Enter");
+  }, M(nine.replace("1;", "1‸;")));
+  await test("a right click on a cell selected keeps the cells", M(nine.replace("1;", "1‸;")), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    same((await menuAt(await cellAt("1,1"))).includes(" merge "), true);
+    await cellsAre("1,0,1,1");
+    await menu("table:merge");
+  }, M(nine.replace("1; 2", "1 2‸; <")));
+  await test("a right click on a cell not selected drops the cells", M(nine.replace("1;", "1‸;")), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    same((await menuAt(await cellAt("2,2"))).includes("merge"), false);
+    await cellsAre("");
+    await press("End");
+  }, M(nine.replace("6", "6‸")));
+  await test("a right click off a table lists none of its actions", M(nine.replace("1;", "1‸;")), async () => {
+    same(await menuAt(await pointIn(".editor .b:last-child", { at: (r) => [r.left + 6, r.top + r.height / 2] })), null);
+    await press("End");
+  }, M(nine) + "‸");
+
   console.log("task boxes");
   const boxes = "document.querySelectorAll('.w.lm.task').length";
   // A press on the `i`th task box, then a release there; a count-`n`

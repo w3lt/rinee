@@ -4,9 +4,11 @@
 use rinee_core::rinc::ast::Span;
 use rinee_core::session::{CellSpan, Slot};
 use rinee_core::table_edit::ops::{self, Op};
-use rinee_core::table_edit::{self, Came, Dir, Left, Rect, Shape, text};
+use rinee_core::table_edit::{self, Axis, Came, Dir, Left, Rect, Shape, text};
 
 use super::*;
+
+const NOT_DRAWN: &str = "This table has no cells to draw.";
 
 fn single(slot: Slot) -> CellSpan {
     CellSpan { anchor: slot, head: slot }
@@ -74,19 +76,145 @@ impl Editor {
     }
 
     /// Does what the table menu's item `id` says (see
-    /// [`ACTIONS`](table_edit::ops::ACTIONS)), or gives why it can't.
-    pub fn table_action(&mut self, id: &str) -> Result<(), String> {
+    /// [`ACTIONS`](ops::ACTIONS)).
+    pub fn table_action(&mut self, id: &str) {
         self.sync_selection();
-        if id == "source" { self.toggle_source() } else { Ok(()) }
+        if let Some(op) = ops::action(id) {
+            self.command(op);
+            return self.focus();
+        }
+        let shown = match id {
+            "source" => self.toggle_source(),
+            "select_row" => self.select_whole(Some(Axis::Rows)),
+            "select_column" => self.select_whole(Some(Axis::Columns)),
+            "select_table" => self.select_whole(None),
+            _ => Ok(()),
+        };
+        if let Err(why) = shown {
+            self.say(why);
+        }
+        self.focus();
+    }
+
+    /// Does `op` to the caret's table, or says why it can't.
+    fn try_to(&mut self, op: Op) {
+        if let Err(why) = self.operate(op) {
+            self.say(why);
+        }
+    }
+
+    /// Does `op` to the caret's table, and says so, or why it can't.
+    pub(super) fn command(&mut self, op: Op) {
+        let done = self.operate(op);
+        self.say(done.map_or_else(|why| why, |()| op.done()));
+    }
+
+    fn say(&self, text: &str) {
+        if let Some(f) = &self.on_message {
+            f(text.to_owned());
+        }
+    }
+
+    /// Selects every row, or column, that the selection touches, or all of
+    /// the caret's table; it is drawn for that.
+    fn select_whole(&mut self, axis: Option<Axis>) -> Result<(), &'static str> {
+        let st = self.state();
+        let start = self.table_start().ok_or(ops::NO_TABLE)?;
+        if self.open == Some(start) {
+            let caret = table_edit::nearest_cell(&st, st.selection().head).ok_or(NOT_DRAWN)?;
+            self.open = None;
+            self.set_selection(Selection::caret(caret));
+        }
+        let st = self.state();
+        let (shape, rect) = self.shape(&st).zip(self.selected(&st)).ok_or(NOT_DRAWN)?;
+        let (rows, columns) = match axis {
+            Some(Axis::Rows) => (rect.rows, 0..shape.columns),
+            Some(Axis::Columns) => (0..shape.rows, rect.columns),
+            None => (0..shape.rows, 0..shape.columns),
+        };
+        let anchor = Slot { row: rows.start, column: columns.start };
+        self.select_cells(CellSpan { anchor, head: Slot { row: rows.end - 1, column: columns.end - 1 } });
+        Ok(())
+    }
+
+    /// The actions a right click at a point of the window shows, and whether
+    /// each applies; none off a table. The caret goes to the cell there, but
+    /// if it is one of those selected.
+    pub fn table_menu(&mut self, x: f64, y: f64) -> Vec<(&'static str, bool)> {
+        // The menu may take the release.
+        self.pointer_down = false;
+        self.pressed_cell = None;
+        if self.composing.is_some() {
+            return Vec::new();
+        }
+        if std::mem::take(&mut self.holding_cells) {
+            self.show_selection();
+        } else if self.sync_selection() && self.render() {
+            self.apply_selection();
+        }
+        let doc = self.root.owner_document();
+        let node: Option<Node> = doc.and_then(|d| d.element_from_point(x as f32, y as f32)).map(Into::into);
+        let cell = node.as_ref().and_then(|n| self.cell_under(n));
+        let Some(table) = cell.map(|c| c.0).or_else(|| self.table_near(node.as_ref()?, x, y)) else {
+            return Vec::new();
+        };
+        let at = cell.map(|(_, slot)| slot);
+        let here = self.table_start() == Some(table);
+        if !here || at.is_some_and(|slot| self.selected(&self.state()).is_none_or(|rect| !rect.holds(slot))) {
+            self.go_to_cell(table, at, self.source_at_point(x, y));
+        }
+        let st = self.state();
+        let applies = |id| ops::action(id).is_none_or(|op| ops::apply(&st, op, None).is_ok());
+        ops::ACTIONS.iter().map(|(id, _)| (*id, applies(id))).collect()
+    }
+
+    /// Where the table starts that `node` is of, or whose source is at a
+    /// point of the window.
+    fn table_near(&self, node: &Node, x: f64, y: f64) -> Option<usize> {
+        let el = node.dyn_ref::<Element>()?;
+        if !self.root.contains(Some(node)) {
+            return None;
+        }
+        match el.closest("[data-ts]").ok()? {
+            Some(table) => self.with_map(|map| map.element_range(&table)).map(|(start, _)| start),
+            None => table_edit::table_at(&self.state(), self.source_at_point(x, y)?).map(|(span, _)| span.start),
+        }
+    }
+
+    /// Puts the caret in the table starting at `table`: in the cell `slot`,
+    /// or the one nearest `pos`, and at `pos` if that is in its text.
+    fn go_to_cell(&mut self, table: usize, slot: Option<Slot>, pos: Option<usize>) {
+        self.set_selection(Selection::caret(table));
+        let st = self.state();
+        match slot.map(|slot| (slot, self.text_at(&st, slot))) {
+            Some((_, Some(text))) => {
+                let pos = pos.filter(|p| text.start <= *p && *p <= text.end);
+                self.go(pos.unwrap_or(text.end));
+            }
+            Some((slot, None)) => self.select_cells(single(slot)),
+            None => self.go(table_edit::nearest_cell(&st, pos.unwrap_or(table)).unwrap_or(table)),
+        }
+    }
+
+    /// A press that opens the right-click menu; true if it is on a cell
+    /// selected, which then stay so.
+    pub(super) fn menu_press(&mut self, e: &MouseEvent) -> bool {
+        let at = e.target().and_then(|t| t.dyn_into::<Node>().ok()).and_then(|n| self.cell_under(&n));
+        let st = self.state();
+        self.holding_cells = st.selection().cells.is_some()
+            && at.is_some_and(|(table, slot)| {
+                self.table_start() == Some(table) && self.selected(&st).is_some_and(|rect| rect.holds(slot))
+            });
+        self.holding_cells
     }
 
     /// Shows the source of the caret's table, or draws it again.
-    fn toggle_source(&mut self) -> Result<(), String> {
+    fn toggle_source(&mut self) -> Result<(), &'static str> {
         let st = self.state();
         let sel = st.selection();
         let start = self.table_start().ok_or(table_edit::ops::NO_TABLE)?;
         if self.open == Some(start) {
-            let caret = table_edit::nearest_cell(&st, sel.head).ok_or("This table has no cells to draw.")?;
+            let caret = table_edit::nearest_cell(&st, sel.head).ok_or(NOT_DRAWN)?;
             self.open = None;
             self.set_selection(Selection::caret(caret));
         } else {
@@ -289,6 +417,14 @@ impl Editor {
     /// Keys in a cell, or with cells selected; true when handled.
     pub(super) fn cell_key(&mut self, e: &KeyboardEvent) -> bool {
         let key = e.key();
+        if e.alt_key() && !e.meta_key() && !e.ctrl_key() && !e.shift_key() && self.cells().is_some() {
+            let right = key == "ArrowRight";
+            if right || key == "ArrowLeft" {
+                self.command(Op::MoveColumns { right });
+                e.prevent_default();
+                return true;
+            }
+        }
         let ours = matches!(key.as_str(), "Tab" | "Enter" | "Escape" | "Backspace" | "Delete");
         if e.meta_key() || e.ctrl_key() || e.alt_key() || !(ours || key.starts_with("Arrow")) {
             return false;
@@ -318,7 +454,7 @@ impl Editor {
             "Enter" | "Escape" => self.select_cells(single(slot)),
             "Tab" => match self.next_cell(&st, slot, shift) {
                 Some(to) => self.go(self.text_at(&st, to).map_or(sel.head, |t| t.end)),
-                None if !shift => drop(self.operate(Op::AppendRow)),
+                None if !shift => self.try_to(Op::AppendRow),
                 None => {}
             },
             "Backspace" | "Delete" => return false,
@@ -364,16 +500,13 @@ impl Editor {
             "Escape" => self.leave_table(true),
             "Tab" => match self.next_cell(&st, cells.anchor, shift) {
                 Some(to) => self.select_cells(single(to)),
-                None if !shift => {
-                    if self.operate(Op::AppendRow).is_ok()
-                        && let Some(slot) = self.cell()
-                    {
-                        self.select_cells(single(slot));
-                    }
-                }
+                None if !shift => match self.operate(Op::AppendRow) {
+                    Ok(()) => drop(self.cell().map(|slot| self.select_cells(single(slot)))),
+                    Err(why) => self.say(why),
+                },
                 None => {}
             },
-            "Backspace" | "Delete" => drop(self.operate(Op::Clear)),
+            "Backspace" | "Delete" => self.try_to(Op::Clear),
             _ => {
                 let dir = match key {
                     "ArrowLeft" => Dir::Left,
@@ -419,7 +552,7 @@ impl Editor {
     }
 
     /// Does `op` to the caret's table, or gives why it can't.
-    fn operate(&mut self, op: Op) -> Result<(), String> {
+    fn operate(&mut self, op: Op) -> Result<(), &'static str> {
         let e = ops::apply(&self.state(), op, None)?;
         self.apply(e);
         self.after_edit();
@@ -458,15 +591,7 @@ impl Editor {
 
     /// Selects the rows the selection touches, if it is in a table drawn.
     pub(super) fn select_rows(&mut self) -> bool {
-        if !self.in_table() {
-            return false;
-        }
-        let st = self.state();
-        if let Some((shape, rect)) = self.shape(&st).zip(self.selected(&st)) {
-            let anchor = Slot { row: rect.rows.start, column: 0 };
-            self.select_cells(CellSpan { anchor, head: Slot { row: rect.rows.end - 1, column: shape.columns - 1 } });
-        }
-        true
+        self.in_table() && self.select_whole(Some(Axis::Rows)).is_ok()
     }
 
     /// The rectangle of the cells selected, or of the caret's.
@@ -531,7 +656,7 @@ impl Editor {
             && (self.cells().is_some() || anchor != slot)
         {
             self.pressed_cell = Some(PressedCell { table, slot: anchor, claimed: false });
-            self.dragging_cells = true;
+            self.holding_cells = true;
             self.hold_cells(CellSpan { anchor, head: slot });
             self.paint_cells();
             return true;
@@ -559,14 +684,14 @@ impl Editor {
                     if caret && self.table_start() != Some(table) {
                         self.set_selection(Selection::caret(table));
                     }
-                    self.dragging_cells = true;
+                    self.holding_cells = true;
                     self.hold_cells(cells);
                     self.paint_cells();
                 }
             }
             // The browser's selection comes after this.
-            _ if self.dragging_cells => {
-                self.dragging_cells = false;
+            _ if self.holding_cells => {
+                self.holding_cells = false;
                 self.session.set_selection(Selection::caret(self.state().selection().head));
                 self.paint_cells();
             }
@@ -579,7 +704,7 @@ impl Editor {
     /// selected then with the text up to there.
     pub(super) fn cell_release(&mut self, x: f64, y: f64) -> bool {
         let pressed = self.pressed_cell.take();
-        if std::mem::take(&mut self.dragging_cells) {
+        if std::mem::take(&mut self.holding_cells) {
             self.show_selection();
             return true;
         }

@@ -46,6 +46,23 @@ pub enum Op {
 }
 
 impl Op {
+    /// What was done, as the status bar says it.
+    pub fn done(self) -> &'static str {
+        match self {
+            Op::InsertRow { .. } | Op::AppendRow => "Row inserted.",
+            Op::InsertColumn { .. } | Op::AppendColumn => "Column inserted.",
+            Op::DeleteRows => "Rows deleted.",
+            Op::DeleteColumns => "Columns deleted.",
+            Op::MoveRows { .. } | Op::PlaceRows { .. } => "Rows moved.",
+            Op::MoveColumns { .. } | Op::PlaceColumns { .. } => "Columns moved.",
+            Op::Align(_) => "Columns aligned.",
+            Op::Merge => "Cells merged.",
+            Op::Split => "Cells split.",
+            Op::Clear => "Cells cleared.",
+            Op::DeleteTable => "Table deleted.",
+        }
+    }
+
     fn moves_columns(self) -> bool {
         matches!(self, Op::MoveColumns { .. } | Op::PlaceColumns { .. })
     }

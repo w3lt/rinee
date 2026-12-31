@@ -21,6 +21,7 @@ use rinee_core::session::{
     Anchor, Change, Committed, Edit, EditKind, Rejected, Replace, ResourceContext, Selection, Session, SessionId, Slot,
     Snapshot, State, Version,
 };
+use rinee_core::table_edit::ops::Op;
 use rinee_core::table_edit::{self, Came};
 use rinee_core::tables::{Budget, Cost};
 use rinee_core::{outline, refs};
@@ -247,9 +248,10 @@ pub struct Editor {
     /// The cell a press was in, until the release: a drag to another
     /// selects cells.
     pressed_cell: Option<PressedCell>,
-    /// Whether the press has selected cells: until it is released, or back in
-    /// its cell or out of the table, the browser's selection isn't read.
-    dragging_cells: bool,
+    /// Whether the press selects cells, or keeps those selected: until it is
+    /// released, or back in its cell or out of the table, the browser's
+    /// selection isn't read.
+    holding_cells: bool,
     /// Whether the page has cells marked as selected.
     cells_painted: std::cell::Cell<bool>,
     /// Rendered pieces by (kind, source text, selection key).
@@ -293,6 +295,7 @@ pub struct Editor {
     search: Option<Search>,
     /// Receives image files pasted into the document.
     on_image_paste: Option<Rc<dyn Fn(Vec<web_sys::File>)>>,
+    on_message: Option<Rc<dyn Fn(String)>>,
     me: Weak<RefCell<Editor>>,
 }
 
@@ -332,7 +335,7 @@ impl Editor {
                 data: DataFiles::default(),
                 open: None,
                 pressed_cell: None,
-                dragging_cells: false,
+                holding_cells: false,
                 cells_painted: Default::default(),
                 piece_cache: HashMap::new(),
                 section: Default::default(),
@@ -352,6 +355,7 @@ impl Editor {
                 on_status: None,
                 search: None,
                 on_image_paste: None,
+                on_message: None,
                 me: me.clone(),
             })
         });
@@ -362,6 +366,12 @@ impl Editor {
 
     /// Pasting image files hands them to `f` instead of inserting text. It
     /// is called while the editor is borrowed, so it must defer its work.
+    /// `f` shows what a table's action did, or why it couldn't. Called while
+    /// the editor is borrowed: it must not touch it.
+    pub fn set_message_listener(&mut self, f: Rc<dyn Fn(String)>) {
+        self.on_message = Some(f);
+    }
+
     pub fn set_image_paste_listener(&mut self, f: Rc<dyn Fn(Vec<web_sys::File>)>) {
         self.on_image_paste = Some(f);
     }
@@ -785,11 +795,13 @@ impl Editor {
         self.focus();
     }
 
-    /// Moves the lines holding the selection up or down one line.
+    /// Moves the lines holding the selection up or down one line; in a
+    /// table, its rows.
     pub fn move_lines(&mut self, up: bool) {
         self.sync_selection();
         if self.in_table() {
-            return;
+            self.command(Op::MoveRows { down: !up });
+            return self.focus();
         }
         if self.apply_some(edit::move_lines(&self.state(), up)) {
             self.after_edit();
@@ -1529,7 +1541,7 @@ impl Editor {
         }
         // Cells stay selected while the page's selection is the one they
         // gave it.
-        let held = self.cells().is_some() && (self.dragging_cells || dom_selection() == *self.dom_selection.borrow());
+        let held = self.cells().is_some() && (self.holding_cells || dom_selection() == *self.dom_selection.borrow());
         if held {
             self.selection_resolved = false;
             return true;
@@ -2132,6 +2144,14 @@ impl Editor {
         self.pointer_down = true;
         self.key_moved = false;
         self.dragging = None;
+        self.holding_cells = false;
+        // For the menu, as the Mac's Control-click is: cells it is on stay
+        // selected.
+        let secondary = e.button() == 2 || e.button() == 0 && e.ctrl_key() && is_mac();
+        if secondary && self.composing.is_none() && self.menu_press(e) {
+            self.clicks.cancel();
+            return e.prevent_default();
+        }
         // Other buttons aren't clicks, and text being composed stays where
         // it is.
         if e.button() != 0 || self.composing.is_some() {

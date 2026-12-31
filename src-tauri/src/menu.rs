@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use rinee_core::table_edit::ops::ACTIONS;
 use tauri::menu::{CheckMenuItemBuilder, Menu, MenuItemBuilder, PredefinedMenuItem, Submenu, SubmenuBuilder};
 use tauri::{AppHandle, Runtime};
 
@@ -16,6 +17,8 @@ pub const REVEAL: &str = "reveal:";
 pub const NEW_IN: &str = "new_in:";
 /// A document's: renamed by the window showing it, or else this one.
 pub const RENAME: &str = "rename:";
+/// A table's actions: this prefix and the action's id.
+const TABLE: &str = "table:";
 pub const CLEAR_RECENT: &str = "clear_recent";
 pub const NEW_WINDOW: &str = "new_window";
 /// Opens the Check for Updates window, which the app handles.
@@ -166,9 +169,16 @@ pub fn build<R: Runtime>(
         .item(&item("heading_down", "Decrease Heading Level", Some("CmdOrCtrl+Alt+-"))?)
         .build()?;
 
-    let table = SubmenuBuilder::new(app, "Table")
-        .item(&item("table:source", "Edit Source", Some("CmdOrCtrl+Alt+T"))?)
-        .build()?;
+    let mut table = SubmenuBuilder::new(app, "Table");
+    for (id, text) in ACTIONS {
+        // The first of each kind.
+        if ["row_above", "delete_rows", "row_up", "align_left", "merge", "select_row", "delete_table"].contains(id) {
+            table = table.separator();
+        }
+        let accel = (*id == "source").then_some("CmdOrCtrl+Alt+T");
+        table = table.item(&item(&format!("{TABLE}{id}"), text, accel)?);
+    }
+    let table = table.build()?;
 
     let format = SubmenuBuilder::new(app, "Format")
         .item(&item("bold", "Bold", Some("CmdOrCtrl+B"))?)
@@ -272,9 +282,10 @@ pub fn file_menu<R: Runtime>(app: &AppHandle<R>, path: &str, document: bool) -> 
 
 /// The menu a right click in the document shows: the native clipboard
 /// items, as in the Edit menu, then Add Source…, which opens the Sources
-/// pane at a new declaration.
-pub fn editor_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    Menu::with_items(
+/// pane at a new declaration. In a table, those of its actions that `table`
+/// lists come after, enabled if they apply there.
+pub fn editor_menu<R: Runtime>(app: &AppHandle<R>, table: &[(String, bool)]) -> tauri::Result<Menu<R>> {
+    let menu = Menu::with_items(
         app,
         &[
             &PredefinedMenuItem::cut(app, None)?,
@@ -284,7 +295,16 @@ pub fn editor_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &PredefinedMenuItem::separator(app)?,
             &MenuItemBuilder::with_id("add_source", "Add Source…").build(app)?,
         ],
-    )
+    )?;
+    if !table.is_empty() {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    for (id, applies) in table {
+        if let Some((_, text)) = ACTIONS.iter().find(|a| a.0 == id) {
+            menu.append(&MenuItemBuilder::with_id(format!("{TABLE}{id}"), text).enabled(*applies).build(app)?)?;
+        }
+    }
+    Ok(menu)
 }
 
 fn open_recent<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result<Submenu<R>> {

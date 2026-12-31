@@ -94,6 +94,12 @@ fn main() {
     templates.sort();
     assert_eq!(inserts, templates);
 
+    // Format > Table lists each of a table's actions exactly once.
+    let format = submenu(menu.items().unwrap(), "Format");
+    let table: Vec<String> = ids(submenu(format.items().unwrap(), "Table").items().unwrap());
+    let actions: Vec<String> = rinee_core::table_edit::ops::ACTIONS.iter().map(|a| format!("table:{}", a.0)).collect();
+    assert_eq!(table, actions);
+
     // Settings show as checked unless turned off; auto save starts off.
     let mut shown = checks(menu.items().unwrap());
     shown.sort();
@@ -157,7 +163,7 @@ fn main() {
         [("new_in:/w/notes".to_owned(), "New Document".to_owned()), ("reveal:/w/notes".to_owned(), reveal.to_owned())]
     );
     // The document's: the clipboard's native items, then Add Source….
-    let editor = rinee_lib::menu::editor_menu(app.handle()).expect("editor menu").items().unwrap();
+    let editor = rinee_lib::menu::editor_menu(app.handle(), &[]).expect("editor menu").items().unwrap();
     let kinds: Vec<&str> = editor
         .iter()
         .map(|i| match i {
@@ -169,5 +175,20 @@ fn main() {
     assert_eq!(kinds, ["native", "native", "native", "native", "native", "item"]);
     let add = editor.last().and_then(|i| i.as_menuitem()).expect("Add Source…");
     assert_eq!((add.id().0.as_str(), add.text().unwrap().as_str()), ("add_source", "Add Source…"));
+    // In a table its actions follow, those that don't apply disabled.
+    let table = [("source".to_owned(), true), ("row_up".to_owned(), false), ("unknown".to_owned(), true)];
+    let editor = rinee_lib::menu::editor_menu(app.handle(), &table).expect("editor menu").items().unwrap();
+    let actions: Vec<(String, String, bool)> = editor[6..]
+        .iter()
+        .filter_map(|i| i.as_menuitem())
+        .map(|m| (m.id().0.clone(), m.text().unwrap(), m.is_enabled().unwrap()))
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            ("table:source".to_owned(), "Edit Source".to_owned(), true),
+            ("table:row_up".to_owned(), "Move Row Up".to_owned(), false)
+        ]
+    );
     println!("menu: ok");
 }

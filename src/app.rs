@@ -478,15 +478,21 @@ fn reveal_suggestion(i: usize) {
     }
 }
 
-/// Shows the document's own right-click menu (the clipboard's items and
-/// Add Source…) in place of the browser's.
+/// Shows the document's own right-click menu (the clipboard's items, Add
+/// Source… and a table's actions) in place of the browser's.
 fn editor_menu(ev: web_sys::MouseEvent) {
     if !tauri::available() {
         return;
     }
     ev.prevent_default();
-    spawn_local(async {
-        let _: Result<(), String> = tauri::invoke("editor_menu", &()).await;
+    #[derive(Serialize)]
+    struct Args {
+        table: Vec<(&'static str, bool)>,
+    }
+    let (x, y) = (ev.client_x().into(), ev.client_y().into());
+    let table = editor().map(|ed| ed.borrow_mut().table_menu(x, y)).unwrap_or_default();
+    spawn_local(async move {
+        let _: Result<(), String> = tauri::invoke("editor_menu", &Args { table }).await;
     });
 }
 
@@ -1558,13 +1564,7 @@ fn on_menu(ui: Ui, id: &str) {
         "print" => spawn_local(print(ui)),
         // Closing the only window quits.
         "quit" => spawn_local(quit()),
-        id if let Some(action) = id.strip_prefix("table:") => {
-            // Not borrowed as the message shows.
-            let done = ed.borrow_mut().table_action(action);
-            if let Err(why) = done {
-                flash(ui, why);
-            }
-        }
+        id if let Some(action) = id.strip_prefix("table:") => ed.borrow_mut().table_action(action),
         "undo" => ed.borrow_mut().undo(),
         "redo" => ed.borrow_mut().redo(),
         "bold" => fmt(Format::Bold),
@@ -2095,6 +2095,7 @@ pub fn App() -> impl IntoView {
             }
             ui.status.set(s);
         }));
+        ed.borrow_mut().set_message_listener(Rc::new(move |text| flash(ui, text)));
         ed.borrow_mut().set_image_paste_listener(Rc::new(move |files| {
             spawn_local(add_images(ui, files.into_iter().map(ImageSource::File).collect()));
         }));

@@ -777,10 +777,15 @@ fn file_menu<R: Runtime>(
     window.popup_menu(&menu).map_err(|e| e.to_string())
 }
 
-/// Shows the document's right-click menu where the pointer is.
+/// Shows the document's right-click menu where the pointer is, with the
+/// actions of the `table` there, if any, and whether each applies.
 #[tauri::command]
-fn editor_menu<R: Runtime>(app: tauri::AppHandle<R>, window: tauri::Window<R>) -> Result<(), String> {
-    let menu = menu::editor_menu(&app).map_err(|e| e.to_string())?;
+fn editor_menu<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    window: tauri::Window<R>,
+    table: Vec<(String, bool)>,
+) -> Result<(), String> {
+    let menu = menu::editor_menu(&app, &table).map_err(|e| e.to_string())?;
     window.popup_menu(&menu).map_err(|e| e.to_string())
 }
 
