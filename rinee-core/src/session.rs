@@ -19,20 +19,49 @@ use rinc::Analysis;
 
 use crate::diagnostics::Diagnostic;
 
-/// A selection: `anchor` stays put while `head` moves with the caret.
+/// A cell's place in a table: its row, the first header row 0, and its
+/// column.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Slot {
+    pub row: usize,
+    pub column: usize,
+}
+
+/// A table's cells, by two corners of their rectangle: the one it was
+/// started from, which is the active cell, and the one that moves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct CellSpan {
+    pub anchor: Slot,
+    pub head: Slot,
+}
+
+/// A selection: `anchor` stays put while `head` moves with the caret. Or
+/// cells of the table a caret is in, which is then at the end of the active
+/// one's text, or at the start of a table whose cells are a file's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     pub anchor: usize,
     pub head: usize,
+    pub cells: Option<CellSpan>,
 }
 
 impl Selection {
     pub fn caret(pos: usize) -> Self {
-        Self { anchor: pos, head: pos }
+        Self::new(pos, pos)
     }
 
     pub fn new(anchor: usize, head: usize) -> Self {
-        Self { anchor, head }
+        Self { anchor, head, cells: None }
+    }
+
+    /// `cells` of the table `at` is in.
+    pub fn of_cells(at: usize, cells: CellSpan) -> Self {
+        Self { anchor: at, head: at, cells: Some(cells) }
+    }
+
+    /// Its ends each moved by `f`, its cells the same.
+    fn map(self, f: impl Fn(usize) -> usize) -> Self {
+        Self { anchor: f(self.anchor), head: f(self.head), cells: self.cells }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -469,7 +498,7 @@ impl Session {
             }
             pos
         };
-        self.state.selection = Selection::new(clamp(sel.anchor), clamp(sel.head));
+        self.state.selection = sel.map(clamp);
     }
 
     /// Ends the current undo step: the next edit starts a new one.
@@ -495,10 +524,7 @@ impl Session {
         let edits = normalized(old_text, c.edits).map_err(|_| Rejected::Invalid)?;
         let after = match c.origin {
             Origin::At { after, .. } | Origin::Placing { after } => after,
-            Origin::Keeping => {
-                let sel = current.selection;
-                Selection::new(mapped(sel.anchor, &edits), mapped(sel.head, &edits))
-            }
+            Origin::Keeping => current.selection.map(|pos| mapped(pos, &edits)),
         };
         let unchanged = Committed { old: current.snapshot.clone(), new: current.snapshot.clone() };
         if edits.is_empty() {
@@ -632,6 +658,24 @@ mod tests {
         // Moving the caret is no revision.
         s.set_selection(Selection::caret(0));
         assert_eq!(s.state().version().revision, 1);
+    }
+
+    #[test]
+    fn undo_and_redo_restore_selected_cells() {
+        let mut s = session("abc");
+        let cells = CellSpan { anchor: Slot { row: 1, column: 0 }, head: Slot { row: 2, column: 1 } };
+        let before = Selection::of_cells(1, cells);
+        s.set_selection(before);
+        assert_eq!((before.range(), before.is_empty()), (1..1, true));
+        let after = Selection::of_cells(0, cells);
+        s.commit(Change::at(&s.state(), vec![rep(0..1, "")], after).unwrap(), EditKind::Other).unwrap();
+        s.undo();
+        assert_eq!(s.state().selection(), before);
+        s.redo();
+        assert_eq!(s.state().selection(), after);
+        // A change made elsewhere moves the place, and keeps the cells.
+        s.commit(Change::keeping(&s.state(), vec![rep(0..0, "xy")]).unwrap(), EditKind::Other).unwrap();
+        assert_eq!(s.state().selection(), Selection::of_cells(2, cells));
     }
 
     #[test]
