@@ -426,6 +426,16 @@ fn one_line(text: &str) -> String {
     out
 }
 
+/// The text of a cell, with each `\\` it needs to be one.
+pub(super) fn settled(cell: &str) -> String {
+    Chars::of(cell).settled().source()
+}
+
+/// The text of a cell, to be before another one than it was.
+pub(super) fn bounded(cell: String) -> String {
+    if reaching(&cell).is_some() { settled(&cell) } else { cell }
+}
+
 /// Puts `text` over `range`, which is in one cell, the caret after it;
 /// `None` if it is in none.
 pub fn put(st: &State, range: Range<usize>, text: &str, how: As, kind: EditKind) -> Option<Edit> {

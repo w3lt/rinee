@@ -3,6 +3,7 @@
 //!
 //! Everything here is a pure function of a [`State`], as in [`edit`](crate::edit).
 
+pub mod ops;
 pub mod text;
 
 use std::ops::Range;
