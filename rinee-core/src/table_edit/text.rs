@@ -4,10 +4,10 @@
 
 use std::ops::Range;
 
-use rinc::ast::{BlockKind, Inline, InlineKind, each_inline, plain_text};
+use rinc::ast::{BlockKind, CellPlace, Inline, InlineKind, each_inline, plain_text};
 use rinc::scope::ScopeKind;
 
-use super::cell_at;
+use super::{Rect, cell_at, table_at};
 use crate::session::{Change, Edit, EditKind, Intent, Replace, Selection, State};
 
 /// How text put in a cell is read.
@@ -700,6 +700,85 @@ pub fn copied(st: &State, range: Range<usize>) -> String {
     if reads(&bare) == reads(&kept) { bare } else { kept }
 }
 
+/// The cells of `rect` of the caret's table as a reader sees them, for
+/// other apps: a line each row, with tabs between cells, and an HTML table.
+/// Those joined to others are empty in the first.
+pub fn cells_text(st: &State, rect: &Rect) -> (String, String) {
+    let (mut tabs, mut html) = (String::new(), String::from("<table>"));
+    let grid = table_at(st, st.selection().head).and_then(|(_, t)| t.grid());
+    let rows = grid.map_or(&[][..], |g| &g.rows);
+    for row in rect.rows.clone().filter(|r| *r < rows.len()) {
+        html += "<tr>";
+        if row > rect.rows.start {
+            tabs.push('\n');
+        }
+        let tag = if grid.is_some_and(|g| row < g.headers) { "th" } else { "td" };
+        for column in rect.columns.clone() {
+            if column > rect.columns.start {
+                tabs.push('\t');
+            }
+            let cell = &rows[row].cells[column];
+            let CellPlace::Own { columns, rows } = cell.place else { continue };
+            html += &format!("<{tag}");
+            for (name, n) in [("colspan", columns), ("rowspan", rows)] {
+                if n > 1 {
+                    html += &format!(" {name}=\"{n}\"");
+                }
+            }
+            html.push('>');
+            read(st, &cell.content, &mut tabs, &mut html);
+            html += &format!("</{tag}>");
+        }
+        html += "</tr>";
+    }
+    (tabs, html + "</table>")
+}
+
+/// Adds what a reader sees of `inlines` to `text`, and with its styles to
+/// `html`.
+fn read(st: &State, inlines: &[Inline], text: &mut String, html: &mut String) {
+    let shown = st.snapshot().presentation();
+    // A level at a time, without recursion: styles nest deep.
+    let mut levels = vec![(inlines.iter(), "")];
+    while let Some((level, tag)) = levels.last_mut() {
+        let Some(i) = level.next() else {
+            if !tag.is_empty() {
+                *html += &format!("</{tag}>");
+            }
+            levels.pop();
+            continue;
+        };
+        let tag = match &i.kind {
+            InlineKind::Strong(_) => "b",
+            InlineKind::Emph(_) => "i",
+            InlineKind::Strike(_) => "s",
+            InlineKind::Highlight(_) => "mark",
+            InlineKind::Sub(_) => "sub",
+            InlineKind::Sup(_) => "sup",
+            InlineKind::Code { .. } => "code",
+            _ => "",
+        };
+        if !tag.is_empty() {
+            *html += &format!("<{tag}>");
+        }
+        if !i.children().is_empty() {
+            levels.push((i.children().iter(), tag));
+            continue;
+        }
+        let own = match &i.kind {
+            InlineKind::Ref(label) => shown.numbering.targets.get(label).map(|t| t.text.clone()),
+            InlineKind::Cite(_) => shown.bibliography.citations.get(&i.span.start).cloned(),
+            _ => None,
+        };
+        let own = one_line(&own.unwrap_or_else(|| plain_text(std::slice::from_ref(i))));
+        *html += &crate::html::escape(&own);
+        *text += &own;
+        if !tag.is_empty() {
+            *html += &format!("</{tag}>");
+        }
+    }
+}
+
 /// `text` with each line break and the spaces around it as one space.
 fn joined(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -708,11 +787,9 @@ fn joined(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rinc::ast::CellPlace;
-
+    use super::super::Shape;
     use super::super::random::{self, below};
-    use super::super::tests::{grid, marked, session, st};
-    use super::super::{cell_at, table_at};
+    use super::super::tests::{cells as cell_span, grid, marked, session, st};
     use super::*;
     use crate::edit;
     use crate::session::Session;
@@ -754,6 +831,29 @@ mod tests {
         assert_eq!(deleted("@table()\n@row(a(‸))\n@end(table)"), Some("@table()\n@row(a‸)\n@end(table)".into()));
         assert_eq!(deleted("@table()\n@row(‸)\n@end(table)"), None);
         assert_eq!(deleted("(‸)"), None);
+    }
+
+    #[test]
+    fn cells_copy_as_tabs_and_as_html() {
+        let copied = |marked: &str, anchor: (usize, usize), head: (usize, usize)| {
+            let st = st(marked);
+            let rect = Shape::of(grid(&st)).rect(cell_span(anchor, head));
+            cells_text(&st, &rect)
+        };
+        let t = "@table()\n@header(a\\;b; **b** <; <)\n@row(one\n  two; $x$; `c`)\n@row(^; ; x\\<)\n@end(table)";
+        let (tabs, html) = copied(t, (0, 0), (2, 2));
+        assert_eq!(tabs, "a;b\tb <\t\none two\tx\tc\n\t\tx<");
+        assert_eq!(
+            html,
+            "<table><tr><th>a;b</th><th colspan=\"2\"><b>b</b> &lt;</th></tr>\
+             <tr><td rowspan=\"2\">one two</td><td>x</td><td><code>c</code></td></tr>\
+             <tr><td></td><td>x&lt;</td></tr></table>"
+        );
+        let (tabs, html) = copied(t, (1, 1), (1, 2));
+        assert_eq!(
+            (tabs.as_str(), html.as_str()),
+            ("x\tc", "<table><tr><td>x</td><td><code>c</code></td></tr></table>")
+        );
     }
 
     #[test]

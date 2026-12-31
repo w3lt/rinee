@@ -385,7 +385,7 @@ pub(crate) mod tests {
         Slot { row, column }
     }
 
-    fn cells(anchor: (usize, usize), head: (usize, usize)) -> CellSpan {
+    pub fn cells(anchor: (usize, usize), head: (usize, usize)) -> CellSpan {
         CellSpan { anchor: slot(anchor.0, anchor.1), head: slot(head.0, head.1) }
     }
 

@@ -1781,7 +1781,8 @@ try {
   const lines = Array.from({ length: 60 }, (_, i) => `word${i}`).join(" ");
   await test("↓ in a cell of several lines goes down in it", T("a; b", `‸${lines}; 2`), async () => {
     await press("ArrowDown");
-    await expectEq("(([a]) => a > 40 && a < 400)(wasmBindings.rinee_selection())", true);
+    // The page tells of the caret after the key.
+    await waitFor("(([a]) => a > 40 && a < 400)(wasmBindings.rinee_selection())");
     await press("ArrowUp");
   }, T("a; b", `‸${lines}; 2`));
   const rows = (n, mark) => `@table()\n@header(a; b)\n${Array.from({ length: n }, (_, i) => `@row(${i}; x${mark === i ? "‸" : ""})`).join("\n")}\n@end(table)\n\nEnd`;
@@ -2098,6 +2099,40 @@ try {
     for (let i = 0; i < 60; i++) await press("ArrowDown");
     await inView("document.querySelector('[aria-selected=true]')");
   }, rows(80, 60));
+
+  console.log("copying a table's cells");
+  // What `type` (`copy`, `cut`) puts on the clipboard, as "text / html".
+  const clip = (type) => evaluate(`(() => {
+    const dt = new DataTransfer();
+    document.querySelector(".editor").dispatchEvent(new ClipboardEvent("${type}", { clipboardData: dt, bubbles: true, cancelable: true }));
+    return dt.getData("text/plain") + " / " + dt.getData("text/html");
+  })()`);
+  const same = (got, want) => {
+    if (got !== want) throw new Error(`${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+  };
+  await test("cells are copied as tabs and as a table", T("a; b", String.raw`‸1\;; **2**`), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    same(await clip("copy"), "1;\t2 / <table><tr><td>1;</td><td><b>2</b></td></tr></table>");
+    await cellsAre("1,0,1,1");
+  }, T("a; b", String.raw`1\;‸; **2**`));
+  await test("cells cut are cleared, in one undo step", T("a; b", "1‸; 2"), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    same((await clip("cut")).split(" / ")[0], "1\t2");
+    await expectEq("wasmBindings.rinee_text().includes('@row(; )')", true);
+    await menu("undo");
+    await cellsAre("1,0,1,1");
+  }, T("a; b", "1‸; 2"));
+  await test("a cell's text is copied without its backslashes", T("a; b", String.raw`‸1\;x‸; 2`), async () => same(await clip("copy"), "1;x / "), T("a; b", String.raw`‸1\;x‸; 2`));
+  await test("a cell's text cut leaves the cell", T("a; b", String.raw`1‸\;x‸; 2`), async () => same(await clip("cut"), ";x / "), T("a; b", "1‸; 2"));
+  await test("text from a spreadsheet is pasted in a cell on one line", T("a; b", "‸; 2"), () => pasteText("a\tb\r\nc;d\r\n"), T("a; b", String.raw`a b c\;d‸; 2`));
+  await test("a paste with cells selected replaces the active one's text", T("a; b", "1‸; 2"), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    await pasteText("x;y");
+  }, T("a; b", String.raw`x\;y‸; 2`));
+  await test("a table selected with text round it is copied as its source", "T‸op\n\n" + T("a", "1") + "‸", async () => same(await clip("copy"), "op\n\n" + T("a", "1") + " / "), "T‸op\n\n" + T("a", "1") + "‸");
 
   console.log("task boxes");
   const boxes = "document.querySelectorAll('.w.lm.task').length";

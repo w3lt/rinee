@@ -2303,6 +2303,17 @@ impl Editor {
 
     fn on_copy(&mut self, e: &ClipboardEvent, cut: bool) {
         self.sync_selection();
+        if let Some((text, html)) = self.copied_cells() {
+            e.prevent_default();
+            if let Some(dt) = e.clipboard_data() {
+                let _ = dt.set_data("text/plain", &text);
+                html.map(|html| dt.set_data("text/html", &html));
+            }
+            if cut {
+                self.cell_input("deleteByCut", None, None);
+            }
+            return;
+        }
         if self.state().selection().is_empty() {
             return;
         }
@@ -2314,7 +2325,7 @@ impl Editor {
         if let Some(dt) = e.clipboard_data() {
             let _ = dt.set_data("text/plain", &text);
         }
-        if cut && !self.cell_input("deleteByCut", None, None) {
+        if cut {
             self.apply(edit::replace(&self.state(), r, ""));
             self.after_edit();
         }
@@ -2373,6 +2384,9 @@ impl Editor {
             return;
         }
         self.sync_selection();
+        if self.paste_over_cell(&text) {
+            return;
+        }
         let st = self.state();
         let e = self.guarded(&st, edit::paste(&st, &text));
         self.apply(e);
@@ -2677,6 +2691,18 @@ fn install_listeners(ed: &Handle) {
     let me = w.clone();
     let window: EventTarget = web_sys::window().unwrap().into();
     listen(&window, "blur", move |_: Event| with(&me, |ed| ed.clicks.cancel()));
+    // An empty cell selected has no text for WebKit to copy or cut, which
+    // then doesn't ask, but for this.
+    for name in ["beforecopy", "beforecut"] {
+        let me = w.clone();
+        listen(&root, name, move |e: Event| {
+            with(&me, |ed| {
+                if ed.cells().is_some() {
+                    e.prevent_default();
+                }
+            })
+        });
+    }
     let me = w.clone();
     listen(&root, "copy", move |e: ClipboardEvent| with(&me, |ed| ed.on_copy(&e, false)));
     let me = w.clone();

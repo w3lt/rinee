@@ -204,6 +204,34 @@ impl Editor {
         table_edit::written(row, column).then(|| row.cells[column].span.clone())
     }
 
+    /// What copying gives in a cell or of cells: text, and HTML of cells.
+    pub(super) fn copied_cells(&self) -> Option<(String, Option<String>)> {
+        let st = self.state();
+        let sel = st.selection();
+        if sel.cells.is_some() {
+            let (tabs, html) = text::cells_text(&st, &self.selected(&st)?);
+            return Some((tabs, Some(html)));
+        }
+        self.cell().filter(|_| !sel.is_empty())?;
+        // A bold word with its markers, as in a paragraph.
+        let range = edit::widen_deletion(st.analysis().document(), sel.range());
+        Some((text::copied(&st, range), None))
+    }
+
+    /// Pastes `put` over the active one's text, with cells selected; false
+    /// if none are.
+    pub(super) fn paste_over_cell(&mut self, put: &str) -> bool {
+        if self.cells().is_none() {
+            return false;
+        }
+        let st = self.state();
+        let edit = self.active_text(&st).and_then(|at| text::put(&st, at, put, text::As::Rin, EditKind::Other));
+        if self.apply_some(edit) {
+            self.after_edit();
+        }
+        true
+    }
+
     /// Commits `data`, composed over the selection of `st`; `None` if that
     /// isn't in a cell.
     pub(super) fn composed_in_cell(&self, st: &State, data: &str) -> Option<Edit> {
