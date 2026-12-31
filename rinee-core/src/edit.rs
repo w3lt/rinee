@@ -965,7 +965,7 @@ pub fn paste(st: &State, text: &str) -> Edit {
 }
 
 /// A single web or mail address that a link holds as it is.
-fn is_url(s: &str) -> bool {
+pub(crate) fn is_url(s: &str) -> bool {
     let rest = ["https://", "http://", "mailto:"].iter().find_map(|p| s.strip_prefix(p));
     rest.is_some_and(|r| {
         !r.is_empty() && !r.contains(char::is_whitespace) && !r.contains(['\\', '<', '>']) && parentheses_pair_up(r)

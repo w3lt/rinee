@@ -861,11 +861,9 @@ code.i {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, var(--bg));
 }
-.table-controls .table-handle {
-  cursor: grab;
-}
 /* Its grip: dots, those of a column in one line, clear of a caption. */
 .table-controls .table-handle {
+  cursor: grab;
   align-items: flex-end;
   padding-bottom: 3px;
 }

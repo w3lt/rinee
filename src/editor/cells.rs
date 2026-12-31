@@ -393,6 +393,18 @@ impl Editor {
         if self.drawn_table(st, st.selection().head).is_some() { text::guard(st, e) } else { e }
     }
 
+    /// `text` pasted over the selection of `st`.
+    pub(super) fn pasted(&self, st: &State, text: &str) -> Edit {
+        let drawn = self.drawn_table(st, st.selection().range().start);
+        drawn.and_then(|_| text::paste(st, text)).unwrap_or_else(|| edit::paste(st, text))
+    }
+
+    /// The code round the caret, in a cell, taken off while it is empty.
+    pub(super) fn empty_code(&self, st: &State) -> Option<Edit> {
+        self.drawn_table(st, st.selection().head)?;
+        text::delete_empty_code(st)
+    }
+
     /// The change `kind` (an `inputType`) makes with `text` in a cell, of
     /// `target` if the browser says; whether the caret is in one, and so
     /// nothing else is to be done.
@@ -452,7 +464,10 @@ impl Editor {
             "insertText" | "insertReplacementText" => typed
                 .zip(self.active_text(&st))
                 .and_then(|(typed, range)| text::put(&st, range, typed, text::As::Typed, EditKind::Typing)),
-            k if k.starts_with("delete") => self.done(Op::Clear).ok(),
+            k if k.starts_with("delete") => {
+                self.try_to(Op::Clear);
+                return true;
+            }
             k => return !k.starts_with("history"),
         };
         if self.apply_some(edit) {
@@ -725,16 +740,26 @@ impl Editor {
         Some(page.of_source(&st.text()[span.clone()], Some(&table.file()?.path)))
     }
 
-    /// What is drawn of the caret's table, if it is a file's.
-    pub(super) fn file_drawing(&self) -> Option<Drawing> {
-        self.drawings.shown(&self.need_at(self.state().selection().head)?).cloned()
+    /// What is drawn of the caret's table, if it is a file's, and which it
+    /// is: where it starts, and the file's path.
+    pub(super) fn file_drawing(&self) -> Option<(usize, String, Drawing)> {
+        let st = self.state();
+        let head = st.selection().head;
+        let drawing = self.drawings.shown(&self.need_at(head)?)?;
+        let (span, table) = table_edit::table_at(&st, head)?;
+        Some((span.start, table.file()?.path.clone(), drawing.clone()))
     }
 
     /// Shows `was`, what [`file_drawing`](Self::file_drawing) gave before a
     /// change to the caret's table, until the table is drawn as it is now.
-    pub(super) fn stand_in(&mut self, was: Option<Drawing>) {
-        if let Some((need, was)) = self.need_at(self.state().selection().head).zip(was) {
-            self.drawings.stand_in(&need, was);
+    pub(super) fn stand_in(&mut self, was: Option<(usize, String, Drawing)>) {
+        let Some((start, path, drawing)) = was else { return };
+        let st = self.state();
+        let head = st.selection().head;
+        let same = table_edit::table_at(&st, head)
+            .is_some_and(|(span, t)| span.start == start && t.file().is_some_and(|f| f.path == path));
+        if let Some(need) = self.need_at(head).filter(|_| same) {
+            self.drawings.stand_in(&need, drawing);
         }
     }
 

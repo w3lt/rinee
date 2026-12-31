@@ -374,14 +374,14 @@ impl Editor {
         ed
     }
 
-    /// Pasting image files hands them to `f` instead of inserting text. It
-    /// is called while the editor is borrowed, so it must defer its work.
     /// `f` shows what a table's action did, or why it couldn't. Called while
     /// the editor is borrowed: it must not touch it.
     pub fn set_message_listener(&mut self, f: Rc<dyn Fn(String)>) {
         self.on_message = Some(f);
     }
 
+    /// Pasting image files hands them to `f` instead of inserting text. It
+    /// is called while the editor is borrowed, so it must defer its work.
     pub fn set_image_paste_listener(&mut self, f: Rc<dyn Fn(Vec<web_sys::File>)>) {
         self.on_image_paste = Some(f);
     }
@@ -649,7 +649,7 @@ impl Editor {
             Format::Highlight => edit::toggle_wrap(&st, "==", "=="),
             Format::Subscript => edit::toggle_wrap(&st, "~", "~"),
             Format::Superscript => edit::toggle_wrap(&st, "^", "^"),
-            Format::Code => edit::toggle_wrap(&st, "`", "`"),
+            Format::Code => self.empty_code(&st).unwrap_or_else(|| edit::toggle_wrap(&st, "`", "`")),
             Format::Math => edit::toggle_wrap(&st, "$", "$"),
             Format::Link => edit::link(&st),
         };
@@ -1978,7 +1978,9 @@ impl Editor {
         let sel = st.selection();
         // The browser edited the DOM during composition: rebuild what it touched.
         self.invalidate(sel.range().start, sel.range().end);
-        if !data.is_empty() || !sel.is_empty() {
+        // One of cells with no text in the source can't hold it.
+        let nowhere = sel.cells.is_some() && self.composed_in_cell(&st, data).is_none();
+        if !nowhere && (!data.is_empty() || !sel.is_empty()) {
             let in_cell = self.composed_in_cell(&st, data);
             let paired = in_cell.is_some();
             let e = in_cell.unwrap_or_else(|| edit::replace(&st, sel.range(), data));
@@ -2440,7 +2442,7 @@ impl Editor {
             return;
         }
         let st = self.state();
-        let e = self.guarded(&st, edit::paste(&st, &text));
+        let e = self.pasted(&st, &text);
         self.apply(e);
         self.after_edit();
     }

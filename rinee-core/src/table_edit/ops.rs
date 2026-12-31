@@ -1,6 +1,7 @@
 //! A table's rows and columns, changed where the table is written: what an
 //! operation leaves as it is keeps its spacing and its line breaks.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use rinc::ast::{Align, Caption, CellPlace, Grid, Quoted, Span, Table, TableContent, TableFile};
@@ -210,12 +211,17 @@ impl Layout {
     }
 }
 
-/// Where `cell` first is among `cells`.
-fn first(cells: &[Vec<Option<Slot>>], cell: Slot) -> Option<Slot> {
-    cells.iter().enumerate().find_map(|(row, of)| {
-        let column = of.iter().position(|c| *c == Some(cell))?;
-        Some(Slot { row, column })
-    })
+/// Where each cell first is among `cells`.
+fn firsts(cells: &[Vec<Option<Slot>>]) -> HashMap<Slot, Slot> {
+    let mut out = HashMap::new();
+    for (row, of) in cells.iter().enumerate() {
+        for (column, cell) in of.iter().enumerate() {
+            if let Some(cell) = cell {
+                out.entry(*cell).or_insert(Slot { row, column });
+            }
+        }
+    }
+    out
 }
 
 fn in_rows(st: &State, span: &Span, table: &Table, grid: &Grid, op: Op) -> Result<Edit, &'static str> {
@@ -350,7 +356,7 @@ fn in_rows(st: &State, span: &Span, table: &Table, grid: &Grid, op: Op) -> Resul
         None => {
             let slot = selected.anchor;
             let was = grid.rows[slot.row].cells[slot.column].span.start;
-            match first(&cells, slot) {
+            match firsts(&cells).get(&slot).copied() {
                 Some(place) => {
                     let (start, _, end) = at(place);
                     let to = |pos: usize| (start + pos.saturating_sub(was)).min(end);
@@ -378,7 +384,8 @@ fn rows(
     let line_end = |pos: usize| text[pos..].find('\n').map_or(text.len(), |n| pos + n);
     let moved = op.moves_columns();
     // A cell of as many places as before is written as it was.
-    let mut sizes = std::collections::HashMap::new();
+    let mut sizes = HashMap::new();
+    let places = firsts(cells);
     cells.iter().flatten().flatten().for_each(|c| *sizes.entry(*c).or_insert(0) += 1);
     let as_it_was = |cell: Slot| {
         let Rect { rows, columns } = shape.extent(cell);
@@ -388,7 +395,7 @@ fn rows(
     let written = |i: usize| -> Vec<(String, bool)> {
         let of = |j: usize| {
             let Some(cell) = cells[i][j] else { return (String::new(), true) };
-            let place = first(cells, cell).unwrap_or_default();
+            let place = places[&cell];
             let (row, column) = (new.rows[i], new.columns[j]);
             if place == (Slot { row: i, column: j }) {
                 (new.texts[cell.row][cell.column].clone(), true)

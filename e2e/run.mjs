@@ -1096,6 +1096,7 @@ try {
           // A test can give the file's rows, the first its names, of which
           // the source may pick.
           if (source.startsWith("@table(") && window.__rows) {
+            const __rows = window.__rowsOf?.[source.match(/"(.*?)"/)[1]] ?? window.__rows;
             const picked = source.match(/columns=\\[(.*?)\\]/)?.[1].split(",").map((n) => n.trim().slice(1, -1)) ?? __rows[0];
             const cell = (tag, r) => (name, c) => "<" + tag + ' data-cell="' + r + "," + c + '">' + __rows[r][__rows[0].indexOf(name)] + "</" + tag + ">";
             const row = (tag, r) => "<tr>" + picked.map(cell(tag, r)).join("") + "</tr>";
@@ -1705,7 +1706,7 @@ try {
     await sleep(50);
     await expectEq("document.querySelectorAll('.w.math').length", 1);
   }, "$drawn$ and text‸");
-  await test("a plain click on a link in a table puts the caret there", "@table()\n@header([x](https://x.org/a))\n@row(1)\n@end(table)\n\nEnd‸", () => clickIn(".w.table [data-href]"), "@table()\n@header([x](https://x.org/a)‸)\n@row(1)\n@end(table)\n\nEnd");
+  await test("a plain click on a link in a table puts the caret there", "@table()\n@header([x](https://x.org/a))\n@row(1)\n@end(table)\n\nEnd‸", () => clickIn(".w.table [data-href]", { at: (r) => [r.right - 1, r.top + r.height / 2] }), "@table()\n@header([x](https://x.org/a)‸)\n@row(1)\n@end(table)\n\nEnd");
   await test("⌘-clicking a link opens it, leaving the caret", "See [x](https://x.org/a) now‸", async () => {
     await evaluate("__calls.length = 0");
     await clickIn("[data-href]", { modifiers: cmd });
@@ -2180,6 +2181,23 @@ try {
   }, T("a; b", String.raw`x\;y‸; 2`));
   await test("a table selected with text round it is copied as its source", "T‸op\n\n" + T("a", "1") + "‸", async () => same(await clip("copy"), "op\n\n" + T("a", "1") + " / "), "T‸op\n\n" + T("a", "1") + "‸");
 
+  await test("text pasted over a word it holds is one line", T("a; b", "‸Total‸; 2"), () => pasteText("Total\t5\r\n"), T("a; b", "Total 5‸; 2"));
+  await test("⌘E in an empty cell makes code of what is typed", T("a; b", "‸; 2"), async () => {
+    await menu("code");
+    await expectEq("document.querySelector('.w.table').textContent.includes('\\\\')", false);
+    await type("x;y");
+  }, T("a; b", "`x;y‸`; 2"));
+  await test("⌘E twice in an empty cell leaves it empty", T("a; b", "‸; 2"), async () => {
+    await menu("code");
+    await menu("code");
+  }, T("a; b", "‸; 2"));
+  await test("composing on a cell its row lacks changes nothing", T("a; b", "1‸"), async () => {
+    await key("Enter");
+    await key("ArrowRight");
+    await cellsAre("1,1,1,1");
+    await composeIn("に", "日本");
+  }, T("a; b", "1‸"));
+
   console.log("a table's menu");
   const said = async (text) => {
     // Announced too, as a status.
@@ -2188,6 +2206,11 @@ try {
   };
   const EDGE = "It is at the edge already.";
   // Each action with the caret in the first row, and what it says.
+  await test("cutting cells of a table with errors says why they stay", T("a; b", "1‸; 2; 3"), async () => {
+    await key("Enter");
+    same((await clip("cut")).split(" / ")[0], "1");
+    await said("Fix the table's errors first: Edit Source shows them.");
+  }, T("a; b", "1‸; 2; 3"));
   for (const [id, after, says] of [
     ["row_above", "@header(a; b; <)\n@row(; ; )\n@row(1‸; 2; 3)\n@row(4; 5; 6)", "Row inserted."],
     ["row_below", "@header(a; b; <)\n@row(1‸; 2; 3)\n@row(; ; )\n@row(4; 5; 6)", "Row inserted."],
@@ -2383,6 +2406,7 @@ try {
   await test("a key redraws its cell only, and leaves the page as a new drawing would", `${boxed("1")}‸`, async () => {
     const page = "document.querySelector('.editor').innerHTML";
     await clickIn('[data-cell="1,0"]');
+    await press("End");
     await evaluate("window.__cells0 = [...document.querySelectorAll('[data-cell]')]");
     await type("q; (");
     await expectEq("[...document.querySelectorAll('[data-cell]')].map((c, i) => +(c === __cells0[i])).join('')", "11011");
@@ -2543,7 +2567,7 @@ try {
     await cellsAre("0,0,0,0");
     await press("Escape", "ArrowUp");
     await expectEq("document.querySelectorAll('.w.table').length", 1);
-    await expectEq("wasmBindings.rinee_cells().length", 4);
+    await cellsAre("2,0,2,0");
   }, `Top\n\n‸${csv}\n\nEnd`);
   await csvTest("a drag over a file's cells selects them, and copies as elsewhere", `${csv}\n\nEnd‸`, async () => {
     await dragOver(await cellAt("1,0"), await cellAt("2,1"));
@@ -2587,6 +2611,35 @@ try {
     await expectEq("__least", 1);
     await cellsAre("1,0,1,0");
   }, `‸${csv}\n\nEnd`);
+  await csvTest("composing on a file's cell changes nothing", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("1,1");
+    await composeIn("に", "日本");
+    await cellsAre("1,1,1,1");
+  }, `‸${csv}\n\nEnd`);
+  await csvTest("undo never shows one file's rows as another's", `${csv}\n\n@table("t.csv")‸`, async () => {
+    const texts = "[...document.querySelectorAll('.w.table')].map((t) => t.textContent.slice(0, 4)).join()";
+    await clickCell("0,1");
+    await menu("table:column_right");
+    await expectEq("wasmBindings.rinee_text()", `@table("s.csv", columns=["city", "area", "people"])\n\n@table("t.csv")`);
+    await sleep(80);
+    // The second table is of other rows now, and the first's old drawing gone.
+    await evaluate("window.__rowsOf = { 't.csv': [['x', 'y', 'z'], ['7', '8', '9'], ['a', 'b', 'c']] }");
+    await fresh();
+    await waitFor("document.querySelectorAll('.w.table')[1]?.textContent.startsWith('xyz')");
+    await evaluate("(() => { const r = document.querySelectorAll('.w.table')[1].querySelector('[data-cell=\"0,0\"]').getBoundingClientRect(); window.__at = [r.left + 4, r.top + r.height / 2]; })()");
+    const [x, y] = await evaluate("__at");
+    await mouseAt("mousePressed", [x, y]);
+    await mouseAt("mouseReleased", [x, y]);
+    await menu("table:align_right");
+    await sleep(80);
+    await evaluate(`window.__shown = []; new MutationObserver(() => __shown.push(${texts})).observe(document.querySelector(".editor"), { childList: true, subtree: true })`);
+    await menu("undo");
+    await menu("undo");
+    await sleep(80);
+    const mixed = await evaluate("__shown.filter((t) => !/^(city[^,]*)?(,?xyz[^,]*)?$/.test(t)).join(' | ')");
+    if (mixed) throw new Error(`shown: ${mixed}`);
+    await evaluate("window.__rowsOf = undefined");
+  }, `‸${csv}\n\n@table("t.csv")`);
   await csvTest("a file's rows can't be changed, and it says so", `${csv}\n\nEnd‸`, async () => {
     await clickCell("1,1");
     await menu("table:row_below");

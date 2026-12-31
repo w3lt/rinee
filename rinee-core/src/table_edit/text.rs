@@ -110,16 +110,25 @@ impl Chars {
             }
             let read = Read::of(&source);
             if !read.sound {
-                let Some(mut i) = read.fault.map(|at| self.index(at)) else { break };
-                // A `\` that shows, before it, took the one that hides.
-                while self.0[i].escaped && i > 0 && self.0[i - 1].c == '\\' {
-                    i -= 1;
+                let mut any = false;
+                for mut i in self.indices(&read.faults) {
+                    // A `\` that shows, before it, took the one that hides.
+                    while self.0[i].escaped && i > 0 && self.0[i - 1].c == '\\' {
+                        i -= 1;
+                    }
+                    // Code starts with the first of its marks: the `\` would
+                    // be in it before another.
+                    let mark = Char { c: '`', escaped: false };
+                    while self.0[i] == mark && i > 0 && self.0[i - 1] == mark {
+                        i -= 1;
+                    }
+                    any |= !self.0[i].escaped;
+                    (self.0[i].escaped, needed[i]) = (true, true);
                 }
-                if self.0[i].escaped {
-                    break;
+                if any {
+                    continue;
                 }
-                (self.0[i].escaped, needed[i]) = (true, true);
-                continue;
+                break;
             }
             let starts = self.starts();
             // One that shows would now hide, as would the next of its run.
@@ -139,6 +148,12 @@ impl Chars {
         // Never so far, with every character plain.
         self.0.iter_mut().for_each(|c| c.escaped = c.c.is_ascii_punctuation());
         self
+    }
+
+    /// [`index`](Self::index) of each of `offsets`, which are in order.
+    fn indices(&self, offsets: &[usize]) -> Vec<usize> {
+        let starts = self.starts();
+        offsets.iter().map(|at| starts.partition_point(|s| s <= at).saturating_sub(1)).collect()
     }
 
     fn starts(&self) -> Vec<usize> {
@@ -253,8 +268,8 @@ struct Read {
     whole: Vec<Range<usize>>,
     /// Their contents, and whether a formula's.
     contents: Vec<(Range<usize>, bool)>,
-    /// The character to escape for it to be sound, if one is found.
-    fault: Option<usize>,
+    /// The characters to escape for it to be sound, if any is found.
+    faults: Vec<usize>,
 }
 
 impl Read {
@@ -270,7 +285,7 @@ impl Read {
             raw: Vec::new(),
             whole: Vec::new(),
             contents: Vec::new(),
-            fault: None,
+            faults: Vec::new(),
         };
         let open = |kind: ScopeKind| {
             use ScopeKind::*;
@@ -291,17 +306,21 @@ impl Read {
         read.closed = unclosed.is_none() && row.cells.len() == 2 && first.end == cell.len() && last == Some("Z");
         let reaching = if read.closed { reaching(cell) } else { None };
         read.sound = read.closed && reaching.is_none();
-        read.fault = if read.closed {
+        // Each `;` at once, or a long text would be read again for every one.
+        let ends = row.cells.iter().map(|c| at(c.extent.end)).filter(|end| *end < cell.len());
+        let fault = if read.closed {
             reaching
         } else if unclosed.is_some() {
             unclosed
         } else if first.end < cell.len() {
-            Some(first.end)
+            read.faults = ends.collect();
+            return read;
         } else if cell.ends_with('\\') && !cell.len().checked_sub(2).is_some_and(|i| read.escapes.contains(&i)) {
             Some(cell.len() - 1)
         } else {
             read.last_open(cell)
         };
+        read.faults.extend(fault);
         read
     }
 
@@ -418,11 +437,19 @@ impl Draft<'_> {
     }
 }
 
-/// `text` for a cell, on one line; not the tabs and line breaks at its ends.
+/// `text` for a cell, on one line; not the tabs and line breaks at its ends,
+/// nor the spaces beside them.
 fn one_line(text: &str) -> String {
     let breaks = ['\t', '\n', '\r'];
     let mut out = String::with_capacity(text.len());
-    for part in text.trim_matches(breaks).split(breaks).filter(|p| !p.is_empty()) {
+    let last = text.split(breaks).count() - 1;
+    for (i, part) in text.split(breaks).enumerate() {
+        // The spaces beside a break are part of it.
+        let part = if i > 0 { part.trim_start() } else { part };
+        let part = if i < last { part.trim_end() } else { part };
+        if part.is_empty() {
+            continue;
+        }
         if !out.is_empty() {
             out.push(' ');
         }
@@ -468,8 +495,15 @@ pub fn put(st: &State, range: Range<usize>, text: &str, how: As, kind: EditKind)
     }
     match how {
         As::Typed => {
+            // Between two ` with nothing else, it is code.
+            let mark = Some(&Char { c: '`', escaped: true });
+            let start = at;
             for c in text.chars() {
                 at = chars.type_char(at, c);
+            }
+            let between = start > 0 && chars.0.get(start - 1) == mark && chars.0.get(at) == mark;
+            if between && let Some(code) = Some(&text).filter(|t| !t.contains('`')).and_then(|_| chars.paired(at)) {
+                chars = code;
             }
         }
         As::Rin => {
@@ -502,6 +536,32 @@ pub fn pair(st: &State) -> Option<Edit> {
         Draft { st, extent, from, chars, sel: [at; 2], was_blank: false, spaced: slot.column > 0 }
             .edit(EditKind::Other),
     )
+}
+
+/// Pastes `text` over the selection of a cell's text, as
+/// [`paste`](crate::edit::paste) does elsewhere, on one line; `None` if it is
+/// in no cell.
+pub fn paste(st: &State, text: &str) -> Option<Edit> {
+    let range = st.selection().range();
+    cell_at(st, range.start).filter(|(_, c)| range.end <= c.extent.end)?;
+    if !range.is_empty() && crate::edit::is_url(text.trim()) {
+        return Some(guard(st, crate::edit::paste(st, text)));
+    }
+    put(st, range, text, As::Rin, EditKind::Other)
+}
+
+/// Deletes the two `` ` `` round the caret in a cell: with nothing between
+/// them they are text, not code. `None` if it isn't between two.
+pub fn delete_empty_code(st: &State) -> Option<Edit> {
+    let caret = Some(st.selection()).filter(|s| s.is_empty() && s.cells.is_none())?.head;
+    let (_, cell) = cell_at(st, caret)?;
+    let extent = &cell.extent;
+    let chars = Chars::of(&st.text()[extent.clone()]);
+    let at = chars.index(caret - extent.start);
+    let mark = Char { c: '`', escaped: true };
+    let first = at.checked_sub(1).filter(|&i| chars.0[i] == mark && chars.0.get(at) == Some(&mark))?;
+    let range = extent.start + chars.offset(first)..extent.start + chars.offset(at + 1);
+    delete(st, range, EditKind::Other).flatten()
 }
 
 /// Types a bracket as [`type_bracket`](crate::edit::type_bracket) does,
@@ -1066,6 +1126,66 @@ mod tests {
         // Elsewhere a command's edit is as it was.
         let out = session("a‸\n@table()\n@header(x)\n@end(table)").state();
         assert_eq!(guard(&out, edit::insert(&out, ";")), edit::insert(&out, ";"));
+    }
+
+    #[test]
+    fn what_is_pasted_over_text_is_one_line_whatever_that_is() {
+        for (before, text, after) in [
+            ("‸Total‸", "Total\t5\r\n", "Total 5‸"),
+            ("a ‸cat‸ b", "cat\n\nhat", "a cat hat‸ b"),
+            ("‸\\;‸", "a;b", "a\\;b‸"),
+            ("‸", "a \r\n b \t", "a b‸"),
+            ("a‸", " ", "a ‸"),
+            ("‸site‸ x", "https://x.org/a\n", "[site](https://x.org/a)‸ x"),
+        ] {
+            let mut s = session(&row(&format!("{before}; y")));
+            let e = paste(&s.state(), text).unwrap();
+            commit(&mut s, e);
+            assert_eq!(cells(&s), format!("{after}; y"), "{before} + {text:?}");
+        }
+        assert!(paste(&session("a‸").state(), "b").is_none(), "in no cell");
+    }
+
+    #[test]
+    fn an_empty_pair_of_a_style_takes_text() {
+        type Style = (&'static str, &'static dyn Fn(&State) -> Edit);
+        let styles: [Style; 5] = [
+            ("`", &|st| delete_empty_code(st).unwrap_or_else(|| guard(st, edit::toggle_wrap(st, "`", "`")))),
+            ("**", &|st| guard(st, edit::toggle_wrap(st, "**", "**"))),
+            ("*", &|st| guard(st, edit::toggle_wrap(st, "*", "*"))),
+            ("==", &|st| guard(st, edit::toggle_wrap(st, "==", "=="))),
+            ("$", &|st| guard(st, edit::toggle_wrap(st, "$", "$"))),
+        ];
+        for (mark, toggle) in styles {
+            for (before, start, end) in [("‸; y", "", ""), ("a ‸ b; y", "a ", " b")] {
+                let mut s = session(&row(before));
+                let e = toggle(&s.state());
+                commit(&mut s, e);
+                let empty = marked(&s.state());
+                "x;y".chars().for_each(|c| key(&mut s, c));
+                let semicolon = if matches!(mark, "`" | "$") { ";" } else { "\\;" };
+                assert_eq!(cells(&s), format!("{start}{mark}x{semicolon}y‸{mark}{end}; y"), "{empty}");
+                // Emptied again, it is as it was, and off again nothing.
+                for _ in 0..3 {
+                    let e = delete_step(&s.state(), true).unwrap().unwrap();
+                    commit(&mut s, e);
+                }
+                assert_eq!(marked(&s.state()), empty);
+                let e = toggle(&s.state());
+                commit(&mut s, e);
+                assert_eq!(cells(&s), before, "{mark} off");
+            }
+        }
+        assert_eq!(cell("‸", "``x"), "\\`\\`x‸");
+    }
+
+    #[test]
+    fn a_long_paste_takes_a_moment() {
+        let start = std::time::Instant::now();
+        let long = "name;value (1);`code`;".repeat(1000);
+        assert_eq!(pasted("‸", &long), format!("{}‸", "name\\;value (1)\\;`code`\\;".repeat(1000)));
+        // A parse for each `;` would take minutes in this build.
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 
     #[test]
