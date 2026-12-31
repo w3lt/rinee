@@ -9,6 +9,28 @@ pub fn below(seed: &mut u64, n: usize) -> usize {
 const TEXTS: [&str; 11] =
     ["", "x", "two words", "**b**", "$x$", "`a;b`", "\\;", "(a; b)", "\\$5", "é", "[l](https://e.x)"];
 
+/// Puts a cell at column `c` of the first of `rows`, sometimes over those
+/// beside and below it: as far right as nothing is there, and down.
+fn put(seed: &mut u64, rows: &mut [Vec<Option<&str>>], c: usize) {
+    let free = rows[0][c..].iter().take_while(|cell| cell.is_none()).count();
+    let (across, down) = match below(seed, 4) {
+        0 => (1 + below(seed, free), 1 + below(seed, rows.len())),
+        _ => (1, 1),
+    };
+    let up = below(seed, 2) == 0;
+    for (i, row) in rows[..down].iter_mut().enumerate() {
+        for (j, cell) in row[c..c + across].iter_mut().enumerate() {
+            *cell = Some(match (i, j) {
+                (0, 0) => TEXTS[below(seed, TEXTS.len())],
+                (0, _) => "<",
+                (_, 0) => "^",
+                _ if up => "^",
+                _ => "<",
+            });
+        }
+    }
+}
+
 /// A table of one to five columns, one or two header rows and up to four
 /// others, some of its cells merged, its rows spaced in several ways.
 pub fn table(seed: &mut u64) -> String {
@@ -16,31 +38,10 @@ pub fn table(seed: &mut u64) -> String {
     let headers = 1 + below(seed, 2);
     let rows = headers + below(seed, 5);
     let mut cells: Vec<Vec<Option<&str>>> = vec![vec![None; columns]; rows];
-    for (from, to) in [(0, headers), (headers, rows)] {
-        for r in from..to {
-            for c in 0..columns {
-                if cells[r][c].is_some() {
-                    continue;
-                }
-                // As far right as nothing is there, and down in its section.
-                let free = (c..columns).take_while(|&x| cells[r][x].is_none()).count();
-                let (across, down) = match below(seed, 4) {
-                    0 => (1 + below(seed, free), 1 + below(seed, to - r)),
-                    _ => (1, 1),
-                };
-                let up = below(seed, 2) == 0;
-                for (i, row) in cells[r..r + down].iter_mut().enumerate() {
-                    for (j, cell) in row[c..c + across].iter_mut().enumerate() {
-                        *cell = Some(match (i, j) {
-                            (0, 0) => TEXTS[below(seed, TEXTS.len())],
-                            (0, _) => "<",
-                            (_, 0) => "^",
-                            _ if up => "^",
-                            _ => "<",
-                        });
-                    }
-                }
-            }
+    for (r, c) in (0..rows).flat_map(|r| (0..columns).map(move |c| (r, c))) {
+        if cells[r][c].is_none() {
+            let section = if r < headers { headers } else { rows };
+            put(seed, &mut cells[r..section], c);
         }
     }
     let mut args = Vec::new();

@@ -10,6 +10,9 @@ use rinc::scope::ScopeKind;
 use super::{Rect, cell_at, table_at};
 use crate::session::{Change, Edit, EditKind, Intent, Replace, Selection, State};
 
+/// What text is read after, so that it is a paragraph's.
+const BEFORE: &str = "x ";
+
 /// How text put in a cell is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum As {
@@ -40,7 +43,6 @@ impl Chars {
 
     /// Of text to go in a cell, as a paragraph would read it.
     fn of_text(text: &str) -> Chars {
-        const BEFORE: &str = "x ";
         let a = rinc::analyze(format!("{BEFORE}{text}"));
         let mut escapes = Vec::new();
         each_inline(&a.document().blocks, &mut |i| {
@@ -463,6 +465,19 @@ pub(super) fn settled(cell: &str) -> String {
     Chars::of(cell).settled().source()
 }
 
+/// Where `offset` of the text of a cell, `old`, is once it is `new`, which
+/// shows the same: by the same character.
+pub(super) fn carried(old: &str, new: &str, offset: usize) -> usize {
+    match offset.checked_sub(old.len()) {
+        _ if old == new => offset,
+        Some(past) => new.len() + past,
+        None => {
+            let new = Chars::of(new);
+            new.offset(Chars::of(old).index(offset).min(new.0.len()))
+        }
+    }
+}
+
 /// The text of a cell, to be before another one than it was.
 pub(super) fn bounded(cell: String) -> String {
     if reaching(&cell).is_some() { settled(&cell) } else { cell }
@@ -744,20 +759,59 @@ pub fn copied(st: &State, range: Range<usize>) -> String {
     let chars = Chars::of(&st.text()[extent.clone()]);
     let [start, end] = [range.start, range.end].map(|p| chars.index(p.min(extent.end) - extent.start));
     let mut out = Chars(chars.0[start..end].to_vec());
-    let kept = joined(&out.source());
+    let kept = out.source();
     out.0.iter_mut().filter(|c| matches!(c.c, ';' | '(' | ')' | '<')).for_each(|c| c.escaped = false);
-    let bare = joined(&out.source());
-    let reads = |text: &str| {
-        let a = rinc::analyze(format!("x {text}"));
-        let mut marks = 0;
-        let mut shown = String::new();
+    let shown = reading(&kept);
+    let same = [joined(&out.source()), joined(&kept)].into_iter().find(|text| reading(text) == shown);
+    same.unwrap_or_else(|| joined(&literal(&kept)))
+}
+
+/// The texts of cells as one's, showing what they do apart.
+pub(super) fn together(texts: &[&str]) -> String {
+    let text = texts.join(" ");
+    if reading(&text) == reading(&texts.join("\n")) {
+        return text;
+    }
+    texts.iter().map(|t| literal(t)).collect::<Vec<_>>().join(" ")
+}
+
+/// How many styles, formulas and such `text` has, and what it shows, on one
+/// line. None goes on past its line.
+fn reading(text: &str) -> (usize, String) {
+    let (mut marks, mut shown) = (0, String::new());
+    for line in text.split('\n').map(str::trim).filter(|l| !l.is_empty()) {
+        let a = rinc::analyze(format!("{BEFORE}{line}"));
+        let from = shown.len();
         each_inline(&a.document().blocks, &mut |i| {
             marks += usize::from(!matches!(i.kind, InlineKind::Text(_) | InlineKind::Escape(_)));
-            shown += &if i.children().is_empty() { plain_text(std::slice::from_ref(i)) } else { String::new() };
+            if i.children().is_empty() {
+                shown += &plain_text(std::slice::from_ref(i));
+            }
         });
-        (marks, shown)
+        // The space that is left is the one between two lines.
+        shown.replace_range(from..from + BEFORE.len() - 1, "");
+    }
+    (marks, shown)
+}
+
+/// `text` with a `\\` before each mark in it that is of no style or link, so
+/// that none becomes one's beside other text.
+fn literal(text: &str) -> String {
+    let line = |line: &str| {
+        let a = rinc::analyze(format!("{BEFORE}{line}"));
+        let mut marks = Vec::new();
+        each_inline(&a.document().blocks, &mut |i| {
+            if matches!(i.kind, InlineKind::Text(_)) {
+                let found = a.text()[i.span.clone()].match_indices(['*', '~', '=', '^', '[', ']']);
+                marks.extend(found.map(|(at, _)| i.span.start + at - BEFORE.len()));
+            }
+        });
+        marks.sort_unstable();
+        let mut out = line.to_owned();
+        marks.iter().rev().for_each(|&at| out.insert(at, '\\'));
+        out
     };
-    if reads(&bare) == reads(&kept) { bare } else { kept }
+    text.split('\n').map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// The cells of `rect` of the caret's table as a reader sees them, for
@@ -828,6 +882,14 @@ fn read(st: &State, inlines: &[Inline], text: &mut String, html: &mut String) {
         let own = match &i.kind {
             InlineKind::Ref(label) => shown.numbering.targets.get(label).map(|t| t.text.clone()),
             InlineKind::Cite(_) => shown.bibliography.citations.get(&i.span.start).cloned(),
+            InlineKind::FootnoteRef(id) => match shown.numbering.footnotes.get(id) {
+                Some((n, _)) if *n > 0 => {
+                    *text += &format!("[{n}]");
+                    *html += &format!("<sup>{n}</sup>");
+                    continue;
+                }
+                _ => Some(format!("[^{id}]")),
+            },
             _ => None,
         };
         let own = one_line(&own.unwrap_or_else(|| plain_text(std::slice::from_ref(i))));
@@ -1219,6 +1281,18 @@ mod tests {
         assert_eq!(copy("\\<"), "<");
         assert_eq!(copy("[x]\\(u\\)"), "[x]\\(u\\)", "not a link");
         assert_eq!(copy("`a;b` \\*c\\*"), "`a;b` \\*c\\*");
+        // A style ends on its line, so these are no style's.
+        assert_eq!(copy("*a\n  b*"), "\\*a b\\*");
+        assert_eq!(copy("**a** [b\n  c](u)"), "**a** \\[b c\\](u)");
+        assert_eq!(copy("*a*\n  *b*"), "*a* *b*");
+    }
+
+    #[test]
+    fn cells_copy_the_numbers_of_their_footnotes() {
+        let st = st("@table()\n@header(A‸[^n]; B[^gone])\n@end(table)\n\n[^n]: Note");
+        let (tabs, html) = cells_text(&st, &Shape::of(grid(&st)).rect(cell_span((0, 0), (0, 1))));
+        assert_eq!(tabs, "A[1]\tB[^gone]");
+        assert_eq!(html, "<table><tr><th>A<sup>1</sup></th><th>B[^gone]</th></tr></table>");
     }
 
     #[test]

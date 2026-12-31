@@ -1,12 +1,19 @@
 //! Editing a table where it is drawn: the selection, keys and input in its
 //! cells. What they do to the source is `rinee_core::table_edit`'s.
 
-use rinee_core::rinc::ast::Span;
-use rinee_core::session::{CellSpan, Slot};
+use std::ops::Range;
+
+use rinee_core::drawings::{Drawing, Need};
+use rinee_core::edit;
+use rinee_core::rinc::ast::{BlockKind, Span};
+use rinee_core::session::{CellSpan, Edit, EditKind, Selection, Slot, State};
 use rinee_core::table_edit::ops::{self, Op};
 use rinee_core::table_edit::{self, Axis, Came, Dir, Left, Rect, Shape, text};
+use wasm_bindgen::JsCast;
+use web_sys::{Element, KeyboardEvent, MouseEvent, Node};
 
-use super::*;
+use super::{ChartPage, Editor, PressedCell, dom_selection};
+use crate::dom;
 
 const NOT_DRAWN: &str = "This table has no cells to draw.";
 
@@ -581,11 +588,11 @@ impl Editor {
     /// Deletes from the caret to the end of its cell, or the text selected;
     /// what that was, or `None` if the caret is in no cell.
     pub(super) fn kill_in_cell(&mut self) -> Option<String> {
-        self.cell()?;
-        let st = self.state();
-        if st.selection().cells.is_some() {
+        if self.cells().is_some() {
             return Some(std::mem::take(&mut self.killed));
         }
+        self.cell()?;
+        let st = self.state();
         let sel = st.selection().range();
         let end = table_edit::cell_at(&st, sel.start)?.1.span.end;
         let range = if sel.is_empty() { sel.start..end.max(sel.start) } else { sel };
@@ -756,11 +763,15 @@ impl Editor {
         let Some((start, path, drawing)) = was else { return };
         let st = self.state();
         let head = st.selection().head;
-        let same = table_edit::table_at(&st, head)
-            .is_some_and(|(span, t)| span.start == start && t.file().is_some_and(|f| f.path == path));
-        if let Some(need) = self.need_at(head).filter(|_| same) {
-            self.drawings.stand_in(&need, drawing);
-        }
+        let table = table_edit::table_at(&st, head).filter(|(span, _)| span.start == start);
+        let Some(file) = table.and_then(|(_, t)| t.file()).filter(|f| f.path == path) else { return };
+        let Some(need) = self.need_at(head) else { return };
+        // Its cells are selected and copied by where their columns are now.
+        let drawing = match &file.columns {
+            Some(columns) => drawing.arranged(&columns.iter().map(|c| c.value.clone()).collect::<Vec<_>>()),
+            None => drawing,
+        };
+        self.drawings.stand_in(&need, drawing);
     }
 
     /// Does `op` to the caret's table, or gives why it can't.

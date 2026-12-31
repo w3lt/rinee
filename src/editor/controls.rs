@@ -1,9 +1,16 @@
 //! What the controls over a drawn table are laid by, and what they do. The
 //! controls are `table_controls.rs`.
 
-use super::*;
+use std::ops::Range;
+use std::rc::Rc;
+
+use rinee_core::session::{Selection, Slot};
+use rinee_core::table_edit::ops::Op;
 use rinee_core::table_edit::{self, Axis};
-use web_sys::NodeList;
+use wasm_bindgen::JsCast;
+use web_sys::{Element, NodeList};
+
+use super::Editor;
 
 /// How near a table the pointer is still at it: over its controls, or past
 /// its edge with something dragged.
@@ -227,14 +234,19 @@ impl Editor {
         let Some((run, _)) = all.or_else(|| places(&(index..index + 1))) else { return false };
         self.select_run(axis, run.start, run.end - 1);
         self.focus();
+        self.lifted = Some((st.version(), self.state().selection()));
         let stay = place_op(axis, run.start);
         self.done(stay).map_err(|why| self.say(why)).is_ok()
     }
 
     /// Where what was [`lift`](Self::lift)ed goes if it is let go at a point
-    /// of the window, and the line that shows it; `None` away from the table.
+    /// of the window, and the line that shows it; `None` away from the table,
+    /// or if a key or a command has changed or selected something else since.
     pub fn drop_at(&self, axis: Axis, x: f64, y: f64) -> Option<(usize, Edges)> {
         let st = self.state();
+        if self.lifted != Some((st.version(), st.selection())) {
+            return None;
+        }
         let (shape, rect) = (self.shape(&st)?, self.selected(&st)?);
         let at = Measured::of(self.drawn_at(self.table_start()?)?)?;
         if !at.shows.is_near((x, y)) {

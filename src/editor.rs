@@ -256,6 +256,8 @@ pub struct Editor {
     /// released, or back in its cell or out of the table, the browser's
     /// selection isn't read.
     holding_cells: bool,
+    /// The text and the selection when a row or column was lifted to drag it.
+    lifted: Option<(Version, Selection)>,
     /// Whether the page has cells marked as selected.
     cells_painted: std::cell::Cell<bool>,
     /// Rendered pieces by (kind, source text, selection key).
@@ -343,6 +345,7 @@ impl Editor {
                 open: None,
                 just_loaded: false,
                 pressed_cell: None,
+                lifted: None,
                 holding_cells: false,
                 cells_painted: Default::default(),
                 piece_cache: HashMap::new(),
@@ -2005,6 +2008,35 @@ impl Editor {
         }
     }
 
+    /// The Mac's Ctrl+K and Ctrl+Y, which WebKit takes for a one-character
+    /// delete and ignores; true when it was one.
+    fn mac_key(&mut self, e: &KeyboardEvent) -> bool {
+        let key = e.key();
+        let control = e.ctrl_key() && !e.meta_key() && !e.alt_key() && !e.shift_key();
+        if !control || !matches!(key.as_str(), "k" | "y") || !is_mac() {
+            return false;
+        }
+        e.prevent_default();
+        self.sync_selection();
+        if key == "k" {
+            self.killed = self.kill_in_cell().unwrap_or_else(|| {
+                let (e, killed) = edit::kill_line(&self.state());
+                self.apply(e);
+                killed
+            });
+            self.after_edit();
+        } else if !self.killed.is_empty() {
+            let killed = self.killed.clone();
+            if !self.paste_over_cell(&killed) {
+                let st = self.state();
+                let e = self.guarded(&st, edit::insert(&st, &killed));
+                self.apply(e);
+                self.after_edit();
+            }
+        }
+        true
+    }
+
     fn on_keydown(&mut self, e: &KeyboardEvent) {
         // A key between presses ends the click they would continue.
         self.clicks.cancel();
@@ -2056,35 +2088,8 @@ impl Editor {
             self.after_edit();
             return;
         }
-        // The Mac's Ctrl+K and Ctrl+Y, which WebKit takes for a one-character
-        // delete and ignores.
-        if e.ctrl_key() && !e.meta_key() && !e.alt_key() && !e.shift_key() && is_mac() {
-            match key.as_str() {
-                "k" => {
-                    e.prevent_default();
-                    self.sync_selection();
-                    self.killed = self.kill_in_cell().unwrap_or_else(|| {
-                        let (e, killed) = edit::kill_line(&self.state());
-                        self.apply(e);
-                        killed
-                    });
-                    self.after_edit();
-                    return;
-                }
-                "y" => {
-                    e.prevent_default();
-                    self.sync_selection();
-                    if !self.killed.is_empty() {
-                        let killed = self.killed.clone();
-                        let st = self.state();
-                        let e = self.guarded(&st, edit::insert(&st, &killed));
-                        self.apply(e);
-                        self.after_edit();
-                    }
-                    return;
-                }
-                _ => {}
-            }
+        if self.mac_key(e) {
+            return;
         }
         // Inside the app the native menu owns these shortcuts.
         if !cmd || tauri::available() {
@@ -2155,10 +2160,12 @@ impl Editor {
         self.notify_selection();
     }
 
-    /// Moving away from the reference being typed closes its completion.
+    /// Moving away from the reference being typed closes its completion, as
+    /// does selecting its cell.
     fn close_stale_completion(&mut self) {
         let sel = self.state().selection();
-        if self.completion.as_ref().is_some_and(|c| !sel.is_empty() || sel.head != c.caret) {
+        let typing = |c: &Completion| sel.is_empty() && sel.cells.is_none() && sel.head == c.caret;
+        if self.completion.as_ref().is_some_and(|c| !typing(c)) {
             self.close_completion();
         }
     }

@@ -14,7 +14,8 @@ A cell holds what a line of text does: formatting, formulas, links and
 references. A character that would end the cell, such as `;`, is written with
 a `\` in the source, which the cell doesn't show.
 
-**Tab** goes to the next cell, and from the last one it adds a row. A cell
+**Tab** goes to the next cell, and from the last one it adds a row; in a [CSV
+file's table](#tables-from-a-csv-file) it leaves the table instead. A cell
 holds no line break, so **⇧Enter** does nothing in one.
 
 **Enter** selects the cell the caret is in, and **Enter** again goes back to
@@ -87,4 +88,5 @@ can be selected and copied, not changed. Its columns can be aligned, moved and
 deleted: that changes what the table draws, never the file. A deleted column
 comes back with **⌘Z**, or by adding its name to `columns` in the source.
 
-Columns whose names are empty or used twice in the file can only be aligned.
+If any column the table draws has an empty name, or the same name as another,
+none of its columns can be moved or deleted, only aligned.

@@ -224,18 +224,28 @@ fn firsts(cells: &[Vec<Option<Slot>>]) -> HashMap<Slot, Slot> {
     out
 }
 
-fn in_rows(st: &State, span: &Span, table: &Table, grid: &Grid, op: Op) -> Result<Edit, &'static str> {
-    if has_errors(st, span, table) {
-        return Err(ERRORS);
-    }
-    let sel = st.selection();
-    let caret = cell_at(st, sel.head).map(|(slot, _)| CellSpan { anchor: slot, head: slot });
-    let shape = Shape::of(grid);
-    let selected = sel.cells.or(caret).ok_or(NO_TABLE)?;
-    let rect = shape.rect(selected);
-    let mut new = Layout::of(st, grid, &shape);
+/// What an operation makes of a table's rows.
+struct Plan {
+    new: Layout,
+    /// What it changes but for the cells.
+    edits: Vec<Replace>,
+    /// Whether a new row is of the header, and the column a new one aligns as.
+    header: bool,
+    like: Option<usize>,
+}
+
+/// What `op` makes of the table with the cells of `rect` selected.
+fn planned(
+    st: &State,
+    span: &Span,
+    table: &Table,
+    grid: &Grid,
+    shape: &Shape,
+    rect: &Rect,
+    op: Op,
+) -> Result<Plan, &'static str> {
+    let mut new = Layout::of(st, grid, shape);
     let mut edits = Vec::new();
-    // Whether a new row is of the header, and the column a new one aligns as.
     let (mut header, mut like) = (false, None);
     let everywhere = |rect: &Rect| {
         let columns = rect.columns.clone();
@@ -264,7 +274,7 @@ fn in_rows(st: &State, span: &Span, table: &Table, grid: &Grid, op: Op) -> Resul
         Op::DeleteColumns if rect.columns == (0..grid.columns) => return Err(LAST_COLUMN),
         Op::DeleteColumns => drop(new.columns.drain(rect.columns.clone())),
         Op::MoveRows { .. } | Op::PlaceRows { .. } => {
-            if let Some((a, b)) = swapped(&shape, Axis::Rows, &rect.rows, op)? {
+            if let Some((a, b)) = swapped(shape, Axis::Rows, &rect.rows, op)? {
                 let lines = |r: &Range<usize>| grid.rows[r.start].span.start..grid.rows[r.end - 1].span.end;
                 edits.push(Replace { range: lines(&a), text: st.text()[lines(&b)].to_owned() });
                 edits.push(Replace { range: lines(&b), text: st.text()[lines(&a)].to_owned() });
@@ -272,39 +282,52 @@ fn in_rows(st: &State, span: &Span, table: &Table, grid: &Grid, op: Op) -> Resul
             }
         }
         Op::MoveColumns { .. } | Op::PlaceColumns { .. } => {
-            if let Some((a, b)) = swapped(&shape, Axis::Columns, &rect.columns, op)? {
+            if let Some((a, b)) = swapped(shape, Axis::Columns, &rect.columns, op)? {
                 new.columns = after_swap(grid.columns, &a, &b);
             }
         }
         Op::Align(align) => edits.extend(align_columns(st, span, table, &table.aligns, &rect.columns, align)),
         Op::Merge => {
             let to = Slot { row: rect.rows.start, column: rect.columns.start };
-            if everywhere(&rect).all(|s| shape.own(s) == to) {
+            if everywhere(rect).all(|s| shape.own(s) == to) {
                 return Err(ONE_CELL);
             }
             if rect.rows.contains(&(grid.headers - 1)) && rect.rows.contains(&grid.headers) {
                 return Err(SECTIONS);
             }
-            let first = everywhere(&rect).filter(|&s| shape.own(s) == s);
+            let first = everywhere(rect).filter(|&s| shape.own(s) == s);
             let texts: Vec<&str> =
                 first.map(|s| new.texts[s.row][s.column].as_str()).filter(|t| !t.is_empty()).collect();
-            new.texts[to.row][to.column] = text::settled(&texts.join(" "));
-            everywhere(&rect).for_each(|s| new.own[s.row][s.column] = to);
+            new.texts[to.row][to.column] = text::settled(&text::together(&texts));
+            everywhere(rect).for_each(|s| new.own[s.row][s.column] = to);
         }
         Op::Split => {
-            if everywhere(&rect).all(|s| shape.own(s) == s) {
+            if everywhere(rect).all(|s| shape.own(s) == s) {
                 return Err(NOT_MERGED);
             }
-            for s in everywhere(&rect) {
+            for s in everywhere(rect) {
                 if shape.own(s) != s {
                     new.texts[s.row][s.column].clear();
                 }
                 new.own[s.row][s.column] = s;
             }
         }
-        Op::Clear => everywhere(&rect).filter(|&s| shape.own(s) == s).for_each(|s| new.texts[s.row][s.column].clear()),
+        Op::Clear => everywhere(rect).filter(|&s| shape.own(s) == s).for_each(|s| new.texts[s.row][s.column].clear()),
         Op::DeleteTable => unreachable!("done for any table"),
     }
+    Ok(Plan { new, edits, header, like })
+}
+
+fn in_rows(st: &State, span: &Span, table: &Table, grid: &Grid, op: Op) -> Result<Edit, &'static str> {
+    if has_errors(st, span, table) {
+        return Err(ERRORS);
+    }
+    let sel = st.selection();
+    let caret = cell_at(st, sel.head).map(|(slot, _)| CellSpan { anchor: slot, head: slot });
+    let shape = Shape::of(grid);
+    let selected = sel.cells.or(caret).ok_or(NO_TABLE)?;
+    let rect = shape.rect(selected);
+    let Plan { new, mut edits, header, like } = planned(st, span, table, grid, &shape, &rect, op)?;
     let cells = new.cells();
     if !matches!(op, Op::MoveRows { .. } | Op::PlaceRows { .. } | Op::Align(_)) {
         edits.extend(rows(st, grid, &shape, &new, &cells, op, header));
@@ -355,11 +378,12 @@ fn in_rows(st: &State, span: &Span, table: &Table, grid: &Grid, op: Op) -> Resul
         }
         None => {
             let slot = selected.anchor;
-            let was = grid.rows[slot.row].cells[slot.column].span.start;
+            let was = &grid.rows[slot.row].cells[slot.column].span;
             match firsts(&cells).get(&slot).copied() {
                 Some(place) => {
-                    let (start, _, end) = at(place);
-                    let to = |pos: usize| (start + pos.saturating_sub(was)).min(end);
+                    let (start, text_end, end) = at(place);
+                    let (old, new) = (&st.text()[was.clone()], &whole[start..text_end]);
+                    let to = |pos: usize| (start + text::carried(old, new, pos.saturating_sub(was.start))).min(end);
                     Selection::new(to(sel.anchor), to(sel.head))
                 }
                 None => nearest(slot),
@@ -1118,6 +1142,81 @@ mod tests {
     }
 
     #[test]
+    fn the_caret_stays_by_its_character_when_a_cell_is_escaped() {
+        let before = "@table()\n@header([x](u \"é‸); z)\n@end(table)";
+        assert_eq!(op(before, RIGHT), "@table()\n@header(z; [x]\\(u \"é‸\\))\n@end(table)");
+    }
+
+    #[test]
+    fn merged_cells_keep_what_they_showed() {
+        let merged = |a: &str, b: &str| on(&table(&format!("@header({a}; {b})")), (0, 0), (0, 1), Op::Merge).0;
+        assert_eq!(merged("*a", "b*"), table("@header(\\*a b\\*; <)"));
+        assert_eq!(merged("*a*", "b"), table("@header(*a* b; <)"));
+    }
+
+    /// One of the operations, for a table of so many rows and columns.
+    fn any_op(seed: &mut u64, rows: usize, columns: usize) -> Op {
+        let ops = [
+            ABOVE,
+            BELOW,
+            BEFORE,
+            AFTER,
+            Op::AppendRow,
+            Op::AppendColumn,
+            Op::DeleteRows,
+            Op::DeleteColumns,
+            UP,
+            DOWN,
+            LEFT,
+            RIGHT,
+            Op::Align(Align::Left),
+            Op::Align(Align::Right),
+            Op::Merge,
+            Op::Split,
+            Op::Clear,
+            Op::PlaceRows { before: below(seed, rows + 1) },
+            Op::PlaceColumns { before: below(seed, columns + 1) },
+        ];
+        ops[below(seed, ops.len())]
+    }
+
+    /// What `op` made of the table's texts: it lost none it shouldn't.
+    fn holds(op: Op, before: &State, after: &State, log: &str) {
+        match op {
+            Op::DeleteRows | Op::DeleteColumns | Op::Clear => {
+                let mut left = texts(before);
+                for text in texts(after) {
+                    let at = left.iter().position(|t| *t == text).unwrap_or_else(|| panic!("{text}\n{log}"));
+                    left.remove(at);
+                }
+            }
+            Op::Merge => {
+                let words = |st: &State| {
+                    let mut words: Vec<String> = texts(st).join(" ").split(' ').map(str::to_owned).collect();
+                    words.sort();
+                    words
+                };
+                assert_eq!(words(after), words(before), "{log}");
+            }
+            _ => assert_eq!(texts(after), texts(before), "{log}"),
+        }
+        if let Op::MoveColumns { .. } | Op::PlaceColumns { .. } = op {
+            // Each column still has its cells and its alignment.
+            let columns = |st: &State| {
+                let (view, aligns) = (view(st), aligns(st));
+                let column = |c: usize| {
+                    let texts: Vec<String> = view.iter().map(|row| row[c].1.clone()).collect();
+                    format!("{texts:?} {:?}", aligns[c])
+                };
+                let mut all: Vec<String> = (0..aligns.len()).map(column).collect();
+                all.sort();
+                all
+            };
+            assert_eq!(columns(after), columns(before), "{log}");
+        }
+    }
+
+    #[test]
     fn any_operation_on_any_table_holds() {
         let mut seed = 23;
         for _ in 0..5_000 {
@@ -1132,28 +1231,7 @@ mod tests {
                     let own = Shape::of(grid(&st)).own(slot(a.0, a.1));
                     s.set_selection(Selection::caret(grid(&st).rows[own.row].cells[own.column].span.start));
                 }
-                let ops = [
-                    ABOVE,
-                    BELOW,
-                    BEFORE,
-                    AFTER,
-                    Op::AppendRow,
-                    Op::AppendColumn,
-                    Op::DeleteRows,
-                    Op::DeleteColumns,
-                    UP,
-                    DOWN,
-                    LEFT,
-                    RIGHT,
-                    Op::Align(Align::Left),
-                    Op::Align(Align::Right),
-                    Op::Merge,
-                    Op::Split,
-                    Op::Clear,
-                    Op::PlaceRows { before: below(&mut seed, rows + 1) },
-                    Op::PlaceColumns { before: below(&mut seed, columns + 1) },
-                ];
-                let op = ops[below(&mut seed, ops.len())];
+                let op = any_op(&mut seed, rows, columns);
                 let before = s.state();
                 if done(&mut s, op).is_err() {
                     assert_eq!((s.state().text(), s.state().selection()), (before.text(), before.selection()));
@@ -1166,38 +1244,7 @@ mod tests {
                 if after.selection().cells.is_none() {
                     assert!(cell_at(&after, after.selection().head).is_some(), "{log}");
                 }
-                match op {
-                    Op::DeleteRows | Op::DeleteColumns | Op::Clear => {
-                        let mut left = texts(&before);
-                        for text in texts(&after) {
-                            let at = left.iter().position(|t| *t == text).unwrap_or_else(|| panic!("{text}\n{log}"));
-                            left.remove(at);
-                        }
-                    }
-                    Op::Merge => {
-                        let words = |st: &State| {
-                            let mut words: Vec<String> = texts(st).join(" ").split(' ').map(str::to_owned).collect();
-                            words.sort();
-                            words
-                        };
-                        assert_eq!(words(&after), words(&before), "{log}");
-                    }
-                    _ => assert_eq!(texts(&after), texts(&before), "{log}"),
-                }
-                if let Op::MoveColumns { .. } | Op::PlaceColumns { .. } = op {
-                    // Each column still has its cells and its alignment.
-                    let columns = |st: &State| {
-                        let (view, aligns) = (view(st), aligns(st));
-                        let column = |c: usize| {
-                            let texts: Vec<String> = view.iter().map(|row| row[c].1.clone()).collect();
-                            format!("{texts:?} {:?}", aligns[c])
-                        };
-                        let mut all: Vec<String> = (0..aligns.len()).map(column).collect();
-                        all.sort();
-                        all
-                    };
-                    assert_eq!(columns(&after), columns(&before), "{log}");
-                }
+                holds(op, &before, &after, &log);
                 let back = match op {
                     Op::MoveRows { down } => Some(Op::MoveRows { down: !down }),
                     Op::MoveColumns { right } => Some(Op::MoveColumns { right: !right }),

@@ -572,8 +572,14 @@ try {
     // a frame is drawn: those just after the browser starts come late.
     const below = "document.querySelector('.completion')?.getBoundingClientRect().top - getSelection().getRangeAt(0).getBoundingClientRect().bottom";
     let gap;
-    for (let i = 0; i < 50 && !(Math.abs((gap = await evaluate(below)) - 4) <= 1); i++) await sleep(20);
-    if (!(Math.abs(gap - 4) <= 1)) throw new Error(`popup is ${gap}px below the caret`);
+    let near = false;
+    for (let i = 0; i < 50 && !near; i++) {
+      if (i > 0) await sleep(20);
+      gap = await evaluate(below);
+      // Nothing is near while the popup isn't there.
+      near = Math.abs(gap - 4) <= 1;
+    }
+    if (!near) throw new Error(`popup is ${gap}px below the caret`);
     await expectEq(
       "[...document.querySelectorAll('.completion li')].map(li => [...li.children].map(c => c.textContent).join(' ')).join(' / ')",
       "tbl-speed Table 1 / sec-intro Section 1 / eq-t Equation 1",
@@ -1832,7 +1838,10 @@ try {
     await waitFor("(([a]) => a > 40 && a < 400)(wasmBindings.rinee_selection())");
     await press("ArrowUp");
   }, T("a; b", `‸${lines}; 2`));
-  const rows = (n, mark) => `@table()\n@header(a; b)\n${Array.from({ length: n }, (_, i) => `@row(${i}; x${mark === i ? "‸" : ""})`).join("\n")}\n@end(table)\n\nEnd`;
+  const rows = (n, mark) => {
+    const each = Array.from({ length: n }, (_, i) => `@row(${i}; x${mark === i ? "‸" : ""})`);
+    return `@table()\n@header(a; b)\n${each.join("\n")}\n@end(table)\n\nEnd`;
+  };
   await test("↓ goes on past what is in view", rows(80, 0), async () => {
     for (let i = 0; i < 70; i++) await press("ArrowDown");
     await inView("getSelection().getRangeAt(0)");
@@ -1906,7 +1915,8 @@ try {
     await expectEq("document.querySelector('.w.table th').innerText", "one two");
     await press("Backspace");
   }, "@table()\n@header(one‸two)\n@end(table)");
-  await test("a table in a callout is typed in", `@callout(note)\n${T("a; b", "‸; 2", "")}\n@end(callout)`, () => type("x;"), `@callout(note)\n${T("a; b", String.raw`x\;‸; 2`, "")}\n@end(callout)`);
+  const called = (row) => "@callout(note)\n" + T("a; b", row, "") + "\n@end(callout)";
+  await test("a table in a callout is typed in", called("‸; 2"), () => type("x;"), called(String.raw`x\;‸; 2`));
   await test("a selection from the text above into a table takes all of it", "T‸op\n\n" + T("a; b", "1; 2"), async () => {
     const p = await pointIn(".w.table td", { at: cellEnd });
     await mouseAt("mousePressed", p, { modifiers: 8 });
@@ -2068,7 +2078,7 @@ try {
     await key("ArrowRight", { shift: true });
     await key("ArrowUp", { shift: true });
     await press("Backspace");
-    await expectEq("wasmBindings.rinee_text().includes('@row(1; ; )\\n@row(4; ; )')", true);
+    await expectEq(String.raw`wasmBindings.rinee_text().includes('@row(1; ; )\n@row(4; ; )')`, true);
     await cellsAre("2,1,1,2");
     await menu("undo");
     await cellsAre("2,1,1,2");
@@ -2157,6 +2167,22 @@ try {
   const same = (got, want) => {
     if (got !== want) throw new Error(`${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
   };
+  await test("selecting cells closes the suggestions for the text typed", T("‸; b", "1; 2"), async () => {
+    await type(":tad");
+    await waitFor("document.querySelectorAll('.completion').length === 1");
+    await menu("table:select_table");
+    await expectEq("document.querySelectorAll('.completion').length", 0);
+    await press("Tab");
+    await cellsAre("0,1,0,1");
+    await press("Enter");
+  }, T(":tad; b‸", "1; 2"));
+  if (process.platform === "darwin") {
+    await test("the Mac's ⌃Y replaces the text of the cell selected", T("a; b", "‸1; 2"), async () => {
+      await key("k", { ctrl: true });
+      await press("Tab", "Enter");
+      await key("y", { ctrl: true });
+    }, T("a; b", "; 1‸"));
+  }
   await test("cells are copied as tabs and as a table", T("a; b", String.raw`‸1\;; **2**`), async () => {
     await press("Enter");
     await key("ArrowRight", { shift: true });
@@ -2184,7 +2210,7 @@ try {
   await test("text pasted over a word it holds is one line", T("a; b", "‸Total‸; 2"), () => pasteText("Total\t5\r\n"), T("a; b", "Total 5‸; 2"));
   await test("⌘E in an empty cell makes code of what is typed", T("a; b", "‸; 2"), async () => {
     await menu("code");
-    await expectEq("document.querySelector('.w.table').textContent.includes('\\\\')", false);
+    await expectEq(String.raw`document.querySelector('.w.table').textContent.includes('\\')`, false);
     await type("x;y");
   }, T("a; b", "`x;y‸`; 2"));
   await test("⌘E twice in an empty cell leaves it empty", T("a; b", "‸; 2"), async () => {
@@ -2285,7 +2311,7 @@ try {
     await said("Rows moved.");
     await menu("move_line_down");
     await said(EDGE);
-    await expectEq("wasmBindings.rinee_text().includes('@row(4; 5; 6)\\n@row(1; 2; 3)')", true);
+    await expectEq(String.raw`wasmBindings.rinee_text().includes('@row(4; 5; 6)\n@row(1; 2; 3)')`, true);
     await menu("move_line_up");
   }, M(nine.replace("1;", "1‸;")));
   await test("⌥→ and ⌥← move the columns of the cells selected", M(nine.replace("1;", "1‸;")), async () => {
@@ -2420,7 +2446,7 @@ try {
     await key("Backspace");
     await clickIn('[data-cell="1,0"]');
     await press("End");
-  }, boxed("1q\\; ()‸"));
+  }, boxed(String.raw`1q\; ()‸`));
   await test("the controls take no room", "Top‸\n\n" + M(nine).replace("\n\nEnd", ""), async () => {
     const height = `document.querySelector(".scroller").scrollHeight + "/" + document.querySelector(".w.table").getBoundingClientRect().top`;
     await hover(await mid(".editor .b:first-child"));
@@ -2429,6 +2455,15 @@ try {
     await shows(...all(3, 3));
     await expectEq(height, before);
   }, "Top‸\n\n" + M(nine).replace("\n\nEnd", ""));
+  const twelve = `${nine}\n@row(7; 8; 9)`;
+  await test("a row dragged is let go where it was when a key selects another", M(twelve) + "‸", async () => {
+    await hover(await cellAt("1,0"));
+    const to = await lift("Select row 2", await edgeOf("3,1", bottom));
+    await press("ArrowDown");
+    await mouseAt("mouseReleased", to);
+    await cellsAre("2,0,2,0");
+    await press("Enter");
+  }, M(twelve.replace("4;", "4‸;")));
   await test("a row's handle selects it, ⇧ up to another", M(nine) + "‸", async () => {
     await hover(await cellAt("1,0"));
     await clickOn("Select row 2");
@@ -2475,7 +2510,7 @@ try {
   await test("a row dragged is put back in one undo step", drawn(merged) + "‸", async () => {
     await hover(await cellAt("1,1"));
     await mouseAt("mouseReleased", await lift("Select row 2", await edgeOf("3,1", bottom)));
-    await expectEq("wasmBindings.rinee_text().endsWith('@row(^; 5)\\n@row(1; 2)\\n@end(table)\\n\\nEnd')", true);
+    await expectEq(String.raw`wasmBindings.rinee_text().endsWith('@row(^; 5)\n@row(1; 2)\n@end(table)\n\nEnd')`, true);
     await menu("undo");
     await press("Escape");
   }, drawn(merged).replace("\n\nEnd", "\n‸\nEnd"));
@@ -2510,12 +2545,13 @@ try {
     await menu("table:delete_rows");
     await press("Escape");
   }, drawn("@header(a; b)\n@row(3‸; 4)\n@row(^; 5)"));
-  await test("a column's handle is cut to what shows of a wide table", T(Array(30).fill("a long name").join("; "), Array(30).fill("x").join("; ")) + "‸", async () => {
+  const thirty = T(new Array(30).fill("a long name").join("; "), new Array(30).fill("x").join("; "));
+  await test("a column's handle is cut to what shows of a wide table", thirty + "‸", async () => {
     await hover(await cellAt("1,0"));
     await evaluate(`document.querySelector(".w.table .scroll").scrollLeft = 20`);
     await sleep(80);
     await expectEq(`(h => h.left >= document.querySelector(".w.table .scroll").getBoundingClientRect().left - 1)(document.querySelector('${button("Select column 1")}')?.getBoundingClientRect() ?? { left: 0 })`, true);
-  }, T(Array(30).fill("a long name").join("; "), Array(30).fill("x").join("; ")) + "‸");
+  }, thirty + "‸");
   await test("the selected cells have one outline round them", M(nine.replace("1;", "1‸;")), async () => {
     await press("Enter");
     await key("ArrowRight", { shift: true });
@@ -2616,6 +2652,30 @@ try {
     await composeIn("に", "日本");
     await cellsAre("1,1,1,1");
   }, `‸${csv}\n\nEnd`);
+  if (process.platform === "darwin") {
+    await csvTest("the Mac's ⌃K and ⌃Y change nothing on a file's cell", `${csv}\n\n‸End`, async () => {
+      await key("k", { ctrl: true });
+      await clickCell("1,1");
+      await key("k", { ctrl: true });
+      await expectEq("wasmBindings.rinee_text()", `${csv}\n\n`);
+      await key("y", { ctrl: true });
+      await cellsAre("1,1,1,1");
+    }, `‸${csv}\n\n`);
+  }
+  const held = '@table("s.csv", caption="Held")';
+  await csvTest("a file's column just moved is the one selected and copied, before it is drawn there", `${held}\n\nEnd‸`, async () => {
+    await clickCell("1,0");
+    await evaluate("window.__chartHeld = { caption: 'Held', until: new Promise(r => window.__letGo = r) }");
+    await menu("table:column_right");
+    await cellsAre("1,1,1,1");
+    const seen = `document.querySelector(".w.table [aria-selected=true]")?.textContent`;
+    await expectEq(seen, "Hue");
+    same((await clip("copy")).split(" / ")[0], "Hue");
+    await evaluate("window.__letGo(); window.__chartHeld = undefined");
+    await waitFor("document.querySelector('.w.table th').textContent === 'people'");
+    await expectEq(seen, "Hue");
+    same((await clip("copy")).split(" / ")[0], "Hue");
+  }, `‸@table("s.csv", columns=["people", "city", "area"], caption="Held")\n\nEnd`);
   await csvTest("undo never shows one file's rows as another's", `${csv}\n\n@table("t.csv")‸`, async () => {
     const texts = "[...document.querySelectorAll('.w.table')].map((t) => t.textContent.slice(0, 4)).join()";
     await clickCell("0,1");

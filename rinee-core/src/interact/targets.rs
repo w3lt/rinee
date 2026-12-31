@@ -56,7 +56,7 @@ pub(super) fn at(st: &State, touches: &dyn Fn(&Range<usize>) -> bool) -> Vec<Box
     // Inlines lie inside the blocks holding them, so they come after.
     each_inline(&doc.blocks, &mut |i| {
         if touches(&i.span)
-            && let Some(t) = inline(i)
+            && let Some(t) = inline(st, i)
         {
             out.push(t);
         }
@@ -122,11 +122,17 @@ fn blocks(bs: &[Block], touches: &dyn Fn(&Range<usize>) -> bool, out: &mut Vec<B
 }
 
 /// The target an inline is, if any.
-fn inline(i: &Inline) -> Option<Box<dyn Target>> {
+fn inline(st: &State, i: &Inline) -> Option<Box<dyn Target>> {
     match &i.kind {
         InlineKind::Link { url, .. } => Some(Box::new(Link { span: i.span.clone(), url: url.clone() })),
         InlineKind::Math { content, .. } => {
-            Some(Box::new(Formula { span: i.span.clone(), edit_at: edit_at::formula(content) }))
+            let (span, edit_at) = (i.span.clone(), edit_at::formula(content));
+            // A table's caption has no cell for the caret.
+            let of_table = table_edit::table_at(st, span.start).is_some();
+            if of_table && table_edit::cell_at(st, span.start).is_none() {
+                return Some(Box::new(Table { span, edit_at }));
+            }
+            Some(Box::new(Formula { span, edit_at }))
         }
         _ => None,
     }
@@ -492,6 +498,17 @@ mod tests {
         let text = "@table()\n@header(a)\n@end(table)";
         let number = 0..7;
         assert_eq!(opened(text, 0, vec![number]).unwrap().0, source_at(7));
+    }
+
+    #[test]
+    fn a_formula_in_a_caption_opens_the_tables_source() {
+        for text in
+            ["@table(\"s.csv\", caption=@format($x$))", "@table(caption=@format($x$))\n@header(a; b)\n@end(table)"]
+        {
+            let x = text.find("$x$").unwrap();
+            let formula = x..x + 3;
+            assert_eq!(opened(text, x, vec![formula]).unwrap().0, source_at(x + 2), "{text}");
+        }
     }
 
     #[test]
