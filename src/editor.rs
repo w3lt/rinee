@@ -726,6 +726,7 @@ impl Editor {
         let Some((text, sel)) = rinee_core::templates::template(name) else { return };
         self.sync_selection();
         self.apply(edit::insert_block_selecting(&self.state(), &text, sel));
+        self.draw_inserted();
         self.after_edit();
         self.focus();
     }

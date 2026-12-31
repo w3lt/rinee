@@ -396,6 +396,17 @@ try {
   await test("types in heading", "# Ti|", () => type("tle"), "# Title|");
   await test("types after math", "$x$|", () => type(" y"), "$x$ y|");
   await test("types in a table's cell", "@table()\n@header(a)\n@row(1‸)\n@end(table)", () => type("2"), "@table()\n@header(a)\n@row(12‸)\n@end(table)");
+  // Outside the app the shortcut is the page's own.
+  const editSource = () => key("t", { cmd: true, alt: true });
+  await test("⌥⌘T shows a table's source, and draws it again", "@table()\n@header(a)\n@row(1‸)\n@end(table)", async () => {
+    const drawn = "document.querySelectorAll('.w.table.cells').length";
+    await editSource();
+    if ((await evaluate(drawn)) !== 0) throw new Error("still drawn");
+    await editSource();
+    if ((await evaluate(drawn)) !== 1) throw new Error("not drawn again");
+    await editSource();
+    await type(";");
+  }, "@table()\n@header(a)\n@row(1;‸)\n@end(table)");
   await test("types in callout", "@callout(note)\nab|\n@end(callout)", () => type("c"), "@callout(note)\nabc|\n@end(callout)");
   await test("types in a callout's title", "@callout(note)\n@title(T|)\nab\n@end(callout)", () => type("i"), "@callout(note)\n@title(Ti|)\nab\n@end(callout)");
   await test("pasting a URL over a selection links it", "See ‸the report‸ now", async () => {
@@ -1861,6 +1872,67 @@ try {
     for (let i = 0; i < 38; i++) await key("Tab", { shift: true });
     await expectEq(`${scrolled} < 50`, true);
   }, `@table()\n@header(${columns.replace("column0", "column0‸")})\n@end(table)`);
+
+  // Once a key's selection change has come.
+  const sourceShows = async (yes) => {
+    await waitFor(`${drawnTables} === ${yes ? 0 : 1}`);
+    await expectEq(drawnTables, yes ? 0 : 1);
+  };
+  await test("Edit Source keeps the caret at its character, and back", T("a; b", "12‸3; 4"), async () => {
+    await menu("table:source");
+    await sourceShows(true);
+    await expectEq("document.querySelector('.b.table .src').textContent.includes('@row(123; 4)')", true);
+    await type("x");
+    await menu("table:source");
+    await sourceShows(false);
+    await type("y");
+  }, T("a; b", "12xy‸3; 4"));
+  await test("a table's source is edited as text", T("a; b", "1; 2‸"), async () => {
+    await menu("table:source");
+    await press("ArrowRight", "Enter");
+    await type("@row(3; 4)");
+    await sourceShows(true);
+  }, "@table()\n@header(a; b)\n@row(1; 2)\n@row(3; 4)‸\n@end(table)\n\nEnd");
+  await test("a table's source is drawn once the caret leaves it", T("a; b", "1; 2‸"), async () => {
+    await menu("table:source");
+    await press("ArrowDown", "ArrowDown");
+    await sourceShows(false);
+  }, T("a; b", "1; 2", "\n‸\nEnd"));
+  await test("Edit Source from outside a cell of the source goes to the nearest", T("a; b", "1; 2‸"), async () => {
+    await menu("table:source");
+    await press("ArrowDown");
+    await menu("table:source");
+    await sourceShows(false);
+  }, T("a; b", "1; 2‸"));
+  await test("Edit Source outside a table says so", "Text‸", async () => {
+    await menu("table:source");
+    await expectEq("document.querySelector('.status').textContent.includes('Put the caret in a table.')", true);
+  }, "Text‸");
+  await test("a find match outside a table's cells shows its source, one in a cell doesn't", `@table(align=[left])\n@header(wood)\n@end(table)\n\nEnd‸`, async () => {
+    await menu("find");
+    await sleep(30);
+    await type("wood");
+    await sleep(30);
+    await sourceShows(false);
+    for (let i = 0; i < 4; i++) await key("Backspace");
+    await type("align");
+    await sleep(30);
+    await sourceShows(true);
+    await key("Escape");
+  }, `@table(‸align‸=[left])\n@header(wood)\n@end(table)\n\nEnd`);
+  await test("a table typed by hand shows its source until the caret leaves it", "Top\n\n‸\n\nEnd", async () => {
+    for (const ch of "@table()\n@header(a; <; b)\n@row(1; $x; 3)\n@row(4;; 5)\n@end(table)") {
+      await type(ch);
+      await expectEq(drawnTables, 0);
+    }
+    await press("ArrowDown");
+    await sourceShows(false);
+  }, "Top\n\n@table()\n@header(a; <; b)\n@row(1; $x; 3)\n@row(4;; 5)\n@end(table)\n‸\nEnd");
+  await test("Insert › Table is drawn at once, its first header selected", "Top‸", async () => {
+    await menu("insert:table");
+    await sourceShows(false);
+    await type("x");
+  }, "Top\n\n@table()\n@header(x‸; Column)\n@row(Cell; Cell)\n@end(table)");
 
   console.log("task boxes");
   const boxes = "document.querySelectorAll('.w.lm.task').length";

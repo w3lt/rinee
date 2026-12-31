@@ -1558,6 +1558,13 @@ fn on_menu(ui: Ui, id: &str) {
         "print" => spawn_local(print(ui)),
         // Closing the only window quits.
         "quit" => spawn_local(quit()),
+        id if let Some(action) = id.strip_prefix("table:") => {
+            // Not borrowed as the message shows.
+            let done = ed.borrow_mut().table_action(action);
+            if let Err(why) = done {
+                flash(ui, why);
+            }
+        }
         "undo" => ed.borrow_mut().undo(),
         "redo" => ed.borrow_mut().redo(),
         "bold" => fmt(Format::Bold),
@@ -2016,6 +2023,8 @@ pub fn App() -> impl IntoView {
             _ if tauri::available() => return,
             ("f", true, false, false) => "find",
             ("f", true, false, true) | ("ƒ", true, false, true) => "replace",
+            // The Mac's ⌥T types a dagger.
+            ("t" | "†", true, false, true) => "table:source",
             ("g", true, false, _) => "find_next",
             ("g", true, true, _) => "find_previous",
             ("o", true, true, false) => "toggle_outline",

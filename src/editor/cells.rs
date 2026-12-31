@@ -57,6 +57,42 @@ impl Editor {
         table_edit::table_at(&st, st.selection().head).map(|(span, _)| span.start)
     }
 
+    /// Does what the table menu's item `id` says (see
+    /// [`ACTIONS`](table_edit::ops::ACTIONS)), or gives why it can't.
+    pub fn table_action(&mut self, id: &str) -> Result<(), String> {
+        self.sync_selection();
+        if id == "source" { self.toggle_source() } else { Ok(()) }
+    }
+
+    /// Shows the source of the caret's table, or draws it again.
+    fn toggle_source(&mut self) -> Result<(), String> {
+        let st = self.state();
+        let sel = st.selection();
+        let start = self.table_start().ok_or(table_edit::ops::NO_TABLE)?;
+        if self.open == Some(start) {
+            let caret = table_edit::nearest_cell(&st, sel.head).ok_or("This table has no cells to draw.")?;
+            self.open = None;
+            self.set_selection(Selection::caret(caret));
+        } else {
+            self.open = Some(start);
+            self.set_selection(Selection::new(sel.anchor, sel.head));
+        }
+        self.render();
+        self.apply_selection();
+        self.scroll_to_caret();
+        self.close_completion();
+        self.notify_selection();
+        self.focus();
+        Ok(())
+    }
+
+    /// Draws the table the last edit put in, rather than showing its source
+    /// as that of one being typed.
+    pub(super) fn draw_inserted(&mut self) {
+        self.open = None;
+        self.update_open(Came::Moved);
+    }
+
     /// Which table shows its source, now that the state changed.
     pub(super) fn update_open(&mut self, came: Came) {
         self.open = table_edit::open_table(&self.state(), self.open, came);

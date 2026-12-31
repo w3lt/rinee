@@ -51,7 +51,7 @@ impl Op {
     }
 }
 
-const NO_TABLE: &str = "Put the caret in a table.";
+pub const NO_TABLE: &str = "Put the caret in a table.";
 const ERRORS: &str = "Fix the table's errors first: Edit Source shows them.";
 const LAST_HEADER: &str = "A table keeps a header row.";
 const LAST_COLUMN: &str = "A table keeps a column.";

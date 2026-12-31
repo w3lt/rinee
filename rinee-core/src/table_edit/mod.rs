@@ -251,12 +251,28 @@ fn beside<'a>(blocks: &'a [Block], holder: Option<&'a Block>, span: &Span) -> (&
 /// `last`'s.
 fn outer_cell(b: &Block, last: bool) -> Option<usize> {
     let BlockKind::Table(t) = &b.kind else { return None };
-    let rows = &t.grid()?.rows;
-    let mut cells = rows.iter().flat_map(|row| {
+    let mut cells = texts(t.grid()?);
+    if last { cells.last().map(|s| s.end) } else { cells.next().map(|s| s.start) }
+}
+
+/// The text of each cell to edit, in reading order.
+fn texts(grid: &Grid) -> impl Iterator<Item = &Span> {
+    grid.rows.iter().flat_map(|row| {
         let drawn = |c: &usize| matches!(row.cells[*c].place, CellPlace::Own { .. }) && written(row, *c);
         (0..row.cells.len()).filter(drawn).map(|c| &row.cells[c].span)
-    });
-    if last { cells.last().map(|s| s.end) } else { cells.next().map(|s| s.start) }
+    })
+}
+
+/// The place for a caret in a cell nearest to `pos`, which is in a table's
+/// source: there, or at the end of the cell before it, or in the first.
+/// `None` if the table has none.
+pub fn nearest_cell(st: &State, pos: usize) -> Option<usize> {
+    if cell_at(st, pos).is_some() {
+        return Some(text::place(st, pos));
+    }
+    let grid = table_at(st, pos)?.1.grid()?;
+    let before = texts(grid).take_while(|s| s.start <= pos).last().map(|s| s.end);
+    before.or_else(|| texts(grid).next().map(|s| s.start))
 }
 
 /// Where the caret is in a document just opened: at its start, or in the
@@ -376,6 +392,26 @@ pub(crate) mod tests {
     /// The grid of the table `st` starts with.
     pub fn grid(st: &State) -> &Grid {
         table_at(st, 0).unwrap().1.grid().unwrap()
+    }
+
+    #[test]
+    fn a_place_in_a_tables_source_has_a_nearest_cell() {
+        let near = |marked: &str| {
+            let st = st(marked);
+            let pos = nearest_cell(&st, st.selection().head)?;
+            Some(self::marked(&st).replace('‸', "")).map(|mut t| {
+                t.insert(pos, '‸');
+                t
+            })
+        };
+        let is = |before: &str, after: &str| assert_eq!(near(before).as_deref(), Some(after));
+        is("@table()\n@header(a‸b; c)\n@end(table)", "@table()\n@header(a‸b; c)\n@end(table)");
+        is("@ta‸ble()\n@header(ab; c)\n@end(table)", "@table()\n@header(‸ab; c)\n@end(table)");
+        is("@table()\n@header(ab; c)\n@row(1; 2)\n@en‸d(table)", "@table()\n@header(ab; c)\n@row(1; 2‸)\n@end(table)");
+        is("@table()\n@header(ab; <)\n@ro‸w(1; 2)\n@end(table)", "@table()\n@header(ab‸; <)\n@row(1; 2)\n@end(table)");
+        is("@table()\n@header(ab; <‸)\n@row(1; 2)\n@end(table)", "@table()\n@header(ab‸; <)\n@row(1; 2)\n@end(table)");
+        assert_eq!(near("@table()‸"), None);
+        assert_eq!(near("a‸"), None);
     }
 
     #[test]

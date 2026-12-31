@@ -166,6 +166,10 @@ pub fn build<R: Runtime>(
         .item(&item("heading_down", "Decrease Heading Level", Some("CmdOrCtrl+Alt+-"))?)
         .build()?;
 
+    let table = SubmenuBuilder::new(app, "Table")
+        .item(&item("table:source", "Edit Source", Some("CmdOrCtrl+Alt+T"))?)
+        .build()?;
+
     let format = SubmenuBuilder::new(app, "Format")
         .item(&item("bold", "Bold", Some("CmdOrCtrl+B"))?)
         .item(&item("italic", "Italic", Some("CmdOrCtrl+I"))?)
@@ -185,6 +189,8 @@ pub fn build<R: Runtime>(
         .item(&item("bullet_list", "Bulleted List", Some("CmdOrCtrl+Shift+]"))?)
         .item(&item("numbered_list", "Numbered List", Some("CmdOrCtrl+Shift+["))?)
         .item(&item("task_list", "Task List", Some("CmdOrCtrl+Alt+X"))?)
+        .separator()
+        .item(&table)
         .build()?;
 
     let window = SubmenuBuilder::new(app, "Window")
