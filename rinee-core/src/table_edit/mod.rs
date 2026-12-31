@@ -3,6 +3,8 @@
 //!
 //! Everything here is a pure function of a [`State`], as in [`edit`](crate::edit).
 
+pub mod text;
+
 use std::ops::Range;
 
 use rinc::ast::{Block, BlockKind, Cell, CellPlace, Grid, GridRow, Span, Table};

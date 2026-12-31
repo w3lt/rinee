@@ -321,6 +321,14 @@ impl Change {
     pub fn base(&self) -> Version {
         self.base
     }
+
+    /// The selection it leaves, `current` being the one there is.
+    pub(crate) fn after(&self, current: Selection) -> Selection {
+        match self.origin {
+            Origin::At { after, .. } | Origin::Placing { after } => after,
+            Origin::Keeping => current.map(|pos| mapped(pos, &self.edits)),
+        }
+    }
 }
 
 /// `edits` checked against `text`: in bounds, on characters, sorted and
@@ -521,11 +529,8 @@ impl Session {
             return Err(Rejected::Stale);
         }
         let old_text = current.text();
+        let after = c.after(current.selection);
         let edits = normalized(old_text, c.edits).map_err(|_| Rejected::Invalid)?;
-        let after = match c.origin {
-            Origin::At { after, .. } | Origin::Placing { after } => after,
-            Origin::Keeping => current.selection.map(|pos| mapped(pos, &edits)),
-        };
         let unchanged = Committed { old: current.snapshot.clone(), new: current.snapshot.clone() };
         if edits.is_empty() {
             if !on_characters(old_text, after) {
