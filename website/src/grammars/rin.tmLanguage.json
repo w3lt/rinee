@@ -202,8 +202,14 @@
       "patterns": [
         { "include": "#parentheses" },
         { "match": ";", "name": "punctuation.separator.cell.rin" },
+        { "include": "#cell" },
         { "include": "#inline" }
       ]
+    },
+    "cell": {
+      "comment": "A cell’s text on a line, up to a `;` outside code, math, parentheses and addresses: styles don’t go past it. What is left open on the line isn’t matched here.",
+      "match": "((?:\\\\.|(`+).+?\\2|\\$(?:\\\\.|[^$\\\\])*\\$|(?:@\\w+|\\])\\((?:\"(?:[^\"\\\\]|\\\\.)*\"|\\\\.|`[^`]*`|\\$(?:\\\\.|[^$\\\\])*\\$|[^()\"\\\\`$\\n]|\\g<3>)*\\)|(\\((?:\\\\.|`[^`]*`|\\$(?:\\\\.|[^$\\\\])*\\$|[^()\\\\`$\\n]|\\g<3>)*\\))|<(?:https?://[^>\\s]+|[^@>\\s]+@[^>\\s]+)>|@(?!\\w+\\()|[^;()\\\\`$@\\n])+)",
+      "captures": { "1": { "patterns": [{ "include": "#inline" }] } }
     },
     "call": {
       "begin": "(@(?:ref|cite|references|source|img|table|chart|bar|line|scatter|pie|callout|title|end|person|org|format))(\\()",
