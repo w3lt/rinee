@@ -9,7 +9,8 @@
 //
 // Environment: RINEE_URL (test a running server instead of dist/), CHROME
 // (path to the Chrome binary), SCREENSHOT (path to save a screenshot of
-// the sample), PERF (time typing in a long document; see below).
+// the sample), PERF and PERF_TABLE (time typing in a long
+// document or table; see below).
 
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -266,10 +267,9 @@ try {
   // PERF=2000 times typing in a document of that many sections (a heading
   // and a paragraph each); the time includes one frame and a DevTools
   // round trip, about 17 ms.
-  if (process.env.PERF) {
-    const big = Array.from({ length: Number(process.env.PERF) }, (_, i) => `## Part ${i}\n\nParagraph ${i} with **bold**, $x^${i}$ and a [link](u).`).join("\n\n");
+  const timeTyping = async (name, text, caret) => {
     let t = Date.now();
-    await load(big, big.indexOf("Paragraph 1000") + 5);
+    await load(text, caret);
     const loadMs = Date.now() - t;
     const times = [];
     for (let i = 0; i < 20; i++) {
@@ -279,7 +279,19 @@ try {
       times.push(performance.now() - t);
     }
     times.sort((a, b) => a - b);
-    console.log(`PERF load ${loadMs}ms, keystroke median ${times[10].toFixed(1)}ms, max ${times[19].toFixed(1)}ms`);
+    console.log(`${name} load ${loadMs}ms, keystroke median ${times[10].toFixed(1)}ms, max ${times[19].toFixed(1)}ms`);
+  };
+  if (process.env.PERF) {
+    const big = Array.from({ length: Number(process.env.PERF) }, (_, i) => `## Part ${i}\n\nParagraph ${i} with **bold**, $x^${i}$ and a [link](u).`).join("\n\n");
+    await timeTyping("PERF", big, big.indexOf("Paragraph 1000") + 5);
+  }
+  // PERF_TABLE=500 times typing in the middle of a table of that many rows of
+  // six cells.
+  if (process.env.PERF_TABLE) {
+    const rows = Number(process.env.PERF_TABLE);
+    const row = (_, i) => `@row(r${i}; ${i}; **b**; $x$; some words; end)`;
+    const table = ["@table()", "@header(a; b; c; d; e; f)", ...Array.from({ length: rows }, row), "@end(table)", "", "End"].join("\n");
+    await timeTyping("PERF_TABLE", table, table.indexOf(`@row(r${rows >> 1};`) + 6);
   }
 
   console.log("typing");
@@ -2149,7 +2161,8 @@ try {
 
   console.log("a table's menu");
   const said = async (text) => {
-    await waitFor(`document.querySelector(".status-msg")?.textContent === ${literal(text)}`);
+    // Announced too, as a status.
+    await waitFor(`document.querySelector(".status-msg[role=status]")?.textContent === ${literal(text)}`);
     await expectEq(`document.querySelector(".status-msg")?.textContent`, text);
   };
   const EDGE = "It is at the edge already.";
@@ -2345,6 +2358,24 @@ try {
     const under = "(r => document.elementFromPoint(r.left + r.width / 2, r.top + r.height * 0.7).classList.contains('caption'))(document.querySelector('.w.table .caption').getBoundingClientRect())";
     await expectEq(under, true);
   }, '@table(caption="Memory")\n@header(a)\n@row(1)\n@end(table)\n\nEnd‸');
+  const boxed = (cell) => `@callout(note)\n@table()\n@header(a; b)\n@row(${cell}; $x$)\n@row(5; <)\n@end(table)\n@end(callout)\n\nEnd`;
+  await test("a key redraws its cell only, and leaves the page as a new drawing would", `${boxed("1")}‸`, async () => {
+    const page = "document.querySelector('.editor').innerHTML";
+    await clickIn('[data-cell="1,0"]');
+    await evaluate("window.__cells0 = [...document.querySelectorAll('[data-cell]')]");
+    await type("q; (");
+    await expectEq("[...document.querySelectorAll('[data-cell]')].map((c, i) => +(c === __cells0[i])).join('')", "11011");
+    const now = await evaluate(page);
+    const [text, caret] = [await evaluate("wasmBindings.rinee_text()"), await evaluate("wasmBindings.rinee_selection()[0]")];
+    await load("");
+    await load(text, caret);
+    await expectEq(page, now);
+    await clickIn('[data-cell="2,0"]');
+    await type("z");
+    await key("Backspace");
+    await clickIn('[data-cell="1,0"]');
+    await press("End");
+  }, boxed("1q\\; ()‸"));
   await test("the controls take no room", "Top‸\n\n" + M(nine).replace("\n\nEnd", ""), async () => {
     const height = `document.querySelector(".scroller").scrollHeight + "/" + document.querySelector(".w.table").getBoundingClientRect().top`;
     await hover(await mid(".editor .b:first-child"));

@@ -315,9 +315,12 @@ impl Map<'_> {
     /// markers away from the caret) lie between them and the visible text.
     pub fn hidden_extent(&self, node: &Node, pos: usize) -> (usize, usize) {
         let el = if let Some(e) = node.dyn_ref::<Element>() { Some(e.clone()) } else { node.parent_element() };
-        let Some(block) = el.and_then(|e| e.closest(".b").ok().flatten()) else { return (pos, pos) };
+        let block = el.as_ref().and_then(|e| e.closest(".b").ok().flatten());
+        let Some(block) = block else { return (pos, pos) };
         let Some(base) = self.block_base(&block) else { return (pos, pos) };
-        let Ok(runs) = block.query_selector_all("[data-o]") else { return (pos, pos) };
+        // None lies between two cells of a table: `;` isn't on the page.
+        let cell = el.and_then(|e| e.closest("[data-cell]").ok().flatten());
+        let Ok(runs) = cell.unwrap_or(block).query_selector_all("[data-o]") else { return (pos, pos) };
         let mut hidden: Vec<(usize, usize)> = Vec::new();
         for i in 0..runs.length() {
             let Some(run) = runs.get(i).and_then(|n| n.dyn_into::<Element>().ok()) else { continue };
@@ -392,11 +395,12 @@ pub fn to_dom(block: &Element, block_start: usize, pos: usize) -> Option<Point> 
             }
             continue;
         }
-        // Runs inside widgets are display-only.
+        // Runs after it can't hold it, and those inside widgets are
+        // display-only.
+        let Some(o) = attr_usize(&el, "data-o").filter(|o| *o <= rel + 1) else { continue };
         if el.closest("[data-ws]").ok().flatten().is_some() {
             continue;
         }
-        let Some(o) = attr_usize(&el, "data-o") else { continue };
         let text = run_text(&el);
         let end = o + text.len();
         if text.is_empty() {

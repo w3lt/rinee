@@ -24,7 +24,7 @@ use rinee_core::session::{
 use rinee_core::table_edit::ops::Op;
 use rinee_core::table_edit::{self, Came};
 use rinee_core::tables::{Budget, Cost};
-use rinee_core::{outline, refs};
+use rinee_core::{cell_patch, outline, refs};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use wasm_bindgen::JsCast;
@@ -1246,6 +1246,8 @@ impl Editor {
                 }
                 if strip_active(&o.html) == strip_active(&n.html) {
                     patch_classes(&self.elems[old_mid.start + k], &n.html);
+                } else if patch_cells(&self.elems[old_mid.start + k], &o.html, &n.html) {
+                    replaced = true;
                 } else {
                     let el = create_blocks(&n.html).into_iter().next();
                     if let Some(el) = el {
@@ -2666,6 +2668,32 @@ fn patch_classes(el: &Element, html: &str) {
         }
     }
     walk(el, &new);
+}
+
+/// Draws `new` in `el`, which shows `old`, by replacing the table cells that
+/// changed, if that is all there is to it.
+fn patch_cells(el: &Element, old: &str, new: &str) -> bool {
+    let Some(patch) = cell_patch::between(old, new) else { return false };
+    let Ok(shown) = el.query_selector_all("[data-cell]") else { return false };
+    let html: String = patch.cells.iter().map(|(_, html)| *html).collect();
+    let cells: Vec<Element> = patch.cells.iter().filter_map(|(i, _)| shown.get(*i)?.dyn_into().ok()).collect();
+    let made = create_blocks(&html);
+    if cells.len() != patch.cells.len() || made.len() != cells.len() {
+        return false;
+    }
+    for (cell, made) in cells.iter().zip(&made) {
+        let _ = cell.replace_with_with_node_1(made);
+    }
+    let Ok(placed) = el.query_selector_all("[data-o], [data-ws], [data-ts]") else { return false };
+    if placed.length() != patch.placed {
+        return false;
+    }
+    for (i, name, value) in patch.places {
+        if let Some(el) = placed.get(i).and_then(|n| n.dyn_into::<Element>().ok()) {
+            let _ = el.set_attribute(name, value);
+        }
+    }
+    true
 }
 
 fn index_in_parent(parent: &Node, child: &Node) -> u32 {

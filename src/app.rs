@@ -2575,7 +2575,7 @@ pub fn App() -> impl IntoView {
                     {move || ui.file_name.get()}
                     {move || if ui.status.get().dirty { " • edited" } else { "" }}
                 </span>
-                <span class="status-msg">
+                <span class="status-msg" role="status">
                     {move || ui.busy.get().map(str::to_owned).or_else(|| ui.message.get())}
                 </span>
                 {move || {
