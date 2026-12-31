@@ -619,6 +619,27 @@ try {
     await key("Escape");
   }, manyDoc + "@ref(‸)");
 
+  const longLabel = "x".repeat(80);
+  const longDoc = `# Long {#${longLabel}}\n\n`;
+  await test("a suggestion's name stays in sight beside a long description", longDoc + "‸", async () => {
+    // Whether the name is cut short, and whether anything sticks out of the list.
+    const fit = `(() => {
+      const list = document.querySelector(".completion");
+      const label = list.querySelector(".completion-label");
+      return [label.textContent, label.scrollWidth > label.clientWidth, list.scrollWidth > list.clientWidth].join(" ");
+    })()`;
+    await type("@tabl");
+    await sleep(80);
+    await expectEq(fit, "@table false false");
+    await key("Escape");
+    // A name too long for the list is cut short itself.
+    for (let i = 0; i < 4; i++) await key("Backspace");
+    await type("ref(x");
+    await sleep(80);
+    await expectEq(fit, `${longLabel} true false`);
+    await key("Escape");
+  }, longDoc + "@ref(x‸)");
+
   const linkDoc = "# Intro {#sec-intro}\n\n## Next steps\n\n## Costs\n\nSee ";
   await test("typing a #link suggests headings, Enter takes one", linkDoc + "‸", async () => {
     await type("[the plan](#ne");

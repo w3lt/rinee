@@ -163,7 +163,11 @@ body {
 .completion li.selected {
   background: color-mix(in srgb, var(--accent) 14%, var(--bg));
 }
+/* The name keeps its room, up to the whole row but the gap: a long
+   description is cut short first. */
 .completion-label {
+  flex-shrink: 0;
+  max-width: calc(100% - 16px);
   font-family: var(--font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -171,6 +175,8 @@ body {
 .completion-text {
   color: var(--muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ---- outline ---- */
