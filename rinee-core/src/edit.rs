@@ -1057,7 +1057,7 @@ fn definition_prefix(line: &str) -> Option<&str> {
     (lead <= 3 && ws > 0).then(|| &line[..lead + 1 + ws])
 }
 
-fn line_start(src: &str, pos: usize) -> usize {
+pub(crate) fn line_start(src: &str, pos: usize) -> usize {
     src[..pos].rfind('\n').map_or(0, |p| p + 1)
 }
 

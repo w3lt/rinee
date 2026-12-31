@@ -27,6 +27,7 @@ pub mod rin;
 pub mod session;
 pub mod sources;
 pub mod starters;
+pub mod table_edit;
 pub mod tables;
 pub mod templates;
 
