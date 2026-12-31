@@ -73,6 +73,19 @@ pub fn written(row: &GridRow, column: usize) -> bool {
     column == 0 || row.cells[column].extent.start > row.cells[column - 1].extent.end
 }
 
+/// What a cell that `row` lacks stands for: what follows its last one, its
+/// `)`.
+pub fn missing(row: &GridRow, column: usize) -> Span {
+    let at = row.cells[column].extent.start;
+    at..row.span.end.max(at)
+}
+
+/// Where the caption shown over the table `t` at `span` is written, or its
+/// number alone: its `@table(`.
+pub fn captioned(span: &Span, t: &Table) -> Span {
+    t.caption.as_ref().map_or(span.start..span.start + "@table(".len(), |c| c.span().clone())
+}
+
 /// A table's cells by their places, however it is written.
 #[derive(Clone, Copy, Debug)]
 pub struct Shape<'a> {
@@ -102,7 +115,7 @@ impl<'a> Shape<'a> {
     }
 
     /// The rectangle of the cell drawn at `slot`.
-    fn extent(&self, slot: Slot) -> Rect {
+    pub fn extent(&self, slot: Slot) -> Rect {
         let Slot { row, column } = self.own(slot);
         let (columns, rows) = match self.grid.map(|g| g.rows[row].cells[column].place) {
             Some(CellPlace::Own { columns, rows }) => (columns, rows),
@@ -246,6 +259,13 @@ fn outer_cell(b: &Block, last: bool) -> Option<usize> {
     if last { cells.last().map(|s| s.end) } else { cells.next().map(|s| s.start) }
 }
 
+/// Where the caret is in a document just opened: at its start, or in the
+/// first cell of the table there.
+pub fn first_place(st: &State) -> usize {
+    let first = st.analysis().document().blocks.first().filter(|b| b.span.start == 0);
+    first.and_then(|b| outer_cell(b, false)).unwrap_or(0)
+}
+
 /// The selection `sel` of text as the editor keeps it, where tables are
 /// drawn: one from a cell to another is of cells, and one with an end in a
 /// table and the other out of it takes all of it. The table starting at
@@ -356,6 +376,15 @@ pub(crate) mod tests {
     /// The grid of the table `st` starts with.
     pub fn grid(st: &State) -> &Grid {
         table_at(st, 0).unwrap().1.grid().unwrap()
+    }
+
+    #[test]
+    fn a_document_starting_with_a_table_opens_in_its_first_cell() {
+        assert_eq!(first_place(&st(T)), "@table()\n@header(".len());
+        assert_eq!(first_place(&st("@table()\n@header(; b)\n@end(table)")), "@table()\n@header(".len());
+        for text in ["", "a\n\n@table()\n@header(b)\n@end(table)", "@table()\n", "@table(\"a.csv\")"] {
+            assert_eq!(first_place(&st(text)), 0, "{text}");
+        }
     }
 
     #[test]

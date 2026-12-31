@@ -3,7 +3,8 @@
 //! The view (see `rinee_core::html`) puts every source byte in a leaf run
 //! `<span data-o>` (offset relative to its block) inside a top-level block
 //! `<div class="b">`, and
-//! replaces some ranges with widgets carrying `data-ws`/`data-we`. DOM
+//! replaces some ranges with widgets carrying `data-ws`/`data-we`. A drawn
+//! table (`data-ts`/`data-te`) has the runs of its cells only. DOM
 //! offsets count UTF-16 code units; source offsets count UTF-8 bytes.
 
 use std::ops::Range;
@@ -30,6 +31,49 @@ export function caret_at_point(x, y) {
   }
   return null;
 }
+export function cell_line_step_x(down) {
+  const s = getSelection();
+  const n = s.focusNode;
+  const el = n && (n.nodeType === 1 ? n : n.parentElement);
+  const cell = el && el.closest('[data-cell]');
+  if (!cell) return null;
+  const r = document.createRange();
+  r.setStart(n, s.focusOffset);
+  r.collapse(true);
+  const c = r.getClientRects()[0];
+  r.selectNodeContents(cell);
+  const text = r.getBoundingClientRect();
+  if (c && cell.textContent && (down ? c.bottom + c.height / 2 < text.bottom : c.top - c.height / 2 > text.top)) return null;
+  const box = cell.getBoundingClientRect();
+  return c ? c.left : (box.left + box.right) / 2;
+}
+export function point_in_cell(cell, x, top) {
+  const r = document.createRange();
+  r.selectNodeContents(cell);
+  const lines = [...r.getClientRects()].filter((l) => l.height > 0);
+  if (!lines.length) return null;
+  const line = lines.reduce((a, b) => ((top ? b.top < a.top : b.bottom > a.bottom) ? b : a));
+  const box = cell.getBoundingClientRect();
+  const y = top ? line.top + Math.min(8, line.height / 2) : line.bottom - Math.min(8, line.height / 2);
+  const p = caret_at_point(Math.min(Math.max(x, box.left + 1), box.right - 1), y);
+  return p && cell.contains(p[0]) ? p : null;
+}
+export function scroll_across() {
+  const s = getSelection();
+  const n = s.focusNode;
+  const el = n && (n.nodeType === 1 ? n : n.parentElement);
+  const cell = el && el.closest('[data-cell]');
+  const box = cell && cell.closest('.scroll');
+  if (!box) return;
+  const r = document.createRange();
+  r.setStart(n, s.focusOffset);
+  const v = box.getBoundingClientRect();
+  // All of the cell, if there is room for it.
+  let c = cell.getBoundingClientRect();
+  if (c.width > v.width) c = r.getClientRects()[0] || c;
+  if (c.left < v.left) box.scrollLeft -= v.left - c.left;
+  else if (c.right > v.right) box.scrollLeft += c.right - v.right;
+}
 export function focus_without_scroll(el) {
   el.focus({ preventScroll: true });
 }
@@ -47,6 +91,14 @@ extern "C" {
     pub fn set_highlight(name: &str, ranges: &js_sys::Array);
     /// The DOM position under a viewport point, as `[node, offset]`, or null.
     fn caret_at_point(x: f64, y: f64) -> JsValue;
+    /// Where across the page the caret is, on the last line of a table's
+    /// cell (its first unless `down`); `null` on another line, or in none.
+    fn cell_line_step_x(down: bool) -> Option<f64>;
+    /// The DOM position in `cell` at `x` of its first line, or its last
+    /// unless `top`, as `[node, offset]`, or null.
+    fn point_in_cell(cell: &Element, x: f64, top: bool) -> JsValue;
+    /// Scrolls a table wider than the page to the caret in it.
+    pub fn scroll_across();
     /// Reads a file as a `data:` URL (a promise of a string).
     fn read_data_url(file: &web_sys::File) -> js_sys::Promise;
     /// Focuses `el` without scrolling to it.
@@ -55,7 +107,29 @@ extern "C" {
 
 /// The DOM position under a viewport point.
 pub fn point_at(x: f64, y: f64) -> Option<(Node, u32)> {
-    let v = caret_at_point(x, y);
+    position(caret_at_point(x, y))
+}
+
+/// Where ↓ or ↑ goes from the caret in a table's cell.
+pub enum Step {
+    /// To another line of it.
+    Within,
+    /// Out of it, from this place across the page.
+    Edge { x: f64 },
+}
+
+/// Where ↓ goes from the caret in a table's cell, or ↑.
+pub fn cell_line_step(down: bool) -> Step {
+    cell_line_step_x(down).map_or(Step::Within, |x| Step::Edge { x })
+}
+
+/// The DOM position in `cell` at `x` of its first line, or its last unless
+/// `top`; `None` if it isn't in view, or is empty.
+pub fn place_in_cell(cell: &Element, x: f64, top: bool) -> Option<(Node, u32)> {
+    position(point_in_cell(cell, x, top))
+}
+
+fn position(v: JsValue) -> Option<(Node, u32)> {
     let a: &js_sys::Array = v.dyn_ref()?;
     let node: Node = a.get(0).dyn_into().ok()?;
     Some((node, a.get(1).as_f64()? as u32))
@@ -116,6 +190,9 @@ impl Map<'_> {
         let base = self.block_base(el)?;
         if let Some(o) = attr_usize(el, "data-o") {
             return Some((base + o, base + o + run_text(el).len()));
+        }
+        if let (Some(ts), Some(te)) = (attr_usize(el, "data-ts"), attr_usize(el, "data-te")) {
+            return Some((base + ts, base + te));
         }
         let ws = attr_usize(el, "data-ws")?;
         let we = attr_usize(el, "data-we")?;
@@ -230,7 +307,7 @@ impl Map<'_> {
             Some(e) => e.clone(),
             None => return self.to_source(node, 0),
         };
-        if el.has_attribute("data-o") || el.has_attribute("data-ws") {
+        if ["data-o", "data-ws", "data-ts"].iter().any(|a| el.has_attribute(a)) {
             return self.element_range(&el).map(|(s, _)| s);
         }
         if el.class_list().contains("b") {
@@ -263,13 +340,14 @@ pub enum Point {
 /// absolute start is `block_start`.
 pub fn to_dom(block: &Element, block_start: usize, pos: usize) -> Option<Point> {
     let rel = pos.checked_sub(block_start)?;
-    let nodes = block.query_selector_all("[data-o], [data-ws]").ok()?;
+    let nodes = block.query_selector_all("[data-o], [data-ws], [data-ts]").ok()?;
     let mut boundary: Option<Point> = None;
     let mut empty_run: Option<Element> = None;
     for i in 0..nodes.length() {
         let Some(el) = nodes.get(i).and_then(|n| n.dyn_into::<Element>().ok()) else { continue };
-        if let Some(ws) = attr_usize(&el, "data-ws") {
-            let we = attr_usize(&el, "data-we").unwrap_or(ws);
+        // A drawn table, at either end of it, is as a widget.
+        let ends = |start, end| Some((attr_usize(&el, start)?, attr_usize(&el, end)?));
+        if let Some((ws, we)) = ends("data-ws", "data-we").or_else(|| ends("data-ts", "data-te")) {
             if rel == ws && boundary.is_none() {
                 return Some(Point::Before(el));
             }
@@ -291,10 +369,15 @@ pub fn to_dom(block: &Element, block_start: usize, pos: usize) -> Option<Point> 
             }
             continue;
         }
-        if !(o <= rel && rel <= end) || !visible(&el) {
+        // Before the `\` this run leaves out is before the run.
+        let escape = el.has_attribute("data-e") && rel + 1 == o;
+        if !(escape || o <= rel && rel <= end) || !visible(&el) {
             continue;
         }
         let node = el.first_child()?;
+        if escape {
+            return Some(Point::In(node, 0));
+        }
         let point = Point::In(node, utf8_to_utf16(&text, rel - o));
         if rel < end {
             return Some(point);

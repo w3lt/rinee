@@ -720,6 +720,25 @@ code.i {
   align-items: center;
   white-space: normal;
 }
+/* Its cells are text to edit, though what is around them isn't. */
+.w.table.cells {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+.w.table.cells .caption,
+.w.table.cells [data-ws]:is(td, th) {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
+.w.table.cells :is(td, th) {
+  min-width: 2em;
+}
+/* The spaces after a cell's text, with the caret after them. */
+.w.table .sp {
+  white-space: pre-wrap;
+}
 .w.table .scroll {
   max-width: 100%;
   overflow-x: auto;

@@ -18,9 +18,10 @@ use rinee_core::rinc::Color;
 use rinee_core::rinc::ast::BlockKind;
 use rinee_core::rinc::math::{Mode, Standalone};
 use rinee_core::session::{
-    Anchor, Change, Edit, EditKind, Rejected, Replace, ResourceContext, Selection, Session, SessionId, Snapshot, State,
-    Version,
+    Anchor, Change, Committed, Edit, EditKind, Rejected, Replace, ResourceContext, Selection, Session, SessionId,
+    Snapshot, State, Version,
 };
+use rinee_core::table_edit::{self, Came};
 use rinee_core::tables::{Budget, Cost};
 use rinee_core::{outline, refs};
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,8 @@ use web_sys::{
 };
 
 use crate::{dom, tauri};
+
+mod cells;
 
 /// What the status bar shows.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -192,9 +195,10 @@ pub enum Format {
 }
 
 /// A rendered piece is reusable while everything it is rendered from is
-/// the same: its kind, text, relation to the selection, block numbers, the
-/// errors in it (where in the piece, and what they say), and its inputs.
-type PieceKey = (u8, String, Option<(usize, usize)>, Vec<String>, Vec<(usize, usize, String)>, Inputs);
+/// the same: its kind, text, relation to the selection, which table of it
+/// shows its source, block numbers, the errors in it (where in the piece, and
+/// what they say), and its inputs.
+type PieceKey = (u8, String, Option<(usize, usize)>, Option<usize>, Vec<String>, Vec<(usize, usize, String)>, Inputs);
 
 /// What a piece is rendered from besides its own text: the data derived
 /// from the whole text that it reads, by generation, and the resources.
@@ -238,6 +242,8 @@ pub struct Editor {
     /// The generations of the data rendered pieces read (its `context` is
     /// set when a piece is keyed).
     inputs: Inputs,
+    /// Where the table that shows its source starts; the others are drawn.
+    open: Option<usize>,
     /// Rendered pieces by (kind, source text, selection key).
     piece_cache: HashMap<PieceKey, String>,
     /// The section last reported to the status listener.
@@ -307,6 +313,7 @@ impl Editor {
                 images: HashMap::new(),
                 drawings: Drawings::default(),
                 data: DataFiles::default(),
+                open: None,
                 piece_cache: HashMap::new(),
                 section: Default::default(),
                 selected_words: Default::default(),
@@ -359,7 +366,7 @@ impl Editor {
 
     /// Moves the caret to `pos` and scrolls its block to the top.
     pub fn go_to(&mut self, pos: usize) {
-        self.session.set_selection(Selection::caret(pos));
+        self.reveal(Selection::caret(pos));
         self.render();
         self.focus();
         self.scroll_block_to_top(pos);
@@ -452,7 +459,7 @@ impl Editor {
     /// Puts the caret at a viewport point (where something was dropped).
     pub fn caret_to_point(&mut self, x: f64, y: f64) {
         if let Some(pos) = self.source_at_point(x, y) {
-            self.session.set_selection(Selection::caret(pos));
+            self.set_selection(Selection::caret(self.placed(pos)));
         }
     }
 
@@ -468,6 +475,8 @@ impl Editor {
         let old = self.state().snapshot().clone();
         let resources = self.session.resources().clone();
         self.session = Session::new(next_session(), text.to_owned());
+        self.open = None;
+        self.set_selection(Selection::caret(table_edit::first_place(&self.state())));
         self.published(&old, &self.state().snapshot().clone());
         self.saved_text = text.to_owned();
         if resources.path() == path.as_deref() {
@@ -555,7 +564,7 @@ impl Editor {
 
     /// Selects a source range and shows it.
     pub fn select(&mut self, anchor: usize, head: usize) {
-        self.session.set_selection(Selection::new(anchor, head));
+        self.reveal(Selection::new(anchor, head));
         self.render();
         self.apply_selection();
     }
@@ -566,15 +575,20 @@ impl Editor {
     }
 
     pub fn undo(&mut self) {
-        if let Some(c) = self.session.undo() {
-            self.published(&c.old, &c.new);
-            self.after_edit();
-        }
+        let undone = self.session.undo();
+        self.stepped(undone);
     }
 
     pub fn redo(&mut self) {
-        if let Some(c) = self.session.redo() {
+        let redone = self.session.redo();
+        self.stepped(redone);
+    }
+
+    /// Shows the state undo or redo went to, if there was one.
+    fn stepped(&mut self, to: Option<Committed>) {
+        if let Some(c) = to {
             self.published(&c.old, &c.new);
+            self.update_open(Came::Moved);
             self.after_edit();
         }
     }
@@ -593,18 +607,26 @@ impl Editor {
             Format::Math => edit::toggle_wrap(&st, "$", "$"),
             Format::Link => edit::link(&st),
         };
+        let e = self.guarded(&st, e);
         self.apply(e);
         self.after_edit();
     }
 
     pub fn color(&mut self, color: Color, background: bool) {
         self.sync_selection();
-        self.apply(edit::color(&self.state(), color, background));
+        let st = self.state();
+        let e = edit::color(&st, color, background);
+        let e = self.guarded(&st, e);
+        self.apply(e);
         self.after_edit();
     }
 
     pub fn heading(&mut self, level: u8) {
         self.sync_selection();
+        // A cell has no lines to change, here and below.
+        if self.cell().is_some() {
+            return;
+        }
         self.apply(edit::set_heading(&self.state(), level));
         self.after_edit();
     }
@@ -612,6 +634,9 @@ impl Editor {
     /// Increase (`up`) or Decrease Heading Level.
     pub fn shift_heading(&mut self, up: bool) {
         self.sync_selection();
+        if self.cell().is_some() {
+            return;
+        }
         self.apply_some(edit::shift_heading(&self.state(), up));
         self.after_edit();
     }
@@ -619,7 +644,10 @@ impl Editor {
     /// Takes the styling off the selection, or the text at the caret.
     pub fn clear_formatting(&mut self) {
         self.sync_selection();
-        self.apply(edit::clear_formatting(&self.state()));
+        let st = self.state();
+        let e = edit::clear_formatting(&st);
+        let e = self.guarded(&st, e);
+        self.apply(e);
         self.after_edit();
     }
 
@@ -641,6 +669,9 @@ impl Editor {
     /// Toggles `marker` on the lines the selection touches.
     pub fn line_marker(&mut self, marker: edit::LineMarker) {
         self.sync_selection();
+        if self.cell().is_some() {
+            return;
+        }
         self.apply(edit::toggle_line_marker(&self.state(), marker));
         self.after_edit();
     }
@@ -720,6 +751,9 @@ impl Editor {
     /// Moves the lines holding the selection up or down one line.
     pub fn move_lines(&mut self, up: bool) {
         self.sync_selection();
+        if self.cell().is_some() {
+            return;
+        }
         if self.apply_some(edit::move_lines(&self.state(), up)) {
             self.after_edit();
         }
@@ -837,7 +871,7 @@ impl Editor {
     /// bar) and scrolls it into view.
     fn show_match(&mut self) {
         if let Some(range) = self.search.as_ref().and_then(|s| Some(s.matches[s.current?].clone())) {
-            self.session.set_selection(Selection::new(range.start, range.end));
+            self.reveal(Selection::new(range.start, range.end));
         }
         self.render();
         if let Some(range) = self.search.as_ref().and_then(|s| self.dom_range(s.matches[s.current?].clone())) {
@@ -955,15 +989,25 @@ impl Editor {
 
     /// Commits what an operation made; whether the text changed.
     fn apply(&mut self, e: Edit) -> bool {
-        match self.session.commit(e.change, e.kind) {
-            Ok(c) => self.published(&c.old, &c.new),
-            Err(why) => {
-                // An operation's edit is made from the current state: a
-                // rejection is a bug, and nothing changed.
-                web_sys::console::error_1(&format!("edit not applied: {why:?}").into());
-                false
-            }
-        }
+        self.commit(e.change, e.kind).unwrap_or_else(|why| {
+            // An operation's edit is made from the current state: a
+            // rejection is a bug, and nothing changed.
+            web_sys::console::error_1(&format!("edit not applied: {why:?}").into());
+            false
+        })
+    }
+
+    /// Commits `change`; whether the text changed.
+    fn commit(&mut self, change: Change, kind: EditKind) -> Result<bool, Rejected> {
+        let in_cell = self.cell().is_some();
+        let c = self.session.commit(change, kind)?;
+        let changed = self.published(&c.old, &c.new);
+        self.update_open(match (changed, in_cell) {
+            (false, _) => Came::Moved,
+            (true, true) => Came::EditedInCell,
+            (true, false) => Came::EditedOutside,
+        });
+        Ok(changed)
     }
 
     /// Enter, or Shift+Enter with `soft`; with pairing on, Enter after a
@@ -1041,6 +1085,7 @@ impl Editor {
             missing_charts: Default::default(),
             semantics: st.analysis().semantics(),
             anchors: Default::default(),
+            open: self.open,
         };
         let text = st.text();
         let sel = st.selection().range();
@@ -1072,7 +1117,8 @@ impl Editor {
                 context,
                 ..self.inputs
             };
-            let key = (kind, source.to_owned(), html::selection_key(piece, &sel), numbers, errors_in, inputs);
+            let open = self.open.filter(|at| piece.span.contains(at)).map(|at| at - piece.span.start);
+            let key = (kind, source.to_owned(), html::selection_key(piece, &sel), open, numbers, errors_in, inputs);
             let html = match self.piece_cache.remove(&key) {
                 Some(h) => h,
                 None => html::render_piece(text, st.analysis().document(), piece, sel.clone(), &lookup),
@@ -1476,8 +1522,9 @@ impl Editor {
                 (ra, rh) = if ra <= rh { (0, text.len()) } else { (text.len(), 0) };
             }
         }
-        self.selection_resolved = (ra, rh) != (a, h);
-        self.session.set_selection(Selection::new(ra, rh));
+        self.set_selection(Selection::new(self.placed(ra), self.placed(rh)));
+        let sel = self.state().selection();
+        self.selection_resolved = (sel.anchor, sel.head) != (a, h);
         self.dom_selection.replace(dom_selection());
         true
     }
@@ -1507,7 +1554,8 @@ impl Editor {
     /// Puts the DOM selection where the buffer selection is.
     fn apply_selection(&self) {
         let sel = self.state().selection();
-        let (Some(a), Some(h)) = (self.dom_point(sel.anchor), self.dom_point(sel.head)) else { return };
+        let point = |pos| self.dom_point(self.placed(pos));
+        let (Some(a), Some(h)) = (point(sel.anchor), point(sel.head)) else { return };
         if let Some(s) = web_sys::window().unwrap().get_selection().ok().flatten() {
             let _ = s.set_base_and_extent(&a.0, a.1, &h.0, h.1);
         }
@@ -1518,6 +1566,7 @@ impl Editor {
         if let Some(rect) = caret_rect() {
             self.scroll_into_view(rect);
         }
+        dom::scroll_across();
     }
 
     // ---- reference completion ----
@@ -1669,10 +1718,9 @@ impl Editor {
             web_sys::console::error_1(&"completion out of its text".into());
             return;
         };
-        match self.session.commit(change, EditKind::Other) {
-            Ok(done) => {
-                self.published(&done.old, &done.new);
-            }
+        let e = self.guarded(&c.state, Edit { change, kind: EditKind::Other });
+        match self.commit(e.change, e.kind) {
+            Ok(_) => {}
             // The text changed since these were offered: offer again.
             Err(Rejected::Stale) => {
                 self.update_completion();
@@ -1764,9 +1812,18 @@ impl Editor {
         self.sync_selection();
         let (starts, root) = self.map();
         let target = target_range(e, &dom::Map { root, blocks: &self.elems, starts: &starts });
+        let data = e.data().or_else(|| e.data_transfer().and_then(|d| d.get_data("text/plain").ok()));
+        if self.cell_input(&kind, data.as_deref(), target.clone()) {
+            return;
+        }
+        // What a table's cell can hold of it, if in one.
+        let wrap = |ed: &mut Editor, mark: &str| {
+            let st = ed.state();
+            let e = ed.guarded(&st, edit::toggle_wrap(&st, mark, mark));
+            ed.apply(e);
+        };
         match kind.as_str() {
             "insertText" | "insertReplacementText" => {
-                let data = e.data().or_else(|| e.data_transfer().and_then(|d| d.get_data("text/plain").ok()));
                 let Some(data) = data else { return };
                 match target.filter(|_| kind == "insertReplacementText") {
                     Some(r) => {
@@ -1809,37 +1866,19 @@ impl Editor {
                 }
             },
             "insertFromDrop" => {
-                if let Some(text) = e.data_transfer().and_then(|d| d.get_data("text/plain").ok()) {
+                if let Some(text) = data {
                     self.apply(edit::paste(&self.state(), &text));
                 }
             }
-            "historyUndo" => {
-                if let Some(c) = self.session.undo() {
-                    self.published(&c.old, &c.new);
-                }
-            }
-            "historyRedo" => {
-                if let Some(c) = self.session.redo() {
-                    self.published(&c.old, &c.new);
-                }
-            }
-            "formatBold" => {
-                self.apply(edit::toggle_wrap(&self.state(), "**", "**"));
-            }
-            "formatItalic" => {
-                self.apply(edit::toggle_wrap(&self.state(), "*", "*"));
-            }
-            "formatStrikeThrough" => {
-                self.apply(edit::toggle_wrap(&self.state(), "~~", "~~"));
-            }
+            "historyUndo" => return self.undo(),
+            "historyRedo" => return self.redo(),
+            "formatBold" => wrap(self, "**"),
+            "formatItalic" => wrap(self, "*"),
+            "formatStrikeThrough" => wrap(self, "~~"),
             // From the system's Font menu (the right click's, too), as
             // Format's own items write them.
-            "formatSubscript" => {
-                self.apply(edit::toggle_wrap(&self.state(), "~", "~"));
-            }
-            "formatSuperscript" => {
-                self.apply(edit::toggle_wrap(&self.state(), "^", "^"));
-            }
+            "formatSubscript" => wrap(self, "~"),
+            "formatSuperscript" => wrap(self, "^"),
             _ => return,
         }
         self.after_edit();
@@ -1858,12 +1897,16 @@ impl Editor {
         // The browser edited the DOM during composition: rebuild what it touched.
         self.invalidate(sel.range().start, sel.range().end);
         if !data.is_empty() || !sel.is_empty() {
-            let e = edit::replace(&st, sel.range(), data);
-            if let Err(why) = self.session.commit(e.change, e.kind).map(|c| self.published(&c.old, &c.new)) {
+            let in_cell = self.composed_in_cell(&st, data);
+            let paired = in_cell.is_some();
+            let e = in_cell.unwrap_or_else(|| edit::replace(&st, sel.range(), data));
+            if let Err(why) = self.commit(e.change, e.kind) {
                 // The text changed while composing: what was composed was
                 // typed over another text, and is dropped.
                 web_sys::console::warn_1(&format!("composition not applied: {why:?}").into());
                 self.invalidate(0, usize::MAX);
+            } else if paired {
+                self.apply_some(table_edit::text::pair(&self.state()));
             }
         }
         self.after_edit();
@@ -1896,6 +1939,9 @@ impl Editor {
             self.on_selection_change();
         }
         self.key_moved = navigation;
+        if self.cell_key(e) {
+            return;
+        }
         let cmd = e.meta_key() || e.ctrl_key();
         // ⌘Enter acts on what the caret is in, as clicking it would: once
         // a press, not again as the key repeats.
@@ -1931,9 +1977,11 @@ impl Editor {
                 "k" => {
                     e.prevent_default();
                     self.sync_selection();
-                    let (e, killed) = edit::kill_line(&self.state());
-                    self.apply(e);
-                    self.killed = killed;
+                    self.killed = self.kill_in_cell().unwrap_or_else(|| {
+                        let (e, killed) = edit::kill_line(&self.state());
+                        self.apply(e);
+                        killed
+                    });
                     self.after_edit();
                     return;
                 }
@@ -1942,7 +1990,9 @@ impl Editor {
                     self.sync_selection();
                     if !self.killed.is_empty() {
                         let killed = self.killed.clone();
-                        self.apply(edit::insert(&self.state(), &killed));
+                        let st = self.state();
+                        let e = self.guarded(&st, edit::insert(&st, &killed));
+                        self.apply(e);
                         self.after_edit();
                     }
                     return;
@@ -2128,7 +2178,11 @@ impl Editor {
                 Some(true)
             }
             Effect::Select(sel) => {
-                self.session.set_selection(sel);
+                self.set_selection(sel);
+                Some(false)
+            }
+            Effect::Source(caret) => {
+                self.open_source(caret);
                 Some(false)
             }
             Effect::OpenUrl(url) => {
@@ -2182,7 +2236,7 @@ impl Editor {
         if let Some(dt) = e.clipboard_data() {
             let _ = dt.set_data("text/plain", &text);
         }
-        if cut {
+        if cut && !self.cell_input("deleteByCut", None, None) {
             self.apply(edit::replace(&self.state(), r, ""));
             self.after_edit();
         }
@@ -2195,17 +2249,18 @@ impl Editor {
         let dragging = self.dragging.take();
         let Some(to) = self.source_at_point(x, y) else { return };
         let st = self.state();
-        let e = match dragging {
+        let from = match dragging {
             Some((start, end)) => {
                 // Dragged from an older text: it is not there to move.
                 let (Some(start), Some(end)) = (st.resolve(start), st.resolve(end)) else { return };
-                edit::move_text(&st, start..end, to, copy)
+                Some(start..end)
             }
-            None if !text.is_empty() => edit::drop_text(&self.state(), to, text),
+            None if !text.is_empty() => None,
             None => return,
         };
-        self.apply(e);
-        self.after_edit();
+        if self.apply_some(self.dropped(&st, from, to, text, copy)) {
+            self.after_edit();
+        }
     }
 
     /// The source position under a point of the window.
@@ -2240,7 +2295,9 @@ impl Editor {
             return;
         }
         self.sync_selection();
-        self.apply(edit::paste(&self.state(), &text));
+        let st = self.state();
+        let e = self.guarded(&st, edit::paste(&st, &text));
+        self.apply(e);
         self.after_edit();
     }
 }
@@ -2294,6 +2351,8 @@ struct Lookup<'a> {
     chart_page: ChartPage,
     /// Charts, plots and files' tables to draw.
     missing_charts: RefCell<Vec<Need>>,
+    /// Where the table that shows its source starts.
+    open: Option<usize>,
 }
 
 /// What a chart is drawn on, besides its source: the resource context its
@@ -2338,6 +2397,10 @@ impl ChartPage {
 }
 
 impl Resources for Lookup<'_> {
+    fn open(&self, start: usize) -> bool {
+        self.open == Some(start)
+    }
+
     fn citation(&self, start: usize) -> Option<String> {
         self.bibliography.citations.get(&start).cloned()
     }

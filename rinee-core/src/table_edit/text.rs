@@ -384,7 +384,12 @@ impl Draft<'_> {
             self.space();
         }
         let new = self.chars.source();
-        let after = self.sel.map(|i| self.extent.start + self.chars.offset(i));
+        // Not among the spaces before its text, which don't show; an empty
+        // cell is one place, before them.
+        let lead = self.chars.0.iter().take_while(|c| c.c.is_whitespace()).count();
+        let blank = self.chars.is_blank();
+        let shown = |i: usize| if blank { 0 } else { self.chars.offset(i.max(lead)) };
+        let after = self.sel.map(|i| self.extent.start + shown(i));
         let after = Selection::new(after[0], after[1]);
         let Range { start, end } = if self.was_blank { 0..old.len() } else { self.from };
         let tail = old.len() - end;
@@ -499,11 +504,68 @@ pub fn pair(st: &State) -> Option<Edit> {
     )
 }
 
+/// Types a bracket as [`type_bracket`](crate::edit::type_bracket) does,
+/// where a cell's text is all there is. `None` if it types none, or the
+/// caret is in no cell.
+pub fn bracket(st: &State, typed: &str) -> Option<Edit> {
+    let sel = st.selection().range();
+    let extent = cell_at(st, sel.start).map(|(_, c)| c.extent.clone()).filter(|e| sel.end <= e.end)?;
+    crate::edit::type_bracket_in(st, extent, typed).map(|e| guard(st, e))
+}
+
+/// Deletes the empty pair of brackets round the caret, if it is one of a
+/// cell's text.
+pub fn delete_pair(st: &State) -> Option<Edit> {
+    let extent = cell_at(st, st.selection().head)?.1.extent.clone();
+    crate::edit::delete_pair_in(st, extent).map(|e| guard(st, e))
+}
+
+/// Moves the text of `from` to `to`, or copies it, when one of them is in a
+/// cell and the other isn't in the same: each cell gets what
+/// [`put`] and [`delete`] would do to it. `None` otherwise.
+pub fn moved(st: &State, from: Range<usize>, to: usize, copy: bool) -> Option<Edit> {
+    let source = cell_at(st, from.start).map(|(_, c)| c.extent.clone()).filter(|e| from.end <= e.end);
+    let target = cell_at(st, to).map(|(_, c)| c.extent.clone());
+    if source == target || from.is_empty() || (from.start <= to && to <= from.end) {
+        return None;
+    }
+    let text = match source {
+        Some(_) => copied(st, from.clone()),
+        None => st.text()[from.clone()].to_owned(),
+    };
+    let put = match target {
+        Some(_) => put(st, to..to, &text, As::Rin, EditKind::Other)?,
+        None => crate::edit::replace(st, to..to, &text),
+    };
+    let taken = match source {
+        _ if copy => None,
+        Some(_) => delete_at(st, from.start, from, EditKind::Other)?,
+        None => {
+            let from = crate::edit::widen_deletion(st.analysis().document(), from);
+            Some(crate::edit::replace(st, from, ""))
+        }
+    };
+    let taken = taken.map_or(Vec::new(), |e| e.change.edits().to_vec());
+    let mut caret = put.change.after(st.selection()).head;
+    for e in taken.iter().filter(|e| e.range.end <= to) {
+        caret = caret + e.text.len() - e.range.len();
+    }
+    let mut edits = put.change.edits().to_vec();
+    edits.extend(taken);
+    edits.sort_by_key(|e| e.range.start);
+    let change = Change::at(st, edits, Selection::caret(caret)).ok()?;
+    Some(Edit { change, kind: EditKind::Other })
+}
+
 /// Deletes what of `range` is text of the cell the caret is in; the spaces
 /// around it stay. `None` if it is in none, and `Some(None)` when there is
 /// nothing to delete.
 pub fn delete(st: &State, range: Range<usize>, kind: EditKind) -> Option<Option<Edit>> {
-    let head = st.selection().head;
+    delete_at(st, st.selection().head, range, kind)
+}
+
+/// [`delete`], in the cell `head` is in.
+fn delete_at(st: &State, head: usize, range: Range<usize>, kind: EditKind) -> Option<Option<Edit>> {
     let (slot, cell) = cell_at(st, head)?;
     let extent = cell.extent.clone();
     let shown = cell.span.start..cell.span.end.max(head.min(extent.end)).max(range.end.min(extent.end));
@@ -595,7 +657,8 @@ fn guarded(st: &State, edit: &Edit) -> Option<Edit> {
 
 /// `pos`, or, in a cell, the place it shows as: before a `\\` that doesn't
 /// show rather than after it, and after a line break and the spaces around
-/// it rather than among them.
+/// it rather than among them. The spaces before a cell's text don't show,
+/// and an empty cell is one place.
 pub fn place(st: &State, pos: usize) -> usize {
     fn find(inlines: &[Inline], pos: usize) -> Option<usize> {
         let i = inlines.iter().find(|i| i.span.start < pos && pos < i.span.end)?;
@@ -605,7 +668,11 @@ pub fn place(st: &State, pos: usize) -> usize {
             _ => find(i.children(), pos),
         }
     }
-    cell_at(st, pos).and_then(|(_, cell)| find(&cell.content, pos)).unwrap_or(pos)
+    let Some((_, cell)) = cell_at(st, pos) else { return pos };
+    if pos < cell.span.start || cell.span.is_empty() {
+        return cell.span.start;
+    }
+    find(&cell.content, pos).unwrap_or(pos)
 }
 
 /// `range` of a cell's text, to go elsewhere: on one line, and without the
@@ -652,6 +719,67 @@ mod tests {
 
     fn commit(s: &mut Session, e: Edit) {
         s.commit(e.change, e.kind).expect("an operation's edit commits");
+    }
+
+    #[test]
+    fn brackets_pair_within_a_cell() {
+        let typed = |before: &str, c: &str| {
+            let mut s = session(before);
+            let e = bracket(&s.state(), c)?;
+            commit(&mut s, e);
+            Some(marked(&s.state()))
+        };
+        let row = |cells: &str| Some(format!("@table()\n@row({cells})\n@end(table)"));
+        let of = |cells: &str| format!("@table()\n@row({cells})\n@end(table)");
+        // The end of a cell is as the end of a line.
+        assert_eq!(typed(&of("a‸; b"), "("), row("a(‸); b"));
+        assert_eq!(typed(&of("a; b‸"), "["), row("a; b[‸]"));
+        assert_eq!(typed(&of(";‸"), "("), row("; (‸)"));
+        assert_eq!(typed(&of("a(b‸); c"), ")"), row("a(b)‸; c"));
+        assert_eq!(typed(&of("‸ab‸; c"), "*"), row("*‸ab‸*; c"));
+        // The row's own bracket is no partner.
+        assert_eq!(typed(&of("a; b‸"), ")"), None);
+        assert_eq!(typed(&of("a‸b"), "("), None);
+        assert_eq!(typed("a‸", "("), None);
+    }
+
+    #[test]
+    fn a_pair_is_deleted_within_a_cell() {
+        let deleted = |before: &str| {
+            let mut s = session(before);
+            let e = delete_pair(&s.state())?;
+            commit(&mut s, e);
+            Some(marked(&s.state()))
+        };
+        assert_eq!(deleted("@table()\n@row(a(‸))\n@end(table)"), Some("@table()\n@row(a‸)\n@end(table)".into()));
+        assert_eq!(deleted("@table()\n@row(‸)\n@end(table)"), None);
+        assert_eq!(deleted("(‸)"), None);
+    }
+
+    #[test]
+    fn text_moves_between_cells_and_the_text_around() {
+        let text = "One; two.\n\n@table()\n@header(a\\;b; c)\n@row(1;)\n@end(table)";
+        let at = |what: &str| text.find(what).unwrap();
+        let go = |from: Range<usize>, to: usize, copy: bool| {
+            let mut s = session(text);
+            let e = moved(&s.state(), from, to, copy)?;
+            commit(&mut s, e);
+            Some(marked(&s.state()))
+        };
+        let (one, cell, c) = (0..4, at("a\\;b")..at("; c"), at("c)"));
+        // Into a cell, from the text.
+        let want = text.replace("One; two", " two").replace("c)", "cOne\\;‸)");
+        assert_eq!(go(one.clone(), c + 1, false), Some(want));
+        let want = text.replace("1;)", "1; One\\;‸)");
+        assert_eq!(go(one, at("1;)") + 2, true), Some(want));
+        // Out of one, and into another before it or after.
+        let want = text.replace("One", "a;b‸One").replace("a\\;b; c", "; c");
+        assert_eq!(go(cell.clone(), 0, false), Some(want));
+        let want = text.replace("a\\;b; c", "; a\\;b‸c");
+        assert_eq!(go(cell.clone(), c, false), Some(want));
+        // Not where it is no matter of cells, or it stays in one.
+        assert_eq!(go(0..3, 5, false), None);
+        assert_eq!(go(cell.start..cell.start + 1, cell.end, false), None);
     }
 
     /// Types `c` as the editor does.
@@ -772,10 +900,10 @@ mod tests {
             Some(cells(&s))
         };
         // A word's or a line's start may be cells away.
-        assert_eq!(go("one; two three‸", "@row", "; Z").unwrap(), "one; ‸");
+        assert_eq!(go("one; two three‸", "@row", "; Z").unwrap(), "one;‸ ");
         assert_eq!(go("one; two three‸", "three", "; Z").unwrap(), "one; two ‸");
         assert_eq!(go("one; ‸two", "one", "two"), None);
-        assert_eq!(go("one;  two  ‸", "two", "; Z").unwrap(), "one; ‸");
+        assert_eq!(go("one;  two  ‸", "two", "; Z").unwrap(), "one;‸ ");
     }
 
     #[test]
@@ -851,6 +979,11 @@ mod tests {
         assert_eq!(place(&st, at("c\\") + 2), at("c\\") + 1);
         let code = at("`\\;`") + 2;
         assert_eq!(place(&st, code), code, "it shows in code");
+        // The spaces before a cell's text don't show, nor do an empty one's.
+        let st = super::super::tests::st("@table()\n@row(  a  ;  )\n@end(table)");
+        let first = "@table()\n@row(".len();
+        assert_eq!([0, 1, 2, 3, 4, 5].map(|i| place(&st, first + i) - first), [2, 2, 2, 3, 4, 5]);
+        assert_eq!([6, 7, 8].map(|i| place(&st, first + i) - first), [6, 6, 6]);
     }
 
     #[test]

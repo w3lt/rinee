@@ -395,7 +395,7 @@ try {
   console.log("blocks");
   await test("types in heading", "# Ti|", () => type("tle"), "# Title|");
   await test("types after math", "$x$|", () => type(" y"), "$x$ y|");
-  await test("types in table source", "@table()\n@header(a)\n@row(1‸)\n@end(table)", () => type("2"), "@table()\n@header(a)\n@row(12‸)\n@end(table)");
+  await test("types in a table's cell", "@table()\n@header(a)\n@row(1‸)\n@end(table)", () => type("2"), "@table()\n@header(a)\n@row(12‸)\n@end(table)");
   await test("types in callout", "@callout(note)\nab|\n@end(callout)", () => type("c"), "@callout(note)\nabc|\n@end(callout)");
   await test("types in a callout's title", "@callout(note)\n@title(T|)\nab\n@end(callout)", () => type("i"), "@callout(note)\n@title(Ti|)\nab\n@end(callout)");
   await test("pasting a URL over a selection links it", "See ‸the report‸ now", async () => {
@@ -1612,7 +1612,6 @@ try {
     await mouse("mouseReleased", 0, 3);
     await sleep(50);
   }, "Intro\n\n@math()\n‸drawn\n‸@end(math)\n\nEnd");
-  await test("clicking a table edits its source, after its last row", "@table()\n@header(a; b)\n@row(1; 2)\n@end(table)\n\nEnd‸", () => clickIn(".w.table td"), "@table()\n@header(a; b)\n@row(1; 2)‸\n@end(table)\n\nEnd");
   const wide = `@table(caption=@format(A *cap*), align=[left, right, right]) {#t}\n@header(Tool; Time; <)\n@header(^; Idle; Busy)\n@row(${"w".repeat(300)}; 1;\n  two\n  lines)\n@row(^; ^; ^)\n@row(x; 2; 3; 4; 5)\nno row\n@end(table)\n\nEnd‸`;
   await test("a table is drawn with its caption above, its header and its merged cells", wide, async () => {
     const box = (sel) => `document.querySelector('.w.table ${sel}').getBoundingClientRect()`;
@@ -1649,7 +1648,7 @@ try {
     await sleep(50);
     await expectEq("document.querySelectorAll('.w.math').length", 1);
   }, "$drawn$ and text‸");
-  await test("a plain click on a link in a table edits the table", "@table()\n@header([x](https://x.org/a))\n@row(1)\n@end(table)\n\nEnd‸", () => clickIn(".w.table [data-href]"), "@table()\n@header([x](https://x.org/a))\n@row(1)‸\n@end(table)\n\nEnd");
+  await test("a plain click on a link in a table puts the caret there", "@table()\n@header([x](https://x.org/a))\n@row(1)\n@end(table)\n\nEnd‸", () => clickIn(".w.table [data-href]"), "@table()\n@header([x](https://x.org/a)‸)\n@row(1)\n@end(table)\n\nEnd");
   await test("⌘-clicking a link opens it, leaving the caret", "See [x](https://x.org/a) now‸", async () => {
     await evaluate("__calls.length = 0");
     await clickIn("[data-href]", { modifiers: cmd });
@@ -1661,6 +1660,207 @@ try {
     await clickIn(".editor .b", { at: (r) => [r.right - 2, r.top + r.height / 2] });
     await expectEq("document.querySelectorAll('.w.math').length", 1);
   }, "$drawn$ tail‸\n\nEnd");
+
+  console.log("tables");
+  const T = (header, row, tail = "\n\nEnd") => `@table()\n@header(${header})\n@row(${row})\n@end(table)${tail}`;
+  const menu = async (id) => {
+    await evaluate(`__listeners["menu"][0]({ payload: ${literal(id)} })`);
+    await sleep(30);
+  };
+  const press = async (...names) => {
+    for (const name of names) await key(name);
+  };
+  const composeIn = async (...steps) => {
+    for (const t of steps) {
+      await send("Input.imeSetComposition", { text: t, selectionStart: t.length, selectionEnd: t.length });
+      await sleep(20);
+    }
+    await send("Input.insertText", { text: steps.at(-1) });
+    await sleep(30);
+  };
+  const pasteText = (text) => evaluate(`(() => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", ${literal(text)});
+    document.querySelector(".editor").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  })()`);
+  const drawnTables = "document.querySelectorAll('.w.table.cells').length";
+  const cellEnd = (r) => [r.right - 2, r.top + r.height / 2];
+
+  await test("a click in a cell puts the caret where it is clicked, the table still drawn", T("a; b", "120; x") + "‸", async () => {
+    await clickIn(".w.table td", { at: cellEnd });
+    await type("7");
+    await expectEq(drawnTables, 1);
+    await expectEq("document.querySelector('.w.table').innerText.includes('@row')", false);
+  }, T("a; b", "1207‸; x"));
+  await test("a click in an empty cell, and typing there", T("a; b", "1;") + "‸", async () => {
+    await clickIn(".w.table td", { i: 1 });
+    await type("x");
+  }, T("a; b", "1; x‸"));
+  await test("typing in a row of empty cells", T("a; b", "‸;"), () => type("hi"), T("a; b", "hi‸;"));
+  await test("a cell emptied and typed in again", T("a; b", "1‸; 2"), async () => { await press("Backspace"); await type("9"); }, T("a; b", "9‸; 2"));
+  await test("typing inside bold text in a cell", T("a; b", "**b‸**; 2"), () => type("x"), T("a; b", "**bx‸**; 2"));
+  await test("a space typed at a cell's end shows, then a word", T("a; b", "one‸; 2"), async () => {
+    const width = "(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.w.table td')); return r.getBoundingClientRect().width; })()";
+    const before = await evaluate(width);
+    await type(" ");
+    await expectEq(`${width} > ${before} + 2`, true);
+    await type("two");
+  }, T("a; b", "one two‸; 2"));
+  await test("a semicolon typed in a cell is text, and shows without its backslash", T("a; b", "x‸; 2"), async () => {
+    await type(";y");
+    await expectEq("document.querySelector('.w.table td').innerText", "x;y");
+  }, T("a; b", String.raw`x\;y‸; 2`));
+  await test("Backspace over a semicolon takes its backslash", T("a; b", "x‸; 2"), async () => { await type(";"); await press("Backspace"); }, T("a; b", "x‸; 2"));
+  await test("the arrows take a semicolon and its backslash as one", T("a; b", String.raw`x\;y‸; 2`), async () => {
+    await press("ArrowLeft", "ArrowLeft");
+    await type("1");
+    await press("ArrowRight");
+    await type("2");
+  }, T("a; b", String.raw`x1\;2‸y; 2`));
+  await test("a cell starting with a semicolon is typed in before it", T("a; b", String.raw`‸\;y; 2`), () => type("x"), T("a; b", String.raw`x‸\;y; 2`));
+  await test("a formula typed in a cell", T("a; b", "‸; 2"), () => type("$x$"), T("a; b", "$x$‸; 2"));
+  await test("undo right after it leaves the dollars as text", T("a; b", "‸; 2"), async () => { await type("$x$"); await menu("undo"); }, T("a; b", String.raw`\$x\$‸; 2`));
+  await test("brackets are paired in a cell, and the row's aren't its", T("a; b", "1; x‸"), async () => {
+    await type("(y)");
+    await type(")");
+  }, T("a; b", String.raw`1; x(y)\)‸`));
+  await test("Backspace in a row's only, empty cell leaves the row", T("a", "‸"), () => press("Backspace"), T("a", "‸"));
+  await test("a word typed in a cell is undone as one", T("a; b", "1; ‸2"), async () => { await type("abc"); await menu("undo"); }, T("a; b", "1; ‸2"));
+  await test("going to another cell starts another undo step", T("a; b", "1‸; 2"), async () => {
+    await type("x");
+    await press("Tab");
+    await type("y");
+    await menu("undo");
+  }, T("a; b", "1x; 2‸"));
+
+  await test("Tab goes to the end of the next cell", T("a; b", "1‸; 23"), () => press("Tab"), T("a; b", "1; 23‸"));
+  await test("Tab goes on to the next row", T("a; b‸", "1; 2"), () => press("Tab"), T("a; b", "1‸; 2"));
+  await test("⇧Tab goes back, and stays in the first cell", T("a; b", "1‸; 2"), async () => { for (let i = 0; i < 4; i++) await key("Tab", { shift: true }); }, T("a‸; b", "1; 2"));
+  await test("Tab passes over joined cells", T("H‸; <; c", "1; 2; 3"), () => press("Tab"), T("H; <; c‸", "1; 2; 3"));
+  await test("Enter and ⇧Enter write nothing in a cell", T("a; b", "1‸; 2"), async () => { await key("Enter", { shift: true }); }, T("a; b", "1‸; 2"));
+  await test("→ goes on to the start of the next cell", T("a; b", "1‸; 23"), () => press("ArrowRight"), T("a; b", "1; ‸23"));
+  await test("→ goes on to the next row", T("a; b‸", "1; 2"), () => press("ArrowRight"), T("a; b", "‸1; 2"));
+  await test("← goes back to the end of the one before", T("a; b", "12; ‸3"), () => press("ArrowLeft"), T("a; b", "12‸; 3"));
+  await test("→ and ← stop in an empty cell", T("a; b; c", "1‸;; 3"), async () => {
+    await press("ArrowRight", "ArrowRight", "ArrowLeft");
+    await type("x");
+  }, T("a; b; c", "1; x‸; 3"));
+  await test("↓ and ↑ go to the cell below and above", T("a; b‸", "1; 2"), async () => {
+    await press("ArrowDown");
+    await type("x");
+    await press("ArrowUp");
+    await type("y");
+  }, T("a; by‸", "1; 2x"));
+  await test("↓ into an empty cell", T("a; b‸", "1;"), async () => { await press("ArrowDown"); await type("x"); }, T("a; b", "1; x‸"));
+  await test("↓ from a joined cell goes to the one under the caret", T(`H; ${"wide ".repeat(8)}‸; <`, "1; 2; 3"), () => press("ArrowDown"), T(`H; ${"wide ".repeat(8)}; <`, "1; 2; 3‸"));
+  await test("↓ out of the table", T("a", "1‸"), () => press("ArrowDown"), T("a", "1", "\n‸\nEnd"));
+  await test("→ out of the table", T("a", "1‸"), () => press("ArrowRight"), T("a", "1", "\n‸\nEnd"));
+  await test("↑ and ← out of the table", "Top\n\n" + T("‸a", "1"), async () => {
+    await press("ArrowUp");
+    await type("x");
+    await press("ArrowDown", "ArrowLeft");
+    await type("y");
+  }, "Top\nxy‸\n" + T("a", "1"));
+  await test("↑ and ← into the table from below", T("a", "1", "\n‸\nEnd"), async () => {
+    await press("ArrowUp");
+    await type("x");
+    await press("ArrowDown", "ArrowLeft");
+    await type("y");
+  }, T("a", "x1y‸"));
+  const lines = Array.from({ length: 60 }, (_, i) => `word${i}`).join(" ");
+  await test("↓ in a cell of several lines goes down in it", T("a; b", `‸${lines}; 2`), async () => {
+    await press("ArrowDown");
+    await expectEq("(([a]) => a > 40 && a < 400)(wasmBindings.rinee_selection())", true);
+    await press("ArrowUp");
+  }, T("a; b", `‸${lines}; 2`));
+  const rows = (n, mark) => `@table()\n@header(a; b)\n${Array.from({ length: n }, (_, i) => `@row(${i}; x${mark === i ? "‸" : ""})`).join("\n")}\n@end(table)\n\nEnd`;
+  await test("↓ goes on past what is in view", rows(80, 0), async () => {
+    for (let i = 0; i < 70; i++) await press("ArrowDown");
+    await inView("getSelection().getRangeAt(0)");
+  }, rows(80, 70));
+  await test("↑ goes back up past what is in view", rows(80, 75), async () => {
+    for (let i = 0; i < 70; i++) await press("ArrowUp");
+    await inView("getSelection().getRangeAt(0)");
+  }, rows(80, 5));
+  await test("a table alone in the document is left by ↓", T("a", "1‸", ""), async () => { await press("ArrowDown"); await type("x"); }, T("a", "1", "\nx‸"));
+  await test("a table alone in the document is left by ↑", T("a‸", "1", ""), async () => { await press("ArrowUp"); await type("x"); }, "x‸\n" + T("a", "1", ""));
+  await test("a document starting with a table opens drawn, in its first cell", "x‸", async () => {
+    await evaluate(`wasmBindings.rinee_load(${literal(T("a", "1"))})`);
+    await expectEq(drawnTables, 1);
+  }, T("‸a", "1"));
+
+  await test("Backspace at a cell's start and Delete at its end change nothing", T("a; b", "1; ‸2"), async () => { await press("Backspace", "ArrowRight", "Delete"); }, T("a; b", "1; 2‸"));
+  await test("⌥⌫ at a cell's start changes nothing", T("a; b", "one; ‸two"), () => key("Backspace", { alt: true, commands: ["deleteWordBackward"] }), T("a; b", "one; ‸two"));
+  await test("⌥⌫ in a cell deletes a word of it", T("a; b", "one; two three‸"), () => key("Backspace", { alt: true, commands: ["deleteWordBackward"] }), T("a; b", "one; two ‸"));
+  await test("⌘⌫ deletes to the cell's start", T("a; b", "one; two three‸"), () => key("Backspace", { cmd: true, commands: ["deleteToBeginningOfLine"] }), T("a; b", "one;‸ "));
+
+  await test("Vietnamese composed in a cell", T("a; b", "Ti‸; 2"), () => composeIn("ê", "ên", "ếng"), T("a; b", "Tiếng‸; 2"));
+  await test("Japanese composed in an empty cell, then in the next", T("a; b; c", "1‸;;"), async () => {
+    await press("Tab");
+    await composeIn("に", "日本");
+    await press("Tab");
+    await composeIn("ご", "語");
+    await type("x");
+  }, T("a; b; c", "1; 日本; 語x‸"));
+
+  await test("bold on a word of a cell", T("a; b", "one ‸two‸; 2"), () => menu("bold"), T("a; b", "one **‸two‸**; 2"));
+  await test("a heading or list command does nothing in a cell", T("a; b", "1‸; 2"), async () => {
+    for (const id of ["heading_2", "heading_up", "bullet_list", "quote", "move_line_up"]) await menu(id);
+  }, T("a; b", "1‸; 2"));
+  await test("text pasted in a cell stays in it", T("a; b", "1‸; 2"), () => pasteText("a;b\n(c"), T("a; b", String.raw`1a\;b \(c‸; 2`));
+  await test("a block inserted from a cell goes after the table", T("a; b", "1‸; 2"), () => menu("insert:math"), T("a; b", "1; 2", "\n\n@math()\n‸\n@end(math)\n\nEnd"));
+  await test("a suggestion takes Enter before the table does", "# Intro {#sec-intro}\n\n" + T("a; b", "‸; 2"), async () => {
+    await type("@ref(s");
+    await shown(".completion");
+    await press("Enter");
+  }, "# Intro {#sec-intro}\n\n" + T("a; b", "@ref(sec-intro‸); 2"));
+  await test("a double click selects a word of a cell", T("a; b", "one two; 2") + "‸", async () => {
+    const at = (r) => [r.left + 20, r.top + r.height / 2];
+    await clickIn(".w.table td", { at });
+    await clickIn(".w.table td", { at, clickCount: 2 });
+  }, T("a; b", "‸one‸ two; 2"));
+  await test("a triple click selects a cell's text", T("a; b", "one two; 2") + "‸", async () => {
+    for (const clickCount of [1, 2, 3]) await clickIn(".w.table td", { clickCount });
+  }, T("a; b", "‸one two‸; 2"));
+  await test("a formula in a cell is edited where it is clicked", T("a; b", "$drawn$; 2") + "‸", async () => {
+    await clickIn(".w.table .w.math");
+    await expectEq(drawnTables, 1);
+  }, T("a; b", "$drawn‸$; 2"));
+  await test("a click on a cell its row lacks shows the source, where it goes", T("a; b; c", "1") + "‸", async () => {
+    await clickIn(".w.table td", { i: 2 });
+    await expectEq(drawnTables, 0);
+  }, T("a; b; c", "1‸"));
+  await test("a click on a table's caption shows its source, there", `@table(caption="Cap")\n@header(a)\n@end(table)\n\nEnd‸`, async () => {
+    await clickIn(".w.table .caption");
+    await expectEq(drawnTables, 0);
+    await type("s");
+  }, `@table(caption="Caps‸")\n@header(a)\n@end(table)\n\nEnd`);
+  await test("text dropped in a cell stays in it", "One; two\n\n" + T("a; b", "1; 2") + "‸", async () => {
+    const [x, y] = await pointIn(".w.table td", { at: cellEnd });
+    await evaluate(`(() => {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "a;b");
+      document.querySelector(".editor").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, clientX: ${x}, clientY: ${y}, bubbles: true, cancelable: true }));
+    })()`);
+  }, "One; two\n\n" + T("a; b", String.raw`1 ‸a\;b‸; 2`));
+  await test("a line break in a cell's source shows as a space, and is deleted as one", "@table()\n@header(one\n  ‸two)\n@end(table)", async () => {
+    await expectEq("document.querySelector('.w.table th').innerText", "one two");
+    await press("Backspace");
+  }, "@table()\n@header(one‸two)\n@end(table)");
+  await test("a table in a callout is typed in", `@callout(note)\n${T("a; b", "‸; 2", "")}\n@end(callout)`, () => type("x;"), `@callout(note)\n${T("a; b", String.raw`x\;‸; 2`, "")}\n@end(callout)`);
+  await test("a selection from the text above into a table takes all of it", "T‸op\n\n" + T("a; b", "1; 2"), async () => {
+    const p = await pointIn(".w.table td", { at: cellEnd });
+    await mouseAt("mousePressed", p, { modifiers: 8 });
+    await mouseAt("mouseReleased", p, { modifiers: 8 });
+    await sleep(50);
+  }, "T‸op\n\n" + T("a; b", "1; 2", "") + "‸\n\nEnd");
+  await test("a wide table is scrolled to the caret's cell", `@table()\n@header(${columns}‸)\n@end(table)`, async () => {
+    const scrolled = "document.querySelector('.w.table .scroll').scrollLeft";
+    await key("Tab", { shift: true });
+    await expectEq(`${scrolled} > 100`, true);
+    for (let i = 0; i < 38; i++) await key("Tab", { shift: true });
+    await expectEq(`${scrolled} < 50`, true);
+  }, `@table()\n@header(${columns.replace("column0", "column0‸")})\n@end(table)`);
 
   console.log("task boxes");
   const boxes = "document.querySelectorAll('.w.lm.task').length";
