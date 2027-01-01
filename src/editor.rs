@@ -2375,6 +2375,10 @@ impl Editor {
             }
             return;
         }
+        if self.cells().is_some() {
+            e.prevent_default();
+            return self.say(cells::NOT_YET_DRAWN);
+        }
         if self.state().selection().is_empty() {
             return;
         }

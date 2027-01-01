@@ -372,7 +372,10 @@ fn in_rows(st: &State, span: &Span, table: &Table, grid: &Grid, op: Op) -> Resul
             let CellSpan { anchor, head } = shape.clamp(selected);
             let to = |s: Slot| Some(Slot { row: kept(&new.rows, s.row)?, column: kept(&new.columns, s.column)? });
             match (to(anchor), to(head)) {
-                (Some(anchor), Some(head)) => Selection::of_cells(at(anchor).1, CellSpan { anchor, head }),
+                // Of cells merged now, the first is the active one.
+                (Some(anchor), Some(head)) => {
+                    Selection::of_cells(at(anchor).1, CellSpan { anchor: now_shape.own(anchor), head })
+                }
                 _ => nearest(anchor),
             }
         }
@@ -1013,7 +1016,7 @@ mod tests {
     fn merging_keeps_all_the_text() {
         let (text, cells) = on(&table("@header(x; y; z)\n@row(a; b; 1)\n@row(; d; 2)"), (2, 1), (1, 0), Op::Merge);
         assert_eq!(text, table("@header(x; y; z)\n@row(a b d; <; 1)\n@row(^; <; 2)"));
-        assert_eq!(cells, Some([(2, 1), (1, 0)]));
+        assert_eq!(cells, Some([(1, 0), (1, 0)]), "the active one is that with the text");
         let (text, _) = on(&table("@header(; b; c)"), (0, 0), (0, 1), Op::Merge);
         assert_eq!(text, table("@header(b; <; c)"));
         let (text, _) = on(&table("@header(\\<; ; c)"), (0, 0), (0, 1), Op::Merge);
@@ -1243,7 +1246,9 @@ mod tests {
                 let log = format!("{op:?} at {:?}\n{}\n->\n{}", before.selection(), before.text(), after.text());
                 assert_eq!(after.analysis().diagnostics(), [], "{log}");
                 assert_eq!(table_at(&after, 0).unwrap().0, &(0..after.text().len()), "{log}");
-                if after.selection().cells.is_none() {
+                if let Some(cells) = after.selection().cells {
+                    assert_eq!(Shape::of(grid(&after)).own(cells.anchor), cells.anchor, "{log}");
+                } else {
                     assert!(cell_at(&after, after.selection().head).is_some(), "{log}");
                 }
                 holds(op, &before, &after, &log);

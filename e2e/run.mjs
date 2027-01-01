@@ -2281,6 +2281,24 @@ try {
     await menu("table:split");
     await said("Cells split.");
   }, M("@row(1 2‸; ; 3)"));
+  await test("cells merged from the last to the first are typed in", T("a; b", "1; 2‸"), async () => {
+    await press("Enter");
+    await key("ArrowLeft", { shift: true });
+    await menu("table:merge");
+    await cellsAre("1,0,1,0");
+    await type("x");
+    await sourceShows(false);
+    await type("y");
+  }, T("a; b", "xy‸; <"));
+  await test("cells merged from the last to the first are pasted over, and Enter goes in", T("a; b", "1; 2‸"), async () => {
+    await press("Enter");
+    await key("ArrowLeft", { shift: true });
+    await menu("table:merge");
+    await pasteText("p");
+    await press("Enter", "Enter");
+    await sourceShows(false);
+    await type("q");
+  }, T("a; b", "pq‸; <"));
   await test("table menu: delete_table", "Top\n\n" + T("a; b", "1‸; 2"), async () => {
     await menu("table:delete_table");
     await said("Table deleted.");
@@ -2475,6 +2493,7 @@ try {
     await press("Enter");
   }, M(nine.replace("1;", "1‸;")));
   await test("a column's handle selects it, ⇧ up to another", M(nine.replace("1;", "1‸;")), async () => {
+    await hover(await mid(".editor .b:last-child"));
     await clickOn("Select column 1");
     await cellsAre("0,0,2,0");
     await hover(await cellAt("1,1"));
@@ -2647,6 +2666,40 @@ try {
     await expectEq("__least", 1);
     await cellsAre("1,0,1,0");
   }, `‸${csv}\n\nEnd`);
+  const held = '@table("s.csv", caption="Held")';
+  // Undoes deleting the column of the cell `slot` once the file was read
+  // again, its table held back; `then` is done before it is drawn.
+  const undoDeleted = async (slot, then) => {
+    await clickCell(slot);
+    await menu("table:delete_columns");
+    await waitFor("document.querySelectorAll('.w.table th').length === 2");
+    await sleep(80);
+    await fresh();
+    await evaluate("window.__chartHeld = { caption: 'Held', until: new Promise(r => window.__letGo = r) }");
+    await menu("undo");
+    await expectEq("document.querySelectorAll('.w.table').length", 1);
+    await then();
+    await evaluate("window.__letGo(); window.__chartHeld = undefined");
+    await waitFor("document.querySelectorAll('.w.table th').length === 3");
+  };
+  await csvTest("a file's column brought back is copied once it is drawn, never another", `${held}\n\nEnd‸`, async () => {
+    await undoDeleted("1,0", async () => {
+      await cellsAre("1,0,1,0");
+      same(await clip("copy"), " / ");
+      await said("The table is still being drawn. Copy again in a moment.");
+      await press("ArrowRight");
+      await cellsAre("1,1,1,1");
+      same((await clip("copy")).split(" / ")[0], "1");
+      await press("ArrowLeft");
+    });
+    await cellsAre("1,0,1,0");
+    same((await clip("copy")).split(" / ")[0], "Hue");
+  }, `‸${held}\n\nEnd`);
+  await csvTest("a file's last column brought back is the one selected", `${held}\n\nEnd‸`, async () => {
+    await undoDeleted("1,2", () => cellsAre("1,2,1,2"));
+    await cellsAre("1,2,1,2");
+    same((await clip("copy")).split(" / ")[0], "2");
+  }, `‸${held}\n\nEnd`);
   await csvTest("composing on a file's cell changes nothing", `${csv}\n\nEnd‸`, async () => {
     await clickCell("1,1");
     await composeIn("に", "日本");
@@ -2662,7 +2715,6 @@ try {
       await cellsAre("1,1,1,1");
     }, `‸${csv}\n\n`);
   }
-  const held = '@table("s.csv", caption="Held")';
   await csvTest("a file's column just moved is the one selected and copied, before it is drawn there", `${held}\n\nEnd‸`, async () => {
     await clickCell("1,0");
     await evaluate("window.__chartHeld = { caption: 'Held', until: new Promise(r => window.__letGo = r) }");

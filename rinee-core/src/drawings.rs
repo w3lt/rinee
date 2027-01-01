@@ -166,6 +166,12 @@ impl Drawings {
         entry.made.push((shown, drawing));
     }
 
+    /// The columns of the table `need` draws, as they were when last drawn,
+    /// of any version of its file.
+    pub fn columns(&self, need: &Need) -> Option<&[String]> {
+        self.entries.get(&need.request)?.made.last().map(|(_, d)| d.columns.as_slice())
+    }
+
     /// Takes the answer to `request` at `version`; `None` if the backend no
     /// longer holds that version, and a newer one is on its way. An answer
     /// no longer waited for is dropped. [`Self::settle`] says what shows.
@@ -297,6 +303,24 @@ mod tests {
         assert_eq!(left.html, Some(cells([" data-cell=\"1,0\"", " data-cell=\"\"", " data-cell=\"1,1\""])));
         assert_eq!(left.cost.cells, 4);
         assert_eq!(was.clone().arranged(&was.columns), was);
+    }
+
+    #[test]
+    fn a_tables_columns_are_known_after_its_file_is_read_again() {
+        let (all, one) = (chart("all", "s.csv"), chart("one", "s.csv"));
+        let of = |names: &[&str]| {
+            let columns = names.iter().map(|n| (*n).to_owned()).collect();
+            Some(Drawing { html: Some(String::new()), columns, ..Drawing::default() })
+        };
+        let mut d = Drawings::default();
+        assert_eq!(d.columns(&all), None);
+        hold(&mut d, &[("s.csv", 1)], std::slice::from_ref(&all));
+        d.answer(&all.request, 1, of(&["a", "b"]), &[]);
+        hold(&mut d, &[("s.csv", 2)], std::slice::from_ref(&one));
+        d.answer(&one.request, 2, of(&["b"]), &[]);
+        d.settle(std::slice::from_ref(&one));
+        assert_eq!(d.shown(&all), None);
+        assert_eq!(d.columns(&all), Some(&["a".to_owned(), "b".to_owned()][..]));
     }
 
     fn chart(name: &str, path: &str) -> Need {

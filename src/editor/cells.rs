@@ -16,6 +16,16 @@ use super::{ChartPage, Editor, PressedCell, dom_selection};
 use crate::dom;
 
 const NOT_DRAWN: &str = "This table has no cells to draw.";
+pub(super) const NOT_YET_DRAWN: &str = "The table is still being drawn. Copy again in a moment.";
+
+/// What was drawn of a file's table, and which table it was.
+pub(super) struct FileDrawing {
+    start: usize,
+    path: String,
+    /// Whether its source named its columns.
+    named: bool,
+    drawing: Drawing,
+}
 
 /// A table drawn from a file.
 struct FileTable {
@@ -493,13 +503,14 @@ impl Editor {
     }
 
     /// What copying gives in a cell or of cells: text, and HTML of cells.
+    /// `None` too for cells of a file's table that aren't drawn yet.
     pub(super) fn copied_cells(&self) -> Option<(String, Option<String>)> {
         let st = self.state();
         let sel = st.selection();
         if sel.cells.is_some() {
             let rect = self.selected(&st)?;
             let file = table_edit::table_at(&st, sel.head)?.1.file().is_some();
-            let (tabs, html) = if file { self.file_cells(&rect) } else { text::cells_text(&st, &rect) };
+            let (tabs, html) = if file { self.file_cells(&rect)? } else { text::cells_text(&st, &rect) };
             return Some((tabs, Some(html)));
         }
         self.cell().filter(|_| !sel.is_empty())?;
@@ -509,8 +520,8 @@ impl Editor {
     }
 
     /// The cells of `rect` of a file's table, as `cells_text` gives another's:
-    /// the page has their text, the source doesn't.
-    fn file_cells(&self, rect: &Rect) -> (String, String) {
+    /// the page has their text, the source doesn't. `None` if it lacks one.
+    fn file_cells(&self, rect: &Rect) -> Option<(String, String)> {
         let (mut tabs, mut html) = (String::new(), String::from("<table>"));
         for row in rect.rows.clone() {
             html += "<tr>";
@@ -522,15 +533,13 @@ impl Editor {
                 if column > rect.columns.start {
                     tabs.push('\t');
                 }
-                let inner = self.cell_element(Slot { row, column }).map(|cell| cell.inner_html()).unwrap_or_default();
-                let lines =
-                    self.cell_element(Slot { row, column }).map(|cell| dom::lines_of(&cell)).unwrap_or_default();
-                tabs += &lines.join(" ").replace('\t', " ");
-                html += &format!("<{tag}>{inner}</{tag}>");
+                let cell = self.cell_element(Slot { row, column })?;
+                tabs += &dom::lines_of(&cell).join(" ").replace('\t', " ");
+                html += &format!("<{tag}>{}</{tag}>", cell.inner_html());
             }
             html += "</tr>";
         }
-        (tabs, html + "</table>")
+        Some((tabs, html + "</table>"))
     }
 
     /// Pastes `put` over the active one's text, with cells selected; false
@@ -747,28 +756,34 @@ impl Editor {
         Some(page.of_source(&st.text()[span.clone()], Some(&table.file()?.path)))
     }
 
-    /// What is drawn of the caret's table, if it is a file's, and which it
-    /// is: where it starts, and the file's path.
-    pub(super) fn file_drawing(&self) -> Option<(usize, String, Drawing)> {
+    /// What is drawn of the caret's table, if it is a file's.
+    pub(super) fn file_drawing(&self) -> Option<FileDrawing> {
         let st = self.state();
         let head = st.selection().head;
-        let drawing = self.drawings.shown(&self.need_at(head)?)?;
+        let drawing = self.drawings.shown(&self.need_at(head)?)?.clone();
         let (span, table) = table_edit::table_at(&st, head)?;
-        Some((span.start, table.file()?.path.clone(), drawing.clone()))
+        let file = table.file()?;
+        Some(FileDrawing { start: span.start, path: file.path.clone(), named: file.columns.is_some(), drawing })
     }
 
     /// Shows `was`, what [`file_drawing`](Self::file_drawing) gave before a
     /// change to the caret's table, until the table is drawn as it is now.
-    pub(super) fn stand_in(&mut self, was: Option<(usize, String, Drawing)>) {
-        let Some((start, path, drawing)) = was else { return };
+    pub(super) fn stand_in(&mut self, was: Option<FileDrawing>) {
+        let Some(FileDrawing { start, path, named, drawing }) = was else { return };
         let st = self.state();
         let head = st.selection().head;
         let table = table_edit::table_at(&st, head).filter(|(span, _)| span.start == start);
         let Some(file) = table.and_then(|(_, t)| t.file()).filter(|f| f.path == path) else { return };
         let Some(need) = self.need_at(head) else { return };
         // Its cells are selected and copied by where their columns are now.
+        // Those of all the file's that `was` didn't draw are known only from
+        // the last time they were.
         let drawing = match &file.columns {
             Some(columns) => drawing.arranged(&columns.iter().map(|c| c.value.clone()).collect::<Vec<_>>()),
+            None if named => {
+                let Some(columns) = self.drawings.columns(&need) else { return };
+                drawing.arranged(columns)
+            }
             None => drawing,
         };
         self.drawings.stand_in(&need, drawing);
