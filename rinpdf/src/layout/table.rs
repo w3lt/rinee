@@ -655,7 +655,7 @@ impl Layout {
 
     /// `table`'s cells measured in the column, or `None`, noting why, if
     /// no page can hold them. The footnotes `cited` are before it.
-    fn measure(&mut self, table: &Table, mut cited: HashSet<usize>) -> Option<Grid> {
+    fn measure(&mut self, table: &Table, cited: HashSet<usize>) -> Option<Grid> {
         let columns = table.aligns.len();
         // Each cell's row, column, columns, rows and words.
         let mut cells = Vec::new();
@@ -714,16 +714,16 @@ impl Layout {
                 }
                 grid.flows.push(Flow { rows: r..r + down, wide: across > 1, x, align: table.aligns[c], lines });
             }
-            if let Some(note) = self.too_tall(&grid.flows[start..], &mut cited) {
-                self.problem(Problem::NoteTooTall { note });
-                return None;
-            }
             // A row none of whose cells ends in it is still a line high.
             if !grid.flows[start..].iter().any(|f| f.rows.len() == 1) {
                 let lines = lines(Vec::new(), 0.0, self.body);
                 grid.flows.push(Flow { rows: r..r + 1, wide: false, x: (0.0, 0.0), align: Align::Left, lines });
             }
             grid.starts.push(start..grid.flows.len());
+        }
+        if let Some(note) = self.stuck(&grid, cited) {
+            self.problem(Problem::NoteTooTall { note });
+            return None;
         }
         grid.head = PAD + grid.whole(0..grid.headers).0;
         grid.repeats = grid.headers > 0 && grid.head <= self.page_room() / 2.0;
@@ -744,27 +744,37 @@ impl Layout {
         None
     }
 
-    /// The first footnote that no page can hold the start of with the line it
-    /// is set with, of a row's `cells`: the highest that refers to it. Those
-    /// `cited` are set before; the row's then are too.
-    fn too_tall(&self, cells: &[Flow], cited: &mut HashSet<usize>) -> Option<usize> {
-        let mut lines = Vec::new();
-        for cell in cells {
-            let mut depth = 0.0;
-            for line in &cell.lines {
-                if !line.notes.is_empty() {
-                    lines.push((depth, line));
+    /// The footnote that leaves `grid` unfinished, if one does: no page holds
+    /// its start with a line that refers to it, and no other cell goes on to one
+    /// that does. Those `cited` are set before.
+    fn stuck(&self, grid: &Grid, mut cited: HashSet<usize>) -> Option<usize> {
+        // The cells begun, and how many lines of each are set.
+        let mut active: Vec<(usize, usize)> = Vec::new();
+        for (row, starts) in grid.starts.iter().enumerate() {
+            active.extend(starts.clone().map(|flow| (flow, 0)));
+            let mut waits = None;
+            let mut goes_on = true;
+            while goes_on {
+                (waits, goes_on) = (None, false);
+                for (flow, next) in &mut active {
+                    for line in &grid.flows[*flow].lines[*next..] {
+                        let new: Vec<usize> = line.notes.iter().copied().filter(|n| !cited.contains(n)).collect();
+                        if !fits(self.alone(&new, line.height + 2.0 * PAD, 0.0), self.page_room()) {
+                            // The row ends without the cells that go on.
+                            let ends = grid.flows[*flow].rows.end == row + 1;
+                            waits = waits.or(new.first().copied().filter(|_| ends));
+                            break;
+                        }
+                        cited.extend(new);
+                        *next += 1;
+                        goes_on = true;
+                    }
                 }
-                depth += line.height;
             }
-        }
-        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, line) in lines {
-            let new: Vec<usize> = line.notes.iter().copied().filter(|n| !cited.contains(n)).collect();
-            if !fits(self.alone(&new, line.height + 2.0 * PAD, 0.0), self.page_room()) {
-                return new.first().copied();
+            if waits.is_some() {
+                return waits;
             }
-            cited.extend(new);
+            active.retain(|&(flow, _)| grid.flows[flow].rows.end > row + 1);
         }
         None
     }

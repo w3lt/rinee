@@ -999,7 +999,10 @@ fn tall_lines_that_fit_apart_are_no_error() {
     // The line set first has it, in whichever cell that is.
     let low = format!("{} {}[^n]", marked("v", 200).join(" "), tall(30));
     let low = format!("{}\n[^n]: {}\n", table(2, &[low, "b[^n]".into()]), tall(30));
-    for src in [again, caption, heading, close, low] {
+    let beside = |cells: &[String]| format!("{}\n[^n]: {}\n", table(cells.len(), cells), tall(30));
+    let level = beside(&[format!("{}[^n]", tall(30)), "b[^n]".into()]);
+    let under = beside(&[format!("{}[^n]", tall(30)), format!("{}[^n]", marked("v", 200).join(" "))]);
+    for src in [again, caption, heading, close, low, level, under] {
         assert!(export(&src).len() > 1, "{src}");
     }
 }
