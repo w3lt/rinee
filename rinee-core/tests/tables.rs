@@ -957,6 +957,34 @@ fn a_header_with_a_long_footnote_isnt_alone() {
     }
 }
 
+/// A row that no page holds with its footnote, or rows tied by a merged cell,
+/// are on the page where it starts, if one holds them with that.
+#[test]
+fn a_row_with_a_long_footnote_is_whole() {
+    for (lines, count) in (60..130).step_by(7).flat_map(|lines| (20..45).map(move |count| (lines, count))) {
+        let long = |name: &str, count: usize, rows: usize| {
+            let Cell::Own { mut content, .. } = cell(name, count, 1, rows) else { unreachable!() };
+            content.insert(1, Inline::Note(1));
+            Cell::Own { content, columns: 1, rows }
+        };
+        let start = || {
+            let mut rows = vec![vec![cell("h", 1, 1, 1), cell("h", 1, 1, 1)]];
+            rows.extend((0..count).map(|_| vec![cell("s", 1, 1, 1), cell("s", 1, 1, 1)]));
+            rows
+        };
+        let mut rows = start();
+        rows.push(vec![long("r", 12, 1), cell("r", 1, 1, 1)]);
+        let mut tied = start();
+        tied.push(vec![long("r", 1, 12), cell("r", 1, 1, 1)]);
+        tied.extend((0..11).map(|_| vec![Cell::Joined, cell("r", 1, 1, 1)]));
+        for rows in [rows, tied] {
+            let pages = lay_out_with(Vec::new(), vec![note("a", lines)], 1, rows, 0);
+            let on = pages_with(&pages, "r");
+            assert_eq!((on.len(), pages_with(&pages, "a")[0]), (1, on[0]), "{lines} under {count}");
+        }
+    }
+}
+
 /// A line no page holds with a footnote is no error if one before it refers
 /// to that too, nor are two lines of a footnote no page holds together.
 #[test]

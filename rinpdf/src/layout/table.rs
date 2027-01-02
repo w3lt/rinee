@@ -344,13 +344,12 @@ impl Grid {
             }
             None => return Start::No,
         };
-        let (own, notes) = self.own(row);
         let moves = top > 0.0 || row > self.headers && !fits(space.fresh, space.room);
-        let here = space.with(&share.foot, &notes, own, share.depth.max(top + own));
-        let there = own + space.layout.map_or(0.0, |l| l.whole_foot(&notes));
-        // A footnote that went on before is none of the row's.
-        let apart = here.is_none_or(|foot| foot.open && !share.foot.open);
-        if moves && apart && fits(there, space.fresh) { Start::No } else { start }
+        let Some(layout) = space.layout.filter(|_| moves) else { return start };
+        let here = layout
+            .together(self, row..row + 1, &share.foot, space.fresh)
+            .is_some_and(|(height, foot)| fits(share.depth.max(top + height) + layout.room_for(&foot), space.room));
+        if !here && layout.need(self, row..row + 1, space.fresh).is_some() { Start::No } else { start }
     }
 
     /// Takes the lines that fit of the cells begun, `depths` deep so far, to
@@ -499,10 +498,36 @@ impl Layout {
         fits(height + self.room_for(&with), room).then_some(with)
     }
 
-    /// The room all of `notes` take at the foot of a page of their own.
-    fn whole_foot(&self, notes: &[usize]) -> f32 {
-        let new = self.unset(&Foot::default(), notes);
-        if new.is_empty() { 0.0 } else { FOOT_GAP + self.notes_height(&new) }
+    /// How high `rows` are together on a page, and `foot` with what their lines
+    /// must have there of their footnotes, if the next page has `page`; of one
+    /// row, the cells it alone has and the first lines of the others. `None` if
+    /// a footnote that goes on leaves the next no room.
+    fn together(&self, grid: &Grid, rows: Range<usize>, foot: &Foot, page: f32) -> Option<(f32, Foot)> {
+        let one = rows.len() == 1;
+        let height =
+            if one { grid.own(rows.start).0.max(grid.first_lines(rows.start).0) } else { grid.all(rows.clone()).depth };
+        let mut foot = foot.clone();
+        if grid.notes(rows.clone()).is_empty() {
+            return Some((height, foot));
+        }
+        let mut lines = grid.all(rows).lines;
+        lines.retain(|&(flow, line, _)| !one || line == 0 || grid.flows[flow].rows.len() == 1);
+        // As they are set: the highest first, and a row's first ones together.
+        lines.sort_by(|a, b| a.2.total_cmp(&b.2));
+        for lines in lines.chunk_by(|a, b| a.1 == 0 && b.1 == 0 && a.2 == b.2) {
+            let lines = || lines.iter().map(|&(flow, line, _)| &grid.flows[flow].lines[line]);
+            let height = lines().map(|l| l.height + PAD).fold(0.0, f32::max);
+            foot = self.foot_with(&foot, &notes(lines()), height, page)?;
+        }
+        Some((height, foot))
+    }
+
+    /// The room `rows` need to be together on a page of their own, which has
+    /// `page` for them. `None` if it can't hold them so.
+    fn need(&self, grid: &Grid, rows: Range<usize>, page: f32) -> Option<f32> {
+        let (height, foot) = self.together(grid, rows, &Foot::default(), page)?;
+        let need = height + if foot.notes.is_empty() { 0.0 } else { FOOT_GAP + foot.height };
+        fits(need, page).then_some(need)
     }
 
     /// The room lines `height` high need with what they must have of `notes`
@@ -801,14 +826,13 @@ impl Layout {
     /// many pages as they take, from here on. The first have `above`, the
     /// header's footnotes, with theirs.
     fn tied_rows(&mut self, grid: &Grid, rows: Range<usize>, above: &[usize]) {
-        let (whole, notes) = grid.whole(rows.clone());
         let fresh = self.page_room() - if grid.repeats { grid.head } else { 0.0 };
-        let together = whole + self.whole_foot(&notes);
-        let here = self.foot_with(&Foot::default(), &notes, whole, f32::INFINITY);
-        let here = here.is_some_and(|foot| fits(whole + self.room_for(&foot), self.room()));
+        let together = self.need(grid, rows.clone(), fresh);
+        let here = self.together(grid, rows.clone(), &Foot::default(), fresh);
+        let here = here.is_some_and(|(height, foot)| fits(height + self.room_for(&foot), self.room()));
         let mut at = Progress::at(rows.start);
         // The first stay under the header.
-        if !here && fits(together, fresh) && rows.start > grid.headers {
+        if let Some(together) = together.filter(|_| !here && rows.start > grid.headers) {
             self.next_page(grid, &at, fresh, together);
         }
         loop {
@@ -818,15 +842,12 @@ impl Layout {
                 break;
             }
             // Rows that are to begin are whole there if they can be.
-            let need = if at.begun {
-                0.0
-            } else if at.row == rows.start && fits(together, fresh) {
-                together
-            } else {
-                let (own, notes) = grid.own(at.row);
-                own + self.whole_foot(&notes)
+            let need = match together.filter(|_| at.row == rows.start) {
+                _ if at.begun => None,
+                None => self.need(grid, at.row..at.row + 1, fresh),
+                together => together,
             };
-            self.next_page(grid, &at, fresh, if fits(need, fresh) { need } else { 0.0 });
+            self.next_page(grid, &at, fresh, need.unwrap_or(0.0));
         }
     }
 

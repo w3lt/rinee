@@ -634,11 +634,6 @@ impl Layout {
         out
     }
 
-    /// How high all of `notes` are, set apart.
-    fn notes_height(&self, notes: &[usize]) -> f32 {
-        notes.iter().filter_map(|n| self.ready.get(n)).map(height).sum()
-    }
-
     /// The room `notes` need at the foot of a page with a line `line` high
     /// that refers to them: that of those which a page with room for `page`
     /// can hold whole with it, the first ones, and of the start of the next if

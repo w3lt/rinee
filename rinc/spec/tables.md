@@ -203,8 +203,9 @@ Exactly:
 - A row fits a page if it fits under the header repeated there. One that fits
   only without it is broken, and the header stays.
 - A row that doesn't fit the room left is moved to the next page if it fits
-  that; if not, it starts where it is. It starts on a page only if the first
-  line of each of its cells fits.
+  that, if need be with only the start of its last footnote; if not, it starts
+  where it is. It starts on a page only if the first line of each of its cells
+  fits.
 - In a row broken by a page's end, each cell goes on from its next line at the
   top of the next page. A row ends once every cell ending in it is done.
 - A repeated header is left out of a page only when a line due there wouldn't
@@ -216,8 +217,8 @@ Exactly:
 - A footnote is at the foot of the page of the first line that refers to it, a
   caption's or a cell's. It takes its room from the rows. A header repeated
   doesn't repeat its footnotes.
-- A footnote is on one page if that can hold it with the line, and for the
-  first row the header and the caption over it. If not, it starts there and
+- A footnote is on one page if that can hold it with the line and the header
+  over it, and for the first row the caption. If not, it starts there and
   goes on at the foot of the next page, and no row goes under it but those a
   merged cell ties to its own; a header's has the first row under it too. Of
   several that no page holds together, the first that fit one are whole.
