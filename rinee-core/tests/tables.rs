@@ -975,6 +975,13 @@ fn what_is_over_a_long_footnote_isnt_alone() {
         vec![heading(cited("Top")), table(Vec::new())],
         vec![heading(cited("Top")), table(text("Caption"))],
         vec![table(cited("Top"))],
+        vec![Block::Callout {
+            heading: cited("Top"),
+            blocks: vec![Block::Paragraph(text("r000"))],
+            bar: [0; 3],
+            background: Some([240; 3]),
+        }],
+        vec![Block::Definitions(vec![(cited("Top"), vec![vec![Block::Paragraph(text("r000"))]])])],
         vec![Block::Paragraph(content)],
     ];
     for (lines, before) in
@@ -988,10 +995,27 @@ fn what_is_over_a_long_footnote_isnt_alone() {
             let pages = read::pages(&pdf.bytes);
             pages.iter().enumerate().for_each(|(n, p)| inside(p, n + 1));
             let at = format!("case {n}, {lines} after {before}");
-            let (top, under) = if n == 4 { ("r000", "r001") } else { ("Top", "r000") };
+            let (top, under) = if n == 6 { ("r000", "r001") } else { ("Top", "r000") };
             let on = pages_with(&pages, top)[0];
             assert_eq!((pages_with(&pages, under)[0], pages_with(&pages, "a")[0]), (on, on), "{at}");
         }
+    }
+}
+
+/// Nor is a heading over another, or a figure: what is under it goes to the
+/// next page only if it has no room over the start of the footnote.
+#[test]
+fn a_heading_over_a_long_footnote_has_what_fits_under_it() {
+    let heading = |level, content| Block::Heading { level, content };
+    let text = |t: &str| vec![Inline::Text(t.into())];
+    let code = |lines: usize| Block::Code((0..lines).map(|i| format!("r{i:03}\n")).collect());
+    for under in [vec![heading(2, text("Sub")), Block::Paragraph(text("r000"))], vec![code(1)], vec![code(40)]] {
+        let mut blocks = vec![heading(1, vec![Inline::Text("Top".into()), Inline::Note(1)])];
+        blocks.extend(under);
+        let pdf = rinpdf::pdf(&Document { blocks, notes: vec![note("a", 120)], ..Document::default() }).unwrap();
+        let pages = read::pages(&pdf.bytes);
+        assert_eq!([pages_with(&pages, "Top")[0], pages_with(&pages, "a")[0]], [0; 2]);
+        assert_eq!(pages_with(&pages, "r"), [0]);
     }
 }
 

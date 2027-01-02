@@ -570,7 +570,7 @@ impl Layout {
                 self.new_page();
             }
         }
-        self.held = placed.then(Vec::new);
+        self.holds = placed;
         headings.iter().for_each(|b| self.block(b));
         self.table(table, &grid, placed);
     }
@@ -634,18 +634,17 @@ impl Layout {
         self.gap(GAP);
         let together = placed || self.start_page(&table.caption, grid).is_some();
         let apart = !together && !table.caption.is_empty();
-        if together {
-            self.held.get_or_insert_default();
-        }
+        self.holds = together;
         if !table.caption.is_empty() {
             let words = self.caption_words(&table.caption);
             self.lines(&words, self.body, Align::Center);
             self.gap(GAP / 2.0);
         }
+        self.holds = false;
         if apart {
             self.start_page(&[], grid);
         }
-        let held = self.held.take().unwrap_or_default();
+        let held = self.take_held();
         let above = self.header(grid, &held);
         let mut row = grid.headers;
         while row < grid.starts.len() {
