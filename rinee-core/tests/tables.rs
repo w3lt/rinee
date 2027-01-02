@@ -193,25 +193,86 @@ fn a_line_taller_than_a_page_is_an_error_at_its_cell() {
     );
 }
 
-/// A note is set whole at the foot of the page of the line citing it, so
-/// one that can't be there is an error, not text drawn over or lost.
+/// The footnote `n` of a line after `before` others, and `after` others.
+fn noted(note: &str, before: usize, after: usize) -> String {
+    let text = |lines| "Text.\n\n".repeat(lines);
+    format!("{}Cited[^n] here.\n\n{}[^n]: {note}\n", text(before), text(after))
+}
+
+/// A footnote that fits a page with the line citing it isn't broken: the two
+/// go to the next page if they must.
 #[test]
-fn a_note_too_tall_for_its_page_is_an_error_where_it_is_cited() {
-    let export = |note: &str, before: usize| {
-        let src = format!("{}Cited[^n] here.\n\n[^n]: {note}\n", "Text.\n\n".repeat(before));
-        to_pdf(&rinc::analyze(src.as_str())).map(|e| read::pages(&e.pdf)).map_err(|e| (src, e))
-    };
-    let long = |words: usize| marked("n", words).join(" ");
-    let (src, errors) = export(&long(2000), 0).unwrap_err();
-    let [d] = &errors[..] else { panic!("{errors:?}") };
-    assert_eq!(
-        (&src[d.span.clone()], d.message.as_str()),
-        ("[^n]", "this line and its footnotes don't fit on one page")
-    );
-    // One that needs a page nearly to itself has it.
-    let pages = export(&long(500), 20).unwrap();
-    pages.iter().enumerate().for_each(|(n, p)| inside(p, n + 1));
-    once_in_order(&pages, &marked("n", 500));
+fn a_footnote_that_fits_a_page_is_on_one() {
+    let words = marked("n", 500);
+    for before in [0, 20, 40] {
+        let pages = export(&noted(&words.join(" "), before, 3));
+        once_in_order(&pages, &words);
+        let on = pages_with(&pages, "Cited")[0];
+        assert_eq!(on, usize::from(before > 0), "after {before} lines");
+        assert_eq!(counts(&pages, "n")[on], 500, "after {before} lines");
+    }
+}
+
+/// One that doesn't starts under the line citing it and goes on at the foot
+/// of the next pages, the text above it.
+#[test]
+fn a_footnote_taller_than_a_page_goes_on_at_the_foot_of_the_next() {
+    let words = marked("n", 2000);
+    for before in [0, 1, 20, 38, 39, 40, 41, 42, 43, 44] {
+        let pages = export(&noted(&words.join(" "), before, 60));
+        once_in_order(&pages, &words);
+        assert_eq!(counts(&pages, "Text.").iter().sum::<usize>(), before + 60, "after {before} lines");
+        let (on, notes) = (pages_with(&pages, "Cited")[0], pages_with(&pages, "n"));
+        assert_eq!(notes, (on..on + notes.len()).collect::<Vec<_>>(), "after {before} lines");
+        assert!(notes.len() > 2, "{notes:?}");
+        for (n, page) in pages.iter().enumerate() {
+            overlap_nothing(page, &format!("after {before} lines, page {n}"));
+            // The rule is between the text and the footnote.
+            let (note, text): (Vec<_>, Vec<_>) =
+                page.shown.iter().filter(|s| s.y > 40.0).partition(|s| s.text.starts_with('n') || s.text == "1.");
+            let Some(top) = note.iter().map(|s| s.y).reduce(f32::max) else { continue };
+            let [rule] = &page.rules[..] else { panic!("{:?}", page.rules) };
+            assert!(rule.y > top && text.iter().all(|s| s.y > rule.y), "after {before} lines, page {n}");
+            // No line of it is alone.
+            assert!(note.iter().any(|s| s.y < top - 5.0), "after {before} lines, page {n}");
+        }
+        // The text goes on under its last line's page, not on one of its own.
+        let last = notes[notes.len() - 1];
+        assert!(counts(&pages, "Text.")[last] > 0, "after {before} lines");
+    }
+}
+
+/// Footnotes cited together follow one another over the pages they take.
+#[test]
+fn footnotes_follow_one_that_goes_on() {
+    let (a, b) = (marked("a", 1500), marked("b", 200));
+    let pages = export(&format!("One[^a] two[^b]\n\nNext.\n\n[^a]: {}\n\n[^b]: {}\n", a.join(" "), b.join(" ")));
+    once_in_order(&pages, &[a, b].concat());
+    assert_eq!(pages_with(&pages, "Next").len(), 1);
+    pages.iter().for_each(|p| overlap_nothing(p, "two footnotes"));
+}
+
+/// Footnotes only other footnotes refer to are after the text, each once,
+/// though one of them refers to another.
+#[test]
+fn footnotes_of_footnotes_are_there_once() {
+    let pages = export("A[^a].\n\n[^a]: One[^b].\n\n[^b]: Two[^c].\n\n[^c]: Three[^b].\n");
+    once_in_order(&pages, &["Two".into(), "One".into(), "Three".into()]);
+}
+
+/// A line of one is never broken, so one taller than a page is an error.
+#[test]
+fn a_line_of_a_footnote_taller_than_a_page_is_an_error_where_it_is_cited() {
+    let tall = format!("$@mat({})$", (0..90).map(|i| i.to_string()).collect::<Vec<_>>().join("; "));
+    for note in [tall.clone(), format!("{} {tall}", marked("n", 300).join(" "))] {
+        let src = noted(&note, 3, 0);
+        let errors = to_pdf(&rinc::analyze(src.as_str())).unwrap_err();
+        let [d] = &errors[..] else { panic!("{errors:?}") };
+        assert_eq!(
+            (&src[d.span.clone()], d.message.as_str()),
+            ("[^n]", "this line, or one of its footnote, is too tall for a page")
+        );
+    }
 }
 
 /// The first text starting with `t` on `page`.
@@ -762,4 +823,176 @@ fn random_captions_stay_with_their_tables() {
         }
     }
     assert!(together > 40 && apart > 10, "{together} {apart}");
+}
+
+/// A footnote of `lines`.
+fn note(name: &str, lines: usize) -> Vec<Block> {
+    let Cell::Own { content, .. } = cell(name, lines, 1, 1) else { unreachable!() };
+    vec![Block::Paragraph(content)]
+}
+
+/// Of two footnotes no page holds together, the first is on the page of their
+/// line.
+#[test]
+fn the_first_of_two_footnotes_is_whole() {
+    for before in 0..40 {
+        let cited = vec![Inline::Text("Cited".into()), Inline::Note(1), Inline::Note(2)];
+        let mut blocks = vec![Block::Paragraph(vec![Inline::Text("Text.".into())]); before];
+        blocks.push(Block::Paragraph(cited));
+        let notes = vec![note("a", 30), note("b", 30)];
+        let pdf = rinpdf::pdf(&Document { blocks, notes, ..Document::default() }).unwrap();
+        let pages = read::pages(&pdf.bytes);
+        let on = pages_with(&pages, "Cited");
+        assert_eq!((pages_with(&pages, "a"), pages_with(&pages, "b")[0]), (on.clone(), on[0]), "after {before}");
+    }
+}
+
+/// A heading over a footnote that goes on isn't alone, over text or a table;
+/// nor is a caption, or a paragraph's first line.
+#[test]
+fn what_is_over_a_long_footnote_isnt_alone() {
+    let text = |t: &str| vec![Inline::Text(t.into())];
+    let cited = |t: &str| vec![Inline::Text(t.into()), Inline::Note(1)];
+    let heading = |content| Block::Heading { level: 1, content };
+    let table = |caption| {
+        let rows = ["h", "r", "s"].map(|name| vec![cell(name, 1, 1, 1)]).to_vec();
+        Block::Table(Table { id: 0, aligns: vec![Align::Left], headers: 1, rows, caption })
+    };
+    let Cell::Own { mut content, .. } = cell("r", 7, 1, 1) else { unreachable!() };
+    content.insert(1, Inline::Note(1));
+    let cases = [
+        vec![heading(cited("Top")), Block::Paragraph(text("r000"))],
+        vec![heading(cited("Top")), table(Vec::new())],
+        vec![heading(cited("Top")), table(text("Caption"))],
+        vec![table(cited("Top"))],
+        vec![Block::Callout {
+            heading: cited("Top"),
+            blocks: vec![Block::Paragraph(text("r000"))],
+            bar: [0; 3],
+            background: Some([240; 3]),
+        }],
+        vec![Block::Definitions(vec![(cited("Top"), vec![vec![Block::Paragraph(text("r000"))]])])],
+        vec![Block::Paragraph(content)],
+    ];
+    for (lines, before) in (53..58).chain([120]).flat_map(|lines| (0..40).step_by(3).map(move |before| (lines, before)))
+    {
+        // A page can hold one of 53 lines with a line of text, but not a heading.
+        for (n, case) in cases.iter().enumerate().filter(|(n, _)| lines > 53 || *n < 3) {
+            let mut blocks = vec![Block::Paragraph(text("Text.")); before];
+            blocks.extend(case.iter().cloned());
+            let pdf = rinpdf::pdf(&Document { blocks, notes: vec![note("a", lines)], ..Document::default() }).unwrap();
+            assert!(pdf.problems.is_empty(), "{:?}", pdf.problems);
+            let pages = read::pages(&pdf.bytes);
+            pages.iter().enumerate().for_each(|(n, p)| inside(p, n + 1));
+            let at = format!("case {n}, {lines} after {before}");
+            let (top, under) = if n == 6 { ("r000", "r001") } else { ("Top", "r000") };
+            let on = pages_with(&pages, top)[0];
+            assert_eq!((pages_with(&pages, under)[0], pages_with(&pages, "a")[0]), (on, on), "{at}");
+        }
+    }
+}
+
+/// Nor is a heading over another, or a figure: what is under it goes to the
+/// next page only if it has no room over the start of the footnote.
+#[test]
+fn a_heading_over_a_long_footnote_has_what_fits_under_it() {
+    let heading = |level, content| Block::Heading { level, content };
+    let text = |t: &str| vec![Inline::Text(t.into())];
+    let code = |lines: usize| Block::Code((0..lines).map(|i| format!("r{i:03}\n")).collect());
+    for under in [vec![heading(2, text("Sub")), Block::Paragraph(text("r000"))], vec![code(1)], vec![code(40)]] {
+        let mut blocks = vec![heading(1, vec![Inline::Text("Top".into()), Inline::Note(1)])];
+        blocks.extend(under);
+        let pdf = rinpdf::pdf(&Document { blocks, notes: vec![note("a", 120)], ..Document::default() }).unwrap();
+        let pages = read::pages(&pdf.bytes);
+        assert_eq!([pages_with(&pages, "Top")[0], pages_with(&pages, "a")[0]], [0; 2]);
+        assert_eq!(pages_with(&pages, "r"), [0]);
+    }
+}
+
+/// The contents give a heading the page it is on, though its footnote sent it
+/// there.
+#[test]
+fn the_contents_know_where_a_heading_with_a_footnote_is() {
+    for (lines, before) in [2, 120].into_iter().flat_map(|lines| (0..45).map(move |before| (lines, before))) {
+        let mut blocks = vec![Block::Paragraph(vec![Inline::Text("Text.".into())]); before];
+        blocks.push(Block::Heading { level: 1, content: vec![Inline::Text("Top".into()), Inline::Note(1)] });
+        blocks.push(Block::Paragraph(vec![Inline::Text("End".into())]));
+        let (toc, notes) = (Some("Contents".into()), vec![note("a", lines)]);
+        let pdf = rinpdf::pdf(&Document { toc, blocks, notes, ..Document::default() }).unwrap();
+        let pages = read::pages(&pdf.bytes);
+        let entry = at(&pages[0], "Top");
+        let number = pages[0].shown.iter().filter(|s| s.y == entry.y).max_by(|a, b| a.x.0.total_cmp(&b.x.0)).unwrap();
+        let on = pages_with(&pages, "Top")[1];
+        assert_eq!(number.text, (on + 1).to_string(), "{lines} after {before}");
+    }
+}
+
+/// The first is as whole as it would be alone, over a paragraph's other lines
+/// or under a heading.
+#[test]
+fn a_second_footnote_doesnt_break_the_first() {
+    let cited = || vec![Inline::Text("Cited".into()), Inline::Note(1), Inline::Note(2)];
+    let Cell::Own { mut content, .. } = cell("r", 3, 1, 1) else { unreachable!() };
+    content.splice(1..1, [Inline::Note(1), Inline::Note(2)]);
+    let heading = vec![
+        Block::Heading { level: 1, content: cited() },
+        Block::Paragraph(vec![Inline::Text("r000".into())]),
+        Block::Paragraph(vec![Inline::Text("End".into())]),
+    ];
+    for (lines, blocks) in [(53, vec![Block::Paragraph(content)]), (52, heading)] {
+        let notes = vec![note("a", lines), note("b", 30)];
+        let pdf = rinpdf::pdf(&Document { blocks, notes, ..Document::default() }).unwrap();
+        let pages = read::pages(&pdf.bytes);
+        assert_eq!(pages_with(&pages, "a"), [0], "{lines} lines");
+    }
+}
+
+/// A section after one with a long footnote has its own on its page, whatever
+/// is between the two.
+#[test]
+fn a_footnote_held_by_a_heading_doesnt_hold_up_the_next() {
+    let heading =
+        |name: &str, n| Block::Heading { level: 1, content: vec![Inline::Text(name.into()), Inline::Note(n)] };
+    let rows = ["h", "r"].map(|name| vec![cell(name, 1, 1, 1)]).to_vec();
+    let table = Block::Table(Table { id: 0, aligns: vec![Align::Left], headers: 1, rows, caption: Vec::new() });
+    for under in [table, Block::Code("r000\n".into()), Block::Quote(vec![Block::Code("r000\n".into())])] {
+        let blocks =
+            vec![heading("Top", 1), under, heading("Next", 2), Block::Paragraph(vec![Inline::Text("End".into())])];
+        let notes = vec![note("a", 120), note("b", 1)];
+        let pdf = rinpdf::pdf(&Document { blocks, notes, ..Document::default() }).unwrap();
+        let pages = read::pages(&pdf.bytes);
+        assert_eq!([pages_with(&pages, "Top")[0], pages_with(&pages, "r")[0], pages_with(&pages, "a")[0]], [0; 3]);
+        assert_eq!(pages_with(&pages, "Next"), pages_with(&pages, "b"));
+    }
+}
+
+/// Two lines of a footnote that no page holds together are no error.
+#[test]
+fn tall_lines_of_a_footnote_that_fit_apart_are_no_error() {
+    let tall = format!("$@mat({})$", vec!["1"; 38].join("; "));
+    let note = format!("{tall} {} {tall}", marked("w", 18).join(" "));
+    assert!(export(&noted(&note, 0, 0)).len() > 1);
+}
+
+/// Rows on a page with the rest of a caption's footnote are whole if they can
+/// be, tied ones together, and a header is only over some.
+#[test]
+fn rows_past_a_captions_long_footnote_are_whole() {
+    for (lines, count) in (55..110).flat_map(|lines| [(lines, 9), (lines, 15), (lines, 21)]) {
+        let cited = || vec![Inline::Text("Cited".into()), Inline::Note(1)];
+        let header = || vec![cell("h", 1, 1, 1), cell("h", 1, 1, 1)];
+        let (mut rows, mut tied) = (vec![header()], vec![header()]);
+        for name in ["r", "s", "t", "u"] {
+            rows.push(vec![cell(name, count, 1, 1), cell(name, 1, 1, 1)]);
+            tied.push(vec![cell("m", 1, 1, 3), cell(name, count / 3, 1, 1)]);
+            tied.extend(vec![vec![Cell::Joined, cell(name, count / 3, 1, 1)]; 2]);
+        }
+        for (kind, rows) in [("rows", rows), ("tied rows", tied)] {
+            let pages = lay_out_with(cited(), vec![note("a", lines)], 1, rows, 0);
+            let at = format!("{kind} of {count}, a footnote of {lines}");
+            let on: Vec<_> = ["r", "s", "t", "u"].iter().flat_map(|name| pages_with(&pages, name)).collect();
+            assert_eq!(on.len(), 4, "{at}: {on:?}");
+            assert!(pages_with(&pages, "h").iter().all(|page| on.contains(page)), "{at}: a header is alone");
+        }
+    }
 }

@@ -44,8 +44,8 @@ pub enum Problem {
     /// A line of a cell of the table with this `id`, by its row, the header
     /// first, and its column, is taller than a page.
     TooTall { table: usize, row: usize, column: usize, need: f32, room: f32 },
-    /// The line that first refers to this footnote doesn't fit on a page
-    /// with the footnotes it refers to.
+    /// A line of this footnote is taller than a page, or the line that first
+    /// refers to it and its first ones together are.
     NoteTooTall { note: usize },
 }
 

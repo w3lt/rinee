@@ -31,6 +31,9 @@ The add-in was faster on every task[^runs].
 [^runs]: Each task was run five times, and the median kept.
 ```
 
+In the PDF, a footnote is at the foot of the page that refers to it. One too
+long for a page with that line goes on at the foot of the next.
+
 In the editor, away from the caret, the reference reads as its number, as in
 the PDF, and shows the note on hover. A reference with no note is underlined
 in red, since the PDF would drop it. **Insert › Footnote** adds one.

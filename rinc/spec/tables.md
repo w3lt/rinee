@@ -223,7 +223,7 @@ Each is an error, found when exporting, and no file is written:
 |---|---|
 | the columns' floors are wider than the page | the table's opener |
 | a line of a cell, such as a formula, is taller than a page | the cell |
-| a line and the footnotes it refers to are taller than a page | the first reference |
+| a line of a footnote is taller than a page, or its first lines and the one referring to it are | the first reference |
 
 ## Errors
 
