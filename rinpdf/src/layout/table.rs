@@ -570,6 +570,7 @@ impl Layout {
                 self.new_page();
             }
         }
+        self.held = placed.then(Vec::new);
         headings.iter().for_each(|b| self.block(b));
         self.table(table, &grid, placed);
     }
@@ -589,11 +590,10 @@ impl Layout {
             notes.extend(self.new_notes(&caption));
         }
         let over = over + height;
-        // Whole, since nothing goes under a footnote that goes on.
-        let foot = self.foot_with(&Foot::default(), &notes, 0.0, f32::INFINITY)?;
         let starts = grid.starts_of_it();
-        let foots = starts.iter().take(count).map(|(start, notes)| {
-            let foot = self.foot_with(&foot, notes, over + start + foot.height, self.page_room())?;
+        let foots = starts.iter().take(count).map(|(start, own)| {
+            let notes = [&notes[..], own].concat();
+            let foot = self.foot_with(&Foot::default(), &notes, over + start, self.page_room())?;
             // On a page of their own, they have the space above them.
             let space = if foot.notes.is_empty() { 0.0 } else { FOOT_GAP };
             fits(over + start + space + foot.height, self.page_room()).then_some(foot)
@@ -632,7 +632,11 @@ impl Layout {
     /// A caption no page holds with the start is set as text is.
     fn table(&mut self, table: &Table, grid: &Grid, placed: bool) {
         self.gap(GAP);
-        let apart = !placed && self.start_page(&table.caption, grid).is_none() && !table.caption.is_empty();
+        let together = placed || self.start_page(&table.caption, grid).is_some();
+        let apart = !together && !table.caption.is_empty();
+        if together {
+            self.held.get_or_insert_default();
+        }
         if !table.caption.is_empty() {
             let words = self.caption_words(&table.caption);
             self.lines(&words, self.body, Align::Center);
@@ -641,14 +645,15 @@ impl Layout {
         if apart {
             self.start_page(&[], grid);
         }
-        let above = self.header(grid);
+        let held = self.held.take().unwrap_or_default();
+        let above = self.header(grid, &held);
         let mut row = grid.headers;
         while row < grid.starts.len() {
             let tied = grid.tied(row);
             row = tied.end;
             self.tied_rows(grid, tied, &above);
         }
-        self.set_notes(&self.unset(&Foot::default(), &above));
+        self.set_notes(&self.unset(&Foot::default(), &above), 0.0);
         self.rule(self.left, self.right, self.y, 0.8);
         self.gap(GAP);
     }
@@ -780,11 +785,11 @@ impl Layout {
     }
 
     /// Sets the rule above the table and its header, over as many pages as it
-    /// takes. Returns the header's footnotes that are to go at the page's foot
-    /// with the first row's: one that goes on leaves no room for the row under
-    /// it.
-    fn header(&mut self, grid: &Grid) -> Vec<usize> {
-        let own = self.unset(&Foot::default(), &grid.notes(0..grid.headers));
+    /// takes. Returns its footnotes and those `held`, of what is over it, that
+    /// are to go at the page's foot with the first row's: one that goes on
+    /// leaves no room for the row under it.
+    fn header(&mut self, grid: &Grid, held: &[usize]) -> Vec<usize> {
+        let own = self.unset(&Foot::default(), &[held, &grid.notes(0..grid.headers)].concat());
         let (first, notes) = grid.first_lines(grid.headers);
         let here = |notes: &[usize], height| self.foot_here(&Foot::default(), notes, height, self.room()).is_some();
         if here(&[&own[..], &notes].concat(), grid.head + first) {
@@ -793,9 +798,10 @@ impl Layout {
         }
         if grid.headers > 0 && here(&own, grid.head) {
             self.whole_header(grid);
-            self.set_notes(&own);
+            self.set_notes(&own, 0.0);
             return Vec::new();
         }
+        self.set_notes(&self.unset(&Foot::default(), held), 0.0);
         let (first, notes) = grid.first_lines(0);
         while self.started() && self.foot_here(&Foot::default(), &notes, PAD + first, self.room()).is_none() {
             self.new_page();
@@ -886,7 +892,7 @@ impl Layout {
             return;
         }
         let top = self.take(share.depth);
-        self.set_notes(&share.foot.notes);
+        self.set_notes(&share.foot.notes, 0.0);
         for &(flow, line, depth) in &share.lines {
             let Flow { x: (left, right), align, lines, .. } = &grid.flows[flow];
             let Line { words, height, below, .. } = &lines[line];

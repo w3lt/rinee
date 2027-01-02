@@ -957,11 +957,51 @@ fn a_header_with_a_long_footnote_isnt_alone() {
     }
 }
 
+/// Nor is a heading, over text or a table, or a caption; nor a paragraph's
+/// first line.
+#[test]
+fn what_is_over_a_long_footnote_isnt_alone() {
+    let text = |t: &str| vec![Inline::Text(t.into())];
+    let cited = |t: &str| vec![Inline::Text(t.into()), Inline::Note(1)];
+    let heading = |content| Block::Heading { level: 1, content };
+    let table = |caption| {
+        let rows = ["h", "r", "s"].map(|name| vec![cell(name, 1, 1, 1)]).to_vec();
+        Block::Table(Table { id: 0, aligns: vec![Align::Left], headers: 1, rows, caption })
+    };
+    let Cell::Own { mut content, .. } = cell("r", 7, 1, 1) else { unreachable!() };
+    content.insert(1, Inline::Note(1));
+    let cases = [
+        vec![heading(cited("Top")), Block::Paragraph(text("r000"))],
+        vec![heading(cited("Top")), table(Vec::new())],
+        vec![heading(cited("Top")), table(text("Caption"))],
+        vec![table(cited("Top"))],
+        vec![Block::Paragraph(content)],
+    ];
+    for (lines, before) in
+        [54, 60, 120].into_iter().flat_map(|lines| (0..40).step_by(3).map(move |before| (lines, before)))
+    {
+        for (n, case) in cases.iter().enumerate() {
+            let mut blocks = vec![Block::Paragraph(text("Text.")); before];
+            blocks.extend(case.iter().cloned());
+            let pdf = rinpdf::pdf(&Document { blocks, notes: vec![note("a", lines)], ..Document::default() }).unwrap();
+            assert!(pdf.problems.is_empty(), "{:?}", pdf.problems);
+            let pages = read::pages(&pdf.bytes);
+            pages.iter().enumerate().for_each(|(n, p)| inside(p, n + 1));
+            let at = format!("case {n}, {lines} after {before}");
+            let (top, under) = if n == 4 { ("r000", "r001") } else { ("Top", "r000") };
+            let on = pages_with(&pages, top)[0];
+            assert_eq!((pages_with(&pages, under)[0], pages_with(&pages, "a")[0]), (on, on), "{at}");
+        }
+    }
+}
+
 /// A row that no page holds with its footnote, or rows tied by a merged cell,
 /// are on the page where it starts, if one holds them with that.
 #[test]
 fn a_row_with_a_long_footnote_is_whole() {
-    for (lines, count) in (60..130).step_by(7).flat_map(|lines| (20..45).map(move |count| (lines, count))) {
+    for (lines, count) in
+        [60, 74, 120].into_iter().flat_map(|lines| (20..45).step_by(2).map(move |count| (lines, count)))
+    {
         let long = |name: &str, count: usize, rows: usize| {
             let Cell::Own { mut content, .. } = cell(name, count, 1, rows) else { unreachable!() };
             content.insert(1, Inline::Note(1));

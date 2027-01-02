@@ -427,6 +427,11 @@ struct Layout {
     /// Room the next line set takes above it, kept with it on its page: a
     /// tinted callout's room above its heading.
     lead: f32,
+    /// The room to keep under the text set now, for what stays with it.
+    under: f32,
+    /// The footnotes of the text set now, if they are to go at the page's foot
+    /// with those of the table under it.
+    held: Option<Vec<usize>>,
     /// The faces text is set in.
     fonts: Fonts,
     /// The glyphs drawn so far, for the fonts to embed.
@@ -476,6 +481,8 @@ impl Layout {
             marker: None,
             tight: false,
             lead: 0.0,
+            under: 0.0,
+            held: None,
             fonts: Fonts::default(),
             used: Used::default(),
             marks: Vec::new(),
@@ -505,7 +512,7 @@ impl Layout {
         self.draw_foot();
         self.pages.push(std::mem::take(&mut self.page));
         self.y = self.top();
-        self.hold_foot();
+        self.hold_foot(0.0);
     }
 
     /// Whether anything is on the page, footnotes included.
@@ -519,14 +526,20 @@ impl Layout {
     }
 
     /// Keeps room for the page's footnotes. If some of them must go on on the
-    /// next page, no more text goes on this one.
-    fn hold_foot(&mut self) {
+    /// next page, no more text goes on this one than `keep` has room for.
+    fn hold_foot(&mut self, keep: f32) {
         let room = self.y - MARGIN_Y - FOOT_GAP;
         self.bottom = match height(&self.foot) {
             _ if self.foot.is_empty() => MARGIN_Y,
             height if fits(height, room) => MARGIN_Y + FOOT_GAP + height,
+            _ if keep > 0.0 => self.y - keep - SLACK,
             _ => self.y,
         };
+    }
+
+    /// Whether some of the page's footnotes go on on the next.
+    fn goes_on(&self) -> bool {
+        !self.foot.is_empty() && !fits(height(&self.foot), self.bottom - MARGIN_Y - FOOT_GAP)
     }
 
     /// Draws the footnotes there is room for at the page's foot, under a
@@ -659,11 +672,12 @@ impl Layout {
     }
 
     /// Sets `notes` at this page's foot, and on at the next ones' if they
-    /// have no room there, under what is on the page now.
-    fn set_notes(&mut self, notes: &[usize]) {
+    /// have no room there, under what is on the page now and `keep` more.
+    fn set_notes(&mut self, notes: &[usize], keep: f32) {
         if notes.is_empty() {
             return;
         }
+        let goes_on = self.goes_on();
         for n in notes {
             self.placed.insert(*n);
             let lines = self.ready.remove(n).unwrap_or_default();
@@ -672,7 +686,9 @@ impl Layout {
             }
             self.foot.extend(lines);
         }
-        self.hold_foot();
+        if !goes_on {
+            self.hold_foot(keep);
+        }
     }
 
     /// Notes `problem`, once.
@@ -820,7 +836,9 @@ impl Layout {
                 self.make_room(size * LEADING + 3.0 * self.body * LEADING);
                 let (page, y) = (self.pages.len(), self.y);
                 self.marks.push(Mark { level: *level, title: plain(content), page, y });
+                self.under = size * 0.4 + 3.0 * self.body * LEADING;
                 self.paragraph(content, &Style::new(Font::Bold, size), Align::Left);
+                self.under = 0.0;
                 self.gap(size * 0.4);
             }
             Block::Figure { path, image, width, height, caption } => {
@@ -1175,19 +1193,16 @@ impl Layout {
                     apart.tied.push(apart.lines.len());
                 }
             }
-            // The line's footnotes go at the foot of its page.
-            let notes = self.new_notes(line);
-            let (foot, _) = self.notes_room(&notes, h, self.page_room());
-            while self.y - h - self.foot_room(foot) < self.bottom && self.started() {
-                self.new_page();
-            }
-            if let Some(note) = notes.first()
-                && !fits(h + self.foot_room(foot), self.y - self.bottom)
-            {
-                self.problem(crate::Problem::NoteTooTall { note: *note });
-            }
+            let rest = if self.under > 0.0 {
+                heights[i + 1..].iter().map(|h| h.0).sum::<f32>() + self.under
+            } else if together {
+                heights[i + 1].0
+            } else {
+                0.0
+            };
+            let (notes, keep) = self.place(line, h, rest);
             let top = self.take(h);
-            self.set_notes(&notes);
+            self.set_notes(&notes, keep);
             baseline = top - h + below;
             self.draw_marker(baseline);
             let w = line_width(line);
@@ -1199,6 +1214,39 @@ impl Layout {
             self.draw_stretched(line, x, baseline, stretch);
         }
         baseline
+    }
+
+    /// Starts a page if this one has no room for `line`, `h` high, and what it
+    /// must have of its footnotes. Returns those, which go at the page's foot,
+    /// and the room to keep under the line if they go on: for the `rest` that
+    /// stays with it, if a page has that too.
+    fn place(&mut self, line: &[Word], h: f32, rest: f32) -> (Vec<usize>, f32) {
+        let mut notes = self.new_notes(line);
+        if let Some(held) = &mut self.held {
+            held.append(&mut notes);
+        }
+        let page = self.page_room();
+        let (mut foot, goes_on) = self.notes_room(&notes, h, page);
+        let mut keep = 0.0;
+        if goes_on {
+            let (with, _) = self.notes_room(&notes, h + rest, page);
+            if fits(h + rest + FOOT_GAP + with, page) {
+                (foot, keep) = (with, rest);
+            }
+        }
+        // Under a line whose footnote goes on, those of the rest follow it.
+        if self.goes_on() && self.y - h >= self.bottom {
+            return (notes, keep);
+        }
+        while self.y - h - keep - self.foot_room(foot) < self.bottom && self.started() {
+            self.new_page();
+        }
+        if let Some(&note) = notes.first()
+            && !fits(h + self.foot_room(foot), self.y - self.bottom)
+        {
+            self.problem(crate::Problem::NoteTooTall { note });
+        }
+        (notes, keep)
     }
 
     /// `math` displayed: centered on lines of its own, its number at the
