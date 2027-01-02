@@ -391,9 +391,12 @@ fn a_layout_no_page_can_hold_leaves_the_pdf_already_there() {
     let dir = temp_dir("pdf-layout");
     let out = dir.join("out.pdf").to_string_lossy().into_owned();
     std::fs::write(&out, b"what was there").unwrap();
-    let note = format!("Cited[^n].\n\n[^n]: {}\n", "word ".repeat(3_000));
+    let note = format!("Cited[^n].\n\n[^n]: $@mat({})$\n", ["1"; 90].join("; "));
     let refused = call_bytes(&w, "export_pdf", export_request(&note, None, Target::File(out.clone()))).unwrap_err();
-    assert!(refused.to_string().contains("Line 1: this line and its footnotes don't fit on one page"), "{refused}");
+    assert!(
+        refused.to_string().contains("Line 1: this line, or one of its footnote, is too tall for a page"),
+        "{refused}"
+    );
     assert_eq!(std::fs::read(&out).unwrap(), b"what was there");
     std::fs::remove_dir_all(dir).ok();
 }

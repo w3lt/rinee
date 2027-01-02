@@ -134,8 +134,8 @@ fn problem(analysis: &Analysis, problem: &rinpdf::Problem) -> Diagnostic {
                     place = Some(i.span.clone());
                 }
             });
-            Diagnostic::error(place.unwrap_or(0..0), "this line and its footnotes don't fit on one page")
-                .help("shorten the footnote, or move some of it into the text")
+            Diagnostic::error(place.unwrap_or(0..0), "this line, or one of its footnote, is too tall for a page")
+                .help("a formula is one line: split it over several")
         }
     }
 }
