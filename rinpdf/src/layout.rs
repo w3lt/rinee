@@ -654,22 +654,23 @@ impl Layout {
         out
     }
 
-    /// The room `notes` need at the foot of a page with a line `line` high
-    /// that refers to them: that of those which a page with room for `page`
-    /// can hold whole with it, the first ones, and of the start of the next if
-    /// it can or if that is the first. And whether any are left, to go on on
-    /// the next pages.
-    fn notes_room(&self, notes: &[usize], line: f32, page: f32) -> (f32, bool) {
+    /// The room `notes` need at the foot of a page with what is `over` high and
+    /// must be there: that of those which a page with room for `page` can hold
+    /// whole with it, the first ones, and of the start of the next if it can or
+    /// if that is the first. And how many are whole, and how many start; the
+    /// rest go on on the next pages.
+    fn notes_room(&self, notes: &[usize], over: f32, page: f32) -> (f32, usize, usize) {
         let mut whole = 0.0;
         for (i, lines) in notes.iter().filter_map(|n| self.ready.get(n)).enumerate() {
             let with = |lines| whole + height(lines);
-            if !fits(line + FOOT_GAP + with(&lines[..]), page) {
+            if !fits(over + FOOT_GAP + with(&lines[..]), page) {
                 let start = with(&lines[..first_tied(lines).min(lines.len())]);
-                return (if i == 0 || fits(line + FOOT_GAP + start, page) { start } else { whole }, true);
+                let starts = i == 0 || fits(over + FOOT_GAP + start, page);
+                return if starts { (start, i, i + 1) } else { (whole, i, i) };
             }
             whole = with(lines);
         }
-        (whole, false)
+        (whole, notes.len(), notes.len())
     }
 
     /// The room more footnotes, `height` high, take at this page's foot:
@@ -1264,10 +1265,11 @@ impl Layout {
         loop {
             let mut notes = self.held.clone();
             notes.extend(own.iter().filter(|n| !self.held.contains(n)));
-            let (mut foot, goes_on) = self.notes_room(&notes, h, page);
+            let (mut foot, whole, _) = self.notes_room(&notes, h, page);
+            let goes_on = whole < notes.len();
             let mut keep = 0.0;
             if goes_on {
-                let (with, _) = self.notes_room(&notes, h + rest, page);
+                let (with, ..) = self.notes_room(&notes, h + rest, page);
                 if fits(h + rest + FOOT_GAP + with, page) {
                     (foot, keep) = (with, rest);
                 }

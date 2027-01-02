@@ -217,12 +217,13 @@ Exactly:
 - A footnote is at the foot of the page of the first line that refers to it, a
   caption's or a cell's. It takes its room from the rows. A header repeated
   doesn't repeat its footnotes.
-- A footnote is on one page if that can hold it with the line and the header
-  over it, and for the first row the caption. If not, it starts there and
-  goes on at the foot of the next page, and no row goes under it but those a
-  merged cell ties to its own. One of a heading over the table, the caption or
-  the header has the first row under it too. Of several that no page holds
-  together, the first that fit one are whole.
+- A footnote is on one page if that can hold it with the row, or the rows a
+  merged cell ties to it, the header over that, and for the first row the
+  caption; or with the line, if no page holds the row. If not, it starts there
+  and goes on at the foot of the next page, and no row goes under it but those
+  tied to its own. One of a heading over the table, the caption or the header
+  has the first row under it too. Of several that no page holds together, the
+  first that fit one are whole.
 
 ### Layouts that can't be made
 

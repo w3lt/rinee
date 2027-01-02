@@ -1024,7 +1024,7 @@ fn a_heading_over_a_long_footnote_has_what_fits_under_it() {
 #[test]
 fn a_row_with_a_long_footnote_is_whole() {
     for (lines, count) in
-        [60, 74, 120].into_iter().flat_map(|lines| (20..45).step_by(2).map(move |count| (lines, count)))
+        [40, 44, 48, 52, 60, 120].into_iter().flat_map(|lines| (0..45).step_by(3).map(move |count| (lines, count)))
     {
         let long = |name: &str, count: usize, rows: usize| {
             let Cell::Own { mut content, .. } = cell(name, count, 1, rows) else { unreachable!() };
@@ -1046,6 +1046,18 @@ fn a_row_with_a_long_footnote_is_whole() {
             let on = pages_with(&pages, "r");
             assert_eq!((on.len(), pages_with(&pages, "a")[0]), (1, on[0]), "{lines} under {count}");
         }
+    }
+}
+
+/// But a caption's footnote isn't broken for that, nor the table moved.
+#[test]
+fn a_captions_footnote_is_whole_over_a_tall_row() {
+    // Too tall for a page with all of these.
+    for count in 40..48 {
+        let caption = vec![Inline::Text("Cited".into()), Inline::Note(1)];
+        let rows = vec![vec![cell("h", 1, 1, 1)], vec![cell("r", count, 1, 1)]];
+        let pages = lay_out_with(caption, vec![note("a", 3)], 1, rows, 10);
+        assert_eq!((pages_with(&pages, "Cited"), pages_with(&pages, "a")), (vec![0], vec![0]), "{count} lines");
     }
 }
 
