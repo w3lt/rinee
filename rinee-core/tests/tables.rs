@@ -984,10 +984,10 @@ fn what_is_over_a_long_footnote_isnt_alone() {
         vec![Block::Definitions(vec![(cited("Top"), vec![vec![Block::Paragraph(text("r000"))]])])],
         vec![Block::Paragraph(content)],
     ];
-    for (lines, before) in
-        [54, 60, 120].into_iter().flat_map(|lines| (0..40).step_by(3).map(move |before| (lines, before)))
+    for (lines, before) in (53..58).chain([120]).flat_map(|lines| (0..40).step_by(3).map(move |before| (lines, before)))
     {
-        for (n, case) in cases.iter().enumerate() {
+        // A page can hold one of 53 lines with a line of text, but not a heading.
+        for (n, case) in cases.iter().enumerate().filter(|(n, _)| lines > 53 || *n < 3) {
             let mut blocks = vec![Block::Paragraph(text("Text.")); before];
             blocks.extend(case.iter().cloned());
             let pdf = rinpdf::pdf(&Document { blocks, notes: vec![note("a", lines)], ..Document::default() }).unwrap();

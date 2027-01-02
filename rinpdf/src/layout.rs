@@ -1261,8 +1261,11 @@ impl Layout {
             self.held.extend(own);
             return (Vec::new(), 0.0);
         }
-        let page = self.page_room();
         loop {
+            let bottom = self.bottom - self.reserve;
+            // Those held stay on this page, under what is on it.
+            let space = if self.foot.is_empty() { 0.0 } else { FOOT_GAP };
+            let page = if self.held.is_empty() { self.page_room() } else { self.y - bottom + space };
             let mut notes = self.held.clone();
             notes.extend(own.iter().filter(|n| !self.held.contains(n)));
             let (mut foot, whole, _) = self.notes_room(&notes, h, page);
@@ -1274,7 +1277,6 @@ impl Layout {
                     (foot, keep) = (with, rest);
                 }
             }
-            let bottom = self.bottom - self.reserve;
             // Under a line whose footnote goes on, those of the rest follow it.
             let follows = self.goes_on() && self.y - h >= bottom;
             if !follows && self.y - h - keep - self.foot_room(foot) < bottom && self.started() {
