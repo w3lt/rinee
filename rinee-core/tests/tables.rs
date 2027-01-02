@@ -968,7 +968,10 @@ fn tall_lines_that_fit_apart_are_no_error() {
     let caption = again.replace("@table()", "@table(caption=@format(Cap[^n]))").replace("a[^n]", "a");
     let heading = format!("# Title[^n]\n\n{}", again.replace("a[^n]", "a"));
     let close = format!("{}\n[^n]: {} {words} {}\n", table(1, &["a[^n]".into()]), tall(38), tall(38));
-    for src in [again, caption, heading, close] {
+    // The line set first has it, in whichever cell that is.
+    let low = format!("{} {}[^n]", marked("v", 200).join(" "), tall(30));
+    let low = format!("{}\n[^n]: {}\n", table(2, &[low, "b[^n]".into()]), tall(30));
+    for src in [again, caption, heading, close, low] {
         assert!(export(&src).len() > 1, "{src}");
     }
 }

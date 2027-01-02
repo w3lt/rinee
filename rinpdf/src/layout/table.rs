@@ -1,5 +1,6 @@
 //! Tables: their columns, and their rows on the page.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use super::{
@@ -530,7 +531,7 @@ impl Layout {
         let (height, words) = self.headings_height(headings);
         let notes = self.new_notes(&words);
         let caption = self.caption_words(&table.caption);
-        let above = [&notes[..], &self.new_notes(&caption)].concat();
+        let above = notes.iter().copied().chain(self.new_notes(&caption)).collect();
         let Some(grid) = self.measure(table, above) else { return self.blocks(headings) };
         let mut placed = false;
         if let Some(above) = headings.iter().find_map(|b| self.space_over(b)) {
@@ -629,7 +630,7 @@ impl Layout {
 
     /// `table`'s cells measured in the column, or `None`, noting why, if
     /// no page can hold them. The footnotes `cited` are before it.
-    fn measure(&mut self, table: &Table, mut cited: Vec<usize>) -> Option<Grid> {
+    fn measure(&mut self, table: &Table, mut cited: HashSet<usize>) -> Option<Grid> {
         let columns = table.aligns.len();
         // Each cell's row, column, columns, rows and words.
         let mut cells = Vec::new();
@@ -682,11 +683,15 @@ impl Layout {
                 let x = (lefts[c], lefts[c + across] - 2.0 * PAD);
                 let width = x.1 - x.0;
                 let mut lines = lines(broken(&self.fonts, words, width), width, self.body);
-                if let Some(problem) = self.cell_notes(&mut lines, (table.id, r, c), &mut cited) {
+                if let Some(problem) = self.cell_notes(&mut lines, (table.id, r, c)) {
                     self.problem(problem);
                     return None;
                 }
                 grid.flows.push(Flow { rows: r..r + down, wide: across > 1, x, align: table.aligns[c], lines });
+            }
+            if let Some(note) = self.too_tall(&grid.flows[start..], &mut cited) {
+                self.problem(Problem::NoteTooTall { note });
+                return None;
             }
             // A row none of whose cells ends in it is still a line high.
             if !grid.flows[start..].iter().any(|f| f.rows.len() == 1) {
@@ -701,14 +706,8 @@ impl Layout {
     }
 
     /// Notes the footnotes that `lines` refer to, of a cell by its table, row
-    /// and column; or why no page can hold one of them. Those `cited` before
-    /// need no room with these; the rest are then cited too.
-    fn cell_notes(
-        &mut self,
-        lines: &mut [Line],
-        (table, row, column): (usize, usize, usize),
-        cited: &mut Vec<usize>,
-    ) -> Option<Problem> {
+    /// and column; or why no page can hold one of them.
+    fn cell_notes(&mut self, lines: &mut [Line], (table, row, column): (usize, usize, usize)) -> Option<Problem> {
         // It is set with the space under it, and at first the rule above.
         let (need, room) = (lines.iter().map(|l| l.height).fold(0.0, f32::max) + 2.0 * PAD, self.page_room());
         if !fits(need, room) {
@@ -716,9 +715,29 @@ impl Layout {
         }
         for line in lines {
             line.notes = self.new_notes(&line.words);
+        }
+        None
+    }
+
+    /// The first footnote that no page can hold the start of with the line it
+    /// is set with, of a row's `cells`: the highest that refers to it. Those
+    /// `cited` are set before; the row's then are too.
+    fn too_tall(&self, cells: &[Flow], cited: &mut HashSet<usize>) -> Option<usize> {
+        let mut lines = Vec::new();
+        for cell in cells {
+            let mut depth = 0.0;
+            for line in &cell.lines {
+                if !line.notes.is_empty() {
+                    lines.push((depth, line));
+                }
+                depth += line.height;
+            }
+        }
+        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, line) in lines {
             let new: Vec<usize> = line.notes.iter().copied().filter(|n| !cited.contains(n)).collect();
-            if !fits(self.alone(&new, line.height + 2.0 * PAD, 0.0), room) {
-                return new.first().map(|&note| Problem::NoteTooTall { note });
+            if !fits(self.alone(&new, line.height + 2.0 * PAD, 0.0), self.page_room()) {
+                return new.first().copied();
             }
             cited.extend(new);
         }
