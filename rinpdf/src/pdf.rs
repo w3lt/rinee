@@ -1,5 +1,6 @@
 //! Writes laid-out pages as a PDF file.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 /// A page: its content stream and the links on it.
@@ -9,6 +10,8 @@ pub struct Page {
     /// numbers, so it stays ASCII.
     pub content: String,
     pub links: Vec<Link>,
+    /// The opacities its content sets, `n` in 255 as `/A{n} gs`.
+    pub opacities: BTreeSet<u8>,
 }
 
 /// A rectangle on a page that opens a web address or goes to a place in
@@ -172,8 +175,9 @@ pub fn write(
     for (page, &id) in pages.iter().zip(&ids) {
         let links: Vec<usize> = (id + 2..id + 2 + page.links.len()).collect();
         let annots: Vec<String> = links.iter().map(|l| format!("{l} 0 R")).collect();
+        let (group, states) = transparency(&page.opacities);
         let body = format!(
-            "<< /Type /Page /Parent {PAGES} 0 R /MediaBox [0 0 {} {}] /Resources << /Font <<{resources} >> \
+            "<< /Type /Page /Parent {PAGES} 0 R /MediaBox [0 0 {} {}]{group} /Resources << /Font <<{resources}{states} >> \
              /Contents {} 0 R /Annots [{}] >>",
             num(width),
             num(height),
@@ -200,6 +204,22 @@ pub fn write(
         w.outline(outline, marks, &ids);
     }
     w.finish()
+}
+
+/// The entries a page that sets `opacities` needs: its own, naming the colors
+/// it blends in, and its resources', the graphics states that set them. A
+/// page that sets none needs neither.
+fn transparency(opacities: &BTreeSet<u8>) -> (&'static str, String) {
+    if opacities.is_empty() {
+        return ("", String::new());
+    }
+    let mut states = String::from(" /ExtGState <<");
+    for &n in opacities {
+        let opacity = num(f32::from(n) / 255.0);
+        let _ = write!(states, " /A{n} << /ca {opacity} /CA {opacity} >>");
+    }
+    states.push_str(" >>");
+    (" /Group << /S /Transparency /CS /DeviceRGB >>", states)
 }
 
 struct Writer {
@@ -471,6 +491,17 @@ mod tests {
     }
 
     #[test]
+    fn a_page_has_the_graphics_states_of_its_opacities() {
+        let faded = Page { opacities: [128, 51].into(), ..Page::default() };
+        let pdf = write(&[faded, Page::default()], &[], &[], &[], (595.0, 842.0), &Info::default());
+        let text = String::from_utf8_lossy(&pdf);
+        let pages: Vec<&str> = text.split("/Type /Page ").skip(1).map(|p| p.split("endobj").next().unwrap()).collect();
+        assert!(pages[0].contains("/ExtGState << /A51 << /ca 0.2 /CA 0.2 >> /A128 << /ca 0.5 /CA 0.5 >> >> >>"));
+        assert!(pages[0].contains("/Group << /S /Transparency /CS /DeviceRGB >>"));
+        assert!(!pages[1].contains("/ExtGState") && !pages[1].contains("/Group"), "{}", pages[1]);
+    }
+
+    #[test]
     fn writes_a_cff_font_as_cid_font_type_0() {
         let font = FontFile {
             resource: "F6",
@@ -526,6 +557,7 @@ mod tests {
                 Link { rect: [0.0, 0.0, 10.0, 10.0], target: Target::Url("https://example.com".into()) },
                 Link { rect: [0.0, 0.0, 10.0, 10.0], target: Target::Place { page: 1, y: 500.0 } },
             ],
+            ..Page::default()
         };
         let font = FontFile {
             resource: "F1",
