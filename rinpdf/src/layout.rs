@@ -672,7 +672,7 @@ impl Layout {
             while !rest.is_empty() {
                 let (first, after) = rest.split_at(first_tied(rest).min(rest.len()));
                 if !fits(height(first), most) {
-                    self.note_too_tall(*n);
+                    self.problem(crate::Problem::NoteTooTall { note: *n });
                 }
                 rest = after;
             }
@@ -681,8 +681,8 @@ impl Layout {
         self.hold_foot();
     }
 
-    fn note_too_tall(&mut self, note: usize) {
-        let problem = crate::Problem::NoteTooTall { note };
+    /// Notes `problem`, once.
+    fn problem(&mut self, problem: crate::Problem) {
         if !self.problems.contains(&problem) {
             self.problems.push(problem);
         }
@@ -1190,7 +1190,7 @@ impl Layout {
             if let Some(note) = notes.first()
                 && !fits(h + self.foot_room(foot), self.y - self.bottom)
             {
-                self.note_too_tall(*note);
+                self.problem(crate::Problem::NoteTooTall { note: *note });
             }
             let top = self.take(h);
             self.set_notes(&notes);

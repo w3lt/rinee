@@ -234,6 +234,35 @@ struct Foot {
     open: bool,
 }
 
+/// What a page has for rows.
+struct Space<'a> {
+    room: f32,
+    /// What the next page will have.
+    fresh: f32,
+    /// What sets the rows' footnotes at the page's foot, if they go there.
+    layout: Option<&'a Layout>,
+}
+
+impl Space<'_> {
+    /// The foot with `notes` too, of lines `height` high, if `depth` of the
+    /// rows fits over it.
+    fn with(&self, foot: &Foot, notes: &[usize], height: f32, depth: f32) -> Option<Foot> {
+        let Some(layout) = self.layout else { return fits(depth, self.room).then(Foot::default) };
+        let foot = layout.foot_with(foot, notes, height, self.fresh)?;
+        fits(depth + layout.room_for(&foot), self.room).then_some(foot)
+    }
+}
+
+/// How a row begins on a page.
+enum Start {
+    /// It doesn't.
+    No,
+    /// Each of its cells where it can.
+    Apart,
+    /// The first line of each side by side: the foot and the depth with them.
+    Together(Foot, f32),
+}
+
 impl Grid {
     /// The cells starting in `row`.
     fn starting(&self, row: usize) -> &[Flow] {
@@ -258,7 +287,9 @@ impl Grid {
     /// How high `rows` are with all the room they need, but for their
     /// footnotes; and those.
     fn whole(&self, rows: Range<usize>) -> (f32, Vec<usize>) {
-        let depth = self.fill(&mut Progress::at(rows.start), rows.end, f32::INFINITY, 0.0, None).depth;
+        let depth = self
+            .fill(&mut Progress::at(rows.start), rows.end, &Space { room: f32::INFINITY, fresh: 0.0, layout: None })
+            .depth;
         (depth, notes(rows.flat_map(|row| self.starting(row)).flat_map(|f| &f.lines)))
     }
 
@@ -278,83 +309,95 @@ impl Grid {
         [under(rows), under(own), under(first), under(Default::default()), (PAD + start.0, start.1)]
     }
 
-    /// Takes from `at` on what fits in `room` of the rows before `end`, the
-    /// next page having `fresh` for them, each line with its footnotes if they
-    /// go on `layout`'s page. A row begins if a line of each of its cells
-    /// fits, unless it would be whole there and not here, but for one right
-    /// under the header; it ends once each cell ending in it has no lines
-    /// left.
-    fn fill(&self, at: &mut Progress, end: usize, room: f32, fresh: f32, layout: Option<&Layout>) -> Share {
-        let mut share = Share::default();
-        // The foot with `notes`, of lines `height` high on a page for `page`,
-        // if `depth` of the rows fits over it.
-        let with = |foot: &Foot, notes: &[usize], height: f32, page: f32, depth: f32| {
-            let Some(layout) = layout else { return fits(depth, room).then(Foot::default) };
-            let foot = layout.foot_with(foot, notes, height, page)?;
-            fits(depth + layout.room_for(&foot), room).then_some(foot)
+    /// How `row` begins, its top at `top` of what the page has of the rows,
+    /// `share`: if a line of each of its cells fits, unless it would be whole
+    /// on the next page and not here, but for one right under the header.
+    fn begin(&self, row: usize, top: f32, share: &Share, space: &Space) -> Start {
+        let (first, notes) = self.first_lines(row);
+        let depth = share.depth.max(top + first);
+        let start = match space.layout {
+            // What the table starts with has no better page than this.
+            Some(layout) if row <= self.headers => layout.foot_here(&share.foot, &notes, depth, space.room),
+            _ => space.with(&share.foot, &notes, first, depth),
         };
+        let start = match start {
+            Some(foot) => Start::Together(foot, depth),
+            // No page can hold them with their footnotes.
+            None if fits(depth, space.room)
+                && space.layout.is_some_and(|l| !fits(l.alone(&notes, first, space.fresh), l.page_room())) =>
+            {
+                Start::Apart
+            }
+            None => return Start::No,
+        };
+        let (own, notes) = self.own(row);
+        let moves = top > 0.0 || row > self.headers && !fits(space.fresh, space.room);
+        let here = space.with(&share.foot, &notes, own, share.depth.max(top + own));
+        let there = own + space.layout.map_or(0.0, |l| l.whole_foot(&notes));
+        if moves && here.is_none_or(|foot| foot.open) && fits(there, space.fresh) { Start::No } else { start }
+    }
+
+    /// Takes the lines that fit of the cells begun, `depths` deep so far, to
+    /// `lines`: each with its cell's place among them.
+    fn flow(
+        &self,
+        at: &mut Progress,
+        depths: &mut [f32],
+        share: &mut Share,
+        lines: &mut Vec<(usize, (usize, usize, f32))>,
+        space: &Space,
+    ) {
+        let mut going: Vec<usize> = (0..depths.len()).collect();
+        // The highest line first: its footnotes leave less room for those
+        // under it.
+        while let Some(k) = (0..going.len()).min_by(|&a, &b| depths[going[a]].total_cmp(&depths[going[b]])) {
+            let i = going[k];
+            let (flow, next) = at.active[i];
+            let line = self.flows[flow].lines.get(next).and_then(|line| {
+                let depth = share.depth.max(depths[i] + line.height + PAD);
+                let foot = space.with(&share.foot, &line.notes, line.height + PAD, depth)?;
+                Some((line.height, depth, foot))
+            });
+            let Some((height, depth, foot)) = line else {
+                going.remove(k);
+                continue;
+            };
+            lines.push((i, (flow, next, depths[i])));
+            (share.depth, share.foot) = (depth, foot);
+            depths[i] += height;
+            at.active[i].1 += 1;
+        }
+    }
+
+    /// Takes from `at` on what fits in `space` of the rows before `end`, each
+    /// line with its footnotes. A row ends once each cell ending in it has no
+    /// lines left.
+    fn fill(&self, at: &mut Progress, end: usize, space: &Space) -> Share {
+        let mut share = Share::default();
         // How deep each active flow is, and the row's top.
         let mut depths = vec![0.0; at.active.len()];
         let mut top: f32 = 0.0;
         while at.row < end {
-            // Each line's cell, and it.
             let mut lines = Vec::new();
             if !at.begun {
-                let (first, notes) = self.first_lines(at.row);
-                let depth = share.depth.max(top + first);
-                let begun = match layout {
-                    // What the table starts with has no better page than this.
-                    Some(l) if at.row <= self.headers => l.foot_here(&share.foot, &notes, depth, room),
-                    _ => with(&share.foot, &notes, first, fresh, depth),
-                };
-                // If no page can hold them with their footnotes, each cell
-                // begins where it can.
-                let apart = layout.is_some_and(|l| !fits(l.alone(&notes, first, fresh), l.page_room()));
-                if begun.is_none() && !(apart && fits(depth, room)) {
+                let start = self.begin(at.row, top, &share, space);
+                if matches!(start, Start::No) {
                     break;
                 }
-                let (own, notes) = self.own(at.row);
-                let moves = top > 0.0 || at.row > self.headers && !fits(fresh, room);
-                let here = with(&share.foot, &notes, own, fresh, share.depth.max(top + own));
-                let there = own + layout.map_or(0.0, |l| l.whole_foot(&notes));
-                if moves && here.is_none_or(|foot| foot.open) && fits(there, fresh) {
-                    break;
-                }
+                let together = matches!(start, Start::Together(..));
                 for flow in self.starts[at.row].clone() {
-                    let mut start = (0, top);
-                    if begun.is_some() {
+                    if together {
                         lines.push((at.active.len(), (flow, 0, top)));
-                        start = (1, top + self.flows[flow].lines[0].height);
                     }
-                    at.active.push((flow, start.0));
-                    depths.push(start.1);
+                    depths.push(top + if together { self.flows[flow].lines[0].height } else { 0.0 });
+                    at.active.push((flow, usize::from(together)));
                 }
-                if let Some(foot) = begun {
+                if let Start::Together(foot, depth) = start {
                     (share.foot, share.depth) = (foot, depth);
                 }
                 at.begun = true;
             }
-            // The highest line first: its footnotes leave less room for those
-            // under it.
-            let mut stopped = vec![false; at.active.len()];
-            loop {
-                let going = (0..stopped.len()).filter(|&i| !stopped[i]);
-                let Some(i) = going.min_by(|&a, &b| depths[a].total_cmp(&depths[b])) else { break };
-                let (flow, next) = at.active[i];
-                let line = self.flows[flow].lines.get(next).and_then(|line| {
-                    let depth = share.depth.max(depths[i] + line.height + PAD);
-                    let foot = with(&share.foot, &line.notes, line.height + PAD, fresh, depth)?;
-                    Some((line, depth, foot))
-                });
-                let Some((line, depth, foot)) = line else {
-                    stopped[i] = true;
-                    continue;
-                };
-                lines.push((i, (flow, next, depths[i])));
-                (share.depth, share.foot) = (depth, foot);
-                depths[i] += line.height;
-                at.active[i].1 += 1;
-            }
+            self.flow(at, &mut depths, &mut share, &mut lines, space);
             // Drawn cell by cell.
             lines.sort_by_key(|(i, _)| *i);
             share.lines.extend(lines.into_iter().map(|(_, line)| line));
@@ -615,22 +658,9 @@ impl Layout {
                 let x = (lefts[c], lefts[c + across] - 2.0 * PAD);
                 let width = x.1 - x.0;
                 let mut lines = lines(broken(&self.fonts, words, width), width, self.body);
-                // It is set with the space under it, and at first the rule
-                // above.
-                let need = lines.iter().map(|l| l.height).fold(0.0, f32::max) + 2.0 * PAD;
-                if !fits(need, self.page_room()) {
-                    let room = self.page_room();
-                    self.problems.push(Problem::TooTall { table: table.id, row: r, column: c, need, room });
+                if let Some(problem) = self.cell_notes(&mut lines, (table.id, r, c)) {
+                    self.problem(problem);
                     return None;
-                }
-                for line in &mut lines {
-                    line.notes = self.new_notes(&line.words);
-                    if let Some(&note) = line.notes.first()
-                        && !fits(self.alone(&line.notes, line.height + 2.0 * PAD, 0.0), self.page_room())
-                    {
-                        self.note_too_tall(note);
-                        return None;
-                    }
                 }
                 grid.flows.push(Flow { rows: r..r + down, wide: across > 1, x, align: table.aligns[c], lines });
             }
@@ -646,6 +676,23 @@ impl Layout {
         Some(grid)
     }
 
+    /// Notes the footnotes that `lines` refer to, of a cell by its table, row
+    /// and column; or why no page can hold one of them.
+    fn cell_notes(&mut self, lines: &mut [Line], (table, row, column): (usize, usize, usize)) -> Option<Problem> {
+        // It is set with the space under it, and at first the rule above.
+        let (need, room) = (lines.iter().map(|l| l.height).fold(0.0, f32::max) + 2.0 * PAD, self.page_room());
+        if !fits(need, room) {
+            return Some(Problem::TooTall { table, row, column, need, room });
+        }
+        for line in lines {
+            line.notes = self.new_notes(&line.words);
+            if !fits(self.alone(&line.notes, line.height + 2.0 * PAD, 0.0), room) {
+                return line.notes.first().map(|&note| Problem::NoteTooTall { note });
+            }
+        }
+        None
+    }
+
     /// Sets the rule above the table and its header, over as many pages as
     /// it takes.
     fn header(&mut self, grid: &Grid) {
@@ -658,7 +705,7 @@ impl Layout {
         self.rule(self.left, self.right, top, 0.8);
         let mut at = Progress::at(0);
         while at.row < grid.headers {
-            let share = grid.fill(&mut at, grid.headers, self.room(), self.page_room(), Some(self));
+            let share = grid.fill(&mut at, grid.headers, &self.space(self.page_room()));
             self.draw_share(grid, &share);
             if at.row < grid.headers {
                 self.new_page();
@@ -684,7 +731,7 @@ impl Layout {
             self.next_page(grid, &at, fresh, together);
         }
         loop {
-            let share = grid.fill(&mut at, rows.end, self.room(), fresh, Some(self));
+            let share = grid.fill(&mut at, rows.end, &self.space(fresh));
             self.draw_share(grid, &share);
             if at.row >= rows.end {
                 break;
@@ -741,6 +788,11 @@ impl Layout {
                 self.rule(flow.x.0, flow.x.1, top - depth + PAD / 2.0, 0.3);
             }
         }
+    }
+
+    /// What this page has for rows, the next one having `fresh`.
+    fn space(&self, fresh: f32) -> Space<'_> {
+        Space { room: self.room(), fresh, layout: Some(self) }
     }
 
     /// The room left on the page, above its footnotes.
