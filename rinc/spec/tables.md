@@ -194,8 +194,9 @@ first.
    and the first line of the first row are on one page.
 3. The header is repeated on each page the rows go on to, if it takes at most
    half of a page.
-4. A row is on one page, and so are the rows a merged cell ties together. If
-   no page holds those, each row still is, by the cells it alone has.
+4. A row is on one page with its footnotes, and so are the rows a merged cell
+   ties together. If no page holds those, each row still is, by the cells it
+   alone has.
 
 Exactly:
 
@@ -212,8 +213,12 @@ Exactly:
   rows do.
 - A caption that no page holds together with the header and a line of a row is
   set as a paragraph is, and the table follows it.
-- Footnotes in cells are set after the document's text. A caption's are at the
-  foot of its page.
+- A footnote is at the foot of the page of the first line that refers to it, a
+  caption's or a cell's. It takes its room from the rows. A header repeated
+  doesn't repeat its footnotes.
+- A footnote is on one page if that can hold it with the line, and for the
+  first row the header and the caption over it. If not, it starts there and
+  goes on at the foot of the next page, and no row goes under it.
 
 ### Layouts that can't be made
 

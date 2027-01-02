@@ -635,16 +635,16 @@ impl Layout {
     }
 
     /// The room `notes` need at the foot of a page with a line `line` high
-    /// that refers to them: that of them all if a page can hold them with it;
-    /// or else of the start of the first, what is left going on on the next
-    /// pages.
-    fn notes_room(&self, notes: &[usize], line: f32) -> f32 {
+    /// that refers to them: that of them all if one with room for `page` can
+    /// hold them with it; or else of the start of the first, what is left
+    /// going on on the next pages. And whether it does.
+    fn notes_room(&self, notes: &[usize], line: f32, page: f32) -> (f32, bool) {
         let all = self.notes_height(notes);
-        if fits(line + FOOT_GAP + all, self.page_room()) {
-            return all;
+        if fits(line + FOOT_GAP + all, page) {
+            return (all, false);
         }
         let first = notes.first().and_then(|n| self.ready.get(n));
-        first.map_or(0.0, |lines| height(&lines[..first_tied(lines).min(lines.len())]))
+        (first.map_or(0.0, |lines| height(&lines[..first_tied(lines).min(lines.len())])), true)
     }
 
     /// The room more footnotes, `height` high, take at this page's foot:
@@ -993,8 +993,8 @@ impl Layout {
         }
     }
 
-    /// The footnotes no page's text set at its foot (those referred to
-    /// only from a table, say), after the text.
+    /// The footnotes no page's text refers to, only other footnotes, after
+    /// the text.
     fn leftover_notes(&mut self) {
         let left: Vec<usize> = (1..=self.notes.len()).filter(|n| !self.placed.contains(n)).collect();
         if left.is_empty() {
@@ -1174,7 +1174,7 @@ impl Layout {
             }
             // The line's footnotes go at the foot of its page.
             let notes = self.new_notes(line);
-            let foot = self.notes_room(&notes, h);
+            let (foot, _) = self.notes_room(&notes, h, self.page_room());
             while self.y - h - self.foot_room(foot) < self.bottom && self.started() {
                 self.new_page();
             }
