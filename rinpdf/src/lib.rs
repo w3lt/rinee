@@ -186,7 +186,7 @@ mod tests {
                 categories: vec!["Jan".into(), "Feb".into()],
                 series: vec![
                     series(Mark::Bar, "Revenue", None, &[Some(3.0), Some(5.0)]),
-                    series(Mark::Line, "Costs", Some([200, 0, 0]), &[Some(2.0), None]),
+                    series(Mark::Line, "Costs", Some([200, 0, 0, 255]), &[Some(2.0), None]),
                 ],
                 xlabel: Some("Month".into()),
                 ylabel: Some("EUR".into()),

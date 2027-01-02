@@ -79,8 +79,8 @@ A bar, a line or points take, after their column:
 Bars and lines may be drawn together, up to 16 series, and share one y axis
 that includes 0. With two or more of them, a legend lists their names. A
 series without `color` takes the next color of a sequence that reads well
-in print and on screen; one with `color` doesn't use one up. A color's
-transparency is not drawn yet: it is drawn opaque.
+in print and on screen; one with `color` doesn't use one up. With a
+see-through color, `#rrggbbaa`, what is behind the series shows through it.
 
 Bars and lines don't go in a chart of points, nor points in a chart of bars
 and lines: they stand at categories, and points at numbers.

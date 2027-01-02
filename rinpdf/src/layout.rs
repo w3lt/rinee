@@ -951,19 +951,22 @@ impl Layout {
             out
         };
         let ink = |ink: Ink| match ink {
-            Ink::Text => [0; 3],
-            Ink::Grid => [217; 3],
+            Ink::Text => BLACK,
+            Ink::Grid => [217, 217, 217, 255],
             Ink::Color(c) => c,
         };
         self.page.content.push_str("q 1 j 1 J\n");
         for item in &drawing.items {
             match item {
                 Item::Fill(segs, i) => {
-                    let _ = writeln!(self.page.content, "{} rg {}f", rgb(ink(*i)), path(segs));
+                    let fill = self.fade(ink(*i));
+                    let _ = writeln!(self.page.content, "{fill} rg {}f", path(segs));
+                    self.unfade(ink(*i));
                 }
                 Item::Stroke(segs, width, i) => {
-                    let (color, width) = (rgb(ink(*i)), num(width * s));
-                    let _ = writeln!(self.page.content, "{color} RG {width} w {}S", path(segs));
+                    let (line, width) = (self.fade(ink(*i)), num(width * s));
+                    let _ = writeln!(self.page.content, "{line} RG {width} w {}S", path(segs));
+                    self.unfade(ink(*i));
                 }
                 Item::Text { x, y, size, text, up } => {
                     let word = word(&self.fonts, text, Style::new(Font::Regular, size * s));

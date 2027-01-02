@@ -177,7 +177,8 @@ fn path(segs: &[Seg]) -> String {
 fn color(ink: Ink) -> String {
     match ink {
         Ink::Text | Ink::Grid => "currentColor".to_owned(),
-        Ink::Color([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}"),
+        Ink::Color([r, g, b, 255]) => format!("#{r:02x}{g:02x}{b:02x}"),
+        Ink::Color([r, g, b, a]) => format!("#{r:02x}{g:02x}{b:02x}{a:02x}"),
     }
 }
 
