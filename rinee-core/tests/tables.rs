@@ -252,6 +252,14 @@ fn footnotes_follow_one_that_goes_on() {
     pages.iter().for_each(|p| overlap_nothing(p, "two footnotes"));
 }
 
+/// Footnotes only other footnotes refer to are after the text, each once,
+/// though one of them refers to another.
+#[test]
+fn footnotes_of_footnotes_are_there_once() {
+    let pages = export("A[^a].\n\n[^a]: One[^b].\n\n[^b]: Two[^c].\n\n[^c]: Three[^b].\n");
+    once_in_order(&pages, &["Two".into(), "One".into(), "Three".into()]);
+}
+
 /// A line of one is never broken, so one taller than a page is an error.
 #[test]
 fn a_line_of_a_footnote_taller_than_a_page_is_an_error_where_it_is_cited() {

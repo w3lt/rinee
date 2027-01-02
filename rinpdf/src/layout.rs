@@ -1004,6 +1004,10 @@ impl Layout {
         let top = self.advance(GAP);
         self.rule(self.left, self.left + 120.0, top - GAP / 2.0, 0.5);
         for n in left {
+            // One before it may have set it at the foot.
+            if !self.placed.insert(n) {
+                continue;
+            }
             self.pending.push(Dest::Note(n));
             let blocks = self.notes[n - 1].clone();
             self.item(&format!("{n}."), &blocks, false);
