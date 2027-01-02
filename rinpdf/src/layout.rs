@@ -1258,6 +1258,10 @@ impl Layout {
         }
         let own = self.new_notes(line);
         loop {
+            // Nor do those held give way to more than they left room for.
+            if !self.held.is_empty() && self.y - h < self.bottom {
+                self.new_page();
+            }
             let bottom = self.bottom - self.reserve;
             // Those held stay on this page, under what is on it.
             let space = if self.foot.is_empty() { 0.0 } else { FOOT_GAP };
@@ -1268,8 +1272,8 @@ impl Layout {
             let goes_on = whole < notes.len();
             let mut keep = 0.0;
             if goes_on {
-                let (with, ..) = self.notes_room(&notes, h + rest, page);
-                if fits(h + rest + FOOT_GAP + with, page) {
+                let (with, still, _) = self.notes_room(&notes, h + rest, page);
+                if still == whole && fits(h + rest + FOOT_GAP + with, page) {
                     (foot, keep) = (with, rest);
                 }
             }

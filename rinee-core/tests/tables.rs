@@ -927,6 +927,26 @@ fn the_contents_know_where_a_heading_with_a_footnote_is() {
     }
 }
 
+/// The first is as whole as it would be alone, over a paragraph's other lines
+/// or under a heading.
+#[test]
+fn a_second_footnote_doesnt_break_the_first() {
+    let cited = || vec![Inline::Text("Cited".into()), Inline::Note(1), Inline::Note(2)];
+    let Cell::Own { mut content, .. } = cell("r", 3, 1, 1) else { unreachable!() };
+    content.splice(1..1, [Inline::Note(1), Inline::Note(2)]);
+    let heading = vec![
+        Block::Heading { level: 1, content: cited() },
+        Block::Paragraph(vec![Inline::Text("r000".into())]),
+        Block::Paragraph(vec![Inline::Text("End".into())]),
+    ];
+    for (lines, blocks) in [(53, vec![Block::Paragraph(content)]), (52, heading)] {
+        let notes = vec![note("a", lines), note("b", 30)];
+        let pdf = rinpdf::pdf(&Document { blocks, notes, ..Document::default() }).unwrap();
+        let pages = read::pages(&pdf.bytes);
+        assert_eq!(pages_with(&pages, "a"), [0], "{lines} lines");
+    }
+}
+
 /// Two lines of a footnote that no page holds together are no error.
 #[test]
 fn tall_lines_of_a_footnote_that_fit_apart_are_no_error() {
