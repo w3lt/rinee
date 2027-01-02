@@ -403,9 +403,9 @@ pub enum Inline {
     Highlight(Vec<Inline>),
     Sub(Vec<Inline>),
     Sup(Vec<Inline>),
-    /// Text in a color, red, green and blue; or with it behind.
+    /// Text in a color, its red, green, blue and opacity; or with it behind.
     Color {
-        rgb: [u8; 3],
+        rgba: [u8; 4],
         background: bool,
         children: Vec<Inline>,
     },

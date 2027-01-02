@@ -2,7 +2,7 @@
 
 mod table;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -27,8 +27,9 @@ const GAP: f32 = 7.0;
 const INDENT: f32 = 18.0;
 /// How far a callout's text is from its edges.
 const CALLOUT_PAD: f32 = 12.0;
-const LINK: [u8; 3] = [26, 86, 168];
-const HIGHLIGHT: [u8; 3] = [255, 236, 128];
+const BLACK: [u8; 4] = [0, 0, 0, 255];
+const LINK: [u8; 4] = [26, 86, 168, 255];
+const HIGHLIGHT: [u8; 4] = [255, 236, 128, 255];
 
 /// A page of `paper`, in points.
 pub(crate) fn page_size(paper: Paper) -> (f32, f32) {
@@ -129,8 +130,9 @@ struct Entry {
 struct Style {
     font: Font,
     size: f32,
-    color: Option<[u8; 3]>,
-    background: Option<[u8; 3]>,
+    /// Red, green, blue and opacity, as its background; black if none.
+    color: Option<[u8; 4]>,
+    background: Option<[u8; 4]>,
     strike: bool,
     /// How far above the baseline it sits (below, if negative).
     rise: f32,
@@ -352,6 +354,7 @@ struct Fragment {
     content: String,
     height: f32,
     links: Vec<Link>,
+    opacities: BTreeSet<u8>,
     internal: Vec<([f32; 4], Dest)>,
     places: Vec<(Dest, f32)>,
 }
@@ -477,6 +480,7 @@ impl Layout {
             let _ = write!(self.page.content, "q 1 0 0 1 0 {} cm\n{}Q\n", num(top), f.content);
             let moved = |[x0, y0, x1, y1]: [f32; 4]| [x0, y0 + top, x1, y1 + top];
             self.page.links.extend(f.links.into_iter().map(|l| Link { rect: moved(l.rect), ..l }));
+            self.page.opacities.extend(f.opacities);
             self.internal.extend(f.internal.into_iter().map(|(rect, dest)| (page, moved(rect), dest)));
             for (dest, y) in f.places {
                 self.places.entry(dest).or_insert((page, y + top));
@@ -509,7 +513,15 @@ impl Layout {
         let set = std::mem::replace(&mut self.page, page);
         (self.y, self.bottom, self.left, self.right, self.tight, self.body, self.mono) = saved;
         (self.decos, self.marker, self.pending) = (decos, marker, pending);
-        Fragment { number: n, content: set.content, height, links: set.links, internal, places }
+        Fragment {
+            number: n,
+            content: set.content,
+            height,
+            links: set.links,
+            opacities: set.opacities,
+            internal,
+            places,
+        }
     }
 
     /// The footnotes `line` refers to that are not yet set, set apart.
@@ -607,6 +619,23 @@ impl Layout {
 
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: [u8; 3]) {
         let _ = writeln!(self.page.content, "{} rg {} {} {} {} re f", rgb(color), num(x), num(y), num(w), num(h));
+    }
+
+    /// Draws what follows as opaque as `color` is, until [`Self::unfade`];
+    /// returns its color components.
+    fn fade(&mut self, [r, g, b, opacity]: [u8; 4]) -> String {
+        if opacity < 255 {
+            self.page.opacities.insert(opacity);
+            let _ = writeln!(self.page.content, "q /A{opacity} gs");
+        }
+        rgb([r, g, b])
+    }
+
+    /// Ends what [`Self::fade`] started for `color`.
+    fn unfade(&mut self, [.., opacity]: [u8; 4]) {
+        if opacity < 255 {
+            self.page.content.push_str("Q\n");
+        }
     }
 
     fn rule(&mut self, x0: f32, x1: f32, y: f32, width: f32) {
@@ -1061,7 +1090,7 @@ impl Layout {
         let baseline = top - pad - above;
         self.draw_marker(baseline);
         let x = (self.left + self.right - laid.width) / 2.0;
-        self.draw_formula(&laid, x, baseline, None);
+        self.draw_formula(&laid, x, baseline, BLACK);
         if let Some(n) = number {
             let number = word(&self.fonts, n, Style::new(Font::Regular, self.body));
             let x = self.right - number.width;
@@ -1076,8 +1105,9 @@ impl Layout {
     }
 
     /// Draws `laid` with its baseline's left end at `x`, `y`.
-    fn draw_formula(&mut self, laid: &Laid, x: f32, y: f32, color: Option<[u8; 3]>) {
-        let _ = write!(self.page.content, "{} rg BT", rgb(color.unwrap_or_default()));
+    fn draw_formula(&mut self, laid: &Laid, x: f32, y: f32, color: [u8; 4]) {
+        let fill = self.fade(color);
+        let _ = write!(self.page.content, "{fill} rg BT");
         let mut current = None;
         for item in &laid.items {
             let Item::Glyph { x: gx, y: gy, size, font, glyph } = item else { continue };
@@ -1095,6 +1125,7 @@ impl Layout {
                 let _ = writeln!(self.page.content, "{rect} re f");
             }
         }
+        self.unfade(color);
     }
 
     fn draw_marker(&mut self, baseline: f32) {
@@ -1134,7 +1165,7 @@ impl Layout {
             Shown::Glyphs(glyphs) => glyphs,
             Shown::Formula(laid) => {
                 let y = y + run.style.rise;
-                self.draw_formula(laid, x, y, run.style.color);
+                self.draw_formula(laid, x, y, run.style.color.unwrap_or(BLACK));
                 if space {
                     // Copied, it is followed by a space too.
                     let font = Font::Regular;
@@ -1163,11 +1194,16 @@ impl Layout {
         let width = run.width();
         let y = y + style.rise;
         if let Some(bg) = style.background {
-            self.rect(x, y - size * 0.25, width, size * 1.15, bg);
+            let [r, g, b, _] = bg;
+            self.fade(bg);
+            self.rect(x, y - size * 0.25, width, size * 1.15, [r, g, b]);
+            self.unfade(bg);
         }
         let font = style.font;
+        let color = style.color.unwrap_or(BLACK);
+        let ink = self.fade(color);
         let content = &mut self.page.content;
-        let _ = write!(content, "{} rg BT /{} {} Tf", rgb(style.color.unwrap_or_default()), font.resource(), num(size));
+        let _ = write!(content, "{ink} rg BT /{} {} Tf", font.resource(), num(size));
         // Glyphs are shown in runs, each from where shaping puts it: the
         // font's own widths, adjusted by kerning. One drawn off its place,
         // like a combining mark, is shown on its own.
@@ -1211,10 +1247,10 @@ impl Layout {
         }
         content.push_str(" ET\n");
         if style.strike {
-            let color = rgb(style.color.unwrap_or_default());
             let y = num(y + size * 0.3);
-            let _ = writeln!(self.page.content, "{} RG 0.6 w {} {y} m {} {y} l S", color, num(x), num(x + width));
+            let _ = writeln!(self.page.content, "{ink} RG 0.6 w {} {y} m {} {y} l S", num(x), num(x + width));
         }
+        self.unfade(color);
         let rect = [x, y - size * 0.25, x + width, y + size * 0.9];
         match &style.link {
             Some(Dest::Url(url)) => self.page.links.push(Link { rect, target: Target::Url(url.clone()) }),
@@ -1247,11 +1283,13 @@ fn inlines(inlines: &[Inline], style: &Style, out: &mut Words) {
             Inline::Highlight(c) => self::inlines(c, &Style { background: Some(HIGHLIGHT), ..style.clone() }, out),
             Inline::Sub(c) => self::inlines(c, &style.shifted(false), out),
             Inline::Sup(c) => self::inlines(c, &style.shifted(true), out),
-            Inline::Color { rgb, background, children } => {
+            Inline::Color { rgba, background, children } => {
                 let style = if *background {
-                    Style { background: Some(*rgb), ..style.clone() }
+                    // A see-through one shows the one it is in.
+                    let background = style.background.map_or(*rgba, |under| over(*rgba, under));
+                    Style { background: Some(background), ..style.clone() }
                 } else {
-                    Style { color: Some(*rgb), ..style.clone() }
+                    Style { color: Some(*rgba), ..style.clone() }
                 };
                 self::inlines(children, &style, out);
             }
@@ -1324,6 +1362,18 @@ fn line_height(words: &[Word], size: f32) -> (f32, f32) {
 fn word(fonts: &Fonts, text: &str, style: Style) -> Word {
     let parts = Run::split(fonts, text, &style);
     Word { width: parts.iter().map(Run::width).sum(), parts, space: 0.0, newline: false }
+}
+
+/// The color `top` makes over `under`, each red, green, blue and opacity.
+fn over(top: [u8; 4], under: [u8; 4]) -> [u8; 4] {
+    let part = |v: u8| f32::from(v) / 255.0;
+    let (above, below) = (part(top[3]), part(under[3]) * (1.0 - part(top[3])));
+    let opacity = above + below;
+    if opacity == 0.0 {
+        return top;
+    }
+    let mix = |i: usize| ((f32::from(top[i]) * above + f32::from(under[i]) * below) / opacity).round() as u8;
+    [mix(0), mix(1), mix(2), (opacity * 255.0).round() as u8]
 }
 
 /// A color as PDF color components.
@@ -1524,6 +1574,63 @@ mod tests {
         let before = l.y;
         l.picture(picture_file(), None, None);
         assert!(l.y <= before, "the page goes on down, not back up: {} > {before}", l.y);
+    }
+
+    fn colored(rgba: [u8; 4], background: bool, children: Vec<Inline>) -> Inline {
+        Inline::Color { rgba, background, children }
+    }
+
+    #[test]
+    fn see_through_text_and_what_is_behind_it_are_as_opaque_as_their_colors() {
+        let text = || vec![Inline::Text("x".into())];
+        let page = |inline| laid_out(&[Block::Paragraph(vec![inline])], 0, 40.0).pages.remove(0);
+
+        let faded = page(colored([255, 0, 0, 128], false, vec![Inline::Strike(text())]));
+        assert_eq!(faded.opacities, [128].into());
+        let drawn = faded.content.split("q /A128 gs\n").nth(1).unwrap().split("Q\n").next().unwrap();
+        assert!(drawn.starts_with("1 0 0 rg BT") && drawn.contains("1 0 0 RG"), "the strike with its text: {drawn}");
+
+        let behind = page(colored([0, 0, 255, 51], true, text()));
+        assert_eq!(behind.opacities, [51].into());
+        let (shade, after) = behind.content.split_once("q /A51 gs\n").unwrap().1.split_once("Q\n").unwrap();
+        assert!(shade.starts_with("0 0 1 rg ") && shade.ends_with(" re f\n"), "{shade}");
+        assert!(after.starts_with("0 0 0 rg BT"), "the text on it stays opaque: {after}");
+
+        let opaque = page(colored([255, 0, 0, 255], false, text()));
+        assert!(opaque.opacities.is_empty() && !opaque.content.contains(" gs"), "{}", opaque.content);
+    }
+
+    #[test]
+    fn a_see_through_formula_is_faded_whole() {
+        let one = || Box::new(Math::atom("1", crate::doc::Class::Ordinary));
+        let half = Math::Fraction { numerator: one(), denominator: one() };
+        let formula = vec![Inline::Math(Formula::Set(half))];
+        let page = laid_out(&[Block::Paragraph(vec![colored([0, 0, 255, 128], false, formula)])], 0, 40.0);
+        let content = &page.pages[0].content;
+        let drawn = content.split("q /A128 gs\n").nth(1).unwrap().split("Q\n").next().unwrap();
+        assert!(drawn.starts_with("0 0 1 rg BT") && drawn.contains(" re f"), "its bar too: {drawn}");
+    }
+
+    #[test]
+    fn a_see_through_background_shows_the_one_it_is_in() {
+        assert_eq!(over([0, 0, 255, 128], [255, 0, 0, 255]), [127, 0, 128, 255]);
+        assert_eq!(over([0, 0, 255, 255], [255, 0, 0, 255]), [0, 0, 255, 255]);
+        assert_eq!(over([0, 0, 255, 0], [255, 0, 0, 128]), [255, 0, 0, 128]);
+        assert_eq!(over([1, 2, 3, 0], [4, 5, 6, 0]), [1, 2, 3, 0]);
+
+        let inner = colored([0, 0, 255, 128], true, vec![Inline::Text("x".into())]);
+        let page = laid_out(&[Block::Paragraph(vec![colored([255, 0, 0, 255], true, vec![inner])])], 0, 40.0);
+        assert!(page.pages[0].content.contains("0.5 0 0.5 rg "), "{}", page.pages[0].content);
+    }
+
+    #[test]
+    fn a_footnotes_see_through_text_keeps_its_opacity_at_the_foot() {
+        let mut l = Layout::new(A4);
+        l.notes = vec![vec![Block::Paragraph(vec![colored([0, 0, 0, 77], false, vec![Inline::Text("x".into())])])]];
+        l.blocks(&[noted("See", 1)]);
+        l.new_page();
+        assert!(l.pages[0].content.contains("/A77 gs"));
+        assert_eq!(l.pages[0].opacities, [77].into());
     }
 
     #[test]

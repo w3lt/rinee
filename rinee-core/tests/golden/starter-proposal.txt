@@ -124,10 +124,11 @@ pdf Document {
         Callout {
             heading: [
                 Color {
-                    rgb: [
+                    rgba: [
                         124,
                         58,
                         237,
+                        255,
                     ],
                     background: false,
                     children: [
@@ -373,10 +374,11 @@ pdf Document {
         Callout {
             heading: [
                 Color {
-                    rgb: [
+                    rgba: [
                         217,
                         119,
                         6,
+                        255,
                     ],
                     background: false,
                     children: [

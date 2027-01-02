@@ -637,10 +637,11 @@ pdf Document {
         Callout {
             heading: [
                 Color {
-                    rgb: [
+                    rgba: [
                         37,
                         99,
                         235,
+                        255,
                     ],
                     background: false,
                     children: [
@@ -700,10 +701,11 @@ pdf Document {
         Callout {
             heading: [
                 Color {
-                    rgb: [
+                    rgba: [
                         37,
                         99,
                         235,
+                        255,
                     ],
                     background: false,
                     children: [
@@ -751,10 +753,11 @@ pdf Document {
         Callout {
             heading: [
                 Color {
-                    rgb: [
+                    rgba: [
                         5,
                         150,
                         105,
+                        255,
                     ],
                     background: false,
                     children: [
@@ -768,10 +771,11 @@ pdf Document {
                 Callout {
                     heading: [
                         Color {
-                            rgb: [
+                            rgba: [
                                 37,
                                 99,
                                 235,
+                                255,
                             ],
                             background: false,
                             children: [
