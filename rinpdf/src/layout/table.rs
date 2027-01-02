@@ -624,7 +624,8 @@ impl Layout {
         let (height, words) = self.headings_height(headings);
         let notes = self.new_notes(&words);
         let caption = self.caption_words(&table.caption);
-        let above = notes.iter().copied().chain(self.new_notes(&caption)).collect();
+        let above = self.new_notes(&caption);
+        let above = above.iter().chain(&notes).chain(&self.held).copied().collect();
         let Some(mut grid) = self.measure(table, above) else { return self.blocks(headings) };
         let mut placed = false;
         if let Some(above) = headings.iter().find_map(|b| self.space_over(b)) {

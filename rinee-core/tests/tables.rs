@@ -1078,7 +1078,10 @@ fn tall_lines_that_fit_apart_are_no_error() {
     let beside = |cells: &[String]| format!("{}\n[^n]: {}\n", table(cells.len(), cells), tall(30));
     let level = beside(&[format!("{}[^n]", tall(30)), "b[^n]".into()]);
     let under = beside(&[format!("{}[^n]", tall(30)), format!("{}[^n]", marked("v", 200).join(" "))]);
-    for src in [again, caption, heading, close, low, level, under] {
+    // One held since a heading that isn't right over the table.
+    let held = format!("# Title[^n]\n\n@code()\na\n@end(code)\n\n{}", table(1, &[format!("{}[^n]", tall(40))]));
+    let held = format!("{held}\n[^n]: {} {} {}\n", tall(34), marked("v", 36).join(" "), tall(34));
+    for src in [again, caption, heading, close, low, level, under, held] {
         assert!(export(&src).len() > 1, "{src}");
     }
 }
