@@ -5,13 +5,13 @@ use std::ops::Range;
 use rinc::ast::{Block, BlockKind, Inline, InlineKind, each_inline};
 
 use super::{Absorb, Action, Effect, Gesture, GestureKind, Interaction, Outcome, Scroll, Target};
-use crate::edit;
 use crate::session::{Selection, State};
+use crate::{edit, table_edit};
 
 /// Where the caret goes to edit what an element draws, which shows its
 /// source: clicking where it is drawn puts the caret there.
 mod edit_at {
-    use rinc::ast::{Span, Table, TableContent};
+    use rinc::ast::{Span, Table};
 
     /// A formula's, inline or displayed: before its closing `$` or
     /// `@end(math)` (at the end of its last line, or, with none, at the
@@ -30,13 +30,16 @@ mod edit_at {
         span.end.saturating_sub(1).max(span.start)
     }
 
-    /// A table's: at the end of its last row, or its own without one; of
-    /// one drawing a file, before its closing `)`, or the `}` of its label.
-    pub fn table(t: &Table, span: &Span) -> usize {
-        match &t.content {
-            TableContent::Rows(grid) => grid.rows.last().map_or(span.end, |r| r.span.end),
-            TableContent::File(_) => figure(span),
-        }
+    /// A file's table's: before the closing `)` of its arguments, or the
+    /// `}` of its label.
+    pub fn file(span: &Span) -> usize {
+        figure(span)
+    }
+
+    /// What is over a table: before the end of its caption, or in its
+    /// arguments, without one.
+    pub fn caption(t: &Table, at: &Span) -> usize {
+        if t.caption.is_some() { at.end - 1 } else { at.end }
     }
 
     /// The reference list's: at the end of `@references()`.
@@ -53,7 +56,7 @@ pub(super) fn at(st: &State, touches: &dyn Fn(&Range<usize>) -> bool) -> Vec<Box
     // Inlines lie inside the blocks holding them, so they come after.
     each_inline(&doc.blocks, &mut |i| {
         if touches(&i.span)
-            && let Some(t) = inline(i)
+            && let Some(t) = inline(st, i)
         {
             out.push(t);
         }
@@ -76,13 +79,25 @@ fn blocks(bs: &[Block], touches: &dyn Fn(&Range<usize>) -> bool, out: &mut Vec<B
             BlockKind::Chart(_) | BlockKind::Plot(_) => {
                 out.push(Box::new(Chart { edit_at: edit_at::chart(&span), span }))
             }
-            BlockKind::Table(t) => {
-                out.push(Box::new(Table { edit_at: edit_at::table(t, &span), span }));
-                // What is said of it under the table stands for its first.
-                if let Some(first) = t.grid().and_then(|g| g.omitted.first()).filter(|o| touches(o)) {
-                    out.push(Box::new(Table { edit_at: first.start, span: first.clone() }));
+            BlockKind::Table(t) => match t.grid() {
+                Some(grid) => {
+                    let at = table_edit::captioned(&span, t);
+                    let mut part = |edit_at, span: Range<usize>| {
+                        if touches(&span) {
+                            out.push(Box::new(Table { span, edit_at }));
+                        }
+                    };
+                    part(edit_at::caption(t, &at), at);
+                    // What is said of it under the table stands for its first.
+                    grid.omitted.first().into_iter().for_each(|first| part(first.start, first.clone()));
+                    for row in &grid.rows {
+                        let lacked = (0..row.cells.len()).find(|&c| !table_edit::written(row, c));
+                        let lacked = lacked.map(|c| table_edit::missing(row, c));
+                        lacked.into_iter().for_each(|at| part(at.start, at));
+                    }
                 }
-            }
+                None => out.push(Box::new(Table { edit_at: edit_at::file(&span), span })),
+            },
             BlockKind::References => out.push(Box::new(Bibliography { edit_at: edit_at::references(&span), span })),
             BlockKind::List(list) => {
                 for item in list.items.iter().filter(|i| touches(&i.span)) {
@@ -107,11 +122,17 @@ fn blocks(bs: &[Block], touches: &dyn Fn(&Range<usize>) -> bool, out: &mut Vec<B
 }
 
 /// The target an inline is, if any.
-fn inline(i: &Inline) -> Option<Box<dyn Target>> {
+fn inline(st: &State, i: &Inline) -> Option<Box<dyn Target>> {
     match &i.kind {
         InlineKind::Link { url, .. } => Some(Box::new(Link { span: i.span.clone(), url: url.clone() })),
         InlineKind::Math { content, .. } => {
-            Some(Box::new(Formula { span: i.span.clone(), edit_at: edit_at::formula(content) }))
+            let (span, edit_at) = (i.span.clone(), edit_at::formula(content));
+            // A table's caption has no cell for the caret.
+            let of_table = table_edit::table_at(st, span.start).is_some();
+            if of_table && table_edit::cell_at(st, span.start).is_none() {
+                return Some(Box::new(Table { span, edit_at }));
+            }
+            Some(Box::new(Formula { span, edit_at }))
         }
         _ => None,
     }
@@ -248,8 +269,9 @@ impl Target for Chart {
     }
 }
 
-/// A table, or the note under it of what it leaves out: clicked where
-/// drawn, it shows its source.
+/// A file's table, or what of another isn't a cell to edit: its caption, a
+/// cell that is missing, or the note under it of what it leaves out. Clicked
+/// where drawn, the table shows its source.
 struct Table {
     span: Range<usize>,
     edit_at: usize,
@@ -261,7 +283,7 @@ impl Target for Table {
     }
 
     fn respond(&self, gesture: &Gesture, _: &State) -> Option<Interaction> {
-        open_source(&self.span, self.edit_at, gesture)
+        show(&self.span, Effect::Source(self.edit_at), gesture)
     }
 }
 
@@ -282,12 +304,19 @@ impl Target for Bibliography {
 }
 
 /// A plain click on an element drawn over `span` shows its source, the
-/// caret at `edit_at`. A double-click's second press lands on that source:
-/// it keeps the caret, and a third press is a triple-click on the source.
+/// caret at `edit_at`.
 fn open_source(span: &Range<usize>, edit_at: usize, gesture: &Gesture) -> Option<Interaction> {
+    show(span, Effect::Select(Selection::caret(edit_at)), gesture)
+}
+
+/// A plain click on an element drawn over `span` has the `effect`, which
+/// puts the caret in its source. A double-click's second press lands on
+/// that source: it keeps the caret, and a third press is a triple-click on
+/// the source.
+fn show(span: &Range<usize>, effect: Effect, gesture: &Gesture) -> Option<Interaction> {
     match &gesture.kind {
         GestureKind::Click { shift: false, command: false, drawn, .. } if drawn.contains(span) => Some(Interaction {
-            action: Box::new(OpenSource { caret: edit_at }),
+            action: Box::new(Show(effect)),
             completes_within: span.clone(),
             absorbs: Absorb::NextPress,
         }),
@@ -296,13 +325,11 @@ fn open_source(span: &Range<usize>, edit_at: usize, gesture: &Gesture) -> Option
 }
 
 /// Puts the caret where an element's source is edited, in view.
-struct OpenSource {
-    caret: usize,
-}
+struct Show(Effect);
 
-impl Action for OpenSource {
+impl Action for Show {
     fn perform(&self, _: &State) -> Option<Outcome> {
-        Some(Outcome { effect: Effect::Select(Selection::caret(self.caret)), focus: true, scroll: Scroll::ToCaret })
+        Some(Outcome { effect: self.0.clone(), focus: true, scroll: Scroll::ToCaret })
     }
 }
 
@@ -426,7 +453,6 @@ mod tests {
             ("@img(\"p.png\")", 12),
             ("@chart(\"d.csv\")\n@end(chart)", 26),
             ("@plot(xmin=0, xmax=1)\nf(x) = x\n@end(plot)", 40),
-            ("@table()\n@header(a)\n@row(1)\n@end(table)", 27),
             ("@references()", 13),
         ] {
             let span = 0..text.len();
@@ -436,31 +462,53 @@ mod tests {
         }
     }
 
+    fn source_at(caret: usize) -> Outcome {
+        Outcome { effect: Effect::Source(caret), focus: true, scroll: Scroll::ToCaret }
+    }
+
     #[test]
-    fn a_formula_in_a_table_opens_the_formula_and_a_link_in_it_passes_to_the_table() {
+    fn a_formula_in_a_cell_opens_in_it() {
         let text = "@table()\n@header($b$; [x](u))\n@end(table)";
-        let table = 0..text.len();
         let b = text.find("$b$").unwrap() + 1;
         let formula = b - 1..b + 2;
-        let opened_formula = opened(text, b, vec![formula, table.clone()]).unwrap().0;
-        assert_eq!(opened_formula, caret_at(b + 1));
-        let opened_table = opened(text, text.find('x').unwrap(), vec![table]).unwrap().0;
-        assert_eq!(opened_table, caret_at(text.find("\n@end").unwrap()));
+        assert_eq!(opened(text, b, vec![formula]).unwrap().0, caret_at(b + 1));
+        // On the cell's text, the click is the browser's.
+        assert_eq!(opened(text, text.find('x').unwrap(), vec![]), None);
     }
 
     #[test]
     fn a_files_table_opens_at_the_end_of_its_arguments() {
         let text = "@table(\"a.csv\", align=[left])\n\nText";
         let table = 0..text.find('\n').unwrap();
-        assert_eq!(opened(text, 0, vec![table.clone()]).unwrap().0, caret_at(table.end - 1));
+        assert_eq!(opened(text, 0, vec![table.clone()]).unwrap().0, source_at(table.end - 1));
     }
 
     #[test]
-    fn the_note_of_what_a_table_leaves_out_opens_the_first() {
-        let text = "@table()\n@header(a)\n@row(1; 2; 3)\n@end(table)";
-        let first = text.find("; 2").unwrap();
-        let drawn = vec![first..first + 3, 0..text.len()];
-        assert_eq!(opened(text, first, drawn).unwrap().0, caret_at(first));
+    fn a_click_on_a_caption_or_note_opens_the_source_there() {
+        let text = "@table(caption=\"Cap\")\n@header(a; b)\n@row(1; 2; 3)\n@row(4)\n@end(table)";
+        let at = |what: &str| text.find(what).unwrap();
+        let caption = at("\"Cap\"")..at("\"Cap\"") + 5;
+        assert_eq!(opened(text, caption.start, vec![caption.clone()]).unwrap().0, source_at(caption.end - 1));
+        let extra = at("; 3")..at("; 3") + 3;
+        assert_eq!(opened(text, extra.start, vec![extra.clone()]).unwrap().0, source_at(extra.start));
+        // A cell its row lacks: where it goes.
+        let missing = at("4)") + 1..at("4)") + 2;
+        assert_eq!(opened(text, missing.start, vec![missing.clone()]).unwrap().0, source_at(missing.start));
+        // Its number, without a caption: its arguments.
+        let text = "@table()\n@header(a)\n@end(table)";
+        let number = 0..7;
+        assert_eq!(opened(text, 0, vec![number]).unwrap().0, source_at(7));
+    }
+
+    #[test]
+    fn a_formula_in_a_caption_opens_the_tables_source() {
+        for text in
+            ["@table(\"s.csv\", caption=@format($x$))", "@table(caption=@format($x$))\n@header(a; b)\n@end(table)"]
+        {
+            let x = text.find("$x$").unwrap();
+            let formula = x..x + 3;
+            assert_eq!(opened(text, x, vec![formula]).unwrap().0, source_at(x + 2), "{text}");
+        }
     }
 
     #[test]

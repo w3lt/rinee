@@ -15,15 +15,16 @@ as you type, and its markers hide when the caret moves away. Click or arrow
 into formatted text to edit its syntax: the `**` around a bold word comes
 back while the caret is in it.
 
-A formula shows typeset, and its source while the caret is in it. A table,
-an image or a formula you click on shows the source to edit.
+A formula shows typeset, and its source while the caret is in it. An image or
+a formula you click on shows the source to edit. A [table](../tables/) stays
+drawn, and you type in its cells.
 
 ## Typing
 
 - **Enter** continues lists, quotes and definitions. On an empty list item, it
   ends the list.
-- **⇧Enter** inserts a line break: a `\` ends the line. In a table it only starts
-  a new line, and a list item can't hold one.
+- **⇧Enter** inserts a line break: a `\` ends the line. A list item or a table's
+  cell can't hold one.
 - Typing `(`, `[` or `{` adds its closer, which you can type over. With text
   selected on one line, it wraps the selection, and so do `*`, `` ` ``, `~`,
   `=` and `$` (twice for bold, strikethrough or highlight). Over a selection
@@ -62,7 +63,7 @@ As you type, rinee suggests what can come next. **↑** and **↓** pick one, an
 ## Moving text
 
 - **⌥↑** and **⌥↓** move the current line, or the selected lines, up or
-  down: reorder list items, tasks and table rows.
+  down: reorder list items and tasks. In a table, they move its row.
 - **⌥⌘↑** and **⌥⌘↓** move the whole section around the caret, its
   subsections included, past the one beside it.
 - Drag selected text to move it, or hold **⌥** while dragging to copy it. A

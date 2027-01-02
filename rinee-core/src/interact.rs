@@ -88,6 +88,8 @@ pub enum Effect {
     Edit(Edit),
     /// A selection change, with no revision.
     Select(Selection),
+    /// The caret there, in a table, which shows its source.
+    Source(usize),
     /// Outside the document.
     OpenUrl(String),
 }

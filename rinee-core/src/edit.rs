@@ -799,12 +799,17 @@ const MARKS: [char; 5] = ['*', '`', '~', '=', '$'];
 /// adds its closer; a closer just before the same closer, left open on its
 /// line, steps over it. False when `text` is not handled here.
 pub fn type_bracket(st: &State, text: &str) -> Option<Edit> {
+    type_bracket_in(st, 0..st.text().len(), text)
+}
+
+/// [`type_bracket`], with `part` as all the text there is.
+pub(crate) fn type_bracket_in(st: &State, part: Range<usize>, text: &str) -> Option<Edit> {
     let mut buf = Scratch::new(st);
     let mut chars = text.chars();
     let (Some(c), None) = (chars.next(), chars.next()) else { return None };
     let sel = buf.selection().range();
     let src = buf.text();
-    let after = src[sel.end..].chars().next();
+    let after = src[sel.end..part.end].chars().next();
     if MARKS.contains(&c) && !sel.is_empty() && !src[sel.clone()].contains('\n') {
         let wrapped = format!("{c}{}{c}", &src[sel.clone()]);
         let inside = Selection::new(sel.start + 1, sel.end + 1);
@@ -833,7 +838,7 @@ pub fn type_bracket(st: &State, text: &str) -> Option<Edit> {
     if !sel.is_empty() || after != Some(close) {
         return None;
     }
-    let line = &src[src[..sel.start].rfind('\n').map_or(0, |i| i + 1)..sel.start];
+    let line = &src[line_start(src, sel.start).max(part.start)..sel.start];
     if line.matches(open).count() <= line.matches(close).count() {
         return None;
     }
@@ -844,14 +849,19 @@ pub fn type_bracket(st: &State, text: &str) -> Option<Edit> {
 /// Backspace between an empty pair of brackets removes both. False when
 /// the caret is not there.
 pub fn delete_pair(st: &State) -> Option<Edit> {
+    delete_pair_in(st, 0..st.text().len())
+}
+
+/// [`delete_pair`], with `part` as all the text there is.
+pub(crate) fn delete_pair_in(st: &State, part: Range<usize>) -> Option<Edit> {
     let mut buf = Scratch::new(st);
     let sel = buf.selection();
     if !sel.is_empty() {
         return None;
     }
     let (src, at) = (buf.text(), sel.head);
-    let before = src[..at].chars().next_back();
-    let after = src[at..].chars().next();
+    let before = src[part.start..at].chars().next_back();
+    let after = src[at..part.end].chars().next();
     if !PAIRS.iter().any(|&(o, c)| before == Some(o) && after == Some(c)) {
         return None;
     }
@@ -955,7 +965,7 @@ pub fn paste(st: &State, text: &str) -> Edit {
 }
 
 /// A single web or mail address that a link holds as it is.
-fn is_url(s: &str) -> bool {
+pub(crate) fn is_url(s: &str) -> bool {
     let rest = ["https://", "http://", "mailto:"].iter().find_map(|p| s.strip_prefix(p));
     rest.is_some_and(|r| {
         !r.is_empty() && !r.contains(char::is_whitespace) && !r.contains(['\\', '<', '>']) && parentheses_pair_up(r)
@@ -1057,7 +1067,7 @@ fn definition_prefix(line: &str) -> Option<&str> {
     (lead <= 3 && ws > 0).then(|| &line[..lead + 1 + ws])
 }
 
-fn line_start(src: &str, pos: usize) -> usize {
+pub(crate) fn line_start(src: &str, pos: usize) -> usize {
     src[..pos].rfind('\n').map_or(0, |p| p + 1)
 }
 

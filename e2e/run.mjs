@@ -9,7 +9,8 @@
 //
 // Environment: RINEE_URL (test a running server instead of dist/), CHROME
 // (path to the Chrome binary), SCREENSHOT (path to save a screenshot of
-// the sample), PERF (time typing in a long document; see below).
+// the sample), PERF and PERF_TABLE (time typing in a long
+// document or table; see below).
 
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -266,10 +267,9 @@ try {
   // PERF=2000 times typing in a document of that many sections (a heading
   // and a paragraph each); the time includes one frame and a DevTools
   // round trip, about 17 ms.
-  if (process.env.PERF) {
-    const big = Array.from({ length: Number(process.env.PERF) }, (_, i) => `## Part ${i}\n\nParagraph ${i} with **bold**, $x^${i}$ and a [link](u).`).join("\n\n");
+  const timeTyping = async (name, text, caret) => {
     let t = Date.now();
-    await load(big, big.indexOf("Paragraph 1000") + 5);
+    await load(text, caret);
     const loadMs = Date.now() - t;
     const times = [];
     for (let i = 0; i < 20; i++) {
@@ -279,7 +279,19 @@ try {
       times.push(performance.now() - t);
     }
     times.sort((a, b) => a - b);
-    console.log(`PERF load ${loadMs}ms, keystroke median ${times[10].toFixed(1)}ms, max ${times[19].toFixed(1)}ms`);
+    console.log(`${name} load ${loadMs}ms, keystroke median ${times[10].toFixed(1)}ms, max ${times[19].toFixed(1)}ms`);
+  };
+  if (process.env.PERF) {
+    const big = Array.from({ length: Number(process.env.PERF) }, (_, i) => `## Part ${i}\n\nParagraph ${i} with **bold**, $x^${i}$ and a [link](u).`).join("\n\n");
+    await timeTyping("PERF", big, big.indexOf("Paragraph 1000") + 5);
+  }
+  // PERF_TABLE=500 times typing in the middle of a table of that many rows of
+  // six cells.
+  if (process.env.PERF_TABLE) {
+    const rows = Number(process.env.PERF_TABLE);
+    const row = (_, i) => `@row(r${i}; ${i}; **b**; $x$; some words; end)`;
+    const table = ["@table()", "@header(a; b; c; d; e; f)", ...Array.from({ length: rows }, row), "@end(table)", "", "End"].join("\n");
+    await timeTyping("PERF_TABLE", table, table.indexOf(`@row(r${rows >> 1};`) + 6);
   }
 
   console.log("typing");
@@ -395,7 +407,18 @@ try {
   console.log("blocks");
   await test("types in heading", "# Ti|", () => type("tle"), "# Title|");
   await test("types after math", "$x$|", () => type(" y"), "$x$ y|");
-  await test("types in table source", "@table()\n@header(a)\n@row(1‸)\n@end(table)", () => type("2"), "@table()\n@header(a)\n@row(12‸)\n@end(table)");
+  await test("types in a table's cell", "@table()\n@header(a)\n@row(1‸)\n@end(table)", () => type("2"), "@table()\n@header(a)\n@row(12‸)\n@end(table)");
+  // Outside the app the shortcut is the page's own.
+  const editSource = () => key("t", { cmd: true, alt: true });
+  await test("⌥⌘T shows a table's source, and draws it again", "@table()\n@header(a)\n@row(1‸)\n@end(table)", async () => {
+    const drawn = "document.querySelectorAll('.w.table.cells').length";
+    await editSource();
+    if ((await evaluate(drawn)) !== 0) throw new Error("still drawn");
+    await editSource();
+    if ((await evaluate(drawn)) !== 1) throw new Error("not drawn again");
+    await editSource();
+    await type(";");
+  }, "@table()\n@header(a)\n@row(1;‸)\n@end(table)");
   await test("types in callout", "@callout(note)\nab|\n@end(callout)", () => type("c"), "@callout(note)\nabc|\n@end(callout)");
   await test("types in a callout's title", "@callout(note)\n@title(T|)\nab\n@end(callout)", () => type("i"), "@callout(note)\n@title(Ti|)\nab\n@end(callout)");
   await test("pasting a URL over a selection links it", "See ‸the report‸ now", async () => {
@@ -545,10 +568,18 @@ try {
   const refDoc = "---\nnumbering: true\n---\n# Intro {#sec-intro}\n\n@table(caption=\"Speed\") {#tbl-speed}\n@header(a)\n@end(table)\n\n@math() {#eq-t}\nx\n@end(math)\n\nSee ";
   await test("typing @ref( suggests labels, Enter takes one", refDoc + "‸", async () => {
     await type("@ref(t");
-    await sleep(80);
-    // Just below the caret, even though the table above was re-laid out.
-    const gap = await evaluate("document.querySelector('.completion').getBoundingClientRect().top - getSelection().getRangeAt(0).getBoundingClientRect().bottom");
-    if (Math.abs(gap - 4) > 1) throw new Error(`popup is ${gap}px below the caret`);
+    // Just below the caret, even though the table above was re-laid out, once
+    // a frame is drawn: those just after the browser starts come late.
+    const below = "document.querySelector('.completion')?.getBoundingClientRect().top - getSelection().getRangeAt(0).getBoundingClientRect().bottom";
+    let gap;
+    let near = false;
+    for (let i = 0; i < 50 && !near; i++) {
+      if (i > 0) await sleep(20);
+      gap = await evaluate(below);
+      // Nothing is near while the popup isn't there.
+      near = Math.abs(gap - 4) <= 1;
+    }
+    if (!near) throw new Error(`popup is ${gap}px below the caret`);
     await expectEq(
       "[...document.querySelectorAll('.completion li')].map(li => [...li.children].map(c => c.textContent).join(' ')).join(' / ')",
       "tbl-speed Table 1 / sec-intro Section 1 / eq-t Equation 1",
@@ -1068,8 +1099,21 @@ try {
           if (file.broken) return { html: null, errors: [{ start: 0, end: 6, message: "s.csv has no column v", help: null }] };
           const at = source.indexOf('"missing.csv"');
           if (at >= 0) return { html: null, errors: [{ start: at, end: at + 13, message: "can't read the file \\u0060missing.csv\\u0060", help: null }] };
+          // A test can give the file's rows, the first its names, of which
+          // the source may pick.
+          if (source.startsWith("@table(") && window.__rows) {
+            const __rows = window.__rowsOf?.[source.match(/"(.*?)"/)[1]] ?? window.__rows;
+            const picked = source.match(/columns=\\[(.*?)\\]/)?.[1].split(",").map((n) => n.trim().slice(1, -1)) ?? __rows[0];
+            const cell = (tag, r) => (name, c) => "<" + tag + ' data-cell="' + r + "," + c + '" style="text-align:left">' + __rows[r][__rows[0].indexOf(name)] + "</" + tag + ">";
+            const row = (tag, r) => "<tr>" + picked.map(cell(tag, r)).join("") + "</tr>";
+            const body = __rows.slice(1).map((_, i) => row("td", i + 1)).join("");
+            return {
+              html: '<span class="scroll"><table><thead>' + row("th", 0) + "</thead><tbody>" + body + "</tbody></table></span>",
+              errors: [], cells: picked.length * __rows.length, text: 4, columns: picked,
+            };
+          }
           if (source.startsWith("@table(")) {
-            return { html: '<span class="scroll"><table data-n="' + file.data + '"><thead><tr><th>m</th></tr></thead><tbody><tr><td>**1**</td></tr></tbody></table></span>', errors: [], cells: window.__cells ?? 2, text: 4 };
+            return { html: '<span class="scroll"><table data-n="' + file.data + '"><thead><tr><th data-cell="0,0">m</th></tr></thead><tbody><tr><td data-cell="1,0">**1**</td></tr></tbody></table></span>', errors: [], cells: window.__cells ?? 2, text: 4, columns: ["m"] };
           }
           // A test can ask for drawings of 40 MiB, two past the budget.
           const filler = file.huge ? "<!--" + "x".repeat(40 * 1024 * 1024) + "-->" : "";
@@ -1272,8 +1316,8 @@ try {
   };
   // A press (`mousePressed`) or release (`mouseReleased`) at the viewport
   // point `[x, y]`.
-  const mouseAt = (type, [x, y], { clickCount = 1, modifiers = 0 } = {}) =>
-    send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount, modifiers });
+  const mouseAt = (type, [x, y], { clickCount = 1, modifiers = 0, button = "left", buttons = type === "mousePressed" ? 1 : 0 } = {}) =>
+    send("Input.dispatchMouseEvent", { type, x, y, button, buttons, clickCount, modifiers });
   // A real press and release at the point `pointIn` gives; returns it.
   const clickIn = async (sel, { i, at, modifiers = 0, clickCount = 1 } = {}) => {
     const p = await pointIn(sel, { i, at });
@@ -1436,7 +1480,6 @@ try {
     await expectEq(shown, "22");
     await expectEq("__reads.at(-1).join()", "s.csv");
   }, `${chart}\n\n${data}\n\nSee @ref(tbl-s).‸`);
-  await test("clicking a file's table edits its arguments", `${data}\n\nEnd‸`, () => clickIn(".w.table td"), `${data.slice(0, -1)}‸}\n\nEnd`);
   // Seven of 20,000 cells: the document's tables draw 100,000 in all.
   const many = new Array(6).fill('@table("s.csv")').join("\n\n");
   await test("a table past what a document's tables may draw shows its source, until it fits", `${many}\n\n@table("s.csv", align=[left])\n\nEnd‸`, async () => {
@@ -1633,7 +1676,6 @@ try {
     await mouse("mouseReleased", 0, 3);
     await sleep(50);
   }, "Intro\n\n@math()\n‸drawn\n‸@end(math)\n\nEnd");
-  await test("clicking a table edits its source, after its last row", "@table()\n@header(a; b)\n@row(1; 2)\n@end(table)\n\nEnd‸", () => clickIn(".w.table td"), "@table()\n@header(a; b)\n@row(1; 2)‸\n@end(table)\n\nEnd");
   const wide = `@table(caption=@format(A *cap*), align=[left, right, right]) {#t}\n@header(Tool; Time; <)\n@header(^; Idle; Busy)\n@row(${"w".repeat(300)}; 1;\n  two\n  lines)\n@row(^; ^; ^)\n@row(x; 2; 3; 4; 5)\nno row\n@end(table)\n\nEnd‸`;
   await test("a table is drawn with its caption above, its header and its merged cells", wide, async () => {
     const box = (sel) => `document.querySelector('.w.table ${sel}').getBoundingClientRect()`;
@@ -1670,7 +1712,7 @@ try {
     await sleep(50);
     await expectEq("document.querySelectorAll('.w.math').length", 1);
   }, "$drawn$ and text‸");
-  await test("a plain click on a link in a table edits the table", "@table()\n@header([x](https://x.org/a))\n@row(1)\n@end(table)\n\nEnd‸", () => clickIn(".w.table [data-href]"), "@table()\n@header([x](https://x.org/a))\n@row(1)‸\n@end(table)\n\nEnd");
+  await test("a plain click on a link in a table puts the caret there", "@table()\n@header([x](https://x.org/a))\n@row(1)\n@end(table)\n\nEnd‸", () => clickIn(".w.table [data-href]", { at: (r) => [r.right - 1, r.top + r.height / 2] }), "@table()\n@header([x](https://x.org/a)‸)\n@row(1)\n@end(table)\n\nEnd");
   await test("⌘-clicking a link opens it, leaving the caret", "See [x](https://x.org/a) now‸", async () => {
     await evaluate("__calls.length = 0");
     await clickIn("[data-href]", { modifiers: cmd });
@@ -1682,6 +1724,1099 @@ try {
     await clickIn(".editor .b", { at: (r) => [r.right - 2, r.top + r.height / 2] });
     await expectEq("document.querySelectorAll('.w.math').length", 1);
   }, "$drawn$ tail‸\n\nEnd");
+
+  console.log("tables");
+  const T = (header, row, tail = "\n\nEnd") => `@table()\n@header(${header})\n@row(${row})\n@end(table)${tail}`;
+  const menu = async (id) => {
+    await evaluate(`__listeners["menu"][0]({ payload: ${literal(id)} })`);
+    await sleep(30);
+  };
+  const press = async (...names) => {
+    for (const name of names) await key(name);
+  };
+  const composeIn = async (...steps) => {
+    for (const t of steps) {
+      await send("Input.imeSetComposition", { text: t, selectionStart: t.length, selectionEnd: t.length });
+      await sleep(20);
+    }
+    await send("Input.insertText", { text: steps.at(-1) });
+    await sleep(30);
+  };
+  const pasteText = (text) => evaluate(`(() => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", ${literal(text)});
+    document.querySelector(".editor").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  })()`);
+  const drawnTables = "document.querySelectorAll('.w.table.cells').length";
+  const cellEnd = (r) => [r.right - 2, r.top + r.height / 2];
+
+  await test("a click in a cell puts the caret where it is clicked, the table still drawn", T("a; b", "120; x") + "‸", async () => {
+    await clickIn(".w.table td", { at: cellEnd });
+    await type("7");
+    await expectEq(drawnTables, 1);
+    await expectEq("document.querySelector('.w.table').innerText.includes('@row')", false);
+  }, T("a; b", "1207‸; x"));
+  await test("a click in an empty cell, and typing there", T("a; b", "1;") + "‸", async () => {
+    await clickIn(".w.table td", { i: 1 });
+    await type("x");
+  }, T("a; b", "1; x‸"));
+  await test("typing in a row of empty cells", T("a; b", "‸;"), () => type("hi"), T("a; b", "hi‸;"));
+  await test("a cell emptied and typed in again", T("a; b", "1‸; 2"), async () => { await press("Backspace"); await type("9"); }, T("a; b", "9‸; 2"));
+  await test("typing inside bold text in a cell", T("a; b", "**b‸**; 2"), () => type("x"), T("a; b", "**bx‸**; 2"));
+  await test("a space typed at a cell's end shows, then a word", T("a; b", "one‸; 2"), async () => {
+    const width = "(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.w.table td')); return r.getBoundingClientRect().width; })()";
+    const before = await evaluate(width);
+    await type(" ");
+    await expectEq(`${width} > ${before} + 2`, true);
+    await type("two");
+  }, T("a; b", "one two‸; 2"));
+  await test("a semicolon typed in a cell is text, and shows without its backslash", T("a; b", "x‸; 2"), async () => {
+    await type(";y");
+    await expectEq("document.querySelector('.w.table td').innerText", "x;y");
+  }, T("a; b", String.raw`x\;y‸; 2`));
+  await test("Backspace over a semicolon takes its backslash", T("a; b", "x‸; 2"), async () => { await type(";"); await press("Backspace"); }, T("a; b", "x‸; 2"));
+  await test("the arrows take a semicolon and its backslash as one", T("a; b", String.raw`x\;y‸; 2`), async () => {
+    await press("ArrowLeft", "ArrowLeft");
+    await type("1");
+    await press("ArrowRight");
+    await type("2");
+  }, T("a; b", String.raw`x1\;2‸y; 2`));
+  await test("a cell starting with a semicolon is typed in before it", T("a; b", String.raw`‸\;y; 2`), () => type("x"), T("a; b", String.raw`x‸\;y; 2`));
+  await test("a formula typed in a cell", T("a; b", "‸; 2"), () => type("$x$"), T("a; b", "$x$‸; 2"));
+  await test("undo right after it leaves the dollars as text", T("a; b", "‸; 2"), async () => { await type("$x$"); await menu("undo"); }, T("a; b", String.raw`\$x\$‸; 2`));
+  await test("brackets are paired in a cell, and the row's aren't its", T("a; b", "1; x‸"), async () => {
+    await type("(y)");
+    await type(")");
+  }, T("a; b", String.raw`1; x(y)\)‸`));
+  await test("Backspace in a row's only, empty cell leaves the row", T("a", "‸"), () => press("Backspace"), T("a", "‸"));
+  await test("a word typed in a cell is undone as one", T("a; b", "1; ‸2"), async () => { await type("abc"); await menu("undo"); }, T("a; b", "1; ‸2"));
+  await test("going to another cell starts another undo step", T("a; b", "1‸; 2"), async () => {
+    await type("x");
+    await press("Tab");
+    await type("y");
+    await menu("undo");
+  }, T("a; b", "1x; 2‸"));
+
+  await test("Tab goes to the end of the next cell", T("a; b", "1‸; 23"), () => press("Tab"), T("a; b", "1; 23‸"));
+  await test("Tab goes on to the next row", T("a; b‸", "1; 2"), () => press("Tab"), T("a; b", "1‸; 2"));
+  await test("⇧Tab goes back, and stays in the first cell", T("a; b", "1‸; 2"), async () => { for (let i = 0; i < 4; i++) await key("Tab", { shift: true }); }, T("a‸; b", "1; 2"));
+  await test("Tab passes over joined cells", T("H‸; <; c", "1; 2; 3"), () => press("Tab"), T("H; <; c‸", "1; 2; 3"));
+  await test("Enter and ⇧Enter write nothing in a cell", T("a; b", "1‸; 2"), async () => { await key("Enter", { shift: true }); }, T("a; b", "1‸; 2"));
+  await test("→ goes on to the start of the next cell", T("a; b", "1‸; 23"), () => press("ArrowRight"), T("a; b", "1; ‸23"));
+  await test("→ goes on to the next row", T("a; b‸", "1; 2"), () => press("ArrowRight"), T("a; b", "‸1; 2"));
+  await test("← goes back to the end of the one before", T("a; b", "12; ‸3"), () => press("ArrowLeft"), T("a; b", "12‸; 3"));
+  await test("→ and ← stop in an empty cell", T("a; b; c", "1‸;; 3"), async () => {
+    await press("ArrowRight", "ArrowRight", "ArrowLeft");
+    await type("x");
+  }, T("a; b; c", "1; x‸; 3"));
+  await test("↓ and ↑ go to the cell below and above", T("a; b‸", "1; 2"), async () => {
+    await press("ArrowDown");
+    await type("x");
+    await press("ArrowUp");
+    await type("y");
+  }, T("a; by‸", "1; 2x"));
+  await test("↓ into an empty cell", T("a; b‸", "1;"), async () => { await press("ArrowDown"); await type("x"); }, T("a; b", "1; x‸"));
+  await test("↓ from a joined cell goes to the one under the caret", T(`H; ${"wide ".repeat(8)}‸; <`, "1; 2; 3"), () => press("ArrowDown"), T(`H; ${"wide ".repeat(8)}; <`, "1; 2; 3‸"));
+  await test("↓ out of the table", T("a", "1‸"), () => press("ArrowDown"), T("a", "1", "\n‸\nEnd"));
+  await test("→ out of the table", T("a", "1‸"), () => press("ArrowRight"), T("a", "1", "\n‸\nEnd"));
+  await test("↑ and ← out of the table", "Top\n\n" + T("‸a", "1"), async () => {
+    await press("ArrowUp");
+    await type("x");
+    await press("ArrowDown", "ArrowLeft");
+    await type("y");
+  }, "Top\nxy‸\n" + T("a", "1"));
+  await test("↑ and ← into the table from below", T("a", "1", "\n‸\nEnd"), async () => {
+    await press("ArrowUp");
+    await type("x");
+    await press("ArrowDown", "ArrowLeft");
+    await type("y");
+  }, T("a", "x1y‸"));
+  const lines = Array.from({ length: 60 }, (_, i) => `word${i}`).join(" ");
+  await test("↓ in a cell of several lines goes down in it", T("a; b", `‸${lines}; 2`), async () => {
+    await press("ArrowDown");
+    // The page tells of the caret after the key.
+    await waitFor("(([a]) => a > 40 && a < 400)(wasmBindings.rinee_selection())");
+    await press("ArrowUp");
+  }, T("a; b", `‸${lines}; 2`));
+  const rows = (n, mark) => {
+    const each = Array.from({ length: n }, (_, i) => `@row(${i}; x${mark === i ? "‸" : ""})`);
+    return `@table()\n@header(a; b)\n${each.join("\n")}\n@end(table)\n\nEnd`;
+  };
+  await test("↓ goes on past what is in view", rows(80, 0), async () => {
+    for (let i = 0; i < 70; i++) await press("ArrowDown");
+    await inView("getSelection().getRangeAt(0)");
+  }, rows(80, 70));
+  await test("↑ goes back up past what is in view", rows(80, 75), async () => {
+    for (let i = 0; i < 70; i++) await press("ArrowUp");
+    await inView("getSelection().getRangeAt(0)");
+  }, rows(80, 5));
+  await test("a table alone in the document is left by ↓", T("a", "1‸", ""), async () => { await press("ArrowDown"); await type("x"); }, T("a", "1", "\nx‸"));
+  await test("a table alone in the document is left by ↑", T("a‸", "1", ""), async () => { await press("ArrowUp"); await type("x"); }, "x‸\n" + T("a", "1", ""));
+  await test("a document starting with a table opens drawn, in its first cell", "x‸", async () => {
+    await evaluate(`wasmBindings.rinee_load(${literal(T("a", "1"))})`);
+    await expectEq(drawnTables, 1);
+  }, T("‸a", "1"));
+
+  await test("Backspace at a cell's start and Delete at its end change nothing", T("a; b", "1; ‸2"), async () => { await press("Backspace", "ArrowRight", "Delete"); }, T("a; b", "1; 2‸"));
+  await test("⌥⌫ at a cell's start changes nothing", T("a; b", "one; ‸two"), () => key("Backspace", { alt: true, commands: ["deleteWordBackward"] }), T("a; b", "one; ‸two"));
+  await test("⌥⌫ in a cell deletes a word of it", T("a; b", "one; two three‸"), () => key("Backspace", { alt: true, commands: ["deleteWordBackward"] }), T("a; b", "one; two ‸"));
+  await test("⌘⌫ deletes to the cell's start", T("a; b", "one; two three‸"), () => key("Backspace", { cmd: true, commands: ["deleteToBeginningOfLine"] }), T("a; b", "one;‸ "));
+
+  await test("Vietnamese composed in a cell", T("a; b", "Ti‸; 2"), () => composeIn("ê", "ên", "ếng"), T("a; b", "Tiếng‸; 2"));
+  await test("Japanese composed in an empty cell, then in the next", T("a; b; c", "1‸;;"), async () => {
+    await press("Tab");
+    await composeIn("に", "日本");
+    await press("Tab");
+    await composeIn("ご", "語");
+    await type("x");
+  }, T("a; b; c", "1; 日本; 語x‸"));
+
+  await test("bold on a word of a cell", T("a; b", "one ‸two‸; 2"), () => menu("bold"), T("a; b", "one **‸two‸**; 2"));
+  await test("a heading or list command does nothing in a cell", T("a; b", "1‸; 2"), async () => {
+    for (const id of ["heading_2", "heading_up", "bullet_list", "quote", "move_line_up"]) await menu(id);
+  }, T("a; b", "1‸; 2"));
+  await test("text pasted in a cell stays in it", T("a; b", "1‸; 2"), () => pasteText("a;b\n(c"), T("a; b", String.raw`1a\;b \(c‸; 2`));
+  await test("a block inserted from a cell goes after the table", T("a; b", "1‸; 2"), () => menu("insert:math"), T("a; b", "1; 2", "\n\n@math()\n‸\n@end(math)\n\nEnd"));
+  await test("a suggestion takes Enter before the table does", "# Intro {#sec-intro}\n\n" + T("a; b", "‸; 2"), async () => {
+    await type("@ref(s");
+    await shown(".completion");
+    await press("Enter");
+  }, "# Intro {#sec-intro}\n\n" + T("a; b", "@ref(sec-intro‸); 2"));
+  await test("a double click selects a word of a cell", T("a; b", "one two; 2") + "‸", async () => {
+    const at = (r) => [r.left + 20, r.top + r.height / 2];
+    await clickIn(".w.table td", { at });
+    await clickIn(".w.table td", { at, clickCount: 2 });
+  }, T("a; b", "‸one‸ two; 2"));
+  await test("a triple click selects a cell's text", T("a; b", "one two; 2") + "‸", async () => {
+    for (const clickCount of [1, 2, 3]) await clickIn(".w.table td", { clickCount });
+  }, T("a; b", "‸one two‸; 2"));
+  await test("a formula in a cell is edited where it is clicked", T("a; b", "$drawn$; 2") + "‸", async () => {
+    await clickIn(".w.table .w.math");
+    await expectEq(drawnTables, 1);
+  }, T("a; b", "$drawn‸$; 2"));
+  await test("a click on a cell its row lacks shows the source, where it goes", T("a; b; c", "1") + "‸", async () => {
+    await clickIn(".w.table td", { i: 2 });
+    await expectEq(drawnTables, 0);
+  }, T("a; b; c", "1‸"));
+  await test("a click on a table's caption shows its source, there", `@table(caption="Cap")\n@header(a)\n@end(table)\n\nEnd‸`, async () => {
+    await clickIn(".w.table .caption");
+    await expectEq(drawnTables, 0);
+    await type("s");
+  }, `@table(caption="Caps‸")\n@header(a)\n@end(table)\n\nEnd`);
+  await test("text dropped in a cell stays in it", "One; two\n\n" + T("a; b", "1; 2") + "‸", async () => {
+    const [x, y] = await pointIn(".w.table td", { at: cellEnd });
+    await evaluate(`(() => {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "a;b");
+      document.querySelector(".editor").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, clientX: ${x}, clientY: ${y}, bubbles: true, cancelable: true }));
+    })()`);
+  }, "One; two\n\n" + T("a; b", String.raw`1 ‸a\;b‸; 2`));
+  await test("a line break in a cell's source shows as a space, and is deleted as one", "@table()\n@header(one\n  ‸two)\n@end(table)", async () => {
+    await expectEq("document.querySelector('.w.table th').innerText", "one two");
+    await press("Backspace");
+  }, "@table()\n@header(one‸two)\n@end(table)");
+  const called = (row) => "@callout(note)\n" + T("a; b", row, "") + "\n@end(callout)";
+  await test("a table in a callout is typed in", called("‸; 2"), () => type("x;"), called(String.raw`x\;‸; 2`));
+  await test("a selection from the text above into a table takes all of it", "T‸op\n\n" + T("a; b", "1; 2"), async () => {
+    const p = await pointIn(".w.table td", { at: cellEnd });
+    await mouseAt("mousePressed", p, { modifiers: 8 });
+    await mouseAt("mouseReleased", p, { modifiers: 8 });
+    await sleep(50);
+  }, "T‸op\n\n" + T("a; b", "1; 2", "") + "‸\n\nEnd");
+  await test("a wide table is scrolled to the caret's cell", `@table()\n@header(${columns}‸)\n@end(table)`, async () => {
+    const scrolled = "document.querySelector('.w.table .scroll').scrollLeft";
+    await key("Tab", { shift: true });
+    await expectEq(`${scrolled} > 100`, true);
+    for (let i = 0; i < 38; i++) await key("Tab", { shift: true });
+    await expectEq(`${scrolled} < 50`, true);
+  }, `@table()\n@header(${columns.replace("column0", "column0‸")})\n@end(table)`);
+
+  // Once a key's selection change has come.
+  const sourceShows = async (yes) => {
+    await waitFor(`${drawnTables} === ${yes ? 0 : 1}`);
+    await expectEq(drawnTables, yes ? 0 : 1);
+  };
+  await test("Edit Source keeps the caret at its character, and back", T("a; b", "12‸3; 4"), async () => {
+    await menu("table:source");
+    await sourceShows(true);
+    await expectEq("document.querySelector('.b.table .src').textContent.includes('@row(123; 4)')", true);
+    await type("x");
+    await menu("table:source");
+    await sourceShows(false);
+    await type("y");
+  }, T("a; b", "12xy‸3; 4"));
+  await test("a table's source is edited as text", T("a; b", "1; 2‸"), async () => {
+    await menu("table:source");
+    await press("ArrowRight", "Enter");
+    await type("@row(3; 4)");
+    await sourceShows(true);
+  }, "@table()\n@header(a; b)\n@row(1; 2)\n@row(3; 4)‸\n@end(table)\n\nEnd");
+  await test("a table's source is drawn once the caret leaves it", T("a; b", "1; 2‸"), async () => {
+    await menu("table:source");
+    await press("ArrowDown", "ArrowDown");
+    await sourceShows(false);
+  }, T("a; b", "1; 2", "\n‸\nEnd"));
+  await test("Edit Source from outside a cell of the source goes to the nearest", T("a; b", "1; 2‸"), async () => {
+    await menu("table:source");
+    await press("ArrowDown");
+    await menu("table:source");
+    await sourceShows(false);
+  }, T("a; b", "1; 2‸"));
+  await test("Edit Source outside a table says so", "Text‸", async () => {
+    await menu("table:source");
+    await expectEq("document.querySelector('.status').textContent.includes('Put the caret in a table.')", true);
+  }, "Text‸");
+  await test("a find match outside a table's cells shows its source, one in a cell doesn't", `@table(align=[left])\n@header(wood)\n@end(table)\n\nEnd‸`, async () => {
+    await menu("find");
+    await sleep(30);
+    await type("wood");
+    await sleep(30);
+    await sourceShows(false);
+    for (let i = 0; i < 4; i++) await key("Backspace");
+    await type("align");
+    await sleep(30);
+    await sourceShows(true);
+    await key("Escape");
+  }, `@table(‸align‸=[left])\n@header(wood)\n@end(table)\n\nEnd`);
+  await test("a table typed by hand shows its source until the caret leaves it", "Top\n\n‸\n\nEnd", async () => {
+    for (const ch of "@table()\n@header(a; <; b)\n@row(1; $x; 3)\n@row(4;; 5)\n@end(table)") {
+      await type(ch);
+      await expectEq(drawnTables, 0);
+    }
+    await press("ArrowDown");
+    await sourceShows(false);
+  }, "Top\n\n@table()\n@header(a; <; b)\n@row(1; $x; 3)\n@row(4;; 5)\n@end(table)\n‸\nEnd");
+  await test("Insert › Table is drawn at once, its first header selected", "Top‸", async () => {
+    await menu("insert:table");
+    await sourceShows(false);
+    await type("x");
+  }, "Top\n\n@table()\n@header(x‸; Column)\n@row(Cell; Cell)\n@end(table)");
+
+  console.log("selecting a table's cells");
+  const cellsAre = async (want) => {
+    const cells = "Array.from(wasmBindings.rinee_cells()).join()";
+    await waitFor(`${cells} === "${want}"`);
+    await expectEq(cells, want);
+  };
+  // Two header cells, joined over the second and third column, and two rows.
+  const M = (cells) => `@table()\n@header(a; b; <)\n${cells}\n@end(table)\n\nEnd`;
+  const nine = "@row(1; 2; 3)\n@row(4; 5; 6)";
+  const selectAll = () => key("a", { cmd: true, commands: ["selectAll"] });
+  // A real drag, its button held, over the middles of the cells `is`.
+  const dragOver = async (...is) => {
+    const points = [];
+    for (const i of is) points.push(typeof i === "number" ? await pointIn(".w.table :is(td, th)", { i }) : i);
+    await mouseAt("mousePressed", points[0]);
+    // A hand moves a little first: Chrome starts a selection at the first move.
+    points.splice(1, 0, [points[0][0] + 1, points[0][1]]);
+    for (const [x, y] of points.slice(1)) {
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "left", buttons: 1 });
+      await sleep(20);
+    }
+    await mouseAt("mouseReleased", points.at(-1));
+    await sleep(50);
+  };
+  await test("the first letter composed on a selected cell replaces its text", T("a; b", "old‸; 2"), async () => {
+    await press("Enter");
+    await cellsAre("1,0,1,0");
+    await composeIn("に", "日本");
+    await cellsAre("");
+  }, T("a; b", "日本‸; 2"));
+  await test("a composition on a selected cell given up leaves its text", T("a; b", "old‸; 2"), async () => {
+    await press("Enter");
+    await send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    await sleep(20);
+    await send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+    await sleep(50);
+    await expectEq("document.querySelector('.w.table td').innerText", "old");
+  }, T("a; b", "old‸; 2"));
+  await test("composing on a selected empty cell", T("a; b", "‸; 2"), async () => { await press("Enter"); await composeIn("ê", "ế"); }, T("a; b", "ế‸; 2"));
+  await test("Enter selects the cell, and again edits it at its end", T("a; b", "o‸ne; 2"), async () => {
+    await press("Enter");
+    await cellsAre("1,0,1,0");
+    await expectEq("document.querySelectorAll('[aria-selected=true]').length", 1);
+    await press("Enter");
+    await cellsAre("");
+    await expectEq("document.querySelectorAll('[aria-selected=true]').length", 0);
+    await type("x");
+  }, T("a; b", "onex‸; 2"));
+  await test("⇧Enter does nothing to a cell selected", T("a; b", "1‸; 2"), async () => { await press("Enter"); await key("Enter", { shift: true }); await cellsAre("1,0,1,0"); }, T("a; b", "1‸; 2"));
+  await test("typing replaces what a selected cell holds, as one undo step", T("a; b", "one; **t‸wo**"), async () => {
+    await press("Enter");
+    await type("xy;");
+    await expectEq("wasmBindings.rinee_text().includes('xy')", true);
+    await menu("undo");
+  }, T("a; b", "one; **two**‸"));
+  await test("after undoing it, the cell is selected again", T("a; b", "one‸; 2"), async () => { await press("Enter"); await type("x"); await menu("undo"); await cellsAre("1,0,1,0"); }, T("a; b", "one‸; 2"));
+  await test("Tab and ⇧Tab select the next cell and the one before", M(nine).replace("a;", "a‸;"), async () => {
+    await press("Enter", "Tab");
+    await cellsAre("0,1,0,1");
+    await press("Tab");
+    await cellsAre("1,0,1,0");
+    await key("Tab", { shift: true });
+    await cellsAre("0,1,0,1");
+  }, M(nine).replace("b;", "b‸;"));
+  await test("the arrows select another cell, and with ⇧ extend", M(nine).replace("2;", "2‸;"), async () => {
+    await press("Enter", "ArrowRight");
+    await cellsAre("1,2,1,2");
+    await press("ArrowDown", "ArrowDown", "ArrowRight");
+    await cellsAre("2,2,2,2");
+    await key("ArrowLeft", { shift: true });
+    await cellsAre("2,2,2,1");
+    await key("ArrowUp", { shift: true });
+    await cellsAre("2,2,1,1");
+    await expectEq("document.querySelectorAll('[aria-selected=true]').length", 4);
+    await press("ArrowLeft");
+    await cellsAre("2,1,2,1");
+    await press("ArrowUp", "ArrowUp", "ArrowUp");
+    await cellsAre("0,1,0,1");
+  }, M(nine).replace("b;", "b‸;"));
+  await test("⇧ and an arrow over a cell's edge selects cells", T("a; b", "1‸; 2"), async () => { await key("ArrowRight", { shift: true }); await cellsAre("1,0,1,1"); }, T("a; b", "1‸; 2"));
+  await test("⇧ and an arrow within a cell selects text", T("a; b", "one‸; 2"), async () => { await key("ArrowLeft", { shift: true }); await cellsAre(""); }, T("a; b", "on‸e‸; 2"));
+  await test("Backspace clears the cells selected, and undo gives them back", M(nine).replace("5;", "5‸;"), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    await key("ArrowUp", { shift: true });
+    await press("Backspace");
+    await expectEq(String.raw`wasmBindings.rinee_text().includes('@row(1; ; )\n@row(4; ; )')`, true);
+    await cellsAre("2,1,1,2");
+    await menu("undo");
+    await cellsAre("2,1,1,2");
+  }, M(nine).replace("5;", "5‸;"));
+  await test("Esc selects the cell, then leaves the table", T("a; b", "1‸; 2"), async () => {
+    await press("Escape");
+    await cellsAre("1,0,1,0");
+    await press("Escape");
+    await cellsAre("");
+  }, T("a; b", "1; 2", "\n‸\nEnd"));
+  await test("Tab in the last cell adds a row", T("a; b", "1; 2‸"), async () => { await press("Tab"); await type("x"); }, T("a; b", "1; 2)\n@row(x‸; "));
+  await test("Tab in the last cell selected adds a row, its first cell selected", T("a; b", "1; 2‸"), async () => { await press("Enter", "Tab"); await cellsAre("2,0,2,0"); }, T("a; b", "1; 2)\n@row(‸; "));
+  await test("a drag from a cell to others selects them, the first the active one", M(nine) + "‸", async () => {
+    await dragOver(3, 7, 6);
+    await cellsAre("1,1,2,1");
+    await expectEq("document.querySelectorAll('[aria-selected=true]').length", 2);
+  }, M(nine).replace("2;", "2‸;"));
+  await test("a drag over a joined cell takes in all of it", M(nine) + "‸", async () => {
+    await dragOver(3, 1);
+    await cellsAre("1,1,0,1");
+    await expectEq("document.querySelectorAll('[aria-selected=true]').length", 3);
+  }, M(nine).replace("2;", "2‸;"));
+  await test("a drag back to its cell selects text", T("a; b", "one two; 2") + "‸", async () => {
+    const [x, y] = await pointIn(".w.table td", { at: (r) => [r.left + 4, r.top + r.height / 2] });
+    await dragOver([x, y], 3, await pointIn(".w.table td", { at: cellEnd }));
+    await cellsAre("");
+  }, T("a; b", "‸one two‸; 2"));
+  await test("a drag from a cell to the text below takes in the table", T("a; b", "1; 2") + "‸", async () => {
+    await dragOver(2, 3, await pointIn(".editor .b:last-child", { at: (r) => [r.left + 2, r.top + r.height / 2] }));
+    await cellsAre("");
+  }, "‸" + T("a; b", "1; 2") .replace("End", "‸End"));
+  await test("a drag from a formula in a cell selects cells too", T("a; b", "$drawn$; 2") + "‸", async () => {
+    await dragOver(await pointIn(".w.table .w.math"), 3);
+    await cellsAre("1,0,1,1");
+  }, T("a; b", "$drawn$‸; 2"));
+  await test("a formula in a cell pressed and released outside the table changes nothing", T("a; b", "$drawn$; 2") + "‸", async () => {
+    await dragOver(await pointIn(".w.table .w.math"), await pointIn(".editor .b:last-child"));
+  }, T("a; b", "$drawn$; 2") + "‸");
+  await test("⇧-click selects the cells up to it", M(nine).replace("1;", "1‸;"), async () => {
+    await clickIn(".w.table :is(td, th)", { i: 6, modifiers: 8 });
+    await cellsAre("1,0,2,1");
+    await clickIn(".w.table :is(td, th)", { i: 4, modifiers: 8 });
+    await cellsAre("1,0,1,2");
+  }, M(nine).replace("1;", "1‸;"));
+  await test("a click on a selected cell edits it", T("a; b", "‸; 2"), async () => {
+    await press("Enter");
+    await clickIn(".w.table td");
+    await cellsAre("");
+  }, T("a; b", "‸; 2"));
+  await test("⌘A takes the cell's text, the table's cells, then the document", "Top\n\n" + T("a; b", "o‸ne; 2"), async () => {
+    await selectAll();
+    await expectEq("(([a, b]) => b - a)(wasmBindings.rinee_selection())", 3);
+    await selectAll();
+    await cellsAre("0,0,1,1");
+    await selectAll();
+    await cellsAre("");
+  }, "‸Top\n\n" + T("a; b", "one; 2") + "‸");
+  await test("⌘L selects the caret's row", T("a; b", "1; 2‸"), async () => { await menu("select_line"); await cellsAre("1,0,1,1"); }, T("a; b", "1‸; 2"));
+  await test("format, heading and list commands do nothing to cells selected", T("a; b", "1‸; 2"), async () => {
+    await press("Enter");
+    for (const id of ["bold", "link", "clear_formatting", "insert_footnote", "heading_1", "quote", "move_line_down"]) await menu(id);
+    await cellsAre("1,0,1,0");
+  }, T("a; b", "1‸; 2"));
+  await test("the caret and the page's own selection don't show with cells selected", T("a; b", "one‸; 2"), async () => {
+    await press("Enter");
+    await expectEq("getComputedStyle(document.querySelector('.editor')).caretColor", "rgba(0, 0, 0, 0)");
+    await expectEq("getComputedStyle(document.querySelector('.editor'), '::selection').backgroundColor", "rgba(0, 0, 0, 0)");
+  }, T("a; b", "one‸; 2"));
+  await test("a cell selected doesn't show its markup", T("a; b", "**o‸ne**; 2"), async () => {
+    await press("Enter");
+    await expectEq("document.querySelector('.w.table td').innerText", "one");
+  }, T("a; b", "**one**‸; 2"));
+  await test("an arrow brings the cell it selects into view", rows(80, 0), async () => {
+    await press("Enter");
+    for (let i = 0; i < 60; i++) await press("ArrowDown");
+    await inView("document.querySelector('[aria-selected=true]')");
+  }, rows(80, 60));
+
+  console.log("copying a table's cells");
+  // What `type` (`copy`, `cut`) puts on the clipboard, as "text / html".
+  const clip = (type) => evaluate(`(() => {
+    const dt = new DataTransfer();
+    document.querySelector(".editor").dispatchEvent(new ClipboardEvent("${type}", { clipboardData: dt, bubbles: true, cancelable: true }));
+    return dt.getData("text/plain") + " / " + dt.getData("text/html");
+  })()`);
+  const same = (got, want) => {
+    if (got !== want) throw new Error(`${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+  };
+  await test("selecting cells closes the suggestions for the text typed", T("‸; b", "1; 2"), async () => {
+    await type(":tad");
+    await waitFor("document.querySelectorAll('.completion').length === 1");
+    await menu("table:select_table");
+    await expectEq("document.querySelectorAll('.completion').length", 0);
+    await press("Tab");
+    await cellsAre("0,1,0,1");
+    await press("Enter");
+  }, T(":tad; b‸", "1; 2"));
+  if (process.platform === "darwin") {
+    await test("the Mac's ⌃Y replaces the text of the cell selected", T("a; b", "‸1; 2"), async () => {
+      await key("k", { ctrl: true });
+      await press("Tab", "Enter");
+      await key("y", { ctrl: true });
+    }, T("a; b", "; 1‸"));
+  }
+  await test("cells are copied as tabs and as a table", T("a; b", String.raw`‸1\;; **2**`), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    same(await clip("copy"), "1;\t2 / <table><tr><td>1;</td><td><b>2</b></td></tr></table>");
+    await cellsAre("1,0,1,1");
+  }, T("a; b", String.raw`1\;‸; **2**`));
+  await test("cells cut are cleared, in one undo step", T("a; b", "1‸; 2"), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    same((await clip("cut")).split(" / ")[0], "1\t2");
+    await expectEq("wasmBindings.rinee_text().includes('@row(; )')", true);
+    await menu("undo");
+    await cellsAre("1,0,1,1");
+  }, T("a; b", "1‸; 2"));
+  await test("a cell's text is copied without its backslashes", T("a; b", String.raw`‸1\;x‸; 2`), async () => same(await clip("copy"), "1;x / "), T("a; b", String.raw`‸1\;x‸; 2`));
+  await test("a cell's text cut leaves the cell", T("a; b", String.raw`1‸\;x‸; 2`), async () => same(await clip("cut"), ";x / "), T("a; b", "1‸; 2"));
+  await test("text from a spreadsheet is pasted in a cell on one line", T("a; b", "‸; 2"), () => pasteText("a\tb\r\nc;d\r\n"), T("a; b", String.raw`a b c\;d‸; 2`));
+  await test("a paste with cells selected replaces the active one's text", T("a; b", "1‸; 2"), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    await pasteText("x;y");
+  }, T("a; b", String.raw`x\;y‸; 2`));
+  await test("a table selected with text round it is copied as its source", "T‸op\n\n" + T("a", "1") + "‸", async () => same(await clip("copy"), "op\n\n" + T("a", "1") + " / "), "T‸op\n\n" + T("a", "1") + "‸");
+
+  await test("text pasted over a word it holds is one line", T("a; b", "‸Total‸; 2"), () => pasteText("Total\t5\r\n"), T("a; b", "Total 5‸; 2"));
+  await test("⌘E in an empty cell makes code of what is typed", T("a; b", "‸; 2"), async () => {
+    await menu("code");
+    await expectEq(String.raw`document.querySelector('.w.table').textContent.includes('\\')`, false);
+    await type("x;y");
+  }, T("a; b", "`x;y‸`; 2"));
+  await test("⌘E twice in an empty cell leaves it empty", T("a; b", "‸; 2"), async () => {
+    await menu("code");
+    await menu("code");
+  }, T("a; b", "‸; 2"));
+  await test("composing on a cell its row lacks changes nothing", T("a; b", "1‸"), async () => {
+    await key("Enter");
+    await key("ArrowRight");
+    await cellsAre("1,1,1,1");
+    await composeIn("に", "日本");
+  }, T("a; b", "1‸"));
+
+  console.log("a table's menu");
+  const said = async (text) => {
+    // Announced too, as a status.
+    await waitFor(`document.querySelector(".status-msg[role=status]")?.textContent === ${literal(text)}`);
+    await expectEq(`document.querySelector(".status-msg")?.textContent`, text);
+  };
+  const EDGE = "It is at the edge already.";
+  // Each action with the caret in the first row, and what it says.
+  await test("cutting cells of a table with errors says why they stay", T("a; b", "1‸; 2; 3"), async () => {
+    await key("Enter");
+    same((await clip("cut")).split(" / ")[0], "1");
+    await said("Fix the table's errors first: Edit Source shows them.");
+  }, T("a; b", "1‸; 2; 3"));
+  for (const [id, after, says] of [
+    ["row_above", "@header(a; b; <)\n@row(; ; )\n@row(1‸; 2; 3)\n@row(4; 5; 6)", "Row inserted."],
+    ["row_below", "@header(a; b; <)\n@row(1‸; 2; 3)\n@row(; ; )\n@row(4; 5; 6)", "Row inserted."],
+    ["column_before", "@header(; a; b; <)\n@row(; 1‸; 2; 3)\n@row(; 4; 5; 6)", "Column inserted."],
+    ["column_after", "@header(a; ; b; <)\n@row(1‸; ; 2; 3)\n@row(4; ; 5; 6)", "Column inserted."],
+    ["delete_rows", "@header(a; b; <)\n@row(4‸; 5; 6)", "Rows deleted."],
+    ["delete_columns", "@header(b; <)\n@row(2‸; 3)\n@row(5; 6)", "Columns deleted."],
+    ["row_up", "@header(a; b; <)\n@row(1‸; 2; 3)\n@row(4; 5; 6)", EDGE],
+    ["row_down", "@header(a; b; <)\n@row(4; 5; 6)\n@row(1‸; 2; 3)", "Rows moved."],
+    ["column_left", "@header(a; b; <)\n@row(1‸; 2; 3)\n@row(4; 5; 6)", EDGE],
+    ["column_right", "@header(b; <; a)\n@row(2; 3; 1‸)\n@row(5; 6; 4)", "Columns moved."],
+    ["merge", "@header(a; b; <)\n@row(1‸; 2; 3)\n@row(4; 5; 6)", "Select more than one cell to merge."],
+    ["split", "@header(a; b; <)\n@row(1‸; 2; 3)\n@row(4; 5; 6)", "This cell isn't merged."],
+  ]) {
+    const start = "@header(a; b; <)\n@row(1‸; 2; 3)\n@row(4; 5; 6)";
+    const table = (rows) => `@table()\n${rows}\n@end(table)\n\nEnd`;
+    await test(`table menu: ${id}`, table(start), async () => {
+      await menu(`table:${id}`);
+      await said(says);
+    }, table(after));
+    if (after === start) continue;
+    await test(`table menu: ${id}, undone in one step`, table(start), async () => {
+      const before = await evaluate("wasmBindings.rinee_text()");
+      await menu(`table:${id}`);
+      await expectEq(`wasmBindings.rinee_text() !== ${literal(before)}`, true);
+      await menu("undo");
+    }, table(start));
+  }
+  for (const [id, words] of [["align_center", "center, left"], ["align_right", "right, left"]]) {
+    await test(`table menu: ${id}`, T("a; b", "1‸; 2"), async () => {
+      await menu(`table:${id}`);
+      await said("Columns aligned.");
+    }, T("a; b", "1‸; 2").replace("@table()", `@table(align=[${words}])`));
+  }
+  await test("table menu: align_left", T("a; b", "1‸; 2").replace("@table()", "@table(align=[right, left])"), () => menu("table:align_left"), T("a; b", "1‸; 2"));
+  await test("table menu: merge, then split", M("@row(1‸; 2; 3)"), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    await menu("table:merge");
+    await said("Cells merged.");
+    await expectEq("wasmBindings.rinee_text().includes('@row(1 2; <; 3)')", true);
+    await menu("table:split");
+    await said("Cells split.");
+  }, M("@row(1 2‸; ; 3)"));
+  await test("cells merged from the last to the first are typed in", T("a; b", "1; 2‸"), async () => {
+    await press("Enter");
+    await key("ArrowLeft", { shift: true });
+    await menu("table:merge");
+    await cellsAre("1,0,1,0");
+    await type("x");
+    await sourceShows(false);
+    await type("y");
+  }, T("a; b", "xy‸; <"));
+  await test("cells merged from the last to the first are pasted over, and Enter goes in", T("a; b", "1; 2‸"), async () => {
+    await press("Enter");
+    await key("ArrowLeft", { shift: true });
+    await menu("table:merge");
+    await pasteText("p");
+    await press("Enter", "Enter");
+    await sourceShows(false);
+    await type("q");
+  }, T("a; b", "pq‸; <"));
+  await test("table menu: delete_table", "Top\n\n" + T("a; b", "1‸; 2"), async () => {
+    await menu("table:delete_table");
+    await said("Table deleted.");
+  }, "Top\n\n‸\n\nEnd");
+  for (const [id, cells] of [["select_row", "1,0,1,2"], ["select_column", "0,0,2,0"], ["select_table", "0,0,2,2"]]) {
+    await test(`table menu: ${id}`, M(nine.replace("1;", "1‸;")), async () => {
+      await menu(`table:${id}`);
+      await cellsAre(cells);
+      await expectEq("document.activeElement.className.includes('editor')", true);
+      await press("Enter");
+    }, M(id === "select_row" ? nine.replace("1;", "1‸;") : nine).replace("(a;", id === "select_row" ? "(a;" : "(a‸;"));
+  }
+  await test("Select Row draws a table whose source is open", M(nine.replace("4", "4‸")), async () => {
+    await menu("table:source");
+    await sourceShows(true);
+    await menu("table:select_row");
+    await sourceShows(false);
+    await cellsAre("2,0,2,2");
+  }, M(nine.replace("4", "4‸")));
+  await test("a table's action out of a table says so", "a‸b", async () => {
+    await menu("table:row_below");
+    await said("Put the caret in a table.");
+    await menu("table:select_row");
+  }, "a‸b");
+  // In the app those keys are the menu's.
+  await test("Move Line Down and Up, ⌥↓ and ⌥↑, move a table's rows", M(nine.replace("1;", "1‸;")), async () => {
+    await menu("move_line_down");
+    await said("Rows moved.");
+    await menu("move_line_down");
+    await said(EDGE);
+    await expectEq(String.raw`wasmBindings.rinee_text().includes('@row(4; 5; 6)\n@row(1; 2; 3)')`, true);
+    await menu("move_line_up");
+  }, M(nine.replace("1;", "1‸;")));
+  await test("⌥→ and ⌥← move the columns of the cells selected", M(nine.replace("1;", "1‸;")), async () => {
+    await press("Enter");
+    await key("ArrowRight", { alt: true });
+    await cellsAre("1,2,1,2");
+    await expectEq("wasmBindings.rinee_text().includes('@row(2; 3; 1)')", true);
+    await key("ArrowRight", { alt: true });
+    await said(EDGE);
+    await key("ArrowLeft", { alt: true });
+    await cellsAre("1,0,1,0");
+  }, M(nine.replace("1;", "1‸;")));
+  await test("Backspace over a table's errors says why it can't", M("@row(1‸; 2; 3; 4)"), async () => {
+    await press("Enter", "Backspace");
+    await said("Fix the table's errors first: Edit Source shows them.");
+  }, M("@row(1‸; 2; 3; 4)"));
+  // What a right click at a point asks the app to show for a table: the
+  // actions that apply, or null for none of a table's.
+  const menuAt = async ([x, y]) => {
+    await evaluate("delete __args.editor_menu");
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "right", buttons: 2, clickCount: 1 });
+    await sleep(30);
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "right", buttons: 0, clickCount: 1 });
+    await waitFor("__args.editor_menu");
+    return evaluate("(t => t.length ? t.filter(i => i[1]).map(i => i[0]).join(' ') : null)(__args.editor_menu.table)");
+  };
+  const cellAt = (slot) => pointIn(`.w.table [data-cell="${slot}"]`, { at: (r) => [r.left + r.width / 2, r.top + r.height / 2] });
+  await test("a right click in a cell puts the caret there and lists what applies", M(nine) + "‸", async () => {
+    same(await menuAt(await cellAt("1,0")), "source row_above row_below column_before column_after delete_rows delete_columns row_down column_right align_left align_center align_right select_row select_column select_table delete_table");
+    await expectEq("(s => s >= wasmBindings.rinee_text().indexOf('1;') && s <= wasmBindings.rinee_text().indexOf(';', wasmBindings.rinee_text().indexOf('1;')))(wasmBindings.rinee_selection()[0])", true);
+    await menu("table:select_row");
+    await press("Enter");
+  }, M(nine.replace("1;", "1‸;")));
+  await test("a right click on a cell selected keeps the cells", M(nine.replace("1;", "1‸;")), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    same((await menuAt(await cellAt("1,1"))).includes(" merge "), true);
+    await cellsAre("1,0,1,1");
+    await menu("table:merge");
+  }, M(nine.replace("1; 2", "1 2‸; <")));
+  await test("a right click on a cell not selected drops the cells", M(nine.replace("1;", "1‸;")), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    same((await menuAt(await cellAt("2,2"))).includes("merge"), false);
+    await cellsAre("");
+    await press("End");
+  }, M(nine.replace("6", "6‸")));
+  await test("a right click off a table lists none of its actions", M(nine.replace("1;", "1‸;")), async () => {
+    same(await menuAt(await pointIn(".editor .b:last-child", { at: (r) => [r.left + 6, r.top + r.height / 2] })), null);
+    await press("End");
+  }, M(nine) + "‸");
+
+  console.log("the controls over a table");
+  const button = (label) => `.table-controls button[aria-label="${label}"]`;
+  const showing = `[...document.querySelectorAll(".table-controls button")].filter(b => b.offsetWidth).map(b => b.ariaLabel).join()`;
+  const shows = async (...labels) => {
+    await waitFor(`${showing} === ${literal(labels.join())}`);
+    await expectEq(showing, labels.join());
+  };
+  const mid = (selector) => pointIn(selector, { at: (r) => [r.left + r.width / 2, r.top + r.height / 2] });
+  const hover = async (point) => {
+    await mouseAt("mouseMoved", point, { button: "none", buttons: 0 });
+    await sleep(50);
+  };
+  const clickOn = async (label, modifiers = {}) => {
+    await waitFor(`document.querySelector(${literal(button(label))})?.offsetWidth`);
+    await clickIn(button(label), { at: (r) => [r.left + r.width / 2, r.top + r.height / 2], ...modifiers });
+    await sleep(50);
+  };
+  const all = (row, column) => [`Select row ${row}`, `Select column ${column}`, "Add a row", "Add a column", "Edit Source"];
+  // The rows moved with the pointer: from a handle to a point, not released.
+  const lift = async (label, to) => {
+    await waitFor(`document.querySelector(${literal(button(label))})?.offsetWidth`);
+    const from = await mid(button(label));
+    await mouseAt("mousePressed", from);
+    await mouseAt("mouseMoved", [from[0] + 6, from[1] + 6], { buttons: 1 });
+    await mouseAt("mouseMoved", to, { buttons: 1 });
+    await sleep(50);
+    return to;
+  };
+  const edgeOf = (slot, where) => pointIn(`.w.table [data-cell="${slot}"]`, { at: where });
+  const top = (r) => [r.left + 5, r.top + 2];
+  const bottom = (r) => [r.left + 5, r.bottom - 2];
+  await test("the controls are the pointer's cell's, else the caret's", M(nine.replace("1;", "1‸;")), async () => {
+    await hover(await mid(".editor .b:last-child"));
+    await shows(...all(2, 1));
+    await hover(await cellAt("2,2"));
+    await shows(...all(3, 3));
+    await hover(await mid(".editor .b:last-child"));
+    await shows(...all(2, 1));
+  }, M(nine.replace("1;", "1‸;")));
+  await test("no controls show off a table", M(nine) + "‸", async () => {
+    await hover(await cellAt("1,0"));
+    await shows(...all(2, 1));
+    await hover(await mid(".editor .b:last-child"));
+    await shows();
+  }, M(nine) + "‸");
+  await test("the controls stay as the pointer goes to one, and along them", M(nine) + "‸", async () => {
+    await hover(await cellAt("1,0"));
+    await hover(await mid(button("Select row 2")));
+    await expectEq(`${showing}.includes("Select row 2")`, true);
+    const [x] = await mid(button("Select row 2"));
+    await hover([x, (await cellAt("2,0"))[1]]);
+    await expectEq(`${showing}.includes("Select row 3")`, true);
+  }, M(nine) + "‸");
+  await test("no controls over a table open as source", M(nine.replace("1;", "1‸;")), async () => {
+    await menu("table:source");
+    await hover(await mid(".editor .b:last-child"));
+    await shows();
+  }, M(nine.replace("1;", "1‸;")));
+  await test("a column's handle leaves the caption over it to be clicked", '@table(caption="Memory")\n@header(a)\n@row(1)\n@end(table)\n\nEnd‸', async () => {
+    await hover(await cellAt("1,0"));
+    await shows(...all(2, 1));
+    const under = "(r => document.elementFromPoint(r.left + r.width / 2, r.top + r.height * 0.7).classList.contains('caption'))(document.querySelector('.w.table .caption').getBoundingClientRect())";
+    await expectEq(under, true);
+  }, '@table(caption="Memory")\n@header(a)\n@row(1)\n@end(table)\n\nEnd‸');
+  const boxed = (cell) => `@callout(note)\n@table()\n@header(a; b)\n@row(${cell}; $x$)\n@row(5; <)\n@end(table)\n@end(callout)\n\nEnd`;
+  await test("a key redraws its cell only, and leaves the page as a new drawing would", `${boxed("1")}‸`, async () => {
+    const page = "document.querySelector('.editor').innerHTML";
+    await clickIn('[data-cell="1,0"]');
+    await press("End");
+    await evaluate("window.__cells0 = [...document.querySelectorAll('[data-cell]')]");
+    await type("q; (");
+    await expectEq("[...document.querySelectorAll('[data-cell]')].map((c, i) => +(c === __cells0[i])).join('')", "11011");
+    const now = await evaluate(page);
+    const [text, caret] = [await evaluate("wasmBindings.rinee_text()"), await evaluate("wasmBindings.rinee_selection()[0]")];
+    await load("");
+    await load(text, caret);
+    await expectEq(page, now);
+    await clickIn('[data-cell="2,0"]');
+    await type("z");
+    await key("Backspace");
+    await clickIn('[data-cell="1,0"]');
+    await press("End");
+  }, boxed(String.raw`1q\; ()‸`));
+  await test("the controls take no room", "Top‸\n\n" + M(nine).replace("\n\nEnd", ""), async () => {
+    const height = `document.querySelector(".scroller").scrollHeight + "/" + document.querySelector(".w.table").getBoundingClientRect().top`;
+    await hover(await mid(".editor .b:first-child"));
+    const before = await evaluate(height);
+    await hover(await cellAt("2,2"));
+    await shows(...all(3, 3));
+    await expectEq(height, before);
+  }, "Top‸\n\n" + M(nine).replace("\n\nEnd", ""));
+  const twelve = `${nine}\n@row(7; 8; 9)`;
+  await test("a row dragged is let go where it was when a key selects another", M(twelve) + "‸", async () => {
+    await hover(await cellAt("1,0"));
+    const to = await lift("Select row 2", await edgeOf("3,1", bottom));
+    await press("ArrowDown");
+    await mouseAt("mouseReleased", to);
+    await cellsAre("2,0,2,0");
+    await press("Enter");
+  }, M(twelve.replace("4;", "4‸;")));
+  await test("a row's handle selects it, ⇧ up to another", M(nine) + "‸", async () => {
+    await hover(await cellAt("1,0"));
+    await clickOn("Select row 2");
+    await cellsAre("1,0,1,2");
+    await hover(await cellAt("2,0"));
+    await clickOn("Select row 3", { modifiers: 8 });
+    await cellsAre("1,0,2,2");
+    await expectEq("document.activeElement.className.includes('editor')", true);
+    await press("Enter");
+  }, M(nine.replace("1;", "1‸;")));
+  await test("a column's handle selects it, ⇧ up to another", M(nine.replace("1;", "1‸;")), async () => {
+    await hover(await mid(".editor .b:last-child"));
+    await clickOn("Select column 1");
+    await cellsAre("0,0,2,0");
+    await hover(await cellAt("1,1"));
+    await clickOn("Select column 2", { modifiers: 8 });
+    await cellsAre("0,0,2,1");
+    await press("Escape");
+  }, M(nine).replace("\n\nEnd", "\n‸\nEnd"));
+  await test("+ adds a last row, the caret in it", M(nine.replace("1;", "1‸;")), () => clickOn("Add a row"), M(nine + "\n@row(‸; ; )"));
+  await test("+ adds a last column", T("a; b", "1‸; 2"), () => clickOn("Add a column"), T("a; b; ", "1‸; 2; "));
+  await test("the pointer's table is acted on, not the caret's", T("a", "x‸", "\n\n") + T("b", "y"), async () => {
+    await hover(await evaluate(`(r => [r.left + 9, r.top + 9])(document.querySelectorAll(".w.table td")[1].getBoundingClientRect())`));
+    await clickOn("Add a row");
+  }, T("a", "x", "\n\n") + T("b", "y)\n@row(‸"));
+  await test("Edit Source over a table opens it", T("a; b", "1; 2") + "‸", async () => {
+    await hover(await cellAt("1,1"));
+    await clickOn("Edit Source");
+    await sourceShows(true);
+    await press("Home");
+  }, T("a; b", "1; 2").replace("@header", "‸@header"));
+  const merged = "@header(a; b)\n@row(1; 2)\n@row(3; 4)\n@row(^; 5)";
+  const drawn = (rows) => `@table()\n${rows}\n@end(table)\n\nEnd`;
+  await test("a row dragged takes those merged with it, past a line that shows where", drawn(merged) + "‸", async () => {
+    await hover(await cellAt("2,1"));
+    const to = await lift("Select row 3", await edgeOf("1,1", top));
+    await cellsAre("2,0,3,1");
+    const gap = await evaluate(`Math.abs(document.querySelector(".table-drop").getBoundingClientRect().top - document.querySelector('.w.table [data-cell="1,0"]').getBoundingClientRect().top)`);
+    if (gap > 3) throw new Error(`the line is ${gap}px off`);
+    await mouseAt("mouseReleased", to);
+    await expectEq("document.querySelector('.table-drop')?.offsetWidth ?? 0", 0);
+    await cellsAre("1,0,2,1");
+    await press("Enter");
+  }, drawn("@header(a; b)\n@row(3‸; 4)\n@row(^; 5)\n@row(1; 2)"));
+  await test("a row dragged is put back in one undo step", drawn(merged) + "‸", async () => {
+    await hover(await cellAt("1,1"));
+    await mouseAt("mouseReleased", await lift("Select row 2", await edgeOf("3,1", bottom)));
+    await expectEq(String.raw`wasmBindings.rinee_text().endsWith('@row(^; 5)\n@row(1; 2)\n@end(table)\n\nEnd')`, true);
+    await menu("undo");
+    await press("Escape");
+  }, drawn(merged).replace("\n\nEnd", "\n‸\nEnd"));
+  await test("a row isn't dropped inside merged rows, nor over the header", drawn(merged) + "‸", async () => {
+    await hover(await cellAt("1,1"));
+    await mouseAt("mouseReleased", await lift("Select row 2", await edgeOf("0,1", top)));
+    await press("Escape");
+  }, drawn(merged).replace("\n\nEnd", "\n‸\nEnd"));
+  await test("a column dragged goes where the line is, its alignment too", T("a; b; c", "1; 2; 3").replace("()", "(align=[left, right, center])") + "‸", async () => {
+    await hover(await cellAt("1,0"));
+    await mouseAt("mouseReleased", await lift("Select column 1", await edgeOf("1,2", (r) => [r.right - 3, r.top + 5])));
+    await press("Escape");
+  }, T("b; c; a", "2; 3; 1").replace("()", "(align=[right, center, left])").replace("\n\nEnd", "\n‸\nEnd"));
+  await test("Esc cancels a drag", drawn(merged) + "‸", async () => {
+    await hover(await cellAt("1,1"));
+    const to = await lift("Select row 2", await edgeOf("3,1", bottom));
+    await press("Escape");
+    await expectEq("document.querySelector('.table-drop')?.offsetWidth ?? 0", 0);
+    await mouseAt("mouseReleased", to);
+    await cellsAre("1,0,1,1");
+    await press("Escape");
+  }, drawn(merged).replace("\n\nEnd", "\n‸\nEnd"));
+  await test("a drag let go away from the table changes nothing", drawn(merged) + "‸", async () => {
+    await hover(await cellAt("1,1"));
+    await mouseAt("mouseReleased", await lift("Select row 2", [5, 600]));
+    await press("Escape");
+  }, drawn(merged).replace("\n\nEnd", "\n‸\nEnd"));
+  await test("a right click on a handle lists the table's actions for it", drawn(merged) + "‸", async () => {
+    await hover(await cellAt("1,1"));
+    same((await menuAt(await mid(button("Select row 2")))).includes("delete_rows"), true);
+    await cellsAre("1,0,1,1");
+    await menu("table:delete_rows");
+    await press("Escape");
+  }, drawn("@header(a; b)\n@row(3‸; 4)\n@row(^; 5)"));
+  const thirty = T(new Array(30).fill("a long name").join("; "), new Array(30).fill("x").join("; "));
+  await test("a column's handle is cut to what shows of a wide table", thirty + "‸", async () => {
+    await hover(await cellAt("1,0"));
+    await evaluate(`document.querySelector(".w.table .scroll").scrollLeft = 20`);
+    await sleep(80);
+    await expectEq(`(h => h.left >= document.querySelector(".w.table .scroll").getBoundingClientRect().left - 1)(document.querySelector('${button("Select column 1")}')?.getBoundingClientRect() ?? { left: 0 })`, true);
+  }, thirty + "‸");
+  await test("the selected cells have one outline round them", M(nine.replace("1;", "1‸;")), async () => {
+    await press("Enter");
+    await key("ArrowRight", { shift: true });
+    await key("ArrowDown", { shift: true });
+    await expectEq(`[...document.querySelectorAll("[aria-selected=true]")].map(c => c.dataset.edge).join("|")`, "top left|top right|bottom left|bottom right");
+    await press("Enter");
+  }, M(nine.replace("1;", "1‸;")));
+
+  console.log("a CSV file's table");
+  const csv = '@table("s.csv")';
+  const withRows = async (rows = [["city", "people", "area"], ["Hue", "1", "2"], ["Hoi An", "3", "4"]]) => {
+    await evaluate(`window.__rows = ${literal(JSON.stringify(rows))}; __rows = JSON.parse(__rows)`);
+    await fresh();
+    await waitFor(`document.querySelectorAll('.w.table [data-cell]').length === ${rows.length * rows[0].length}`);
+  };
+  const csvTest = (name, start, steps, expected) => test(name, start, async () => {
+    await withRows();
+    try {
+      await steps();
+    } finally {
+      await evaluate("window.__rows = undefined");
+    }
+  }, expected);
+  const clickCell = async (slot, options = {}) => {
+    await clickIn(`.w.table [data-cell="${slot}"]`, { at: (r) => [r.left + 4, r.top + r.height / 2], ...options });
+  };
+  await csvTest("a click on a file's cell selects it, and typing, Enter and Backspace change nothing", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("1,1");
+    await cellsAre("1,1,1,1");
+    await type("x");
+    await press("Enter");
+    await cellsAre("1,1,1,1");
+    await press("Backspace");
+    await said("A CSV file's rows and cells can't be changed here.");
+    await expectEq("document.querySelectorAll('.w.table').length", 1);
+  }, `‸${csv}\n\nEnd`);
+  await csvTest("arrows and Tab go over a file's cells, and Tab out of the last leaves", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("1,1");
+    await press("ArrowDown", "ArrowLeft");
+    await cellsAre("2,0,2,0");
+    await press("Tab", "Tab");
+    await cellsAre("2,2,2,2");
+    await press("Tab");
+    await cellsAre("");
+    await type("x");
+  }, `${csv}\nx‸\nEnd`);
+  await csvTest("↓ and ↑ go from the text into a file's table, drawn", `Top‸\n\n${csv}\n\nEnd`, async () => {
+    await press("ArrowDown", "ArrowDown");
+    await cellsAre("0,0,0,0");
+    await press("Escape", "ArrowUp");
+    await expectEq("document.querySelectorAll('.w.table').length", 1);
+    await cellsAre("2,0,2,0");
+  }, `Top\n\n‸${csv}\n\nEnd`);
+  await csvTest("a drag over a file's cells selects them, and copies as elsewhere", `${csv}\n\nEnd‸`, async () => {
+    await dragOver(await cellAt("1,0"), await cellAt("2,1"));
+    await cellsAre("1,0,2,1");
+    same(await clip("copy"), "Hue\t1\nHoi An\t3 / <table><tr><td>Hue</td><td>1</td></tr><tr><td>Hoi An</td><td>3</td></tr></table>");
+    same((await clip("cut")).split(" / ")[0], "Hue\t1\nHoi An\t3");
+    await pasteText("x");
+  }, `‸${csv}\n\nEnd`);
+  await csvTest("a file's columns align, move and go, and come back", `${csv}\n\nEnd‸`, async () => {
+    const text = (want) => expectEq("wasmBindings.rinee_text()", `${want}\n\nEnd`);
+    await clickCell("1,1");
+    await menu("table:align_right");
+    await text('@table("s.csv", align=[left, right, left])');
+    await menu("table:column_right");
+    await text('@table("s.csv", columns=["city", "area", "people"], align=[left, left, right])');
+    await cellsAre("1,2,1,2");
+    await waitFor("document.querySelector('.w.table th:last-child').textContent === 'people'");
+    await expectEq("document.querySelector('.w.table th:last-child').textContent", "people");
+    await menu("table:delete_columns");
+    await text('@table("s.csv", columns=["city", "area"], align=[left, left])');
+    await cellsAre("1,1,1,1");
+    for (let i = 0; i < 3; i++) await menu("undo");
+    await cellsAre("1,1,1,1");
+  }, `‸${csv}\n\nEnd`);
+  await csvTest("moving a file's column twice at once moves it twice, the table drawn throughout", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("0,0");
+    await evaluate(`window.__least = 9; new MutationObserver(() => { __least = Math.min(__least, document.querySelectorAll(".w.table").length); }).observe(document.querySelector(".editor"), { childList: true, subtree: true }); __listeners["menu"][0]({ payload: "table:column_right" }); __listeners["menu"][0]({ payload: "table:column_right" })`);
+    await cellsAre("0,2,0,2");
+    await sleep(80);
+    await expectEq("__least", 1);
+  }, `‸@table("s.csv", columns=["people", "area", "city"])\n\nEnd`);
+  await csvTest("undo after the file was read again keeps its table drawn, the cells selected", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("1,0");
+    await menu("table:column_right");
+    await sleep(80);
+    await fresh();
+    await evaluate(`window.__least = 9; new MutationObserver(() => { __least = Math.min(__least, document.querySelectorAll(".w.table").length); }).observe(document.querySelector(".editor"), { childList: true, subtree: true })`);
+    await menu("undo");
+    await cellsAre("1,0,1,0");
+    await sleep(80);
+    await expectEq("__least", 1);
+    await cellsAre("1,0,1,0");
+  }, `‸${csv}\n\nEnd`);
+  const held = '@table("s.csv", caption="Held")';
+  // Undoes deleting the column of the cell `slot` once the file was read
+  // again, its table held back; `then` is done before it is drawn.
+  const undoDeleted = async (slot, then) => {
+    await clickCell(slot);
+    await menu("table:delete_columns");
+    await waitFor("document.querySelectorAll('.w.table th').length === 2");
+    await sleep(80);
+    await fresh();
+    await evaluate("window.__chartHeld = { caption: 'Held', until: new Promise(r => window.__letGo = r) }");
+    await menu("undo");
+    await expectEq("document.querySelectorAll('.w.table').length", 1);
+    await then();
+    await evaluate("window.__letGo(); window.__chartHeld = undefined");
+    await waitFor("document.querySelectorAll('.w.table th').length === 3");
+  };
+  await csvTest("a file's column brought back is copied once it is drawn, never another", `${held}\n\nEnd‸`, async () => {
+    await undoDeleted("1,0", async () => {
+      await cellsAre("1,0,1,0");
+      same(await clip("copy"), " / ");
+      await said("The table is still being drawn. Copy again in a moment.");
+      await press("ArrowRight");
+      await cellsAre("1,1,1,1");
+      same((await clip("copy")).split(" / ")[0], "1");
+      await press("ArrowLeft");
+    });
+    await cellsAre("1,0,1,0");
+    same((await clip("copy")).split(" / ")[0], "Hue");
+  }, `‸${held}\n\nEnd`);
+  await csvTest("a file's last column brought back is the one selected", `${held}\n\nEnd‸`, async () => {
+    await undoDeleted("1,2", () => cellsAre("1,2,1,2"));
+    await cellsAre("1,2,1,2");
+    same((await clip("copy")).split(" / ")[0], "2");
+  }, `‸${held}\n\nEnd`);
+  await csvTest("composing on a file's cell changes nothing", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("1,1");
+    await composeIn("に", "日本");
+    await cellsAre("1,1,1,1");
+  }, `‸${csv}\n\nEnd`);
+  if (process.platform === "darwin") {
+    await csvTest("the Mac's ⌃K and ⌃Y change nothing on a file's cell", `${csv}\n\n‸End`, async () => {
+      await key("k", { ctrl: true });
+      await clickCell("1,1");
+      await key("k", { ctrl: true });
+      await expectEq("wasmBindings.rinee_text()", `${csv}\n\n`);
+      await key("y", { ctrl: true });
+      await cellsAre("1,1,1,1");
+    }, `‸${csv}\n\n`);
+  }
+  await csvTest("a file's column just moved is the one selected and copied, before it is drawn there", `${held}\n\nEnd‸`, async () => {
+    await clickCell("1,0");
+    await evaluate("window.__chartHeld = { caption: 'Held', until: new Promise(r => window.__letGo = r) }");
+    await menu("table:column_right");
+    await cellsAre("1,1,1,1");
+    const seen = `document.querySelector(".w.table [aria-selected=true]")?.textContent`;
+    await expectEq(seen, "Hue");
+    same((await clip("copy")).split(" / ")[0], "Hue");
+    await evaluate("window.__letGo(); window.__chartHeld = undefined");
+    await waitFor("document.querySelector('.w.table th').textContent === 'people'");
+    await expectEq(seen, "Hue");
+    same((await clip("copy")).split(" / ")[0], "Hue");
+  }, `‸@table("s.csv", columns=["people", "city", "area"], caption="Held")\n\nEnd`);
+  await csvTest("a file's column deleted and another moved at once, the one selected is copied", `${held}\n\nEnd‸`, async () => {
+    await withRows([["a", "b", "c", "d", "e"], ["A", "B", "C", "D", "E"]]);
+    await clickCell("1,0");
+    await evaluate("window.__chartHeld = { caption: 'Held', until: new Promise(r => window.__letGo = r) }");
+    await menu("table:delete_columns");
+    await cellsAre("1,0,1,0");
+    same((await clip("copy")).split(" / ")[0], "B");
+    await menu("table:column_right");
+    await cellsAre("1,1,1,1");
+    same((await clip("copy")).split(" / ")[0], "B");
+    await evaluate("window.__letGo(); window.__chartHeld = undefined");
+    await waitFor("document.querySelectorAll('.w.table td').length === 4");
+    same((await clip("copy")).split(" / ")[0], "B");
+  }, `‸@table("s.csv", columns=["c", "b", "d", "e"], caption="Held")\n\nEnd`);
+  await csvTest("undo never shows one file's rows as another's", `${csv}\n\n@table("t.csv")‸`, async () => {
+    const texts = "[...document.querySelectorAll('.w.table')].map((t) => t.textContent.slice(0, 4)).join()";
+    await clickCell("0,1");
+    await menu("table:column_right");
+    await expectEq("wasmBindings.rinee_text()", `@table("s.csv", columns=["city", "area", "people"])\n\n@table("t.csv")`);
+    await sleep(80);
+    // The second table is of other rows now, and the first's old drawing gone.
+    await evaluate("window.__rowsOf = { 't.csv': [['x', 'y', 'z'], ['7', '8', '9'], ['a', 'b', 'c']] }");
+    await fresh();
+    await waitFor("document.querySelectorAll('.w.table')[1]?.textContent.startsWith('xyz')");
+    await evaluate("(() => { const r = document.querySelectorAll('.w.table')[1].querySelector('[data-cell=\"0,0\"]').getBoundingClientRect(); window.__at = [r.left + 4, r.top + r.height / 2]; })()");
+    const [x, y] = await evaluate("__at");
+    await mouseAt("mousePressed", [x, y]);
+    await mouseAt("mouseReleased", [x, y]);
+    await menu("table:align_right");
+    await sleep(80);
+    await evaluate(`window.__shown = []; new MutationObserver(() => __shown.push(${texts})).observe(document.querySelector(".editor"), { childList: true, subtree: true })`);
+    await menu("undo");
+    await menu("undo");
+    await sleep(80);
+    const mixed = await evaluate("__shown.filter((t) => !/^(city[^,]*)?(,?xyz[^,]*)?$/.test(t)).join(' | ')");
+    if (mixed) throw new Error(`shown: ${mixed}`);
+    await evaluate("window.__rowsOf = undefined");
+  }, `‸${csv}\n\n@table("t.csv")`);
+  await csvTest("a file's rows can't be changed, and it says so", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("1,1");
+    await menu("table:row_below");
+    await said("A CSV file's rows and cells can't be changed here.");
+    same(await menuAt(await cellAt("2,2")), "source delete_columns column_left align_left align_center align_right select_row select_column select_table delete_table");
+    await cellsAre("2,2,2,2");
+  }, `‸${csv}\n\nEnd`);
+  await csvTest("the controls of a file's table have no +, and move its columns", `${csv}\n\nEnd‸`, async () => {
+    await hover(await cellAt("1,0"));
+    await shows("Select row 2", "Select column 1", "Edit Source");
+    await mouseAt("mouseReleased", await lift("Select column 1", await edgeOf("1,1", (r) => [r.right - 2, r.top + 5])));
+    await cellsAre("0,1,2,1");
+  }, `‸@table("s.csv", columns=["people", "city", "area"])\n\nEnd`);
+  await csvTest("Edit Source of a file's table goes to its arguments, and back", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("1,1");
+    await menu("table:source");
+    await sourceShows(true);
+    await expectEq(selection, `${csv.length - 1},${csv.length - 1}`);
+    await menu("table:source");
+    await sourceShows(false);
+    await cellsAre("0,0,0,0");
+    await menu("table:source");
+  }, `${csv.slice(0, -1)}‸)\n\nEnd`);
+  await csvTest("a caption over a file's table opens its source", '@table("s.csv", caption="C")\n\nEnd‸', async () => {
+    await clickIn(".w.table .caption");
+    await sourceShows(true);
+  }, '@table("s.csv", caption="C"‸)\n\nEnd');
+  await csvTest("a file that got shorter leaves the selection on its last row", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("2,2");
+    await withRows([["city", "people"], ["Hue", "1"]]);
+    await cellsAre("1,1,1,1");
+    await press("ArrowUp");
+    await cellsAre("0,1,0,1");
+  }, `‸${csv}\n\nEnd`);
+  await csvTest("a file that can't be drawn any more shows its source, the caret in it", `${csv}\n\nEnd‸`, async () => {
+    await clickCell("2,2");
+    await evaluate("window.__chartBroken = true");
+    await fresh();
+    await expectEq("document.querySelectorAll('.w.table').length", 0);
+    await cellsAre("");
+    await evaluate("window.__chartBroken = undefined");
+    await type("x");
+  }, `x‸${csv}\n\nEnd`);
+  await test("a document that starts with a file's table opens with it drawn", "‸x", async () => {
+    await evaluate("window.__rows = [['a', 'b'], ['1', '2']]");
+    await fresh();
+    await evaluate(`wasmBindings.rinee_load(${literal(csv + "\n\nEnd")})`);
+    await waitFor("document.querySelectorAll('.w.table [data-cell]').length === 4");
+    await cellsAre("0,0,0,0");
+    await evaluate("window.__rows = undefined");
+  }, `‸${csv}\n\nEnd`);
 
   console.log("task boxes");
   const boxes = "document.querySelectorAll('.w.lm.task').length";

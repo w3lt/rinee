@@ -18,11 +18,13 @@ use rinee_core::rinc::Color;
 use rinee_core::rinc::ast::BlockKind;
 use rinee_core::rinc::math::{Mode, Standalone};
 use rinee_core::session::{
-    Anchor, Change, Edit, EditKind, Rejected, Replace, ResourceContext, Selection, Session, SessionId, Snapshot, State,
-    Version,
+    Anchor, Change, Committed, Edit, EditKind, Rejected, Replace, ResourceContext, Selection, Session, SessionId, Slot,
+    Snapshot, State, Version,
 };
+use rinee_core::table_edit::ops::Op;
+use rinee_core::table_edit::{self, Came};
 use rinee_core::tables::{Budget, Cost};
-use rinee_core::{outline, refs};
+use rinee_core::{cell_patch, outline, refs};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use wasm_bindgen::JsCast;
@@ -33,6 +35,9 @@ use web_sys::{
 };
 
 use crate::{dom, tauri};
+
+mod cells;
+pub mod controls;
 
 /// What the status bar shows.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -192,9 +197,10 @@ pub enum Format {
 }
 
 /// A rendered piece is reusable while everything it is rendered from is
-/// the same: its kind, text, relation to the selection, block numbers, the
-/// errors in it (where in the piece, and what they say), and its inputs.
-type PieceKey = (u8, String, Option<(usize, usize)>, Vec<String>, Vec<(usize, usize, String)>, Inputs);
+/// the same: its kind, text, relation to the selection, which table of it
+/// shows its source, block numbers, the errors in it (where in the piece, and
+/// what they say), and its inputs.
+type PieceKey = (u8, String, Option<(usize, usize)>, Option<usize>, Vec<String>, Vec<(usize, usize, String)>, Inputs);
 
 /// What a piece is rendered from besides its own text: the data derived
 /// from the whole text that it reads, by generation, and the resources.
@@ -238,6 +244,22 @@ pub struct Editor {
     /// The generations of the data rendered pieces read (its `context` is
     /// set when a piece is keyed).
     inputs: Inputs,
+    /// Where the table that shows its source starts; the others are drawn.
+    open: Option<usize>,
+    /// Whether the selection is where loading put it: a file's table there
+    /// shows its source only until it is drawn.
+    just_loaded: bool,
+    /// The cell a press was in, until the release: a drag to another
+    /// selects cells.
+    pressed_cell: Option<PressedCell>,
+    /// Whether the press selects cells, or keeps those selected: until it is
+    /// released, or back in its cell or out of the table, the browser's
+    /// selection isn't read.
+    holding_cells: bool,
+    /// The text and the selection when a row or column was lifted to drag it.
+    lifted: Option<(Version, Selection)>,
+    /// Whether the page has cells marked as selected.
+    cells_painted: std::cell::Cell<bool>,
     /// Rendered pieces by (kind, source text, selection key).
     piece_cache: HashMap<PieceKey, String>,
     /// The section last reported to the status listener.
@@ -264,6 +286,8 @@ pub struct Editor {
     /// scrolls to the caret, since re-rendering for it can lose WebKit's
     /// own scroll (⌘↑ to a heading left the view at the bottom).
     key_moved: bool,
+    /// Whether an arrow alone moves it, past at most a line.
+    arrowed: bool,
     /// The DOM selection as last read or set; a different one means a
     /// `selectionchange` is still on its way.
     dom_selection: std::cell::RefCell<Option<DomSelection>>,
@@ -279,7 +303,18 @@ pub struct Editor {
     search: Option<Search>,
     /// Receives image files pasted into the document.
     on_image_paste: Option<Rc<dyn Fn(Vec<web_sys::File>)>>,
+    on_message: Option<Rc<dyn Fn(String)>>,
+    on_drawn: Option<Rc<dyn Fn()>>,
     me: Weak<RefCell<Editor>>,
+}
+
+#[derive(Clone, Copy)]
+struct PressedCell {
+    /// Where its table starts.
+    table: usize,
+    slot: Slot,
+    /// Whether something drawn in it took the press.
+    claimed: bool,
 }
 
 pub type Handle = Rc<RefCell<Editor>>;
@@ -307,6 +342,12 @@ impl Editor {
                 images: HashMap::new(),
                 drawings: Drawings::default(),
                 data: DataFiles::default(),
+                open: None,
+                just_loaded: false,
+                pressed_cell: None,
+                lifted: None,
+                holding_cells: false,
+                cells_painted: Default::default(),
                 piece_cache: HashMap::new(),
                 section: Default::default(),
                 selected_words: Default::default(),
@@ -318,6 +359,7 @@ impl Editor {
                 clicks: Clicks::default(),
                 selection_resolved: false,
                 key_moved: false,
+                arrowed: false,
                 dom_selection: Default::default(),
                 pair_brackets: true,
                 killed: String::new(),
@@ -325,12 +367,20 @@ impl Editor {
                 on_status: None,
                 search: None,
                 on_image_paste: None,
+                on_message: None,
+                on_drawn: None,
                 me: me.clone(),
             })
         });
         install_listeners(&ed);
         ed.borrow_mut().render();
         ed
+    }
+
+    /// `f` shows what a table's action did, or why it couldn't. Called while
+    /// the editor is borrowed: it must not touch it.
+    pub fn set_message_listener(&mut self, f: Rc<dyn Fn(String)>) {
+        self.on_message = Some(f);
     }
 
     /// Pasting image files hands them to `f` instead of inserting text. It
@@ -359,7 +409,7 @@ impl Editor {
 
     /// Moves the caret to `pos` and scrolls its block to the top.
     pub fn go_to(&mut self, pos: usize) {
-        self.session.set_selection(Selection::caret(pos));
+        self.reveal(Selection::caret(pos));
         self.render();
         self.focus();
         self.scroll_block_to_top(pos);
@@ -452,7 +502,7 @@ impl Editor {
     /// Puts the caret at a viewport point (where something was dropped).
     pub fn caret_to_point(&mut self, x: f64, y: f64) {
         if let Some(pos) = self.source_at_point(x, y) {
-            self.session.set_selection(Selection::caret(pos));
+            self.set_selection(Selection::caret(self.placed(pos)));
         }
     }
 
@@ -468,6 +518,9 @@ impl Editor {
         let old = self.state().snapshot().clone();
         let resources = self.session.resources().clone();
         self.session = Session::new(next_session(), text.to_owned());
+        self.open = None;
+        self.set_selection(Selection::caret(table_edit::first_place(&self.state())));
+        self.just_loaded = true;
         self.published(&old, &self.state().snapshot().clone());
         self.saved_text = text.to_owned();
         if resources.path() == path.as_deref() {
@@ -555,7 +608,7 @@ impl Editor {
 
     /// Selects a source range and shows it.
     pub fn select(&mut self, anchor: usize, head: usize) {
-        self.session.set_selection(Selection::new(anchor, head));
+        self.reveal(Selection::new(anchor, head));
         self.render();
         self.apply_selection();
     }
@@ -566,21 +619,31 @@ impl Editor {
     }
 
     pub fn undo(&mut self) {
-        if let Some(c) = self.session.undo() {
-            self.published(&c.old, &c.new);
-            self.after_edit();
-        }
+        self.step(Session::undo);
     }
 
     pub fn redo(&mut self) {
-        if let Some(c) = self.session.redo() {
+        self.step(Session::redo);
+    }
+
+    /// Undoes or redoes, as `step` does, and shows where that went, if
+    /// anywhere.
+    fn step(&mut self, step: impl FnOnce(&mut Session) -> Option<Committed>) {
+        let was = self.file_drawing();
+        if let Some(c) = step(&mut self.session) {
             self.published(&c.old, &c.new);
+            self.update_open(Came::Moved);
+            self.stand_in(was);
             self.after_edit();
         }
     }
 
     pub fn format(&mut self, f: Format) {
         self.sync_selection();
+        // Text is formatted, not cells, here and below.
+        if self.cells().is_some() {
+            return;
+        }
         let st = self.state();
         let e = match f {
             Format::Bold => edit::toggle_wrap(&st, "**", "**"),
@@ -589,22 +652,33 @@ impl Editor {
             Format::Highlight => edit::toggle_wrap(&st, "==", "=="),
             Format::Subscript => edit::toggle_wrap(&st, "~", "~"),
             Format::Superscript => edit::toggle_wrap(&st, "^", "^"),
-            Format::Code => edit::toggle_wrap(&st, "`", "`"),
+            Format::Code => self.empty_code(&st).unwrap_or_else(|| edit::toggle_wrap(&st, "`", "`")),
             Format::Math => edit::toggle_wrap(&st, "$", "$"),
             Format::Link => edit::link(&st),
         };
+        let e = self.guarded(&st, e);
         self.apply(e);
         self.after_edit();
     }
 
     pub fn color(&mut self, color: Color, background: bool) {
         self.sync_selection();
-        self.apply(edit::color(&self.state(), color, background));
+        if self.cells().is_some() {
+            return;
+        }
+        let st = self.state();
+        let e = edit::color(&st, color, background);
+        let e = self.guarded(&st, e);
+        self.apply(e);
         self.after_edit();
     }
 
     pub fn heading(&mut self, level: u8) {
         self.sync_selection();
+        // A cell has no lines to change, here and below.
+        if self.in_table() {
+            return;
+        }
         self.apply(edit::set_heading(&self.state(), level));
         self.after_edit();
     }
@@ -612,6 +686,9 @@ impl Editor {
     /// Increase (`up`) or Decrease Heading Level.
     pub fn shift_heading(&mut self, up: bool) {
         self.sync_selection();
+        if self.in_table() {
+            return;
+        }
         self.apply_some(edit::shift_heading(&self.state(), up));
         self.after_edit();
     }
@@ -619,13 +696,22 @@ impl Editor {
     /// Takes the styling off the selection, or the text at the caret.
     pub fn clear_formatting(&mut self) {
         self.sync_selection();
-        self.apply(edit::clear_formatting(&self.state()));
+        if self.cells().is_some() {
+            return;
+        }
+        let st = self.state();
+        let e = edit::clear_formatting(&st);
+        let e = self.guarded(&st, e);
+        self.apply(e);
         self.after_edit();
     }
 
     /// Selects the caret's line, or adds the next one to whole lines.
     pub fn select_line(&mut self) {
         self.sync_selection();
+        if self.select_rows() {
+            return;
+        }
         let r = edit::line_range(self.state().text(), self.state().selection());
         self.select(r.start, r.end);
     }
@@ -633,6 +719,9 @@ impl Editor {
     /// Selects the word at the caret.
     pub fn select_word(&mut self) {
         self.sync_selection();
+        if self.cells().is_some() {
+            return;
+        }
         if let Some(r) = edit::word_range(self.state().text(), self.state().selection().head) {
             self.select(r.start, r.end);
         }
@@ -641,6 +730,9 @@ impl Editor {
     /// Toggles `marker` on the lines the selection touches.
     pub fn line_marker(&mut self, marker: edit::LineMarker) {
         self.sync_selection();
+        if self.in_table() {
+            return;
+        }
         self.apply(edit::toggle_line_marker(&self.state(), marker));
         self.after_edit();
     }
@@ -695,6 +787,7 @@ impl Editor {
         let Some((text, sel)) = rinee_core::templates::template(name) else { return };
         self.sync_selection();
         self.apply(edit::insert_block_selecting(&self.state(), &text, sel));
+        self.draw_inserted();
         self.after_edit();
         self.focus();
     }
@@ -717,9 +810,14 @@ impl Editor {
         self.focus();
     }
 
-    /// Moves the lines holding the selection up or down one line.
+    /// Moves the lines holding the selection up or down one line; in a
+    /// table, its rows.
     pub fn move_lines(&mut self, up: bool) {
         self.sync_selection();
+        if self.in_table() {
+            self.command(Op::MoveRows { down: !up });
+            return self.focus();
+        }
         if self.apply_some(edit::move_lines(&self.state(), up)) {
             self.after_edit();
         }
@@ -757,6 +855,9 @@ impl Editor {
     /// Adds a footnote at the caret and moves to its definition.
     pub fn insert_footnote(&mut self) {
         self.sync_selection();
+        if self.cells().is_some() {
+            return;
+        }
         self.apply(edit::insert_footnote(&self.state()));
         self.after_edit();
         self.focus();
@@ -837,7 +938,7 @@ impl Editor {
     /// bar) and scrolls it into view.
     fn show_match(&mut self) {
         if let Some(range) = self.search.as_ref().and_then(|s| Some(s.matches[s.current?].clone())) {
-            self.session.set_selection(Selection::new(range.start, range.end));
+            self.reveal(Selection::new(range.start, range.end));
         }
         self.render();
         if let Some(range) = self.search.as_ref().and_then(|s| self.dom_range(s.matches[s.current?].clone())) {
@@ -955,15 +1056,25 @@ impl Editor {
 
     /// Commits what an operation made; whether the text changed.
     fn apply(&mut self, e: Edit) -> bool {
-        match self.session.commit(e.change, e.kind) {
-            Ok(c) => self.published(&c.old, &c.new),
-            Err(why) => {
-                // An operation's edit is made from the current state: a
-                // rejection is a bug, and nothing changed.
-                web_sys::console::error_1(&format!("edit not applied: {why:?}").into());
-                false
-            }
-        }
+        self.commit(e.change, e.kind).unwrap_or_else(|why| {
+            // An operation's edit is made from the current state: a
+            // rejection is a bug, and nothing changed.
+            web_sys::console::error_1(&format!("edit not applied: {why:?}").into());
+            false
+        })
+    }
+
+    /// Commits `change`; whether the text changed.
+    fn commit(&mut self, change: Change, kind: EditKind) -> Result<bool, Rejected> {
+        let in_cell = self.cell().is_some();
+        let c = self.session.commit(change, kind)?;
+        let changed = self.published(&c.old, &c.new);
+        self.update_open(match (changed, in_cell) {
+            (false, _) => Came::Moved,
+            (true, true) => Came::EditedInCell,
+            (true, false) => Came::EditedOutside,
+        });
+        Ok(changed)
     }
 
     /// Enter, or Shift+Enter with `soft`; with pairing on, Enter after a
@@ -1021,6 +1132,7 @@ impl Editor {
         if self.drawings.settle(&self.needs()) {
             self.inputs.arrived += 1;
         }
+        self.settle_cells();
         let st = self.state();
         let presentation = st.snapshot().presentation();
         let errors: Vec<rinee_core::Diagnostic> =
@@ -1041,9 +1153,11 @@ impl Editor {
             missing_charts: Default::default(),
             semantics: st.analysis().semantics(),
             anchors: Default::default(),
+            open: self.open,
         };
         let text = st.text();
-        let sel = st.selection().range();
+        // Cells selected are drawn as with the caret elsewhere.
+        let sel = if st.selection().cells.is_some() { usize::MAX..usize::MAX } else { st.selection().range() };
         let pieces = html::layout(text, st.analysis().document());
         // A piece renders the same as long as its text and its relation to
         // the selection are the same: reuse those, render the rest.
@@ -1072,7 +1186,8 @@ impl Editor {
                 context,
                 ..self.inputs
             };
-            let key = (kind, source.to_owned(), html::selection_key(piece, &sel), numbers, errors_in, inputs);
+            let open = self.open.filter(|at| piece.span.contains(at)).map(|at| at - piece.span.start);
+            let key = (kind, source.to_owned(), html::selection_key(piece, &sel), open, numbers, errors_in, inputs);
             let html = match self.piece_cache.remove(&key) {
                 Some(h) => h,
                 None => html::render_piece(text, st.analysis().document(), piece, sel.clone(), &lookup),
@@ -1095,6 +1210,8 @@ impl Editor {
         self.fetch_charts(charts);
         self.read_data();
         self.paint_search();
+        self.paint_cells();
+        self.drawn();
         changed
     }
 
@@ -1132,6 +1249,8 @@ impl Editor {
                 }
                 if strip_active(&o.html) == strip_active(&n.html) {
                     patch_classes(&self.elems[old_mid.start + k], &n.html);
+                } else if patch_cells(&self.elems[old_mid.start + k], &o.html, &n.html) {
+                    replaced = true;
                 } else {
                     let el = create_blocks(&n.html).into_iter().next();
                     if let Some(el) = el {
@@ -1351,6 +1470,8 @@ impl Editor {
                     cells: usize,
                     #[serde(default)]
                     text: usize,
+                    #[serde(default)]
+                    columns: Vec<String>,
                 }
                 #[derive(Deserialize)]
                 struct Wrong {
@@ -1365,7 +1486,7 @@ impl Editor {
                 let mut ed = ed.borrow_mut();
                 let drawing = match r {
                     Ok(None) => None,
-                    Ok(Some(Drawn { html, errors, warnings, cells, text })) => {
+                    Ok(Some(Drawn { html, errors, warnings, cells, text, columns })) => {
                         let said = |w: Wrong, error: bool| {
                             let d = match error {
                                 true => rinee_core::Diagnostic::error(w.start..w.end, w.message),
@@ -1378,7 +1499,7 @@ impl Editor {
                         };
                         let errors = errors.into_iter().map(|w| said(w, true));
                         let wrong = errors.chain(warnings.into_iter().map(|w| said(w, false))).collect();
-                        Some(Drawing { html, wrong, cost: Cost { cells, text } })
+                        Some(Drawing { html, wrong, cost: Cost { cells, text }, columns })
                     }
                     // Said of the whole chart: its opener.
                     Err(why) => {
@@ -1439,6 +1560,13 @@ impl Editor {
         if sel.range_count() == 0 {
             return false;
         }
+        // Cells stay selected while the page's selection is the one they
+        // gave it.
+        let held = self.cells().is_some() && (self.holding_cells || dom_selection() == *self.dom_selection.borrow());
+        if held {
+            self.selection_resolved = false;
+            return true;
+        }
         let (Some(an), Some(fo)) = (sel.anchor_node(), sel.focus_node()) else { return false };
         let (starts, root) = self.map();
         let map = dom::Map { root, blocks: &self.elems, starts: &starts };
@@ -1476,8 +1604,9 @@ impl Editor {
                 (ra, rh) = if ra <= rh { (0, text.len()) } else { (text.len(), 0) };
             }
         }
-        self.selection_resolved = (ra, rh) != (a, h);
-        self.session.set_selection(Selection::new(ra, rh));
+        self.set_selection(Selection::new(self.placed(ra), self.placed(rh)));
+        let sel = self.state().selection();
+        self.selection_resolved = (sel.anchor, sel.head) != (a, h);
         self.dom_selection.replace(dom_selection());
         true
     }
@@ -1507,7 +1636,9 @@ impl Editor {
     /// Puts the DOM selection where the buffer selection is.
     fn apply_selection(&self) {
         let sel = self.state().selection();
-        let (Some(a), Some(h)) = (self.dom_point(sel.anchor), self.dom_point(sel.head)) else { return };
+        let point = |pos| self.dom_point(self.placed(pos));
+        let points = self.active_points().or_else(|| Some((point(sel.anchor)?, point(sel.head)?)));
+        let Some((a, h)) = points else { return };
         if let Some(s) = web_sys::window().unwrap().get_selection().ok().flatten() {
             let _ = s.set_base_and_extent(&a.0, a.1, &h.0, h.1);
         }
@@ -1515,7 +1646,7 @@ impl Editor {
     }
 
     fn scroll_to_caret(&self) {
-        if let Some(rect) = caret_rect() {
+        if let Some(rect) = self.show_cell().or_else(caret_rect) {
             self.scroll_into_view(rect);
         }
     }
@@ -1534,7 +1665,7 @@ impl Editor {
             (Some(dir), Some((_, kind))) => self.fetch_nearby(dir, kind),
             _ => self.nearby = None,
         }
-        if !sel.is_empty() {
+        if !sel.is_empty() || sel.cells.is_some() {
             self.completion = None;
             return;
         }
@@ -1669,10 +1800,9 @@ impl Editor {
             web_sys::console::error_1(&"completion out of its text".into());
             return;
         };
-        match self.session.commit(change, EditKind::Other) {
-            Ok(done) => {
-                self.published(&done.old, &done.new);
-            }
+        let e = self.guarded(&c.state, Edit { change, kind: EditKind::Other });
+        match self.commit(e.change, e.kind) {
+            Ok(_) => {}
             // The text changed since these were offered: offer again.
             Err(Rejected::Stale) => {
                 self.update_completion();
@@ -1764,9 +1894,18 @@ impl Editor {
         self.sync_selection();
         let (starts, root) = self.map();
         let target = target_range(e, &dom::Map { root, blocks: &self.elems, starts: &starts });
+        let data = e.data().or_else(|| e.data_transfer().and_then(|d| d.get_data("text/plain").ok()));
+        if self.cell_input(&kind, data.as_deref(), target.clone()) {
+            return;
+        }
+        // What a table's cell can hold of it, if in one.
+        let wrap = |ed: &mut Editor, mark: &str| {
+            let st = ed.state();
+            let e = ed.guarded(&st, edit::toggle_wrap(&st, mark, mark));
+            ed.apply(e);
+        };
         match kind.as_str() {
             "insertText" | "insertReplacementText" => {
-                let data = e.data().or_else(|| e.data_transfer().and_then(|d| d.get_data("text/plain").ok()));
                 let Some(data) = data else { return };
                 match target.filter(|_| kind == "insertReplacementText") {
                     Some(r) => {
@@ -1809,37 +1948,19 @@ impl Editor {
                 }
             },
             "insertFromDrop" => {
-                if let Some(text) = e.data_transfer().and_then(|d| d.get_data("text/plain").ok()) {
+                if let Some(text) = data {
                     self.apply(edit::paste(&self.state(), &text));
                 }
             }
-            "historyUndo" => {
-                if let Some(c) = self.session.undo() {
-                    self.published(&c.old, &c.new);
-                }
-            }
-            "historyRedo" => {
-                if let Some(c) = self.session.redo() {
-                    self.published(&c.old, &c.new);
-                }
-            }
-            "formatBold" => {
-                self.apply(edit::toggle_wrap(&self.state(), "**", "**"));
-            }
-            "formatItalic" => {
-                self.apply(edit::toggle_wrap(&self.state(), "*", "*"));
-            }
-            "formatStrikeThrough" => {
-                self.apply(edit::toggle_wrap(&self.state(), "~~", "~~"));
-            }
+            "historyUndo" => return self.undo(),
+            "historyRedo" => return self.redo(),
+            "formatBold" => wrap(self, "**"),
+            "formatItalic" => wrap(self, "*"),
+            "formatStrikeThrough" => wrap(self, "~~"),
             // From the system's Font menu (the right click's, too), as
             // Format's own items write them.
-            "formatSubscript" => {
-                self.apply(edit::toggle_wrap(&self.state(), "~", "~"));
-            }
-            "formatSuperscript" => {
-                self.apply(edit::toggle_wrap(&self.state(), "^", "^"));
-            }
+            "formatSubscript" => wrap(self, "~"),
+            "formatSuperscript" => wrap(self, "^"),
             _ => return,
         }
         self.after_edit();
@@ -1850,6 +1971,9 @@ impl Editor {
         self.clicks.cancel();
         self.sync_selection();
         self.composing = Some(self.state());
+        // What is composed shows, in the cell selected too.
+        let _ = self.root.class_list().remove_1("cells");
+        self.drawn();
     }
 
     fn commit_composition(&mut self, data: &str) {
@@ -1857,13 +1981,19 @@ impl Editor {
         let sel = st.selection();
         // The browser edited the DOM during composition: rebuild what it touched.
         self.invalidate(sel.range().start, sel.range().end);
-        if !data.is_empty() || !sel.is_empty() {
-            let e = edit::replace(&st, sel.range(), data);
-            if let Err(why) = self.session.commit(e.change, e.kind).map(|c| self.published(&c.old, &c.new)) {
+        // One of cells with no text in the source can't hold it.
+        let nowhere = sel.cells.is_some() && self.composed_in_cell(&st, data).is_none();
+        if !nowhere && (!data.is_empty() || !sel.is_empty()) {
+            let in_cell = self.composed_in_cell(&st, data);
+            let paired = in_cell.is_some();
+            let e = in_cell.unwrap_or_else(|| edit::replace(&st, sel.range(), data));
+            if let Err(why) = self.commit(e.change, e.kind) {
                 // The text changed while composing: what was composed was
                 // typed over another text, and is dropped.
                 web_sys::console::warn_1(&format!("composition not applied: {why:?}").into());
                 self.invalidate(0, usize::MAX);
+            } else if paired {
+                self.apply_some(table_edit::text::pair(&self.state()));
             }
         }
         self.after_edit();
@@ -1876,6 +2006,35 @@ impl Editor {
                 b.html.clear();
             }
         }
+    }
+
+    /// The Mac's Ctrl+K and Ctrl+Y, which WebKit takes for a one-character
+    /// delete and ignores; true when it was one.
+    fn mac_key(&mut self, e: &KeyboardEvent) -> bool {
+        let key = e.key();
+        let control = e.ctrl_key() && !e.meta_key() && !e.alt_key() && !e.shift_key();
+        if !control || !matches!(key.as_str(), "k" | "y") || !is_mac() {
+            return false;
+        }
+        e.prevent_default();
+        self.sync_selection();
+        if key == "k" {
+            self.killed = self.kill_in_cell().unwrap_or_else(|| {
+                let (e, killed) = edit::kill_line(&self.state());
+                self.apply(e);
+                killed
+            });
+            self.after_edit();
+        } else if !self.killed.is_empty() {
+            let killed = self.killed.clone();
+            if !self.paste_over_cell(&killed) {
+                let st = self.state();
+                let e = self.guarded(&st, edit::insert(&st, &killed));
+                self.apply(e);
+                self.after_edit();
+            }
+        }
+        true
     }
 
     fn on_keydown(&mut self, e: &KeyboardEvent) {
@@ -1896,6 +2055,11 @@ impl Editor {
             self.on_selection_change();
         }
         self.key_moved = navigation;
+        let held = e.shift_key() || e.meta_key() || e.ctrl_key() || e.alt_key();
+        self.arrowed = key.starts_with("Arrow") && !held;
+        if self.cell_key(e) {
+            return;
+        }
         let cmd = e.meta_key() || e.ctrl_key();
         // ⌘Enter acts on what the caret is in, as clicking it would: once
         // a press, not again as the key repeats.
@@ -1924,31 +2088,8 @@ impl Editor {
             self.after_edit();
             return;
         }
-        // The Mac's Ctrl+K and Ctrl+Y, which WebKit takes for a one-character
-        // delete and ignores.
-        if e.ctrl_key() && !e.meta_key() && !e.alt_key() && !e.shift_key() && is_mac() {
-            match key.as_str() {
-                "k" => {
-                    e.prevent_default();
-                    self.sync_selection();
-                    let (e, killed) = edit::kill_line(&self.state());
-                    self.apply(e);
-                    self.killed = killed;
-                    self.after_edit();
-                    return;
-                }
-                "y" => {
-                    e.prevent_default();
-                    self.sync_selection();
-                    if !self.killed.is_empty() {
-                        let killed = self.killed.clone();
-                        self.apply(edit::insert(&self.state(), &killed));
-                        self.after_edit();
-                    }
-                    return;
-                }
-                _ => {}
-            }
+        if self.mac_key(e) {
+            return;
         }
         // Inside the app the native menu owns these shortcuts.
         if !cmd || tauri::available() {
@@ -1994,8 +2135,15 @@ impl Editor {
         if self.composing.is_some() || !self.has_focus() {
             return;
         }
+        if !self.pointer_down && !self.key_moved && self.select_more() {
+            return;
+        }
+        let was = self.state().selection();
         if !self.sync_selection() {
             return;
+        }
+        if self.key_moved && std::mem::take(&mut self.arrowed) {
+            self.stop_at_file(was);
         }
         // While dragging, wait for the mouse to settle before re-rendering.
         if self.pointer_down {
@@ -2012,10 +2160,12 @@ impl Editor {
         self.notify_selection();
     }
 
-    /// Moving away from the reference being typed closes its completion.
+    /// Moving away from the reference being typed closes its completion, as
+    /// does selecting its cell.
     fn close_stale_completion(&mut self) {
         let sel = self.state().selection();
-        if self.completion.as_ref().is_some_and(|c| !sel.is_empty() || sel.head != c.caret) {
+        let typing = |c: &Completion| sel.is_empty() && sel.cells.is_none() && sel.head == c.caret;
+        if self.completion.as_ref().is_some_and(|c| !typing(c)) {
             self.close_completion();
         }
     }
@@ -2028,6 +2178,14 @@ impl Editor {
         self.pointer_down = true;
         self.key_moved = false;
         self.dragging = None;
+        self.holding_cells = false;
+        // For the menu, as the Mac's Control-click is: cells it is on stay
+        // selected.
+        let secondary = e.button() == 2 || e.button() == 0 && e.ctrl_key() && is_mac();
+        if secondary && self.composing.is_none() && self.menu_press(e) {
+            self.clicks.cancel();
+            return e.prevent_default();
+        }
         // Other buttons aren't clicks, and text being composed stays where
         // it is.
         if e.button() != 0 || self.composing.is_some() {
@@ -2035,6 +2193,10 @@ impl Editor {
             return;
         }
         let Some(target) = e.target().and_then(|t| t.dyn_into::<Node>().ok()) else { return };
+        if self.cell_press(&target, e.shift_key() && self.has_focus()) {
+            self.clicks.cancel();
+            return e.prevent_default();
+        }
         // Where it is, if on any text or drawn element, and in what drawn.
         let (at, drawn) = self.with_map(|map| (map.press_point(&target), map.drawn_at(&target)));
         let outermost = drawn.last().cloned();
@@ -2049,7 +2211,13 @@ impl Editor {
             interact::dispatch(&interact::targets_at(&st, &gesture), &gesture, &st)
         });
         match press {
-            Press::Absorbed | Press::Claimed => e.prevent_default(),
+            Press::Absorbed | Press::Claimed => {
+                // Released elsewhere, it is no drag of text.
+                if let Some(pressed) = &mut self.pressed_cell {
+                    pressed.claimed = true;
+                }
+                e.prevent_default();
+            }
             Press::Unclaimed => {
                 // The browser puts no caret in a drawn element: a
                 // shift-press on one extends the selection over all of
@@ -2076,7 +2244,21 @@ impl Editor {
         f(&dom::Map { root, blocks: &self.elems, starts: &starts })
     }
 
+    fn on_pointer_move(&mut self, e: &MouseEvent) {
+        if self.pointer_down
+            && self.composing.is_none()
+            && let Some(node) = e.target().and_then(|t| t.dyn_into::<Node>().ok())
+        {
+            self.cell_drag(&node);
+        }
+    }
+
     fn on_pointer_up(&mut self, e: &MouseEvent) {
+        if self.composing.is_none() && self.cell_release(e.client_x().into(), e.client_y().into()) {
+            self.pointer_down = false;
+            self.clicks.cancel();
+            return;
+        }
         self.pointer_down = false;
         // Text being composed keeps the selection it started from, which
         // its commit is bound to.
@@ -2128,7 +2310,11 @@ impl Editor {
                 Some(true)
             }
             Effect::Select(sel) => {
-                self.session.set_selection(sel);
+                self.set_selection(sel);
+                Some(false)
+            }
+            Effect::Source(caret) => {
+                self.open_source(caret);
                 Some(false)
             }
             Effect::OpenUrl(url) => {
@@ -2163,6 +2349,13 @@ impl Editor {
         }
     }
 
+    /// Tells that what is drawn or selected may have changed.
+    fn drawn(&self) {
+        if let Some(f) = &self.on_drawn {
+            f();
+        }
+    }
+
     /// The selected source text.
     pub fn selected_text(&mut self) -> String {
         self.sync_selection();
@@ -2171,6 +2364,21 @@ impl Editor {
 
     fn on_copy(&mut self, e: &ClipboardEvent, cut: bool) {
         self.sync_selection();
+        if let Some((text, html)) = self.copied_cells() {
+            e.prevent_default();
+            if let Some(dt) = e.clipboard_data() {
+                let _ = dt.set_data("text/plain", &text);
+                html.map(|html| dt.set_data("text/html", &html));
+            }
+            if cut {
+                self.cell_input("deleteByCut", None, None);
+            }
+            return;
+        }
+        if self.cells().is_some() {
+            e.prevent_default();
+            return self.say(cells::NOT_YET_DRAWN);
+        }
         if self.state().selection().is_empty() {
             return;
         }
@@ -2195,17 +2403,18 @@ impl Editor {
         let dragging = self.dragging.take();
         let Some(to) = self.source_at_point(x, y) else { return };
         let st = self.state();
-        let e = match dragging {
+        let from = match dragging {
             Some((start, end)) => {
                 // Dragged from an older text: it is not there to move.
                 let (Some(start), Some(end)) = (st.resolve(start), st.resolve(end)) else { return };
-                edit::move_text(&st, start..end, to, copy)
+                Some(start..end)
             }
-            None if !text.is_empty() => edit::drop_text(&self.state(), to, text),
+            None if !text.is_empty() => None,
             None => return,
         };
-        self.apply(e);
-        self.after_edit();
+        if self.apply_some(self.dropped(&st, from, to, text, copy)) {
+            self.after_edit();
+        }
     }
 
     /// The source position under a point of the window.
@@ -2240,7 +2449,12 @@ impl Editor {
             return;
         }
         self.sync_selection();
-        self.apply(edit::paste(&self.state(), &text));
+        if self.paste_over_cell(&text) {
+            return;
+        }
+        let st = self.state();
+        let e = self.pasted(&st, &text);
+        self.apply(e);
         self.after_edit();
     }
 }
@@ -2294,6 +2508,8 @@ struct Lookup<'a> {
     chart_page: ChartPage,
     /// Charts, plots and files' tables to draw.
     missing_charts: RefCell<Vec<Need>>,
+    /// Where the table that shows its source starts.
+    open: Option<usize>,
 }
 
 /// What a chart is drawn on, besides its source: the resource context its
@@ -2338,6 +2554,10 @@ impl ChartPage {
 }
 
 impl Resources for Lookup<'_> {
+    fn open(&self, start: usize) -> bool {
+        self.open == Some(start)
+    }
+
     fn citation(&self, start: usize) -> Option<String> {
         self.bibliography.citations.get(&start).cloned()
     }
@@ -2463,6 +2683,32 @@ fn patch_classes(el: &Element, html: &str) {
     walk(el, &new);
 }
 
+/// Draws `new` in `el`, which shows `old`, by replacing the table cells that
+/// changed, if that is all there is to it.
+fn patch_cells(el: &Element, old: &str, new: &str) -> bool {
+    let Some(patch) = cell_patch::between(old, new) else { return false };
+    let Ok(shown) = el.query_selector_all("[data-cell]") else { return false };
+    let html: String = patch.cells.iter().map(|(_, html)| *html).collect();
+    let cells: Vec<Element> = patch.cells.iter().filter_map(|(i, _)| shown.get(*i)?.dyn_into().ok()).collect();
+    let made = create_blocks(&html);
+    if cells.len() != patch.cells.len() || made.len() != cells.len() {
+        return false;
+    }
+    for (cell, made) in cells.iter().zip(&made) {
+        let _ = cell.replace_with_with_node_1(made);
+    }
+    let Ok(placed) = el.query_selector_all("[data-o], [data-ws], [data-ts]") else { return false };
+    if placed.length() != patch.placed {
+        return false;
+    }
+    for (i, name, value) in patch.places {
+        if let Some(el) = placed.get(i).and_then(|n| n.dyn_into::<Element>().ok()) {
+            let _ = el.set_attribute(name, value);
+        }
+    }
+    true
+}
+
 fn index_in_parent(parent: &Node, child: &Node) -> u32 {
     let nodes = parent.child_nodes();
     (0..nodes.length()).find(|&i| nodes.get(i).is_some_and(|n| n == *child)).unwrap_or(0)
@@ -2522,6 +2768,13 @@ fn install_listeners(ed: &Handle) {
     let me = w.clone();
     listen(&doc, "mouseup", move |e: MouseEvent| with(&me, |ed| ed.on_pointer_up(&e)));
     let me = w.clone();
+    listen(&doc, "mousemove", move |e: MouseEvent| {
+        // Moves come many a second, most with no button held.
+        if e.buttons() != 0 {
+            with(&me, |ed| ed.on_pointer_move(&e));
+        }
+    });
+    let me = w.clone();
     listen(&doc, "selectionchange", move |_: Event| with(&me, |ed| ed.on_selection_change()));
     // Focus lost, to the page or the window, ends the click in progress.
     let me = w.clone();
@@ -2529,6 +2782,18 @@ fn install_listeners(ed: &Handle) {
     let me = w.clone();
     let window: EventTarget = web_sys::window().unwrap().into();
     listen(&window, "blur", move |_: Event| with(&me, |ed| ed.clicks.cancel()));
+    // An empty cell selected has no text for WebKit to copy or cut, which
+    // then doesn't ask, but for this.
+    for name in ["beforecopy", "beforecut"] {
+        let me = w.clone();
+        listen(&root, name, move |e: Event| {
+            with(&me, |ed| {
+                if ed.cells().is_some() {
+                    e.prevent_default();
+                }
+            })
+        });
+    }
     let me = w.clone();
     listen(&root, "copy", move |e: ClipboardEvent| with(&me, |ed| ed.on_copy(&e, false)));
     let me = w.clone();

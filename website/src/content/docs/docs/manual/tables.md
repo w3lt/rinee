@@ -118,8 +118,8 @@ one column.
   document's tables at most 100,000 of all their files, holding 1 MiB of text.
   Nothing is cut short: a table past that is an error.
 
-With the caret outside it, the table is drawn; clicking it puts the caret in
-its arguments. Typing its path suggests the CSV files near the document. The
+[Edit Source](../../editor/tables/#the-source) shows a drawn table's arguments.
+Typing its path suggests the CSV files near the document. The
 words in the file aren't counted, nor found by a search.
 
 ## Captions and labels

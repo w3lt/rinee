@@ -8,9 +8,16 @@
 //! touches the selection. That is how syntax appears around the caret only.
 //!
 //! A few constructs are replaced by *widgets* while the caret is outside them
-//! (rendered math, images, tables, a task's box). Widgets are
+//! (rendered math, images, a file's table, a task's box). Widgets are
 //! `contenteditable=false` and carry `data-ws`/`data-we`: the source range
 //! they stand for. What clicking one does is the element's (see `interact`).
+//!
+//! A table with rows of its own is drawn with the caret in it too: each
+//! cell (`data-cell="row,column"`) holds the runs of its text, to be edited
+//! there. Its syntax isn't in the page, nor is the `\` of an escape in a
+//! cell: the run of the character after it has `data-e`. The table's element
+//! has where it starts and ends, `data-ts` and `data-te`. One the host has
+//! open (see [`Resources::open`]) is a run of its source instead.
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -90,6 +97,12 @@ pub trait Resources {
         true
     }
 
+    /// Whether the table starting at `start` shows its source, not its
+    /// cells.
+    fn open(&self, _start: usize) -> bool {
+        false
+    }
+
     /// How the numbered block starting at `start` is labeled ("1.2",
     /// "Table 1", "(3)"; see `refs::Numbering`), if numbers are shown.
     fn number(&self, _start: usize) -> Option<String> {
@@ -130,8 +143,8 @@ pub(crate) fn data_table(table: &crate::tables::Resolved) -> String {
             0 => "<thead><tr>",
             _ => "<tr>",
         });
-        for (text, align) in row.zip(table.aligns()) {
-            open_cell(&mut out, tag, (1, 1), *align, text);
+        for (column, (text, align)) in row.zip(table.aligns()).enumerate() {
+            open_cell(&mut out, tag, (1, 1), *align, text, &format!(" data-cell=\"{i},{column}\""));
             let lines: Vec<String> = crate::tables::lines(text).map(escape).collect();
             let _ = write!(out, "{}</{tag}>", lines.join("<br>"));
         }
@@ -142,9 +155,10 @@ pub(crate) fn data_table(table: &crate::tables::Resolved) -> String {
 }
 
 /// Opens the `tag` of a table's cell over so many columns and rows, its
-/// text `text`.
-fn open_cell(out: &mut String, tag: &str, (columns, rows): (usize, usize), align: Align, text: &str) {
-    let _ = write!(out, "<{tag}");
+/// text `text`, with the attributes `attrs` besides (each with a space
+/// before it).
+fn open_cell(out: &mut String, tag: &str, (columns, rows): (usize, usize), align: Align, text: &str, attrs: &str) {
+    let _ = write!(out, "<{tag}{attrs}");
     if columns > 1 {
         let _ = write!(out, " colspan=\"{columns}\"");
     }
@@ -218,7 +232,7 @@ pub fn layout(src: &str, doc: &Document) -> Vec<Piece> {
 /// Renders one piece. Offsets inside are relative to the piece start, so a
 /// piece renders identically wherever it is in the document.
 pub fn render_piece(src: &str, doc: &Document, piece: &Piece, sel: Range<usize>, res: &dyn Resources) -> String {
-    let mut r = Renderer { src, base: piece.span.start, sel, res, out: String::new() };
+    let mut r = Renderer { src, base: piece.span.start, sel, res, out: String::new(), in_cell: false };
     match piece.kind {
         PieceKind::Block(i) => r.block(&doc.blocks[i], true),
         PieceKind::FrontMatter => r.front_matter(&piece.span),
@@ -289,6 +303,9 @@ struct Renderer<'a> {
     sel: Range<usize>,
     res: &'a dyn Resources,
     out: String,
+    /// Whether what is rendered is a table's cell, on one line whatever its
+    /// source is on.
+    in_cell: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -323,7 +340,11 @@ impl Renderer<'_> {
         if span.is_empty() {
             return;
         }
-        let text = escape(&self.src[span.clone()]);
+        let mut text = escape(&self.src[span.clone()]);
+        if self.in_cell {
+            // As many bytes, so offsets in it stay.
+            text = text.replace('\n', " ");
+        }
         let o = self.rel(span.start);
         if class.is_empty() {
             let _ = write!(self.out, "<span data-o=\"{o}\">{text}</span>");
@@ -453,10 +474,12 @@ impl Renderer<'_> {
             _ => None,
         };
         let chart = match &b.kind {
+            BlockKind::Chart(_) | BlockKind::Plot(_) if self.active(&b.span) => None,
+            BlockKind::Table(Table { content: TableContent::File(_), .. }) if self.res.open(b.span.start) => None,
             BlockKind::Chart(_)
             | BlockKind::Plot(_)
             | BlockKind::Table(Table { content: TableContent::File(_), .. })
-                if !self.active(&b.span) && self.res.error_at(&b.span).is_none() =>
+                if self.res.error_at(&b.span).is_none() =>
             {
                 let path = match &b.kind {
                     BlockKind::Chart(c) => Some(c.path.as_str()),
@@ -560,13 +583,15 @@ impl Renderer<'_> {
             BlockKind::Table(t) => match &t.content {
                 TableContent::File(_) => match chart {
                     Some(rows) => {
-                        self.widget_open("span", "table", &b.span, "");
-                        self.figure_caption(t.caption.as_ref(), num.as_deref());
+                        let at = (self.rel(b.span.start), self.rel(b.span.end));
+                        let attrs = format!(" data-ts=\"{}\" data-te=\"{}\"", at.0, at.1);
+                        self.widget_open("span", "table cells", &b.span, &attrs);
+                        self.figure_caption(t.caption.as_ref(), num.as_deref(), None);
                         let _ = write!(self.out, "{rows}</span>");
                     }
                     None => self.undrawn(&b.span),
                 },
-                TableContent::Rows(_) if self.active(&b.span) => self.run(b.span.clone(), "src"),
+                TableContent::Rows(_) if self.res.open(b.span.start) => self.run(b.span.clone(), "src"),
                 // Left open in its arguments, it holds what follows.
                 TableContent::Rows(grid) if grid.rows.is_empty() => self.undrawn(&b.span),
                 TableContent::Rows(grid) => self.table(t, grid, &b.span, num.as_deref()),
@@ -700,7 +725,7 @@ impl Renderer<'_> {
             let style = if style.is_empty() { style } else { format!(" style=\"{style}\"") };
             let alt = f.caption.as_ref().map(Caption::plain_text).unwrap_or_default();
             let _ = write!(self.out, "<img src=\"{}\" alt=\"{}\"{style}>", escape(&image.src), escape(&alt));
-            self.figure_caption(f.caption.as_ref(), num);
+            self.figure_caption(f.caption.as_ref(), num, None);
             self.out.push_str("</span>");
             return;
         }
@@ -724,7 +749,7 @@ impl Renderer<'_> {
         if let Some(svg) = svg {
             self.widget_open("span", "chart", span, "");
             self.out.push_str(&svg);
-            self.figure_caption(caption, num);
+            self.figure_caption(caption, num, None);
             self.out.push_str("</span>");
             return;
         }
@@ -745,13 +770,18 @@ impl Renderer<'_> {
     }
 
     /// Under a drawn figure or chart, or above a table, as the PDF sets it:
-    /// its number, then its caption, markup kept.
-    fn figure_caption(&mut self, caption: Option<&Caption>, num: Option<&str>) {
+    /// its number, then its caption, markup kept. A widget standing for `at`,
+    /// if it is in none.
+    fn figure_caption(&mut self, caption: Option<&Caption>, num: Option<&str>, at: Option<&Span>) {
         if caption.is_none() && num.is_none() {
             return;
         }
         let after = if caption.is_some() && num.is_some() { ": " } else { "" };
-        let _ = write!(self.out, "<span class=\"caption\">{}{after}", num.map(escape).unwrap_or_default());
+        match at {
+            Some(at) => self.widget_open("span", "caption", at, ""),
+            None => self.out.push_str("<span class=\"caption\">"),
+        }
+        let _ = write!(self.out, "{}{after}", num.map(escape).unwrap_or_default());
         match caption {
             Some(Caption::Text { text, .. }) => self.out.push_str(&escape(text)),
             Some(Caption::Format { inlines, .. }) => self.caption_text(inlines),
@@ -767,15 +797,17 @@ impl Renderer<'_> {
         }
     }
 
+    /// A table with rows of its own, its cells to be edited where they are.
     fn table(&mut self, t: &Table, grid: &Grid, span: &Span, num: Option<&str>) {
-        self.widget_open("span", "table", span, "");
-        self.figure_caption(t.caption.as_ref(), num);
+        let (start, end) = (self.rel(span.start), self.rel(span.end));
+        let _ = write!(self.out, "<span class=\"w table cells\" data-ts=\"{start}\" data-te=\"{end}\">");
+        let at = crate::table_edit::captioned(span, t);
+        self.figure_caption(t.caption.as_ref(), num, Some(&at));
         self.out.push_str("<span class=\"scroll\"><table>");
-        let (header, body) = grid.rows.split_at(grid.headers);
-        for (section, tag, rows) in [("thead", "th", header), ("tbody", "td", body)] {
+        for (section, tag, rows) in [("thead", "th", 0..grid.headers), ("tbody", "td", grid.headers..grid.rows.len())] {
             if !rows.is_empty() {
                 let _ = write!(self.out, "<{section}>");
-                rows.iter().for_each(|row| self.table_row(tag, row, &t.aligns));
+                rows.for_each(|row| self.table_row(tag, row, &grid.rows[row], &t.aligns));
                 let _ = write!(self.out, "</{section}>");
             }
         }
@@ -784,15 +816,40 @@ impl Renderer<'_> {
         self.out.push_str("</span>");
     }
 
-    fn table_row(&mut self, tag: &str, row: &GridRow, aligns: &[Align]) {
+    fn table_row(&mut self, tag: &str, number: usize, row: &GridRow, aligns: &[Align]) {
         self.out.push_str("<tr>");
-        for (cell, align) in row.cells.iter().zip(aligns) {
+        for (column, (cell, align)) in row.cells.iter().zip(aligns).enumerate() {
             let CellPlace::Own { columns, rows } = cell.place else { continue };
-            open_cell(&mut self.out, tag, (columns, rows), *align, &plain_text(&cell.content));
-            self.inlines(&cell.content, cell.span.clone(), Gap::Marker);
+            let mut attrs = format!(" data-cell=\"{number},{column}\"");
+            let written = crate::table_edit::written(row, column);
+            if !written {
+                // It stands for what follows the row's last cell.
+                let at = crate::table_edit::missing(row, column);
+                let (start, end) = (self.rel(at.start), self.rel(at.end));
+                let _ = write!(attrs, " contenteditable=\"false\" data-ws=\"{start}\" data-we=\"{end}\"");
+            }
+            open_cell(&mut self.out, tag, (columns, rows), *align, &plain_text(&cell.content), &attrs);
+            if written {
+                self.cell(cell);
+            }
             let _ = write!(self.out, "</{tag}>");
         }
         self.out.push_str("</tr>");
+    }
+
+    /// The text of `cell`; with the caret in the spaces after it, those up
+    /// to there.
+    fn cell(&mut self, cell: &Cell) {
+        let Span { start, end } = cell.span;
+        if start == end {
+            let _ = write!(self.out, "<span data-o=\"{}\"></span><br>", self.rel(start));
+            return;
+        }
+        self.in_cell = true;
+        self.inlines(&cell.content, start..end, Gap::Marker);
+        let caret = [self.sel.start, self.sel.end].into_iter().filter(|p| end < *p && *p <= cell.extent.end).max();
+        self.run(end..caret.unwrap_or(end), "sp");
+        self.in_cell = false;
     }
 
     /// Under a table, how much of its body isn't drawn, if any: it stands
@@ -842,6 +899,10 @@ impl Renderer<'_> {
         let span = i.span.clone();
         match &i.kind {
             InlineKind::Text(_) | InlineKind::SoftBreak => self.run(span, ""),
+            InlineKind::Escape(_) if self.in_cell => {
+                let text = escape(&self.src[span.start + 1..span.end]);
+                let _ = write!(self.out, "<span data-e data-o=\"{}\">{text}</span>", self.rel(span.start + 1));
+            }
             InlineKind::Escape(_) => {
                 let _ = write!(self.out, "<span class=\"i esc{}\">", self.on(&span));
                 self.run(span.start..span.start + 1, "mk");
@@ -1120,10 +1181,36 @@ mod tests {
         tag[p..].split('"').next().unwrap().parse().unwrap()
     }
 
-    /// Checks that runs and widgets tile every view block exactly.
+    /// Which bytes of `src` a drawn table leaves out: its syntax, the
+    /// spaces around its cells' text, and the `\\` of an escape.
+    fn left_out(src: &str, doc: &Document) -> Vec<bool> {
+        let mut out = vec![false; src.len()];
+        each_block(&doc.blocks, &mut |b| {
+            let BlockKind::Table(Table { content: TableContent::Rows(grid), .. }) = &b.kind else { return };
+            if grid.rows.is_empty() {
+                return;
+            }
+            out[b.span.clone()].fill(true);
+            for cell in grid.cells().filter(|c| matches!(c.place, CellPlace::Own { .. })) {
+                out[cell.span.clone()].fill(false);
+                let mut inlines: Vec<&Inline> = cell.content.iter().collect();
+                while let Some(i) = inlines.pop() {
+                    if matches!(i.kind, InlineKind::Escape(_)) {
+                        out[i.span.start] = true;
+                    }
+                    inlines.extend(i.children());
+                }
+            }
+        });
+        out
+    }
+
+    /// Checks that runs and widgets tile every view block exactly, but for
+    /// what a drawn table leaves out.
     fn assert_tiles(src: &str, sel: Range<usize>, res: &dyn Resources) {
         let analysis = rinc::analyze(src);
         let doc = analysis.document();
+        let left_out = left_out(src, doc);
         let view = render(src, doc, sel.clone(), res);
         let mut covered = vec![0u8; src.len()];
         for vb in &view {
@@ -1132,16 +1219,17 @@ mod tests {
                 runs.iter().map(|(o, t)| (vb.span.start + o, vb.span.start + o + t.len())).collect();
             for (o, t) in &runs {
                 let s = vb.span.start + o;
-                assert_eq!(&src[s..s + t.len()], t, "run text mismatch in {:?}", vb.html);
+                let text = &src[s..s + t.len()];
+                assert!(text == t || text.replace('\n', " ") == *t, "run text mismatch in {:?}", vb.html);
             }
             pieces.extend(widgets.iter().map(|(s, e)| (vb.span.start + s, vb.span.start + e)));
             pieces.sort();
             let mut pos = vb.span.start;
-            for (s, e) in pieces {
-                assert_eq!(s, pos, "gap or overlap at {pos} in {:?} (sel {sel:?})\n{}", src, vb.html);
+            for (s, e) in pieces.into_iter().chain([(vb.span.end, vb.span.end)]) {
+                assert!(s >= pos, "overlap at {pos} in {:?} (sel {sel:?})\n{}", src, vb.html);
+                assert!(left_out[pos..s].iter().all(|l| *l), "gap at {pos} in {:?} (sel {sel:?})\n{}", src, vb.html);
                 pos = e;
             }
-            assert_eq!(pos, vb.span.end, "block not fully covered: {:?}\n{}", src, vb.html);
             for b in vb.span.clone() {
                 covered[b] += 1;
             }
@@ -1290,7 +1378,7 @@ mod tests {
         let html: String = view.iter().map(|b| b.html.as_str()).collect();
         assert!(html.contains("<div class=\"b h h1 on\" data-num=\"N0\">"), "{html}");
         assert!(html.contains("<span class=\"caption\">N5: Cap</span>"), "{html}");
-        assert!(html.contains("<span class=\"caption\">N35: T</span><span class=\"scroll\"><table>"), "{html}");
+        assert!(html.contains(">N35: T</span><span class=\"scroll\"><table>"), "{html}");
         let at = |t: &str| src.find(t).unwrap();
         let math = format!("<div class=\"b mathblock\" data-num=\"N{}\" spellcheck=\"false\">", at("@math"));
         assert!(html.contains(&math), "{html}");
@@ -1630,7 +1718,7 @@ mod tests {
     #[test]
     fn a_files_table_is_drawn_away_from_the_caret_unless_something_is_wrong() {
         /// Draws every table's rows, and finds `bad.csv`'s wrong.
-        struct Drawn(usize);
+        struct Drawn(usize, usize);
         impl Resources for Drawn {
             fn chart(&self, source: &str, path: Option<&str>) -> Option<String> {
                 Some(format!("<i>{} of {}</i>", source.len(), path.unwrap()))
@@ -1641,18 +1729,131 @@ mod tests {
             fn number(&self, _: usize) -> Option<String> {
                 Some("Table 1".into())
             }
+            fn open(&self, start: usize) -> bool {
+                start == self.1
+            }
         }
         let table = "@table(\"a.csv\", caption=@format(A *b*)) {#t}";
         let src = format!("{table}\n\n@table(\"bad.csv\")\n\nEnd");
-        let res = Drawn(table.len() + 2);
-        let html = |at: usize| render(&src, rinc::analyze(src.as_str()).document(), at..at, &res);
+        let html =
+            |open: usize| render(&src, rinc::analyze(src.as_str()).document(), 3..3, &Drawn(table.len() + 2, open));
         let away = html(src.len());
         let caption =
             away[0].html.find("<span class=\"caption\">Table 1: <span").unwrap_or_else(|| panic!("{}", away[0].html));
         let rows = away[0].html.find(&format!("<i>{} of a.csv</i>", table.len())).expect("its rows");
-        assert!(away[0].html.contains("class=\"w table\"") && caption < rows, "{}", away[0].html);
+        assert!(away[0].html.contains("class=\"w table cells\"") && caption < rows, "{}", away[0].html);
         assert!(away[2].html.contains("<span class=\"chart-error\" title=\"no such column\">"), "{}", away[2].html);
-        assert!(!html(3)[0].html.contains("<i>"), "its source, with the caret in it");
+        assert!(!html(0)[0].html.contains("<i>"), "its source, once opened");
+    }
+
+    /// Shows the source of the table starting at 0.
+    struct Open;
+    impl Resources for Open {
+        fn open(&self, start: usize) -> bool {
+            start == 0
+        }
+    }
+
+    /// What each cell of `src`'s tables holds, the selection at `sel`.
+    fn cells(src: &str, sel: Range<usize>) -> Vec<String> {
+        let view = render(src, rinc::analyze(src).document(), sel, &NoResources);
+        let html: String = view.into_iter().map(|b| b.html).collect();
+        let html = html.replace("<th ", "<td ").replace("</th>", "</td>");
+        let cells = html.split("<td ").skip(1);
+        cells.map(|c| c.split_once('>').unwrap().1.split_once("</td>").unwrap().0.to_owned()).collect()
+    }
+
+    #[test]
+    fn cells_are_runs_and_syntax_is_left_out() {
+        let src = "@table()\n@header(a; **b**)\n@row(x\\;y; \\<)\n@end(table)";
+        let caret = src.find("(a").unwrap() + 1;
+        let html = render(src, rinc::analyze(src).document(), caret..caret, &NoResources)[0].html.clone();
+        let table = format!("<span class=\"w table cells\" data-ts=\"0\" data-te=\"{}\">", src.len());
+        assert!(html.contains(&table), "{html}");
+        assert!(html.contains("data-cell=\"0,1\"") && html.contains("data-cell=\"1,0\""), "{html}");
+        assert!(!html.contains("@row") && !html.contains("contenteditable"), "{html}");
+        let cells = cells(src, caret..caret);
+        assert_eq!(cells[0], format!("<span data-o=\"{caret}\">a</span>"));
+        assert!(cells[1].starts_with("<strong class=\"i\"><span class=\"mk\""), "{}", cells[1]);
+        let x = src.find('x').unwrap();
+        assert_eq!(
+            cells[2],
+            format!(
+                "<span data-o=\"{x}\">x</span><span data-e data-o=\"{}\">;</span><span data-o=\"{}\">y</span>",
+                x + 2,
+                x + 3
+            )
+        );
+        assert!(cells[3].contains(">&lt;</span>"), "{}", cells[3]);
+        for at in 0..=src.len() {
+            assert_tiles(src, at..at, &All);
+        }
+    }
+
+    #[test]
+    fn an_empty_cell_has_a_place_for_the_caret() {
+        let src = "@table()\n@header(a; )\n@row(;b)\n@end(table)";
+        let at = src.find("; )").unwrap() + 1;
+        for sel in [0, at, at + 1] {
+            assert_eq!(cells(src, sel..sel)[1], format!("<span data-o=\"{at}\"></span><br>"));
+        }
+    }
+
+    #[test]
+    fn a_line_break_in_a_cell_is_a_space() {
+        let src = "@table()\n@header(one\n  *two\n  three*)\n@end(table)";
+        let cell = &cells(src, 0..0)[0];
+        assert!(!cell.contains('\n') && cell.contains(">   </span>"), "{cell}");
+        assert_tiles(src, 0..0, &NoResources);
+    }
+
+    #[test]
+    fn spaces_show_at_the_caret_only() {
+        let src = "@table()\n@header(  a  ; b)\n@end(table)";
+        let a = src.find("  a").unwrap() + 2;
+        assert_eq!(cells(src, a + 1..a + 1)[0], format!("<span data-o=\"{a}\">a</span>"));
+        assert_eq!(
+            cells(src, a + 2..a + 2)[0],
+            format!("<span data-o=\"{a}\">a</span><span class=\"sp\" data-o=\"{}\"> </span>", a + 1)
+        );
+    }
+
+    #[test]
+    fn an_open_table_is_its_source() {
+        let src = "@table()\n@header(a)\n@end(table)";
+        let html = &render(src, rinc::analyze(src).document(), 0..0, &Open)[0].html;
+        assert!(html.contains(&format!("<span class=\"src\" data-o=\"0\">{src}</span>")), "{html}");
+        // The one after it isn't.
+        let two = format!("{src}\n\n{src}");
+        assert!(render(&two, rinc::analyze(two.as_str()).document(), 0..0, &Open)[2].html.contains("<table>"));
+    }
+
+    #[test]
+    fn a_missing_cell_is_a_widget() {
+        let src = "@table()\n@header(a; b)\n@row(1)\n@end(table)";
+        let html = &render(src, rinc::analyze(src).document(), 0..0, &NoResources)[0].html;
+        let at = src.find("1)").unwrap() + 1;
+        let widget = format!("contenteditable=\"false\" data-ws=\"{at}\" data-we=\"{}\"", at + 1);
+        assert!(html.contains(&widget), "{html}");
+    }
+
+    #[test]
+    fn a_tables_number_and_caption_stand_for_where_they_are_written() {
+        struct Numbered;
+        impl Resources for Numbered {
+            fn number(&self, _: usize) -> Option<String> {
+                Some("Table 1".into())
+            }
+        }
+        for (args, range) in [("caption=\"C\"", 15..18), ("", 0..7)] {
+            let src = format!("@table({args})\n@header(a)\n@end(table)");
+            let html = &render(&src, rinc::analyze(src.as_str()).document(), 0..0, &Numbered)[0].html;
+            let widget = format!(
+                "<span class=\"w caption\" contenteditable=\"false\" data-ws=\"{}\" data-we=\"{}\">Table 1",
+                range.start, range.end
+            );
+            assert!(html.contains(&widget), "{html}");
+        }
     }
 
     #[test]
@@ -1680,10 +1881,10 @@ mod tests {
         assert_eq!(
             html,
             format!(
-                "<span class=\"scroll\"><table><thead><tr><th {left}>a</th><th {right}>&lt;b&gt;</th></tr></thead>\
-                 <tbody><tr><td {left}>**x**</td><td {right}>1 &amp; 2<br>3</td></tr>\
-                 <tr><td {left}></td><td class=\"long\" {right}>antidisestablishment</td></tr>\
-                 <tr><td {left}>y<br><br></td><td {right}>z<br><br><br></td></tr></tbody></table></span>"
+                "<span class=\"scroll\"><table><thead><tr><th data-cell=\"0,0\" {left}>a</th><th data-cell=\"0,1\" {right}>&lt;b&gt;</th></tr></thead>\
+                 <tbody><tr><td data-cell=\"1,0\" {left}>**x**</td><td data-cell=\"1,1\" {right}>1 &amp; 2<br>3</td></tr>\
+                 <tr><td data-cell=\"2,0\" {left}></td><td data-cell=\"2,1\" class=\"long\" {right}>antidisestablishment</td></tr>\
+                 <tr><td data-cell=\"3,0\" {left}>y<br><br></td><td data-cell=\"3,1\" {right}>z<br><br><br></td></tr></tbody></table></span>"
             )
         );
     }
@@ -1840,6 +2041,7 @@ mod tests {
             let outcome = dispatch(&targets_at(&st, &g), &g, &st).and_then(|i| i.action.perform(&st));
             match outcome.map(|o| o.effect) {
                 Some(Effect::Select(sel)) if sel.is_empty() => sel.head,
+                Some(Effect::Source(caret)) => caret,
                 other => panic!("a click on {w:?} gave {other:?}"),
             }
         };
@@ -1852,10 +2054,12 @@ mod tests {
         assert_eq!(
             marked,
             "Inline $α + β‸$ and\n@img(\"p.png\",\n  width=\"50%\") {#fig‸}\n\n@math() {#eq}\nx =\n  ∑ y‸\n@end(math)\n\n\
-             @table()\n@header(a; $b‸$)\n@row(1; 2‸; 3)‸\n@end(table)\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n@math() {#e}\n‸@end(math)\n\n@callout(note)\n@math()\n‸@end(math)\n@end(callout)\n\n@math()\n‸@end(math) x $$\n\n@table(caption=\"Cap\") {#tbl-c}\n@header(c)‸\n@end(table)\n\nEnd"
+             @table()\n@header(a; $b‸$)\n@row(1; 2‸; 3)\n@end(table)\n\nNext $c‸$\n\n@img(\"q.png\"‸)\n\n@math() {#e}\n‸@end(math)\n\n@callout(note)\n@math()\n‸@end(math)\n@end(callout)\n\n@math()\n‸@end(math) x $$\n\n@table(caption=\"Cap‸\") {#tbl-c}\n@header(c)\n@end(table)\n\nEnd"
         );
-        // The caret there shows the source in place of the widget.
-        for w in &away {
+        // The caret there shows the source in place of the widget, but in a
+        // table, whose source opens.
+        let in_table = |w: &&Range<usize>| src[w.start..].starts_with("; 3") || src[w.start..].starts_with("\"Cap");
+        for w in away.iter().filter(|w| !in_table(w)) {
             let at = caret(w);
             assert!(widgets(at..at).iter().all(|s| s.start != w.start), "widget at {w:?} still shown");
         }

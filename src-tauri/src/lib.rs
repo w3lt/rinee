@@ -176,6 +176,8 @@ struct ChartDrawn {
     /// What a table draws of its file: its cells, and their text's bytes.
     cells: usize,
     text: usize,
+    /// Its columns, by their names in the file.
+    columns: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -210,11 +212,12 @@ async fn render_chart<R: Runtime>(
                 .collect()
         };
         rinee_core::charts::draw(&chart, held, family.as_ref()).map(|drawn| match drawn {
-            Ok(rinee_core::charts::Drawing { html, warnings, cost }) => ChartDrawn {
+            Ok(rinee_core::charts::Drawing { html, warnings, cost, columns }) => ChartDrawn {
                 html: Some(html),
                 warnings: said(warnings),
                 cells: cost.cells,
                 text: cost.text,
+                columns,
                 ..ChartDrawn::default()
             },
             Err(errors) => ChartDrawn { errors: said(errors), ..ChartDrawn::default() },
@@ -777,10 +780,15 @@ fn file_menu<R: Runtime>(
     window.popup_menu(&menu).map_err(|e| e.to_string())
 }
 
-/// Shows the document's right-click menu where the pointer is.
+/// Shows the document's right-click menu where the pointer is, with the
+/// actions of the `table` there, if any, and whether each applies.
 #[tauri::command]
-fn editor_menu<R: Runtime>(app: tauri::AppHandle<R>, window: tauri::Window<R>) -> Result<(), String> {
-    let menu = menu::editor_menu(&app).map_err(|e| e.to_string())?;
+fn editor_menu<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    window: tauri::Window<R>,
+    table: Vec<(String, bool)>,
+) -> Result<(), String> {
+    let menu = menu::editor_menu(&app, &table).map_err(|e| e.to_string())?;
     window.popup_menu(&menu).map_err(|e| e.to_string())
 }
 

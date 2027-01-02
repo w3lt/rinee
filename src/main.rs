@@ -1,6 +1,7 @@
 mod app;
 mod dom;
 mod editor;
+mod table_controls;
 mod tauri;
 mod update;
 
@@ -33,6 +34,13 @@ pub fn rinee_load(text: &str) {
 #[wasm_bindgen]
 pub fn rinee_selection() -> Vec<u32> {
     app::testing::selection()
+}
+
+/// The cells selected, `[row, column, row, column]` from the active one, or
+/// empty (for end-to-end tests).
+#[wasm_bindgen]
+pub fn rinee_cells() -> Vec<u32> {
+    app::testing::cells()
 }
 
 /// Sets the selection (for end-to-end tests).

@@ -66,6 +66,20 @@ description: Every keyboard shortcut in rinee, for macOS and Windows.
 | Task list | ⌥⌘X | Ctrl+Alt+X |
 | Insert image | ⇧⌘I | Ctrl+Shift+I |
 
+## Tables
+
+| Action | macOS | Windows |
+|---|---|---|
+| Next / previous cell | Tab / ⇧Tab | Tab / Shift+Tab |
+| Select the cell, or type in the selected one | Enter | Enter |
+| Select the cell, or leave the table | Esc | Esc |
+| Select more cells | ⇧ and an arrow | Shift and an arrow |
+| Select the cell's text, then all the cells | ⌘A | Ctrl+A |
+| Select row | ⌘L | Ctrl+L |
+| Move row up / down | ⌥↑ / ⌥↓ | Alt+↑ / Alt+↓ |
+| Move column left / right, with cells selected | ⌥← / ⌥→ | Alt+← / Alt+→ |
+| Edit Source | ⌥⌘T | Ctrl+Alt+T |
+
 ## View
 
 | Action | macOS | Windows |

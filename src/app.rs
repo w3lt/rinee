@@ -22,7 +22,7 @@ thread_local! {
     static EDITOR: RefCell<Option<Handle>> = const { RefCell::new(None) };
 }
 
-fn editor() -> Option<Handle> {
+pub fn editor() -> Option<Handle> {
     EDITOR.with(|e| e.borrow().clone())
 }
 
@@ -478,15 +478,28 @@ fn reveal_suggestion(i: usize) {
     }
 }
 
-/// Shows the document's own right-click menu (the clipboard's items and
-/// Add Source…) in place of the browser's.
+/// Shows the document's own right-click menu (the clipboard's items, Add
+/// Source… and a table's actions) in place of the browser's.
 fn editor_menu(ev: web_sys::MouseEvent) {
     if !tauri::available() {
         return;
     }
     ev.prevent_default();
-    spawn_local(async {
-        let _: Result<(), String> = tauri::invoke("editor_menu", &()).await;
+    let (x, y) = (ev.client_x().into(), ev.client_y().into());
+    show_editor_menu(editor().map(|ed| ed.borrow_mut().table_menu(x, y)).unwrap_or_default());
+}
+
+/// Shows that menu with a `table`'s actions, and whether each applies.
+pub fn show_editor_menu(table: Vec<(&'static str, bool)>) {
+    if !tauri::available() {
+        return;
+    }
+    #[derive(Serialize)]
+    struct Args {
+        table: Vec<(&'static str, bool)>,
+    }
+    spawn_local(async move {
+        let _: Result<(), String> = tauri::invoke("editor_menu", &Args { table }).await;
     });
 }
 
@@ -1558,6 +1571,7 @@ fn on_menu(ui: Ui, id: &str) {
         "print" => spawn_local(print(ui)),
         // Closing the only window quits.
         "quit" => spawn_local(quit()),
+        id if let Some(action) = id.strip_prefix("table:") => ed.borrow_mut().table_action(action),
         "undo" => ed.borrow_mut().undo(),
         "redo" => ed.borrow_mut().redo(),
         "bold" => fmt(Format::Bold),
@@ -2016,6 +2030,8 @@ pub fn App() -> impl IntoView {
             _ if tauri::available() => return,
             ("f", true, false, false) => "find",
             ("f", true, false, true) | ("ƒ", true, false, true) => "replace",
+            // The Mac's ⌥T types a dagger.
+            ("t" | "†", true, false, true) => "table:source",
             ("g", true, false, _) => "find_next",
             ("g", true, true, _) => "find_previous",
             ("o", true, true, false) => "toggle_outline",
@@ -2086,6 +2102,7 @@ pub fn App() -> impl IntoView {
             }
             ui.status.set(s);
         }));
+        ed.borrow_mut().set_message_listener(Rc::new(move |text| flash(ui, text)));
         ed.borrow_mut().set_image_paste_listener(Rc::new(move |files| {
             spawn_local(add_images(ui, files.into_iter().map(ImageSource::File).collect()));
         }));
@@ -2213,6 +2230,7 @@ pub fn App() -> impl IntoView {
                 </Show>
                 <div class="scroller" on:contextmenu=editor_menu>
                     <div class="editor" node_ref=surface></div>
+                    <crate::table_controls::TableControls/>
                 </div>
                 <Show when=move || ui.sources_open.get()>
                     {edge(sources_width, SOURCES_WIDTH_KEY, "Sources width")}
@@ -2557,7 +2575,7 @@ pub fn App() -> impl IntoView {
                     {move || ui.file_name.get()}
                     {move || if ui.status.get().dirty { " • edited" } else { "" }}
                 </span>
-                <span class="status-msg">
+                <span class="status-msg" role="status">
                     {move || ui.busy.get().map(str::to_owned).or_else(|| ui.message.get())}
                 </span>
                 {move || {
@@ -2657,6 +2675,13 @@ pub mod testing {
 
     pub fn selection() -> Vec<u32> {
         editor().map(|e| e.borrow().selection_range()).map_or_else(Vec::new, |(a, h)| vec![a as u32, h as u32])
+    }
+
+    pub fn cells() -> Vec<u32> {
+        let cells = editor().and_then(|e| e.borrow().state().selection().cells);
+        cells.map_or_else(Vec::new, |c| {
+            [c.anchor.row, c.anchor.column, c.head.row, c.head.column].map(|n| n as u32).to_vec()
+        })
     }
 
     pub fn select(anchor: u32, head: u32) {
