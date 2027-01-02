@@ -138,12 +138,14 @@ struct Style {
     link: Option<Dest>,
 }
 
-/// Where a link goes: a web address, an anchor, or a footnote.
+/// Where a link goes: a web address, an anchor, or a footnote; or a heading,
+/// by its place among the marks.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Dest {
     Url(String),
     Anchor(String),
     Note(usize),
+    Heading(usize),
 }
 
 impl Style {
@@ -584,8 +586,6 @@ impl Layout {
         let marker = self.marker.take();
         let pending = std::mem::take(&mut self.pending);
         let internal = self.internal.len();
-        // A heading in a note is no mark of the outline.
-        let marks = self.marks.len();
         (self.y, self.bottom, self.left, self.right, self.tight, self.body, self.mono) =
             (0.0, f32::NEG_INFINITY, MARGIN_X, self.size.0 - MARGIN_X, true, note, note * CODE / BODY);
         self.apart = Some(Apart::default());
@@ -593,7 +593,6 @@ impl Layout {
         self.item(&format!("{n}."), &blocks, true);
         let end = self.y;
         let apart = self.apart.take().unwrap_or_default();
-        self.marks.truncate(marks);
         let mut internal = self.internal.split_off(internal);
         let mut set = std::mem::replace(&mut self.page, page);
         (self.y, self.bottom, self.left, self.right, self.tight, self.body, self.mono) = saved;
@@ -759,9 +758,10 @@ impl Layout {
             apart.lines.push((top, self.page.content.len()));
         }
         for dest in std::mem::take(&mut self.pending) {
-            match &mut self.apart {
-                Some(apart) => apart.places.push((dest, top)),
-                None => {
+            match (&mut self.apart, dest) {
+                (Some(apart), dest) => apart.places.push((dest, top)),
+                (None, Dest::Heading(n)) => (self.marks[n].page, self.marks[n].y) = (self.pages.len(), top),
+                (None, dest) => {
                     self.places.entry(dest).or_insert((self.pages.len(), top));
                 }
             }
@@ -853,8 +853,12 @@ impl Layout {
                 self.gap(size * 0.8);
                 // A heading stays with the lines after it.
                 self.make_room(size * LEADING + 3.0 * self.body * LEADING);
-                let (page, y) = (self.pages.len(), self.y);
-                self.marks.push(Mark { level: *level, title: plain(content), page, y });
+                // A heading in a note is no mark of the outline.
+                if self.apart.is_none() {
+                    // Its footnotes may yet send it to another page.
+                    self.pending.push(Dest::Heading(self.marks.len()));
+                    self.marks.push(Mark { level: *level, title: plain(content), page: 0, y: 0.0 });
+                }
                 self.leading(content, &Style::new(Font::Bold, size), size * 0.4);
                 self.gap(size * 0.4);
             }

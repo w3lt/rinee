@@ -909,6 +909,24 @@ fn a_heading_over_a_long_footnote_has_what_fits_under_it() {
     }
 }
 
+/// The contents give a heading the page it is on, though its footnote sent it
+/// there.
+#[test]
+fn the_contents_know_where_a_heading_with_a_footnote_is() {
+    for (lines, before) in [2, 120].into_iter().flat_map(|lines| (0..45).map(move |before| (lines, before))) {
+        let mut blocks = vec![Block::Paragraph(vec![Inline::Text("Text.".into())]); before];
+        blocks.push(Block::Heading { level: 1, content: vec![Inline::Text("Top".into()), Inline::Note(1)] });
+        blocks.push(Block::Paragraph(vec![Inline::Text("End".into())]));
+        let (toc, notes) = (Some("Contents".into()), vec![note("a", lines)]);
+        let pdf = rinpdf::pdf(&Document { toc, blocks, notes, ..Document::default() }).unwrap();
+        let pages = read::pages(&pdf.bytes);
+        let entry = at(&pages[0], "Top");
+        let number = pages[0].shown.iter().filter(|s| s.y == entry.y).max_by(|a, b| a.x.0.total_cmp(&b.x.0)).unwrap();
+        let on = pages_with(&pages, "Top")[1];
+        assert_eq!(number.text, (on + 1).to_string(), "{lines} after {before}");
+    }
+}
+
 /// Two lines of a footnote that no page holds together are no error.
 #[test]
 fn tall_lines_of_a_footnote_that_fit_apart_are_no_error() {
