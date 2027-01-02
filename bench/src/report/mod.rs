@@ -4,9 +4,12 @@
 
 mod json;
 mod markdown;
+mod overview;
 
 pub use json::json;
 pub use markdown::markdown;
+pub use overview::comment;
+use overview::overview;
 
 use crate::proto::{ChildReport, OutcomeKind};
 use crate::runner::{Calibration, CaseRun, ChildResult, Failure, FailureKind, Rev};
@@ -134,16 +137,22 @@ pub struct Metric {
     pub of: fn(&ChildReport) -> Option<f64>,
 }
 
+pub const WALL_TIME: Metric =
+    Metric { name: "wall time / execution", unit: Unit::Nanos, of: |r| per_execution(median_u64(&r.wall_ns)?, r) };
+pub const PEAK_MEMORY: Metric = Metric { name: "peak memory", unit: Unit::Bytes, of: |r| r.peak_rss.map(|b| b as f64) };
+pub const ALLOCATED: Metric =
+    Metric { name: "allocated / execution", unit: Unit::Bytes, of: |r| per_execution(r.alloc.bytes as f64, r) };
+
 pub static METRICS: [Metric; 6] = [
-    Metric { name: "wall time / execution", unit: Unit::Nanos, of: |r| per_execution(median_u64(&r.wall_ns)?, r) },
+    WALL_TIME,
     Metric {
         name: "CPU time / execution",
         unit: Unit::Nanos,
         of: |r| per_execution(median_u64(r.cpu_ns.as_ref()?)?, r),
     },
     Metric { name: "CPU usage (one core = 100%)", unit: Unit::Percent, of: cpu_usage },
-    Metric { name: "peak memory", unit: Unit::Bytes, of: |r| r.peak_rss.map(|b| b as f64) },
-    Metric { name: "allocated / execution", unit: Unit::Bytes, of: |r| per_execution(r.alloc.bytes as f64, r) },
+    PEAK_MEMORY,
+    ALLOCATED,
     Metric { name: "allocations / execution", unit: Unit::Count, of: |r| per_execution(r.alloc.count as f64, r) },
 ];
 
@@ -269,6 +278,33 @@ pub fn calibration_note(c: &Calibration) -> Option<String> {
 pub(crate) mod fixtures {
     use super::*;
     use crate::alloc::Counts;
+
+    pub fn header() -> Header {
+        Header {
+            base_sha: "aaaa".into(),
+            merge_sha: "bbbb".into(),
+            event_base_sha: "aaaa".into(),
+            toolchain: "rustc 1.99.1".into(),
+            cpu_model: None,
+            cores: 4,
+            rounds_planned: 6,
+            samples: 10,
+            timeout_secs: 30,
+            mem_cap_mib: 4096,
+            added_packages: vec![],
+        }
+    }
+
+    pub fn infos() -> Vec<CaseInfo> {
+        vec![CaseInfo {
+            id: "parse/analyze/mixed@40".into(),
+            bench: "parse/analyze",
+            kind: "microbenchmark",
+            workload: "mixed",
+            types: vec!["typical"],
+            scale: 40,
+        }]
+    }
 
     pub fn report(wall: u64) -> ChildReport {
         ChildReport {

@@ -2,7 +2,8 @@
 
 Benchmarks for pull requests. On every pull request, the
 [Benchmarks workflow](../.github/workflows/bench.yml) measures two
-revisions with the same suite and reports both in the job summary:
+revisions with the same suite and reports both in the job summary and in
+a comment on the PR:
 
 - **base**: the commit GitHub built the PR's merge commit on (its first
   parent);
@@ -10,9 +11,14 @@ revisions with the same suite and reports both in the job summary:
 
 The report is information for reviewers. It gives measurements and
 differences, never a score or a verdict, and the job doesn't fail because
-of what it measured. Open it from the PR's Checks tab: **Benchmarks → Base
-vs PR → Summary**. The raw results and both build logs are attached to
-the run as `bench-results`.
+of what it measured. The comment has the overview: for each case, a bar of
+the wall time's difference, with its spread and the differences in memory,
+then the cases whose output differs or that couldn't be compared.
+Every run updates it, and it links to the whole report in the job summary.
+A PR from a fork gets no comment, as its workflow can't write to the PR:
+open the report from its Checks tab, **Benchmarks → Base vs PR →
+Summary**. The raw results and both build logs are attached to the run as
+`bench-results`.
 
 ## One suite, from the base
 
