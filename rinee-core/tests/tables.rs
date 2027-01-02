@@ -916,3 +916,26 @@ fn tall_lines_of_a_footnote_that_fit_apart_are_no_error() {
     let note = format!("{tall} {} {tall}", marked("w", 18).join(" "));
     assert!(export(&noted(&note, 0, 0)).len() > 1);
 }
+
+/// Rows on a page with the rest of a caption's footnote are whole if they can
+/// be, tied ones together, and a header is only over some.
+#[test]
+fn rows_past_a_captions_long_footnote_are_whole() {
+    for (lines, count) in (55..110).flat_map(|lines| [(lines, 9), (lines, 15), (lines, 21)]) {
+        let cited = || vec![Inline::Text("Cited".into()), Inline::Note(1)];
+        let header = || vec![cell("h", 1, 1, 1), cell("h", 1, 1, 1)];
+        let (mut rows, mut tied) = (vec![header()], vec![header()]);
+        for name in ["r", "s", "t", "u"] {
+            rows.push(vec![cell(name, count, 1, 1), cell(name, 1, 1, 1)]);
+            tied.push(vec![cell("m", 1, 1, 3), cell(name, count / 3, 1, 1)]);
+            tied.extend(vec![vec![Cell::Joined, cell(name, count / 3, 1, 1)]; 2]);
+        }
+        for (kind, rows) in [("rows", rows), ("tied rows", tied)] {
+            let pages = lay_out_with(cited(), vec![note("a", lines)], 1, rows, 0);
+            let at = format!("{kind} of {count}, a footnote of {lines}");
+            let on: Vec<_> = ["r", "s", "t", "u"].iter().flat_map(|name| pages_with(&pages, name)).collect();
+            assert_eq!(on.len(), 4, "{at}: {on:?}");
+            assert!(pages_with(&pages, "h").iter().all(|page| on.contains(page)), "{at}: a header is alone");
+        }
+    }
+}

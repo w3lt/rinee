@@ -519,7 +519,7 @@ impl Layout {
         let moves = fits(whole, fresh) && rows.start > grid.headers;
         let mut at = Progress::at(rows.start);
         if !fits(whole, self.room()) && (moves || !fits(grid.first_lines(rows.start), self.room())) {
-            self.next_page(grid, &at);
+            self.next_page(grid, &at, fresh, if at.row == rows.start { whole } else { 0.0 });
         }
         loop {
             let share = grid.fill(&mut at, rows.end, self.room(), fresh);
@@ -527,15 +527,25 @@ impl Layout {
             if at.row >= rows.end {
                 break;
             }
-            self.next_page(grid, &at);
+            self.next_page(grid, &at, fresh, if at.row == rows.start { whole } else { 0.0 });
         }
     }
 
-    /// Goes on from `at` on a new page, under the header again unless what
-    /// is due wouldn't fit there.
-    fn next_page(&mut self, grid: &Grid, at: &Progress) {
+    /// Goes on from `at` on a new page, which has `fresh` for the rows under
+    /// the header; it is there again unless what is due wouldn't fit. Goes past
+    /// pages on which footnotes that go on leave no room for that, or for rows
+    /// to begin that would be whole on another: all, `whole` high, or the next.
+    fn next_page(&mut self, grid: &Grid, at: &Progress, fresh: f32, whole: f32) {
         self.new_page();
-        if grid.repeats && fits(grid.head + grid.due(at), self.room()) {
+        let due = grid.due(at);
+        let repeats = grid.repeats && fits(grid.head + due, self.page_room());
+        let begin = if at.begun { [0.0; 2] } else { [whole, grid.own(at.row)] };
+        let need = begin.into_iter().filter(|rows| fits(*rows, fresh)).fold(due, f32::max);
+        let need = need + if repeats { grid.head } else { 0.0 };
+        while self.started() && !fits(need, self.room()) {
+            self.new_page();
+        }
+        if repeats {
             self.header(grid);
         }
     }
