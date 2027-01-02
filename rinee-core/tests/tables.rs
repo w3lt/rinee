@@ -1024,7 +1024,7 @@ fn a_heading_over_a_long_footnote_has_what_fits_under_it() {
 #[test]
 fn a_row_with_a_long_footnote_is_whole() {
     for (lines, count) in
-        [60, 74, 120].into_iter().flat_map(|lines| (20..45).step_by(2).map(move |count| (lines, count)))
+        [40, 44, 48, 52, 60, 120].into_iter().flat_map(|lines| (0..45).step_by(3).map(move |count| (lines, count)))
     {
         let long = |name: &str, count: usize, rows: usize| {
             let Cell::Own { mut content, .. } = cell(name, count, 1, rows) else { unreachable!() };
@@ -1049,6 +1049,18 @@ fn a_row_with_a_long_footnote_is_whole() {
     }
 }
 
+/// But a caption's footnote isn't broken for that, nor the table moved.
+#[test]
+fn a_captions_footnote_is_whole_over_a_tall_row() {
+    // Too tall for a page with all of these.
+    for count in 40..48 {
+        let caption = vec![Inline::Text("Cited".into()), Inline::Note(1)];
+        let rows = vec![vec![cell("h", 1, 1, 1)], vec![cell("r", count, 1, 1)]];
+        let pages = lay_out_with(caption, vec![note("a", 3)], 1, rows, 10);
+        assert_eq!((pages_with(&pages, "Cited"), pages_with(&pages, "a")), (vec![0], vec![0]), "{count} lines");
+    }
+}
+
 /// A line no page holds with a footnote is no error if one before it refers
 /// to that too, nor are two lines of a footnote no page holds together.
 #[test]
@@ -1066,7 +1078,10 @@ fn tall_lines_that_fit_apart_are_no_error() {
     let beside = |cells: &[String]| format!("{}\n[^n]: {}\n", table(cells.len(), cells), tall(30));
     let level = beside(&[format!("{}[^n]", tall(30)), "b[^n]".into()]);
     let under = beside(&[format!("{}[^n]", tall(30)), format!("{}[^n]", marked("v", 200).join(" "))]);
-    for src in [again, caption, heading, close, low, level, under] {
+    // One held since a heading that isn't right over the table.
+    let held = format!("# Title[^n]\n\n@code()\na\n@end(code)\n\n{}", table(1, &[format!("{}[^n]", tall(40))]));
+    let held = format!("{held}\n[^n]: {} {} {}\n", tall(34), marked("v", 36).join(" "), tall(34));
+    for src in [again, caption, heading, close, low, level, under, held] {
         assert!(export(&src).len() > 1, "{src}");
     }
 }
