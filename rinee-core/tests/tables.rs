@@ -920,6 +920,63 @@ fn the_first_of_two_footnotes_is_whole() {
     }
 }
 
+/// The contents give a heading the page it is on, though its footnote sent it
+/// there.
+#[test]
+fn the_contents_know_where_a_heading_with_a_footnote_is() {
+    for (lines, before) in [2, 120].into_iter().flat_map(|lines| (0..45).map(move |before| (lines, before))) {
+        let mut blocks = vec![Block::Paragraph(vec![Inline::Text("Text.".into())]); before];
+        blocks.push(Block::Heading { level: 1, content: vec![Inline::Text("Top".into()), Inline::Note(1)] });
+        blocks.push(Block::Paragraph(vec![Inline::Text("End".into())]));
+        let (toc, notes) = (Some("Contents".into()), vec![note("a", lines)]);
+        let pdf = rinpdf::pdf(&Document { toc, blocks, notes, ..Document::default() }).unwrap();
+        let pages = read::pages(&pdf.bytes);
+        let entry = at(&pages[0], "Top");
+        let number = pages[0].shown.iter().filter(|s| s.y == entry.y).max_by(|a, b| a.x.0.total_cmp(&b.x.0)).unwrap();
+        let on = pages_with(&pages, "Top")[1];
+        assert_eq!(number.text, (on + 1).to_string(), "{lines} after {before}");
+    }
+}
+
+/// The first is as whole as it would be alone, over a paragraph's other lines
+/// or under a heading.
+#[test]
+fn a_second_footnote_doesnt_break_the_first() {
+    let cited = || vec![Inline::Text("Cited".into()), Inline::Note(1), Inline::Note(2)];
+    let Cell::Own { mut content, .. } = cell("r", 3, 1, 1) else { unreachable!() };
+    content.splice(1..1, [Inline::Note(1), Inline::Note(2)]);
+    let heading = vec![
+        Block::Heading { level: 1, content: cited() },
+        Block::Paragraph(vec![Inline::Text("r000".into())]),
+        Block::Paragraph(vec![Inline::Text("End".into())]),
+    ];
+    for (lines, blocks) in [(53, vec![Block::Paragraph(content)]), (52, heading)] {
+        let notes = vec![note("a", lines), note("b", 30)];
+        let pdf = rinpdf::pdf(&Document { blocks, notes, ..Document::default() }).unwrap();
+        let pages = read::pages(&pdf.bytes);
+        assert_eq!(pages_with(&pages, "a"), [0], "{lines} lines");
+    }
+}
+
+/// A section after one with a long footnote has its own on its page, whatever
+/// is between the two.
+#[test]
+fn a_footnote_held_by_a_heading_doesnt_hold_up_the_next() {
+    let heading =
+        |name: &str, n| Block::Heading { level: 1, content: vec![Inline::Text(name.into()), Inline::Note(n)] };
+    let rows = ["h", "r"].map(|name| vec![cell(name, 1, 1, 1)]).to_vec();
+    let table = Block::Table(Table { id: 0, aligns: vec![Align::Left], headers: 1, rows, caption: Vec::new() });
+    for under in [table, Block::Code("r000\n".into()), Block::Quote(vec![Block::Code("r000\n".into())])] {
+        let blocks =
+            vec![heading("Top", 1), under, heading("Next", 2), Block::Paragraph(vec![Inline::Text("End".into())])];
+        let notes = vec![note("a", 120), note("b", 1)];
+        let pdf = rinpdf::pdf(&Document { blocks, notes, ..Document::default() }).unwrap();
+        let pages = read::pages(&pdf.bytes);
+        assert_eq!([pages_with(&pages, "Top")[0], pages_with(&pages, "r")[0], pages_with(&pages, "a")[0]], [0; 3]);
+        assert_eq!(pages_with(&pages, "Next"), pages_with(&pages, "b"));
+    }
+}
+
 /// A header's footnote leaves room for the first row, and the start of its.
 #[test]
 fn a_header_with_a_footnote_isnt_alone() {
