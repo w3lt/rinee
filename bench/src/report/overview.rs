@@ -10,8 +10,12 @@ use super::{
 };
 use crate::runner::{CaseRun, Rev, Run};
 
-/// The cells on each side of a bar's axis.
-const SIDE: usize = 8;
+/// The cells on each side of a bar's axis: more make the table wider than
+/// a comment.
+const SIDE: usize = 5;
+
+/// Keeps a number on one line with its unit or bar.
+const NBSP: &str = "\u{a0}";
 
 /// The least a full side stands for, in percent: when every difference is
 /// small, the bars are too.
@@ -57,12 +61,12 @@ pub fn overview(md: &mut String, infos: &[CaseInfo], run: &Run, blocker: Option<
     let _ = writeln!(md, "| Case | Base | Wall time Δ% | Spread | Peak memory Δ% | Allocated Δ% |");
     let _ = writeln!(md, "|---|--:|---|--:|--:|--:|");
     for r in rows {
-        let bar = pct(r.wall).map_or(String::new(), |p| format!("`{}` ", bar(p, span)));
+        let bar = pct(r.wall).map_or(String::new(), |p| format!("`{}`{NBSP}", bar(p, span)));
         let _ = writeln!(
             md,
             "| `{}` | {} | {bar}{} | {} | {} | {} |",
             r.id,
-            value(WALL_TIME.unit, r.base.median),
+            value(WALL_TIME.unit, r.base.median).replace(' ', NBSP),
             percent(r.wall),
             r.spread.map_or("n = 1".into(), |s| format!("±{s:.1}%")),
             r.peak_memory.map_or("unavailable".into(), percent),
@@ -126,16 +130,16 @@ mod tests {
 
     #[test]
     fn bars_grow_from_the_axis() {
-        assert_eq!(bar(0.0, 10.0), "────────┼────────");
-        assert_eq!(bar(5.0, 10.0), "────────┼████────");
-        assert_eq!(bar(-10.0, 10.0), "████████┼────────");
+        assert_eq!(bar(0.0, 10.0), "─────┼─────");
+        assert_eq!(bar(4.0, 10.0), "─────┼██───");
+        assert_eq!(bar(-10.0, 10.0), "█████┼─────");
     }
 
     #[test]
     fn a_case_is_a_row_with_its_bar_and_spread() {
-        let md = comment_of(case(oks(&[90, 100, 110]), oks(&[105, 105, 105])));
+        let md = comment_of(case(oks(&[90, 100, 110]), oks(&[104, 104, 104])));
         assert!(
-            md.contains("| `parse/analyze/mixed@40` | 100 ns | `────────┼████────` +5.0% | ±10.0% | 0.0% | 0.0% |"),
+            md.contains("| `parse/analyze/mixed@40` | 100\u{a0}ns | `─────┼██───`\u{a0}+4.0% | ±10.0% | 0.0% | 0.0% |"),
             "{md}"
         );
         assert!(md.contains("a full side is 10%"), "{md}");
@@ -145,7 +149,7 @@ mod tests {
     #[test]
     fn the_largest_difference_fills_its_side() {
         let md = comment_of(case(oks(&[100, 100]), oks(&[150, 150])));
-        assert!(md.contains("`────────┼████████` +50.0%"), "{md}");
+        assert!(md.contains("`─────┼█████`\u{a0}+50.0%"), "{md}");
         assert!(md.contains("a full side is 50%"), "{md}");
     }
 
