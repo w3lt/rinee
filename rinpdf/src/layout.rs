@@ -433,6 +433,8 @@ struct Layout {
     /// there, and the room `bottom` leaves for their start.
     held: Vec<usize>,
     reserve: f32,
+    /// Whether all its footnotes do, for those of the table under it.
+    holds: bool,
     /// The faces text is set in.
     fonts: Fonts,
     /// The glyphs drawn so far, for the fonts to embed.
@@ -485,6 +487,7 @@ impl Layout {
             under: 0.0,
             held: Vec::new(),
             reserve: 0.0,
+            holds: false,
             fonts: Fonts::default(),
             used: Used::default(),
             marks: Vec::new(),
@@ -1253,6 +1256,11 @@ impl Layout {
             return (Vec::new(), 0.0);
         }
         let own = self.new_notes(line);
+        if self.holds {
+            self.make_room(h);
+            self.held.extend(own);
+            return (Vec::new(), 0.0);
+        }
         loop {
             let bottom = self.bottom - self.reserve;
             // Those held stay on this page, under what is on it.

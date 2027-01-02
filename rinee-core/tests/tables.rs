@@ -932,6 +932,31 @@ fn a_header_with_a_footnote_isnt_alone() {
     }
 }
 
+/// So does one too long for the page: it starts under the two, and rows tied
+/// by a merged cell are still together.
+#[test]
+fn a_header_with_a_long_footnote_isnt_alone() {
+    for (lines, before) in (48..96).flat_map(|lines| [(lines, 0), (lines, 10)]) {
+        let rows = vec![vec![noting("h", 1, 1)], vec![cell("r", 1, 1, 1)], vec![cell("s", 1, 1, 1)]];
+        let pages = lay_out_with(Vec::new(), vec![note("a", lines)], 1, rows, before);
+        let on = pages_with(&pages, "h")[0];
+        assert_eq!((pages_with(&pages, "r"), pages_with(&pages, "a")[0]), (vec![on], on), "{lines} after {before}");
+        // The second row of a header is under the first.
+        let rows = vec![vec![cell("g", 1, 1, 1)], vec![noting("h", 1, 1)], vec![cell("r", 1, 1, 1)]];
+        let pages = lay_out_with(Vec::new(), vec![note("a", lines)], 2, rows, before);
+        let on = pages_with(&pages, "g")[0];
+        assert_eq!([pages_with(&pages, "h")[0], pages_with(&pages, "r")[0]], [on; 2], "{lines} after {before}");
+        if lines < 52 {
+            // It is whole under the header and the first row's first line.
+            continue;
+        }
+        let mut rows = vec![vec![noting("h", 1, 1), cell("h", 1, 1, 1)], vec![cell("m", 27, 1, 3), cell("r", 9, 1, 1)]];
+        rows.extend(vec![vec![Cell::Joined, cell("r", 9, 1, 1)]; 2]);
+        let pages = lay_out_with(Vec::new(), vec![note("a", lines)], 1, rows, before);
+        assert_eq!((pages_with(&pages, "m").len(), pages_with(&pages, "r").len()), (1, 1), "{lines} after {before}");
+    }
+}
+
 /// Nor is a heading, over text or a table, or a caption; nor a paragraph's
 /// first line.
 #[test]
@@ -994,12 +1019,56 @@ fn a_heading_over_a_long_footnote_has_what_fits_under_it() {
     }
 }
 
-/// Two lines of a footnote that no page holds together are no error.
+/// A row that no page holds with its footnote, or rows tied by a merged cell,
+/// are on the page where it starts, if one holds them with that.
 #[test]
-fn tall_lines_of_a_footnote_that_fit_apart_are_no_error() {
-    let tall = format!("$@mat({})$", vec!["1"; 38].join("; "));
-    let note = format!("{tall} {} {tall}", marked("w", 18).join(" "));
-    assert!(export(&noted(&note, 0, 0)).len() > 1);
+fn a_row_with_a_long_footnote_is_whole() {
+    for (lines, count) in
+        [60, 74, 120].into_iter().flat_map(|lines| (20..45).step_by(2).map(move |count| (lines, count)))
+    {
+        let long = |name: &str, count: usize, rows: usize| {
+            let Cell::Own { mut content, .. } = cell(name, count, 1, rows) else { unreachable!() };
+            content.insert(1, Inline::Note(1));
+            Cell::Own { content, columns: 1, rows }
+        };
+        let start = || {
+            let mut rows = vec![vec![cell("h", 1, 1, 1), cell("h", 1, 1, 1)]];
+            rows.extend((0..count).map(|_| vec![cell("s", 1, 1, 1), cell("s", 1, 1, 1)]));
+            rows
+        };
+        let mut rows = start();
+        rows.push(vec![long("r", 12, 1), cell("r", 1, 1, 1)]);
+        let mut tied = start();
+        tied.push(vec![long("r", 1, 12), cell("r", 1, 1, 1)]);
+        tied.extend((0..11).map(|_| vec![Cell::Joined, cell("r", 1, 1, 1)]));
+        for rows in [rows, tied] {
+            let pages = lay_out_with(Vec::new(), vec![note("a", lines)], 1, rows, 0);
+            let on = pages_with(&pages, "r");
+            assert_eq!((on.len(), pages_with(&pages, "a")[0]), (1, on[0]), "{lines} under {count}");
+        }
+    }
+}
+
+/// A line no page holds with a footnote is no error if one before it refers
+/// to that too, nor are two lines of a footnote no page holds together.
+#[test]
+fn tall_lines_that_fit_apart_are_no_error() {
+    let tall = |rows: usize| format!("$@mat({})$", vec!["1"; rows].join("; "));
+    let words = marked("w", 18).join(" ");
+    let again =
+        format!("@table()\n@header(h)\n@row(a[^n])\n@row({}[^n])\n@end(table)\n\n[^n]: {}\n", tall(30), tall(30));
+    let caption = again.replace("@table()", "@table(caption=@format(Cap[^n]))").replace("a[^n]", "a");
+    let heading = format!("# Title[^n]\n\n{}", again.replace("a[^n]", "a"));
+    let close = format!("{}\n[^n]: {} {words} {}\n", table(1, &["a[^n]".into()]), tall(38), tall(38));
+    // The line set first has it, in whichever cell that is.
+    let low = format!("{} {}[^n]", marked("v", 200).join(" "), tall(30));
+    let low = format!("{}\n[^n]: {}\n", table(2, &[low, "b[^n]".into()]), tall(30));
+    let beside = |cells: &[String]| format!("{}\n[^n]: {}\n", table(cells.len(), cells), tall(30));
+    let level = beside(&[format!("{}[^n]", tall(30)), "b[^n]".into()]);
+    let under = beside(&[format!("{}[^n]", tall(30)), format!("{}[^n]", marked("v", 200).join(" "))]);
+    for src in [again, caption, heading, close, low, level, under] {
+        assert!(export(&src).len() > 1, "{src}");
+    }
 }
 
 /// On a page with the rest of a footnote, a header is only over rows that
@@ -1060,7 +1129,7 @@ fn with_notes(seed: &mut u64, rows: &mut [Vec<Cell>], most: usize) -> (Vec<Vec<B
 #[test]
 fn random_cells_keep_their_footnotes() {
     let mut seed = 3;
-    let (mut noted, mut long) = (0, 0);
+    let (mut noted, mut long, mut apart) = (0, 0, 0);
     for round in 0..300 {
         let (headers, mut rows, cells) = random_table(&mut seed);
         let most = if round % 3 == 0 { 120 } else { 4 };
@@ -1074,8 +1143,8 @@ fn random_cells_keep_their_footnotes() {
             let top = feet.iter().map(|s| s.y).fold(0.0, f32::max);
             assert!(text.iter().all(|s| s.y > top), "{at}: a footnote is over the rows");
             let has = |t: &str| text.iter().any(|s| s.text.starts_with(t));
-            let first = pages_with(&pages, "h00c0l000");
-            assert!(!has("h00c0l000") || n == first[0] || has("r"), "{at}: a header repeated is alone");
+            let repeats = pages_with(&pages, "h00c0l000").len() > 1;
+            assert!(!repeats || !has("h00c0l000") || has("r"), "{at}: a header is alone");
         }
         for (name, count, ..) in cells.iter().filter(|c| c.0.starts_with('r')) {
             let on: Vec<_> = (0..*count).map(|i| pages_with(&pages, &format!("{name}{i:03}"))).collect();
@@ -1087,12 +1156,16 @@ fn random_cells_keep_their_footnotes() {
             let (first, last) = (on[0][0], on[count - 1][0]);
             let cited = cited.iter().map(|line| pages_with(&pages, line)[0]).min().unwrap();
             assert!(first >= cited, "{round}: footnote {n} is before its mark");
-            if most == 4 {
-                assert_eq!((first, last), (cited, cited), "{round}: footnote {n} is apart from its mark");
+            if most == 4 && (first, last) != (cited, cited) {
+                // Only for a header to be whole, with the first row under it.
+                let row = format!("r{headers:02}");
+                let first = lines[n].0.iter().any(|line| line.starts_with('h') || line.starts_with(&row));
+                assert!(first, "{round}: footnote {n} is apart from its mark");
+                apart += 1;
             }
             noted += 1;
             long += usize::from(last > first);
         }
     }
-    assert!(noted > 1000 && long > 20, "{noted} {long}");
+    assert!(noted > 1000 && long > 20 && apart < 10, "{noted} {long} {apart}");
 }
