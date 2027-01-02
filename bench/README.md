@@ -12,7 +12,8 @@ a comment on the PR:
 The report is information for reviewers. It gives measurements and
 differences, never a score or a verdict, and the job doesn't fail because
 of what it measured. The comment has the overview: for each case, a bar of
-the wall time's difference, with its spread and the differences in memory.
+the wall time's difference, with its spread and the differences in memory,
+then the cases whose output differs or that couldn't be compared.
 Every run updates it, and it links to the whole report in the job summary.
 A PR from a fork gets no comment, as its workflow can't write to the PR:
 open the report from its Checks tab, **Benchmarks → Base vs PR →

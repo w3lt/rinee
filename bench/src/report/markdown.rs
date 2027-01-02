@@ -178,6 +178,18 @@ fn note(info: &CaseInfo, c: &CaseRun, base: &[&ChildReport], pr: &[&ChildReport]
         pr.len(),
         c.results(Rev::Pr).len()
     );
+    let output: Vec<String> = output(base, pr)
+        .into_iter()
+        .map(|(f, b, p)| if b == p { format!("{f} {b}") } else { format!("{f} {b} → {p}") })
+        .collect();
+    if !output.is_empty() {
+        let _ = write!(note, "; output: {}", output.join(", "));
+    }
+    note
+}
+
+/// Each field of the output's metadata, with its values on base and on PR.
+fn output(base: &[&ChildReport], pr: &[&ChildReport]) -> Vec<(String, String, String)> {
     let (bm, pm) = (meta(base), meta(pr));
     let mut fields: Vec<&str> = Vec::new();
     for (f, _) in bm.iter().chain(&pm) {
@@ -192,17 +204,21 @@ fn note(info: &CaseInfo, c: &CaseRun, base: &[&ChildReport], pr: &[&ChildReport]
             v.iter().map(u64::to_string).collect::<Vec<_>>().join("/")
         })
     };
-    let output: Vec<String> = fields
-        .iter()
-        .map(|f| {
-            let (b, p) = (values(&bm, f), values(&pm, f));
-            if b == p { format!("{f} {b}") } else { format!("{f} {b} → {p}") }
-        })
-        .collect();
-    if !output.is_empty() {
-        let _ = write!(note, "; output: {}", output.join(", "));
-    }
-    note
+    fields.iter().map(|f| (f.to_string(), values(&bm, f), values(&pm, f))).collect()
+}
+
+/// The compared cases whose output differs, and how.
+pub fn output_differs(md: &mut String, run: &Run, blocker: Option<&Blocker>) {
+    let compared = run.cases.iter().filter(|c| comparability(c, blocker) == Comparability::Compared);
+    let cases = compared.filter_map(|c| {
+        let differ: Vec<String> = output(&reports(c, Rev::Base), &reports(c, Rev::Pr))
+            .into_iter()
+            .filter(|(_, b, p)| b != p)
+            .map(|(f, b, p)| format!("{f} {b} → {p}"))
+            .collect();
+        (!differ.is_empty()).then(|| (c.id.as_str(), differ.join(", ")))
+    });
+    list(md, "Output differs", cases);
 }
 
 /// Each metadata field's distinct values across reports.

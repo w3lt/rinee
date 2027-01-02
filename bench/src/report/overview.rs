@@ -3,7 +3,7 @@
 
 use std::fmt::Write;
 
-use super::markdown::{not_comparable, percent, plus_minus, rounds, value};
+use super::markdown::{not_comparable, output_differs, percent, plus_minus, rounds, value};
 use super::{
     ALLOCATED, Blocker, CaseInfo, Comparability, Header, Metric, PEAK_MEMORY, Rel, Stat, WALL_TIME, comparability, rel,
     reports, stat,
@@ -21,8 +21,9 @@ const NBSP: &str = "\u{a0}";
 /// small, the bars are too.
 const LEAST_SPAN: f64 = 10.0;
 
-/// The comment on the pull request: the overview, and why a case isn't in
-/// it. The workflow adds the link to the whole report.
+/// The comment on the pull request: the overview, the cases whose output
+/// differs, and why a case isn't compared. The workflow adds the link to
+/// the whole report.
 pub fn comment(h: &Header, infos: &[CaseInfo], run: Option<&Run>, blocker: Option<&Blocker>) -> String {
     let mut md = String::from("## Benchmarks: base vs PR\n\n");
     let _ = write!(md, "Base `{}`, PR merge commit `{}`", h.base_sha, h.merge_sha);
@@ -35,6 +36,7 @@ pub fn comment(h: &Header, infos: &[CaseInfo], run: Option<&Run>, blocker: Optio
     }
     if let Some(run) = run {
         overview(&mut md, infos, run, blocker);
+        output_differs(&mut md, run, blocker);
         not_comparable(&mut md, run, blocker);
     }
     md
@@ -164,6 +166,15 @@ mod tests {
         r.peak_rss = None;
         let md = comment_of(case(vec![ChildResult::Ok(r.clone())], vec![ChildResult::Ok(r)]));
         assert!(md.contains("| unavailable | 0.0% |"), "{md}");
+    }
+
+    #[test]
+    fn a_case_whose_output_differs_is_listed() {
+        let mut pr = report(10);
+        pr.meta = vec![("pages".into(), vec![6])];
+        let md = comment_of(case(oks(&[10]), vec![ChildResult::Ok(pr)]));
+        assert!(md.contains("### Output differs\n\n- `parse/analyze/mixed@40`: pages 12 → 6"), "{md}");
+        assert!(!comment_of(case(oks(&[10]), oks(&[10]))).contains("Output differs"));
     }
 
     #[test]
