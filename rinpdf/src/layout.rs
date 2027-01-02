@@ -703,8 +703,11 @@ impl Layout {
         held
     }
 
-    /// Sets the footnotes held at this page's foot.
+    /// Sets the footnotes held at this page's foot; not from within another.
     fn set_held(&mut self) {
+        if self.apart.is_some() {
+            return;
+        }
         let held = self.take_held();
         self.set_notes(&held, 0.0);
     }
@@ -805,6 +808,7 @@ impl Layout {
             match after.split_first() {
                 Some((Block::Table(table), after)) => {
                     self.headed_table(headings, table);
+                    self.set_held();
                     rest = after;
                 }
                 Some((b, after)) if headings.is_empty() => {
@@ -841,6 +845,14 @@ impl Layout {
     }
 
     fn block(&mut self, b: &Block) {
+        self.set_block(b);
+        // What a heading stays with is there.
+        if !matches!(b, Block::Heading { .. } | Block::Anchor(_)) {
+            self.set_held();
+        }
+    }
+
+    fn set_block(&mut self, b: &Block) {
         match b {
             Block::Paragraph(content) => {
                 let mut words = Words::new(&self.fonts);

@@ -947,6 +947,25 @@ fn a_second_footnote_doesnt_break_the_first() {
     }
 }
 
+/// A section after one with a long footnote has its own on its page, whatever
+/// is between the two.
+#[test]
+fn a_footnote_held_by_a_heading_doesnt_hold_up_the_next() {
+    let heading =
+        |name: &str, n| Block::Heading { level: 1, content: vec![Inline::Text(name.into()), Inline::Note(n)] };
+    let rows = ["h", "r"].map(|name| vec![cell(name, 1, 1, 1)]).to_vec();
+    let table = Block::Table(Table { id: 0, aligns: vec![Align::Left], headers: 1, rows, caption: Vec::new() });
+    for under in [table, Block::Code("r000\n".into()), Block::Quote(vec![Block::Code("r000\n".into())])] {
+        let blocks =
+            vec![heading("Top", 1), under, heading("Next", 2), Block::Paragraph(vec![Inline::Text("End".into())])];
+        let notes = vec![note("a", 120), note("b", 1)];
+        let pdf = rinpdf::pdf(&Document { blocks, notes, ..Document::default() }).unwrap();
+        let pages = read::pages(&pdf.bytes);
+        assert_eq!([pages_with(&pages, "Top")[0], pages_with(&pages, "r")[0], pages_with(&pages, "a")[0]], [0; 3]);
+        assert_eq!(pages_with(&pages, "Next"), pages_with(&pages, "b"));
+    }
+}
+
 /// Two lines of a footnote that no page holds together are no error.
 #[test]
 fn tall_lines_of_a_footnote_that_fit_apart_are_no_error() {
