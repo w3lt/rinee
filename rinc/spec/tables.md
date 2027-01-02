@@ -218,8 +218,9 @@ Exactly:
   doesn't repeat its footnotes.
 - A footnote is on one page if that can hold it with the line, and for the
   first row the header and the caption over it. If not, it starts there and
-  goes on at the foot of the next page, and no row goes under it. Of several
-  that no page holds together, the first that fit one are whole.
+  goes on at the foot of the next page, and no row goes under it but those a
+  merged cell ties to its own; a header's has the first row under it too. Of
+  several that no page holds together, the first that fit one are whole.
 
 ### Layouts that can't be made
 

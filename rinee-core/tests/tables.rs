@@ -932,6 +932,31 @@ fn a_header_with_a_footnote_isnt_alone() {
     }
 }
 
+/// So does one too long for the page: it starts under the two, and rows tied
+/// by a merged cell are still together.
+#[test]
+fn a_header_with_a_long_footnote_isnt_alone() {
+    for (lines, before) in (48..96).flat_map(|lines| [(lines, 0), (lines, 10)]) {
+        let rows = vec![vec![noting("h", 1, 1)], vec![cell("r", 1, 1, 1)], vec![cell("s", 1, 1, 1)]];
+        let pages = lay_out_with(Vec::new(), vec![note("a", lines)], 1, rows, before);
+        let on = pages_with(&pages, "h")[0];
+        assert_eq!((pages_with(&pages, "r"), pages_with(&pages, "a")[0]), (vec![on], on), "{lines} after {before}");
+        // The second row of a header is under the first.
+        let rows = vec![vec![cell("g", 1, 1, 1)], vec![noting("h", 1, 1)], vec![cell("r", 1, 1, 1)]];
+        let pages = lay_out_with(Vec::new(), vec![note("a", lines)], 2, rows, before);
+        let on = pages_with(&pages, "g")[0];
+        assert_eq!([pages_with(&pages, "h")[0], pages_with(&pages, "r")[0]], [on; 2], "{lines} after {before}");
+        if lines < 52 {
+            // It is whole under the header and the first row's first line.
+            continue;
+        }
+        let mut rows = vec![vec![noting("h", 1, 1), cell("h", 1, 1, 1)], vec![cell("m", 27, 1, 3), cell("r", 9, 1, 1)]];
+        rows.extend(vec![vec![Cell::Joined, cell("r", 9, 1, 1)]; 2]);
+        let pages = lay_out_with(Vec::new(), vec![note("a", lines)], 1, rows, before);
+        assert_eq!((pages_with(&pages, "m").len(), pages_with(&pages, "r").len()), (1, 1), "{lines} after {before}");
+    }
+}
+
 /// A line no page holds with a footnote is no error if one before it refers
 /// to that too, nor are two lines of a footnote no page holds together.
 #[test]
@@ -1006,7 +1031,7 @@ fn with_notes(seed: &mut u64, rows: &mut [Vec<Cell>], most: usize) -> (Vec<Vec<B
 #[test]
 fn random_cells_keep_their_footnotes() {
     let mut seed = 3;
-    let (mut noted, mut long) = (0, 0);
+    let (mut noted, mut long, mut apart) = (0, 0, 0);
     for round in 0..300 {
         let (headers, mut rows, cells) = random_table(&mut seed);
         let most = if round % 3 == 0 { 120 } else { 4 };
@@ -1020,8 +1045,8 @@ fn random_cells_keep_their_footnotes() {
             let top = feet.iter().map(|s| s.y).fold(0.0, f32::max);
             assert!(text.iter().all(|s| s.y > top), "{at}: a footnote is over the rows");
             let has = |t: &str| text.iter().any(|s| s.text.starts_with(t));
-            let first = pages_with(&pages, "h00c0l000");
-            assert!(!has("h00c0l000") || n == first[0] || has("r"), "{at}: a header repeated is alone");
+            let repeats = pages_with(&pages, "h00c0l000").len() > 1;
+            assert!(!repeats || !has("h00c0l000") || has("r"), "{at}: a header is alone");
         }
         for (name, count, ..) in cells.iter().filter(|c| c.0.starts_with('r')) {
             let on: Vec<_> = (0..*count).map(|i| pages_with(&pages, &format!("{name}{i:03}"))).collect();
@@ -1033,12 +1058,16 @@ fn random_cells_keep_their_footnotes() {
             let (first, last) = (on[0][0], on[count - 1][0]);
             let cited = cited.iter().map(|line| pages_with(&pages, line)[0]).min().unwrap();
             assert!(first >= cited, "{round}: footnote {n} is before its mark");
-            if most == 4 {
-                assert_eq!((first, last), (cited, cited), "{round}: footnote {n} is apart from its mark");
+            if most == 4 && (first, last) != (cited, cited) {
+                // Only for a header to be whole, with the first row under it.
+                let row = format!("r{headers:02}");
+                let first = lines[n].0.iter().any(|line| line.starts_with('h') || line.starts_with(&row));
+                assert!(first, "{round}: footnote {n} is apart from its mark");
+                apart += 1;
             }
             noted += 1;
             long += usize::from(last > first);
         }
     }
-    assert!(noted > 1000 && long > 20, "{noted} {long}");
+    assert!(noted > 1000 && long > 20 && apart < 10, "{noted} {long} {apart}");
 }
