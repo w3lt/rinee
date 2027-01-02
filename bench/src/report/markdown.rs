@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use super::{
     Blocker, CaseInfo, Comparability, Header, METHODOLOGY, METRICS, Rel, Stat, Unit, calibration_note, comparability,
-    failed_rounds, rel, reports, rounds_text, stat,
+    failed_rounds, overview, rel, reports, rounds_text, stat,
 };
 use crate::proto::ChildReport;
 use crate::runner::FailureKind;
@@ -24,6 +24,7 @@ pub fn markdown(h: &Header, infos: &[CaseInfo], run: Option<&Run>, blocker: Opti
         list(&mut md, "Not comparable", ids);
         return md;
     };
+    overview(&mut md, infos, run, blocker);
     let case = |id: &str| run.cases.iter().find(|c| c.id == id);
     let mut benches: Vec<&str> = infos.iter().map(|i| i.bench).collect();
     benches.dedup();
@@ -34,11 +35,7 @@ pub fn markdown(h: &Header, infos: &[CaseInfo], run: Option<&Run>, blocker: Opti
             table(&mut md, bench, first.kind, &rows, blocker);
         }
     }
-    let not_comparable = run.cases.iter().filter_map(|c| match comparability(c, blocker) {
-        Comparability::NotComparable(why) => Some((c.id.as_str(), why)),
-        Comparability::Compared => None,
-    });
-    list(&mut md, "Not comparable", not_comparable);
+    not_comparable(&mut md, run, blocker);
     failures(&mut md, run, h.mem_cap_mib);
     let too_few = run.cases.iter().filter_map(|c| {
         let (b, p) = (reports(c, Rev::Base).len(), reports(c, Rev::Pr).len());
@@ -70,11 +67,7 @@ fn header(md: &mut String, h: &Header, run: Option<&Run>) {
     let cpu = h.cpu_model.as_deref().unwrap_or("unknown CPU");
     let _ = writeln!(md, "| Runner | {cpu}, {} logical cores |", h.cores);
     if let Some(run) = run {
-        let stopped = if run.stopped_for_budget { ", stopped early to stay within the time budget" } else { "" };
-        let running = run
-            .in_progress
-            .map_or(String::new(), |r| format!("; round {r} was still running when this report was written"));
-        let _ = writeln!(md, "| Rounds run | {} of {}{stopped}{running} |", run.rounds_run, h.rounds_planned);
+        let _ = writeln!(md, "| Rounds run | {} |", rounds(h, run));
     }
     let _ = writeln!(md, "| Samples per round | {} |", h.samples);
     let _ = writeln!(md, "| Limits per process | {} s, {} MiB of address space |", h.timeout_secs, h.mem_cap_mib);
@@ -84,6 +77,15 @@ fn header(md: &mut String, h: &Header, run: Option<&Run>) {
         let _ = writeln!(md, "| Packages only the bench crate uses | {} |", added.join(", "));
     }
     md.push('\n');
+}
+
+/// How many rounds ran, and why not all of them.
+pub fn rounds(h: &Header, run: &Run) -> String {
+    let stopped = if run.stopped_for_budget { ", stopped early to stay within the time budget" } else { "" };
+    let running = run
+        .in_progress
+        .map_or(String::new(), |r| format!("; round {r} was still running when this report was written"));
+    format!("{} of {}{stopped}{running}", run.rounds_run, h.rounds_planned)
 }
 
 fn blocked(md: &mut String, b: &Blocker) {
@@ -150,15 +152,16 @@ fn spread(unit: Unit, s: Option<Option<Stat>>) -> String {
     match s {
         Some(Some(s)) if s.n >= 2 => {
             let range = format!("{} – {}", value(unit, s.min), value(unit, s.max));
-            if s.median == 0.0 {
-                range
-            } else {
-                format!("{range} (±{:.1}%)", (s.max - s.min) / 2.0 / s.median * 100.0)
-            }
+            if s.median == 0.0 { range } else { format!("{range} (±{:.1}%)", plus_minus(s)) }
         }
         Some(Some(_)) => "n = 1".into(),
         _ => "—".into(),
     }
+}
+
+/// Half the range, in percent of the median.
+pub fn plus_minus(s: Stat) -> f64 {
+    (s.max - s.min) / 2.0 / s.median * 100.0
 }
 
 /// Outcome, observations, and the output metadata where it differs.
@@ -251,6 +254,15 @@ fn failures(md: &mut String, run: &Run, mem_cap_mib: u64) {
     }
 }
 
+/// The cases that aren't compared, and why.
+pub fn not_comparable(md: &mut String, run: &Run, blocker: Option<&Blocker>) {
+    let cases = run.cases.iter().filter_map(|c| match comparability(c, blocker) {
+        Comparability::NotComparable(why) => Some((c.id.as_str(), why)),
+        Comparability::Compared => None,
+    });
+    list(md, "Not comparable", cases);
+}
+
 fn list<'a>(md: &mut String, title: &str, items: impl Iterator<Item = (&'a str, String)>) {
     let items: Vec<(&str, String)> = items.collect();
     if items.is_empty() {
@@ -311,7 +323,7 @@ pub fn delta(unit: Unit, d: f64) -> String {
     }
 }
 
-fn percent(r: Rel) -> String {
+pub fn percent(r: Rel) -> String {
     match r {
         Rel::Pct(p) => signed(p, format!("{:.1}%", p.abs())),
         Rel::BaseZero => "n/a (base 0)".into(),
@@ -333,36 +345,10 @@ fn signed(d: f64, magnitude: String) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::fixtures::header;
     use super::super::fixtures::*;
     use super::*;
     use crate::runner::{Calibration, ChildResult, Failure, FailureKind};
-
-    fn header() -> Header {
-        Header {
-            base_sha: "aaaa".into(),
-            merge_sha: "bbbb".into(),
-            event_base_sha: "aaaa".into(),
-            toolchain: "rustc 1.99.1".into(),
-            cpu_model: None,
-            cores: 4,
-            rounds_planned: 6,
-            samples: 10,
-            timeout_secs: 30,
-            mem_cap_mib: 4096,
-            added_packages: vec![],
-        }
-    }
-
-    fn infos() -> Vec<CaseInfo> {
-        vec![CaseInfo {
-            id: "parse/analyze/mixed@40".into(),
-            bench: "parse/analyze",
-            kind: "microbenchmark",
-            workload: "mixed",
-            types: vec!["typical"],
-            scale: 40,
-        }]
-    }
 
     fn md_of(c: CaseRun, rounds_run: u32) -> String {
         let run = Run { cases: vec![c], rounds_run, in_progress: None, stopped_for_budget: false };

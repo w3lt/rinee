@@ -62,6 +62,7 @@ fn same_binary_both_sides_produces_a_report() {
     assert!(md.contains("### parse/analyze (microbenchmark)"), "{md}");
     assert!(md.contains("| Rounds run | 2 of 2 |"), "{md}");
     assert!(!md.contains("libc"), "no bench-only packages: {md}");
+    assert!(read(&root, "comment.md").contains("| `parse/analyze/mixed@40` |"));
     let json = read(&root, "results.json");
     assert!(json.contains(r#""comparable":true"#), "{json}");
 }

@@ -143,6 +143,7 @@ pub fn run(o: &Options) -> Result<(), Error> {
     let write = |run: Option<&Run>| -> Result<(), Error> {
         let files = [
             ("summary.md", report::markdown(&header, &infos, run, blocker.as_ref())),
+            ("comment.md", report::comment(&header, &infos, run, blocker.as_ref())),
             ("results.json", report::json(&header, &infos, run, blocker.as_ref())),
         ];
         for (name, text) in files {
