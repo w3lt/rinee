@@ -367,7 +367,7 @@ impl Layout {
         }
         // Together: they may refer to the same.
         let notes = self.new_notes(&words);
-        let notes = self.notes_height(&notes);
+        let (notes, ..) = self.notes_room(&notes, over + height, self.page_room());
         // On a page of their own, the footnotes have the space above them.
         let fresh = over + height + if notes > 0.0 { notes + FOOT_GAP } else { 0.0 };
         let here = height + self.foot_room(notes);
@@ -392,7 +392,9 @@ impl Layout {
         }
         if !table.caption.is_empty() {
             let words = self.caption_words(table);
+            let under = std::mem::replace(&mut self.under, GAP / 2.0 + 3.0 * self.body * LEADING);
             self.lines(&words, self.body, Align::Center);
+            self.under = under;
             self.gap(GAP / 2.0);
         }
         if apart {

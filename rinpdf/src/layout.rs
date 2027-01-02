@@ -427,6 +427,12 @@ struct Layout {
     /// Room the next line set takes above it, kept with it on its page: a
     /// tinted callout's room above its heading.
     lead: f32,
+    /// The room asked under the text set now, for what stays with it.
+    under: f32,
+    /// The footnotes of such text that go at the page's foot once that is
+    /// there, and the room `bottom` leaves for their start.
+    held: Vec<usize>,
+    reserve: f32,
     /// The faces text is set in.
     fonts: Fonts,
     /// The glyphs drawn so far, for the fonts to embed.
@@ -476,6 +482,9 @@ impl Layout {
             marker: None,
             tight: false,
             lead: 0.0,
+            under: 0.0,
+            held: Vec::new(),
+            reserve: 0.0,
             fonts: Fonts::default(),
             used: Used::default(),
             marks: Vec::new(),
@@ -502,10 +511,11 @@ impl Layout {
         let number = word(&self.fonts, &n.to_string(), Style::new(Font::Regular, 9.0));
         let width = number.width;
         self.draw_words(&[number], (self.size.0 - width) / 2.0, MARGIN_Y / 2.0);
+        self.set_held();
         self.draw_foot();
         self.pages.push(std::mem::take(&mut self.page));
         self.y = self.top();
-        self.hold_foot();
+        self.hold_foot(0.0);
     }
 
     /// Whether anything is on the page, footnotes included.
@@ -519,14 +529,21 @@ impl Layout {
     }
 
     /// Keeps room for the page's footnotes. If some of them must go on on the
-    /// next page, no more text goes on this one.
-    fn hold_foot(&mut self) {
+    /// next page, no more text goes on this one than `keep` has room for.
+    fn hold_foot(&mut self, keep: f32) {
         let room = self.y - MARGIN_Y - FOOT_GAP;
+        self.reserve = 0.0;
         self.bottom = match height(&self.foot) {
             _ if self.foot.is_empty() => MARGIN_Y,
             height if fits(height, room) => MARGIN_Y + FOOT_GAP + height,
+            _ if keep > 0.0 => self.y - keep - SLACK,
             _ => self.y,
         };
+    }
+
+    /// Whether some of the page's footnotes go on on the next.
+    fn goes_on(&self) -> bool {
+        !self.foot.is_empty() && !fits(height(&self.foot), self.bottom - MARGIN_Y - FOOT_GAP)
     }
 
     /// Draws the footnotes there is room for at the page's foot, under a
@@ -603,6 +620,11 @@ impl Layout {
             foot = top;
         }
         lines.reverse();
+        // Two lines too high for that, of tall formulas, aren't kept together.
+        for i in 1..lines.len() {
+            let together = lines[i - 1].height + lines[i].height;
+            lines[i - 1].tied &= together <= self.page_room() / 4.0;
+        }
         lines
     }
 
@@ -629,22 +651,23 @@ impl Layout {
         out
     }
 
-    /// How high all of `notes` are, set apart.
-    fn notes_height(&self, notes: &[usize]) -> f32 {
-        notes.iter().filter_map(|n| self.ready.get(n)).map(height).sum()
-    }
-
-    /// The room `notes` need at the foot of a page with a line `line` high
-    /// that refers to them: that of them all if a page can hold them with it;
-    /// or else of the start of the first, what is left going on on the next
-    /// pages.
-    fn notes_room(&self, notes: &[usize], line: f32) -> f32 {
-        let all = self.notes_height(notes);
-        if fits(line + FOOT_GAP + all, self.page_room()) {
-            return all;
+    /// The room `notes` need at the foot of a page with what is `over` high and
+    /// must be there: that of those which a page with room for `page` can hold
+    /// whole with it, the first ones, and of the start of the next if it can or
+    /// if that is the first. And how many are whole, and how many start; the
+    /// rest go on on the next pages.
+    fn notes_room(&self, notes: &[usize], over: f32, page: f32) -> (f32, usize, usize) {
+        let mut whole = 0.0;
+        for (i, lines) in notes.iter().filter_map(|n| self.ready.get(n)).enumerate() {
+            let with = |lines| whole + height(lines);
+            if !fits(over + FOOT_GAP + with(&lines[..]), page) {
+                let start = with(&lines[..first_tied(lines).min(lines.len())]);
+                let starts = i == 0 || fits(over + FOOT_GAP + start, page);
+                return if starts { (start, i, i + 1) } else { (whole, i, i) };
+            }
+            whole = with(lines);
         }
-        let first = notes.first().and_then(|n| self.ready.get(n));
-        first.map_or(0.0, |lines| height(&lines[..first_tied(lines).min(lines.len())]))
+        (whole, notes.len(), notes.len())
     }
 
     /// The room more footnotes, `height` high, take at this page's foot:
@@ -654,30 +677,41 @@ impl Layout {
     }
 
     /// Sets `notes` at this page's foot, and on at the next ones' if they
-    /// have no room there, under what is on the page now.
-    fn set_notes(&mut self, notes: &[usize]) {
+    /// have no room there, under what is on the page now and `keep` more.
+    fn set_notes(&mut self, notes: &[usize], keep: f32) {
         if notes.is_empty() {
             return;
         }
+        let goes_on = self.goes_on();
         for n in notes {
             self.placed.insert(*n);
             let lines = self.ready.remove(n).unwrap_or_default();
-            let most = self.page_room() - FOOT_GAP;
-            let mut rest = &lines[..];
-            while !rest.is_empty() {
-                let (first, after) = rest.split_at(first_tied(rest).min(rest.len()));
-                if !fits(height(first), most) {
-                    self.note_too_tall(*n);
-                }
-                rest = after;
+            if lines.iter().any(|l| !fits(l.height, self.page_room() - FOOT_GAP)) {
+                self.problem(crate::Problem::NoteTooTall { note: *n });
             }
             self.foot.extend(lines);
         }
-        self.hold_foot();
+        if !goes_on {
+            self.hold_foot(keep);
+        }
     }
 
-    fn note_too_tall(&mut self, note: usize) {
-        let problem = crate::Problem::NoteTooTall { note };
+    /// The footnotes held, which are then no more, nor is room kept for them.
+    fn take_held(&mut self) -> Vec<usize> {
+        self.bottom -= std::mem::take(&mut self.reserve);
+        let mut held = std::mem::take(&mut self.held);
+        held.retain(|n| !self.placed.contains(n));
+        held
+    }
+
+    /// Sets the footnotes held at this page's foot.
+    fn set_held(&mut self) {
+        let held = self.take_held();
+        self.set_notes(&held, 0.0);
+    }
+
+    /// Notes `problem`, once.
+    fn problem(&mut self, problem: crate::Problem) {
         if !self.problems.contains(&problem) {
             self.problems.push(problem);
         }
@@ -821,7 +855,7 @@ impl Layout {
                 self.make_room(size * LEADING + 3.0 * self.body * LEADING);
                 let (page, y) = (self.pages.len(), self.y);
                 self.marks.push(Mark { level: *level, title: plain(content), page, y });
-                self.paragraph(content, &Style::new(Font::Bold, size), Align::Left);
+                self.leading(content, &Style::new(Font::Bold, size), size * 0.4);
                 self.gap(size * 0.4);
             }
             Block::Figure { path, image, width, height, caption } => {
@@ -866,7 +900,7 @@ impl Layout {
             }
             Block::Definitions(items) => {
                 for (term, defs) in items {
-                    self.paragraph(term, &Style::new(Font::Bold, self.body), Align::Left);
+                    self.leading(term, &Style::new(Font::Bold, self.body), 0.0);
                     for def in defs {
                         self.indented(None, INDENT, def);
                     }
@@ -903,7 +937,7 @@ impl Layout {
             self.right -= CALLOUT_PAD;
             self.lead = GAP;
         }
-        self.paragraph(heading, &Style::new(Font::Bold, self.body), Align::Left);
+        self.leading(heading, &Style::new(Font::Bold, self.body), 0.0);
         self.blocks(blocks);
         if background.is_some() && blocks.is_empty() {
             // The room below that blocks would leave after them.
@@ -993,9 +1027,10 @@ impl Layout {
         }
     }
 
-    /// The footnotes no page's text set at its foot (those referred to
-    /// only from a table, say), after the text.
+    /// The footnotes no page's text refers to, only other footnotes, after
+    /// the text.
     fn leftover_notes(&mut self) {
+        self.set_held();
         let left: Vec<usize> = (1..=self.notes.len()).filter(|n| !self.placed.contains(n)).collect();
         if left.is_empty() {
             return;
@@ -1138,6 +1173,14 @@ impl Layout {
         self.lines(&words.out, style.size, align);
     }
 
+    /// Sets `content` as [`Self::paragraph`] does, over what it stays with,
+    /// `gap` under it.
+    fn leading(&mut self, content: &[Inline], style: &Style, gap: f32) {
+        let under = std::mem::replace(&mut self.under, gap + 3.0 * self.body * LEADING);
+        self.paragraph(content, style, Align::Left);
+        self.under = under;
+    }
+
     /// Plain `text`, not Rin, on lines of its own.
     fn text_line(&mut self, text: &str, style: &Style, align: Align) {
         let mut words = Words::new(&self.fonts);
@@ -1176,19 +1219,17 @@ impl Layout {
                     apart.tied.push(apart.lines.len());
                 }
             }
-            // The line's footnotes go at the foot of its page.
-            let notes = self.new_notes(line);
-            let foot = self.notes_room(&notes, h);
-            while self.y - h - self.foot_room(foot) < self.bottom && self.started() {
-                self.new_page();
-            }
-            if let Some(note) = notes.first()
-                && !fits(h + self.foot_room(foot), self.y - self.bottom)
-            {
-                self.note_too_tall(*note);
-            }
+            let under = self.under;
+            let rest = if under > 0.0 {
+                heights[i + 1..].iter().map(|h| h.0).sum::<f32>() + under
+            } else if together {
+                heights[i + 1].0
+            } else {
+                0.0
+            };
+            let (notes, keep) = self.place(line, h, rest, under > 0.0);
             let top = self.take(h);
-            self.set_notes(&notes);
+            self.set_notes(&notes, keep);
             baseline = top - h + below;
             self.draw_marker(baseline);
             let w = line_width(line);
@@ -1200,6 +1241,54 @@ impl Layout {
             self.draw_stretched(line, x, baseline, stretch);
         }
         baseline
+    }
+
+    /// Starts a page if this one has no room for `line`, `h` high, and what it
+    /// must have of its footnotes; and if they go on, for the `rest` that stays
+    /// with it, if a page has that too. Returns those that go at the page's
+    /// foot now, and the room to keep under the line for the rest. If it is
+    /// `over` other blocks, those that go on are held for these.
+    fn place(&mut self, line: &[Word], h: f32, rest: f32, over: bool) -> (Vec<usize>, f32) {
+        if self.apart.is_some() {
+            return (Vec::new(), 0.0);
+        }
+        let own = self.new_notes(line);
+        loop {
+            let bottom = self.bottom - self.reserve;
+            // Those held stay on this page, under what is on it.
+            let space = if self.foot.is_empty() { 0.0 } else { FOOT_GAP };
+            let page = if self.held.is_empty() { self.page_room() } else { self.y - bottom + space };
+            let mut notes = self.held.clone();
+            notes.extend(own.iter().filter(|n| !self.held.contains(n)));
+            let (mut foot, whole, _) = self.notes_room(&notes, h, page);
+            let goes_on = whole < notes.len();
+            let mut keep = 0.0;
+            if goes_on {
+                let (with, ..) = self.notes_room(&notes, h + rest, page);
+                if fits(h + rest + FOOT_GAP + with, page) {
+                    (foot, keep) = (with, rest);
+                }
+            }
+            // Under a line whose footnote goes on, those of the rest follow it.
+            let follows = self.goes_on() && self.y - h >= bottom;
+            if !follows && self.y - h - keep - self.foot_room(foot) < bottom && self.started() {
+                self.new_page();
+                continue;
+            }
+            if let Some(&note) = notes.first()
+                && !follows
+                && !fits(h + self.foot_room(foot), self.y - bottom)
+            {
+                self.problem(crate::Problem::NoteTooTall { note });
+            }
+            self.take_held();
+            if over && goes_on && !follows {
+                (self.held, self.reserve) = (notes, self.foot_room(foot));
+                self.bottom += self.reserve;
+                return (Vec::new(), 0.0);
+            }
+            return (notes, keep);
+        }
     }
 
     /// `math` displayed: centered on lines of its own, its number at the
