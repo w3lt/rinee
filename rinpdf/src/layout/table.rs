@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use super::{
-    FOOT_GAP, Font, Fonts, GAP, LEADING, Layout, MARGIN_Y, Run, Shown, Style, Word, Words, inlines, line_height,
+    FOOT_GAP, Font, Fonts, GAP, LEADING, Layout, Run, SLACK, Shown, Style, Word, Words, fits, inlines, line_height,
     line_width, wrap,
 };
 use crate::Problem;
@@ -14,8 +14,6 @@ const PAD: f32 = 4.0;
 /// A word breaks only in a column narrower than this many times the text's
 /// size.
 const LEAST: f32 = 6.0;
-/// What rounding may add to a width.
-const SLACK: f32 = 0.01;
 
 /// How wide what a column holds is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -223,11 +221,6 @@ struct Share {
     depth: f32,
 }
 
-/// Whether `height` fits in `room`, but for rounding.
-fn fits(height: f32, room: f32) -> bool {
-    height <= room + SLACK
-}
-
 impl Grid {
     /// The room the first lines of `row`'s cells need.
     fn first_lines(&self, row: usize) -> f32 {
@@ -347,7 +340,7 @@ impl Layout {
             placed = true;
             // Each heading asks for three lines after it.
             let start = start.max(3.0 * self.body * LEADING);
-            if self.y < self.top() && !fits(above + height + GAP + start, self.room()) {
+            while self.started() && !fits(above + height + GAP + start, self.room()) {
                 self.new_page();
             }
         }
@@ -373,7 +366,8 @@ impl Layout {
             words.extend(caption);
         }
         // Together: they may refer to the same.
-        let notes = self.notes_height(&words);
+        let notes = self.new_notes(&words);
+        let notes = self.notes_height(&notes);
         // On a page of their own, the footnotes have the space above them.
         let fresh = over + height + if notes > 0.0 { notes + FOOT_GAP } else { 0.0 };
         let here = height + self.foot_room(notes);
@@ -393,7 +387,7 @@ impl Layout {
         self.gap(GAP);
         let start = if placed { Some(0.0) } else { self.start(table, grid, 0.0, Vec::new()) };
         let apart = start.is_none() && !table.caption.is_empty();
-        if start.is_some_and(|start| !fits(start, self.room())) {
+        while self.started() && start.is_some_and(|start| !fits(start, self.room())) {
             self.new_page();
         }
         if !table.caption.is_empty() {
@@ -403,7 +397,7 @@ impl Layout {
         }
         if apart {
             let start = grid.starts_of_it().into_iter().find(|start| fits(*start, self.page_room()));
-            if start.is_some_and(|start| !fits(start, self.room())) {
+            while self.started() && start.is_some_and(|start| !fits(start, self.room())) {
                 self.new_page();
             }
         }
@@ -573,11 +567,6 @@ impl Layout {
     /// The room left on the page, above its footnotes.
     fn room(&self) -> f32 {
         self.y - self.bottom
-    }
-
-    /// The room of a page without footnotes.
-    fn page_room(&self) -> f32 {
-        self.top() - MARGIN_Y
     }
 }
 

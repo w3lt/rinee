@@ -193,25 +193,78 @@ fn a_line_taller_than_a_page_is_an_error_at_its_cell() {
     );
 }
 
-/// A note is set whole at the foot of the page of the line citing it, so
-/// one that can't be there is an error, not text drawn over or lost.
+/// The footnote `n` of a line after `before` others, and `after` others.
+fn noted(note: &str, before: usize, after: usize) -> String {
+    let text = |lines| "Text.\n\n".repeat(lines);
+    format!("{}Cited[^n] here.\n\n{}[^n]: {note}\n", text(before), text(after))
+}
+
+/// A footnote that fits a page with the line citing it isn't broken: the two
+/// go to the next page if they must.
 #[test]
-fn a_note_too_tall_for_its_page_is_an_error_where_it_is_cited() {
-    let export = |note: &str, before: usize| {
-        let src = format!("{}Cited[^n] here.\n\n[^n]: {note}\n", "Text.\n\n".repeat(before));
-        to_pdf(&rinc::analyze(src.as_str())).map(|e| read::pages(&e.pdf)).map_err(|e| (src, e))
-    };
-    let long = |words: usize| marked("n", words).join(" ");
-    let (src, errors) = export(&long(2000), 0).unwrap_err();
-    let [d] = &errors[..] else { panic!("{errors:?}") };
-    assert_eq!(
-        (&src[d.span.clone()], d.message.as_str()),
-        ("[^n]", "this line and its footnotes don't fit on one page")
-    );
-    // One that needs a page nearly to itself has it.
-    let pages = export(&long(500), 20).unwrap();
-    pages.iter().enumerate().for_each(|(n, p)| inside(p, n + 1));
-    once_in_order(&pages, &marked("n", 500));
+fn a_footnote_that_fits_a_page_is_on_one() {
+    let words = marked("n", 500);
+    for before in [0, 20, 40] {
+        let pages = export(&noted(&words.join(" "), before, 3));
+        once_in_order(&pages, &words);
+        let on = pages_with(&pages, "Cited")[0];
+        assert_eq!(on, usize::from(before > 0), "after {before} lines");
+        assert_eq!(counts(&pages, "n")[on], 500, "after {before} lines");
+    }
+}
+
+/// One that doesn't starts under the line citing it and goes on at the foot
+/// of the next pages, the text above it.
+#[test]
+fn a_footnote_taller_than_a_page_goes_on_at_the_foot_of_the_next() {
+    let words = marked("n", 2000);
+    for before in [0, 1, 20, 38, 39, 40, 41, 42, 43, 44] {
+        let pages = export(&noted(&words.join(" "), before, 60));
+        once_in_order(&pages, &words);
+        assert_eq!(counts(&pages, "Text.").iter().sum::<usize>(), before + 60, "after {before} lines");
+        let (on, notes) = (pages_with(&pages, "Cited")[0], pages_with(&pages, "n"));
+        assert_eq!(notes, (on..on + notes.len()).collect::<Vec<_>>(), "after {before} lines");
+        assert!(notes.len() > 2, "{notes:?}");
+        for (n, page) in pages.iter().enumerate() {
+            overlap_nothing(page, &format!("after {before} lines, page {n}"));
+            // The rule is between the text and the footnote.
+            let (note, text): (Vec<_>, Vec<_>) =
+                page.shown.iter().filter(|s| s.y > 40.0).partition(|s| s.text.starts_with('n') || s.text == "1.");
+            let Some(top) = note.iter().map(|s| s.y).reduce(f32::max) else { continue };
+            let [rule] = &page.rules[..] else { panic!("{:?}", page.rules) };
+            assert!(rule.y > top && text.iter().all(|s| s.y > rule.y), "after {before} lines, page {n}");
+            // No line of it is alone.
+            assert!(note.iter().any(|s| s.y < top - 5.0), "after {before} lines, page {n}");
+        }
+        // The text goes on under its last line's page, not on one of its own.
+        let last = notes[notes.len() - 1];
+        assert!(counts(&pages, "Text.")[last] > 0, "after {before} lines");
+    }
+}
+
+/// Footnotes cited together follow one another over the pages they take.
+#[test]
+fn footnotes_follow_one_that_goes_on() {
+    let (a, b) = (marked("a", 1500), marked("b", 200));
+    let pages = export(&format!("One[^a] two[^b]\n\nNext.\n\n[^a]: {}\n\n[^b]: {}\n", a.join(" "), b.join(" ")));
+    once_in_order(&pages, &[a, b].concat());
+    assert_eq!(pages_with(&pages, "Next").len(), 1);
+    pages.iter().for_each(|p| overlap_nothing(p, "two footnotes"));
+}
+
+/// A line of one is never broken, so one taller than a page is an error.
+#[test]
+fn a_line_of_a_footnote_taller_than_a_page_is_an_error_where_it_is_cited() {
+    let tall = format!("$@mat({})$", (0..90).map(|i| i.to_string()).collect::<Vec<_>>().join("; "));
+    for note in [tall.clone(), format!("{} {tall}", marked("n", 300).join(" "))] {
+        let src = noted(&note, 3, 0);
+        let errors = to_pdf(&rinc::analyze(src.as_str())).unwrap_err();
+        let [d] = &errors[..] else { panic!("{errors:?}") };
+        assert_eq!(
+            (&src[d.span.clone()], d.message.as_str()),
+            ("[^n]", "this line, or one of its footnote, is too tall for a page")
+        );
+    }
 }
 
 /// The first text starting with `t` on `page`.
