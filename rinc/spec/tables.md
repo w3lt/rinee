@@ -194,16 +194,18 @@ first.
    and the first line of the first row are on one page.
 3. The header is repeated on each page the rows go on to, if it takes at most
    half of a page.
-4. A row is on one page, and so are the rows a merged cell ties together. If
-   no page holds those, each row still is, by the cells it alone has.
+4. A row is on one page with its footnotes, and so are the rows a merged cell
+   ties together. If no page holds those, each row still is, by the cells it
+   alone has.
 
 Exactly:
 
 - A row fits a page if it fits under the header repeated there. One that fits
   only without it is broken, and the header stays.
 - A row that doesn't fit the room left is moved to the next page if it fits
-  that; if not, it starts where it is. It starts on a page only if the first
-  line of each of its cells fits.
+  that, if need be with only the start of its last footnote; if not, it starts
+  where it is. It starts on a page only if the first line of each of its cells
+  fits.
 - In a row broken by a page's end, each cell goes on from its next line at the
   top of the next page. A row ends once every cell ending in it is done.
 - A repeated header is left out of a page only when a line due there wouldn't
@@ -212,8 +214,16 @@ Exactly:
   rows do.
 - A caption that no page holds together with the header and a line of a row is
   set as a paragraph is, and the table follows it.
-- Footnotes in cells are set after the document's text. A caption's are at the
-  foot of its page.
+- A footnote is at the foot of the page of the first line that refers to it, a
+  caption's or a cell's. It takes its room from the rows. A header repeated
+  doesn't repeat its footnotes.
+- A footnote is on one page if that can hold it with the row, or the rows a
+  merged cell ties to it, the header over that, and for the first row the
+  caption; or with the line, if no page holds the row. If not, it starts there
+  and goes on at the foot of the next page, and no row goes under it but those
+  tied to its own. One of a heading over the table, the caption or the header
+  has the first row under it too. Of several that no page holds together, the
+  first that fit one are whole.
 
 ### Layouts that can't be made
 

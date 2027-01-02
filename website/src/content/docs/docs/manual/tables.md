@@ -146,4 +146,5 @@ and footnotes. A footnote in it is numbered before those of the cells.
 Columns take the width their content needs, as far as the page has room;
 then long words break. Columns that can't fit are an error when exporting. A
 row stays on one page if it can. One taller than a page goes on, cell by
-cell, on the next. Footnotes in cells are set after the text.
+cell, on the next. Footnotes in cells are at the foot of the page their line is
+on.
