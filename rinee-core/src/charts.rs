@@ -76,7 +76,7 @@ pub fn lower(chart: &Chart, data: &Result<Table, Unread>, em: f32) -> Result<pdf
     // A series' name in the legend, its column's by default, and its own
     // color if it has one.
     let label = |s: &Series| s.label.as_ref().unwrap_or(&s.column).value.clone();
-    let color = |s: &Series| s.color.as_ref().map(|(c, _)| [c.r, c.g, c.b]);
+    let color = |s: &Series| s.color.as_ref().map(|(c, _)| [c.r, c.g, c.b, c.a]);
     let plot = if pie {
         let categories = x.and_then(|x| file.categories(axis.column(), x).map_err(|d| errors.push(d)).ok());
         let values = columns[0].and_then(|c| file.slices(&chart.series[0].column, c).map_err(|d| errors.push(d)).ok());
@@ -328,7 +328,7 @@ mod tests {
         assert_eq!((series[0].mark, series[0].color), (pdf::Mark::Bar, None));
         assert_eq!(series[0].values, [Some(10.0), None, Some(12.5)], "an empty cell is a missing value");
         assert_eq!((series[1].label.as_str(), series[1].mark), ("Costs", pdf::Mark::Line));
-        assert_eq!(series[1].color, Some([255, 0, 0]));
+        assert_eq!(series[1].color, Some([255, 0, 0, 255]));
         assert_eq!((chart.width, chart.height), (Some(pdf::Length::Percent(50.0)), None));
     }
 
@@ -343,7 +343,7 @@ mod tests {
         assert_eq!((xlabel.as_deref(), ylabel.as_deref()), (Some("Size"), Some("ms")));
         assert_eq!((series[0].label.as_str(), series[0].color), ("fast", None));
         assert_eq!(series[0].points, [(100.0, 1.5), (1000.0, 2.0)], "a point for each row with a value");
-        assert_eq!((series[1].label.as_str(), series[1].color), ("Slow", Some([255, 0, 0])));
+        assert_eq!((series[1].label.as_str(), series[1].color), ("Slow", Some([255, 0, 0, 255])));
         assert_eq!(series[1].points, [(1000.0, 30.0), (10.0, 4.0)], "in the file's order");
     }
 

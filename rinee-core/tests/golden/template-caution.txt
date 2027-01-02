@@ -18,10 +18,11 @@ pdf Document {
         Callout {
             heading: [
                 Color {
-                    rgb: [
+                    rgba: [
                         220,
                         38,
                         38,
+                        255,
                     ],
                     background: false,
                     children: [

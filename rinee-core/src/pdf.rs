@@ -619,7 +619,8 @@ impl Lower<'_> {
                 }
                 let look = Look::of(*kind);
                 if let Some(rgb) = look.heading {
-                    heading = vec![pdf::Inline::Color { rgb, background: false, children: heading }];
+                    let [r, g, b] = rgb;
+                    heading = vec![pdf::Inline::Color { rgba: [r, g, b, 255], background: false, children: heading }];
                 }
                 pdf::Block::Callout { heading, blocks: self.blocks(blocks), bar: look.bar, background: look.background }
             }
@@ -715,7 +716,7 @@ impl Lower<'_> {
             InlineKind::Sub(c) => pdf::Inline::Sub(self.inlines(c)),
             InlineKind::Sup(c) => pdf::Inline::Sup(self.inlines(c)),
             InlineKind::Color { color, background, children } => pdf::Inline::Color {
-                rgb: [color.r, color.g, color.b],
+                rgba: [color.r, color.g, color.b, color.a],
                 background: *background,
                 children: self.inlines(children),
             },
@@ -1158,8 +1159,11 @@ mod tests {
             })
             .collect();
         let purple = [124, 58, 237];
-        let heading =
-            vec![I::Color { rgb: purple, background: false, children: vec![t("Important"), t(" — "), t("Read")] }];
+        let heading = vec![I::Color {
+            rgba: [124, 58, 237, 255],
+            background: false,
+            children: vec![t("Important"), t(" — "), t("Read")],
+        }];
         assert_eq!(callouts[0], (heading, purple, Some([246, 241, 254])), "7% of it on white behind");
         assert_eq!(
             callouts[1],

@@ -32,16 +32,17 @@ const PALETTE: [[u8; 3]; 8] = [
 ];
 
 /// The `n`th color of the sequence, from 0: the palette's, then colors
-/// a golden angle apart in hue, in turn at three lightnesses.
-pub(crate) fn color(n: usize) -> [u8; 3] {
-    if let Some(c) = PALETTE.get(n) {
-        return *c;
+/// a golden angle apart in hue, in turn at three lightnesses; all opaque.
+pub(crate) fn color(n: usize) -> [u8; 4] {
+    if let Some(&[r, g, b]) = PALETTE.get(n) {
+        return [r, g, b, 255];
     }
     let i = n - PALETTE.len();
     // Exact in f64 for any count a chart can have.
     let hue = (15.0 + i as f64 * 137.507_764).rem_euclid(360.0);
     let light = [0.45, 0.58, 0.36][i % 3];
-    hsl(hue, 0.65, light)
+    let [r, g, b] = hsl(hue, 0.65, light);
+    [r, g, b, 255]
 }
 
 fn hsl(hue: f64, s: f64, l: f64) -> [u8; 3] {
@@ -67,7 +68,8 @@ pub(crate) enum Ink {
     Text,
     /// Faint lines behind the marks.
     Grid,
-    Color([u8; 3]),
+    /// Red, green, blue and opacity.
+    Color([u8; 4]),
 }
 
 /// A piece of a path, in points, down from the drawing's top left.
@@ -142,7 +144,7 @@ pub(crate) fn draw(fonts: &Fonts, chart: &Chart, page: (f32, f32), body: f32) ->
 
 /// The colors of series that have colors of their `own` or not: the nth
 /// without one takes the nth color.
-fn series_colors(own: impl Iterator<Item = Option<[u8; 3]>>) -> Vec<[u8; 3]> {
+fn series_colors(own: impl Iterator<Item = Option<[u8; 4]>>) -> Vec<[u8; 4]> {
     let mut next = 0;
     own.map(|c| {
         c.unwrap_or_else(|| {
@@ -251,7 +253,7 @@ enum Swatch {
 }
 
 /// A legend entry's mark, in its color.
-type Key = (Swatch, [u8; 3]);
+type Key = (Swatch, [u8; 4]);
 
 /// A legend entry as set: its key, its label cut to fit, and its width.
 type Entry = (Key, String, f32);
@@ -941,7 +943,7 @@ mod tests {
             .collect()
     }
 
-    fn fills(d: &Drawing, c: [u8; 3]) -> Vec<&[Seg]> {
+    fn fills(d: &Drawing, c: [u8; 4]) -> Vec<&[Seg]> {
         d.items.iter().filter(|i| matches!(i, Item::Fill(_, Ink::Color(k)) if *k == c)).map(Item::path).collect()
     }
 
@@ -1168,10 +1170,10 @@ mod tests {
     #[test]
     fn series_take_the_sequences_colors_unless_they_have_their_own() {
         let mut own = series(Mark::Bar, &[Some(1.0)]);
-        own.color = Some([1, 2, 3]);
+        own.color = Some([1, 2, 3, 4]);
         let plot = cartesian(vec![series(Mark::Bar, &[Some(1.0)]), own, series(Mark::Line, &[Some(1.0)])]);
         let d = drawn(&plot);
-        assert!(!fills(&d, [1, 2, 3]).is_empty());
+        assert!(!fills(&d, [1, 2, 3, 4]).is_empty());
         assert!(!fills(&d, color(0)).is_empty());
         // The third series is the second without a color: the second color.
         assert!(d.items.iter().any(|i| matches!(i, Item::Fill(_, Ink::Color(c)) if *c == color(1))));
@@ -1179,8 +1181,8 @@ mod tests {
 
     #[test]
     fn the_color_sequence_goes_on_past_the_palette() {
-        let colors: Vec<[u8; 3]> = (0..200).map(color).collect();
-        assert_eq!(colors[..8], PALETTE);
+        let colors: Vec<[u8; 4]> = (0..200).map(color).collect();
+        assert_eq!(colors[..8], PALETTE.map(|[r, g, b]| [r, g, b, 255]));
         for (i, a) in colors.iter().enumerate() {
             assert!(colors[..i].iter().all(|b| a != b), "color {i} {a:?} repeats");
         }
@@ -1261,7 +1263,7 @@ mod tests {
         Plot::Functions { x, y, fit_y, curves: curves.collect(), xlabel: None, ylabel: None }
     }
 
-    fn strokes(d: &Drawing, c: [u8; 3]) -> Vec<&[Seg]> {
+    fn strokes(d: &Drawing, c: [u8; 4]) -> Vec<&[Seg]> {
         d.items.iter().filter(|i| matches!(i, Item::Stroke(_, _, Ink::Color(k)) if *k == c)).map(Item::path).collect()
     }
 
@@ -1438,7 +1440,7 @@ mod tests {
     }
 
     /// Where each dot of color `c` is, left to right.
-    fn dots(d: &Drawing, c: [u8; 3]) -> Vec<(f32, f32)> {
+    fn dots(d: &Drawing, c: [u8; 4]) -> Vec<(f32, f32)> {
         let mut at: Vec<(f32, f32)> =
             fills(d, c).into_iter().map(bounds).map(|[l, t, r, b]| ((l + r) / 2.0, (t + b) / 2.0)).collect();
         at.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1468,12 +1470,12 @@ mod tests {
     fn scatter_series_take_colors_in_turn_and_a_legend_of_dots() {
         let mut plot = scatter(&[&[(1.0, 1.0), (2.0, 2.0)], &[(1.5, 3.0)], &[(3.0, 0.5)]]);
         if let Plot::Scatter { series, .. } = &mut plot {
-            series[1].color = Some([200, 0, 0]);
+            series[1].color = Some([200, 0, 0, 255]);
         }
         let d = drawn(&plot);
         // Each series' dots, and its legend's key.
         assert_eq!(fills(&d, color(0)).len(), 3);
-        assert_eq!(fills(&d, [200, 0, 0]).len(), 2);
+        assert_eq!(fills(&d, [200, 0, 0, 255]).len(), 2);
         assert_eq!(fills(&d, color(1)).len(), 2, "a series with its own color uses none up");
         assert!(["s0", "s1", "s2"].iter().all(|s| texts(&d).contains(s)), "{:?}", texts(&d));
         assert!(strokes(&d, color(0)).is_empty(), "points are never joined");

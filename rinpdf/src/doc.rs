@@ -108,8 +108,9 @@ pub enum Plot {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Points {
     pub label: String,
-    /// Its own color, or the next of the chart's sequence.
-    pub color: Option<[u8; 3]>,
+    /// Its own color, red, green, blue and opacity, or the next of the
+    /// chart's sequence.
+    pub color: Option<[u8; 4]>,
     pub points: Vec<(f64, f64)>,
 }
 
@@ -126,8 +127,9 @@ pub struct Curve {
 pub struct Series {
     pub mark: Mark,
     pub label: String,
-    /// Its own color, or the next of the chart's sequence.
-    pub color: Option<[u8; 3]>,
+    /// Its own color, red, green, blue and opacity, or the next of the
+    /// chart's sequence.
+    pub color: Option<[u8; 4]>,
     pub values: Vec<Option<f64>>,
 }
 
@@ -403,9 +405,9 @@ pub enum Inline {
     Highlight(Vec<Inline>),
     Sub(Vec<Inline>),
     Sup(Vec<Inline>),
-    /// Text in a color, red, green and blue; or with it behind.
+    /// Text in a color, its red, green, blue and opacity; or with it behind.
     Color {
-        rgb: [u8; 3],
+        rgba: [u8; 4],
         background: bool,
         children: Vec<Inline>,
     },

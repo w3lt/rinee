@@ -1,5 +1,5 @@
 //! Reads what the PDFs rinpdf writes show back from their bytes, on any
-//! system: text, rules and boxes, and where they are. It shares no code with the writer, reads only what that writes,
+//! system: text, rules and boxes, where they are, and their colors. It shares no code with the writer, reads only what that writes,
 //! and panics at anything else.
 
 #![allow(dead_code)] // each test file that has it reads only some
@@ -35,6 +35,8 @@ pub struct Page {
     pub boxes: Vec<Shape>,
     /// How many images it draws.
     pub images: usize,
+    /// The color, red, green, blue and opacity, of each text, fill and line.
+    pub colors: Vec<[u8; 4]>,
 }
 
 impl Page {
@@ -62,7 +64,7 @@ pub fn pages(pdf: &[u8]) -> Vec<Page> {
                     (f[0].to_owned(), Font { text, widths: widths(glyphs) })
                 })
                 .collect();
-            content(&file.stream(file.reference(page, "/Contents")), &fonts)
+            content(&file.stream(file.reference(page, "/Contents")), &fonts, &opacities(page))
         })
         .collect()
 }
@@ -155,14 +157,32 @@ fn codes(hex: &str) -> Vec<u16> {
     (0..digits.len()).step_by(4).map(|i| u16::from_str_radix(&digits[i..i + 4], 16).unwrap()).collect()
 }
 
+/// The opacities, by name, of the graphics states in a page's resources,
+/// each the same for fills and lines.
+fn opacities(page: &str) -> HashMap<String, f32> {
+    let Some((_, states)) = page.split_once("/ExtGState << ") else { return HashMap::new() };
+    let (states, _) = states.split_once(">> >>").unwrap();
+    states
+        .split(">>")
+        .map(|state| {
+            let (name, values) = state.trim().split_once(" << ").unwrap();
+            let (fill, line) = values.trim().strip_prefix("/ca ").unwrap().split_once(" /CA ").unwrap();
+            assert_eq!(fill, line, "{name}");
+            (name.to_owned(), fill.parse().unwrap())
+        })
+        .collect()
+}
+
 /// What a page's content draws.
-fn content(content: &str, fonts: &HashMap<String, Font>) -> Page {
+fn content(content: &str, fonts: &HashMap<String, Font>, opacities: &HashMap<String, f32>) -> Page {
     let mut page = Page::default();
     // What the operators before it wrote; how coordinates map to the page's
     // (a matrix, as `cm` takes one), and those saved.
     let mut args: Vec<&str> = Vec::new();
     let mut at = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let mut saved = Vec::new();
+    // The colors of fills and lines, and how opaque they are.
+    let (mut fill, mut line, mut opacity) = ([0.0; 3], [0.0; 3], 1.0);
     let mut font = None;
     let mut size = 0.0;
     let mut pen = (0.0, 0.0);
@@ -178,9 +198,14 @@ fn content(content: &str, fonts: &HashMap<String, Font>) -> Page {
         }
         let n = |i: usize| args[i].parse::<f32>().unwrap();
         let on = |[a, b, c, d, e, f]: [f32; 6], x: f32, y: f32| (a * x + c * y + e, b * x + d * y + f);
+        let color = |[r, g, b]: [f32; 3], opacity: f32| [r, g, b, opacity].map(|v| (v * 255.0).round() as u8);
         match word {
-            "q" => saved.push(at),
-            "Q" => at = saved.pop().unwrap(),
+            "q" => saved.push((at, fill, line, opacity)),
+            "Q" => (at, fill, line, opacity) = saved.pop().unwrap(),
+            "gs" => opacity = opacities[args[0]],
+            "rg" => fill = [n(0), n(1), n(2)],
+            "RG" => line = [n(0), n(1), n(2)],
+            "G" => line = [n(0); 3],
             "cm" => {
                 let (o, x, y) =
                     (on(at, n(4), n(5)), on(at, n(0) + n(4), n(1) + n(5)), on(at, n(2) + n(4), n(3) + n(5)));
@@ -208,6 +233,7 @@ fn content(content: &str, fonts: &HashMap<String, Font>) -> Page {
                     }
                 }
                 let (from, to) = (on(at, pen.0, pen.1), on(at, end, pen.1));
+                page.colors.push(color(fill, opacity));
                 page.shown.push(Shown { text, x: (from.0, to.0), y: from.1 });
             }
             "Do" => page.images += 1,
@@ -215,6 +241,7 @@ fn content(content: &str, fonts: &HashMap<String, Font>) -> Page {
             "m" => path = vec![on(at, n(0), n(1))],
             "l" => path.push(on(at, n(0), n(1))),
             "S" => {
+                page.colors.push(color(line, opacity));
                 if let [from, to] = path[..]
                     && from.1 == to.1
                 {
@@ -224,12 +251,13 @@ fn content(content: &str, fonts: &HashMap<String, Font>) -> Page {
             }
             "re" => boxed = Some((on(at, n(0), n(1)), on(at, n(0) + n(2), n(1) + n(3)))),
             "f" => {
+                page.colors.push(color(fill, opacity));
                 if let Some((from, to)) = boxed.take() {
                     let after = page.shown.len();
                     page.boxes.push(Shape { x: (from.0, to.0), y: from.1, height: to.1 - from.1, after });
                 }
             }
-            "BT" | "ET" | "rg" | "RG" | "G" | "j" | "J" | "c" | "h" => {}
+            "BT" | "ET" | "j" | "J" | "c" | "h" => {}
             _ => panic!("the operator `{word}`"),
         }
         args.clear();
