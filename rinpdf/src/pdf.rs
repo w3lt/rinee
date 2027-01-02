@@ -215,7 +215,8 @@ fn transparency(opacities: &BTreeSet<u8>) -> (&'static str, String) {
     }
     let mut states = String::from(" /ExtGState <<");
     for &n in opacities {
-        let opacity = num(f32::from(n) / 255.0);
+        // Three decimals tell the 256 opacities apart; two would not.
+        let opacity = format!("{:.3}", f32::from(n) / 255.0);
         let _ = write!(states, " /A{n} << /ca {opacity} /CA {opacity} >>");
     }
     states.push_str(" >>");
@@ -496,7 +497,9 @@ mod tests {
         let pdf = write(&[faded, Page::default()], &[], &[], &[], (595.0, 842.0), &Info::default());
         let text = String::from_utf8_lossy(&pdf);
         let pages: Vec<&str> = text.split("/Type /Page ").skip(1).map(|p| p.split("endobj").next().unwrap()).collect();
-        assert!(pages[0].contains("/ExtGState << /A51 << /ca 0.2 /CA 0.2 >> /A128 << /ca 0.5 /CA 0.5 >> >> >>"));
+        assert!(
+            pages[0].contains("/ExtGState << /A51 << /ca 0.200 /CA 0.200 >> /A128 << /ca 0.502 /CA 0.502 >> >> >>")
+        );
         assert!(pages[0].contains("/Group << /S /Transparency /CS /DeviceRGB >>"));
         assert!(!pages[1].contains("/ExtGState") && !pages[1].contains("/Group"), "{}", pages[1]);
     }

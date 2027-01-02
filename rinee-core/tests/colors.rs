@@ -32,8 +32,13 @@ fn both(src: &str) -> (String, Vec<[u8; 4]>) {
 
 #[test]
 fn text_and_backgrounds_are_as_opaque_in_the_pdf_as_in_the_editor() {
-    for (hex, color) in [("#ff000080", [255, 0, 0, 128]), ("#0000ff33", [0, 0, 255, 51]), ("#00ff00", [0, 255, 0, 255])]
-    {
+    for (hex, color) in [
+        ("#ff000080", [255, 0, 0, 128]),
+        ("#0000ff33", [0, 0, 255, 51]),
+        ("#00ff00", [0, 255, 0, 255]),
+        ("#ff000001", [255, 0, 0, 1]),
+        ("#ff0000fe", [255, 0, 0, 254]),
+    ] {
         let (html, colors) = both(&format!("a\n\n{{{hex}}}text{{/}}"));
         assert!(html.contains(&format!("style=\"color:{hex}\"")), "{html}");
         assert!(colors.contains(&color), "{hex}: {colors:?}");
