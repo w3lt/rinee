@@ -603,6 +603,11 @@ impl Layout {
             foot = top;
         }
         lines.reverse();
+        // Two lines too high for that, of tall formulas, aren't kept together.
+        for i in 1..lines.len() {
+            let together = lines[i - 1].height + lines[i].height;
+            lines[i - 1].tied &= together <= self.page_room() / 4.0;
+        }
         lines
     }
 
@@ -667,14 +672,8 @@ impl Layout {
         for n in notes {
             self.placed.insert(*n);
             let lines = self.ready.remove(n).unwrap_or_default();
-            let most = self.page_room() - FOOT_GAP;
-            let mut rest = &lines[..];
-            while !rest.is_empty() {
-                let (first, after) = rest.split_at(first_tied(rest).min(rest.len()));
-                if !fits(height(first), most) {
-                    self.problem(crate::Problem::NoteTooTall { note: *n });
-                }
-                rest = after;
+            if lines.iter().any(|l| !fits(l.height, self.page_room() - FOOT_GAP)) {
+                self.problem(crate::Problem::NoteTooTall { note: *n });
             }
             self.foot.extend(lines);
         }

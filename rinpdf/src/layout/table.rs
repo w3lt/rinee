@@ -512,9 +512,11 @@ impl Layout {
     /// Sets `table` under `headings`, on the page it starts on if one can
     /// hold them together.
     pub(super) fn headed_table(&mut self, headings: &[Block], table: &Table) {
-        let Some(grid) = self.measure(table) else { return self.blocks(headings) };
         let (height, words) = self.headings_height(headings);
         let notes = self.new_notes(&words);
+        let caption = self.caption_words(&table.caption);
+        let above = [&notes[..], &self.new_notes(&caption)].concat();
+        let Some(grid) = self.measure(table, above) else { return self.blocks(headings) };
         let mut placed = false;
         if let Some(above) = headings.iter().find_map(|b| self.space_over(b)) {
             while let Some(start) = self.start(&table.caption, &grid, height + GAP, &notes) {
@@ -604,8 +606,8 @@ impl Layout {
     }
 
     /// `table`'s cells measured in the column, or `None`, noting why, if
-    /// no page can hold them.
-    fn measure(&mut self, table: &Table) -> Option<Grid> {
+    /// no page can hold them. The footnotes `cited` are before it.
+    fn measure(&mut self, table: &Table, mut cited: Vec<usize>) -> Option<Grid> {
         let columns = table.aligns.len();
         // Each cell's row, column, columns, rows and words.
         let mut cells = Vec::new();
@@ -658,7 +660,7 @@ impl Layout {
                 let x = (lefts[c], lefts[c + across] - 2.0 * PAD);
                 let width = x.1 - x.0;
                 let mut lines = lines(broken(&self.fonts, words, width), width, self.body);
-                if let Some(problem) = self.cell_notes(&mut lines, (table.id, r, c)) {
+                if let Some(problem) = self.cell_notes(&mut lines, (table.id, r, c), &mut cited) {
                     self.problem(problem);
                     return None;
                 }
@@ -677,8 +679,14 @@ impl Layout {
     }
 
     /// Notes the footnotes that `lines` refer to, of a cell by its table, row
-    /// and column; or why no page can hold one of them.
-    fn cell_notes(&mut self, lines: &mut [Line], (table, row, column): (usize, usize, usize)) -> Option<Problem> {
+    /// and column; or why no page can hold one of them. Those `cited` before
+    /// need no room with these; the rest are then cited too.
+    fn cell_notes(
+        &mut self,
+        lines: &mut [Line],
+        (table, row, column): (usize, usize, usize),
+        cited: &mut Vec<usize>,
+    ) -> Option<Problem> {
         // It is set with the space under it, and at first the rule above.
         let (need, room) = (lines.iter().map(|l| l.height).fold(0.0, f32::max) + 2.0 * PAD, self.page_room());
         if !fits(need, room) {
@@ -686,9 +694,11 @@ impl Layout {
         }
         for line in lines {
             line.notes = self.new_notes(&line.words);
-            if !fits(self.alone(&line.notes, line.height + 2.0 * PAD, 0.0), room) {
-                return line.notes.first().map(|&note| Problem::NoteTooTall { note });
+            let new: Vec<usize> = line.notes.iter().copied().filter(|n| !cited.contains(n)).collect();
+            if !fits(self.alone(&new, line.height + 2.0 * PAD, 0.0), room) {
+                return new.first().map(|&note| Problem::NoteTooTall { note });
             }
+            cited.extend(new);
         }
         None
     }

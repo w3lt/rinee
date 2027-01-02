@@ -932,6 +932,22 @@ fn a_header_with_a_footnote_isnt_alone() {
     }
 }
 
+/// A line no page holds with a footnote is no error if one before it refers
+/// to that too, nor are two lines of a footnote no page holds together.
+#[test]
+fn tall_lines_that_fit_apart_are_no_error() {
+    let tall = |rows: usize| format!("$@mat({})$", vec!["1"; rows].join("; "));
+    let words = marked("w", 18).join(" ");
+    let again =
+        format!("@table()\n@header(h)\n@row(a[^n])\n@row({}[^n])\n@end(table)\n\n[^n]: {}\n", tall(30), tall(30));
+    let caption = again.replace("@table()", "@table(caption=@format(Cap[^n]))").replace("a[^n]", "a");
+    let heading = format!("# Title[^n]\n\n{}", again.replace("a[^n]", "a"));
+    let close = format!("{}\n[^n]: {} {words} {}\n", table(1, &["a[^n]".into()]), tall(38), tall(38));
+    for src in [again, caption, heading, close] {
+        assert!(export(&src).len() > 1, "{src}");
+    }
+}
+
 /// On a page with the rest of a footnote, a header is only over rows that
 /// have room there, and rows tied by a merged cell stay together.
 #[test]
