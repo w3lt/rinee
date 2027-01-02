@@ -1,8 +1,9 @@
 name: Benchmarks
 
 # Measures the PR's merge commit and the base it was built on with the
-# base's benchmark suite, and reports both in the job summary. The report
-# informs reviewers; it never fails the job. See bench/README.md.
+# base's benchmark suite, and reports both in the job summary and in a
+# comment on the PR. The report informs reviewers; it never fails the job.
+# See bench/README.md.
 
 on: pull_request
 
@@ -104,3 +105,38 @@ jobs:
           name: bench-results
           path: out/
           if-no-files-found: ignore
+
+  # A job of its own: the one above runs the PR's code, so it gets no token
+  # that can write. A fork's PR never gets one: its report is the summary.
+  comment:
+    name: Comment on the PR
+    needs: bench
+    if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+
+    steps:
+      # Missing when the job above failed early; the comment then says so.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: bench-results
+          path: out
+
+      # One comment for each PR, updated by every run.
+      - name: Write the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -f out/comment.md ]; then
+            cat out/comment.md > comment.md
+          else
+            printf '## Benchmarks: base vs PR\n\nThis run wrote no overview.\n\n' > comment.md
+          fi
+          echo "[Full report and raw results]($RUN_URL)" >> comment.md
+          gh pr comment "$PR" --edit-last --create-if-none --body-file comment.md
