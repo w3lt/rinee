@@ -887,6 +887,71 @@ fn a_cells_footnote_taller_than_a_page_goes_on() {
     }
 }
 
+/// A footnote of `lines`.
+fn note(name: &str, lines: usize) -> Vec<Block> {
+    let Cell::Own { content, .. } = cell(name, lines, 1, 1) else { unreachable!() };
+    vec![Block::Paragraph(content)]
+}
+
+/// A cell of `lines`, the first referring to footnote `n`.
+fn noting(name: &str, lines: usize, n: usize) -> Cell {
+    let Cell::Own { mut content, .. } = cell(name, lines, 1, 1) else { unreachable!() };
+    content.insert(1, Inline::Note(n));
+    Cell::Own { content, columns: 1, rows: 1 }
+}
+
+/// Of two footnotes no page holds together, the first is on one page: that
+/// of their line, or of the row their cells start.
+#[test]
+fn the_first_of_two_footnotes_is_whole() {
+    for before in 0..40 {
+        let notes = || vec![note("a", 30), note("b", 30)];
+        let cited = vec![Inline::Text("Cited".into()), Inline::Note(1), Inline::Note(2)];
+        let mut blocks = vec![Block::Paragraph(vec![Inline::Text("Text.".into())]); before];
+        blocks.push(Block::Paragraph(cited));
+        let pdf = rinpdf::pdf(&Document { blocks, notes: notes(), ..Document::default() }).unwrap();
+        let line = read::pages(&pdf.bytes);
+        let row = vec![noting("Cited", 1, 1), noting("d", 1, 2)];
+        let row = lay_out_with(Vec::new(), notes(), 1, vec![vec![cell("h", 1, 1, 1), cell("h", 1, 1, 1)], row], before);
+        for pages in [line, row] {
+            let on = pages_with(&pages, "Cited");
+            assert_eq!((pages_with(&pages, "a"), pages_with(&pages, "b")[0]), (on.clone(), on[0]), "after {before}");
+        }
+    }
+}
+
+/// A header's footnote leaves room for the first row, and the start of its.
+#[test]
+fn a_header_with_a_footnote_isnt_alone() {
+    for before in 0..40 {
+        let rows = vec![vec![noting("h", 1, 1)], vec![noting("r", 1, 2)], vec![cell("s", 1, 1, 1)]];
+        let pages = lay_out_with(Vec::new(), vec![note("a", 20), note("b", 40)], 1, rows, before);
+        let on = pages_with(&pages, "h")[0];
+        assert_eq!((pages_with(&pages, "r"), pages_with(&pages, "a")), (vec![on], vec![on]), "after {before} lines");
+        assert_eq!(pages_with(&pages, "b")[0], on, "after {before} lines");
+    }
+}
+
+/// On a page with the rest of a footnote, a header is only over rows that
+/// have room there, and rows tied by a merged cell stay together.
+#[test]
+fn rows_past_a_footnote_that_goes_on_are_whole() {
+    for (lines, count) in (55..110).flat_map(|lines| [(lines, 10), (lines, 20), (lines, 30)]) {
+        let start = || vec![vec![cell("h", 1, 1, 1), cell("h", 1, 1, 1)], vec![noting("n", 1, 1), cell("n", 1, 1, 1)]];
+        let mut rows = start();
+        rows.push(vec![cell("r", count, 1, 1), cell("r", 1, 1, 1)]);
+        let pages = lay_out_with(Vec::new(), vec![note("a", lines)], 1, rows, 0);
+        assert_eq!(pages_with(&pages, "r").len(), 1, "a row of {count}, a footnote of {lines}");
+        assert_eq!(pages_with(&pages, "h"), [0, pages_with(&pages, "r")[0]], "{count}, {lines}");
+        let mut rows = start();
+        rows.push(vec![cell("m", 1, 1, 3), cell("r", count / 3, 1, 1)]);
+        rows.extend(vec![vec![Cell::Joined, cell("r", count / 3, 1, 1)]; 2]);
+        let pages = lay_out_with(Vec::new(), vec![note("a", lines)], 1, rows, 0);
+        assert_eq!(pages_with(&pages, "r").len(), 1, "tied rows of {count}, a footnote of {lines}");
+        assert_eq!(pages_with(&pages, "h"), [0, pages_with(&pages, "r")[0]], "tied, {count}, {lines}");
+    }
+}
+
 /// The lines referring to a footnote, and how many it has.
 type Noted = (Vec<String>, usize);
 
@@ -938,6 +1003,9 @@ fn random_cells_keep_their_footnotes() {
                 page.shown.iter().filter(|s| s.text.len() > 5).partition(|s| s.text.starts_with('n'));
             let top = feet.iter().map(|s| s.y).fold(0.0, f32::max);
             assert!(text.iter().all(|s| s.y > top), "{at}: a footnote is over the rows");
+            let has = |t: &str| text.iter().any(|s| s.text.starts_with(t));
+            let first = pages_with(&pages, "h00c0l000");
+            assert!(!has("h00c0l000") || n == first[0] || has("r"), "{at}: a header repeated is alone");
         }
         for (name, count, ..) in cells.iter().filter(|c| c.0.starts_with('r')) {
             let on: Vec<_> = (0..*count).map(|i| pages_with(&pages, &format!("{name}{i:03}"))).collect();

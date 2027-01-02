@@ -228,7 +228,7 @@ struct Share {
 #[derive(Clone, Default)]
 struct Foot {
     notes: Vec<usize>,
-    /// The room they need there.
+    /// The room they need there, but for the space above a page's first.
     height: f32,
     /// Whether the last go on on the next page.
     open: bool,
@@ -289,8 +289,9 @@ impl Grid {
         // The foot with `notes`, of lines `height` high on a page for `page`,
         // if `depth` of the rows fits over it.
         let with = |foot: &Foot, notes: &[usize], height: f32, page: f32, depth: f32| {
-            let foot = layout.map_or(Some(Foot::default()), |l| l.foot_with(foot, notes, height, page))?;
-            fits(depth + foot.height, room).then_some(foot)
+            let Some(layout) = layout else { return fits(depth, room).then(Foot::default) };
+            let foot = layout.foot_with(foot, notes, height, page)?;
+            fits(depth + layout.room_for(&foot), room).then_some(foot)
         };
         // How deep each active flow is, and the row's top.
         let mut depths = vec![0.0; at.active.len()];
@@ -301,10 +302,11 @@ impl Grid {
             if !at.begun {
                 let (first, notes) = self.first_lines(at.row);
                 let depth = share.depth.max(top + first);
-                let begin = |page| with(&share.foot, &notes, first, page, depth);
-                // What the table starts with has no better page than this.
-                let begun =
-                    if at.row > self.headers { begin(fresh) } else { begin(f32::INFINITY).or_else(|| begin(0.0)) };
+                let begun = match layout {
+                    // What the table starts with has no better page than this.
+                    Some(l) if at.row <= self.headers => l.foot_here(&share.foot, &notes, depth, room),
+                    _ => with(&share.foot, &notes, first, fresh, depth),
+                };
                 // If no page can hold them with their footnotes, each cell
                 // begins where it can.
                 let apart = layout.is_some_and(|l| !fits(l.alone(&notes, first, fresh), l.page_room()));
@@ -405,9 +407,9 @@ impl Layout {
         new
     }
 
-    /// `foot` with `notes` too, of lines `height` high: with all of each if
-    /// a page with room for `page` can hold them with these, or else with the
-    /// start of the first. `None` if one before goes on on the next page.
+    /// `foot` with `notes` too, of lines `height` high: as many of them whole
+    /// as a page with room for `page` can hold with these, and the start of the
+    /// next. `None` if one before goes on on the next page.
     fn foot_with(&self, foot: &Foot, notes: &[usize], height: f32, page: f32) -> Option<Foot> {
         let new = self.unset(foot, notes);
         if new.is_empty() {
@@ -417,7 +419,6 @@ impl Layout {
             return None;
         }
         let (room, open) = self.notes_room(&new, height, page);
-        let room = if foot.notes.is_empty() { self.foot_room(room) } else { room };
         let mut notes = [&foot.notes[..], &new].concat();
         if !open {
             notes.sort_unstable();
@@ -425,11 +426,18 @@ impl Layout {
         Some(Foot { notes, height: foot.height + room, open })
     }
 
-    /// The foot of this page with `notes` if `height` of the rows fits over
-    /// them, whole or else with the start of the first.
-    fn foot_here(&self, foot: &Foot, notes: &[usize], height: f32) -> Option<Foot> {
-        let with = |page| self.foot_with(foot, notes, height, page).filter(|f| fits(height + f.height, self.room()));
-        with(f32::INFINITY).or_else(|| with(0.0))
+    /// The room `foot` takes on this page.
+    fn room_for(&self, foot: &Foot) -> f32 {
+        if foot.notes.is_empty() { 0.0 } else { self.foot_room(foot.height) }
+    }
+
+    /// `foot` on this page with as many of `notes` whole as `room` can hold
+    /// under `height` of the rows, and the start of the next; if that fits.
+    fn foot_here(&self, foot: &Foot, notes: &[usize], height: f32, room: f32) -> Option<Foot> {
+        // The space above them may be there already.
+        let space = if self.foot.is_empty() { 0.0 } else { FOOT_GAP };
+        let with = self.foot_with(foot, notes, height + foot.height, room + space)?;
+        fits(height + self.room_for(&with), room).then_some(with)
     }
 
     /// The room all of `notes` take at the foot of a page of their own.
@@ -494,19 +502,17 @@ impl Layout {
             height = lines.iter().map(|l| line_height(l, self.body).0).sum::<f32>() + GAP / 2.0;
             notes.extend(self.new_notes(&caption));
         }
+        let over = over + height;
         // Whole, since nothing goes under a footnote that goes on.
-        let foot = self.foot_with(&Foot::default(), &notes, height, f32::INFINITY)?;
+        let foot = self.foot_with(&Foot::default(), &notes, 0.0, f32::INFINITY)?;
         let mut starts = grid.starts_of_it().into_iter().take(count).enumerate();
         starts.find_map(|(i, (start, notes))| {
-            let with = |page| {
-                let foot = self.foot_with(&foot, &notes, start, page)?;
-                // On a page of their own, the footnotes have the space above
-                // them.
-                let space = if foot.notes.is_empty() || self.foot.is_empty() { 0.0 } else { FOOT_GAP };
-                let here = height + start + foot.height;
-                fits(over + here + space, self.page_room()).then_some(here)
-            };
-            with(f32::INFINITY).or_else(|| if i < 2 { None } else { with(0.0) })
+            let foot = self.foot_with(&foot, &notes, over + start + foot.height, self.page_room())?;
+            // On a page of their own, they have the space above them.
+            let space = if foot.notes.is_empty() { 0.0 } else { FOOT_GAP };
+            let whole = !foot.open || i >= 2;
+            (whole && fits(over + start + space + foot.height, self.page_room()))
+                .then(|| height + start + self.room_for(&foot))
         })
     }
 
@@ -645,7 +651,7 @@ impl Layout {
     fn header(&mut self, grid: &Grid) {
         // A footnote that goes on may have left no room under the caption.
         let (first, notes) = grid.first_lines(0);
-        while self.started() && self.foot_here(&Foot::default(), &notes, PAD + first).is_none() {
+        while self.started() && self.foot_here(&Foot::default(), &notes, PAD + first, self.room()).is_none() {
             self.new_page();
         }
         let top = self.take(PAD);
@@ -669,12 +675,13 @@ impl Layout {
     fn tied_rows(&mut self, grid: &Grid, rows: Range<usize>) {
         let (whole, notes) = grid.whole(rows.clone());
         let fresh = self.page_room() - if grid.repeats { grid.head } else { 0.0 };
+        let together = whole + self.whole_foot(&notes);
         let here = self.foot_with(&Foot::default(), &notes, whole, f32::INFINITY);
-        let here = here.is_some_and(|foot| fits(whole + foot.height, self.room()));
+        let here = here.is_some_and(|foot| fits(whole + self.room_for(&foot), self.room()));
         let mut at = Progress::at(rows.start);
         // The first stay under the header.
-        if !here && fits(whole + self.whole_foot(&notes), fresh) && rows.start > grid.headers {
-            self.next_page(grid, &at, fresh);
+        if !here && fits(together, fresh) && rows.start > grid.headers {
+            self.next_page(grid, &at, fresh, together);
         }
         loop {
             let share = grid.fill(&mut at, rows.end, self.room(), fresh, Some(self));
@@ -682,20 +689,26 @@ impl Layout {
             if at.row >= rows.end {
                 break;
             }
-            self.next_page(grid, &at, fresh);
+            // A row that is to begin is whole there if it can be.
+            let (own, notes) = if at.begun { Default::default() } else { grid.own(at.row) };
+            let own = own + self.whole_foot(&notes);
+            self.next_page(grid, &at, fresh, if fits(own, fresh) { own } else { 0.0 });
         }
     }
 
     /// Goes on from `at` on a new page, which has `fresh` for the rows under
-    /// the header; it is there again unless what is due wouldn't fit.
-    fn next_page(&mut self, grid: &Grid, at: &Progress, fresh: f32) {
+    /// the header; it is there again unless what is due wouldn't fit. Goes past
+    /// pages on which footnotes that go on leave no room for that, or for
+    /// `need` of the rows.
+    fn next_page(&mut self, grid: &Grid, at: &Progress, fresh: f32, need: f32) {
         self.new_page();
-        let due = grid.head + self.due(grid, at, fresh);
-        if grid.repeats && fits(due, self.page_room()) {
-            // Past the footnotes that go on.
-            while self.started() && !fits(due, self.room()) {
-                self.new_page();
-            }
+        let due = self.due(grid, at, fresh);
+        let repeats = grid.repeats && fits(grid.head + due, self.page_room());
+        let need = need.max(due) + if repeats { grid.head } else { 0.0 };
+        while self.started() && !fits(need, self.room()) {
+            self.new_page();
+        }
+        if repeats {
             self.header(grid);
         }
     }

@@ -635,16 +635,21 @@ impl Layout {
     }
 
     /// The room `notes` need at the foot of a page with a line `line` high
-    /// that refers to them: that of them all if one with room for `page` can
-    /// hold them with it; or else of the start of the first, what is left
-    /// going on on the next pages. And whether it does.
+    /// that refers to them: that of those which a page with room for `page`
+    /// can hold whole with it, the first ones, and of the start of the next if
+    /// it can or if that is the first. And whether any are left, to go on on
+    /// the next pages.
     fn notes_room(&self, notes: &[usize], line: f32, page: f32) -> (f32, bool) {
-        let all = self.notes_height(notes);
-        if fits(line + FOOT_GAP + all, page) {
-            return (all, false);
+        let mut whole = 0.0;
+        for (i, lines) in notes.iter().filter_map(|n| self.ready.get(n)).enumerate() {
+            let with = |lines| whole + height(lines);
+            if !fits(line + FOOT_GAP + with(&lines[..]), page) {
+                let start = with(&lines[..first_tied(lines).min(lines.len())]);
+                return (if i == 0 || fits(line + FOOT_GAP + start, page) { start } else { whole }, true);
+            }
+            whole = with(lines);
         }
-        let first = notes.first().and_then(|n| self.ready.get(n));
-        (first.map_or(0.0, |lines| height(&lines[..first_tied(lines).min(lines.len())])), true)
+        (whole, false)
     }
 
     /// The room more footnotes, `height` high, take at this page's foot:
